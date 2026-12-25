@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import alerts as alerts_mod
-from . import baked, chat_facts, surrender, tools, war_ledger, world_news
+from . import baked, chat_facts, prelook, surrender, tools, war_ledger, world_news
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -640,6 +640,27 @@ class Responder:
                     # tree, though INDEX.md and the reference already offered it.
                     return _early_lookup(self.tree_dir, view, ident, sight.lookup)
                 return sight.lookup(view, ident)
+        #: Live sight (#496): look view=now asks the game itself through the mailbox; every chat,
+        #: quick and speak turn looks first at what the conversation names (prelook.py).
+        self.live_sight = None
+        self._turn_looks = threading.local()
+        if live:
+            from . import world_sight
+
+            index = getattr(self.delivery, "index", None) or getattr(channel, "index", None)
+            self.live_sight = world_sight.for_responder(self.tag, self.delivery, index=index)
+        if look is not None or self.live_sight is not None:
+            screens = look
+
+            def look(view, ident, facets=None):
+                if str(view or "").lower() in ("now", "live"):
+                    if self.live_sight is None:
+                        return {"view": "now", "live": False,
+                                "why": "this session has no live channel (play-ai without "
+                                       "--live-channel): the screens are as of the newest save",
+                                "hint": "look view=state id=<state> or view=country id=<TAG>"}
+                    return self.live_sight.look(ident, fallback=self._screen_lookup, facets=facets)
+                return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
                                         say_fn=self._check_say, live=live_fn, log=self._log,
@@ -1538,8 +1559,11 @@ class Responder:
         today = self._now_date()
         lines = [f"- {f'[{m.date}] ' if m.date else ''}{self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
+        looked = self._look_first("chat", [m.text for m in visible[-prelook.THREAD_LINES:]]
+                                  + [m.text for m in waking])
         head = (
             f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
+            + (f"\n\n{looked}" if looked else "")
             + "\n\nThe chat you can see (newest last):\n" + "\n".join(self._history())
             + ("\n\n" + self._feedback_text() if self._feedback_text() else "")
             + f"\n\n{SUMMARY_LABEL}: {self.plan.get('summary', '(none)')}"
@@ -1870,6 +1894,34 @@ class Responder:
         who += ["any other country by its tag", "global (everyone)"]
         return ", ".join(who)
 
+    def _screen_lookup(self, view, ident):
+        """The save-backed screen a live look falls back to (the game screens, not the tree)."""
+        sight = self.sight
+        if sight is None or not hasattr(sight, "lookup"):
+            return {"error": "no screens yet (the first save has not been read)"}
+        return sight.lookup(view, ident)
+
+    def _look_first(self, role: str, texts) -> str:
+        """Look at what ``texts`` name before the turn (#496): the live answers for the prompt.
+        The turn's lines are checked against these looks before they go out (_send_own); this
+        thread keeps them until its next turn. Logged with the seconds it added."""
+        looks = prelook.TurnLooks(self.live_sight, self.tag,
+                                  index=getattr(self.live_sight, "index", None),
+                                  fallback=self._screen_lookup)
+        self._turn_looks.now = looks
+        if self.live_sight is None:
+            return ""
+        try:
+            looks.before([t for t in texts if t])
+        except Exception as exc:  # noqa: BLE001 - a look never stops a turn
+            self._log(f"responder {self.tag}: {role} looks failed: {type(exc).__name__}: {exc}")
+            return ""
+        self._log(f"responder {self.tag}: {role} {looks.log_line()}")
+        self.mark("looks", role=role, seconds=looks.seconds,
+                  looks=[{"what": lk.what, "live": lk.live, "s": round(lk.seconds, 3), "as_of": lk.as_of}
+                         for lk in looks.looks], missed=looks.misses)
+        return looks.prompt()
+
     def speak_turn(self, reasons: list[str], notes=(), reserved=()) -> TurnResult | None:
         """Nobody wrote: the model may speak first, ask for a planning turn, or stay quiet. Runs
         on the speak session; never marks the chat read (a line that arrived meanwhile still wakes
@@ -1892,8 +1944,12 @@ class Responder:
         try:
             # Tier A is built under the speak session's turn lock (once: a second build would
             # already be a diff), so the process it is keyed to is the one that answers.
+            looked = self._look_first("speak", [str(r) for r in reasons] + [str(n) for n in notes]
+                                      + self._heard()[-prelook.THREAD_LINES:])
             with self._turn_lock("speak"):
                 prompt = self.speak_prompt(reasons, notes, self._tree_text("speak"))
+                if looked:
+                    prompt = looked + "\n\n" + prompt
                 reply = self.speak_session.ask(prompt, images, deadline_s=self.speak_deadline_s)
         except BaseException:
             self._tier_after("speak", None, failed=True)
@@ -2029,6 +2085,21 @@ class Responder:
                     text = self._own_voice_fix(text, to)
                     if not text:
                         continue
+                looks = getattr(self._turn_looks, "now", None)
+                if looks is not None:
+                    new, wrong = looks.check(text)
+                    if (new or wrong) and not final:
+                        voiced.append(Refused(to, text, prelook.note(new, wrong)))
+                        self._log(f"responder {self.tag}: sent back (looked: {len(new)} new, "
+                                  f"{len(wrong)} contradicted): {text[:160]}")
+                        continue
+                    if wrong:
+                        text = prelook.drop_wrong(text, wrong)
+                        self._log(f"responder {self.tag}: dropped what the game contradicts: {wrong}")
+                        if not text:
+                            continue
+                    if facts is not None:
+                        facts = facts + "\n" + looks.facts()
                 claims = chat_facts.unsupported(text, facts, self.tag) if facts is not None else []
                 # A yes to a question whose claim nothing shown backs (rehearsal 6, 12-19: "did
                 # the soviets just go into poland too?" - "yeah looks like it").

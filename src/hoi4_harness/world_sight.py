@@ -1,0 +1,627 @@
+"""Live sight on demand (#496): the game as it is now, asked through the mailbox and read from the
+log in under a second, for ``look view=now``.
+
+A person at the screen sees any state's controller and the divisions on it, any country's public
+numbers and the whole political map the moment they look. The model's other sources are a save
+read (minutes old at best, about 72 s to parse an 86 MB save) and the daily telemetry. This module
+asks the game instead: a mailbox op (``LIVE_OPS``, collected by mb_ops) runs one of the mod's
+sight effects (``mod/llm_bridge/common/scripted_effects/llm_bridge_sight.txt``) inside the
+country's hourly dispatch, the channel keeps the lines between the effect's header and the ack
+(``memchannel.MemChannel.sights``), and :class:`LiveSight` turns them into an answer stamped with
+the game hour and the wall seconds since.
+
+Ops (``world_sight.<name>``):
+
+* ``states``: up to 8 states, one per cell (``s0``..``s7``), each run in its own scope with
+  ``var:llmb_mb_aN = { ... }`` (the state-scope form op 13 proved live in rehearsal 8, #456). The
+  cells are values, not branches: one leaf for every state.
+* ``country``: one country (``of``, the playset's tag table): one small leaf per tag.
+* ``front``: this country's front picture now (``llm_bridge_emit_front``: the daily div lines).
+* ``map``: the whole political map now (the owner sweep: about 1,081 own lines on 1.20).
+
+Fog is the mod's for divisions (enemy and neutral divisions only where a person has eyes, an
+enemy's strength only in contact) and :func:`fog.show` with the intel ledger for a foreign
+country's divisions, factories and manpower. docs/live-sight.md has the limits.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .modlines import _fields
+
+MODULE = "world_sight"
+#: States one post carries (the mailbox's eight cells).
+STATES_PER_POST = 8
+#: The most states one look asks about (posts go one at a time: about a quarter second each).
+MAX_STATES = 40
+#: How long one post may wait for its ack (the responder's own bound for an order is 3 s).
+POST_TIMEOUT_S = 3.0
+#: How long a look keeps retrying a post the channel turned down for a moment (another op
+#: pending: an order of the plan job going out).
+BUSY_WAIT_S = 4.0
+#: Lines of a map answer the look shows (the full sweep is ~1,081 states).
+MAP_ROWS = 60
+
+_ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+_STAMP = re.compile(r"^\[[^\]]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
+_LLMB = re.compile(r"LLMB\|v(?P<v>\d+)\|(?P<kind>\w+)\|(?P<rest>.*)$")
+
+
+# --- the ops ---------------------------------------------------------------------------------
+
+
+def _states_body(tag: str, args: dict) -> str:
+    rows = ["llm_bridge_sight_head_s = yes"]
+    for i in range(STATES_PER_POST):
+        rows.append(f"if = {{ limit = {{ check_variable = {{ llmb_mb_a{i} > 0 }} }} "
+                    f"var:llmb_mb_a{i} = {{ llm_bridge_sight_state = yes }} }}")
+    return "\n".join(rows)
+
+
+def _country_body(tag: str, args: dict) -> str:
+    of = str(args["of"]).upper()
+    if not _TAG.match(of):
+        raise ValueError(f"not a tag: {of!r}")
+    return f"llmb_sh_c = yes\n{of} = {{ llmb_sc = yes }}"
+
+
+def _front_body(tag: str, args: dict) -> str:
+    return "llm_bridge_sight_front = yes"
+
+
+def _map_body(tag: str, args: dict) -> str:
+    return "llm_bridge_sight_map = yes"
+
+
+def _live_ops() -> list:
+    from .mb_ops import VALUE_TABLE, Arg, LiveOp
+
+    states = tuple(Arg(name, VALUE_TABLE, optional=True) for name in _ARG_NAMES)
+    # routes=(): these are looks, not orders; no order kind goes live through them.
+    return [LiveOp("states", states, _states_body, routes=()),
+            LiveOp("country", (Arg("of", "tags"),), _country_body, routes=()),
+            LiveOp("front", (), _front_body, routes=()),
+            LiveOp("map", (), _map_body, routes=())]
+
+
+LIVE_OPS = _live_ops()
+
+
+def op_name(short: str) -> str:
+    return f"{MODULE}.{short}"
+
+
+# --- reading the answer ------------------------------------------------------------------------
+
+
+def _stamp(line: str) -> str | None:
+    m = _STAMP.match(line)
+    return f"{m.group(1)}.{int(m.group(2)):02d}.{int(m.group(3)):02d}.{int(m.group(4))}" if m else None
+
+
+def _num(value):
+    if value is None or value == "" or str(value).startswith("[?"):
+        return None
+    try:
+        f = float(value)
+    except ValueError:
+        return None
+    return int(f) if f == int(f) else round(f, 2)
+
+
+def parse(lines: list[str]) -> dict:
+    """The rows of one sight block: ``{"date", "kind", "states", "countries", "wars", "front",
+    "map"}``. A token the game did not expand (``[?...``) reads as None."""
+    out: dict = {"date": None, "kind": None, "states": [], "countries": [], "wars": [], "front": [],
+                 "map": [], "map_n": None, "front_n": None}
+    for raw in lines:
+        m = _LLMB.search(raw)
+        if not m:
+            continue
+        kind = m.group("kind")
+        fields = _fields(m.group("rest"))
+        if kind == "sight":
+            out["date"] = _stamp(raw)
+            out["kind"] = fields.get("k")
+        elif kind == "sights":
+            out["states"].append(fields)
+        elif kind == "sightc":
+            out["countries"].append(fields)
+        elif kind == "sightw":
+            out["wars"].append(fields)
+        elif kind == "div":
+            out["front"].append(fields)
+        elif kind == "divend":
+            out["front_n"] = _num(fields.get("n"))
+        elif kind == "own":
+            out["map"].append(fields)
+        elif kind == "ownend":
+            out["map_n"] = _num(fields.get("n"))
+    return out
+
+
+# --- what a player can look at, and how each reaches the model -----------------------------------
+
+
+@dataclass(frozen=True)
+class Screen:
+    """One area of the player's screen (docs/player-surface-checklist.md numbering) and its routes.
+
+    ``words``: what the model may name to ask about it (``look view=now id=<word> ...``).
+    ``live``: the facets the sight query answers now (seconds old), or empty. ``feed``: what the
+    rolling telemetry keeps (and how old it gets). ``memory``: the direct-read route (planned:
+    docs/live-sight.md). ``screen``: the save-backed look view it falls back to. ``rank``: how
+    often a player looks at it (1 = all the time)."""
+    area: int
+    name: str
+    words: tuple[str, ...]
+    live: tuple[str, ...]
+    feed: str
+    memory: str
+    screen: str | None
+    rank: int
+
+
+#: Every area of the checklist. The query answers the ``live`` facets now; anything else comes from
+#: the rolling feed or the save with its as-of date, and the answer says which.
+SCREENS: tuple[Screen, ...] = (
+    Screen(2, "map and map modes", ("map", "world", "control"), ("controller", "owner", "occupied"),
+           "ctl line per flip (seconds) + owner sweep after a peace/annexation", "-", "map", 1),
+    Screen(16, "fronts, armies, battle plans", ("front", "fronts"), ("front_states", "divisions"),
+           "div lines every telemetry tick (1 game day)", "army/plan objects: planned", "fronts", 1),
+    Screen(3, "units on the map, outliner", ("state", "province", "division", "divisions", "units"),
+           ("controller", "owner", "core", "contested", "divisions", "buildings", "population",
+            "occupation"), "div lines for front states (1 game day)", "unit positions: planned",
+           "divisions", 1),
+    Screen(1, "top bar and alerts", ("top", "topbar", "me", "self"),
+           ("stability", "war_support", "manpower", "divisions", "factories", "states", "war"),
+           "state line every telemetry tick (PP, fuel, convoys, command power: 1 game day)",
+           "PP and fuel exact: planned", "economy", 1),
+    Screen(3, "battles in progress", ("battle", "battles", "combat"), (),
+           "-", "CCombat objects (attacker, defender, odds, width): planned", "battles", 2),
+    Screen(9, "production", ("production", "factories_lines"), (), "equip line weekly", "-",
+           "economy", 2),
+    Screen(10, "construction", ("construction", "build"), (), "-", "-", "economy", 2),
+    Screen(8, "research, doctrines", ("research", "tech", "doctrine"), (), "probe line daily", "-",
+           "research", 3),
+    Screen(13, "logistics, supply, fuel", ("supply", "logistics", "fuel"), (),
+           "fuel in the state line (1 game day); no supply trigger exists in 1.20 script",
+           "supply per province: planned (only route)", "supply", 3),
+    Screen(22, "diplomacy, opinions", ("diplomacy", "opinion", "country"),
+           ("war", "enemies", "in_your_faction", "surrender_progress"),
+           "diplo line per change (guarantee, pact, access, lend-lease)", "-", "diplomacy", 3),
+    Screen(4, "politics, laws, advisors", ("politics", "laws", "advisors"), ("stability", "war_support"),
+           "-", "-", "politics", 4),
+    Screen(17, "naval warfare", ("navy", "fleet", "ships"), (), "-", "fleet objects: planned", "navy", 4),
+    Screen(18, "air warfare", ("air", "wings", "planes"), (), "-", "air wing objects: planned", "air", 4),
+    Screen(19, "intelligence, operatives, operations", ("intel", "operation", "operations", "agent",
+                                                         "operatives", "spy"), (),
+           "intelb line weekly; spy lines per capture", "operation progress: planned (only route)",
+           "intel", 4),
+    Screen(26, "occupation, resistance", ("occupation", "resistance"), ("occupation",),
+           "garrison line weekly", "-", "occupation", 5),
+    Screen(11, "trade and resources", ("trade", "resources"), (), "res line weekly", "-", "economy", 5),
+    Screen(23, "factions", ("faction",), ("in_your_faction",), "diplo faction lines per change", "-",
+           "faction", 5),
+    Screen(6, "decisions and missions", ("decision", "decisions", "mission", "missions"), (),
+           "-", "mission timers: planned", "politics", 5),
+    Screen(5, "national focus", ("focus",), (), "focus line per completion", "-", "focus", 5),
+    Screen(15, "designers and MIOs", ("mio", "mios", "design", "designs"), (), "-", "-", "projects", 6),
+    Screen(21, "special projects, scientists", ("project", "projects", "scientist"), (), "-",
+           "project progress: planned", "projects", 6),
+    Screen(25, "peace conference", ("peace",), (), "peace line open/close", "-", "public", 6),
+    Screen(24, "war goals, tension", ("wargoal", "tension"), (), "tension line weekly", "-", "public", 6),
+    Screen(7, "events and news", ("events", "news"), (), "evt lines per event", "-", "news", 6),
+    Screen(12, "international market", ("market",), (), "-", "-", "economy", 7),
+    Screen(14, "recruit and deploy", ("deploy", "recruit", "training"), (), "mpdep in the state line",
+           "-", "divisions", 7),
+    Screen(20, "raids, railway guns, nukes", ("raid", "raids", "nuke", "railway_guns"), (), "-", "-",
+           "railway_guns", 7),
+    Screen(27, "subjects, exiles", ("subject", "subjects", "exile"), (), "-", "-", "public", 7),
+    Screen(28, "volunteers, lend-lease", ("volunteers", "lendlease"), (), "diplo lend-lease lines", "-",
+           "public", 7),
+    Screen(29, "civil wars, ideology", ("ideology", "civil_war"), (), "-", "-", "politics", 7),
+    Screen(30, "characters and traits", ("character", "leader", "general", "commanders"), (), "-", "-",
+           "commanders", 7),
+)
+
+#: The facets the live query answers for each subject kind, and the facet names the model may ask.
+FACETS = {
+    "states": ("control", "divisions", "buildings", "population", "occupation"),
+    "country": ("politics", "army", "industry", "territory", "war"),
+    "front": ("front_states",),
+    "map": ("controller", "occupied"),
+}
+_STATE_FACET = {"control": ("controller", "owner", "your_core", "contested"),
+                "divisions": ("divisions",), "buildings": ("buildings",),
+                "population": ("population_k",), "occupation": ("resistance", "compliance")}
+_COUNTRY_FACET = {"politics": ("stability_pct", "war_support_pct"),
+                  "army": ("divisions", "manpower_k"), "industry": ("factories",),
+                  "territory": ("states_owned", "states_controlled"),
+                  "war": ("at_war", "at_war_with_you", "in_your_faction", "capitulated", "enemies",
+                          "surrender_progress_pct")}
+
+
+def screen_for(word: str) -> Screen | None:
+    w = str(word or "").strip().lower().replace(" ", "_")
+    for screen in SCREENS:
+        if w in screen.words:
+            return screen
+    return None
+
+
+def coverage_rows() -> list[tuple]:
+    """``(area, screen, route now, freshness, status)`` for every area, most looked-at first."""
+    out = []
+    for s in sorted(SCREENS, key=lambda x: (x.rank, x.area, x.name)):
+        if s.live:
+            route, fresh, status = "query op", "seconds (asked on demand)", "live: " + ", ".join(s.live)
+        elif s.feed != "-":
+            route, fresh, status = "rolling feed + save", s.feed, "feed; query planned"
+        else:
+            route, fresh, status = "save", "the newest save (minutes to a game month)", "save only"
+        if s.memory != "-":
+            status += f"; memory read: {s.memory}"
+        out.append((s.area, s.name, route, fresh, status))
+    return out
+
+
+def coverage_markdown() -> str:
+    rows = ["| Area | Screen | Route now | Freshness | Status |", "|---|---|---|---|---|"]
+    rows += [f"| {a} | {n} | {r} | {f} | {st} |" for a, n, r, f, st in coverage_rows()]
+    return "\n".join(rows)
+
+
+def pick(row: dict, facets, table: dict) -> dict:
+    """``row`` cut to the facets asked (all when none); unknown facet names are reported."""
+    if not facets:
+        return row
+    keep = {"state", "name", "tag"}
+    for facet in facets:
+        keep |= set(table.get(facet, ()))
+    return {k: v for k, v in row.items() if k in keep}
+
+
+# --- the look ---------------------------------------------------------------------------------
+
+
+@dataclass
+class Answer:
+    """One query's outcome: ``block`` the parsed lines, or ``why`` it could not be asked."""
+    block: dict | None
+    why: str | None = None
+    wall: float = 0.0          # time.time() when the ack was read
+
+
+class LiveSight:
+    """``look(ident)`` for one harness country.
+
+    ``post(op_name, args, timeout_s)``: the channel's post (Session.post bound to the tag);
+    returns memchannel's Ack, Timeout or NotReady. ``block(seq)``: the sight block whose header
+    carried ``seq`` (MemChannel.sight). ``why_not``: None when the channel can take a post now,
+    else why not. ``index``: the playset index (names, provinces). ``intel()``: the ledger,
+    ``{tag: {"civilian", "army", "navy", "air"}}`` (fog.intel_for)."""
+
+    def __init__(self, tag: str, post: Callable, block: Callable[[int], dict | None], *,
+                 why_not: Callable[[], str | None] = lambda: None, index=None,
+                 intel: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep,
+                 monotonic: Callable[[], float] = time.monotonic):
+        self.tag = tag.upper()
+        self.post, self.block, self.why_not = post, block, why_not
+        self.index = index
+        self.intel = intel or (lambda: {})
+        self.clock, self.sleep, self.monotonic = clock, sleep, monotonic
+        self.asked = 0
+
+    # -- asking ---------------------------------------------------------------------------------
+
+    def ask(self, short: str, args: dict) -> Answer:
+        why = self.why_not()
+        if why is not None:
+            return Answer(None, why)
+        deadline = self.monotonic() + BUSY_WAIT_S
+        while True:
+            got = self.post(op_name(short), args, POST_TIMEOUT_S)
+            name = type(got).__name__
+            if name == "Ack":
+                if getattr(got, "ok", 0) != 1:
+                    return Answer(None, f"the game did not run the look (ok={getattr(got, 'ok', None)}: "
+                                        "is the installed mod older than this harness?)")
+                block = self.block(int(got.seq))
+                if block is None:
+                    return Answer(None, "the game answered but its lines were not in the log")
+                self.asked += 1
+                return Answer(parse(block["lines"]), None, self.clock())
+            if name == "NotReady" and getattr(got, "transient", False) and self.monotonic() < deadline:
+                self.sleep(0.1)
+                continue
+            return Answer(None, getattr(got, "reason", None) or name)
+
+    # -- what the model asked for ---------------------------------------------------------------
+
+    def resolve(self, ident) -> tuple[str, list[int] | str | Screen | None, str | None]:
+        """``(kind, target, error)``: kind is states, country, front, map, or screen (an area the
+        query does not reach yet: answered from the feed or the save, and said so)."""
+        text = str(ident or "").strip()
+        text = re.sub(r"^(?:the|my|our)\s+", "", text, flags=re.I)
+        low = text.lower()
+        if low in ("", "front", "fronts"):
+            return "front", None, None
+        if low in ("map", "world", "control"):
+            return "map", None, None
+        if low in ("top", "topbar", "top bar", "me", "self", "us"):
+            return "country", self.tag, None
+        word, _, rest = text.partition(" ")
+        if word.lower() in ("state", "states") and rest:
+            text, low = rest.strip(), rest.strip().lower()
+        elif word.lower() == "country" and rest:
+            text, low = rest.strip(), rest.strip().lower()
+        if _TAG.match(text.upper()) and not text.isdigit() and self._is_tag(text.upper()):
+            return "country", text.upper(), None
+        screen = screen_for(low)
+        if screen is not None and not screen.live:
+            return "screen", screen, None
+        if low in ("divisions", "division", "units"):
+            return "front", None, None
+        if screen is not None and screen.area in (4, 22, 23):
+            return "country", self.tag, None
+        if screen is not None and screen.area == 26:
+            return "screen", screen, None
+        states: list[int] = []
+        for part in [p.strip() for p in re.split(r"[,;]", text) if p.strip()]:
+            got = self._state(part)
+            if got is None:
+                return "states", None, (f"no state, province or country {part!r}: give a state id or "
+                                        "name, a province (p123), a tag, front or map")
+            if got not in states:
+                states.append(got)
+        if len(states) > MAX_STATES:
+            return "states", None, f"{len(states)} states is more than {MAX_STATES} in one look"
+        return "states", states, None
+
+    def _is_tag(self, tag: str) -> bool:
+        tags = getattr(self.index, "tags", None)
+        return True if not tags else tag in {str(t).upper() for t in tags}
+
+    def _state(self, part: str) -> int | None:
+        m = re.fullmatch(r"(?:p|prov|province)\s*(\d+)", part, re.I)
+        states = getattr(self.index, "states", None) or {}
+        if m:
+            wanted = m.group(1)
+            for sid, info in states.items():
+                if wanted in getattr(info, "provinces", ()):
+                    return int(sid)
+            return None
+        if part.isdigit():
+            return int(part) if (not states or part in states) else None
+        resolve = getattr(self.index, "resolve_state", None)
+        info = resolve(part) if resolve else None
+        return int(info.id) if info is not None else None
+
+    def _name(self, sid) -> str | None:
+        info = (getattr(self.index, "states", None) or {}).get(str(sid))
+        return getattr(info, "name", None)
+
+    # -- the answer -----------------------------------------------------------------------------
+
+    def look(self, ident, fallback: Callable[[str, str | None], dict] | None = None,
+             facets=None) -> dict:
+        """The answer to ``look view=now id=<ident>``: always with ``as_of`` and ``source``."""
+        if isinstance(ident, str) and ":" in ident and facets is None:
+            ident, _, tail = ident.partition(":")
+            facets = [f.strip() for f in tail.split(",") if f.strip()]
+        facets = [str(f).strip().lower() for f in (facets or ()) if str(f).strip()]
+        kind, target, error = self.resolve(ident)
+        if error:
+            return {"error": error}
+        if kind in FACETS:
+            unknown = [f for f in facets if f not in FACETS[kind]]
+            if unknown:
+                return {"error": f"facet(s) {', '.join(unknown)} are not answered for a {kind} look; "
+                                 f"the live facets: {', '.join(FACETS[kind])} (or none for all)"}
+        if kind == "screen":
+            return self._screen(target, fallback)
+        if kind == "states":
+            rows, date, wall = [], None, None
+            for i in range(0, len(target), STATES_PER_POST):
+                chunk = target[i:i + STATES_PER_POST]
+                answer = self.ask("states", dict(zip(_ARG_NAMES, chunk, strict=False)))
+                if answer.block is None:
+                    return self._not_live(answer.why, "state", chunk[0], fallback, partial=rows,
+                                          date=date, wall=wall)
+                rows += [pick(self._state_row(r), facets, _STATE_FACET) for r in answer.block["states"]]
+                date, wall = answer.block["date"] or date, answer.wall
+            return self._stamped({"view": "now", "id": str(ident), "states": rows}, date, wall)
+        if kind == "country":
+            answer = self.ask("country", {"of": target})
+            if answer.block is None:
+                return self._not_live(answer.why, "country", target, fallback)
+            block = answer.block
+            if not block["countries"]:
+                body = {"view": "now", "id": target, "country": target,
+                        "exists": False, "note": f"{target} does not exist in the game now"}
+            else:
+                row = self._country_row(block["countries"][0], block["wars"], block["date"])
+                body = {"view": "now", "id": target, "country": pick(row, facets, _COUNTRY_FACET)}
+                if target == self.tag:
+                    body["not_in_this_answer"] = ("political power, fuel, convoys and command power: "
+                                                  "the top bar's daily state line (look view=economy)")
+            return self._stamped(body, block["date"], answer.wall)
+        short = "front" if kind == "front" else "map"
+        answer = self.ask(short, {})
+        if answer.block is None:
+            return self._not_live(answer.why, "fronts" if kind == "front" else "map", None, fallback)
+        block = answer.block
+        body = self._front(block) if kind == "front" else self._map(block)
+        return self._stamped({"view": "now", "id": kind, **body}, block["date"], answer.wall)
+
+    def _screen(self, screen: Screen, fallback) -> dict:
+        out: dict = {"view": "now", "id": screen.name, "live": False,
+                     "why": (f"the live query does not reach {screen.name} yet (planned: "
+                             f"{screen.memory if screen.memory != '-' else 'a query facet'})"),
+                     "source": (f"rolling feed: {screen.feed}; " if screen.feed != "-" else "")
+                     + f"the {screen.screen} screen from the newest save, with its own as-of date"}
+        if fallback is not None and screen.screen:
+            try:
+                out["screen"] = fallback(screen.screen, None)
+            except Exception as exc:  # noqa: BLE001 - the fallback is a help, never a crash
+                out["screen"] = {"error": f"{type(exc).__name__}: {exc}"}
+            saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
+            out["as_of"] = f"save of {saved}" if saved else "the newest save (date in the screen)"
+        return out
+
+    def _stamped(self, body: dict, date, wall) -> dict:
+        ago = max(0.0, self.clock() - wall) if wall else None
+        when = f"game hour {date}" if date else "the game's current hour"
+        return {"as_of": f"{when} (live: asked the game {ago:.1f} s ago)" if ago is not None else when,
+                "source": "live query: the game as it is now, not a save", **body}
+
+    def _not_live(self, why, view, ident, fallback, partial=(), date=None, wall=None) -> dict:
+        out: dict = {"view": "now", "live": False,
+                     "why": f"the live query could not run: {why}",
+                     "note": "below is the newest screen with its own as-of date; ask again in a "
+                             "few seconds for the live answer"}
+        if partial:
+            out["states_live"] = list(partial)
+            if date:
+                out["states_live_as_of"] = f"game hour {date}"
+        if fallback is not None:
+            try:
+                screen = fallback(view, None if ident is None else str(ident))
+            except Exception as exc:  # noqa: BLE001 - the fallback is a help, never a crash
+                screen = {"error": f"{type(exc).__name__}: {exc}"}
+            out["screen"] = screen
+        return out
+
+    def _state_row(self, f: dict) -> dict:
+        sid = _num(f.get("state"))
+        row: dict = {"state": sid}
+        name = self._name(sid)
+        if name:
+            row["name"] = name
+        row["controller"] = f.get("ctl")
+        row["owner"] = f.get("owner")
+        row["your_core"] = _num(f.get("core")) == 1
+        row["contested"] = _num(f.get("cont")) == 1
+        divs: dict = {"yours": _num(f.get("own")), "allied": _num(f.get("ally"))}
+        weak = _num(f.get("own_weak"))
+        if weak:
+            divs["yours_weak"] = weak
+        org = _num(f.get("own_org"))
+        if org:
+            divs["yours_low_org"] = org
+        seen = _num(f.get("vis")) == 1
+        if seen:
+            divs["enemy"] = _num(f.get("foe"))
+            foe_weak = _num(f.get("foe_weak"))
+            divs["enemy_weak"] = foe_weak if foe_weak is not None and foe_weak >= 0 else \
+                "unknown (no contact: no division of yours or an ally's in the state)"
+            divs["neutral"] = _num(f.get("other"))
+        else:
+            divs["enemy"] = divs["neutral"] = ("unseen: no eyes there (not held by you or an ally, "
+                                               "not next to such a state, none of your divisions in it)")
+        row["divisions"] = divs
+        buildings = {k: _num(f.get(k)) for k in ("infra", "civ", "mil", "dock", "fort", "cfort", "air",
+                                                 "aa", "radar", "hub", "rail", "port")}
+        row["buildings"] = {k: v for k, v in buildings.items() if v}
+        row["population_k"] = _num(f.get("pop_k"))
+        res, comp = _num(f.get("res")), _num(f.get("comp"))
+        if res is not None and res >= 0:
+            row["resistance"], row["compliance"] = res, comp
+        return row
+
+    def _country_row(self, f: dict, wars: list[dict], date) -> dict:
+        from . import fog
+
+        of = str(f.get("of") or "").upper()
+        mine = of == self.tag
+        intel = (self.intel() or {}).get(of)
+        seed = fog.day(date)
+
+        def fogged(item: str, value):
+            if value is None:
+                return None
+            return value if mine else fog.show(item, value, of, intel, seed)
+
+        civ, mil, dock = _num(f.get("civ")), _num(f.get("mil")), _num(f.get("dock"))
+        row = {"tag": of,
+               "stability_pct": _num(f.get("stab")), "war_support_pct": _num(f.get("ws")),
+               "divisions": fogged("divisions", _num(f.get("divs"))),
+               "manpower_k": fogged("manpower", _num(f.get("mp_k"))),
+               "factories": {"civilian": fogged("factories", civ), "military": fogged("factories", mil),
+                             "naval": fogged("factories", dock)},
+               "states_owned": _num(f.get("owned")), "states_controlled": _num(f.get("ctl")),
+               "surrender_progress_pct": _num(f.get("surr")),
+               "at_war": _num(f.get("war")) == 1, "at_war_with_you": _num(f.get("foe")) == 1,
+               "in_your_faction": _num(f.get("ally")) == 1, "capitulated": _num(f.get("capit")) == 1,
+               "enemies": sorted({str(w.get("enemy")) for w in wars if w.get("enemy")})}
+        if not mine:
+            row["fog"] = ("divisions, manpower and factories are shown as your intel allows "
+                          "(??? or a range below full intel)")
+        return row
+
+    def _front(self, block: dict) -> dict:
+        rows = []
+        for f in block["front"]:
+            sid = _num(f.get("state"))
+            row = {"state": sid, "controller": f.get("ctl"), "owner": f.get("owner"),
+                   "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak")),
+                   "enemy": _num(f.get("foe"))}
+            name = self._name(sid)
+            if name:
+                row["name"] = name
+            if _num(f.get("own")):
+                row["enemy_weak"] = _num(f.get("foe_weak"))
+            if _num(f.get("cont")) == 1:
+                row["contested"] = True
+            rows.append(row)
+        complete = block["front_n"] is not None and block["front_n"] == len(rows)
+        out: dict = {"front_states": rows,
+                     "note": ("every state on your fronts: held by the enemy and bordering yours, or "
+                              "yours and bordering theirs; enemy counts are what you can see there")}
+        if not rows:
+            out["note"] = "no front: you are not at war, or no state of yours borders an enemy's"
+        if not complete:
+            out["complete"] = False
+        return out
+
+    def _map(self, block: dict) -> dict:
+        held: dict[str, int] = {}
+        occupied: list[dict] = []
+        for f in block["map"]:
+            ctl, owner = str(f.get("ctl") or "?"), str(f.get("owner") or "?")
+            held[ctl] = held.get(ctl, 0) + 1
+            if ctl != owner:
+                sid = _num(f.get("state"))
+                occupied.append({"state": sid, "name": self._name(sid), "owner": owner, "controller": ctl})
+        top = dict(sorted(held.items(), key=lambda kv: (-kv[1], kv[0]))[:MAP_ROWS])
+        mine = [o for o in occupied if self.tag in (o["owner"], o["controller"])]
+        rest = [o for o in occupied if o not in mine]
+        return {"states_on_the_map": len(block["map"]), "complete": block["map_n"] == len(block["map"]),
+                "states_controlled_by": top,
+                "occupied_involving_you": mine[:MAP_ROWS],
+                "occupied_elsewhere": rest[:MAP_ROWS],
+                "note": "controller differs from owner = occupied; one state's detail: look now "
+                        "id=<state>"}
+
+
+def for_responder(tag: str, delivery, index=None) -> LiveSight:
+    """A LiveSight over a responder's Delivery (baked.Delivery: ``session``, ``why_not_live``)."""
+    from . import fog
+
+    def post(name, args, timeout_s):
+        return delivery.session.post(tag, name, args, timeout_s=timeout_s)
+
+    def block(seq):
+        session = delivery.session
+        channel = getattr(session, "channels", {}).get(tag.upper()) if session is not None else None
+        return channel.sight(seq) if channel is not None else None
+
+    return LiveSight(tag, post, block, why_not=delivery.why_not_live, index=index,
+                     intel=lambda: fog.intel_for(tag))
