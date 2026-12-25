@@ -276,7 +276,16 @@ scoped and 24 per province, 4.53 and 7.82 MB. The broken form that also scoped 2
 Rehearsal 8 (8a, `C:/dev/hoi4-rehearse/rehearsal8-copy/8a`) ran the probe with the old form: op 13
 acked ok=1 with `click|o13|a0=64` and the 1940-06-01 autosave has the flag `llmb_front_hold` on
 state 64; op 14 acked ok=1 and its construction was in state 62's queue from the post hour,
-but the ack proved nothing (above); op 24 failed. The probe, for the fixed form:
+but the ack proved nothing (above); op 24 failed.
+
+Rehearsal 9 (`C:/dev/hoi4-rehearse/rehearsal9/probe`, main 58afcb2, so with the switch on by
+default since #504) ran it on the fixed form: op 13 on state 64 acked ok=1 with
+`click|o13|a0=64` and the save has `llmb_front_hold` on state 64; op 14 on state 62 acked ok=1
+with `click|o14|a0=62` and the save has the infrastructure construction there (on state 64 it
+acked ok=2, the guard: no free level); op 24 on province 3522 acked ok=1, its click
+`qc84614498a` is in game.log and the save has a bunker at 3522; error.log had no op-file,
+`var:llmb_mb_a` or `Province id` line. The op 24 test still failed, on its own filter (#548,
+fixed). The probe, for the fixed form:
 
 1. In the rehearsal rig only (`C:/dev/hoi4-rehearse`, `--user-dir C:/dev/hoi4-rehearse/user
    --hook-docs`; never the real playset or Documents). Start the session (the switch is on unless
@@ -295,8 +304,11 @@ but the ack proved nothing (above); op 24 failed. The probe, for the fixed form:
    `HOI4_PROBE_SAVE` (the session's text save), `HOI4_PROBE_LOG` (`user/logs/game.log`),
    `HOI4_PROBE_MOD` (`user/mod/llm_bridge`), `HOI4_PROBE_RUN` (a new folder), then
    `python -m pytest tests/live/test_456_scope_probe.py -s`.
-4. Pass: all three tests pass. Each ack is ok=1. The click lines read `click|o13|a0=<state>` and
-   `click|o14|a0=<state>`; op 24's is its per-province nonce. `error.log` gained no line naming
+4. Pass: all three tests pass. Each ack is ok=1. Each click line is the marker of the leaf the
+   post reached in the installed op file (`mb_ops.leaf_markers`, printed as `markers` in the
+   report): `click|o13|a0=<state>`, `click|o14|a0=<state>`, and for op 24 the nonce the compiler
+   gave that province's leaf (#548: rehearsal 9's probe looked for `o24` and failed on a post the
+   game ran). Only a click printed during the post counts. `error.log` gained no line naming
    the op file, a `var:llmb_mb_a` scope or `Province id is required`. Then, in the next autosave
    (`user/save games`, text), the state's block has the flag `llmb_front_hold` (the flag is
    `llmb_front_<order>`, no `_own`), and GER's construction queue has the infrastructure level in
