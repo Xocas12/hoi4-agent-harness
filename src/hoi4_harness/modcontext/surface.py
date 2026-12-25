@@ -877,7 +877,14 @@ class ModContext:
                            token: str | None = None) -> dict[str, list]:
         """The ``allowed``, ``visible`` and ``available`` blocks of one advisor role of a
         character (the last file that defines the character wins, as in the game), as parsed
-        nodes. The role is the one with this ``slot`` and ``idea_token`` when given."""
+        nodes. The role is the one with this ``slot`` and ``idea_token`` when given. Memoised:
+        the live advisor ops compile every advisor of a country at install (#416)."""
+        found = self._memo(f"advisor_conditions:{character}:{slot}:{token}",
+                           lambda: self._advisor_conditions(character, slot, token))
+        return dict(found)
+
+    def _advisor_conditions(self, character: str, slot: str | None,
+                            token: str | None) -> dict[str, list]:
         found: dict[str, list] = {"allowed": [], "visible": [], "available": []}
         for path in self._files("common/characters"):
             text = path.read_text(encoding="utf-8-sig", errors="replace")

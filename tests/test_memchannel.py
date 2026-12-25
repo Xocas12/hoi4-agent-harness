@@ -260,7 +260,8 @@ def test_session_serves_two_countries_from_one_log_and_one_locate(tmp_path):
                                                 "count": 3}})
     assert ack.ok == mb_ops.OK_RAN
     assert game.vm.ops_run == [("SOV", 1), ("GER", 5), ("GER", 5), ("GER", 5)]   # count 3 loops
-    refused = s.deliver_order("SOV", {"name": "hire_advisor", "arguments": {}})
+    # design_division_template is never live (hire_advisor went live in #416)
+    refused = s.deliver_order("SOV", {"name": "design_division_template", "arguments": {}})
     assert isinstance(refused, NotReady) and "no live route" in refused.reason
     stats = s.stats()
     assert stats["SOV"]["acks"] == 2 and stats["GER"]["acks"] == 2               # echo + order
