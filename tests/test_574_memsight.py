@@ -210,18 +210,18 @@ def test_574_the_own_top_bar_gets_the_exact_numbers_only_when_confirmed():
     table, mem, _made = calibrated()
     answer = world_sight.Answer({"countries": [{"of": "GER"}], "wars": [], "date": "1941.6.22.12"}, None, 0.0)
     live, _ms = look(mem, table)
-    live.ask = lambda short, args: answer
+    live.ask = lambda short, args, peek=False: answer
     out = live.look("me")
     assert out["exact"]["political_power"] == pytest.approx(123.45678)
     assert out["exact"]["fuel"] == pytest.approx(126562.54837) and out["exact"]["convoys"] == 63
     assert out["exact"]["source"].startswith("memory read") and "not_in_this_answer" not in out
     table.field("country", "fuel")["status"] = "unconfirmed"
     live, _ms = look(mem, table)
-    live.ask = lambda short, args: answer
+    live.ask = lambda short, args, peek=False: answer
     out = live.look("me")
     assert "fuel" not in out["exact"] and out["not_in_this_answer"].startswith("fuel: the top bar's daily")
     live, _ms = look(mem, H.committed())                 # nothing confirmed: as before #574
-    live.ask = lambda short, args: answer
+    live.ask = lambda short, args, peek=False: answer
     out = live.look("me")
     assert "exact" not in out and out["not_in_this_answer"].startswith("political power, fuel")
     assert "no memory offset is confirmed" in out["memory"]
