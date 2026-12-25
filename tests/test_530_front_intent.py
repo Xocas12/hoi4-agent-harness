@@ -4,6 +4,7 @@ posting unit commands through a fake command DLL."""
 import json
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -315,7 +316,12 @@ def test_530_one_order_per_division_per_hour():
     for n in range(10):
         budget.spend(6, f"{n}:51")
     assert "10 unit orders already given this hour" in budget.refusal(6, "99:51")
-    assert budget.refusal(4, "99:51") is None       # the clock went back (a reload): a new hour
+    # a reading a little behind (a stale log tail, a date without its hour) is the same hour still
+    assert "10 unit orders already given this hour" in budget.refusal(4, "99:51")
+    assert "already has an order this hour" in budget.refusal(6 - 23, "3:51")
+    assert budget.at(5) == 6
+    assert budget.refusal(6 - 49, "99:51") is None  # far behind: a reload, a new hour
+    assert budget.hour == 6 - 49 and budget.left(6 - 49) == 10
 
 
 def test_530_the_controller_cannot_build_a_pause_or_speed_command(tmp_path):
@@ -347,7 +353,7 @@ def test_530_the_controller_cannot_build_a_pause_or_speed_command(tmp_path):
 
 
 def test_530_the_engines_refusal_is_recorded_as_the_engines_and_not_retried_that_hour(tmp_path):
-    divisions = [div(1, 10, org=90), div(2, 10, org=80)]
+    divisions = [div(1, 10, org=90)]
     t = Transport()
     t.guard = {1}
     desk, _, clock = make_desk(tmp_path, divisions, transport=t)
@@ -381,7 +387,7 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     t = Transport()
     desk, posted, _ = make_desk(tmp_path / "b", None, transport=t)
     ok, text = desk.call(move)
-    assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "no save read yet" in text
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "no fresh save" in text
     assert desk.tick() == [] and t.sent == []
     # the layouts are only read off the executable (status static): refused unless the rig says so
     assert LAYOUTS["commands"]["CStrategicRedeploymentCommand"]["status"] == "static"
@@ -392,7 +398,7 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     out = desk.tick()
     assert t.sent == []
     assert [r["what"] for r in out] == ["skipped"] and "not confirmed in the rig" in out[0]["reason"]
-    assert flags(posted) == [(3, "reinforce"), (1, "thin"), (3, "reinforce")]     # the fallback
+    assert flags(posted) == [(3, "reinforce"), (1, "thin")]         # the fallback thins the source
     intent = desk.book.at(1)
     assert intent.route == "mod" and "not confirmed in the rig" in intent.route_why
     assert desk.tick(2000) == []                    # it stays on the mod route
@@ -405,7 +411,8 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
 
 def test_530_outcomes_count_arrived_on_the_way_and_sent_back():
     layer = Layer()
-    intent = front_intent.Intent("i1", "move", 1, 3, 4, ordered=["1:51", "2:51", "3:51", "4:51"])
+    intent = front_intent.Intent("i1", "move", 1, 3, 4, ordered=["1:51", "2:51", "3:51", "4:51"],
+                                 source=["1:51", "2:51", "3:51", "4:51"])
     later = [div(1, 31), div(2, 21), div(3, 11), div(9, 10)]          # 4 is gone
     assert tactical.outcomes(intent, later, layer) == {
         "ordered": 4, "arrived": 1, "on_the_way": 1, "sent_back": 1, "gone": 1}
@@ -461,3 +468,258 @@ def test_530_the_tool_host_offers_front_intent_with_the_live_channel(tmp_path):
     out = host.call("front_intent", {"action": "hold", "state": "one"})
     assert out.is_error and "Expected: front_intent" in out.text      # the schema's shape
     assert host.staged == {}                        # an intent is not a plan rule
+
+
+# --- found in review ------------------------------------------------------------------------------
+
+def test_530_an_hour_reading_that_flaps_does_not_open_a_second_budget(tmp_path):
+    divisions = [div(n, 10 + n % 3) for n in range(1, 41)]
+    t = Transport()
+    desk, _, _ = make_desk(tmp_path, divisions, transport=t)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 40})
+    # game.log's tail without a stamp once read as the day's midnight: 1000, 984, 1000, ...
+    for hour in (1000, 984, 1000, 984, 1000):
+        desk.tick(hour)
+    assert len(t.sent) == 10
+    assert {r["hour"] for r in rows(tmp_path, "posted")} == {1000}
+    for _ in range(5):                              # an unknown hour posts nothing, and says so once
+        desk.controller.tick(None, desk.book.intents)
+    assert len(t.sent) == 10 and len(rows(tmp_path, "skipped")) == 1
+    desk.tick(1001)
+    assert len(t.sent) == 20
+
+
+def test_530_a_restart_inside_the_hour_keeps_the_budget_and_the_orders_given(tmp_path):
+    divisions = [div(n, 10 + n % 3) for n in range(1, 31)]
+    t = Transport()
+    desk, _, _ = make_desk(tmp_path, divisions, transport=t)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 30})
+    desk.tick()
+    first = [decode(m)["unit_id"] for m in t.sent]
+    again, _, _ = make_desk(tmp_path, divisions, transport=t)       # the process restarted
+    assert again.controller.budget.left(1000) == 0
+    again.tick()
+    assert len(t.sent) == 10                        # the same hour: nothing more
+    again.tick(1001)
+    second = [decode(m)["unit_id"] for m in t.sent[10:]]
+    assert len(second) == 10 and not set(first) & set(second)
+    # the book is saved after every post, not after the pass: a crash mid-pass forgets none
+    saves = []
+    desk3, _, _ = make_desk(tmp_path / "x", divisions[:3], transport=Transport())
+    desk3.call({"action": "move", "state": 1, "to_state": 3, "divisions": 3})
+    desk3.controller.saved = lambda: saves.append(len(desk3.book.at(1).ordered))
+    desk3.tick()
+    assert saves[:3] == [1, 2, 3]
+
+
+def test_530_only_the_divisions_at_the_source_when_the_intent_was_given_are_ordered(tmp_path):
+    here = [div(1, 20), div(2, 21)]
+    neighbours = [div(7, 12), div(8, 12), div(5, 30), div(6, 30)]
+    live = list(here + neighbours)
+    t = Transport()
+    t.guard = {2}                                   # the game refuses one of the two
+    desk, _, clock = make_desk(tmp_path, None, transport=t)
+    desk.controller.divisions = lambda: live
+    ok, text = desk.call({"action": "move", "state": 2, "to_state": 4, "divisions": 5})
+    assert "2 division(s) of yours stand there; 2 are ordered" in text
+    desk.tick()
+    assert sorted(decode(m)["unit_id"] for m in t.sent) == [1, 2]
+    # a later save: state 2 is empty and one order is still owed. The neighbours' divisions are
+    # not taken in its place
+    live[:] = [div(1, 41), div(2, 41), *neighbours]
+    for _ in range(5):
+        clock["hour"] += 1
+        desk.tick()
+    assert {decode(m)["unit_id"] for m in t.sent} == {1, 2}
+    intent = desk.book.at(2)
+    assert intent.status == "done" and intent.ordered == ["1:51"]
+    # an intent on a state nobody stands in or next to has nothing to order: the mod route
+    desk2, posted, _ = make_desk(tmp_path / "b", [div(1, 10)], transport=Transport())
+    ok, text = desk2.call({"action": "move", "state": 4, "to_state": 1, "divisions": 2})
+    assert "no division of yours stands at state 4" in text and flags(posted)[0] == (4, "thin")
+
+
+def test_530_a_pull_back_of_everything_finishes(tmp_path):
+    live = [div(1, 20, org=30), div(2, 21, org=80), div(9, 30)]
+    t = Transport()
+    desk, _, clock = make_desk(tmp_path, None, transport=t)
+    desk.controller.divisions = lambda: live
+    desk.call({"action": "pull_back", "state": 2, "to_state": 3})
+    out = desk.tick()
+    assert [decode(m)["unit_id"] for m in t.sent] == [1, 2]         # the weakest first
+    assert [r["what"] for r in out] == ["posted", "posted", "done"]
+    live[:] = [div(1, 30), div(2, 30), div(9, 30)]                  # they arrived next door
+    clock["hour"] += 1
+    assert desk.tick() == [] and len(t.sent) == 2
+    assert "2 of 2 ordered, no more to give (2 arrived" in desk.listing(live, Layer())
+
+
+def test_530_a_division_the_game_keeps_refusing_is_given_up_and_starves_nobody(tmp_path):
+    divisions = [div(n, 10, org=n) for n in range(1, 14)]
+    t = Transport()
+    t.guard = {11, 12, 13}                          # the three strongest
+    desk, _, clock = make_desk(tmp_path, divisions, transport=t)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 3})
+    for _ in range(6):
+        desk.tick()
+        clock["hour"] += 1
+    asked = [decode(m)["unit_id"] for m in t.sent]
+    # refused once, they go behind the ones not tried: the next three are ordered in hour two
+    assert asked == [13, 12, 11, 10, 9, 8]
+    intent = desk.book.at(1)
+    assert intent.ordered == ["10:51", "9:51", "8:51"] and intent.status == "done"
+    # when nothing else is left a refused division is asked MAX_TRIES times, then given up
+    t2 = Transport()
+    t2.guard = {1}
+    desk2, _, clock2 = make_desk(tmp_path / "b", [div(1, 10)], transport=t2)
+    desk2.call({"action": "move", "state": 1, "to_state": 3, "divisions": 1})
+    for _ in range(8):
+        desk2.tick()
+        clock2["hour"] += 1
+    assert len(t2.sent) == tactical.MAX_TRIES
+    done = rows(tmp_path / "b", "done")
+    assert len(done) == 1 and done[0]["short"] == 1 and desk2.book.at(1).status == "done"
+
+
+def test_530_a_post_with_no_ack_is_not_sent_twice(tmp_path):
+    class Silent(Transport):
+        def acks(self):
+            return []
+
+    t = Silent()
+    desk, _, clock = make_desk(tmp_path, [div(1, 10), div(2, 10)], transport=t)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 2})
+    for _ in range(3):
+        desk.tick()
+        clock["hour"] += 1
+    assert [decode(m)["unit_id"] for m in t.sent] == [1, 2]         # the game may have run them
+    assert [r["what"] for r in rows(tmp_path) if "division" in r] == ["posted, no ack"] * 2
+
+
+def test_530_the_same_intent_again_changes_nothing(tmp_path):
+    divisions = [div(n, 10, org=n) for n in range(1, 13)]
+    t = Transport()
+    desk, posted, clock = make_desk(tmp_path, divisions, transport=t)
+    move = {"action": "move", "state": 1, "to_state": 3, "divisions": 3}
+    for _ in range(3):
+        ok, text = desk.call(move)
+        desk.tick()
+        clock["hour"] += 1
+    assert "already stands (i1); nothing changed" in text
+    assert [decode(m)["unit_id"] for m in t.sent] == [12, 11, 10]
+    assert flags(posted) == [(3, "reinforce")] and [i.id for i in desk.book.intents] == ["i1"]
+    desk.call({**move, "divisions": 4})             # a different count is a new intent
+    assert [i.id for i in desk.book.intents] == ["i2"]
+
+
+def test_530_clearing_or_replacing_an_intent_clears_the_flags_it_left_elsewhere(tmp_path):
+    desk, posted, _ = make_desk(tmp_path, None)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 2})
+    desk.call({"action": "clear", "state": 1})
+    assert flags(posted) == [(1, "thin"), (3, "reinforce"), (1, "clear"), (3, "clear")]
+    # replaced by a hold: the reinforce at 3 goes, the hold takes state 1
+    del posted[:]
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 2})
+    desk.call({"action": "hold", "state": 1})
+    assert flags(posted) == [(1, "thin"), (3, "reinforce"), (1, "hold"), (3, "clear")]
+    # a posture the plan or another intent has put at 3 since is not cleared with it
+    desk2, posted2, _ = make_desk(tmp_path / "b", None)
+    desk2.call({"action": "move", "state": 1, "to_state": 3, "divisions": 2})
+    desk2.call({"action": "attack", "state": 3})
+    desk2.call({"action": "clear", "state": 1})
+    assert flags(posted2) == [(1, "thin"), (3, "reinforce"), (3, "attack"), (1, "clear")]
+    # a pull back replaced by a command-route move: the withdraw does not stay on the source
+    t = Transport()
+    desk3, posted3, _ = make_desk(tmp_path / "c", [div(1, 10)], transport=t)
+    desk3.call({"action": "pull_back", "state": 1})
+    desk3.call({"action": "move", "state": 1, "to_state": 3, "divisions": 1})
+    assert flags(posted3) == [(1, "withdraw"), (3, "reinforce"), (1, "clear")]
+
+
+def test_530_an_order_the_delivery_sends_to_the_plan_is_reported_as_not_in_force(tmp_path):
+    def deliver(order):
+        return Delivered("plan", True, text="set_front_order goes into the plan: ack ok=0")
+
+    desk = front_intent.FrontDesk("GER", tmp_path, deliver=deliver)
+    ok, text = desk.call({"action": "pull_back", "state": 205})
+    assert ok and "set_front_order state 205 withdraw: NOT in force" in text
+    assert "in a rule" in text
+    assert desk.book.at(205).posts[0]["ok"] is False
+
+
+def test_530_a_route_that_goes_down_mid_intent_is_logged_once_and_falls_back(tmp_path):
+    divisions = [div(n, 10) for n in range(1, 21)]
+    t = Transport()
+    desk, posted, clock = make_desk(tmp_path, divisions, transport=t)
+    desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 20})
+    desk.tick()
+    assert len(t.sent) == 10
+    t.matched = False                               # the game was relaunched without the DLL
+    clock["hour"] += 1
+    for _ in range(50):
+        desk.tick()
+    assert len(rows(tmp_path, "skipped")) == 1 and len(t.sent) == 10
+    intent = desk.book.at(1)
+    assert intent.route == "mod" and len(intent.ordered) == 10
+    assert flags(posted) == [(3, "reinforce"), (1, "thin")]         # the rest by steering
+    assert "10 of 20 ordered" in desk.listing() and "by steering the game's AI" in desk.listing()
+
+
+def _bare_responder(tmp_path, plan=None, log_text=None):
+    """A Responder with only what the front wiring reads (as test_349_review builds them)."""
+    from hoi4_harness.responder import Responder
+
+    r = Responder.__new__(Responder)
+    r.tag, r.run_dir, r.plan = "GER", tmp_path, plan or {"rules": []}
+    r.sight = None
+    log = None
+    if log_text is not None:
+        log = tmp_path / "game.log"
+        log.write_text(log_text, encoding="utf-8")
+    r.news = SimpleNamespace(path=log, date="1941-06-22")
+    r._log = lambda text: None
+    return r
+
+
+def test_530_the_responder_reads_the_hour_the_plan_and_a_fresh_save_only(tmp_path):
+    from hoi4_harness import watch
+
+    plan = {"rules": [{"id": "a", "do": [
+        {"name": "set_front_order", "arguments": {"state": "64", "order": "push"}},
+        {"name": "set_front_order", "arguments": {"state": 65, "order": "clear"}},
+        {"name": "set_front_order", "arguments": {"state": "Moselland", "order": "hold"}},
+        {"name": "steer_production", "arguments": {"id": "infantry"}}]}]}
+    r = _bare_responder(tmp_path, plan, "[12:00:01][1941.6.22.14] LLMB|v5|tick\n")
+    assert r._front_standing() == {"64": "push"}
+    assert r._front_now()[1] == watch.game_hour("1941.6.22.14")
+    # a log whose tail has no stamp: the hour is unknown, not the day's midnight
+    (tmp_path / "game.log").write_text("no stamp here\n" * 10, encoding="utf-8")
+    assert r._front_now()[1] is None
+    assert r._own_divisions() is None and r._map_layer() is None    # no sight
+    (tmp_path / "game.log").write_text("[12:00:01][1941.6.22.14] x\n", encoding="utf-8")
+    pic = SimpleNamespace(date="1941-06-20", own=[div(1, 10)])
+    own = SimpleNamespace(observer=SimpleNamespace(picture=lambda state: pic), _state=lambda: None,
+                          layer="LAYER")
+    r.sight = SimpleNamespace(own=own)
+    assert [d.key for d in r._own_divisions()] == ["1:51"] and r._map_layer() == "LAYER"
+    pic.date = "1941-06-01"                         # three weeks behind the game: not acted on
+    assert r._own_divisions() is None
+
+
+def test_530_the_responder_ticks_the_controller_only_while_orders_are_owed(tmp_path):
+    r = _bare_responder(tmp_path, log_text="[12:00:01][1941.6.22.14] x\n")
+    assert r.fronts_tick() is None                  # built without the desk: no error, no thread
+    t = Transport()
+    divisions = [div(1, 10), div(2, 10)]
+    r.fronts = front_intent.FrontDesk(
+        "GER", tmp_path, deliver=lambda order: Delivered("live", True), command=route(t),
+        divisions=lambda: divisions, layer=Layer(), standing=r._front_standing, now=r._front_now)
+    assert r.fronts_tick() is None                  # no intent yet
+    r.fronts.call({"action": "move", "state": 1, "to_state": 3, "divisions": 2})
+    thread = r.fronts_tick()
+    thread.join(10)
+    assert len(t.sent) == 2 and r.fronts.book.at(1).status == "done"
+    assert r.fronts_tick() is None                  # nothing owed: no thread, no clock read
+    mod_only = _bare_responder(tmp_path / "m")
+    mod_only.fronts = front_intent.FrontDesk("GER", tmp_path / "m", deliver=lambda o: None)
+    assert mod_only.fronts_tick() is None           # no command route: never ticks

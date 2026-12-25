@@ -1158,57 +1158,68 @@ class Responder:
 
     # --- the front intents (#530) ---------------------------------------------------------------
 
+    #: A save older than this many game hours does not say where the divisions stand now
+    #: (micro/assist.py FRESH_DAYS, the same hazard): no unit orders from it.
+    FRONT_SAVE_HOURS = 240
+
     def _own_divisions(self) -> list | None:
-        """The own divisions of the newest save the sight has read, None before the first."""
-        own = getattr(self.sight, "own", None) if self.sight is not None else None
+        """The own divisions of the newest save the sight has read; None before the first, and
+        when that save is more than FRONT_SAVE_HOURS behind the game."""
+        from . import watch as watch_mod
+
+        own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
         observer = getattr(own, "observer", None)
         if observer is None:
             return None
         pic = observer.picture(own._state())
-        return list(pic.own) if pic is not None else None
+        if pic is None:
+            return None
+        saved, now = watch_mod.game_hour(pic.date), self._front_now()[1]
+        if saved is None or now is None or now - saved > self.FRONT_SAVE_HOURS:
+            return None
+        return list(pic.own)
 
     def _map_layer(self):
-        own = getattr(self.sight, "own", None) if self.sight is not None else None
+        own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
         return getattr(own, "layer", None)
 
     def _front_standing(self) -> dict[str, str]:
-        """The front orders in force, state -> order: the plan's set_front_order orders, then
-        what the front intents posted."""
+        """The plan's front orders, state -> order (the intents' own are the desk's to know)."""
         out: dict[str, str] = {}
-        for rule in (self.plan or {}).get("rules") or []:
+        for rule in (getattr(self, "plan", None) or {}).get("rules") or []:
             for order in (rule.get("do") or []) if isinstance(rule, dict) else []:
                 args = order.get("arguments") if isinstance(order, dict) else None
                 if (isinstance(args, dict) and order.get("name") == "set_front_order"
                         and str(args.get("state", "")).isdigit()):
                     out[str(args["state"])] = str(args.get("order"))
-        if self.fronts is not None:
-            for intent in self.fronts.book.intents:
-                for post in intent.posts:
-                    if post.get("ok"):
-                        out[str(post["state"])] = post["order"]
         return {k: v for k, v in out.items() if v != "clear"}
 
     def _front_now(self) -> tuple[str | None, int | None]:
+        """``(date, hour)``: the hour from game.log's newest stamp. With a log and no stamp in
+        its tail the hour is not known (None), never the day's midnight: the controller's caps
+        are counted per hour."""
         from . import watch as watch_mod
 
         log = self._game_log()
         date = self._order_date()
-        hour = watch_mod.log_hour(log) if log else None
-        return date, hour if hour is not None else watch_mod.game_hour(date)
+        if log:
+            return date, watch_mod.log_hour(log)
+        return date, watch_mod.game_hour(date)
 
     def fronts_tick(self) -> threading.Thread | None:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
-        time, and only when an intent has unit orders owed."""
-        if self.fronts is None or not self.fronts.controller.available():
+        time, and only while an intent has unit orders owed."""
+        fronts = getattr(self, "fronts", None)
+        if fronts is None or not fronts.controller.available() or not fronts.owed():
             return None
-        last = self._fronts_thread
+        last = getattr(self, "_fronts_thread", None)
         if last is not None and last.is_alive():
             return last
 
         def run() -> None:
             try:
-                rows = self.fronts.tick()
-                posted = sum(1 for r in rows if r.get("what") == "posted")
+                rows = fronts.tick()
+                posted = sum(1 for r in rows if str(r.get("what", "")).startswith("posted"))
                 if posted:
                     self._log(f"responder {self.tag}: front intents: {posted} unit order(s) posted")
             except Exception as exc:  # noqa: BLE001 - the controller must never kill its thread

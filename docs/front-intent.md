@@ -48,7 +48,16 @@ divisions the AI keeps on a stretch through `front_unit_request`, which takes ne
 | `thin` | -50 | none |
 | `reinforce` | +150 | none |
 
-The mod route cannot count. It shifts the AI's allocation, over days.
+The mod route cannot count. It shifts the AI's allocation, over days. The three orders attach to
+the front the flagged state lies on, so a mod-route `move` only means something between two
+fronts: on one front against one enemy the -50 and the +150 land on the same front.
+
+A post the live channel does not take (the game's guard, a mod installed before these orders)
+is reported to the model as not in force. The desk keeps no plan rule for it; the model is told
+to give it as `set_front_order` in a rule if it wants the plan to carry it.
+
+Clearing or replacing an intent clears the flags it left on other states (a move's `reinforce`
+at its destination), unless the plan or another intent has put a posture there since.
 
 **The command route** adds unit commands for `move` and `pull_back` with a `to_state`
 (micro/tactical.py). The controller reads the country's divisions from the newest save, picks the
@@ -61,8 +70,8 @@ that no longer exists is refused by the command's own check.
 The mod-route orders are posted on the command route too. The country is run by the game's AI,
 and a division moved against the allocator's wishes is marched back.
 
-The command route is used when a command route was given for `fronts`, a save has been read, and
-the intent names a destination. If the DLL then refuses (not ready, signatures unmatched, a layout
+The command route is used when a command route was given for `fronts`, a fresh save names
+divisions at the source, and the intent names a destination. If the DLL then refuses (not ready, signatures unmatched, a layout
 the rig has not confirmed), the intent falls back to the mod route and the reason is logged. Today
 every unit layout is `status: static`, so a session uses the mod route until the rig confirms
 them; `play-ai` passes no command route yet (the session-level DLL attach is #502).
@@ -71,9 +80,18 @@ them; `play-ai` passes no command route yet (the session-level DLL attach is #50
 
 - At most 10 unit orders per in-game hour per country.
 - At most one order per division per in-game hour.
-- An intent orders each division once. Two intents never order the same division.
+- The caps are kept in `<run_dir>/micro_budget.json`, so a restart inside an hour does not open a
+  second budget. The hour only moves forward: a reading a little behind (a stale tail of game.log)
+  is the same hour, and only one more than 48 hours behind counts as a reload. With a log and no
+  stamped line in its tail the hour is unknown and nothing is posted.
+- An intent orders only the divisions that stood at its source when it was given, each once. Two
+  intents never order the same division. The same intent given again changes nothing.
 - An order over a limit waits for a later hour.
-- A refusal by the game's own check is recorded as the game's and not asked again that hour.
+- A refusal by the game's own check is recorded as the game's, is not asked again that hour, goes
+  behind the divisions not yet tried, and is given up after three refusals.
+- A post with no ack counts as given: the game may have run it, so it is not sent twice.
+- The save the divisions come from must be at most 10 game days behind the game. An older one
+  names no divisions, and the intent goes by the mod route.
 - The controller can build two commands, the move and the redeployment. It has no pause or speed
   command.
 

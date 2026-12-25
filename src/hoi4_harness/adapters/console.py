@@ -880,8 +880,8 @@ class ConsoleChannel:
 
         order = str(args["order"]).lower()
         if order not in (*front_orders.ALL_ORDERS, "clear"):
-            raise Refused(f"{order!r} is not a front order (push, attack, probe, hold, reserve, "
-                          "invade, clear)")
+            raise Refused(f"{order!r} is not a front order "
+                          f"({', '.join((*front_orders.ALL_ORDERS, 'clear'))})")
         index = self._need_index("finding the state")
         found = index.resolve_state(str(args["state"]))
         if found is None or not str(found.id).isdigit():

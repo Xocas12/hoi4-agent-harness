@@ -72,8 +72,8 @@ def main(argv: list[str]) -> int:
     channel = cmdchannel.CommandChannel(transport, dll, _injected=True)
 
     def now():
-        hour = watch.log_hour(a.game_log) if a.game_log else None
-        return None, hour if hour is not None else 0
+        # with a log and no stamp in its tail the hour is unknown, and the controller waits
+        return None, watch.log_hour(a.game_log) if a.game_log else 0
 
     def deliver(order):
         print("mod route (not delivered by this probe):", json.dumps(order))
@@ -92,7 +92,7 @@ def main(argv: list[str]) -> int:
     deadline = time.monotonic() + 600
     while len(seen) < a.hours and time.monotonic() < deadline:
         hour = now()[1]
-        if hour not in seen:
+        if hour is not None and hour not in seen:
             seen.add(hour)
             for row in desk.tick(hour):
                 print(json.dumps(row, sort_keys=True))

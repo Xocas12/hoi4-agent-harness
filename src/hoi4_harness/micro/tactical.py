@@ -15,13 +15,16 @@ Limits (docs/llm-control-design.md), held here and nowhere else:
 
 * at most ``per_hour`` (10) unit orders per in-game hour for the country;
 * at most one order per division per in-game hour;
-* an intent orders each division once. If the game's AI sends it back, the controller does not
+* an intent orders only the divisions that stood at its source when it was given, each once,
+  and gives one up after three refusals. If the game's AI sends it back, the controller does not
   fight for it: ``outcomes`` reports it, and the mod-route steering (front_orders ``withdraw``,
   ``thin``, ``reinforce``) is what makes the AI's allocator agree with the move;
 * nothing here pauses the game or changes its speed: the only commands it can build are the two
   in ``COMMANDS``.
 
-An order over a limit waits for a later hour. Every post, deferral, refusal and skipped tick is a
+The caps are kept in ``<run_dir>/micro_budget.json``, so a restart inside an hour does not
+start a second budget, and the hour only moves forward (``HourBudget``). An order over a limit
+waits for a later hour. Every post, deferral, refusal and skipped tick is a
 row in ``<run_dir>/micro_decisions.jsonl`` (``controller: "tactical"``), the file the other micro
 controllers write.
 
@@ -74,27 +77,57 @@ class Posted:
 
     ok: bool
     guard: bool = False
+    #: Sent, and no ack came back in time: the game may still have run it.
+    pending: bool = False
     unavailable: bool = False
     text: str = ""
 
 
 class HourBudget:
-    """The two caps, counted per in-game hour. A clock that goes backwards (a reload) starts a
-    new hour: nothing posted before the reload counts against it."""
+    """The two caps, counted per in-game hour and kept in ``<run_dir>/micro_budget.json``, so a
+    restart inside an hour does not start a second budget.
 
-    def __init__(self, per_hour: int = PER_HOUR):
+    The hour only moves forward. A reading a little behind the current hour (a stale tail of
+    game.log, a date without its hour) is the current hour still; only one more than
+    ``RELOAD_HOURS`` behind is a reload, which starts a new hour."""
+
+    FILE = "micro_budget.json"
+    RELOAD_HOURS = 48
+
+    def __init__(self, per_hour: int = PER_HOUR, run_dir: Path | None = None):
         self.per_hour = max(0, int(per_hour))
+        self.path = Path(run_dir) / self.FILE if run_dir else None
         self.hour: int | None = None
         self.count = 0
         self.divisions: set[str] = set()
+        if self.path is not None and self.path.is_file():
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                self.hour, self.count = int(raw["hour"]), int(raw["count"])
+                self.divisions = {str(k) for k in raw.get("divisions", ())}
+            except (OSError, ValueError, TypeError, KeyError):
+                self.hour, self.count, self.divisions = None, 0, set()
 
-    def _roll(self, hour: int) -> None:
-        if hour != self.hour:
-            self.hour, self.count, self.divisions = hour, 0, set()
+    def at(self, hour: int) -> int:
+        """The hour the caps are counted in for a reading of ``hour``."""
+        if self.hour is None or hour > self.hour or self.hour - hour > self.RELOAD_HOURS:
+            self.hour, self.count, self.divisions = int(hour), 0, set()
+            self._save()
+        return self.hour
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps({"hour": self.hour, "count": self.count,
+                                             "divisions": sorted(self.divisions)}), encoding="utf-8")
+        except OSError:
+            pass
 
     def refusal(self, hour: int, division: str) -> str | None:
         """Why this division cannot be ordered in ``hour``, None when it can."""
-        self._roll(hour)
+        self.at(hour)
         if division in self.divisions:
             return "this division already has an order this hour"
         if self.count >= self.per_hour:
@@ -102,12 +135,13 @@ class HourBudget:
         return None
 
     def spend(self, hour: int, division: str) -> None:
-        self._roll(hour)
+        self.at(hour)
         self.count += 1
         self.divisions.add(division)
+        self._save()
 
     def left(self, hour: int) -> int:
-        self._roll(hour)
+        self.at(hour)
         return max(0, self.per_hour - self.count)
 
 
@@ -153,30 +187,53 @@ def destination(divisions: Iterable, state: int, layer) -> int | None:
     return land[0] if land else None
 
 
+#: Times one division is asked for before the intent gives it up (the engine keeps refusing it).
+MAX_TRIES = 3
+
+
+def source_of(intent, divisions: Iterable, layer) -> list[str]:
+    """The keys of the divisions on the front at the intent's state, read once, when the intent
+    is given: later saves show the front emptying, and the controller must not go on to take the
+    neighbours' divisions instead."""
+    return sorted(d.key for d in standing_at(divisions, intent.state, layer)
+                  if d.key and ":" in d.key)
+
+
+def wanted(intent) -> int:
+    """How many divisions the intent moves: its count, or every division of its source."""
+    have = len(intent.source or ())
+    return min(int(intent.divisions), have) if intent.divisions is not None else have
+
+
 def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple[list[UnitOrder], str | None]:
     """``(orders, why_not)``: the unit orders still owed for ``intent``, or the reason it has
-    none. A move takes the divisions with the most organisation (they are going to fight); a pull
-    back takes the weakest first (they need the rest most). Ties go by the handle, so the same
-    save always gives the same orders. ``taken``: divisions another standing intent has ordered,
-    which this one leaves alone (two intents never pull one division two ways)."""
+    none. Only the divisions of ``intent.source`` (``source_of``) are candidates. A move takes
+    the divisions with the most organisation (they are going to fight); a pull back takes the
+    weakest first (they need the rest most); a division the game refused goes behind the ones not
+    yet tried, and is given up after MAX_TRIES. Ties go by the handle, so the same save always
+    gives the same orders. ``taken``: divisions another intent has ordered, which this one leaves
+    alone (two intents never pull one division two ways)."""
     if intent.action not in UNIT_ACTIONS:
         return [], f"{intent.action} is carried out by the game's AI under the front order"
     if intent.to_state is None:
         return [], "no destination state: the game's AI decides where they go"
+    if intent.source is None:
+        return [], "the divisions at the source were never read"
     divs = list(divisions)
-    here = [d for d in standing_at(divs, intent.state, layer) if d.key and ":" in d.key]
     already = set(intent.ordered)
-    want = intent.divisions if intent.divisions is not None else len(here) + len(already)
-    owed = want - len(already)
+    owed = wanted(intent) - len(already)
     if owed <= 0:
-        return [], "every division of this intent has its order"
+        return [], DONE
     target = destination(divs, intent.to_state, layer)
     if target is None:
         return [], f"state {intent.to_state} has no province on this map"
     busy = set(taken) - already
-    pool = [d for d in here if d.key not in already and d.key not in busy]
+    source = set(intent.source)
+    tries = intent.tries
+    pool = [d for d in divs if d.key in source and d.key not in already and d.key not in busy
+            and tries.get(d.key, 0) < MAX_TRIES]
     if not pool:
-        return [], f"no division of yours stands at state {intent.state} in the newest save"
+        return [], DONE
 
     def org(d) -> float:
         return float(d.organisation) if d.organisation is not None else 0.0
@@ -186,11 +243,15 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple
         return int(kind or 0), int(ident)
 
     strongest_first = intent.action == "move"
-    pool.sort(key=lambda d: ((-org(d) if strongest_first else org(d)), handle(d)))
+    pool.sort(key=lambda d: (tries.get(d.key, 0), (-org(d) if strongest_first else org(d)), handle(d)))
     kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
     reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
               f"(intent {intent.id})")
     return [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]], None
+
+
+#: plan's reason when nothing more can be ordered for an intent: it is finished.
+DONE = "no division left to order"
 
 
 def recipe(order: UnitOrder, *, allow_static: bool = False, layouts: dict | None = None):
@@ -286,7 +347,7 @@ def post_via(route: Callable[[dict], object]) -> Callable[[UnitOrder], Posted]:
         if getattr(got, "channel", None) != "live":
             return Posted(False, unavailable=True, text=text)
         return Posted(bool(getattr(got, "ok", False)), guard=bool(getattr(got, "guard", False)),
-                      text=text)
+                      pending=bool(getattr(got, "pending", False)), text=text)
 
     return post
 
@@ -296,16 +357,20 @@ class Controller:
 
     ``post(UnitOrder) -> Posted`` is the command route (``post_via``), or None when there is
     none: then ``tick`` does nothing and says why once. ``divisions() -> list[world.Division] |
-    None`` is the newest save's own divisions, ``layer`` the map (or a callable returning it)."""
+    None`` is the newest save's own divisions (None: no save, or one too old to act on),
+    ``layer`` the map (or a callable returning it). ``saved()`` is called after every post, so
+    a crash mid-pass does not forget which divisions already have their order."""
 
     def __init__(self, tag: str, run_dir: Path | None, *, post: Callable[[UnitOrder], Posted] | None,
                  divisions: Callable[[], list | None], layer=None, per_hour: int = PER_HOUR,
-                 log: Callable[[str], None] | None = None):
+                 log: Callable[[str], None] | None = None,
+                 saved: Callable[[], None] | None = None):
         self.tag = tag.upper()
         self.run_dir = Path(run_dir) if run_dir else None
         self.post, self.divisions, self._layer = post, divisions, layer
-        self.budget = HourBudget(per_hour)
+        self.budget = HourBudget(per_hour, run_dir)
         self.log = log or (lambda text: None)
+        self.saved = saved or (lambda: None)
         #: (intent id, hour) pairs whose deferral is already logged: one row an hour, not one a tick.
         self._deferred: set[tuple[str, int]] = set()
         self._idle: str | None = None
@@ -328,51 +393,60 @@ class Controller:
                 pass
         return row
 
-    def _skip(self, hour: int, why: str) -> list[dict]:
+    def _skip(self, hour: int | None, why: str) -> list[dict]:
+        """A pass that could not run: logged once per reason, not once per tick."""
         if why == self._idle:
             return []
         self._idle = why
         self.log(f"micro {self.tag}: no unit orders: {why}")
         return [self._row(hour, "skipped", reason=why)]
 
+    def _finish(self, hour: int, intent) -> dict:
+        intent.status = "done"
+        short = wanted(intent) - len(intent.ordered)
+        fields = {"intent": intent.id, "divisions": list(intent.ordered)}
+        if short > 0:
+            fields["short"] = short
+            fields["reason"] = (f"{short} could not be ordered (the game refused them, another "
+                                "intent has them, or they are gone)")
+        return self._row(hour, "done", **fields)
+
     def tick(self, hour: int | None, intents: Iterable) -> list[dict]:
         """One pass at in-game ``hour``: post what the caps allow. Returns the rows it logged.
-        ``intents`` are front_intent.Intent; their ``ordered`` lists are updated in place (the
-        caller saves the book when anything was returned)."""
+        ``intents`` are front_intent.Intent; their ``ordered`` and ``tries`` are updated in
+        place."""
         everyone = list(intents)
         work = [i for i in everyone if i.action in UNIT_ACTIONS and i.status == "standing"
                 and i.to_state is not None]
         if not work:
             return []
         if hour is None:
-            return self._skip(-1, "the game hour is not known (no stamped line in game.log)")
+            return self._skip(None, "the game hour is not known (no stamped line in game.log)")
         if self.post is None:
             return self._skip(hour, "no command route (the command DLL is not attached)")
         divisions = self.divisions()
         if divisions is None:
-            return self._skip(hour, "no save read yet: the divisions are not known")
+            return self._skip(hour, "no fresh save: where the divisions stand is not known")
         layer = self.layer
         if layer is None:
             return self._skip(hour, "the map is not loaded: no province to send a division to")
-        self._idle = None
+        hour = self.budget.at(hour)
+        self._deferred = {key for key in self._deferred if key[1] == hour}
         rows: list[dict] = []
         for intent in work:
             # a finished intent's divisions too: the save may still show them at the source
             taken = {key for other in everyone if other is not intent for key in other.ordered}
             orders, why = plan(intent, divisions, layer, taken)
             if not orders:
-                if why and "every division" in why:
-                    intent.status = "done"
-                    rows.append(self._row(hour, "done", intent=intent.id,
-                                          divisions=list(intent.ordered)))
-                elif why and (intent.id, -1) not in self._deferred:
-                    self._deferred.add((intent.id, -1))
-                    rows.append(self._row(hour, "nothing to order", intent=intent.id, reason=why))
+                if why == DONE:
+                    rows.append(self._finish(hour, intent))
+                    self.saved()
+                elif why:
+                    rows += self._skip(hour, f"intent {intent.id}: {why}")
                 continue
             waiting = 0
             for order in orders:
-                refusal = self.budget.refusal(hour, order.division)
-                if refusal is not None:
+                if self.budget.refusal(hour, order.division) is not None:
                     waiting += 1
                     continue
                 posted = self.post(order)
@@ -380,25 +454,29 @@ class Controller:
                     # the route, not the division: nothing was sent, nothing counts against the cap
                     rows += self._skip(hour, f"the command route cannot carry it: {posted.text}")
                     return rows
+                self._idle = None
                 self.budget.spend(hour, order.division)
                 base = {"intent": intent.id, "division": order.division, "province": order.province,
                         "command": COMMANDS[order.kind], "reason": order.reason, "text": posted.text}
-                if posted.guard:
-                    # spent above: the one-per-division cap keeps it from being asked again this hour
-                    rows.append(self._row(hour, "refused by the game", **base))
-                elif posted.ok:
+                if posted.ok or posted.pending:
+                    # no ack is not a refusal: the game may have run it, so it is not sent twice
                     intent.ordered.append(order.division)
-                    rows.append(self._row(hour, "posted", **base))
+                    rows.append(self._row(hour, "posted" if posted.ok else "posted, no ack", **base))
                 else:
-                    rows.append(self._row(hour, "not posted", **base))
+                    # spent above: the one-per-division cap keeps it from being asked again this hour
+                    intent.tries[order.division] = intent.tries.get(order.division, 0) + 1
+                    rows.append(self._row(hour, "refused by the game" if posted.guard
+                                          else "not posted", tries=intent.tries[order.division],
+                                          **base))
+                self.saved()
             if waiting and (intent.id, hour) not in self._deferred:
                 self._deferred.add((intent.id, hour))
                 rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
                                       reason=f"{self.budget.per_hour} unit orders an hour, one per "
                                              f"division: {waiting} wait for a later hour"))
-            if intent.divisions is not None and len(intent.ordered) >= intent.divisions:
-                intent.status = "done"
-                rows.append(self._row(hour, "done", intent=intent.id, divisions=list(intent.ordered)))
+            if not waiting and plan(intent, divisions, layer, taken)[1] == DONE:
+                rows.append(self._finish(hour, intent))
+                self.saved()
         return rows
 
 
