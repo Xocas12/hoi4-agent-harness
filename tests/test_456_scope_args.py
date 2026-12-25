@@ -1,5 +1,5 @@
 """#456: with HOI4_MB_SCOPE_ARGS=1, ops 13 and 14 read their state from the mailbox cell as a scope:
-one leaf per other argument instead of one per id. Off by default. Op 24 keeps one leaf per
+one leaf per other argument instead of one per id. On by default (0 turns it off). Op 24 keeps one leaf per
 province with the switch on too: rehearsal 8 showed 1.20 takes no variable for ``province =``
 (error.log "Malformed token: var:ROOT.llmb_mb_a0"), and the fake VM now rejects that form the same
 way. Every post runs what the per-id leaf ran, with the id read from its cell: checked in the fake
@@ -99,9 +99,17 @@ def _both(monkeypatch):
     return off, grids, on_ops, on
 
 
-def test_456_the_switch_is_off_by_default_and_off_writes_the_per_id_tree(monkeypatch):
+def test_456_the_switch_is_on_by_default(monkeypatch):
     monkeypatch.delenv(mb_ops.SCOPE_ARGS_ENV, raising=False)
+    assert mb_ops.scope_args_on()
+    monkeypatch.setenv(mb_ops.SCOPE_ARGS_ENV, "1")
+    assert mb_ops.scope_args_on()
+    monkeypatch.setenv(mb_ops.SCOPE_ARGS_ENV, "0")
     assert not mb_ops.scope_args_on()
+
+
+def test_456_off_writes_the_per_id_tree(monkeypatch):
+    monkeypatch.setenv(mb_ops.SCOPE_ARGS_ENV, "0")
     ops = [op for op in mb_ops.core_ops(_fake_body) if op.op in ALL_OPS]
     assert not any(a.scope for op in ops for a in op.args_schema)
     text = mb_ops.dispatch_text("GER", ops, _tables())
