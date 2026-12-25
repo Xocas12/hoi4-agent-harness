@@ -2150,8 +2150,13 @@ def end_campaign() -> None:
     CAMPAIGN = None
 
 
-def _same_day(a: str | None, b: str | None) -> bool:
-    return bool(a and b) and _date_key(a)[:3] == _date_key(b)[:3]
+def started_from(saved: str | None, loaded: str | None) -> bool:
+    """Whether a save dated ``saved`` can be the save the game was loaded from when the log's
+    first date of that load is ``loaded``: the same day, or up to RELOAD_SLACK_DAYS before it (the
+    mod's first line of a load can come a day or two after the save's date: rehearsal 9 loaded a
+    1939-08-15 save and logged 08-16 first, #558). Never a save dated after the load."""
+    gap = _days(saved, loaded) if saved and loaded else None
+    return gap is not None and 0 <= gap <= RELOAD_SLACK_DAYS
 
 
 def fits(saved: str | None, mtime: float | None, game_date: str | None,
@@ -2160,14 +2165,15 @@ def fits(saved: str | None, mtime: float | None, game_date: str | None,
     running campaign.
 
     With a session (``campaign``): a save written before the session began is only this game's
-    when its date is the date the log shows the game was loaded at ("Continue" / "Load"), and it
-    may not be dated after the log's date at all. A save written during the session may run up to
+    when it is the save the last load of this session started from ("Continue" / "Load"): dated
+    the day the log shows that load at or up to RELOAD_SLACK_DAYS before it (started_from), and
+    never after the log's date. A save written during the session may run up to
     LOG_LAG_DAYS ahead of the log (the log's date moves on a telemetry tick). Without a session
     only the date bounds apply. Either way not more than STALE_DAYS before the game's date."""
     fresh = True
     if campaign is not None:
         fresh = mtime is not None and mtime >= campaign.started
-        if not fresh and not _same_day(saved, campaign.loaded()):
+        if not fresh and not started_from(saved, campaign.loaded()):
             return False
     if game_date and saved:
         gap = _days(saved, game_date)
@@ -2189,12 +2195,15 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
                 campaign: Campaign | None = None) -> Path | None:
     """The newest text save that belongs to this moment of this campaign: written last, and
     fits() the game's date and the running session (``campaign``, by default CAMPAIGN), and
-    (when known) the same player."""
+    (when known) the same player. A save written during the session always comes first; of the
+    saves written before it that may be the one the game was loaded from, the one dated nearest
+    the load day (an exact-day save over one two days older, whatever was written last)."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
 
     campaign = campaign if campaign is not None else CAMPAIGN
+    start: tuple[int, Path] | None = None
     for path, mtime in save_files(Path(save_dir))[:6]:
         head = _head(path)
         if head is None or not head.startswith("HOI4txt"):
@@ -2207,8 +2216,12 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
                 continue
         if not fits(saved, mtime, game_date, campaign):
             continue
-        return path
-    return None
+        if campaign is None or (mtime is not None and mtime >= campaign.started):
+            return path
+        gap = _days(saved, campaign.loaded()) if saved else None
+        if start is None or (gap is not None and gap < start[0]):
+            start = (gap if gap is not None else RELOAD_SLACK_DAYS + 1, path)
+    return start[1] if start is not None else None
 
 
 def _days(a: str, b: str) -> int | None:
