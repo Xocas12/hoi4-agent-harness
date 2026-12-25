@@ -1,0 +1,18 @@
+{
+  "me": "HAI",
+  "ais": [
+    "GER"
+  ],
+  "spectate": false,
+  "vanilla": true,
+  "mods": [],
+  "playset_hash": "71348aa14d77388d",
+  "decide": {
+    "focus": "llm",
+    "events": "llm",
+    "diplomacy": "llm",
+    "production": "llm",
+    "prototypes": "llm"
+  },
+  "started": 1798190108.6254983
+}
