@@ -66,8 +66,10 @@ from . import (
     chat_facts,
     goal_review,
     manpower_words,
+    plan_commit,
     plan_readback,
     prelook,
+    rules_diff,
     surrender,
     tools,
     war_ledger,
@@ -482,6 +484,29 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
     return make
 
 
+#: Where the plan in force goes in a plan prompt's head; filled once the process is known (#595).
+_RULES_MARK = "\x00rules\x00"
+
+
+def _turn_measures(reply, prompt: str, rules_text: str, starts, session) -> dict:
+    """What a plan turn's ``decided`` mark records besides its seconds (#595): round trips, tool
+    calls by name, time to the first event, context tokens, whether a process was started for
+    it, and the prompt's size."""
+    calls: dict[str, int] = {}
+    for call in getattr(reply, "tool_calls", None) or []:
+        name = str(call[0] if isinstance(call, (tuple, list)) and call else call)
+        name = name.rsplit("__", 1)[-1]
+        calls[name] = calls.get(name, 0) + 1
+    after = getattr(session, "starts", None)
+    out = {"turns": getattr(reply, "turns", None), "tools": calls,
+           "first_event_s": getattr(reply, "first_event_s", None),
+           "context_tokens": getattr(reply, "context_tokens", None),
+           "prompt_chars": len(prompt), "rules_chars": len(rules_text)}
+    if isinstance(starts, int) and isinstance(after, int):
+        out["cold"] = after != starts
+    return {k: v for k, v in out.items() if v is not None}
+
+
 class _ReservedCredit:
     """The chat policy, except that the first line it lets through skips the credit check: the
     reserved credit of a speak turn on a key event about the person's country."""
@@ -620,6 +645,11 @@ class Responder:
         self._tree_at = float("-inf")
         self._consumer: threading.Thread | None = None
         self._tier_sid: dict[str, object] = {}
+        #: The plan in force as last sent to the plan process: the changes only to a warm one (#595).
+        self._rules_diff = rules_diff.RulesDiff()
+        #: The launch files written off the plan turn while the game runs (#595).
+        self._committer = plan_commit.Committer(self._write_plan_files, log=self._log,
+                                                name=f"plan-commit-{self.tag}")
         #: Per role, the facts its last prompt showed (chat_facts.py checks a line against them),
         #: and the front history read for the progress lines (file mtime, FrontHistory).
         self._facts: dict[str, str] = {}
@@ -802,7 +832,10 @@ class Responder:
             "never with a leading slash or an absolute path.\n\n"
             "You steer the country with rules: when a condition holds, orders run. Use the tools "
             "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
-            "drop_rule takes one out, plan shows the plan in force. A staged rule is not done: "
+            "drop_rule takes one out, plan shows the plan in force"
+            + (", game_clock pauses the game or sets its speed"
+               if getattr(self, "clock_tool", None) is not None else "")
+            + ". A staged rule is not done: "
             + self._timing_text()
             + " An order is done when you are told it ran. " + baked.REPLAN_TEXT + "\n\n"
             + CHAT_TEXT.replace("{whom}", whom)
@@ -1113,12 +1146,21 @@ class Responder:
     def _commit_plan(self, plan: dict) -> list[str]:
         """Compile, install (the files the next launch reads) and save ``plan``. Only the plan
         files: the live op tables are never reinstalled mid-run (#349: a changed table would
-        change what every op number means)."""
+        change what every op number means). While the game runs those files wait for the next
+        launch, so they are written in the background (plan_commit, #595: 13 to 40 s a turn) and
+        what the compile left out reaches the next plan prompt; this returns at once."""
         # #516: an order a later one replaced, from any rule, is no longer in force
         plan = {**plan, "rules": plan_readback.dedupe([dict(r) if isinstance(r, dict) else r
                                                        for r in plan.get("rules") or []])}
-        compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
         self.plan = plan
+        committer = getattr(self, "_committer", None)
+        if self.live and committer is not None:
+            committer.submit(json.loads(json.dumps(plan)))
+            return []
+        return self._write_plan_files(plan)
+
+    def _write_plan_files(self, plan: dict) -> list[str]:
+        compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
         if self.mod_dir is not None:
             baked.install(compiled, self.mod_dir, self.tag)
             if self.live:
@@ -1811,6 +1853,25 @@ class Responder:
         sid = (id(session), getattr(session, "starts", 0))
         self._tier_sid[role] = sid
         return sid
+
+    def _rules_after(self, used, reply) -> None:
+        """The plan in force as sent this turn: keyed on the process that answered, or sent whole
+        next time (rules_diff.RulesDiff.after)."""
+        session = self.plan_session
+        alive = getattr(session, "alive", False) is True
+        now = (id(session), getattr(session, "starts", 0)) if alive else None
+        failed = bool(getattr(reply, "timed_out", False) or getattr(reply, "is_error", False))
+        self._rules_diff.after("plan", used, now, failed)
+
+    def _late_refused_text(self) -> str:
+        """What the background write of the launch files left out since the last plan prompt
+        (#595); '' for nothing."""
+        committer = getattr(self, "_committer", None)
+        refused = committer.take_refused() if committer is not None else []
+        if not refused:
+            return ""
+        return ("\nLeft out of the plan files for the next launch (written after your last turn): "
+                + "; ".join(refused[:12]))
 
     def _tier_after(self, role: str, reply, failed: bool = False) -> None:
         """After a turn: a diff that reached another process than the one it was cut for, or a
@@ -3132,7 +3193,7 @@ class Responder:
                                + "; ".join(held))
         if job.more:
             job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
-        rules = json.dumps(plan_readback.prompt_rules(self.plan.get("rules") or []), ensure_ascii=False)
+        rules = plan_readback.prompt_rules(self.plan.get("rules") or [])
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
         known = self.chat.log.messages()
         shown_id = known[-1].id if known else 0
@@ -3147,9 +3208,10 @@ class Responder:
             + (("\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:20]))
                if job.alerts else "")
             + "\n\nThe chat (newest last):\n" + ("\n".join(self._history()) or "(empty)")
-            + f"\n\nYour plan in force: {rules}\nSummary: {self.plan.get('summary', '')}"
+            + "\n\n" + _RULES_MARK + f"\nSummary: {self.plan.get('summary', '')}"
             + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
-            + self._plan_done_line(self._now_date()))
+            + self._plan_done_line(self._now_date())
+            + self._late_refused_text())
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour)
@@ -3158,7 +3220,10 @@ class Responder:
             # ask would otherwise start a fresh process and hand it only the diff.
             with self._turn_lock("plan"):
                 tree = self._tree_text("plan")
-                prompt = (head + ("\n\n" + tree if tree else "")
+                rules_sid = self._session_id("plan")
+                rules_text = self._rules_diff.push("plan", rules, rules_sid)
+                starts = getattr(self.plan_session, "starts", None)
+                prompt = (head.replace(_RULES_MARK, rules_text, 1) + ("\n\n" + tree if tree else "")
                           + ("\n\n" + self._review_text(job.reviews) if job.reviews else "")
                           + "\n\nRead what you need, check and stage your rules, and reply with the "
                             "JSON object. " + baked.REPLAN_TEXT + "Put in messages whatever you want "
@@ -3171,10 +3236,13 @@ class Responder:
                 reply = self.plan_session.ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             self._tier_after("plan", None, failed=True)
+            self._rules_diff.forget("plan")
             raise
         self._tier_after("plan", reply)
+        self._rules_after(rules_sid, reply)
         self.mark("decided", timed_out=bool(getattr(reply, "timed_out", False)),
-                  error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None))
+                  error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None),
+                  **_turn_measures(reply, prompt, rules_text, starts, self.plan_session))
         self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
                            "timed_out": getattr(reply, "timed_out", False)})
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
@@ -3192,8 +3260,10 @@ class Responder:
         if self.clock_hold is not None:
             # the mod reads its orders on the game's hourly tick: they need the clock to run
             self.clock_hold.applying()
+        started = time.monotonic()
         result.applied = self.apply(self.plan_host, "plan job")
-        self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12])
+        self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12],
+                  apply_s=round(time.monotonic() - started, 3))
         if answer.get("summary"):
             with self._plan_lock:
                 self.plan = {**self.plan, "summary": str(answer["summary"])}
@@ -3962,6 +4032,9 @@ class Responder:
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
+        committer = getattr(self, "_committer", None)
+        if committer is not None and not committer.close():
+            self._log(f"responder {self.tag}: the plan files were still being written at close")
         for clock_part in (self.clock_peek, self.clock_hold, self.clock_tool):
             try:
                 if clock_part is not None:

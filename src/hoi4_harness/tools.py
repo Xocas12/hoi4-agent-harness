@@ -523,9 +523,12 @@ def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
                                  "do": {"type": "array", "items": item, "minItems": 1},
                                  "why": {"type": "string"}},
                   "required": ["id", "do"], "additionalProperties": False}),
-        ToolSpec("drop_rule", f"Take a rule out of {tag}'s plan by id.",
-                 {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"],
-                  "additionalProperties": False}),
+        ToolSpec("drop_rule", f"Take rules out of {tag}'s plan by id: id=<one id>, or ids=[...] for "
+                              "several in one call (each answered on its own line).",
+                 {"type": "object", "properties": {"id": {"type": "string"},
+                                                   "ids": {"type": "array", "items": {"type": "string"},
+                                                           "minItems": 1, "maxItems": 40}},
+                  "required": [], "additionalProperties": False}),
         ToolSpec("plan", f"{tag}'s plan: the rules in force, the ones staged or dropped this turn, "
                          "what was refused, and when changes take effect.",
                  {"type": "object", "properties": {}, "required": [], "additionalProperties": False}),
@@ -578,13 +581,14 @@ WATCH = ToolSpec(
 
 GAME_CLOCK = ToolSpec(
     "game_clock",
-    "The game's clock (#481), yours in this session because no person owns it: action=status "
-    "(paused or running, and the speed), action=pause seconds=<1-600> (the game runs again by "
-    "itself after that, or on resume), action=resume, action=set_speed speed=<1 slowest .. 5>. It "
-    "acts at once, not through a rule. The harness already pauses the game while you decide and "
-    "runs it again when your orders are in; use this for the pace of the game itself (slower in "
-    "a battle you want to follow, faster in a quiet year). While the game is paused no order "
-    "reaches it: a pause you ask for also holds your own orders until it ends.",
+    "The game's clock. It is offered only when no person owns the clock. action=status (paused or "
+    "running, and the speed), action=pause seconds=<1-600> (the game runs again by itself after "
+    "that, or on resume), action=resume, action=set_speed speed=<1 slowest .. 5>. It acts at once, "
+    "not through a rule. Measured speeds: 1 = 0.5, 2 = 1.6, 3 = 3.2, 4 = 5.4, 5 = 9.0 game hours a "
+    "second. The harness pauses the game from the start of each planning turn and each decision "
+    "until its orders are applied, and runs it at speed 1 while they are delivered; resume is "
+    "refused while any country decides. While the game is paused no order reaches it: a pause you "
+    "ask for also holds your own orders until it ends.",
     {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["status", "pause", "resume", "set_speed"]},
         "speed": {"type": "integer", "minimum": 1, "maximum": 5},
@@ -940,7 +944,18 @@ class ToolHost:
         return outcomes
 
     def _drop_rule(self, args: dict) -> Outcome:
-        rid = args["id"]
+        ids = ([args["id"]] if "id" in args else []) + list(args.get("ids") or [])
+        if not ids:
+            return Outcome("drop_rule takes id=<rule id> or ids=[<rule id>, ...]", True)
+        if len(ids) == 1:
+            return self._drop_one(str(ids[0]))
+        # Several in one call (#595): one round trip of the model instead of one per rule.
+        outs = [self._drop_one(str(rid)) for rid in dict.fromkeys(ids)]
+        dropped = [o.data["dropped"] for o in outs if not o.is_error]
+        return Outcome("\n".join(o.text for o in outs), not dropped,
+                       {"dropped": dropped} if dropped else {})
+
+    def _drop_one(self, rid: str) -> Outcome:
         known = {str(r.get("id")) for r in self._current().get("rules") or [] if isinstance(r, dict)}
         if rid not in known and rid not in self.staged:
             return Outcome(f"there is no rule {rid!r} in the plan; the ids are "
