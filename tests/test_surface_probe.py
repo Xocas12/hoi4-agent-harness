@@ -279,7 +279,7 @@ def test_427_change_only_runs_keep_the_last_numbers(fin):
 
 def test_427_parse_line_keeps_pipes_in_a_window_text_and_skips_unexpanded_tokens(fin):
     row = P.parse_line("x: LLMB|v5|surfw|tag=FIN|h=abc|w=2|v=Council §Y12§! | 3 seats")
-    assert row == {"kind": "surfw", "tag": "FIN", "h": "abc", "w": "2", "v": "Council §Y12§! | 3 seats"}
+    assert row == {"kind": "surfw", "tag": "FIN", "h": "abc", "w": "2", "v": "Council 12 | 3 seats"}
     assert P.parse_line("LLMB|v5|surfx|tag=FIN") is None and P.parse_line("nothing") is None
     state = P.SurfaceState("FIN")
     state.feed(["LLMB|v5|surf|tag=FIN|h=abc|c=1|g=[?llmb_sg]|vis=1|av=1|co=1|na=1",

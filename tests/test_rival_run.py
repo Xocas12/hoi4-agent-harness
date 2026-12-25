@@ -181,7 +181,8 @@ def test_take_decision_goes_out_under_the_rivals_scope_with_the_decisions_own_co
                          wakes=[("go", [("take_decision", {"decision_id": "swe_cheap"}), nap(30)])])
     line = next(ln for run in fake.runs for ln in run if "activate_decision = swe_cheap" in ln)
     assert line.startswith("eval_effect SWE = { if = { limit = { ")
-    assert "add_political_power = -25" in line
+    # activate_decision charges the cost itself; the take only tests it (#428)
+    assert "has_political_power > 24.99" in line and "add_political_power" not in line
 
 
 # --- stale: re-checked when the window opens ------------------------------------------------------

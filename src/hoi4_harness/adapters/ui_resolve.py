@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..identifiers import IdentifierIndex, TechPlace
+from ..loctext import strip_codes
 from ..techtree import CONTENT_ORIGIN, Gridbox, LayoutUnknown, gui_point
 from ..uilayout import Geometry, LayoutRefused
 
@@ -120,7 +121,7 @@ def search_fragment(name: str) -> str:
     punctuation at its end ends its run too, since the search would not match
     across the punctuation. Raises Unresolvable when nothing usable is left.
     """
-    text = re.sub(r"§.", "", name).replace("\\n", " ")
+    text = strip_codes(name).replace("\\n", " ")
     best: list[str] = []
 
     def close(run: list[str]) -> None:
