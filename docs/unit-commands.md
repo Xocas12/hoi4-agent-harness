@@ -74,7 +74,7 @@ move a division for good it has to change army or plan; see the next table.
 
 | Command | Size | Posted by | Constructor (after `this`) | Fields | Recipe |
 |---|---|---|---|---|---|
-| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, theatre, theatre group (0) | mode +0x28 (0), unit handles +0x30, theatre +0x48, theatre group +0x50 (null when the argument is 0), army group +0x58 (null) | v3 factory 0x18d8430: fields and one append per division |
+| `COrderGroupCommand` | 0x60 | AI, UI | 0x18d1260: array of unit pointers, theatre, theatre group (0) | mode +0x28 (0), unit handles +0x30, theatre +0x48, theatre group +0x50 (null when the argument is 0), army group +0x58 (null); the three as read from the executable after the crash, not posted | v3 factory 0x18d8430: fields and one append per division |
 | `CSetOrderGroupExecutionTypeCommand` | 0x38 | AI, UI | 0x18d4050: army, execution (0 careful, 1 balanced, 2 rush) | army +0x28, execution +0x30 | v2 |
 | `COrderUnassignCommand` | 0x50 | AI, UI | 0x18d36a0: unit, plan, flag (1), flag (0) | unit handles +0x28, plan +0x40, flags +0x48, +0x49 | v2 |
 | `COrderAssignCommand` | 0x50 | AI, UI | 0x18cf8e0: pointer to a unit handle, the live plan object, int; three more forms (0x18cfb50, 0x18cfe10, 0x18d00e0) take an array of units and a flag | unit handles +0x28, plan +0x40, int +0x48, flag +0x4c | v3 factory 0x18d8000 |
@@ -84,8 +84,8 @@ move a division for good it has to change army or plan; see the next table.
 | `COrderSetPathCommand` | 0x58 | AI, UI | 0x18d3120 | handle +0x28, int +0x30, array +0x38, flag +0x50 | not laid out |
 | `COrderDeleteCommand` | 0x38 | AI, UI | 0x18d0cc0 | handle +0x28, int +0x30 | not laid out |
 
-`COrderGroupCommand` makes a **new army** in a theatre out of the listed divisions; it does not
-put a division into an army that exists. This file used to say the opposite, with the army's
+As read from the executable, and not posted since: `COrderGroupCommand` makes a **new army** in a
+theatre out of the listed divisions; it does not put a division into an army that exists. This file used to say the opposite, with the army's
 handle at +0x48, and a post built that way crashed the game (#537). What the executable says is in
 [The crash, read offline](#the-crash-read-offline-537): +0x48 is the theatre's handle, and the
 layout in `cmd_layouts.json` now carries it under that name. It is still `unsafe` and is not
@@ -187,8 +187,8 @@ slot 9) opens with three typed handle tests:
 18e73d2: lea  rcx, [rdi + 0x48]
 18e73d6: call 0x14228e830      ; resolve the handle
 18e73db: mov  r15, rax
-18e73e1: call 0x140f7b240      ; a global limit
-18e73e6: cmp  dword ptr [r15 + 0x8c], eax
+18e73e1: call 0x140f7b240      ; mov eax, [0x1433f0b1c]: 1000 in the minidump
+18e73e6: cmp  dword ptr [r15 + 0x8c], eax   ; the count of the theatre's array at +0x80
 18e73f3: lea  rcx, [r15 + 0x48]
 18e73f7: call 0x140c0b990      ; the country of the tag at theatre+0x48
 ...
@@ -196,7 +196,8 @@ slot 9) opens with three typed handle tests:
 18e7573: cmp  qword ptr [rax + 0x40], r15   ; the army group's theatre is this theatre
 ```
 
-So +0x48 is a `CTheatre`, +0x50 a `CTheaterGroup` and +0x58 a `CArmyGroup`. The second
+Read from the executable and not posted: +0x48 is a `CTheatre`, +0x50 a `CTheaterGroup` and +0x58
+a `CArmyGroup`. The second
 constructor (0x18d1040) agrees: it takes the units and one `CArmyGroup` and fills +0x48 from the
 army group's +0x40, +0x50 from 0xc49350 of it and +0x58 from its own handle. The execute function
 (0x18de850) calls 0xf755b0 on the theatre when there are no units, and otherwise 0xc45550 with the
@@ -214,10 +215,29 @@ theatre group, the theatre, the units and the mode, then hands the result to the
 10f72a6: setne al
 ```
 
-The byte at 0x143146920 is 1 in the minidump. With it set, the test is "the handle resolves to
-something", not "to a theatre". The unit test (0x580ec0, `CUnit`) and the army test (0xbbefe0,
-`COrdersGroup`) have the same shape, so this holds for every command: the engine's guard refuses a
-handle that resolves to nothing, as the rig saw, and does not refuse a handle of the wrong class.
+The byte at 0x143146920 is 1 in the minidump, and 1 in the executable's `.data` on disk. With it
+set, the test is "the handle resolves to something", not "to a theatre". The unit test (0x580ec0,
+`CUnit`) and the army test (0xbbefe0, `COrdersGroup`) have the same shape.
+
+The engine does not leave it set when it validates a command it received. Its wrapper clears the
+byte around the call and puts it back:
+
+```
+22e2f05: call 0x142352b90      ; save the byte, write 0
+22e2f14: call qword ptr [rax + 0x48]   ; slot 9, the validity check, class tests on
+22e2f1f: call 0x142352bf0      ; restore
+```
+
+0x22e2ef0 has 24 callers; the one that validates and then executes is at 0x22ce817
+(`call 0x1422e2ef0; test al, al; je ...; call qword ptr [rax + 0x50]`). The AI's wrapper calls the
+slot directly (`2b6b8c: xor edx, edx; ...; call qword ptr [rax + 0x48]`), and so does our DLL, which
+copied it (`mod/command_dll/llmb_cmd.c`, `valid(obj, 0)`). The frame above the check on the dump's
+stack is `llmb_cmd.dll+0x2484`, not 0x22e2f17. **So the crash was in the DLL's own check before the
+post, made with the class tests off; the weak guard is ours, not the engine's.** Through
+0x22e2ef0 the cast at 0x10f72af would have failed for the army and the check would have returned
+false. As the DLL calls it today, its guard refuses a handle that resolves to nothing, as the rig
+saw, and does not refuse a handle of the wrong class, for any command. The DLL is not changed
+here; that is #542.
 
 **What the dump holds.** `r15`, the object `{53, 15318}` resolved to, is 0x28501784f50:
 
@@ -226,31 +246,44 @@ handle that resolves to nothing, as the rig saw, and does not refuse a handle of
 +040: 00b277fa84020000 a0887aad84020000    +0x48: a pointer, 0x284ad7a88a0
 ```
 
-A theatre keeps its country's tag at +0x48; an army keeps a pointer there. 0xc0c530 took the low
+As read, not posted: a theatre keeps its country's tag at +0x48 (the theatre's own code reads it
+there, `f755e2: lea rdx, [rbp + 0x48]`, and the execute path compares a unit's tag with it,
+`c4567e: mov edx, dword ptr [rdx + 0x48]`); an army keeps a pointer there. 0xc0c530 took the low
 dword of that pointer, 0xad7a88a0, as the tag (`rdx` = 0xffffffffad7a88a0 after the sign
 extension), and read `[0x28474b70c00 + 4*rdx]` = 0x2832aa12e80, the address the dump's
-exception record gives for the read. The posted bytes are on the stack of the dump as well: factory 0x18d8430,
-`(0x48, 4, 0x35)`, `(0x4c, 4, 0x3bd6)`, one append `{0x33, 0x114}`.
+exception record gives for the read. The posted bytes are on the stack of the dump as well:
+factory 0x18d8430, `(0x48, 4, 0x35)`, `(0x4c, 4, 0x3bd6)`, one append `{0x33, 0x114}`.
 
 **The three candidates of the issue.** The handle type: yes, in the sense that 53 is an army and
-the field wants a theatre (type 67 in that session's save, `theatres={ theatre={ id={ id=1 type=67 }`).
+the field wants a theatre. The army of the crash sits under `theatre={ id={ id=2 type=67 }` in
+that session's save, and 67 is a constant in the executable (`f7c9d6: mov dword ptr [rsp + 0x40],
+0x43`, beside the id counter).
 A wrong field offset: no, +0x28, +0x30 and +0x48 are where the constructor and the check read
 them. The fields the factory leaves at zero: no, the check takes a null +0x50 and +0x58 and the
 crash is before +0x58 is looked at. The three constructors that had not been read (0x18d1040,
 0x18d1400, 0x18d16b0) write the same three fields; 0x18d16b0 sets mode 1 and takes no units.
 
 **The proposed layout** (in `cmd_layouts.json`, `unsafe`): mode 0 at +0x28, one unit handle per
-division appended at +0x30, the theatre's `{type, id}` at +0x48, +0x50 and +0x58 left null. In
-mode 0, unless 0x749210 says otherwise of the theatre's country, the check also wants every unit to be in that theatre already (0xc52e90 of the unit equal
-to the theatre) and at least one of them to pass 0xc54b70, or it returns false with a reason text.
+division appended at +0x30, the theatre's `{type, id}` at +0x48, +0x50 and +0x58 left null. The
+check fails when the theatre's count at +0x8c is not below the limit (1000).
 
-**What this means for the controller.** This is the "new army from the selection" command. The
-same UI function that posts it (0x10f5cc0) posts `COrderAssignCommand` just before (0x10f6039,
-constructor 0x18cfb50, int 0, flag 1) when the drop has an army to go to, and that command's check
+Mode 0 has per-unit tests: every unit in that theatre already (0xc52e90 of the unit equal to the
+theatre), and at least one passing 0xc54b70. **They are skipped when 0x749210 is true of the
+theatre's country** (`18e740f: jne 0x1418e7540`). 0x749210 asks 0x1f8860 whether the country's tag
+is absent from a list of 0xa0-byte entries at the game state's +0xf8, which reads as the list of
+human players: true for a country no human plays. For an AI-run country, then, the check does not
+test that the divisions are in the theatre, and a post naming divisions of another theatre would
+likely be taken and executed. "U is in T" has to be enforced on our side, from the save.
+
+**What this means for the controller.** As read, not posted, this is the "new army from the
+selection" command. The UI function that posts it (0x10f5cc0) posts `COrderAssignCommand` instead
+(0x10f6039, constructor 0x18cfb50, int 0, flag 1) when the drop has a target (`10f5d6d: je
+0x1410f60d1` picks between the two), and that command's check
 casts its handle at +0x40 to `COrdersGroup`. So the command that moves a division into an existing
 army is probably `COrderAssignCommand` with the army's handle at +0x40. That is the next thing to
 read and test, after this one.
 
 **The rig test** is in #537: a save first, the game paused, a handle that resolves to nothing,
-then one division into a new army in its own theatre. No wrong-class handle is ever posted on
-purpose: the guard does not catch it.
+a save again, then one division into a new army in its own theatre. No wrong-class handle is ever
+posted on purpose, and no division of another theatre: as the DLL validates today, neither is
+refused.

@@ -28,6 +28,9 @@ def test_537_the_handle_at_0x48_is_the_theatres_and_the_layout_stays_unsafe():
     assert [(f["name"], f["offset"]) for f in cmd["fields"]] == [
         ("mode", "0x28"), ("theatre_type", "0x48"), ("theatre_id", "0x4c")]
     assert "CTheatre" in cmd["evidence"] and "NEW army" in cmd["effect"]
+    assert cmd["effect"].startswith("as read from the executable, not posted")
+    # the guard that let the army through was the DLL's raw call, and an AI country skips the unit tests
+    assert "0x22e2ef0" in cmd["evidence"] and "0x749210" in cmd["evidence"]
     for allow in (False, True):                  # proposed, not confirmed: no flag builds it
         with pytest.raises(ValueError, match="unsafe: posting it crashed the game"):
             cmdchannel.recipe_for("COrderGroupCommand", allow_static=allow, **VALUES)
