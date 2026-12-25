@@ -44,6 +44,19 @@ FRESH_S = 30.0
 SAVE_WAIT_S = 90.0
 #: Designs tried for a new line, newest first, when the engine refuses one.
 DESIGN_TRIES = 3
+#: The last line of a 1.20 text save, written after every block has closed (#544).
+_CHECKSUM = re.compile(r'(?:\A|\n)checksum="[0-9A-Fa-f]+"\Z')
+
+
+def whole(text: str) -> bool:
+    """A save written to its end: every brace closed, and the text ends where a save ends. A 1.20
+    text save ends with ``checksum="..."`` (after ``statistics_collection_enabled=no``), not with
+    a brace (#544); a save that ends with its last block's ``}`` is taken as well. One cut off
+    mid-write ends anywhere else, or with braces still open."""
+    if text.count("{") != text.count("}"):
+        return False
+    end = text.rstrip()
+    return end.endswith("}") or _CHECKSUM.search(end) is not None
 
 
 class NotNow(RuntimeError):
@@ -169,6 +182,8 @@ class ProductionRoute:
         #: target -> factories asked for while the game could not take a command (it was at the
         #: menu, loading, or the DLL was not in it yet): carried by :meth:`retry`.
         self.pending: dict[str, int] = {}
+        #: what the last :meth:`retry` could not carry: ``(what, text)``
+        self.unsettled: list[tuple[str, str]] = []
 
     # --- the game ---------------------------------------------------------------------------------
 
@@ -222,7 +237,7 @@ class ProductionRoute:
         else:
             raise NotNow("the game did not write the save that was asked for", later=True)
         text = self.autosave.read_text(encoding="utf-8", errors="replace")
-        if not text.rstrip().endswith("}") or text.count("{") != text.count("}"):
+        if not whole(text):
             raise NotNow("the save was not whole when it was read", later=True)
         industry = save.read(text, self.tag)
         if industry.production is None:
@@ -321,28 +336,38 @@ class ProductionRoute:
     def retry(self) -> list[str]:
         """Carry the targets that had to wait (``pending``), from a save written now. What was
         done, per target; a target that still cannot be carried stays, one that never can be (or
-        that the engine refuses) is dropped."""
-        out = []
+        that the engine refuses) is dropped. What did not happen is logged with its reason, once
+        per target, and kept in ``unsettled`` as ``(what, text)`` rows ("waits", "given up",
+        "failed") for the desk's record (#544): a wait that never ends is seen, not silent."""
+        out: list[str] = []
+        self.unsettled = []
         self._read_at = None                # the game has run since: the lines are read again
         self._wait_until = float("-inf")
-        for target, want in list(self.pending.items()):
+        waiting = list(self.pending.items())
+        for n, (target, want) in enumerate(waiting):
             try:
                 done, refused = self._carry(target, want)
             except NotNow as exc:
                 if exc.later:
-                    break                               # the same cause holds for the rest
+                    for left, still in waiting[n:]:         # the same cause holds for the rest
+                        self._unsettled("waits", f"{left} -> {still} waits: {exc}")
+                    break
                 del self.pending[target]
-                self._log(f"production {self.tag}: {target} -> {want} given up: {exc}")
+                self._unsettled("given up", f"{target} -> {want} given up: {exc}")
                 continue
             except Exception as exc:  # noqa: BLE001
                 del self.pending[target]
-                self._log(f"production {self.tag}: {target} -> {want} failed: {type(exc).__name__}: {exc}")
+                self._unsettled("failed", f"{target} -> {want} failed: {type(exc).__name__}: {exc}")
                 continue
             del self.pending[target]
             what = "; ".join(done) if done else f"the lines already ask for {want} or more"
             out.append(f"{target} -> {want}: {what}")
             self._log(f"production {self.tag}: {out[-1]} (carried late)")
         return out
+
+    def _unsettled(self, what: str, text: str) -> None:
+        self.unsettled.append((what, text))
+        self._log(f"production {self.tag}: {text}")
 
     def __call__(self, order: dict):
         got = self.mod(order)
