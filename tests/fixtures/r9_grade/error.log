@@ -1,0 +1,7 @@
+[10:17:50][no_game_date]: Failed to find entity "ITA_mechanized_vehicle_1_entity" for attachment in vehicle
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 189" in file: "common/special_projects/prototype_rewards/generic_nuclear_prototype_rewards.txt" near line: 189
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 205" in file: "common/special_projects/prototype_rewards/generic_nuclear_prototype_rewards.txt" near line: 205
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 303" in file: "common/special_projects/projects/air_projects.txt" near line: 303
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 337" in file: "common/special_projects/projects/air_projects.txt" near line: 337
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 189" in file: "common/special_projects/prototype_rewards/generic_nuclear_prototype_rewards.txt" near line: 189
+[10:18:03][no_game_date]: Error: "Unexpected token: ai_chance, near line: 205" in file: "common/special_projects/prototype_rewards/generic_nuclear_prototype_rewards.txt" near line: 205

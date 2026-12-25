@@ -1,0 +1,11 @@
+responder GER: chat looks (13.53 s): states 206, 98, 72, 807, 85, 762, 86, 24 (not live, 0.69 s); FRA (live, 5.61 s); POL (live, 4.22 s); SOV (live, 3.01 s); missed: states [206, 98, 72, 807, 85, 762, 86, 24]: the live query could not run: the live channel is not ready: game paused
+responder GER: chat looks (0.03 s): states 206, 88, 10, 90, 97, 89, 91, 92 (not live, 0.00 s); FRA (not live, 0.02 s); POL (not live, 0.02 s); SOV (not live, 0.00 s); missed: states [206, 88, 10, 90, 97, 89, 91, 92]: the live query could not run: the live channel is not ready: game paused; FRA: the live query could not run: the live channel is not ready: game paused; POL: the live query could not 
+responder GER: chat looks (0.00 s): states 55, 206, 88, 10, 90, 97, 89, 91 (not live, 0.00 s); SOV (not live, 0.00 s); FRA (not live, 0.00 s); POL (not live, 0.00 s); missed: states [55, 206, 88, 10, 90, 97, 89, 91]: the live query could not run: the live channel is not ready: game paused; SOV: the live query could not run: the live channel is not ready: game paused; FRA: the live query could not 
+responder GER: chat looks (2.86 s): states 206, 109, 853, 803, 45, 102, 105, 804 (live, 1.20 s); HOL (live, 0.55 s); ALB (live, 0.55 s); ITA (live, 0.56 s)
+responder GER: chat looks (35.81 s): states 55, 206, 109, 853, 803, 45, 102 (live, 2.74 s); SOV (live, 2.62 s); HOL (live, 30.44 s); ALB (not live, 0.02 s); missed: ALB: the live query could not run: the live channel is not ready: game paused
+responder GER: chat looks (5.89 s): states 206, 97, 91, 55 (live, 3.02 s); SOV (live, 1.89 s); ROM (live, 0.34 s); HUN (live, 0.64 s)
+responder GER: world tree: build 1 for 1939-09-01 in 22.1 s (56 files written)
+responder GER: world tree: build 2 for 1939-09-02 in 27.3 s (111 files written)
+responder GER: world tree: build 4 for 1939-09-03 in 2.6 s (5 files written)
+production GER: command route not used: the save was not whole when it was read
+decisions GER: production: delivered (production_target delivered live: the game ran it (ack after 1.9 s, 1 game hour(s)) (the lines were not edited: the save was not whole when it was read; they are edited at the next month's review))

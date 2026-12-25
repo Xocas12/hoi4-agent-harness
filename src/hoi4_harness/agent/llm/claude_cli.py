@@ -123,6 +123,8 @@ class ClaudeCliClient(LLMClient):
         self.seq = 0
         self.last_cost_usd = 0.0
         self.total_cost_usd = 0.0
+        #: ``on_usage(usage, cost_usd, model_id)`` after each call (usage_ledger.client_hook).
+        self.on_usage = None
 
     @contextmanager
     def prose(self, web: bool = False) -> Iterator[None]:
@@ -237,8 +239,16 @@ class ClaudeCliClient(LLMClient):
         uncached = int(raw.get("input_tokens") or 0)
         read = int(raw.get("cache_read_input_tokens") or 0)
         write = int(raw.get("cache_creation_input_tokens") or 0)
-        return Usage(input_tokens=uncached + read + write, output_tokens=int(raw.get("output_tokens") or 0),
-                     cached_input_tokens=read, cache_write_input_tokens=write)
+        usage = Usage(input_tokens=uncached + read + write, output_tokens=int(raw.get("output_tokens") or 0),
+                      cached_input_tokens=read, cache_write_input_tokens=write)
+        if getattr(self, "on_usage", None) is not None:
+            by_model = envelope.get("modelUsage")
+            model_id = next(iter(by_model), "") if isinstance(by_model, dict) and by_model else ""
+            try:
+                self.on_usage(usage, cost, model_id)
+            except Exception:  # noqa: BLE001 - accounting must not break a call
+                pass
+        return usage
 
     def _response(self, data: dict, usage: Usage) -> LLMResponse:
         if "text" not in data and "calls" not in data:

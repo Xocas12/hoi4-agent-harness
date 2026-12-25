@@ -220,6 +220,42 @@ def test_481_a_first_hold_that_cannot_read_the_clock_leaves_no_record(tmp_path):
     assert game.paused                                             # the game's own pause, left
 
 
+def test_481_a_pending_record_settles_when_the_channel_was_made_again(tmp_path):
+    """Second review: same process, another channel object for the same game (the link dropped
+    it for a moment). The record never settled, and every hold was refused for good."""
+    now = [100.0]
+    game = LateAck(speed=4)
+    chan = [channel(game)]
+    c = Clock(lambda: chan[0], clock.HARNESS, timeout=0.05, sleep=lambda s: None)
+    c.state()
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer, now=lambda: now[0])
+    game.late = True
+    assert h.begin("wake") is False and game.paused
+    chan[0] = channel(game)                                        # made again
+    game.arrive()                                                  # the ack, to nobody
+    assert h.begin("again") is False                               # not yet: PENDING_S
+    now[0] += clock.PENDING_S + 1
+    assert h.begin("the next wake") and record(tmp_path)["ours"] is True
+    assert record(tmp_path)["speed"] == 5
+    h.applying()
+    h.end()
+    assert not game.paused and game.speed == 4 and record(tmp_path) is None
+
+
+def test_481_negative_a_remade_channel_on_a_game_that_runs_leaves_no_record(tmp_path):
+    now = [100.0]
+    game = LateAck(speed=4)
+    chan = [channel(game)]
+    c = Clock(lambda: chan[0], clock.HARNESS, timeout=0.05, sleep=lambda s: None)
+    c.state()
+    h = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer, now=lambda: now[0])
+    game.never = True                                              # the pause was never taken
+    assert h.begin("wake") is False and not game.paused
+    chan[0] = channel(game)
+    now[0] += clock.PENDING_S + 1
+    assert h.sweep() is False and record(tmp_path) is None and not game.paused
+
+
 def test_481_a_pending_record_of_a_dead_process_is_taken_as_a_pause_of_ours(tmp_path):
     game = LateAck(speed=4)
     h = short_way(game, tmp_path, alive=lambda pid: False)
@@ -614,6 +650,8 @@ def test_481_the_dll_log_is_read_from_where_the_last_read_ended(tmp_path):
 
     def counting_open(file, *a, **kw):
         fh = real_open(file, *a, **kw)
+        if str(file) != str(path):               # another thread's file (#588): not this log's read
+            return fh
         real_read = fh.read
         fh.read = lambda *x: reads.append(len(out := real_read(*x))) or out
         return fh

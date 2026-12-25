@@ -17,8 +17,9 @@ python mod/command_dll/build.py \
 
 The toolchain is llvm-mingw (clang + lld + mingw-w64, self-contained, no MSVC). `build.py` first
 runs `gen_signatures.py` to read the executable (read-only) and write `signatures.h` — the PE
-timestamp and the first bytes of the session-post / operator-new / local-user functions, plus the
-command-sink singleton and the vtable offsets of the sink getter and the command's validity check — then
+timestamp and the first bytes of the session-post / operator-new / local-user functions (and of
+the validity wrapper and the main-thread predicate, #542), plus the command-sink singleton and the
+vtable offsets of the sink getter and the command's validity check — then
 compiles `llmb_cmd.c`. `signatures.h` and the built `.dll` are generated per game build and are not
 committed.
 
@@ -47,14 +48,21 @@ The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
    (the divisions of an order, the provinces of a path) through the array's allocator. A recipe
    that fits v2 is still sent as v2, so an older DLL keeps working. `docs/unit-commands.md` has
    the unit and order layouts.
-2. **Ask the command.** The vtable slot the AI wrapper calls first (`+0x48`): "is this order valid
-   now" (for a production order: the line exists and the amount is >= -1). No means the engine
-   refused; the DLL destroys it and acks `posted=0|guard=1`.
+2. **Ask the command.** "Is this order valid now" (for a production order: the line exists and
+   the amount is >= -1). No means the engine refused; the DLL destroys it and acks
+   `posted=0|guard=1`. It asks through the engine's own validity wrapper (#542), which turns the
+   class tests of the command's handles on for the call, so a handle of the wrong class is
+   refused too. The wrapper saves and restores a global byte and its engine callers are on the
+   main thread, so the DLL takes it only when the engine says the posting thread is the main one;
+   otherwise, and for an image where the wrapper was not found, it calls the vtable slot the AI
+   wrapper calls (`+0x48`), which refuses only a handle that resolves to nothing.
+   `docs/unit-commands.md` has the reading.
 3. **Post.** `session_post(sink, command, forced)`, sink = `(*singleton)->vtbl[0x88/8]()`, forced = 0
    as the UI posts (flag bit 0 sets it, as the AI does). The generic AI wrapper is not used: it
    dereferences a posting-country reference the DLL does not have.
-4. **Ack.** `LLMB|v5|dll|ack|seq=<n>|ctor=0x..|posted=0/1|guard=0/1|us=<µs>` in `llmb_cmd.log` beside
-   the DLL; a malformed recipe is `LLMB|v5|dll|refused|...`. The ack says the session took the
+4. **Ack.** `LLMB|v5|dll|ack|seq=<n>|ctor=0x..|posted=0/1|guard=0/1|check=wrapper/raw|lax=0/1|us=<µs>`
+   in `llmb_cmd.log` beside the DLL (`check`: how step 2 asked; `lax`: the engine's class-test
+   byte after it, 1 at rest); a malformed recipe is `LLMB|v5|dll|refused|...`. The ack says the session took the
    command; the effect is read back from the next save, as for the mod route.
 
 ### The clock in every ack (#481)
@@ -68,7 +76,14 @@ the shape is not there). Three recipe flags use it:
 |---|---|
 | 4 (`FLAG_IF_PAUSED`) | post only if the game is paused; otherwise ack `posted=0|skip=1` |
 | 8 (`FLAG_IF_RUNNING`) | post only if the game is running; otherwise the same |
-| 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock |
+| 16 (`FLAG_STATE`) | post nothing; ack `state=1` with the clock, and `check=` the validation path a post would take now (#542) |
+| 32 (`FLAG_CLASS_TESTS`) | build and post only when the validity check goes through the engine's wrapper; otherwise `refused\|class tests are off on this thread` and nothing is built (#537) |
+
+A recipe with a flag past 16 is sent as recipe v4: v3's 256 bytes under the magic `LLM4`. A DLL
+built before the flag does not know that magic and refuses the message as malformed, where it
+would have ignored the flag under `LLM3`. The DLL logs `llmb_cmd recipe v4 (pid N)` after its
+v3 line, and `cmdchannel` sends v4 only to a DLL that did. A flag bit the DLL does not know is
+malformed under any magic.
 
 The check and the post happen in one frame on the render thread. The session runs a command a
 few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to

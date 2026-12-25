@@ -38,9 +38,10 @@ BUILDS = {
 
 #: The ones that need the v3 DLL; the rest fit v2 and the DLL already in the rig.
 V3 = {"CMoveCommand", "COrderGroupCommand", "COrderAssignCommand", "CMassMoveCommand"}
-#: What the rig said of each (2026-12-25): posted and read back, crashed the game, or not posted.
-RIG = {"CStrategicRedeploymentCommand": "confirmed", "CMoveCommand": "confirmed",
-       "COrderGroupCommand": "unsafe"}
+#: What the rig said of each (2026-12-25): posted and read back, or not posted. The one that
+#: crashed the game is static again, behind the class tests (#537, #542).
+RIG = {"CStrategicRedeploymentCommand": "confirmed", "CMoveCommand": "confirmed"}
+CRASHED = "COrderGroupCommand"
 
 
 def _as_read():
@@ -49,6 +50,7 @@ def _as_read():
     lay = copy.deepcopy(cmdchannel.load_layouts())
     for name in BUILDS:
         lay["commands"][name]["status"] = "static"
+        lay["commands"][name].pop("needs", None)     # as read: before the class-test guard (#537)
     return lay
 
 
@@ -130,16 +132,27 @@ def test_528_every_new_layout_builds_a_recipe_from_save_handles():
 
 def test_528_a_layout_that_crashed_the_game_is_refused_whoever_asks():
     """COrderGroupCommand took the rig's game down (access violation inside its own validity
-    check): no flag builds it until the cause is found and the entry goes back to static."""
-    values = BUILDS["COrderGroupCommand"]
-    assert cmdchannel.load_layouts()["commands"]["COrderGroupCommand"]["status"] == "unsafe"
+    check, called with the class tests off). The cause is read (#537) and the DLL validates
+    through the engine's wrapper (#542), so the entry is static again, and ``--allow-static``
+    alone still builds nothing: it needs the DLL's word that the class tests are on. A layout
+    marked unsafe is refused whatever is passed."""
+    values = BUILDS[CRASHED]
+    entry = cmdchannel.load_layouts()["commands"][CRASHED]
+    assert entry["status"] == "static" and entry["needs"] == "class_tests"
+    with pytest.raises(ValueError, match="not confirmed"):
+        cmdchannel.recipe_for(CRASHED, **values)
+    with pytest.raises(ValueError, match="only posted with the engine's class tests on"):
+        cmdchannel.recipe_for(CRASHED, allow_static=True, **values)
+    assert not cmdchannel.confirmed(CRASHED)
+    unsafe = copy.deepcopy(cmdchannel.load_layouts())
+    unsafe["commands"][CRASHED]["status"] = "unsafe"
     for allow in (False, True):
         with pytest.raises(ValueError, match="unsafe: posting it crashed the game"):
-            cmdchannel.recipe_for("COrderGroupCommand", allow_static=allow, **values)
-    assert not cmdchannel.confirmed("COrderGroupCommand")
-    # negative: the same values build once the entry is static again, so it is the status that refuses
+            cmdchannel.recipe_for(CRASHED, layouts=unsafe, allow_static=allow, class_tests=True,
+                                  **values)
+    # negative: the same values build as read, so it is the status and the need that refuse
     assert _group_recipe(**values).wire == 3
-    for name in RIG:                             # the rig's word carries the session it came from
+    for name in (*RIG, CRASHED):                             # the rig's word carries the session it came from
         evidence = cmdchannel.load_layouts()["commands"][name]["evidence"]
         assert "2026-12-25" in evidence and "pid 25476" in evidence, name
     typo = copy.deepcopy(STATIC)                 # a status nobody defined opens for no flag either
@@ -280,7 +293,8 @@ def test_528_the_dll_decodes_both_recipes_and_appends_through_the_arrays_allocat
         "#define LLMB_OPERATOR_NEW_RVA 0x1000u\nstatic const unsigned char LLMB_OPERATOR_NEW_SIG[] = {0};\n"
         "#define LLMB_LOCAL_USER_RVA 0x1000u\nstatic const unsigned char LLMB_LOCAL_USER_SIG[] = {0};\n"
         "#define LLMB_GAME_GLOBAL_RVA 0x1000u\n#define LLMB_SINK_SINGLETON_RVA 0x1000u\n"
-        "#define LLMB_SINK_VTABLE_OFFSET 0x88u\n#define LLMB_VALID_VTABLE_OFFSET 0x48u\n", encoding="utf-8")
+        "#define LLMB_SINK_VTABLE_OFFSET 0x88u\n#define LLMB_VALID_VTABLE_OFFSET 0x48u\n"
+        "#define LLMB_INGAME_IDLER_VTABLE_RVA 0x1000u\n", encoding="utf-8")
     v2 = cmdchannel.recipe_for("CStrategicRedeploymentCommand", allow_static=True, **UNIT, province=2493)
     v3 = cmdchannel.recipe_for("CMoveCommand", allow_static=True, **UNIT, province=2493)
     fac = _group_recipe(**BUILDS["COrderGroupCommand"])

@@ -18,10 +18,26 @@
  * name, or a pointer into the recipe's own blob (a small struct the constructor reads by reference:
  * a production line, or a division, whose {type, id} the unit commands read at +0x18).
  *
- * Before posting, the DLL asks the command itself whether it is valid - the virtual the game's AI
- * wrapper calls (vtable +LLMB_VALID_VTABLE_OFFSET), e.g. "the production line exists and amount >=
- * -1". A command that says no is destroyed, not posted, and acked `posted=0|guard=1`: the engine
- * refused it, not the harness. (Posted anyway, such a command is dropped by the session too.)
+ * Before posting, the DLL asks the command itself whether it is valid, e.g. "the production line
+ * exists and amount >= -1". A command that says no is destroyed, not posted, and acked
+ * `posted=0|guard=1`: the engine refused it, not the harness. (Posted anyway, such a command is
+ * dropped by the session too.)
+ *
+ * How it asks (#542). The engine validates a command it is about to execute through a wrapper
+ * (LLMB_VALIDATE_RVA) that clears one global byte around the call of the validity slot and puts
+ * it back: with the byte clear, a typed handle test casts the object to its class; with it set,
+ * as it is at rest, the test is only "the handle resolves". The DLL goes through that wrapper, so
+ * a handle of the wrong class (an army where a theatre is wanted, the crash of #537) is refused
+ * like one that resolves to nothing. The byte is a plain global and every engine caller of the
+ * wrapper whose owner was found runs on the main thread (single-player), so the DLL takes the
+ * wrapper only when the engine's own
+ * "is this the main thread" says yes for the thread Present is on: then the two cannot
+ * interleave. On any other thread, or when the shapes were not found at build time, it calls the
+ * slot directly, as the AI's wrapper does and as it did before. Every ack names the path taken
+ * (`check=wrapper` or `check=raw`) and the byte after it (`lax=1` at rest). A state read (flags
+ * bit 4) posts nothing and names the path a post would take on this thread now: that ack, not
+ * the "validation wrapper" line at load (which only says the wrapper is compiled in), is what
+ * tells a caller the class tests are on.
  *
  * Factory mode (flags bit 1): every command class has a zero-argument factory the network layer
  * uses to make an empty object before reading its fields. ctor_rva then names that factory, and the
@@ -52,6 +68,8 @@ typedef void *(*get_sink_t)(void *singleton);                    /* (*singleton)
 typedef uint8_t (*session_post_t)(void *sink, void *cmd, uint8_t forced);
 typedef void *(*local_user_t)(void *game);                       /* -> user record; name at +0x40 */
 typedef uint8_t (*valid_t)(void *cmd, uint8_t unused);           /* the command's own check     */
+typedef uint8_t (*validate_t)(void *cmd, uint64_t unused);       /* the engine's wrapper of it  */
+typedef uint8_t (*main_thread_t)(void);                          /* the engine's own predicate  */
 typedef void (*dtor_t)(void *cmd, uint32_t free_it);             /* vtable slot 0               */
 typedef void *(*factory_t)(void);
 
@@ -93,6 +111,12 @@ static int signatures_match(void) {
         || !sig_ok(LLMB_SET_SPEED_RVA, LLMB_SET_SPEED_SIG, sizeof LLMB_SET_SPEED_SIG, "set_speed"))
         return 0;
 #endif
+#ifdef LLMB_HAVE_WRAPPER
+    if (!sig_ok(LLMB_VALIDATE_RVA, LLMB_VALIDATE_SIG, sizeof LLMB_VALIDATE_SIG, "validate")
+        || !sig_ok(LLMB_MAIN_THREAD_RVA, LLMB_MAIN_THREAD_SIG, sizeof LLMB_MAIN_THREAD_SIG,
+                   "main_thread"))
+        return 0;
+#endif
     return sig_ok(LLMB_SESSION_POST_RVA, LLMB_SESSION_POST_SIG, sizeof LLMB_SESSION_POST_SIG,
                   "session_post")
         && sig_ok(LLMB_OPERATOR_NEW_RVA, LLMB_OPERATOR_NEW_SIG, sizeof LLMB_OPERATOR_NEW_SIG,
@@ -108,10 +132,20 @@ static int signatures_match(void) {
  * entries may also append to a command's arrays. Both become one cmd_t; cmdchannel sends v2
  * whenever the recipe fits it. */
 enum { ARG_IMM = 0, ARG_USER = 1, ARG_BLOB = 2 };
-enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16 };
+enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 8, FLAG_STATE = 16,
+       /* build and post only when the validity check goes through the engine's wrapper (#537):
+        * for a command whose own check crashes on a handle of the wrong class */
+       FLAG_CLASS_TESTS = 32 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
+/* v4 is v3's bytes under another magic: a recipe whose flags go past FLAG_STATE is sent this
+ * way, so a DLL built before those flags refuses it as malformed instead of ignoring them. */
+#define RECIPE4_MAGIC 0x344d4c4cu   /* "LLM4" */
+#define V4_FLAGS (~0x1fu)
+/* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
+ * ignored, whatever the magic. */
+#define KNOWN_FLAGS 0x3fu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -134,7 +168,7 @@ _Static_assert(sizeof(recipe3_t) == 256, "recipe3_t must match cmdchannel._RECIP
 typedef struct {
     recipe3_t r;
     uint32_t max_args, blob_len;    /* 4 and 64 for a v2 message, 12 and 120 for v3 */
-    uint32_t wire;                  /* 2 or 3; 0: a message of neither size */
+    uint32_t wire;                  /* 2, 3 or 4; 0: a message of no known form */
 } cmd_t;
 
 /* A pipe message as a cmd_t. A length or magic that is neither form gives wire 0, which
@@ -149,9 +183,11 @@ static void decode(const uint8_t *buf, DWORD got, cmd_t *c) {
         memcpy(c->r.arg, v2->arg, sizeof v2->arg);
         memcpy(c->r.blob, v2->blob, sizeof v2->blob);
         c->max_args = 4; c->blob_len = sizeof v2->blob; c->wire = 2;
-    } else if (got == sizeof(recipe3_t) && ((const recipe3_t *)buf)->magic == RECIPE3_MAGIC) {
+    } else if (got == sizeof(recipe3_t) && (((const recipe3_t *)buf)->magic == RECIPE3_MAGIC
+                                            || ((const recipe3_t *)buf)->magic == RECIPE4_MAGIC)) {
         memcpy(&c->r, buf, sizeof c->r);
-        c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB; c->wire = 3;
+        c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB;
+        c->wire = c->r.magic == RECIPE4_MAGIC ? 4 : 3;
     } else if (got >= 8) {
         memcpy(&c->r, buf, 8);      /* magic and seq, for the refusal line */
     }
@@ -247,7 +283,7 @@ static int apply_fields(void *obj, const cmd_t *c) {
         if (w == 0) continue;
         if (w == OP_APPEND4 || w == OP_APPEND8) {
             uint64_t elem = v;
-            if (c->wire != 3 || off < 0x28 || off + sizeof(garray_t) > r->size) return 0;
+            if (c->wire < 3 || off < 0x28 || off + sizeof(garray_t) > r->size) return 0;
             if (w == OP_APPEND8) {      /* the high half is the next entry */
                 const uint8_t *h = e + 8; uint32_t hi;
                 if (++i >= n || h[2] != OP_HIGH || (uint16_t)(h[0] | h[1] << 8) != off) return 0;
@@ -263,16 +299,69 @@ static int apply_fields(void *obj, const cmd_t *c) {
     return 1;
 }
 
+/* Ask the command whether it is valid; *path says how it was asked (#542). Through the engine's
+ * wrapper when this is the engine's main thread: the wrapper saves the class-test byte, clears
+ * it, calls the validity slot and restores it, and its engine callers (those whose owner was
+ * found, in a single-player game) are on that thread, so the save and restore of two calls are
+ * nested, never interleaved. Otherwise the slot itself. */
+enum { CHECK_RAW = 0, CHECK_WRAPPER = 1 };
+static const char *const CHECK_NAME[] = {"raw", "wrapper"};
+/* The path a validity check takes on the calling thread, now. */
+static int check_path(void) {
+#ifdef LLMB_HAVE_WRAPPER
+    if (((main_thread_t)RVA(LLMB_MAIN_THREAD_RVA))()) return CHECK_WRAPPER;
+#endif
+    return CHECK_RAW;
+}
+static uint8_t command_valid(void *obj, int *path) {
+    *path = check_path();
+#ifdef LLMB_HAVE_WRAPPER
+    if (*path == CHECK_WRAPPER) return ((validate_t)RVA(LLMB_VALIDATE_RVA))(obj, 0);
+#endif
+    return (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8](obj, 0);
+}
+
+/* The class-test byte as it is now: 1 at rest (typed tests only resolve), -1 when not known. */
+static int class_byte(void) {
+#ifdef LLMB_HAVE_WRAPPER
+    return *(const uint8_t *)RVA(LLMB_CLASS_BYTE_RVA);
+#else
+    return -1;
+#endif
+}
+
+/* Validate a built command, then post it or destroy it, and write its ack. */
+static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEGER t0,
+                           LARGE_INTEGER f, int paused, int speed) {
+    LARGE_INTEGER t1;
+    int path;
+    /* The command's own validity check; no means the engine refused. */
+    if (!command_valid(obj, &path)) {
+        (*(dtor_t **)obj)[0](obj, 1);
+        QueryPerformanceCounter(&t1);
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
+             "|speed=%d", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
+             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
+        return;
+    }
+    /* The session owns the command from here: it frees a dropped one itself. */
+    uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
+    QueryPerformanceCounter(&t1);
+    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|check=%s|lax=%d|us=%lld|paused=%d"
+         "|speed=%d", r->seq, r->ctor_rva, ok, CHECK_NAME[path], class_byte(),
+         (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
 static void post_command(cmd_t *c) {
     recipe3_t *r = &c->r;
-    LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    LARGE_INTEGER f, t0; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     int paused = clock_paused(), speed = clock_speed();
     if (c->wire != 0 && (r->flags & FLAG_STATE)) {
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|us=0|paused=%d|speed=%d",
-             r->seq, paused, speed);
+        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|check=%s|lax=%d|us=0"
+             "|paused=%d|speed=%d", r->seq, CHECK_NAME[check_path()], class_byte(), paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
@@ -283,7 +372,9 @@ static void post_command(cmd_t *c) {
              r->seq, r->ctor_rva, paused, speed);
         return;
     }
-    if (c->wire == 0 || r->argc > c->max_args || r->size < 0x28 || r->size > 0x1000
+    if (c->wire == 0 || ((r->flags & V4_FLAGS) && c->wire != 4) || (r->flags & ~KNOWN_FLAGS)
+        || r->argc > c->max_args
+        || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
         logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
              r->seq, r->magic, r->ctor_rva, r->size, r->argc);
@@ -292,6 +383,12 @@ static void post_command(cmd_t *c) {
     /* No game, no post: checked before anything is allocated. */
     void *sink = command_sink();
     if (!sink) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+    /* A command that needs the class tests is not built without them: its raw check takes a
+     * handle of the wrong class for the right one and reads through it (#537). */
+    if ((r->flags & FLAG_CLASS_TESTS) && check_path() != CHECK_WRAPPER) {
+        logf("LLMB|v5|dll|refused|seq=%u|class tests are off on this thread", r->seq);
+        return;
+    }
     void *obj;
     if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
@@ -309,7 +406,7 @@ static void post_command(cmd_t *c) {
                 const void *name = local_user_name();
                 if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
-            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire == 3 ? 32 : 16)) {
+            } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire >= 3 ? 32 : 16)) {
                 /* v3: the largest struct a constructor reads is a unit, 32 bytes */
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
             } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
@@ -324,22 +421,7 @@ static void post_command(cmd_t *c) {
         ((ctor_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
                                    a[10], a[11]);
     }
-    /* The command's own validity check, as the AI wrapper asks it; no means the engine refused. */
-    valid_t valid = (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8];
-    if (!valid(obj, 0)) {
-        (*(dtor_t **)obj)[0](obj, 1);
-        QueryPerformanceCounter(&t1);
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|us=%lld|paused=%d|speed=%d", r->seq,
-             r->ctor_rva, (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused,
-             speed);
-        return;
-    }
-    /* The session owns the command from here: it frees a dropped one itself. */
-    uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
-    QueryPerformanceCounter(&t1);
-    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|us=%lld|paused=%d|speed=%d", r->seq,
-         r->ctor_rva, ok, (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused,
-         speed);
+    check_and_post(r, obj, sink, t0, f, paused, speed);
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */
@@ -454,6 +536,14 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
     /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
     logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
+    logf("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
+#ifdef LLMB_HAVE_WRAPPER
+    /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
+     * each ack, and a state read, names the path. */
+    logf("llmb_cmd validation wrapper (pid %lu)", GetCurrentProcessId());
+#else
+    logf("llmb_cmd validation raw (pid %lu)", GetCurrentProcessId());
+#endif
     logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }
