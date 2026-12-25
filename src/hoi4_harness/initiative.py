@@ -130,6 +130,7 @@ QUIET_ASK = re.compile(
     r"writ(?:e|ing) to)\w* me\b|"
     r"no more (?:pings?|messages?|dms?|texts?|spam)\b(?!\s+(?:about|on|of)\b)|"
     rf"stop (?:talking|messaging|pinging|writing){_NOT_ABOUT}(?=\s*(?:$|[.!?,;]|for a|to me|pls|please))|"
+    r"hold off (?:on )?(?:ping|messag|message|dm|text|writ|talk)\w*|hold off (?:for|a (?:bit|sec|while))\b|"
     r"radio silence|leave me alone|shut up for a (?:bit|while)|"
     r"(?:gonna|going to|need to) focus for a (?:bit|while)|going afk|afk for)", re.I)
 #: The person lifting a quiet or telling us to talk: never an ask ("no need to keep it quiet
@@ -153,6 +154,41 @@ QUIET_CUE = re.compile(r"\b(?:quiet|ping\w*|focus\w*|busy|afk|bother\w*|silence|
 #: The game days a quiet the harness read from the person's words lasts (QUIET_MIN_WALL_S holds
 #: whatever the speed).
 QUIET_DEFAULT_DAYS = 30
+
+
+#: The most real time a quiet asked for in minutes or hours may hold (#423).
+QUIET_MAX_WALL_S = 4 * 3600.0
+_NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+                 "seven": 7, "eight": 8, "nine": 9, "ten": 10, "fifteen": 15, "twenty": 20,
+                 "thirty": 30, "forty": 40, "forty-five": 45, "sixty": 60, "a few": 3,
+                 "a couple": 2, "a couple of": 2, "couple": 2, "couple of": 2, "few": 3}
+#: "for 5 minutes", "the next 15 mins", "a couple of hours", "half an hour", "10m".
+QUIET_SPAN = re.compile(
+    r"\b(?P<half>half an? hour)\b(?!\s+ago)|"
+    r"\b(?:(?P<d>\d+(?:\.\d+)?)\s*(?:more\s+)?(?P<du>minutes?|mins?|hours?|hrs?)\b|"
+    r"(?P<w>a couple(?: of)?|a few|couple(?: of)?|few|forty-five|an?|one|two|three|four|five|six|"
+    r"seven|eight|nine|ten|fifteen|twenty|thirty|forty|sixty)\s+(?:more\s+)?"
+    r"(?P<wu>minutes?|mins?|hours?|hrs?)\b)(?!\s+ago)",
+    re.I)
+
+
+def asked_wall_s(asked: str = "") -> float | None:
+    """The real time the person's line asks the quiet to hold, in seconds ("hold off for 5
+    minutes" -> 300), or None when it names no minutes or hours (#423: rehearsal 8's 5 minutes
+    became 0 game days and no quiet at all). At most QUIET_MAX_WALL_S."""
+    m = QUIET_SPAN.search(asked or "")
+    if m is None:
+        return None
+    if m.group("half"):
+        return 1800.0
+    if m.group("d"):
+        n, unit = float(m.group("d")), m.group("du").lower()
+    else:
+        n, unit = float(_NUMBER_WORDS.get(m.group("w").lower(), 0)), m.group("wu").lower()
+    if n <= 0:
+        return None
+    seconds = n * (3600.0 if unit.startswith("h") else 60.0)
+    return min(QUIET_MAX_WALL_S, seconds)
 
 
 def asked_quiet(asked: str = "", answer: str = "") -> bool:
@@ -360,6 +396,18 @@ class Initiative:
                 self.quiet_asked = str(date or "?")
             self._save()
             return self.quiet_until
+
+    def set_quiet_wall(self, date, wall_s: float) -> float:
+        """The person asked for quiet for ``wall_s`` real seconds ("hold off for 5 minutes",
+        #423): no speak turn and no own line until then, whatever the game's speed, with no
+        game-day part. Returns the real seconds it holds."""
+        wall_s = max(0.0, min(QUIET_MAX_WALL_S, float(wall_s)))
+        with self.lock:
+            self.quiet_until = None
+            self.quiet_wall_until = self.clock() + wall_s
+            self.quiet_asked = str(date or "?")
+            self._save()
+        return wall_s
 
     def person_spoke(self, date) -> None:
         """The person wrote to the country again: the quiet's wall minimum is over (the game

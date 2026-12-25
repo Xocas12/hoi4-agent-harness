@@ -25,6 +25,7 @@ from pathlib import Path
 from hoi4_harness import chat_facts as F
 from hoi4_harness import event_steer, tiers, war_ledger, world_news
 from hoi4_harness import perception as P
+from hoi4_harness import responder as R
 from hoi4_harness.agent.llm.claude_session import Reply
 from test_380_speak_at_key_moments import _ger
 
@@ -110,7 +111,8 @@ def _replay(until: str) -> P.Perception:
 
 
 def _sent(w, frm="GER"):
-    return [(to, text) for f, to, text in w.lines() if f == frm]
+    """What ``frm`` said, without the one "still thinking" notice of a retried line (#423)."""
+    return [(to, text) for f, to, text in w.lines() if f == frm and text != R.THINKING_LINE]
 
 
 # --- 1: every question gets an answer, and no own line goes ahead of one ----------------------------
