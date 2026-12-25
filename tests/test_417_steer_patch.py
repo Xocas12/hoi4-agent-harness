@@ -21,12 +21,13 @@ MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 
 # The gate as docs/steer-patch.md writes it, by hand (not from steer_patch): five modifiers on
 # one variable, the check wrapped in FROM/ROOT for abilities/diplomatic actions.
-_CHECK = (r"(?:check_variable = \{ V T \}|FROM = \{ check_variable = \{ V T \} \}"
-          r"|ROOT = \{ check_variable = \{ V T \} \})")
+# (placeholders that no scope name contains: a bare "T" also replaced the T of ROOT)
+_CHECK = (r"(?:check_variable = \{ <V> <T> \}|FROM = \{ check_variable = \{ <V> <T> \} \}"
+          r"|ROOT = \{ check_variable = \{ <V> <T> \} \})")
 
 
 def _check(test: str) -> str:
-    return _CHECK.replace("V", r"llmb_w_[a-z]+_\d+").replace("T", test)
+    return _CHECK.replace("<V>", r"llmb_w_[a-z]+_\d+").replace("<T>", test)
 
 
 DOC_GATE = (rf" modifier = \{{ factor = 0 {_check('= 1')} \}}"
@@ -36,11 +37,11 @@ DOC_GATE = (rf" modifier = \{{ factor = 0 {_check('= 1')} \}}"
             rf" modifier = \{{ factor = 100 {_check('> 3')} \}}")
 
 
-#: The pick gate a focus gets after the five (#477), as docs/llm-decisions.md writes it.
+#: The pick gate a focus gets after the five (#477), as docs/llm-decisions.md writes it: two
+#: modifiers, no factor (the factor = 10000 third went in #477's review, #498).
 DOC_PICK = (r" modifier = \{ factor = 0 check_variable = \{ llmb_xh_focus = 1 \} "
             r"NOT = \{ check_variable = \{ llmb_x_focus = \d+ \} \} \}"
-            r" modifier = \{ add = 10 check_variable = \{ llmb_x_focus = \d+ \} \}"
-            r" modifier = \{ factor = 10000 check_variable = \{ llmb_x_focus = \d+ \} \}")
+            r" modifier = \{ add = 10 check_variable = \{ llmb_x_focus = \d+ \} \}")
 DOC_GATE = DOC_GATE + f"(?:{DOC_PICK})?"
 
 
@@ -195,6 +196,18 @@ SAMPLE = {
     "event": "country_event = {\n\tid = x.1\n\toption = { name = x.1.a }\n"
              "\toption = { name = x.1.b ai_chance = { base = 5 } }\n}\n",
 }
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLE))
+def test_417_a_patched_sample_is_the_original_plus_the_documented_gates(kind):
+    """The byte-for-byte check of the install test, on the samples, so CI runs it: removing the
+    documented gate (and on a focus the documented pick gate) and added blocks gives the original
+    back. The install test went red when the pick gate lost its factor in #498 and DOC_PICK kept it."""
+    patched, count = sp.patch_text(kind, SAMPLE[kind])
+    assert count > 0 and len(re.findall(DOC_GATE, patched)) == count     # one block per sample entry
+    assert strip(f"{sp.HEADER}\n{patched}") == SAMPLE[kind]
+    if kind in sp.PICK_KINDS:
+        assert re.search(DOC_PICK, patched)
 
 
 #: Written by hand from the docs: ability weights read the country through FROM (vanilla's
