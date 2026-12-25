@@ -63,6 +63,52 @@ def test_471_no_display_is_a_backend_error_in_words():
         windowing.backend({"WAYLAND_DISPLAY": "wayland-0"}, "linux")
 
 
+def test_471_play_ai_says_when_the_chat_is_a_separate_window(tmp_path, monkeypatch):
+    """Wayland: play-ai still starts the same chat-overlay command (which opens the separate
+    window) and prints why there is no panel. X11: it prints nothing about it."""
+    from types import SimpleNamespace
+
+    import test_374_overlay_lifetime as lifetime
+
+    def lines_for(env):
+        said = []
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "HOI4_CHAT_OVERLAY"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        folder = tmp_path / str(len(list(tmp_path.iterdir())))
+        folder.mkdir()
+        session, spawned = lifetime._session(folder, monkeypatch, SimpleNamespace(add=lambda child: True))
+        session.out = said.append
+        assert session.run() == 0
+        assert any("chat-overlay" in child.argv for child in spawned)
+        return [line for line in said if "separate window" in line]
+
+    from hoi4_harness.plat import process
+
+    monkeypatch.setattr(process, "helper_popen_kwargs", lambda *a, **k: {})   # no prctl on a fake OS
+    monkeypatch.setattr(sys, "platform", "linux")
+    wayland = lines_for({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
+    assert len(wayland) == 1 and "Wayland" in wayland[0] and "not as a panel on the game" in wayland[0]
+    assert lines_for({"DISPLAY": ":0"}) == []
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert lines_for({"WAYLAND_DISPLAY": "wayland-0"}) == []            # Windows: as it was
+
+
+def test_471_the_platform_report_says_what_the_chat_will_be(monkeypatch):
+    from hoi4_harness.plat import report
+
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "HOI4_CHAT_OVERLAY"):
+        monkeypatch.delenv(name, raising=False)
+    assert "a panel on the game window" in report.SECTIONS["chat"]({"os": "windows"})["lines"][0]
+    assert "a separate chat window" in report.SECTIONS["chat"]({"os": "macos"})["lines"][0]
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert "a panel on the game window (X11" in report.SECTIONS["chat"]({"os": "linux"})["lines"][0]
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    line = report.SECTIONS["chat"]({"os": "linux"})["lines"][0]
+    assert "a separate chat window" in line and "Wayland" in line
+
+
 class FakeWindow:
     def __init__(self):
         self.root = self

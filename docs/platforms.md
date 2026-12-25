@@ -19,6 +19,8 @@ thing is added there: Steam libraries other than the default are searched too.
 | Process list, launch, helpers, settings backup | measured | written; the process list, the shim's permission (a sibling reads a stand-in process only through it), the group kill and the parent-death signal are tested on a real kernel; no game | written, unverified | #469 |
 | Test mode (`--hook-docs`) | measured (Frida hook) | written, unverified (`XDG_DATA_HOME`, checked after the start) | refused | #469 |
 | Live channel (the AI acts while you play) | measured | written; reading and writing another process by `/proc/<pid>/mem` is tested on a real kernel; the game's node layout is assumed, not measured | written against a fake; needs root or a debugger entitlement, and may be refused even then: expect the plan path | #470 |
+| Chat panel on the game window | measured | X11: written; finding the window, following it, hiding and Ctrl+Enter are tested on a real X server (Xvfb, with and without a window manager) against a stand-in window; no game. Wayland: not possible, a separate chat window opens | off by default, a separate chat window opens; the panel is written against a fake and untested | #471 |
+| Key input (`adapters/keys.py`; no play-ai path uses it) | measured | X11: XTest, tested on a real X server; Wayland: refused | CGEvent, needs the Accessibility permission; untested | #471 |
 | Plan path (the AI's plan is baked in at launch) | measured | files only: follows from the rows above | files only: follows from the rows above | #468, #469 |
 
 ## Paths
@@ -303,3 +305,60 @@ This probe only reads the game. Use a throwaway, non-ironman save.
 Paste the outputs on #470, with the OS version, the game version, and on macOS the output of
 `codesign -dv --entitlements - "<game folder>/hoi4.app"`, which shows whether the game is
 hardened.
+
+## The chat: a panel on the game, or a separate window
+
+On Windows the chat is a small panel that sits on the game window's lower left, follows it,
+hides when another program is in front, and opens for typing on Ctrl+Enter. It needs four things
+from the window system: the list of windows with their titles and pids, the game window's
+rectangle, which window is in front, and whether Ctrl+Enter is held.
+
+| Session | What the chat is | Why |
+| --- | --- | --- |
+| Windows | the panel | as before |
+| Linux, X11 | the panel (`plat/x11.py`: Xlib through ctypes, nothing to install) | X gives all four |
+| Linux, Wayland | a separate chat window | Wayland does not tell one program where another's window is, which is in front, or what keys are held. That is its design, not a missing feature here |
+| macOS | a separate chat window | the panel code exists (`plat/quartz.py`) but nothing of it has run on a Mac, and two things it needs are doubtful there: a borderless window taking the keyboard, and showing above a full-screen game |
+| No display | a message, and `hoi4-harness chat` in a terminal | |
+
+play-ai prints one line when the chat is a separate window, with the reason. The separate window
+is the ordinary `chat-gui` window for this session's countries; it closes when play-ai ends.
+`hoi4-harness platform` prints the `chat` line for the session it runs in.
+
+`HOI4_CHAT_OVERLAY=overlay` tries the panel anyway (macOS; or Wayland, through XWayland, where
+it works only if the game is an XWayland client too and the compositor keeps
+`_NET_ACTIVE_WINDOW` for such windows). `HOI4_CHAT_OVERLAY=window` asks for the separate window
+on X11. If the panel's backend cannot start, the separate window opens and the reason is in
+`overlay.err` in the run folder.
+
+On X11 the panel is an unmanaged (override-redirect) window that is raised as it goes, since no
+window manager keeps one program's window above another's. Not known until someone runs it:
+whether a full-screen game lets it show (windowed or borderless should), and whether the game
+gives up the keyboard when the panel asks for it. A game window that carries no `_NET_WM_PID`
+is followed when exactly one game is running.
+
+### Key input
+
+`adapters/keys.py` sends PC scan codes. No play-ai path sends keys (the AI acts through the mod
+and the live channel); the driver modes do. Off Windows the same codes go out as XTest events on
+X11 (keycode = scan code + 8, a key position as on Windows) and as CGEvents on macOS, which
+macOS delivers only from a program allowed under Privacy & Security > Accessibility. On Wayland
+it refuses and says why. Whether the game's input layer accepts these on Linux or macOS is not
+known.
+
+### Live probe 4: the chat (#471)
+
+1. `hoi4-harness platform`: note the `chat` line.
+2. `hoi4-harness play-ai --me GER --ai SOV`, game in windowed or borderless mode.
+3. X11. Pass: a small tab or panel sits inside the game window's lower left; move the game
+   window and it follows within a second; click another program's window and it disappears,
+   click the game and it is back; with the game in front press Ctrl+Enter, type a line, press
+   Enter: the line appears in the panel, the AI answers, and the keyboard is back in the game.
+   Then switch the game to full screen and say whether the panel still shows.
+4. Wayland and macOS. Pass: play-ai printed `The chat opens as a separate window ...`, the
+   window opened, a line typed there is answered, and the window closes when the game is quit.
+5. Optional, macOS or Wayland: repeat with `HOI4_CHAT_OVERLAY=overlay` and report what happens,
+   including nothing.
+
+Report on #471 with the desktop (GNOME, KDE, ...), the session type (`echo $XDG_SESSION_TYPE`),
+and `overlay.err` from the run folder if anything was off.
