@@ -384,3 +384,35 @@ refused, so a typo cannot read as a clean log. `post --run-posts` journals each 
 Append here as `### <topic> (#N)` with the same parts: Launch, By hand, Clauses (with the evidence
 that closes each), Grade. Name the session it joins (S1 to S4c) when it fits one, so the person's
 hand steps stay in one list.
+
+### Production ledger (#570)
+
+Joins **S1** (the scored game): nothing extra to launch, and no step by hand in the game. The ledger runs inside GER's responder (`prod_ledger.Ledger`). It reads game.log lines, the session's `deliver.jsonl` and `decisions.jsonl`, and the newest text autosave, once a minute at most, on a thread. Agents only read files here; they send no input.
+
+**Launch.** S1's command as written. After the session, before the next one overwrites the log:
+
+```
+hoi4-harness production-ledger --run C:/dev/hoi4-rehearse/rehearsal10/S1/run/ger --tag GER \
+  --log C:/dev/hoi4-rehearse/rehearsal10/S1/game.log --save "<each autosave copied from the session>" \
+  --out C:/dev/hoi4-rehearse/rehearsal10/S1/production-ledger.txt
+```
+
+**By hand (the person).** Nothing in the game. Optionally, once in 1940, in chat: `are your factories actually building what you ordered?`. The answer should rest on `views/production.md`. Read it against the production screen when the game is paused anyway.
+
+**Clauses and evidence.**
+
+| clause | evidence that closes it |
+|---|---|
+| the ledger exists and is kept | `run/ger/production_ledger.json` grows through the session. After a restart of the responder, its `orders` keep their earlier entries and none appears twice (compare the count before and after) |
+| every live production order has its ack date | for 3 orders picked at random, the `ack` in the ledger equals the date of the matching `LLMB\|v5\|mb\|ack\|tag=GER\|...\|op=21\|a0=..\|a1=..` line in game.log. No live order is left without an `ack` (`not judged: acked live, but no ack line was paired` stays at 0) |
+| monthly samples from the log | `months` has one entry per game month from the second month on. Its `stock.infantry_equipment` matches the newest `equip\|tag=GER\|a=infantry_equipment` line before that month's first day |
+| lines from each save | each monthly autosave is read: `months[YYYY-MM].save.date` equals the autosave's `date=`, and `families.*.active` / `requested` match the save's `active_factories` / `requested_factories` summed per family. Without a monthly autosave (autosave off), this clause is not exercised: say so |
+| verdicts | an order acked mid-month is judged met, partly or not met on the next month's save, not `not judged`. Check at least one `met`: the reason's active count matches the save |
+| the page | `<tree>/views/production.md` is under 60 lines. Its "Lines from the save of" date moves each month. Its "as of" date is within a few days of the game date (not frozen like the 1942-12 tree in rehearsal 8) |
+| no harness threshold | if the model never calls `production_watch`, no `production\|...` ident appears in timeline.jsonl's `alerts` rows |
+| thresholds the model set | if it calls `production_watch` (the tool row in chat.out `tool production_watch: ok`), the ledger's `watch` holds the value. A family under its fill threshold gives one `production\|fill\|GER\|<family>\|<month>` alert in the first days of that month, and a `wake` row follows unless debounced. An `order_days` limit gives one `production\|order\|GER\|<id>` after a save shows that order short past the limit |
+| debrief | `debrief.md` ends with `## Production over the war (GER)` and the per-family table. This holds even if the model's own debrief call failed |
+| no cost to the tick | chat.out has no `production ledger GER:` error lines. A save read does not stall the chat (reply times as in rehearsal 9) |
+| after the fact | the `production-ledger` command's verdicts for the session match the live ledger's for orders that both judged |
+
+**Grade.** The grader (`scripts/grade_run.py`) does not read the ledger yet. Grade by hand from the files above: pass when every clause holds, and say which clauses were not exercised (for example, the model set no threshold).
