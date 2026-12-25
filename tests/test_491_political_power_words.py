@@ -42,3 +42,25 @@ def test_491_the_alert_numbers_and_the_tier_a_top_bar_say_political_power():
 def test_491_review_still_reads_the_now_line_old_and_new():
     assert _NOW.search("political power 6 | stability 85%").group(0).startswith("political power")
     assert _NOW.search("PP 6 | stability 85%")
+
+
+def test_491_cost_lines_and_the_guidance_say_political_power():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import hoi4_harness
+    from hoi4_harness.surface_page import _cost_text
+
+    cost = SimpleNamespace(political_power=50, command_power=0, daily_political_power=0.5, raw="",
+                           paid_by_effect=False)
+    text = _cost_text(SimpleNamespace(cost=cost))
+    assert "50 political power" in text and "0.5 political power a day" in text and not BARE.search(text)
+    guidance = Path(hoi4_harness.__file__).parent / "guidance"
+    for page in guidance.glob("*.md"):
+        assert not BARE.search(page.read_text(encoding="utf-8")), page.name
+
+
+def test_491_now_md_and_the_index_now_block_render_the_top_bar_without_pp():
+    # now.md and INDEX's Now block are render_full's lines (world_file.now_section).
+    text = render_full(_state(42.0))
+    assert text.splitlines()[1].startswith("political power 42")

@@ -161,6 +161,9 @@ TOOK_BACK = "{to} took back {n} of its own state{s} that you held"
 #: Ownership moving between two other countries from one map reading to the next (#494): what a
 #: player sees on the political map. "took over" backs a claim that one took the other's land.
 OWNED = "{to} took over {n} state{s} {frm} owned (the political map, {since} to {day})"
+#: The same, to a country that owned nothing before: released or created, not a conquest.
+OWNED_NEW = ("{to} now owns {n} state{s} that {frm} owned before ({to} owned none: a country released "
+             "or created; the political map, {since} to {day})")
 
 
 #: News windows that say who joined which faction with the tags in their own title
@@ -613,6 +616,9 @@ class WorldNews:
         self._owners: dict[str, str] | None = None
         self._owners_day = ""
         self._reading: dict[str, str] | None = None
+        #: Whether we are at war with a tag (war_ledger.WarLedger.at_war_with): True, False, or
+        #: None when not known. Set by perception.Perception; None: no handover is told (#494).
+        self.at_war_with = None
 
     def _events(self):
         if self.events is None and self.events_fn is not None:
@@ -861,9 +867,15 @@ class WorldNews:
         self._add(Item(day, "transfer", self._handed(frm, to, 1), rank, key, (frm, to)))
 
     def _ours_handed(self, to: str, state: str, day: str) -> None:
-        """A state of ``to``'s own that we held going back to it: a handover when we are not at
-        war with ``to`` (the partition of Poland), a state taken back when we are (#494)."""
-        at_war = frozenset((self.tag, to)) in self._wars
+        """A state of ``to``'s own that we held going back to it while we are at peace with
+        ``to``: a handover (the partition of Poland, #494). Only when ``at_war_with`` (the war
+        ledger's, which reads the daily war lines) says False: a game loaded mid-war has no
+        declaration in this game.log, and an enemy retaking its own state is the front, which
+        the control alerts tell."""
+        known = self.at_war_with(to) if self.at_war_with is not None else None
+        if known is not False:
+            return
+        at_war = False
         for it in self.items.values():
             if it.key.startswith(f"xfer|{self.tag}|{to}|") and abs(_days(it.day, day)) <= SAME_DAYS:
                 states = self._xfer.setdefault(it.key, set())
@@ -895,9 +907,15 @@ class WorldNews:
                 self._reading[f["state"]] = f["owner"].upper()
             return
         reading, self._reading = self._reading, None
+        try:
+            count = int(f.get("n", ""))
+        except ValueError:
+            count = None
+        if count is not None and count != len(reading):
+            return                              # lines lost: not a whole map (the mod's n=)
         before, since = self._owners, self._owners_day
         self._owners, self._owners_day = reading, day
-        if before is None or not since:
+        if before is None or not since or day < since:
             return
         moved: dict[tuple[str, str], int] = {}
         for state, owner in reading.items():
@@ -909,7 +927,9 @@ class WorldNews:
                 continue                        # the ctl lines told it already
             if any(c["loser"] == frm and c["day"] >= since for c in self._confs.values()):
                 continue                        # a peace conference's item tells it
-            text = OWNED.format(to=to, frm=frm, n=n, s="s" if n > 1 else "", since=since, day=day)
+            new = to not in set(before.values())
+            text = (OWNED_NEW if new else OWNED).format(to=to, frm=frm, n=n, s="s" if n > 1 else "",
+                                                       since=since, day=day)
             self._add(Item(day, "transfer", text, R_FACTION if _major(frm, to) else R_TREATY,
                            f"own|{frm}|{to}|{day}", (frm, to)))
 
@@ -1047,6 +1067,8 @@ class WorldNews:
                 del self.items[k]
 
     def _rewind(self, day: str) -> None:
+        # The map readings after ``day`` are another timeline's: the next one is a new baseline.
+        self._owners, self._owners_day, self._reading = None, "", None
         self.items = {k: it for k, it in self.items.items() if not it.day or it.day <= day}
         self._confs = {k: c for k, c in self._confs.items() if k in self.items}
         self.day = day

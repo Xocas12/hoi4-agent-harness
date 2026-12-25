@@ -487,6 +487,7 @@ class Perception:
         #: What the rest of the world did, as every player sees it (world_news.py): news windows,
         #: faction joins, governments, the ``diplo`` lines; live, for every prompt kind.
         self.world = WorldNews(self.tag)
+        self.world.at_war_with = self.ledger.at_war_with      # handovers only at peace (#494)
         #: State id -> its name, for the control alerts (live 1944-02: "i took one state back from
         #: france today, 785", the alert having named Picardy by its id only). None: ids alone.
         self.state_name: Callable[[int], str] | None = None

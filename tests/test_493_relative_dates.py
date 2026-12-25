@@ -38,6 +38,16 @@ def test_493_a_date_that_fits_and_one_with_no_event_are_left_alone():
         "the brits attacked us today"
 
 
+def test_493_only_the_flagged_phrase_in_the_events_clause_changes():
+    assert chat_facts.fix_dates("today we push into france. poland capitulated today.", FACTS, "1939-10-21",
+                                "GER") == "today we push into france. poland capitulated a couple weeks ago."
+    assert chat_facts.fix_dates("Today poland capitulated.", FACTS, "1939-10-21", "GER") == \
+        "A couple weeks ago poland capitulated."
+    facts = FACTS + "\n- [1939-09-03] ENG declared war on GER"
+    text = "britain declared on me but today i'm finally pushing into belgium."
+    assert chat_facts.fix_dates(text, facts, "1940-05-10", "GER") == text
+
+
 def test_493_long_gaps_name_the_month():
     assert chat_facts.phrase_for("1941-01-24", "1941-06-01") == "back in january"
     assert chat_facts.phrase_for("1940-11-24", "1941-06-01") == "back in november 1940"

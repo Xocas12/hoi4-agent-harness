@@ -51,3 +51,15 @@ def test_489_a_state_without_a_state_line_leaves_the_save_counts():
     W.live_industry(pic, GameState(country="GER", date="1943-07-01"))      # zeros: never read
     assert pic.industry == {"civ": 74, "mil": 108, "dock": 19}
     assert pic.industry_source == W.SAVE_FACTORIES
+
+
+def test_489_the_country_tables_say_where_your_factories_come_from():
+    from types import SimpleNamespace
+
+    from hoi4_harness.world_file import _own_factories_note
+
+    pic = W.picture(_world(), "GER", {}, None)
+    assert "states you own only" in _own_factories_note(SimpleNamespace(pic=pic))
+    W.live_industry(pic, _state())
+    assert _own_factories_note(SimpleNamespace(pic=pic)) == \
+        "Your own factories: production screen, log 1943-07-01."

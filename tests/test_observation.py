@@ -7,7 +7,7 @@ from hoi4_harness.types import ActionCall, GameState
 def test_unobservable_fields_render_as_unknown_not_zero():
     state = GameState(country="FRA", unknown_fields=["political_power", "manpower"])
     brief = render_full(state)
-    assert "PP unknown" in brief
+    assert "political power unknown" in brief
     assert "manpower unknown" in brief
 
 
@@ -66,7 +66,7 @@ def test_reset_returns_a_real_brief_with_numbers_not_a_diff():
     env = HOI4Env(MockAdapter())
     brief = env.reset().brief
     assert "Sweden (SWE)" in brief        # full-brief header, not the delta one
-    assert "PP 25" in brief               # real numbers, not a diff
+    assert "political power 25" in brief               # real numbers, not a diff
     assert "(nothing material changed)" not in brief
 
 
@@ -79,7 +79,7 @@ def test_deltas_on_later_turns_are_unchanged():
     env.advance()                         # 7 quiet days in early 1936
     observation = env.observe()
     assert observation.is_delta is True
-    assert "PP: now 39 (was 25)" in observation.brief
+    assert "political power: now 39 (was 25)" in observation.brief
 
 
 def test_183_a_change_line_puts_the_current_value_first():
@@ -90,7 +90,7 @@ def test_183_a_change_line_puts_the_current_value_first():
     before = GameState(country="GER", date="1936-05-10", political_power=59.0)
     after = GameState(country="GER", date="1936-07-10", political_power=19.0)
     text = render_delta(before, after)
-    assert "PP: now 19 (was 59)" in text and "59 ->" not in text
+    assert "political power: now 19 (was 59)" in text and "59 ->" not in text
 
 
 def test_183_a_delta_brief_always_states_the_key_numbers():
@@ -104,5 +104,5 @@ def test_183_a_delta_brief_always_states_the_key_numbers():
     after = GameState(country="GER", date="1936-10-09", political_power=71.0, war_support=0.49,
                       stability=0.86, manpower=1123990)
     lines = render_delta(before, after).splitlines()
-    assert lines[1] == "Now: PP 71 | stability 86% | war support 49% | manpower 1,123,990"
+    assert lines[1] == "Now: political power 71 | stability 86% | war support 49% | manpower 1,123,990"
     assert "war support: now" not in "\n".join(lines)           # unchanged: not a change line

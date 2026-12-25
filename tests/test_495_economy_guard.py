@@ -35,7 +35,11 @@ def test_495_factories_doing_nothing_and_half_the_front_out_of_fuel():
 
 def test_495_half_of_them_idle_with_no_steel_or_rubber():
     text = "lol on paper sure. half of them are idle with no steel or rubber to run them, so the view's lying"
-    assert set(kinds(text)) == {("steel", "shortage"), ("rubber", "shortage"), ("idle", "idle")}
+    asked = "buddy i got a god eyes view u have 158 mil factories"
+    got = {(w.lower(), k) for w, k, _y in CF.economy_claims(text, ECO, asked)}
+    assert got == {("steel", "shortage"), ("rubber", "shortage"), ("idle", "idle")}
+    # without the line it answers, "half of them" names nothing: only the shortages are checked
+    assert set(kinds(text)) == {("steel", "shortage"), ("rubber", "shortage")}
 
 
 def test_495_still_holding_kaluga_and_not_giving_up_that_ground():
@@ -79,6 +83,35 @@ def test_495_true_claims_pass():
     assert CF.economy_claims("anything", None) == []
 
 
+def test_495_true_lines_a_player_says_are_not_cut():
+    """The review's false positives: captures, other countries' troubles, denials, changes."""
+    eco = CF.Economy(me="GER", net={"steel": 12, "oil": 125}, lines_read=True, civ=166, mil=159,
+                     running=154, air_running=7, fuel=557_055, max_fuel=998_500,
+                     control={"kaluga": "GER", "moscow": "SOV", "smolensk": "SOV"})
+    for text in ("i've taken kaluga.", "kaluga fell to my panzers last week.", "the soviets lost kaluga.",
+                 "lost 3 divs near kaluga", "the soviets are still holding moscow.",
+                 "the soviets took smolensk. i'm keeping my reserves there.",
+                 "i'm not short on steel, oil is the problem.", "italy is starving for steel.",
+                 "the uk has like 60 mil factories.", "built 12 mil factories this year.",
+                 "my divisions in norway are doing nothing, the rest are in russia.",
+                 "the french are out of fuel."):
+        assert CF.economy_claims(text, eco) == [], text
+    assert [k for _w, k, _y in CF.economy_claims("plenty of steel here but low on oil.", eco)] == ["shortage"]
+    sov = CF.Economy(me="SOV", control={"minsk": "GER"})
+    assert CF.economy_claims("minsk is german now.", sov) == []
+    assert [k for _w, k, _y in CF.economy_claims("minsk is still ours.", sov)] == ["holding"]
+
+
+def test_495_a_correction_or_their_own_count_is_not_agreeing():
+    asked = "thats cap bruv u only got like 14 factories on air stuff"
+    assert CF.agreed_numbers("no way, i've got 7 on air, not 14.", asked, ECO) == []
+    assert CF.agreed_numbers("lol fair", "i have 300 mil factories lol", ECO) == []
+    reply = "lol fair, 14 is what's left of the air side."
+    wrong = CF.agreed_numbers(reply, asked, ECO)
+    assert CF.drop_economy("ok. 14 it is then.", ECO, numbers=("14",)) == "ok."
+    assert wrong
+
+
 def _responder(tmp_path, monkeypatch, chat):
     from test_371_chat_fact_guard import _world
 
@@ -93,8 +126,8 @@ def test_495_a_wrong_claim_goes_back_once_with_the_numbers(tmp_path, monkeypatch
             assert "none is idle" in text and "kaluga is controlled by SOV" in text
             return {"messages": [{"to": "person", "text": "every factory's busy, the lines just want more"}],
                     "wants_plan_change": False}
-        return {"messages": [{"to": "person", "text": "my factories are doing nothing. still holding kaluga"}],
-                "wants_plan_change": False}
+        line = "my factories are doing nothing. still holding kaluga"
+        return {"messages": [{"to": "person", "text": line}], "wants_plan_change": False}
 
     w, r = _responder(tmp_path, monkeypatch, chat)
     w.log.post("person", "GER", "hows the economy")

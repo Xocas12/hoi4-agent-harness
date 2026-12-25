@@ -17,7 +17,7 @@ def test_the_trend_is_net_pp_a_day_and_the_brief_says_so(tmp_path):
     log.write_text("".join(_line(d, 40 - 2 * (d - 1)) for d in range(1, 12)), encoding="utf-8")
     state = LogTailAdapter(log, poll_seconds=0, country="GER").read_state()
     assert state.pp_trend_days == 10 and abs(state.pp_per_day + 2.0) < 1e-9
-    assert "PP 20 (net -2.0/day over 10 days, after what the AI spent)" in render_full(state)
+    assert "political power 20 (net -2.0/day over 10 days, after what the AI spent)" in render_full(state)
 
 
 def test_too_few_days_give_no_trend(tmp_path):

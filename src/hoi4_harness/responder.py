@@ -2107,16 +2107,17 @@ class Responder:
                     self._log(f"responder {self.tag}: cut or hedged what nothing shown backs {claims}")
                 # Economy, fuel and state-control claims against the numbers and the map (#495):
                 # "my factories are doing nothing", "hessen's gone" with Hessen ours.
-                wrong = chat_facts.economy_claims(text, eco)
-                if asked:
-                    wrong += [c for c in chat_facts.agreed_numbers(text, asked, eco) if c not in wrong]
+                wrong = chat_facts.economy_claims(text, eco, asked)
+                agreed = chat_facts.agreed_numbers(text, asked, eco) if asked else []
+                wrong += [c for c in agreed if c not in wrong]
                 if wrong and not final:
                     voiced.append(Refused(to, text, chat_facts.economy_note(wrong)))
                     self._log(f"responder {self.tag}: sent back (numbers/map {[w[:2] for w in wrong]}): "
                               f"{text[:160]}")
                     continue
                 if wrong:
-                    text = chat_facts.drop_economy(text, eco)
+                    numbers = tuple(re.match(r"\d+", w).group(0) for w, _k, _y in agreed)
+                    text = chat_facts.drop_economy(text, eco, asked, numbers)
                     self._log(f"responder {self.tag}: cut what the numbers and map contradict "
                               f"{[w[:2] for w in wrong]}")
                     if not text:
