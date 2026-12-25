@@ -182,3 +182,13 @@ Run with the Historical AI Focuses rule on and `--decide` left at its default.
    (`option=<token>`).
 7. **Latency.** The `seconds` of each `answered` row: a focus answer must come before the current
    focus ends at the speed played.
+8. **Goal review (#510).** The harness schedules no goal review, so this check follows what the
+   model chose. If it never called `schedule_goal_review`, timeline.jsonl has no `goal_review_due`
+   row and `goal_reviews.json` is absent: record that and the check passes on that run. If it
+   scheduled one (a `goal_review_set` row, with its trigger and note), then when it comes due
+   timeline.jsonl has `goal_review_due` followed by `goal_review` with `decision` keep, change or
+   drop; decisions.jsonl has the `goals` rows `review <id> set`, `review <id> due` and
+   `review <id>: <decision>`; on change or drop, the next plan turn's prompt and `baked_plan.json`
+   carry the new goals. A `when` review is held as `goal_review__<id>` in live_rules.json until it
+   fires, once, and sends no order. The debrief's notes list each review under "How your goals
+   changed".
