@@ -326,7 +326,7 @@ _PAIR_BESIDE = re.compile(r"^(?:\s*(?:alongside|beside|next to|together|with us|
                           r"their|its) side|for (?:us|me))\b)", re.I)
 #: Between the verb and the country it is said of: nothing that ends the clause (", and Hungary
 #: joined": Hungary is the next clause's subject, not the one fought).
-_PAIR_GAP = re.compile(r"[,;:.!?]|\s[-–—]\s|\b(?:and|but|while|so|us|me|we|i)\b", re.I)
+_PAIR_GAP = re.compile(r"[,;:.!?]|\s[-–—]\s|\b(?:and|but|while|us|me|we|i)\b", re.I)
 #: A facts event that backs a war between two countries: it names both and says war, not a handover.
 _PAIR_BACK = re.compile(r"\bwar\b|declar|fighting|\btook\b|attack|capitulated to", re.I)
 _PAIR_NOT = re.compile(r"handed|not at war|same side|transfer", re.I)
@@ -493,13 +493,13 @@ _COUNTRY_RE = "|".join(sorted({re.escape(n) for names in NAMES.values() for n in
                               key=len, reverse=True))
 _FACTION_REF = re.compile(
     rf"(?<![\w.])(?:the\s+)?(?:(?P<our>our|my)\s+(?:own\s+)?)?"
-    rf"(?:(?P<word>{_FACTION_WORD_RE})(?:\s+(?:faction|alliance|bloc|pact))?"
+    rf"(?:(?P<word>{_FACTION_WORD_RE})(?:\s+(?:faction|alliance|bloc|pact))?(?!\s+of\b)"
     rf"|(?P<owner>{_COUNTRY_RE}|their|its)['’]s?\s+(?:faction|alliance|bloc)"
     rf"|(?P<plain>faction|alliance|bloc)(?:\s+of\s+(?:the\s+)?(?P<of>{_COUNTRY_RE}))?)(?![\w])", re.I)
 #: "X joined the Axis", "X is now in Britain's faction", "X signed up with the allies".
 _JOIN = re.compile(r"\b(?:has\s+|have\s+|had\s+)?(?:now\s+|just\s+|also\s+|finally\s+|officially\s+)*"
                    r"(?:joined|joining|entered|signed (?:up )?(?:with|to)|"
-                   r"(?:is|are|was|were)\s+(?:now\s+|still\s+|also\s+)*"
+                   r"(?:is|are)\s+(?:now\s+|still\s+|also\s+)*"
                    r"(?:in|part of|members? of|inside))\s+", re.I)
 #: "X left the Allies", "X was kicked out of the Axis".
 _LEFT = re.compile(r"\b(?:has\s+|have\s+)?(?:now\s+|just\s+)*(?:left|quit|walked out of|"
@@ -509,8 +509,11 @@ _LEFT = re.compile(r"\b(?:has\s+|have\s+)?(?:now\s+|just\s+)*(?:left|quit|walked
 _DISSOLVED = re.compile(
     r"^\s*(?:(?:has|have|had|is|are|was|were|got|been|now|just|finally|already|effectively|officially)\s+)*"
     r"(?:dissolved|disbanded|dissolving|disbanding|broken up|broke up|breaking up|fallen apart|fell apart|"
-    r"falling apart|collapsed|collapsing|gone|ended|no more|no longer exists?|ceased to exist|"
-    r"wound up|dead)\b", re.I)
+    r"falling apart|collapsed|gone|no more|no longer exists?|ceased to exist)"
+    # the word ends the claim: "the allies are gone from Norway", "collapsed at dunkirk" are a
+    # front, not the faction (PR review)
+    r"(?=\s*$|\s*[.,;!?]|\s+(?:and|but|now|already|too|as well|for good|in the log|on \d|last|this|"
+    r"yesterday|today|lol)\b)", re.I)
 #: A facts event that backs a faction's end or a member leaving.
 _ENDED_BACK = re.compile(r"dissolv|disband|left (?:the |your |\w+'s )?faction|faction_leave|kicked|expelled|"
                          r"dismissed from", re.I)

@@ -98,14 +98,17 @@ def test_371_an_unbacked_claim_goes_back_once_and_the_fixed_line_is_sent(tmp_pat
 def test_371_a_second_unbacked_answer_is_cut_not_sent_back_again(tmp_path, monkeypatch):
     def chat(text, session, **_):
         return {"messages": [{"to": "person",
-                              "text": "soviets grabbed the baltics. anyway you're next"}],
+                              "text": "soviets grabbed the baltics, anyway you're next"}],
                 "wants_plan_change": False}
 
     w, r, _p = _world(tmp_path, monkeypatch, chat)
     w.log.post("person", "GER", "what are the soviets up to?")
     result = r.chat_turn()
     assert len(r.chat_session.prompts) == 2              # one send-back, no loop
-    assert [s.message.text for s in result.sent] == ["anyway you're next"]
+    # Since #550 a cut drops the whole sentence: a one-sentence line has nothing left and goes
+    # out hedged (the clause cut used to send "anyway you're next").
+    assert [s.message.text for s in result.sent] == [
+        "not sure but i heard soviets grabbed the baltics, anyway you're next"]
 
 
 def test_371_a_line_left_with_nothing_is_hedged_not_blocked(tmp_path, monkeypatch):

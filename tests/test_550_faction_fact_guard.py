@@ -65,6 +65,15 @@ TRUE_LINES = [
     (FACTIONS_11_05, "Berlin to Bucharest: Hungary has now joined the war against the Soviet Union."),
     (FACTIONS_11_05, "did britain's faction dissolve?"),
     (FACTIONS_11_05, "britain's faction hasn't dissolved, whatever the log says."),
+    # a front, not the faction (PR review)
+    (FACTIONS_11_05, "the allies are gone from Norway."),
+    (FACTIONS_11_05, "our allies are gone from Norway now."),
+    (FACTIONS_11_05, "the allies collapsed at dunkirk."),
+    (FACTIONS_11_05, "the axis is gone from africa."),
+    (FACTIONS_11_05, "the allies ended up retreating to egypt."),
+    (FACTIONS_11_05, "the axis is dead set on moscow."),
+    (FACTIONS_11_05, "spain is in the axis of advance."),
+    (FACTIONS_11_05, "czechoslovakia was in the allies once."),
 ]
 
 
