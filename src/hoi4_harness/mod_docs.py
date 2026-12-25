@@ -49,6 +49,19 @@ SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCC
 LOOP_PARAMS = {"start", "end", "compare", "add", "value", "break", "limit"}
 #: Parameters of scope iterators (every_*/random_*/any_*/all_*).
 ITERATOR_PARAMS = {"tooltip", "random_select", "display_individual_scopes", "include_invisible"}
+#: Parameters of particular iterators, each where the documentation shows it (#459): the collection
+#: a trigger walks and how many must hold (triggers_documentation.md:876 all_collection_elements,
+#: :1295 any_collection_element), the original tag a *_country_with_original_tag walks
+#: (triggers_documentation.md:946 and :1392, effects_documentation.md:3879 and :5391). Read as
+#: statements, they left 45 faction goals out of the live faction file.
+ITERATOR_EXTRA_PARAMS = {
+    "all_collection_elements": {"collection"},
+    "any_collection_element": {"collection", "count"},
+    "all_country_with_original_tag": {"original_tag_to_check"},
+    "any_country_with_original_tag": {"original_tag_to_check"},
+    "every_country_with_original_tag": {"original_tag_to_check"},
+    "random_country_with_original_tag": {"original_tag_to_check"},
+}
 LOOPS = {"for_loop_effect", "while_loop_effect"}
 #: Effects whose body holds more effects or triggers.
 CONTAINERS = {"if", "else_if", "else", "ELSE", "ELSE_IF", "limit", "AND", "OR", "NOT", "hidden_effect",
@@ -170,7 +183,8 @@ class Checker:
             if key in LOOPS:
                 self.statements(rel, [n for n in value if n[0] not in LOOP_PARAMS or n[0] == "limit"], here)
             elif key.startswith(("every_", "random_", "any_", "all_")) and key not in ("random_list",):
-                self.statements(rel, [n for n in value if n[0] not in ITERATOR_PARAMS], here)
+                params = ITERATOR_PARAMS | ITERATOR_EXTRA_PARAMS.get(key, set())
+                self.statements(rel, [n for n in value if n[0] not in params], here)
             # any other documented key with a block takes arguments, not statements
 
     def file(self, rel: str, text: str) -> None:

@@ -181,14 +181,17 @@ def _schema(name: str) -> dict:
 
 
 def _channel(tag: str):
-    """The channel the launch plan compiles ``tag``'s orders with (baked.use_channel), else a
-    compile-only console channel over the bound index."""
+    """The channel the launch plan compiles ``tag``'s orders with (baked.use_channel) when it
+    reads the index the tables were read from (:func:`_index`), else a compile-only console
+    channel over that index: a leaf and the table row it answers read one playset (#459, from
+    the #424 review: a session channel over another index could compile a leaf for a row the
+    tables number differently, or refuse one they list)."""
     from . import baked
 
-    channel = baked._CHANNELS.get(tag.upper())
-    if channel is not None:
-        return channel
     index = _index()
+    channel = baked._CHANNELS.get(tag.upper())
+    if channel is not None and (index is None or getattr(channel, "index", None) is index):
+        return channel
     if index is None:
         return None
 
@@ -424,6 +427,7 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
     in the game's documentation, is left out with the reason (it stays plan-only)."""
     from . import mod_docs, policy_effects
     from .adapters.console import default_advisor_cost
+    from .baked_effects import doctrine_effect as take_doctrine
     from .baked_effects import doctrine_folders, doctrine_guard, doctrines
 
     index = index if index is not None else _install_index(game_dir)
@@ -498,8 +502,7 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
         except ValueError as exc:
             left_out.append(f"{ident}: {exc}")
             continue
-        effect = "set_grand_doctrine" if d["kind"] == "grand" else "set_sub_doctrine"
-        body = f"{effect} = {ident} {d['xp']}_experience = -{d['cost']:g}"
+        body = f"{take_doctrine(ident, known)} {d['xp']}_experience = -{d['cost']:g}"
         words = unknown(f"if = {{ limit = {{ {guard} }} {body} }}")
         if words:
             left_out.append(f"{ident}: its conditions use {', '.join(words)}, which the game's "
