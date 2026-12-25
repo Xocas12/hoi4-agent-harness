@@ -23,8 +23,9 @@ OWN = "llm_bridge"
 #: The key every generated table carries: the playset hash it was built from (wave 3d, X4).
 STAMP_KEY = "playset_stamp"
 #: Files whose stamp the start check reads (``{tag}`` filled in): the live op tables and the
-#: press rows. The probe layout carries it too, but a plan install rewrites it per plan.
-STAMPED = ("llmb_mb_tables_{tag}.json", "llmb_surface_{tag}.json")
+#: press rows; and steer_patch's row table (shared by every country, 2b). The probe layout carries
+#: it too, but a plan install rewrites it per plan.
+STAMPED = ("llmb_mb_tables_{tag}.json", "llmb_surface_{tag}.json", "llmb_steer_rows.json")
 
 
 def playset_hash(game_dir: Path, mod_folders) -> str:

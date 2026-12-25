@@ -68,7 +68,8 @@ def _tables(targets) -> mb_ops.Tables:
 def _vm(tag: str, tables: mb_ops.Tables) -> ArrayVM:
     ops_file = mb_ops.dispatch_text(tag, _ops(), tables)
     static = spy_page.mod_texts()["common/scripted_effects/llm_bridge_spy.txt"]
-    vm = ArrayVM(FakeMemory(seed=3, heap_size=4 << 20, noise_regions=0), [ops_file, static])
+    tags = mb_ops.dispatch_tags_text([tag])                  # defines llmb_r1 / llmb_r2 (#438)
+    vm = ArrayVM(FakeMemory(seed=3, heap_size=4 << 20, noise_regions=0), [ops_file, static, tags])
     vm.countries[tag] = Country(tag)
     return vm
 
