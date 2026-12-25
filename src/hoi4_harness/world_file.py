@@ -1412,7 +1412,7 @@ def _alerts_of(c: Sources) -> list[str]:
 #: Modules that register pages when imported (world_file.register_page). Each is optional: a module
 #: that is not there yet (ImportError) is skipped. Track 1 owns this list.
 PAGE_MODULES = ("front_page", "front_alerts", "navy_page", "air_page", "spy_page", "dlc_page",
-                "surface_page")
+                "surface_page", "world_extras_view")
 #: LLMB lines kept for the pages' ``log_lines`` (spy_page / dlc_page "since the save").
 LOG_KEPT = 2000
 
