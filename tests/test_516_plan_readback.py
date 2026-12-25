@@ -117,3 +117,37 @@ def test_516_the_plan_tool_lists_orders_in_force_and_waiting_and_flags_a_lost_st
     assert "in the plan: production_target equipment=convoy factories=5" in text
     # compact: one line per rule plus one per order
     assert len([line for line in lines if line.startswith(("- ", "    "))]) == 2 + 3 + 1
+
+
+def test_516_an_order_replaced_from_another_rule_is_no_longer_in_force(tmp_path, monkeypatch):
+    """Rehearsal 8: production, east_kit and rifles43 all set infantry_equipment targets."""
+    sess = Sess(ready=True)
+    r = wired(tmp_path, monkeypatch, sess, start=True, quick_s=5.0)
+    try:
+        r.apply(staged({"id": "production", "why": "rifles", "do": [RIFLES]}), "t")
+        r.apply(staged({"id": "rifles43", "why": "more rifles",
+                        "do": [{**RIFLES, "arguments": {**RIFLES["arguments"], "factories": 40}}]}), "t")
+    finally:
+        r.delivery.close()
+    by_id = {rule["id"]: rule for rule in r.plan["rules"]}
+    assert by_id["production"].get("done") == []
+    assert by_id["rifles43"]["done"][0]["arguments"]["factories"] == 40
+    text = tools.ToolHost("GER", lambda tag, p: {}, plan=r.plan)._plan({}).text
+    assert text.count("in force: production_target equipment=infantry_equipment") == 1
+
+
+def test_516_a_live_rule_that_fires_records_what_went_live_repeating_or_not(tmp_path, monkeypatch):
+    r = wired(tmp_path, monkeypatch, Sess(ready=True))
+    once = {"id": "once", "when": {"at_war": True}, "do": [AT, CONVOY], "live": True}
+    weekly = {"id": "weekly", "when": {"at_war": True}, "every_weeks": 4, "do": [HOLD], "live": True}
+    r.plan = {**r.plan, "rules": [once, weekly]}
+    live = baked.Delivered("live", True, text="delivered live: the game ran it")
+    fell = baked.Delivered("plan", False, text="into the plan")
+    r._live_updates.append(("fired", "once", once, [live, fell]))
+    r._live_updates.append(("fired", "weekly", weekly, [live]))
+    r.apply_live_updates()
+    by_id = {rule["id"]: rule for rule in r.plan["rules"]}
+    assert [d["arguments"]["equipment"] for d in by_id["once"]["done"]] == ["anti_tank_equipment"]
+    assert [o["arguments"]["equipment"] for o in by_id["once"]["do"]] == ["convoy"]
+    assert by_id["weekly"]["done"][0]["name"] == "set_front_order"
+    assert by_id["weekly"]["do"] == [HOLD]                 # a repeating rule keeps its orders

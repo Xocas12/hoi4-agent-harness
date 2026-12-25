@@ -956,6 +956,12 @@ class Responder:
                     _kind, rid, rule_, results = update
                     facts.append(f"rule {rid} fired (live): "
                                  + "; ".join(r.text for r in results))
+                    if rule_.get("every_weeks"):
+                        # a repeating rule keeps its orders; what went live is recorded (#516)
+                        for rule in rules:
+                            if str(rule.get("id")) == rid and plan_readback.record(
+                                    rule, list(rule_.get("do") or []), results, date):
+                                changed = True
                     if not rule_.get("every_weeks"):
                         orders = list(rule_.get("do") or [])
                         # Only what went live leaves the plan: an order queued is settled later
@@ -1003,6 +1009,9 @@ class Responder:
         """Compile, install (the files the next launch reads) and save ``plan``. Only the plan
         files: the live op tables are never reinstalled mid-run (#349: a changed table would
         change what every op number means)."""
+        # #516: an order a later one replaced, from any rule, is no longer in force
+        plan = {**plan, "rules": plan_readback.dedupe([dict(r) if isinstance(r, dict) else r
+                                                       for r in plan.get("rules") or []])}
         compiled = baked.compile_plan(plan, self.tag, self.channel, self._watch())
         self.plan = plan
         if self.mod_dir is not None:
@@ -2637,7 +2646,7 @@ class Responder:
                                + "; ".join(held))
         if job.more:
             job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
-        rules = json.dumps(self.plan.get("rules") or [], ensure_ascii=False)
+        rules = json.dumps(plan_readback.prompt_rules(self.plan.get("rules") or []), ensure_ascii=False)
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
         known = self.chat.log.messages()
         shown_id = known[-1].id if known else 0

@@ -21,7 +21,10 @@ state the country held and has since lost (``controls(state)`` is False at the t
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterable
+
+from .live_queue import supersede_key
 
 #: Orders kept per rule (the newest).
 DONE_KEPT = 12
@@ -36,6 +39,12 @@ WHY_CHARS = 90
 
 
 def _identity(order: dict) -> str:
+    """What the order targets: the live queue's key where it has one (a state for a front order,
+    the equipment family for a production target, ...), so the readback and the queue agree on
+    "the same order"; else the name and every argument but the amounts."""
+    key = supersede_key(order)
+    if key == supersede_key(order):          # the queue's fallback key is unique per call
+        return key
     args = order.get("arguments") or {}
     keep = {k: v for k, v in args.items() if k not in AMOUNT_KEYS} if isinstance(args, dict) else args
     return f"{order.get('name')}|{json.dumps(keep, sort_keys=True, default=str)}"
@@ -57,7 +66,8 @@ def record(rule: dict, orders: Iterable[dict], results: Iterable[object], date: 
         if not isinstance(order, dict) or channel != "live":
             continue
         entry = {"name": order.get("name"), "arguments": order.get("arguments") or {},
-                 "at": date or "?", "ack": _short(getattr(result, "text", "") or channel, ACK_CHARS)}
+                 "at": date or "?", "ack": _short(getattr(result, "text", "") or channel, ACK_CHARS),
+                 "ts": round(time.time(), 3)}
         ident = _identity(entry)
         done = [d for d in done if _identity(d) != ident] + [entry]
         kept += 1
@@ -76,6 +86,40 @@ def carry_done(old: dict | None, new: dict) -> dict:
     mine = [d for d in new.get("done") or [] if isinstance(d, dict)]
     taken = {_identity(d) for d in mine}
     return {**new, "done": ([d for d in before if _identity(d) not in taken] + mine)[-DONE_KEPT:]}
+
+
+def dedupe(rules: list) -> list:
+    """Across every rule: an order replaced in the game by a later one on the same target, from
+    any rule, is no longer in force (rehearsal 8: five rules set production targets for the same
+    equipment). Keeps the newest entry per target (``ts``); returns ``rules``, changed in place."""
+    newest: dict[str, float] = {}
+    for rule in rules:
+        for d in (rule.get("done") or []) if isinstance(rule, dict) else []:
+            if isinstance(d, dict):
+                key = _identity(d)
+                newest[key] = max(newest.get(key, -1.0), float(d.get("ts") or 0))
+    for rule in rules:
+        if isinstance(rule, dict) and rule.get("done"):
+            kept, seen = [], set()
+            for d in reversed(rule["done"]):
+                key = _identity(d) if isinstance(d, dict) else None
+                if key is None or key in seen or float(d.get("ts") or 0) < newest.get(key, 0):
+                    continue
+                seen.add(key)
+                kept.append(d)
+            rule["done"] = kept[::-1]
+    return rules
+
+
+def prompt_rules(rules: list) -> list:
+    """The rules for a prompt's JSON: ``done`` as one short string per order, not the records."""
+    out = []
+    for rule in rules or []:
+        if isinstance(rule, dict) and rule.get("done"):
+            rule = {**rule, "done": [f"{order_text(d)} (delivered {d.get('at', '?')})"
+                                     for d in rule["done"] if isinstance(d, dict)]}
+        out.append(rule)
+    return out
 
 
 def _states(order: dict) -> list[int]:
@@ -150,5 +194,6 @@ def rule_lines(rule: dict, controls: Callable[[int], bool | None] | None = None,
                 lines.append(f"    {where}: {order_text(order)}{_flag(order, controls)}")
     elif not rule.get("done"):
         orders = ", ".join(order_text(o) for o in rule.get("do") or [] if isinstance(o, dict))
-        lines.append(f"    delivered live (no record of when): {orders}")
+        lines.append(_short(f"    delivered live before orders were recorded (may be incomplete): "
+                            f"{orders}", 180))
     return lines
