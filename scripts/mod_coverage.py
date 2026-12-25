@@ -227,6 +227,7 @@ def main(argv=None) -> int:
     ap.add_argument("--doc", type=Path, default=ROOT / "docs" / "mod-coverage.md")
     ap.add_argument("--probes", type=int, default=2, help="countries whose probe is checked per mod")
     ap.add_argument("--doc-only", action="store_true", help="rewrite the doc from the JSON files")
+    ap.add_argument("--resume", action="store_true", help="skip mods whose JSON is already written")
     args = ap.parse_args(argv)
     args.json_dir.mkdir(parents=True, exist_ok=True)
     if not args.doc_only:
@@ -235,6 +236,8 @@ def main(argv=None) -> int:
         if args.only:
             wanted = [m for m in args.only if m in mods]
         wanted.sort(key=lambda m: (m not in RIG, m))
+        if args.resume:
+            wanted = [m for m in wanted if not (args.json_dir / f"{m}.json").is_file()]
         for mod_id in wanted:
             print(f"{mod_id} {mods[mod_id]['name']} ...", flush=True)
             result = run_one(mod_id, mods, args.game_dir, args.probes)
