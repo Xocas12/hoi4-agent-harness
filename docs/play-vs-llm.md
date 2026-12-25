@@ -190,9 +190,15 @@ console stops the LLM and tidies up, so use it only after the game is closed.
 | `Cannot start: Hearts of Iron IV is running` | close the game and the launcher |
 | `Cannot start: Claude Code was not found` | install Claude Code and sign in once |
 | `GER's chat stopped before its chat opened` | play on (the plan runs); read `runs/play-pol-vs-ger/ger/chat.out`, fix, restart later |
+| `GER's chat responder exited (exit code N). Restarting it in 5 s` | nothing: play-ai starts it again with the same command, after 5, 30 and 120 s. Its last lines are printed with the message |
+| `... it is not restarted again, and GER will not answer the chat` | the responder crashed four times in a row; the panel's alert strip says so too. Read `ger/chat.out`, fix, restart later |
 | No chat panel | borderless or windowed mode; then `runs/play-pol-vs-ger/overlay.err`; the terminal chat above works without the panel |
 | No answer after a minute | it should not happen (a reply is due within 60 s, #338); `runs/play-pol-vs-ger/ger/chat.out` shows what the chat process did, and `ger/timeline.jsonl` has a `chat_reply` row per answer with `waited_s` |
 | The game crashes at the first week | the restore runs once the game is gone; note the time and keep `game.log` |
+
+To stop an LLM's responder on purpose (a probe that needs its mailbox, say) without play-ai
+starting it again, create `responder.stop` in its folder (`runs/play-pol-vs-ger/ger/responder.stop`)
+before you stop the process. play-ai deletes the file the next time it starts the responders.
 
 Backups of the settings: `python C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness/scripts/live_setup.py backups`
 lists them; `... restore --apply --backup NAME` puts one back.
