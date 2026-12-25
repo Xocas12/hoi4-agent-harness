@@ -153,9 +153,10 @@ WS_MALUS_MIN = 0.005
 
 
 def _ws_detail(state: GameState) -> str:
-    """What the war support tooltip takes off for bombing, casualties and sunk convoys."""
-    bits = [f"{label} -{value * 100:.0f}%" for field, label in WS_MALUSES
-            if (value := _read(state, field)) is not None and value >= WS_MALUS_MIN]
+    """What the war support tooltip takes off for bombing, casualties and sunk convoys. The game
+    keeps them negative (vanilla compares them with < 0); the size is what is shown."""
+    bits = [f"{label} -{abs(value) * 100:.0f}%" for field, label in WS_MALUSES
+            if (value := _read(state, field)) is not None and abs(value) >= WS_MALUS_MIN]
     return f" (lost to {', '.join(bits)})" if bits else ""
 
 

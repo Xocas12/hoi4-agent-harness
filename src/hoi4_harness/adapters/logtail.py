@@ -128,7 +128,7 @@ FIELDS = {
     "wsb": ("ws_bombing", lambda v: float(v) / 100.0),
     "wsc": ("ws_casualties", lambda v: float(v) / 100.0),
     "wsv": ("ws_convoys", lambda v: float(v) / 100.0),
-    "mpdep": ("manpower_deploying", lambda v: int(float(v))),
+    "mpdep_k": ("manpower_deploying", lambda v: round(float(v) * 1000)),
     "dep_k": ("army_manpower_k", float),
 }
 
