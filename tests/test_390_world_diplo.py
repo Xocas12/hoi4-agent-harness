@@ -296,7 +296,7 @@ def test_390_a_world_conference_prints_once_per_loser_and_the_harness_pairs_are_
 def test_390_the_root_cause_is_written_where_the_hook_is():
     text = _texts()[ON_ACTIONS]
     note = text[text.index("Why rehearsal 5 logged no peace conference"):]
-    assert "A conference opens only when a whole side is out" in note
+    assert "A conference opens only when a war ends (a whole side" in note
     assert "1942.02.14" in note and "old limit dropped it" in note
 
 
