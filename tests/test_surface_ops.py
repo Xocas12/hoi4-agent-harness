@@ -197,8 +197,8 @@ def test_428_fire_only_once_and_cooldowns_track_the_harness_own_takes(cat):
 
 
 def test_428_refused_items_say_why_and_steered_items_go_to_the_ai(cat, monkeypatch):
-    with pytest.raises(PressError, match="script value 'FIN_vote_cost'"):
-        press(cat, "FIN", {"item": "FIN_priced_by_script"})
+    # a variable cost is pressed with a live test since #649; a refused item still says why
+    assert "political_power" in press(cat, "FIN", {"item": "FIN_priced_by_script"})
     with pytest.raises(PressError, match="has no item"):
         press(cat, "FIN", {"item": "FIN_no_such_thing"})
     with pytest.raises(PressError, match="not a decision"):
@@ -242,7 +242,7 @@ def test_428_plan_order_compiles_through_the_hooks_registry(cat):
 def test_428_press_tool_offers_the_country_item_list(cat, monkeypatch):
     _steer_patch(monkeypatch, types.SimpleNamespace())
     text = surface_ops.offer_text("FIN", cat)
-    assert "FIN has 9 items to press (5 more are listed but cannot be pressed)" in text
+    assert "FIN has 10 items to press (4 more are listed but cannot be pressed)" in text
     assert "FIN_court_a_listed_one (target: SWE, GER)" in text
     assert "FIN_council_gui.fin_member_pick_click (row)" in text
     assert "FIN_council_continuous (AI-steered)" in text
@@ -277,7 +277,7 @@ def test_428_install_writes_a_documented_tree_and_items_encode_to_their_rows(cat
     rows = json.loads((tmp_path / "llmb_surface_FIN.json").read_text(encoding="utf-8"))
     assert rows["playset_hash"] == cat.playset_hash and rows["op"] == surface_ops.OP_NAME
     ids = [r["id"] for r in rows["rows"]]
-    assert "FIN_priced_by_script" not in ids
+    assert "FIN_priced_by_script" in ids          # a variable cost, tested live (#649)
     # the installed number tables now encode an order's item id to its row
     loaded, op_table = mb_ops.load_installed(tmp_path, "FIN")
     order = {"name": "press", "arguments": {"item": "FIN_court_a_listed_one", "target": "SWE"}}
