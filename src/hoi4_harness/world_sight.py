@@ -50,6 +50,12 @@ BUSY_WAIT_S = 4.0
 #: next.
 PEEK_WAIT_S = 2.5
 PEEK_POST_TIMEOUT_S = 2.0
+#: How long one look waits for the newest save's screen when it cannot be live (#614). Rendering
+#: it reads the save, or waits for a read in progress: 200 to 700 s under a running game.
+FALLBACK_WAIT_S = 3.0
+#: How long one look waits for the channel while another post holds it (an order waits up to
+#: 30 s for its ack).
+LOCK_WAIT_S = 4.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
 
@@ -331,7 +337,8 @@ class LiveSight:
                  intel: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep,
                  monotonic: Callable[[], float] = time.monotonic,
-                 memory: Callable[[], object] | None = None):
+                 memory: Callable[[], object] | None = None,
+                 wait: Callable[[threading.Event, float], bool] = threading.Event.wait):
         self.tag = tag.upper()
         #: The memory route (#574): ``memory()`` gives a memsight.MemSight, or None.
         self.memory = memory
@@ -339,6 +346,12 @@ class LiveSight:
         self.index = index
         self.intel = intel or (lambda: {})
         self.clock, self.sleep, self.monotonic = clock, sleep, monotonic
+        #: ``wait(event, seconds)``: every bounded wait of a look and of a turn's looks (#614).
+        self.wait = wait
+        #: Save screens being rendered, and the last good one of each, by ``(view, ident)``.
+        self._rendering: dict[tuple, tuple[threading.Event, dict]] = {}
+        self._rendered: dict[tuple, dict] = {}
+        self._render_lock = threading.Lock()
         self.asked = 0
         #: clock.ClockPeek (#545), or None: lets a game the harness holds paused run for the
         #: hours a look needs. Only looks that ask for it (``peek=True``) use it: a chat turn's
@@ -390,6 +403,8 @@ class LiveSight:
         while True:
             why = self.why_not()
             if why is not None:
+                if keep is not None and not self._peek_open():
+                    return Answer(None, why)      # no more game time: at once (#614)
                 # Under a peek the channel still says "game paused" until it sees the clock move.
                 # Any other reason (a write breaker, a channel still locating) is not the
                 # pause's: the look fails now and no game time is spent waiting.
@@ -415,9 +430,58 @@ class LiveSight:
                     keep()
                 continue
             if (name == "Timeout" and getattr(got, "retracted", False) and keep is not None
-                    and self.monotonic() < deadline):
+                    and self._peek_open() and self.monotonic() < deadline):
                 continue                    # taken back before the game ran it: ask again
             return Answer(None, getattr(got, "reason", None) or name)
+
+    def _peek_open(self) -> bool:
+        is_open = getattr(self.peek, "is_open", None)
+        return True if is_open is None else bool(is_open())
+
+    # -- the save behind a look (#614) ----------------------------------------------------------
+
+    def _bounded(self, fallback):
+        """``fallback`` for one look: all its screens together wait at most FALLBACK_WAIT_S. A
+        screen not ready by then is rendered on in its thread, for a later look; this one gets
+        the last one rendered before (with that save's date), or says it was not ready."""
+        if fallback is None or getattr(fallback, "bounded", False):
+            return fallback
+        deadline: list[float] = []
+
+        def screen(view, ident):
+            if not deadline:
+                deadline.append(self.monotonic() + FALLBACK_WAIT_S)
+            key = (view, ident)
+            with self._render_lock:
+                running = self._rendering.get(key)
+                if running is None:
+                    running = self._rendering[key] = (threading.Event(), {})
+                    threading.Thread(target=self._render, args=(fallback, key, *running),
+                                     name="look-save-screen", daemon=True).start()
+            done, box = running
+            if done.is_set() or self.wait(done, max(0.0, deadline[0] - self.monotonic())):
+                if "error" in box:
+                    raise box["error"]
+                return box["screen"]
+            if key in self._rendered:
+                return self._rendered[key]
+            return {"error": f"the newest save's screen was not ready within {FALLBACK_WAIT_S:.0f} s "
+                             "(the save is still being read)", "late": True}
+
+        screen.bounded = True
+        return screen
+
+    def _render(self, fallback, key, done, box) -> None:
+        try:
+            got = box["screen"] = fallback(*key)
+            if isinstance(got, dict) and "error" not in got:
+                self._rendered[key] = got
+        except Exception as exc:  # noqa: BLE001 - raised again in the look that waits
+            box["error"] = exc
+        finally:
+            with self._render_lock:
+                self._rendering.pop(key, None)
+            done.set()
 
     # -- what the model asked for ---------------------------------------------------------------
 
@@ -501,6 +565,7 @@ class LiveSight:
             ident, _, tail = ident.partition(":")
             facets = [f.strip() for f in tail.split(",") if f.strip()]
         facets = [str(f).strip().lower() for f in (facets or ()) if str(f).strip()]
+        fallback = self._bounded(fallback)
         kind, target, error = self.resolve(ident)
         if error:
             return {"error": error}
@@ -647,6 +712,9 @@ class LiveSight:
             if len(idents) > 1:
                 out["screens"] = [out["screen"]] + [screen_of(one) for one in idents[1:]]
             saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
+            if isinstance(out["screen"], dict) and out["screen"].get("late"):
+                out["save_late"] = True
+                out["why"] += f"; {out['screen']['error']}"
             # Never without an as-of (#545): the reader must be able to say how old this is.
             out["as_of"] = (f"the save of {saved} (not live)" if saved else
                             "the newest save (not live; its date is not known)")
@@ -796,17 +864,33 @@ class _Peeking:
 def for_responder(tag: str, delivery, index=None) -> LiveSight:
     """A LiveSight over a responder's Delivery (baked.Delivery: ``session``, ``why_not_live``)."""
     from . import fog
+    from .memchannel import NotReady
 
     def post(name, args, timeout_s):
-        return delivery.session.post(tag, name, args, timeout_s=timeout_s)
+        session = delivery.session
+        lock = getattr(session, "lock", None)
+        if lock is None:
+            return session.post(tag, name, args, timeout_s=timeout_s)
+        if not lock.acquire(timeout=LOCK_WAIT_S):          # re-entrant: post takes it again (#614)
+            return NotReady(f"the live channel was busy with another post for {LOCK_WAIT_S:.0f} s",
+                            transient=False)
+        try:
+            return session.post(tag, name, args, timeout_s=timeout_s)
+        finally:
+            lock.release()
 
     def block(seq):
         session = delivery.session
         channel = getattr(session, "channels", {}).get(tag.upper()) if session is not None else None
         if channel is None:
             return None
-        with session.lock:                  # the poll thread's _feed appends to the same deque
+        # the poll thread's _feed appends to the same deque
+        if not session.lock.acquire(timeout=LOCK_WAIT_S):
+            return None
+        try:
             return channel.sight(seq)
+        finally:
+            session.lock.release()
 
     def memory():
         from . import memsight
