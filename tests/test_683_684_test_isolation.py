@@ -33,7 +33,10 @@ def test_683_opening_or_listing_the_real_user_folder_fails_the_test(isolation):
     with pytest.raises(isolation.RealUserFolderInTest):
         os.listdir(real)
     with pytest.raises(isolation.RealUserFolderInTest):
-        list(os.scandir(str(real).upper()))            # whatever the case, where the OS folds it
+        list(os.scandir(real))
+    if os.path.normcase("A") == "a":                   # whatever the case, where the OS folds it
+        with pytest.raises(isolation.RealUserFolderInTest):
+            list(os.scandir(str(real).upper()))
 
 
 def test_683_other_folders_are_not_refused(tmp_path, isolation):
