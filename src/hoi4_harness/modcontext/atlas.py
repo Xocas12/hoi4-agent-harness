@@ -680,6 +680,7 @@ class Atlas:
 
 #: Refusal reasons, folded into classes for the coverage table (first match wins).
 _REASONS: tuple[tuple[str, str], ...] = (
+    ("a cheat or debug tool", "a cheat or debug tool (refused by default)"),
     ("a mission", "mission (the game activates it)"),
     ("window's context is", "window context is not the player (a selected state, country or icon)"),
     ("changes more than this country", "changes other countries (needs allow_global)"),
@@ -738,7 +739,8 @@ def render_coverage(cov: dict) -> str:
 
 
 #: Guard clauses the catalog writes itself (not the mod's): never "copied from the mod".
-HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists"})
+HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists",
+                             "target_in_array", "state_target"})
 
 
 @dataclass

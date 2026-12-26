@@ -440,8 +440,10 @@ def test_427_vanilla_sov_page_shows_the_paranoia_window_numbers(vanilla):
     section = text.split("### Political Paranoia (`SOV_paranoia_system`)")[1].split("\n### ")[0]
     assert "- SOV_paranoia_main_paranoiameter: 45.000" in section
     assert "## Decisions" in text and "press now:" in text
-    assert ("available in the game, not pressable here: Inspection in the Army "
-            "(`SOV_inspection_in_the_army`)") in section
+    # its cost is a variable, tested live since #649
+    assert "press now: Inspection in the Army (`SOV_inspection_in_the_army`)" in section
+    # the base game's debug decisions are refused as debug tools (#650)
+    assert "not pressable here: `SOV_DEBUG_high_paranoia_decrease_dec`" in section
     # The window follows its decision category: hidden category, no numbers.
     hidden, _ = P.simulate(layout, _all_visible(layout), groups={"SOV_paranoia_system": False},
                            windows={meter.w: "45.000"})
