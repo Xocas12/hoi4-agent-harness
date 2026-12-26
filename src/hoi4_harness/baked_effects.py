@@ -68,7 +68,8 @@ ORDERS: dict[str, Order] = {
         "faction and it is a member.",
         _schema(_TARGET, ["target"])),
     "dismantle_faction": Order(
-        "As faction leader, dismantle your faction. Permanent: confirm must be true.",
+        "As faction leader, dismantle your faction. Runs only when it holds nobody but you and "
+        "your subjects, as the diplomacy screen requires. Permanent: confirm must be true.",
         _schema({"confirm": {"type": "boolean", "const": True,
                              "description": "true: you mean it (it cannot be undone)"}},
                 ["confirm"])),
@@ -333,7 +334,11 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         return guarded(f"is_faction_leader = yes is_in_faction_with = {target}",
                        f"remove_from_faction = {target}")
     if name == "dismantle_faction":
-        return guarded("is_faction_leader = yes", "dismantle_faction = yes")
+        # The screen's rule (DIPLOMACY_DISMANTLE_FACTION_LEADER_NOT_ALONE): only a faction that
+        # holds the leader and its subjects, and nobody else, can be dismantled (#669).
+        return guarded(f"is_faction_leader = yes NOT = {{ any_other_country = {{ "
+                       f"is_in_faction_with = {tag} NOT = {{ is_subject_of = {tag} }} }} }}",
+                       "dismantle_faction = yes")
     if name == "set_doctrine":
         ident = str(args.get("doctrine") or "")
         known = doctrines(index) if index is not None else {}
