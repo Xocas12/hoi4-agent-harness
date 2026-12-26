@@ -572,6 +572,8 @@ class Desk:
         self.focus_unknown_ok = False
         self._tail: LogTail | None = None
         self.seen_done: list[str] = []
+        #: the completed focuses of the last picture read (``_note_reopened``)
+        self.pictured: set[str] = set()
         # events
         from .event_steer import Windows
 
@@ -668,6 +670,7 @@ class Desk:
         self.focus_waiting, self.focus_waiting_day = None, ""
         self.focus_unknown_ok = False
         self.seen_done.clear()
+        self.pictured = set()
         # the watch still holds the left timeline's save: not this timeline's picture (#546)
         reloaded = getattr(self.focus_state_fn, "reloaded", None)
         if reloaded is not None:
@@ -772,8 +775,26 @@ class Desk:
         done = list(got[0] or []) if got else []
         return [*done, *[f for f in self.seen_done if f not in done]]
 
+    def _note_reopened(self, completed: list[str]) -> None:
+        """The game can take a completed focus back (``uncomplete_national_focus``: rehearsal 10's
+        GER replaced an inner circle advisor, and ``GER_ascension_of_speer`` could be taken
+        again). A focus an earlier picture listed and this one does not is recorded as open again,
+        so the run shows why it was offered (#546)."""
+        done = set(completed)
+        if not done:
+            return                      # a picture with no list says nothing
+        for fid in sorted(self.pictured - done):
+            if fid in self.seen_done:
+                self.seen_done.remove(fid)
+            self.record("focus", f"{fid} is open again: the newest save no longer lists it as "
+                                 "completed", reopened=fid)
+        self.pictured = done
+
     def _ask_focus(self, reason: str) -> None:
-        known = self._picture() is not None
+        got = self._picture()
+        known = got is not None
+        if known:
+            self._note_reopened(list(got[0] or []))
         if not known:
             # #546: what is completed in this game is not known yet (no save of it read, the save
             # it was started from not found): a focus the game finished long ago would be offered,

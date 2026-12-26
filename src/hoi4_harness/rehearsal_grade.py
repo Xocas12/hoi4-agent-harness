@@ -754,7 +754,7 @@ def _done_focus(r: Run, ident: str, title: str) -> Result:
                        "the save's completed list"] + _cap([f"{t} {d.get('focus')}" for t, d in rows], 3))
     from .decisions import save_focus
 
-    bad, ev = [], []
+    bad, unsure, excused, ev = [], [], [], []
     for tag in r.tags():
         got = save_focus(r.start_save, tag)
         if not got:
@@ -763,32 +763,90 @@ def _done_focus(r: Run, ident: str, title: str) -> Result:
                            "or no such country)"])
         done = set(got[0])
         ev.append(f"{tag}: {len(done)} focuses completed in {Path(r.start_save).name}")
-        bad += [f"{tag} {d.get('date')}: {d.get('focus')} ({d.get('why', '')[:80]})"
-                for t, d in rows if t == tag and d.get("focus") in done]
+        reopened: set[str] = set()
+        for d in r.rows(tag, "decisions.jsonl"):
+            if d.get("kind") == "all":          # a save was loaded: that timeline's rows are gone
+                reopened.clear()
+            if d.get("kind") != "focus":
+                continue
+            if d.get("reopened"):
+                reopened.add(d["reopened"])
+            focus = d.get("focus")
+            if d.get("what") != "pick not started" or focus not in done:
+                continue
+            row = f"{tag} {d.get('date')}: {focus}"
+            dates = _dates_without(r, tag, focus)
+            if focus in reopened:
+                excused.append(f"{row} (the game had opened it again: decisions.jsonl)")
+            elif any(day <= str(d.get("date") or "") for day in dates):
+                excused.append(f"{row} (the game had opened it again: the save of {min(dates)})")
+            elif dates:
+                unsure.append(f"{row}: the save of {min(dates)} no longer lists it, so the game opened "
+                              "it again; whether before this pick is read by a person")
+            else:
+                bad.append(f"{row} ({d.get('why', '')[:80]})")
     if not rows:
         return Result(ident, title, NOT_EXERCISED, ev + ["no 'pick not started' row to check"])
-    return Result(ident, title, FAIL if bad else PASS, ev + _cap(bad, 3))
+    return Result(ident, title, FAIL if bad else MANUAL if unsure else PASS,
+                  ev + _cap(bad, 3) + _cap(unsure, 3) + _cap(excused, 3))
+
+
+def _dates_without(r: Run, tag: str, focus: str) -> list[str]:
+    """The days of the ``--saves`` later than the start save that no longer list ``focus`` as
+    completed: a completed focus leaves the list only when the game takes it back."""
+    from .decisions import save_focus
+
+    start = save_date(r.start_save) or ""
+    out = []
+    for path in r.saves:
+        got, day = save_focus(path, tag), save_date(path)
+        if got and got[0] and day and day > start and focus not in got[0]:
+            out.append(day)
+    return out
 
 
 @clause("#558", "the first world tree build is dated the start save's day")
 def _first_tree(r: Run, ident: str, title: str) -> Result:
+    # The line's "for" date is the newer of the log's and the save's, so it moves on while the
+    # build is made; "(save of ...)" is the save the build read.
     builds = []
     for tag in r.tags():
         for s in r.chat_out(tag):
-            m = re.search(r"world tree: build (\d+) for (\d{4}-\d{2}-\d{2})", s)
+            m = re.search(r"world tree: build (\d+) for (\d{4}-\d{2}-\d{2})"
+                          r"(?: \(save of (\d{4}-\d{2}-\d{2})\))?", s)
             if m:
-                builds.append((tag, int(m[1]), m[2]))
+                builds.append((tag, int(m[1]), m[2], m[3]))
                 break
     if not builds:
         return Result(ident, title, NOT_EXERCISED, ["no world tree build line in chat.out"])
+    said = [f"{t}: build {n} for {d}" + (f", save of {s}" if s else "") for t, n, d, s in builds]
     if r.start_save is None:
         return Result(ident, title, MANUAL, ["give --start-save to compare: first builds "
-                                             + ", ".join(f"{t} {d}" for t, _n, d in builds)])
+                                             + ", ".join(said)])
     want = save_date(r.start_save)
-    bad = [f"{t}: build {n} for {d}, start save {want}" for t, n, d in builds if d != want]
-    return Result(ident, title, FAIL if bad else PASS,
+    bad, unsure = [], []
+    for (tag, n, day, save), line in zip(builds, said, strict=True):
+        if (save or day) == want:
+            continue
+        if save:
+            # a later number: the first build's line was not logged, only a later one's
+            (bad if n == 1 else unsure).append(f"{line}, start save {want}")
+        elif _looked_at(r, tag, want):
+            unsure.append(f"{line} names no save date (the game's date can be later than the save's); "
+                          f"a look in timeline.jsonl read the save of {want}: a person reads which "
+                          "save the build used")
+        else:
+            bad.append(f"{line}, start save {want}")
+    return Result(ident, title, FAIL if bad else MANUAL if unsure else PASS,
                   [f"start save {Path(r.start_save).name} is dated {want}"]
-                  + (_cap(bad) if bad else [f"{t}: build {n} for {d}" for t, n, d in builds]))
+                  + (_cap(bad) + _cap(unsure) if bad or unsure else said))
+
+
+def _looked_at(r: Run, tag: str, day: str) -> bool:
+    """Whether a look answered from the save of ``day``: the watch had read that save."""
+    return any(f"the save of {day}" in str(look.get("as_of"))
+               for row in r.rows(tag, "timeline.jsonl") if row.get("kind") == "looks"
+               for look in row.get("looks") or [])
 
 
 @clause("#477a", "focus: the LLM's pick starts in the game")

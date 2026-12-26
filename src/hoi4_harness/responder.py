@@ -3760,7 +3760,9 @@ class Responder:
         if gen is not None and gen != getattr(self, "_tree_gen_said", None):
             self._tree_gen_said = gen
             took = sum((getattr(last, "seconds", None) or {}).values())
+            save = getattr(last, "save_date", "")
             self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
+                      + (f"(save of {save}) " if save else "") +
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)")
         watch = getattr(self.sight, "watch", None) if self.sight is not None else None
         done = getattr(watch, "last_pass", None)
