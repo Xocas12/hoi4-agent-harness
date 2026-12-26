@@ -759,6 +759,114 @@
       "effect": "changes what a production line builds to another design (the equipment blob is copied to +0x30)",
       "status": "confirmed",
       "evidence": "rig 2026-12-25 pid 38748 (ctor=0x11d7ab0): HAI line {56,6094} infantry_equipment_0 -> design {70,4862} posted (guard=0), the next save shows the line on infantry_equipment_1 with its id, priority and factories kept. Engine refused (guard=1): design 999999"
+    },
+    "CSetNationalFocusCommand": {
+      "mode": "named",
+      "ctor_rva": "0x11d7320",
+      "factory_rva": "0x11e01d0",
+      "size": 56,
+      "shape": 0,
+      "objects": [
+        {
+          "name": "focus",
+          "find": "finder",
+          "getter_rva": "0x247a90",
+          "find_rva": "0x2eb610"
+        }
+      ],
+      "args": [
+        {
+          "name": "country",
+          "kind": "ptr_int",
+          "note": "rdx: the tag index of the country, read by reference ([rdx] -> +0x28)"
+        },
+        {
+          "name": "focus",
+          "kind": "ptr_object",
+          "note": "r8 -> +0x30: the CNationalFocus itself, found by its id (the DLL's named mode)"
+        }
+      ],
+      "effect": "as read from the executable, not posted: starts a national focus for a country, as a click in the focus window does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#725). Class CSetNationalFocusCommand, vtable 0x2a1f3b8, factory 0x11e01d0 (operator_new(0x38)). Constructor 0x11d7320: [rdx] -> +0x28 (the tag), r8 -> +0x30 (the focus object); called from the focus window at 0x1c657db (rdx = the window's tag, r8 = its [+0x10d0] focus, then session_post with forced 0 at 0x1c657ea) and at 0x13ba5f0. The command's Read slot (vtable +0xb8, 0x11fd770) takes token 0x289a as the tag and token 0x33b7 as the focus's name, and finds the focus with 0x2eb610(0x247a90(), name): 0x247a90 returns the focus database (the global at 0x33edd38), 0x2eb610 returns the focus whose id is that name, or null (an FNV-1a hash of the name against [focus+0x58], then the string at focus+0x18; nothing is added). Its Write (0x1202e90) writes the name at [+0x30]+0x18. Validity (vtable +0x48, 0x11f9a30): null focus -> no; else the focus's own slot +0x48 (0x2e93a0)(focus, country, tooltip, 0), which first compares the focus's tree [focus+0x160] with the country's [country+0x1370] (a mismatch is no), then the country's completed set (already completed is no), then the prerequisites at [focus+0x570] (count +0x57c), then its trigger blocks. Execute (vtable +0x50, 0x11ec940) calls 0x75adb0(country, focus), which DROPS a running focus first (country+0x1380, its progress lost) before it starts the new one: the route therefore never posts while a focus runs. The AI never posts this command (the command map has no AI site)."
+    },
+    "CUnlockGrandDoctrineCommand": {
+      "class": "NDoctrines::CUnlockGrandDoctrineCommand",
+      "mode": "named",
+      "ctor_rva": "0x1b18290",
+      "factory_rva": "0x1b18450",
+      "size": 56,
+      "shape": 0,
+      "objects": [
+        {
+          "name": "doctrine",
+          "find": "symbol",
+          "symbol_rva": "0x246f60",
+          "table_rva": "0x33edc68"
+        }
+      ],
+      "args": [
+        {
+          "name": "country",
+          "kind": "ptr_int",
+          "note": "rdx: the tag index, by reference ([rdx] -> +0x30)"
+        },
+        {
+          "name": "doctrine",
+          "kind": "ptr_object",
+          "note": "r8 -> +0x28: the CGrandDoctrineTemplate, found by its id"
+        }
+      ],
+      "effect": "as read from the executable, not posted: takes a grand doctrine for a country, as the officer corps screen does, its experience charged",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#725). Class NDoctrines::CUnlockGrandDoctrineCommand, vtable 0x2ab7ee0, factory 0x1b18450 (operator_new(0x38)). Constructor 0x1b18290: r8 -> +0x28 (the grand doctrine), [rdx] -> +0x30 (the tag). Callers: the officer corps screen at 0x1d5c348 (rdx = the local player's tag, game +0x520 or +0x524; r8 the doctrine; then session_post with forced 0 at 0x1d5c367) and the game's AI at 0x1157baa (after it compared the cost 0x146eb30 with its experience). Read slot (vtable +0xb8, 0x1b18f30): token 0x4187 is the doctrine's name; the doctrine is looked up inline in the grand doctrine database held at the global 0x33edc68: the name's symbol from 0x2548fb0 -> 0x246f60(&out, name, default) (a find under the symbol table's lock; a name it does not know gives the default and adds nothing), then a probe of the database's map (table [db+0x38], mask [db+0x44], longest probe byte [db+0x48], 24-byte entries: probe length +4, symbol +8, object +0x10; hash x = ((s>>16)^s)*0x45d9f3b twice, then (x>>16)^x). The object's symbol sits at +8 (the Write, 0x1b19930, names it through 0x254b5f0). Validity (vtable +0x48, 0x1b18880): null doctrine is '#~ invalid grand doctrine', tag <= 0 '#~ invalid country tag', then 0x146fb60(country doctrines, doctrine, 0, 0): not already held in its folder, and 0x146f950, which tests the doctrine's conditions and the country's experience of the doctrine's type [doctrine+0x24] against the cost after reductions (0x146fb60 sums the folder's cost reductions): too little is '#~ conditions for assigning grand doctrine are not met'. Execute (vtable +0x50, 0x1b184f0): cost 0x146eb30, then 0x133d360(country, type, -cost) charges it, then sets the doctrine in its folder (0x1471c50)."
+    },
+    "CUnlockSubDoctrineCommand": {
+      "class": "NDoctrines::CUnlockSubDoctrineCommand",
+      "mode": "named",
+      "ctor_rva": "0x1b182d0",
+      "factory_rva": "0x1b184a0",
+      "size": 64,
+      "shape": 1,
+      "objects": [
+        {
+          "name": "doctrine",
+          "find": "symbol",
+          "symbol_rva": "0x246f60",
+          "table_rva": "0x33edc70"
+        },
+        {
+          "name": "folder",
+          "find": "symbol",
+          "symbol_rva": "0x246f60",
+          "table_rva": "0x33edc60"
+        }
+      ],
+      "args": [
+        {
+          "name": "country",
+          "kind": "ptr_int",
+          "note": "rdx: the tag index, by reference ([rdx] -> +0x3c)"
+        },
+        {
+          "name": "track",
+          "kind": "imm",
+          "note": "r8d -> +0x38: the track's index among the held grand doctrine's tracks ([grand+0x318], count +0x324)"
+        },
+        {
+          "name": "doctrine",
+          "kind": "ptr_object",
+          "note": "r9 -> +0x30: the CSubDoctrineTemplate"
+        },
+        {
+          "name": "folder",
+          "kind": "ptr_object",
+          "note": "stack -> +0x28: the CFolderTemplate (land, naval, air)"
+        }
+      ],
+      "effect": "as read from the executable, not posted: puts a subdoctrine into a track of the country's grand doctrine, as the officer corps screen does, its experience charged",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#725). Class NDoctrines::CUnlockSubDoctrineCommand, vtable 0x2ab7fa8, factory 0x1b184a0 (operator_new(0x40)). Constructor 0x1b182d0: [rsp+0x28] -> +0x28 (the folder), r9 -> +0x30 (the subdoctrine), r8d -> +0x38 (the track index), [rdx] -> +0x3c (the tag). Callers: the officer corps screen at 0x1d5c588 (stack = the window's [+0x608] folder, r8d = its [+0x644] track, never -1, r9 the subdoctrine, then session_post with forced 0) and the game's AI at 0x1157c27 (from its candidate {subdoctrine, track, folder}). Read slot (vtable +0xb8, 0x1b19230): token 0x418a is the subdoctrine's name, looked up as the grand doctrine's is but in the database at the global 0x33edc70; token 0x2e61 the folder's, in the database at 0x33edc60; token 0x8b the track. Validity (vtable +0x48, 0x1b18aa0), each refusal a tooltip line: '#~ invalid subdoctrine', '#~ invalid folder', '#~ invalid country tag', then 0x146fe20(country doctrines, sub, folder, track, cost 0x146ed80, 0, 0) '#~ conditions for assigning subdoctrine are not met' (through 0x146fcd0, which calls 0x146f950: the experience and the conditions, as for a grand doctrine), '#~ cannot assign a subdoctrine without a grand doctrine', '#~ invalid track index for subdoctrine selection' (track < 0 or past [grand+0x324]), '#~ subdoctrine does not match the track' (0xa34640), '#~ track active conditions fail' (0xa34b40). Execute (vtable +0x50, 0x1b186b0): cost 0x146ed80, charged by 0x133d360 as the grand doctrine's is, then 0x1471c50."
     }
   }
 }

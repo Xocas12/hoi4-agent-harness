@@ -730,6 +730,26 @@ def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | N
     return out
 
 
+def _leaf_builds(img: Image, rva: int, vtable: int, limit: int = 0x80) -> bool:
+    """Whether ``rva`` starts a leaf constructor of the class with ``vtable``: a function with no
+    unwind entry (so the command map cannot name it), after int3 padding, that loads the vtable
+    before the ``ret`` that ends it (#725: the focus and doctrine constructors are such leaves)."""
+    if img.func_of(rva) is not None or not img.in_text(rva):
+        return False
+    at = img.off(rva)
+    if at is None or at == 0 or img.data[at - 1] != 0xCC:
+        return False
+    body = img.data[at:at + limit]
+    end = body.find(b"\xc3\xcc")
+    body = body[:end] if end >= 0 else body
+    for m in _LEA.finditer(body):
+        if m.start() + 7 <= len(body):
+            disp = struct.unpack_from("<i", body, m.start() + 3)[0]
+            if rva + m.start() + 7 + disp == vtable:
+                return True
+    return False
+
+
 def check_layouts(data: bytes, layouts: dict) -> list[str]:
     """What in ``layouts`` (``cmd_layouts.json``) no longer matches the image ``data``, in words;
     empty when all of it does. Per command: the class exists, ``ctor_rva`` and ``factory_rva`` are
@@ -748,11 +768,13 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
     text = img.data[tro:tro + min(tvs, trs)]
     opnew = _operator_new(img, {n: set(c["builders"]) for n, c in full["classes"].items()}, text, tva)
     for name, lay in sorted((layouts.get("commands") or {}).items()):
-        cls = full["classes"].get(name)
+        cls = full["classes"].get(lay.get("class", name))
         if cls is None:
             out.append(f"{name}: no such command class in the image")
             continue
         builders = set(cls["builders"])
+        if "ctor_rva" in lay and _leaf_builds(img, int(lay["ctor_rva"], 16), cls["vtable"]):
+            builders.add(int(lay["ctor_rva"], 16))
         sizes = {b: _factory_size(img, b, opnew) for b in builders} if opnew is not None else {}
         factories = {b: n for b, n in sizes.items() if n is not None}
         for key in ("ctor_rva", "factory_rva"):

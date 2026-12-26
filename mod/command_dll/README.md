@@ -80,12 +80,16 @@ the shape is not there). The recipe flags past the first two:
 | 32 (`FLAG_CLASS_TESTS`) | build and post only when the validity check goes through the engine's wrapper; otherwise `refused\|class tests are off on this thread` and nothing is built (#537) |
 | 64 (`FLAG_EVENT`) | build `CSelectEventOptionCommand` from the game's own pending-event record (#502): eight plain arguments (pending id, country, option, the lookup's RVA, four offsets); refused by name when there is no such record, it is another country's, its event has no handle or it has no scope, and `not on the game's main thread` when the record cannot be read safely |
 | 128 (`FLAG_ACTION`) | build `CDiplomaticActionCommand` in two stages (#502): seven plain arguments (the action's constructor and size, actor, target, the two `when` pointers, the date's offset in the game state) |
+| 256 (`FLAG_NAMED`) | build a command whose constructor takes game objects found by name (#725): nine plain arguments (country, shape, track, then how/a/b for each of two names) and the names, NUL-terminated, in the blob. `how` 1 is a finder (`a` returns the database, `b(db, name)` finds in it: focuses), 2 a symbol table (`a` interns the name without adding it, `b` is the global holding the database, whose robin-hood map is probed: doctrines). Shape 0 is `ctor(obj, &tag, object)` (`CSetNationalFocusCommand`, `CUnlockGrandDoctrineCommand`), shape 1 `ctor(obj, &tag, track, folder, subdoctrine)` (`CUnlockSubDoctrineCommand`). Main thread only (`not on the game's main thread` otherwise); a name the game does not know is refused by name (`the first name finds nothing in the game`) and nothing is built |
 
 A recipe with a flag past 16 is sent as recipe v4: v3's 256 bytes under the magic `LLM4`. A DLL
 built before the flag does not know that magic and refuses the message as malformed, where it
 would have ignored the flag under `LLM3`. The DLL logs `llmb_cmd recipe v4 (pid N)` after its
 v3 line, and `cmdchannel` sends v4 only to a DLL that did. A flag bit the DLL does not know is
 malformed under any magic.
+
+A DLL that knows `FLAG_NAMED` also logs `llmb_cmd named objects (pid N)`; an older one refuses
+the flag as an unknown bit, so a named recipe sent to it posts nothing.
 
 The check and the post happen in one frame on the render thread. The session runs a command a
 few frames after it takes it (rig: a pause shows 139 to 154 ms after the post, a resume 30 to
