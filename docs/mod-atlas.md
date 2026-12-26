@@ -215,8 +215,11 @@ from the decision file's own `@NAME = <number>`. Inline maths and unknown forms 
 `modcontext/cheats.py` refuses, by one generic rule and no per-mod list, every item of a mod
 tagged `Cheats` or named as a cheat, toolpack, easybuff, debug or god-mode tool, and in any mod an
 item whose id, window, category or English name says debug (or cheat next to menu, tool, mode,
-panel or button; not the base game's `MTG_cheat_on_treaty`), or whose guard asks for
-`is_debug = yes` outside a NOT or a game rule named for cheats, debug or tools. The reason class is
+panel or button; not the base game's `MTG_cheat_on_treaty`), or whose guard cannot be true
+without `is_debug = yes` or a game rule named for cheats, debug or tools: required, or every
+branch of an OR. Debug mode as one way in among others (`OR = { has_completed_focus = X
+is_debug = yes }`, common in Enclave Reborn Redux and TNO submods) is an ordinary item, and NOT,
+NOR, NAND, counted blocks and a trigger `if` never require it (#726). The reason class is
 "a cheat or debug tool (refused by default)". `SurfaceCatalog(allow_cheats=True)` or
 `HOI4_ALLOW_CHEATS=1` lifts it.
 
