@@ -1191,6 +1191,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods))
     responder.clock_sweep = held.sweep
+    from .responder import gather_from_env
+
+    gather = getattr(args, "plan_gather", None)
+    responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    if responder.plan_gather_s > 0:
+        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn")
     if held.tool is not None:
         held.tool._mark = responder.mark
     if talk != "normal":
@@ -1640,8 +1646,10 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
     command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
     from . import pace as pace_mod
+    from .responder import GATHER_ENV
 
-    for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV)):
+    for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV),
+                           ("plan_gather", GATHER_ENV)):
         if getattr(args, flag, None) is not None:
             os.environ[env_name] = str(getattr(args, flag))        # the responders read it
     if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
@@ -3563,6 +3571,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
+    play_ai.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
+                     help="news that can wait (not urgent, nobody to answer) gathers for this many "
+                          "wall seconds after a planning turn before it gets one of its own, so a "
+                          "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
+                          "30 s is about 12 game days")
     play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3741,6 +3754,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
+    baked.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
+                     help="news that can wait (not urgent, nobody to answer) gathers for this many "
+                          "wall seconds after a planning turn before it gets one of its own, so a "
+                          "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
+                          "30 s is about 12 game days")
     baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
