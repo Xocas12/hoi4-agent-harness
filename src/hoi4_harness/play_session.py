@@ -846,7 +846,10 @@ class Session:
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
-            self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
+            # A restart runs while the game does: the responder keeps its queued live orders and
+            # live-held rules rather than clearing them as at a launch (#676).
+            self.watch.add(tag, child, functools.partial(self._spawn_responder, tag,
+                                                         argv + ["--restarted"], env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
                            where=str(run_dir / "chat.out"))
         overlay = windowless if windowless.exists() else Path(python)

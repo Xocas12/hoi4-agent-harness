@@ -1083,6 +1083,40 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     return desk.start(decisions.LogTail(game_log))
 
 
+def _live_reset(run_dir, plan, tag, *, restarted: bool, say) -> None:
+    """The live queue, the live-held rules and the focus steer at a responder's start.
+
+    A fresh launch: the plan the game reads carries every queued order and every rule added
+    live, so the queue and the harness's rules start empty (#349). A watchdog restart while the
+    session's game keeps running (``--restarted``, #676): the running game read none of the
+    orders still waiting for the channel nor the rules added mid-game, so both are kept."""
+    from .live_queue import QUEUE_FILE
+    from .live_queue import clear as clear_queue
+    from .live_rules import RULES_FILE, LiveRules
+
+    if restarted:
+        queued = 0
+        try:
+            queued = sum(1 for line in (Path(run_dir) / QUEUE_FILE).read_text(
+                encoding="utf-8").splitlines() if line.strip())
+        except OSError:
+            pass
+        held = 0
+        try:
+            held = len(json.loads((Path(run_dir) / RULES_FILE).read_text(encoding="utf-8"))
+                       .get("rules") or {})
+        except (OSError, ValueError, AttributeError):
+            pass
+        say(f"restarted while the game runs: kept {queued} queued live order(s) and {held} "
+            "live-held rule(s) (#676)")
+        return
+    clear_queue(run_dir)
+    LiveRules.reset_at_install(run_dir, plan, tag)
+    from .focus_steer import reset_at_install as reset_focus_steer
+
+    reset_focus_steer(run_dir, tag)      # the save may not hold the last live focus path
+
+
 def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir, instructions,
                 game_log, user, sight, tree_dir) -> int:
     """``baked --chat``: one Responder (responder.py) until Ctrl+C."""
@@ -1140,16 +1174,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             # name the wrong decision, state or button. Refuse rather than open the chat.
             say(f"cannot start: {why}")
             return 1
-        # A fresh launch: the plan the game reads carries every queued order and every rule
-        # added live, so the queue and the harness's rules start empty (#349).
-        from .live_queue import clear as clear_queue
-        from .live_rules import LiveRules
-
-        clear_queue(run_dir)
-        LiveRules.reset_at_install(run_dir, plan, tag)
-        from .focus_steer import reset_at_install as reset_focus_steer
-
-        reset_focus_steer(run_dir, tag)      # the save may not hold the last live focus path
+        _live_reset(run_dir, plan, tag, restarted=bool(getattr(args, "restarted", False)), say=say)
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
                         mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
@@ -3747,6 +3772,10 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
                        help="the background plan job's model (sonnet)")
     _role_model_args(baked)
+    baked.add_argument("--restarted", action="store_true",
+                       help="set by play-ai's watchdog when it starts a responder again while the "
+                            "game runs: the queued live orders and the live-held rules are kept "
+                            "(#676)")
     baked.add_argument("--live-channel", dest="live_channel", action="store_true",
                        help="deliver always-rules through the live memory channel once the game "
                             "runs (Track 5); otherwise every order waits for the next launch")
