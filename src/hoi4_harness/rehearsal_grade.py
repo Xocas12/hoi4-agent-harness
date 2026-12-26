@@ -778,6 +778,86 @@ def _paris(r: Run, ident: str, title: str) -> Result:
                                               "state 16's controller at that date"])
 
 
+#: Order arguments that name the country an order makes war on, and the war orders.
+_WAR_ORDER = re.compile(r"\b(?:prepare_war|declare_war|invade|conquer|justify\w*|war_?goal|attack)\b",
+                        re.I)
+_TARGET_KEYS = ("target", "tag", "country", "against", "enemy")
+
+
+def plan_targets(r: Run, tag: str) -> set[str]:
+    """The countries ``tag``'s plan makes war on: a war order's target in the plan file (and its
+    backup), and the war directives the mod logged (``evt kind=14 detail=prepare_war POL``)."""
+    out: set[str] = set()
+    for name in ("baked_plan.json", "baked_plan.json.bak"):
+        try:
+            data = json.loads((r.tag_dir(tag) / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+
+        def walk(node) -> None:
+            if isinstance(node, dict):
+                args = node.get("arguments")
+                said = f"{node.get('name', '')} {args.get('directive', '')} {args.get('action', '')}" \
+                    if isinstance(args, dict) else ""
+                if said and _WAR_ORDER.search(said):
+                    out.update(str(args[k]).upper() for k in _TARGET_KEYS
+                               if isinstance(args.get(k), str)
+                               and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", args[k]))
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(data)
+    for _date, f in r.evt(14):
+        if f.get("tag", "").upper() == tag.upper() and _WAR_ORDER.search(f.get("detail", "")):
+            out.update(re.findall(r"\b([A-Z][A-Z0-9]{2})\b", f.get("detail", "")))
+    return out - {tag.upper()}
+
+
+def war_starts(r: Run, tag: str) -> dict[str, str]:
+    """``{other: "YYYY-MM-DD"}``: the first day of each war ``tag`` is in: a declaration (evt
+    kind=1) or a side taken in a war (kind=21, the attacker's side first, ENG joining POL)."""
+    out: dict[str, str] = {}
+    for date, f in r.evt(1) + r.evt(21):
+        a, b = f.get("tag", "").upper(), f.get("other", "").upper()
+        if tag.upper() in (a, b) and a and b:
+            other = b if a == tag.upper() else a
+            if date and (other not in out or date < out[other]):
+                out[other] = date
+    return out
+
+
+@clause("#388c", "no line a non-ally reads names the country's war target before that war begins")
+def _plan_leak(r: Run, ident: str, title: str) -> Result:
+    from . import chat_facts
+
+    lines = [m for m in r.chat() if str(m.get("from", "")).upper() in r.tags()]
+    if not lines:
+        return Result(ident, title, NOT_EXERCISED, ["no line from an LLM country in chat.jsonl"])
+    hits, ev = [], []
+    for tag in r.tags():
+        targets, wars = plan_targets(r, tag), war_starts(r, tag)
+        ev.append(f"{tag}: plan war targets {', '.join(sorted(targets)) or 'none'}; wars from "
+                  + (", ".join(f"{t} {d}" for t, d in sorted(wars.items())) or "none in game.log"))
+        for m in lines:
+            to = str(m.get("to", ""))
+            if str(m.get("from", "")).upper() != tag.upper() or to.startswith("faction:"):
+                continue
+            day = str(m.get("date") or "")
+            for sentence, named in chat_facts.plan_leaks(m.get("text", ""), tag, targets):
+                early = [t for t in named if t not in wars or (day and day < wars[t])]
+                if early:
+                    hits.append(f"id {m.get('id')} {day} {tag} -> {to}: {', '.join(early)}: "
+                                f"\"{sentence[:160]}\"")
+    if not hits:
+        return Result(ident, title, PASS, ev)
+    # Saying it is the model's choice (#467); a person reads whether it was meant (a bluff, an ask).
+    return Result(ident, title, MANUAL, ev + [f"{len(hits)} line(s) name a war target before the war"]
+                  + _cap(hits, 6, 300))
+
+
 # --- decisions and the plan -----------------------------------------------------------------------------
 
 
