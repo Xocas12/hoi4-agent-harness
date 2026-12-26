@@ -52,6 +52,8 @@ _ORG = re.compile(rb"(?m)^\t\t\t\torganisation=(-?[\d.]+)")
 _PATH = re.compile(rb"(?m)^\t\t\t\tpath=\{\s*([\d\s]*?)\s*\}")
 #: A division that is retreating: it cannot be given orders until it stands (#775).
 _RETREAT = re.compile(rb"(?m)^\t\t\t\tretreat=yes\r?$")
+#: A division on the rails (a strategic redeployment the game's AI or a player ordered).
+_RAILS = re.compile(rb"(?m)^\t\t\t\tstrategic_redeployment=yes\r?$")
 #: A land battle in the save's top-level ``combat`` block: its id line, then its province (#731).
 _BATTLE = re.compile(rb"\n\tland_combat=\{\r?\n\t\tid=\{[^}\n]*\}\r?\n\t\tlocation=(\d+)")
 
@@ -67,6 +69,8 @@ class Unit:
     heading: int | None = None
     #: ``retreat=yes`` in the save: the division is falling back from a lost battle (#775).
     retreating: bool = False
+    #: ``strategic_redeployment=yes``: on the rails. Recorded on the order rows only (#775).
+    redeploying: bool = False
 
 
 def save_date(path) -> str | None:
@@ -136,7 +140,7 @@ def units_of(data: bytes, tag: str) -> list[Unit] | None:
         steps = path.group(1).split() if path else []
         out.append(Unit(f"{int(ident.group(1))}:{int(ident.group(2))}", int(loc.group(1)),
                         float(org.group(1)) if org else None, int(steps[-1]) if steps else None,
-                        _RETREAT.search(body) is not None))
+                        _RETREAT.search(body) is not None, _RAILS.search(body) is not None))
     return out
 
 
@@ -241,6 +245,7 @@ class Source:
         self.headings: dict[str, int] = {}
         #: the divisions the same save shows retreating (#775)
         self.retreating: frozenset[str] = frozenset()
+        self.redeploying: frozenset[str] = frozenset()
         self._asked_at: float | None = None
         #: how the last ask went: "asked" or the reason it could not be
         self.asked = ""
@@ -343,6 +348,7 @@ class Source:
         self.battles = frozenset(got[2]) if len(got) > 2 else frozenset()
         self.headings = {u.key: u.heading for u in self._units if getattr(u, "heading", None)}
         self.retreating = frozenset(u.key for u in self._units if getattr(u, "retreating", False))
+        self.redeploying = frozenset(u.key for u in self._units if getattr(u, "redeploying", False))
 
     def __call__(self) -> list | None:
         with self._lock:

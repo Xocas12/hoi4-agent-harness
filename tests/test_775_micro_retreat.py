@@ -90,3 +90,20 @@ def test_775_the_hold_leaves_a_retreating_stray_for_its_next_look(tmp_path):
     clock["hour"] = hour_of("1942.7.25.12")
     desk.tick()
     assert sorted(r["division"] for r in rows(tmp_path, "re-ordered")) == ["1:51", "2:51", "3:51"]
+
+
+def test_775_a_division_on_the_rails_is_marked_on_its_order_rows(tmp_path):
+    text = save_text("1942.7.19.0", {"GER": [(1, 51, 10, 50.0), (2, 51, 11, 40.0)]})
+    rails = "\t\t\t\tlocation=10\n\t\t\t\tstrategic_redeployment=yes\n"
+    text = text.replace("\t\t\t\tlocation=10\n", rails, 1)
+    units = own_units.units_of(text.encode(), "GER")
+    assert [(u.key, u.redeploying) for u in units] == [("1:51", True), ("2:51", False)]
+    t = Transport()
+    pic = Falling([div(1, 10, org=90), div(2, 10, org=80)], "1942.7.19.0")
+    pic.redeploying = frozenset({"1:51"})
+    desk, clock = desk_with(tmp_path, pic, t)
+    clock["hour"] = hour_of("1942.7.19.0")
+    desk.call({"action": "move", "state": 1, "to_state": 2, "divisions": 2})
+    desk.tick()
+    posted = {r["division"]: r for r in rows(tmp_path, "posted")}
+    assert posted["1:51"].get("redeploying") is True and "redeploying" not in posted["2:51"]

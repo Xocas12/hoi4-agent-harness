@@ -563,6 +563,7 @@ class Controller:
         # the provinces with a land battle, from the same save as the divisions (#731)
         battles = frozenset(getattr(self.divisions, "battles", None) or ())
         retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
+        rails = frozenset(getattr(self.divisions, "redeploying", None) or ())
         rows: list[dict] = []
         for intent in work:
             # a finished intent's divisions too: the save may still show them at the source
@@ -593,6 +594,8 @@ class Controller:
                         "command": COMMANDS[order.kind], "reason": order.reason, "text": posted.text}
                 if order.division in retreating:
                     base["retreating"] = True     # the save shows it falling back (#775)
+                if order.division in rails:
+                    base["redeploying"] = True    # on the rails in the save (#775)
                 if order.kind == MOVE and getattr(intent, "march", None):
                     base["instead_of"] = COMMANDS[REDEPLOY]
                     if order.division in intent.march:
@@ -667,6 +670,7 @@ class Controller:
         battles = frozenset(getattr(self.divisions, "battles", None) or ())
         headings = getattr(self.divisions, "headings", None) or {}
         retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
+        rails = frozenset(getattr(self.divisions, "redeploying", None) or ())
         rows: list[dict] = []
         for intent in due:
             since = getattr(intent, "checked_hour", None)
@@ -705,8 +709,9 @@ class Controller:
                 held = getattr(intent, "held", None)
                 if held is not None:
                     held[d.key] = held.get(d.key, 0) + 1
+                flags = {"redeploying": True} if d.key in rails else {}
                 rows.append(self._row(hour, "re-ordered" if posted.ok or posted.pending
-                                      else "re-order refused", intent=intent.id, division=d.key,
+                                      else "re-order refused", **flags, intent=intent.id, division=d.key,
                                       province=target, command=COMMANDS[kind], was_state=d.state,
                                       arrived=arrived, reason=order.reason, text=posted.text))
                 self.saved()
