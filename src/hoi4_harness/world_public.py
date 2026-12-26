@@ -79,6 +79,9 @@ class Country:
     ideas: list[str] = field(default_factory=list)
     timed: dict[str, int] = field(default_factory=dict)
     dynamic: dict[str, list[float]] = field(default_factory=dict)
+    #: Country flags set: name -> (value, the date it was set) as the save writes them; what a
+    #: focus's ``available`` reads (focus_bypass, #615).
+    flags: dict[str, tuple[int, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -321,6 +324,16 @@ class _Reader:
                 pass
         elif depth == 3 and path[2] == "focus" and key == "completed":
             self.country(tag).completed.append(_text(value))
+        elif depth == 4 and path[2] == "flags" and key in ("value", "date"):
+            got = self.country(tag).flags.get(path[3], (1, ""))
+            if key == "date":
+                got = (got[0], _text(value))
+            else:
+                try:
+                    got = (int(float(_text(value))), got[1])
+                except ValueError:
+                    pass
+            self.country(tag).flags[path[3]] = got
         # The spirits sit in the country's politics block (countries/SOV/politics/ideas).
         elif depth == 4 and path[2] == "politics" and path[3] == "ideas" and key is None:
             self.country(tag).ideas.append(_text(value))
