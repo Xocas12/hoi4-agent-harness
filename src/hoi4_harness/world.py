@@ -692,6 +692,26 @@ def neighbours_of(tag: str, states: dict[int, StatePicture], controllers: dict[i
     return [t for t, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
+def _rank_wanted(me: str, player: str | None, named, near: list[str], members,
+                 states: dict[int, StatePicture]) -> list[str]:
+    """The countries to read, most needed first, since only MAX_COUNTRIES of them are read. The
+    person's country, then the named ones (enemies and ``also``) that share a border, most border
+    first, then the other named ones by states owned, then other neighbours and faction members.
+    Named countries used to go in the order given, which live is alphabetical: with 24 enemies the
+    cut fell before SOV and the eastern front read as empty (#663)."""
+    named = [t for t in dict.fromkeys(named) if t and t != me]
+    size: dict[str, int] = {}
+    for state in states.values():
+        if state.owner:
+            size[state.owner] = size.get(state.owner, 0) + 1
+    wanted = [me] + ([player] if player and player != me else [])
+    wanted += [t for t in near if t in named and t not in wanted]
+    wanted += [t for t in sorted(named, key=lambda t: (-size.get(t, 0), t)) if t not in wanted]
+    wanted += [t for t in near if t not in wanted]
+    wanted += [t for t in members if t not in wanted]
+    return wanted
+
+
 def _provinces(layer, state: int) -> list[int]:
     found = layer.states.get(state) if layer is not None else None
     return list(getattr(found, "provinces", []) or [])
@@ -822,9 +842,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.template_battalions = TP.read_battalions(text)
     except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
         world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
-    wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]
-    wanted += [t for t in neighbours_of(me, world.states, world.controllers, layer) if t not in wanted]
-    wanted += [t for t in members if t not in wanted]
+    wanted = _rank_wanted(me, world.player, (*also, *enemies),
+                          neighbours_of(me, world.states, world.controllers, layer), members,
+                          world.states)
     skills_by_leader = None
     for tag in wanted[:MAX_COUNTRIES + 1]:
         block = mine if tag == me else sg.country_block(text, tag)
