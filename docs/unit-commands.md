@@ -14,7 +14,7 @@ DLL has the guard it lacked ([below](#behind-the-guard-ordergrouppy)). The rig's
 
 | Command | Status |
 | --- | --- |
-| `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived |
+| `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived; refused by the game's own check for every target on the front in rehearsal 10 ([why](#why-the-redeployment-was-refused-660)) |
 | `CMoveCommand` | confirmed: posted, the save shows the path as a player order |
 | `COrderGroupCommand` | static, needs the class tests: it crashed the game inside its own validity check; cause read offline, corrected layout not posted, built only by `ordergroup.py` behind the #542 guard ([below](#the-crash-read-offline-537)) |
 | the other seven | static: not posted |
@@ -171,6 +171,50 @@ order) and 11 were in state 452, sent back or never left: the save cannot tell w
 from state 126 to 130: 0 there, 2 elsewhere on other paths, 1 at the source. A unit order has to come with the mod-route steering for the
 same front (`thin` at the source, `reinforce` at the destination), which that probe did not
 deliver, and that pairing is still to be measured.
+
+## Why the redeployment was refused (#660)
+
+In rehearsal 10's micro arm (GER, 1942-07-19 to 09-01, at war with SOV and losing Poland) the
+DLL acked every one of 95 `CStrategicRedeploymentCommand` posts `posted=0|guard=1|check=wrapper`,
+for 33 divisions and three targets (province 6558 in state 86, Poznan, for intents from states 91
+and 79; 9496 in state 64, Brandenburg, from state 46). In the same session three
+`CMoveCommand` posts of other GER divisions to 6558 were acked `posted=1`, and the S2 check of the
+same day had a redeployment taken through the wrapper (G4, `posted=1|check=wrapper`).
+
+Read from the executable (not posted):
+
+- The command's slot 9 (`0x140aa40`) only forwards to the action at +0x28,
+  `CUnitStrategicMoveAction` (vtable `0x2a2c938`), slot 10, `0x12ca140`.
+- `0x12ca140` checks, in order: the handle at action+0x10 (command +0x38) resolves and, with the
+  class tests on (the wrapper), casts to `CArmy`; the province at +0x18 (command +0x40) is in the
+  province table; then `0x12c8ec0(action, province, replace, 1)`.
+- `0x12c8ec0` starts from where the division stands (`[unit+0x1f0]`; with `replace` 0 and orders
+  standing it starts from the end of them instead) and calls the path search `0xe9e5e0` (a thin
+  wrapper of `0xe9f690`, mode 2) for a route to the province. In check mode it returns whether a
+  route was found. `kind` (+0x48) is not read by the check at all.
+
+So the refusal is not the handle (the same handles took `CMoveCommand`; the wrong-class test is
+passed, as G4 shows), not `kind`, and not `replace`: it is the strategic path search finding no
+route. `CMoveCommand`'s check (0x12c9c50) asks only the unit's can-move test of the province, and
+leaves the path to the execution.
+
+What the path search refuses was not read to the predicate. The saves say what the refused
+targets had in common: at 1942-07-19, 6558 bordered provinces SOV controlled, and so did 9496 by
+1942-09-01 (the Soviets had reached Brandenburg); every start province of an i1 or i4 division
+had a land route to 6558 through provinces GER or its allies controlled (on 07-19), so a cut-off
+start does not explain it. 6558 is also owned by POL, at war with GER, though GER controls it;
+9496 is GER's own. The game's text for the mode reads "Armies cannot move to the enemy territory
+in strategic redeployment mode" (`PROVINCE_UNIT_SAFE_STRATEGIC_REDEPLOYMENT`). The redeployments
+that were taken (HAI's in 1945, G4 in S2) are not known to have gone to a province on a front.
+The reading that fits all of it: a strategic redeployment cannot end on the front line. That is a
+hypothesis from the data, not a predicate read from the code; the rig test is one redeployment to
+a rear province and one to a front province of the same country, from the same save.
+
+What the controller does about it (micro/tactical.py, `as_march`): a redeployment the game's
+check refuses is asked again in a later hour as a `CMoveCommand` to the same province, its own
+`posted` row with `retry: true` and `instead_of`, and once one redeployment of an intent has been
+refused, that intent's other orders go as `CMoveCommand` too, since they share the destination.
+The refusal counts as one of the division's `MAX_TRIES`, and the caps are unchanged.
 
 ## The crash, read offline (#537)
 

@@ -1462,7 +1462,11 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
                else "no command DLL in this session (--command-dll)")
         say(f"--command-route: {why}; front intents stay on the mod route")
         return None, True
-    route = tactical.command_route(link.channel, why=lambda: link.error)
+    # the saves folder: the front desk reads the own divisions from a fresh save there, and asks
+    # the game for an autosave when none is (#639)
+    live_save = getattr(args, "live_save", None)
+    saves = Path(live_save).parent if live_save else Path(user) / "save games"
+    route = tactical.command_route(link.channel, why=lambda: link.error, saves=saves)
     if pair:
         say(f"front intents {tag}: unit orders go through the command route, beside the mod "
             "steering (thin, reinforce, withdraw)")

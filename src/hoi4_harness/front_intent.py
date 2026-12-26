@@ -35,12 +35,25 @@ to post unit orders alone is ``FrontDesk(pair=False)``, the control arm of the l
 One intent stands per state: a new one for the same ``state`` replaces the old (the flags the
 old one left elsewhere are cleared), and the same one given again changes nothing. The book is
 ``<run_dir>/front_intents.json`` and survives a restart.
+
+Waiting (#639). A planning turn holds the clock, so the live channel answers "game paused" and
+the steering is only queued; and the world tree's save is often weeks old. Neither sends the
+intent to the mod route any more. A command-route intent waits (``Intent.waiting``) for its
+queued ``set_front_order`` posts to go live (the delivery's queue reports each item settled,
+``FrontDesk.on_settled``) and for a save at most 240 game hours old to name its divisions (the
+command route's saves folder, read by micro/own_units.py, the game asked for an autosave when
+none is fresh). It gives its unit orders on the first tick after both. It goes to the mod route
+only when a steering post is refused, dropped from the queue or replaced, when no division of
+the country stands at its source, or after ``WAIT_HOURS`` game hours or ``WAIT_S`` wall seconds
+of waiting, whichever comes first. Every change is an ``intent`` row in ``micro_decisions.jsonl``
+(``change`` says which) and shows in the listing.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -54,6 +67,12 @@ PACES = ("push", "exploit", "attack", "careful", "probe")
 #: The most intents kept standing; the oldest finished one goes first.
 MAX_INTENTS = 40
 MAX_DIVISIONS = 200
+#: How long an intent waits for its queued steering and a fresh save before it goes to the mod
+#: route (#639), whichever bound comes first. 240 game hours is the save bound itself: past it
+#: the source read when the intent was given is as stale as an old save. 900 wall seconds covers
+#: a planning turn's hold (responder.PLAN_DEADLINE_S, 600 s) with room for the queue to drain.
+WAIT_HOURS = 240
+WAIT_S = 900.0
 
 TOOL = {
     "name": "front_intent",
@@ -111,8 +130,18 @@ class Intent:
     source_inside: bool | None = None
     #: Division key -> how often the game refused its order (given up at tactical.MAX_TRIES).
     tries: dict[str, int] = field(default_factory=dict)
-    #: The set_front_order posts made for it: ``[{"state", "order", "channel", "text"}]``.
+    #: The divisions whose strategic redeployment the game's own check refused (#660). Once one
+    #: is refused the intent's orders go as ``CMoveCommand`` to the same province: a march.
+    march: list[str] = field(default_factory=list)
+    #: The set_front_order posts made for it: ``[{"state", "order", "channel", "text"}]``, and
+    #: ``item``, the live queue's id, for a post that was queued.
     posts: list[dict] = field(default_factory=list)
+    #: What a command-route intent waits for before its unit orders (#639): "steering" (posts
+    #: only queued) and/or "save" (no save fresh enough to name its divisions). Empty: none.
+    waiting: list[str] = field(default_factory=list)
+    #: When the waiting began: wall seconds (time.time) and the game hour.
+    wait_since: float | None = None
+    wait_hour: int | None = None
 
     def words(self) -> str:
         if self.action == "attack":
@@ -278,8 +307,19 @@ class FrontDesk:
                  standing: Callable[[], dict] | None = None,
                  now: Callable[[], tuple[str | None, int | None]] | None = None,
                  log: Callable[[str], None] | None = None, pair: bool = True,
-                 no_route: str | None = None):
+                 no_route: str | None = None, clock: Callable[[], float] = time.time,
+                 wait_hours: int = WAIT_HOURS, wait_s: float = WAIT_S):
         self.tag = tag.upper()
+        self.clock = clock
+        self.wait_hours, self.wait_s = wait_hours, wait_s
+        #: The live queue's results for posts this desk queued, ``(item id, Delivered)``, put by
+        #: the delivery's thread (``on_settled``) and read by the tick.
+        self._inbox: list[tuple[str, object]] = []
+        self._inbox_lock = threading.Lock()
+        #: wall time of the last look in deliver.jsonl for answers the listener missed
+        self._log_look: float | None = None
+        #: item id -> the queue's answer, the newest KEEP_ANSWERS (#660)
+        self._answers: dict[str, object] = {}
         #: Why there is no command route when the DLL is not the reason (#549): the session has
         #: the DLL but no unit route was asked for. None: the DLL is missing (NO_DLL is said).
         self.no_route = no_route
@@ -294,6 +334,18 @@ class FrontDesk:
         self.standing = standing or (lambda: {})
         self.now = now or (lambda: (None, None))
         self.log = log or (lambda text: None)
+        #: The own divisions from a fresh save (#639): with a command route that knows the saves
+        #: folder, micro/own_units.Source, which asks the game for an autosave when none is fresh;
+        #: otherwise the ``divisions`` callable given (the world tree's picture).
+        self.source = None
+        saves = getattr(command, "saves", None) if command is not None else None
+        if saves is not None:
+            from .micro import own_units
+
+            self.source = own_units.Source(
+                saves, self.tag, now=lambda: self.now()[1], layer=lambda: self.controller.layer,
+                ask=getattr(command, "save_now", None), log=self.log)
+            divisions = self.source
         self.controller = tactical.Controller(
             self.tag, run_dir, post=tactical.post_via(command) if command is not None else None,
             divisions=divisions or (lambda: None), layer=layer, per_hour=per_hour, log=self.log,
@@ -332,11 +384,20 @@ class FrontDesk:
                 return decisions.MOD_ROUTE, why
         divisions = self.controller.divisions()
         if divisions is None:
-            return decisions.MOD_ROUTE, "no fresh save, so no division can be named"
+            # no save names its divisions yet: it waits for one (the source has asked the game)
+            self._wait(intent, "save")
+            return decisions.COMMAND_ROUTE, ""
+        return self._take_source(intent, divisions)
+
+    def _take_source(self, intent: Intent, divisions) -> tuple[str, str]:
+        from . import decisions
+
         source = tactical.source_of(intent, divisions, self.controller.layer)
         if not source:
+            date = self.source.date if self.source is not None else None
+            when = f" (the save of {date})" if date else ""
             return decisions.MOD_ROUTE, (f"no division of yours stands at state {intent.state} "
-                                         "in the newest save")
+                                         f"in the newest save{when}")
         intent.source = source
         intent.source_inside = any(d.state == intent.state for d in divisions)
         return decisions.COMMAND_ROUTE, ""
@@ -351,7 +412,8 @@ class FrontDesk:
             return False, f"{exc}. Nothing changed.\n{self.listing()}"
         with self._lock:
             if checked["action"] == "list":
-                if self.controller.available():
+                # a save is read (and asked for) only when an intent has orders to report on
+                if self.controller.available() and any(i.ordered for i in self.book.standing()):
                     return True, self.listing(self.controller.divisions(), self.controller.layer)
                 return True, self.listing()
             date, hour = self.now()
@@ -376,12 +438,21 @@ class FrontDesk:
             self._steered(intent)
             lines += self._tidy(old, intent) + self._overridden(intent)
             self.book.save()
-            self._record(intent)
+            self._record(intent, change=("given; waits for " + " and ".join(intent.waiting)
+                                         if intent.waiting else "given"))
             head = f"intent {intent.id}: {intent.words()}."
             if old is not None:
                 head += f" It replaces {old.id} ({old.words()})."
             if intent.action in tactical.UNIT_ACTIONS:
-                if intent.route == "command":
+                if intent.route == "command" and intent.waiting:
+                    cap = self.controller.budget.per_hour
+                    have = (f"{len(intent.source)} division(s) of yours stand there; "
+                            if intent.source is not None else "")
+                    head += (f" {have}Its unit orders wait for {self._waiting_words(intent)}, "
+                             f"then go out directly, at most {cap} per game hour; if that takes "
+                             f"over {self.wait_hours} game hours the game's AI is steered instead. "
+                             "action=list shows where it stands.")
+                elif intent.route == "command":
                     cap = self.controller.budget.per_hour
                     have, want = len(intent.source or ()), tactical.wanted(intent)
                     head += (f" {have} division(s) of yours stand there; {want} are ordered "
@@ -413,8 +484,12 @@ class FrontDesk:
         # "plan" is the delivery saying it did not go live and belongs in a plan rule. The desk
         # keeps no plan, so that order is not in force, and the model is told so.
         ok = ok and channel in ("live", "queued")
-        intent.posts.append({"state": args["state"], "order": args["order"],
-                             "channel": channel, "ok": ok, "text": text})
+        post = {"state": args["state"], "order": args["order"], "channel": channel, "ok": ok,
+                "text": text}
+        item = getattr(got, "item", None) if channel == "queued" and ok else None
+        if item:
+            post["item"] = str(item)      # followed to the game by on_settled (#639)
+        intent.posts.append(post)
         if channel == "live" and ok:
             how = "in the game now"
         elif channel == "queued" and ok:
@@ -434,24 +509,227 @@ class FrontDesk:
 
     def _steered(self, intent: Intent) -> None:
         """Unit orders go out only beside their steering. An intent on the command route whose
-        ``set_front_order`` posts are not all in the game (the live channel sent one to the plan,
-        the game's guard refused it, it is only queued, a later order replaced it) gives no unit
-        orders: alone they are marched back within two weeks. It stays on the mod route, with
-        the reason. Not asked of the control arm."""
+        ``set_front_order`` posts are not in the game gives no unit orders: alone they are marched
+        back within two weeks. A post only queued (a planning turn holds the clock, #639) makes it
+        wait for that post to go live; one refused (the live channel sent it to the plan, the
+        game's guard said no), dropped from the queue or replaced by a later order sends it to
+        the mod route, with the reason. Not asked of the control arm."""
         if intent.route != "command" or not intent.paired:
             return
-        taken = {(p["state"], p["order"]) for p in intent.posts
-                 if p.get("ok") and p.get("channel") == "live"}
-        lost = [p for p in intent.posts if p.get("order") != "clear"
-                and (p["state"], p["order"]) not in taken]
-        if not lost:
+        best: dict[tuple, str] = {}
+        rank = {"lost": 0, "queued": 1, "live": 2}
+        for p in intent.posts:
+            if p.get("order") == "clear":
+                continue
+            key = (p["state"], p["order"])
+            state = ("live" if p.get("ok") and p.get("channel") == "live" else
+                     "queued" if p.get("ok") and p.get("channel") == "queued" else "lost")
+            if rank[state] > rank[best.get(key, "lost")] or key not in best:
+                best[key] = state
+        lost = [k for k, v in best.items() if v == "lost"]
+        if lost:
+            what = ", ".join(sorted(f"{o} at state {st}" for st, o in lost))
+            causes = sorted({p.get("text", "") for p in intent.posts
+                             if (p["state"], p["order"]) in lost and p.get("item")
+                             and p.get("text")})
+            why = (f"the steering was not taken ({what}), and unit orders without it are marched "
+                   "back")
+            if causes:
+                why += "; " + "; ".join(causes)[:300]
+            self._to_mod(intent, why)
             return
-        what = ", ".join(sorted({f"{p['order']} at state {p['state']}"
-                                 + (" only queued" if p.get("ok") else "") for p in lost}))
-        intent.route = "mod"
-        intent.route_why = (f"the steering was not taken ({what}), and unit orders without it "
-                            "are marched back")
+        queued = sorted(f"{o} at state {st}" for (st, o), v in best.items() if v == "queued")
+        if queued:
+            self._wait(intent, "steering")
+        elif "steering" in intent.waiting:
+            intent.waiting.remove("steering")
+
+    def _to_mod(self, intent: Intent, why: str) -> None:
+        intent.route, intent.route_why = "mod", why
         intent.source = None
+        intent.waiting = []
+
+    def _wait(self, intent: Intent, what: str) -> None:
+        if what not in intent.waiting:
+            intent.waiting.append(what)
+        if intent.wait_since is None:
+            intent.wait_since = self.clock()
+            intent.wait_hour = self.now()[1]
+
+    def _waiting_words(self, intent: Intent) -> str:
+        parts = []
+        if "steering" in intent.waiting:
+            queued = sorted({f"{p['order']} at state {p['state']}" for p in intent.posts
+                             if p.get("ok") and p.get("channel") == "queued"
+                             and p.get("order") != "clear"})
+            parts.append(f"its steering to go live ({', '.join(queued)} queued)")
+        if "save" in intent.waiting:
+            why = f": {self.source.why}" if self.source is not None else ""
+            parts.append(f"a save at most {self.wait_hours} game hours old to name its "
+                         f"divisions{why}")
+        return " and ".join(parts) or "nothing"
+
+    # --- the live queue's answers (#639) ---------------------------------------------------------
+
+    def on_settled(self, item, out) -> None:
+        """The delivery's listener (baked.Delivery.listeners): a queued order settled. Kept for
+        the tick; called on the queue's thread, so it takes no lock the tick holds."""
+        ident = getattr(item, "id", None)
+        if ident is not None:
+            with self._inbox_lock:
+                self._inbox.append((str(ident), out))
+
+    #: deliver.jsonl (baked.DELIVER_LOG) is looked in at most this often, and only its tail.
+    LOG_LOOK_S, LOG_TAIL = 10.0, 512 * 1024
+
+    def _from_log(self) -> None:
+        """Answers the listener did not hear (the queue settled them before this process
+        registered it, after a restart): the queue's ``dequeued`` and ``superseded`` rows in the
+        tail of ``<run_dir>/deliver.jsonl`` for the items a waiting intent still has queued."""
+        if self.run_dir is None:
+            return
+        wanted = {p["item"] for i in self.book.intents if "steering" in i.waiting
+                  for p in i.posts if p.get("item") and p.get("channel") == "queued"}
+        if not wanted:
+            return
+        now = self.clock()
+        if self._log_look is not None and now - self._log_look < self.LOG_LOOK_S:
+            return
+        self._log_look = now
+        try:
+            with (self.run_dir / "deliver.jsonl").open("rb") as handle:
+                handle.seek(0, 2)
+                handle.seek(max(0, handle.tell() - self.LOG_TAIL))
+                data = handle.read().decode("utf-8", "replace")
+        except OSError:
+            return
+        from .baked import Delivered
+        from .live_queue import same_as
+
+        found = []
+        for line in data.splitlines():
+            if '"item"' not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("item") not in wanted or row.get("channel") not in ("dequeued", "superseded"):
+                continue
+            why = str(row.get("why") or "")
+            if row["channel"] == "superseded":
+                out = Delivered("superseded", True, text=why)
+                # the same order queued again (#660): its item's answer is further down the log
+                if same_as(why):
+                    wanted.add(same_as(why))
+            elif row.get("ok"):
+                out = Delivered("live", True, text="went live (deliver.jsonl)")
+            else:
+                out = Delivered("plan", False, text=why or "not taken (deliver.jsonl)")
+            found.append((str(row["item"]), out))
+            wanted.discard(row["item"])
+        if found:
+            with self._inbox_lock:
+                self._inbox.extend(found)
+
+    #: Answers kept for items no post names yet (#660): the same order's item can settle before
+    #: the drop that hands a post over to it is read. The newest this many are kept.
+    KEEP_ANSWERS = 256
+
+    def _settle(self) -> list[Intent]:
+        """Apply the queue's answers to the posts they belong to; the intents touched. A post
+        whose item was replaced by the very same order (another intent's identical post, #660)
+        follows the item that carries it on, and takes that item's answer when it comes, or when
+        it came already."""
+
+        self._from_log()
+        with self._inbox_lock:
+            inbox, self._inbox = self._inbox, []
+        touched: list[Intent] = []
+        answers = self._answers
+        for ident, out in inbox:
+            answers[ident] = out
+            while len(answers) > self.KEEP_ANSWERS:
+                answers.pop(next(iter(answers)))
+        for ident, out in inbox:
+            for intent in self.book.intents:
+                for p in intent.posts:
+                    if p.get("item") != ident or p.get("channel") != "queued":
+                        continue
+                    self._apply(p, out)
+                    seen: set[str] = {ident}
+                    # handed over to the same order's item: take its answer if it is in already
+                    while p.get("channel") == "queued" and p["item"] not in seen \
+                            and p["item"] in answers:
+                        seen.add(p["item"])
+                        self._apply(p, answers[p["item"]])
+                    if intent not in touched:
+                        touched.append(intent)
+        return touched
+
+    @staticmethod
+    def _apply(p: dict, out) -> None:
+        """One queue answer on the post ``p`` it belongs to."""
+        from .live_queue import same_as
+
+        channel = getattr(out, "channel", None)
+        ok, pending = bool(getattr(out, "ok", False)), bool(getattr(out, "pending", False))
+        text = str(getattr(out, "text", "") or "")
+        if channel == "live" and (ok or pending):
+            # sent with no ack is kept as in the game (the delivery does the same)
+            p.update(channel="live", ok=True, text=text)
+        elif channel == "superseded" and same_as(text):
+            # the very same order at the same state replaced it: it is still in the queue, so
+            # the post waits for that item, and is not lost (#660)
+            p.update(item=same_as(text), text=f"{p['order']} at state {p['state']} queued again "
+                                              f"by the same order (item {same_as(text)})")
+        elif channel == "superseded":
+            p.update(channel="superseded", ok=False,
+                     text=f"{p['order']} at state {p['state']} dropped from the live queue ({text})")
+        else:
+            p.update(channel=channel, ok=False,
+                     text=f"{p['order']} at state {p['state']} refused ({text})")
+
+    def _change(self, intent: Intent, before: tuple, hour: int | None) -> None:
+        """One ``intent`` row when its route or what it waits for changed since ``before``."""
+        now = (intent.route, tuple(intent.waiting))
+        if now == before:
+            return
+        if intent.route != "command":
+            change = "to the mod route"
+        elif intent.waiting:
+            change = "waits for " + " and ".join(intent.waiting)
+        elif "steering" in before[1] and "save" in before[1]:
+            change = "steering live and save read: unit orders go out"
+        elif "steering" in before[1]:
+            change = "steering live: unit orders go out"
+        else:
+            change = f"save read ({len(intent.source or ())} division(s) at the source): unit orders go out"
+        if not intent.waiting:
+            intent.wait_since = intent.wait_hour = None
+        self._record(intent, change=change, hour=hour)
+
+    def _wait_step(self, intent: Intent, hour: int | None) -> None:
+        """A waiting intent's pass: read its source from a fresh save, and give up on waiting
+        past the bound."""
+        if intent.route != "command" or not intent.waiting:
+            return
+        if "save" in intent.waiting:
+            divisions = self.controller.divisions()
+            if divisions is not None:
+                intent.waiting.remove("save")
+                route, why = self._take_source(intent, divisions)
+                if route != "command":
+                    self._to_mod(intent, why)
+                    return
+        if not intent.waiting:
+            return
+        waited_s = self.clock() - intent.wait_since if intent.wait_since is not None else 0.0
+        waited_h = (hour - intent.wait_hour if hour is not None and intent.wait_hour is not None
+                    else 0)
+        if waited_h > self.wait_hours or waited_s > self.wait_s:
+            self._to_mod(intent, f"waited {waited_h} game hour(s) and {waited_s:.0f} s for "
+                                 f"{self._waiting_words(intent)}")
 
     def _overridden(self, new: Intent) -> list[str]:
         """The other standing intents whose steering ``new`` has just replaced (a state carries
@@ -487,12 +765,15 @@ class FrontDesk:
         steering was posted beside the orders (#540), and one left by the control arm."""
         if not self.pair or intent.status != "standing":
             return
-        before = (len(intent.posts), intent.paired)
+        before = (len(intent.posts), intent.paired, intent.route, tuple(intent.waiting))
         self._post_mod(intent)
         intent.paired = True
         self._steered(intent)
-        if (len(intent.posts), intent.paired) != before or intent.route != "command":
-            self._record(intent)
+        if (len(intent.posts), intent.paired, intent.route, tuple(intent.waiting)) != before:
+            self._record(intent, change=("to the mod route" if intent.route != "command" else
+                                         "steering posted" if len(intent.posts) != before[0] else
+                                         "waits for " + " and ".join(intent.waiting)
+                                         if intent.waiting else "steering live"))
 
     def _tidy(self, old: Intent | None, new: Intent) -> list[str]:
         """Clear the flags ``old`` left on states ``new`` did not post to (a move's ``reinforce``
@@ -514,12 +795,22 @@ class FrontDesk:
             lines.append(self._post(new, order))
         return lines
 
-    def _record(self, intent: Intent) -> None:
-        self.controller._row(intent.hour, "intent", intent=intent.id, words=intent.words(),
-                             route=intent.route, route_why=intent.route_why,
-                             source=len(intent.source or ()), paired=intent.paired,
+    def _record(self, intent: Intent, change: str = "", hour: int | None = None) -> None:
+        extra = {}
+        if change:
+            extra["change"] = change
+        if intent.waiting:
+            extra["waiting"] = list(intent.waiting)
+            if "save" in intent.waiting and self.source is not None:
+                extra["save"] = self.source.why
+        if any(p.get("channel") not in ("live", None) for p in intent.posts):
+            extra["channels"] = [p.get("channel") for p in intent.posts]
+        self.controller._row(intent.hour if hour is None else hour, "intent", intent=intent.id,
+                             words=intent.words(), route=intent.route,
+                             route_why=intent.route_why, source=len(intent.source or ()),
+                             paired=intent.paired,
                              steering=[[p["state"], p["order"], bool(p.get("ok"))]
-                                       for p in intent.posts])
+                                       for p in intent.posts], **extra)
 
     # --- the controller's tick -------------------------------------------------------------------
 
@@ -534,13 +825,29 @@ class FrontDesk:
         route for what is left of it: the source of a move is thinned by flag, as it would have
         been."""
         with self._lock:
+            touched = self._settle()
+            if touched:
+                if hour is None:
+                    hour = self.now()[1]
+                for intent in touched:
+                    before = (intent.route, tuple(intent.waiting))
+                    self._steered(intent)
+                    self._change(intent, before, hour)
+                self.book.save()
             if not self.owed():
                 return []
             if hour is None:
                 hour = self.now()[1]
             for intent in [i for i in self.book.intents if i.route == "command"]:
                 self._ensure(intent)
-            work = [i for i in self.book.intents if i.route == "command"]
+            for intent in [i for i in self.book.intents if i.route == "command" and i.waiting
+                           and i.status == "standing"]:
+                before = (intent.route, tuple(intent.waiting))
+                self._wait_step(intent, hour)
+                self._change(intent, before, hour)
+            if any(i.waiting for i in self.book.intents):
+                self.book.save()
+            work = [i for i in self.book.intents if i.route == "command" and not i.waiting]
             if not any(i.status == "standing" for i in work):
                 self.book.save()
                 return []
@@ -550,7 +857,9 @@ class FrontDesk:
                     for intent in work:
                         if intent.status != "standing":
                             continue
+                        # the source stays: the listing counts what was ordered of it
                         intent.route, intent.route_why = "mod", str(row["reason"])
+                        intent.waiting = []
                         # a control-arm intent whose orders went out alone stays marked unpaired
                         intent.paired = intent.paired or not intent.ordered
                         self._post_mod(intent)
@@ -571,7 +880,9 @@ class FrontDesk:
             for i in intents:
                 line = f"  {i.id} ({i.date or 'date unknown'}): {i.words()}"
                 if i.action in tactical.UNIT_ACTIONS:
-                    if i.route == "command" or i.ordered:
+                    if i.route == "command" and i.waiting:
+                        line += f"; unit orders wait for {self._waiting_words(i)}"
+                    elif i.route == "command" or i.ordered:
                         line += f"; {len(i.ordered)} of {tactical.wanted(i)} ordered"
                         if i.status == "done":
                             line += ", no more to give"

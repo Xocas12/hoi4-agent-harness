@@ -120,8 +120,9 @@ def test_349_a_later_order_for_the_same_target_replaces_the_waiting_one(tmp_path
     d.deliver(DIRECTIVE)
     later = d.deliver({"name": "set_front_order", "arguments": {"state": "42", "order": "push"}})
     assert first.item != later.item and dropped == ["superseded"]
+    # the front order goes ahead of the directive queued before it (#660)
     assert [i.order["arguments"].get("order") or i.order["name"] for i in d.queue.pending()] == \
-        ["set_ai_directive", "push"]
+        ["push", "set_ai_directive"]
     other = d.deliver({"name": "set_front_order", "arguments": {"state": "64", "order": "push"}})
     assert len(d.queue) == 3 and other.channel == "queued"
 

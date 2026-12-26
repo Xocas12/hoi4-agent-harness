@@ -94,7 +94,8 @@ intent does not clear a flag another standing move or pull back relies on.
 The command route is used when a command route was given for `fronts`, the DLL is in the game
 and ready, the redeployment's layout is confirmed, a fresh save names divisions at the source,
 and the intent names a destination. Each of those is asked when the intent is given; when one
-fails the intent goes by the mod route from the start, with the reason in the answer to the
+fails (a save and queued steering are waited for instead, see "Waiting" below) the intent goes
+by the mod route from the start, with the reason in the answer to the
 model and in the log. If the route goes down later (the game relaunched without the DLL), what
 is left of the intent falls back the same way. Both unit commands are `status: confirmed` since
 the rig session of 2026-12-25 ([unit-commands.md](unit-commands.md#what-the-rig-showed-2026-12-25)).
@@ -105,9 +106,41 @@ either a line says so and the intents go by the mod route. The front desk shares
 one command link with the clock and the production route, and asks it at every order, so a DLL
 that attaches after the game has settled, or again after a relaunch, serves the next intent.
 
-One limit is unchanged: the responder names divisions only from a save at most 10 game days
-behind the game. Between monthly autosaves an intent therefore goes by the mod route ("no fresh
-save"); the front desk does not ask the game for a save as the production route does.
+### Waiting for the steering and a fresh save (#639)
+
+In rehearsal 10 no `move` gave a unit order: 3 of 6 in leg 1 had their `thin` and `reinforce`
+only queued (a planning turn holds the clock, so the live channel answers "game paused"), and the
+rest, all 13 of leg 2, found no save within 10 game days of the game (the world tree's save runs
+a median 55 game days behind at speed 5, #637). Neither sends an intent to the mod route now.
+
+- **Queued steering.** A command-route intent whose posts are only queued waits for them
+  (`waiting: ["steering"]`). The desk follows each post's queue item: the delivery's listener
+  (`FrontDesk.on_settled`), and the `dequeued` / `superseded` rows of `deliver.jsonl` for answers
+  given before a restarted process registered it. All live: the unit orders go out at the next
+  tick. One refused (the game's guard, a fallback to the plan), dropped from the queue or replaced
+  by a later order: the mod route, with the reason.
+- **Divisions from a fresh save.** With `--command-route fronts` the route knows the saves folder
+  (`<Documents>/save games`, or the folder of `--live-save`). The desk reads the newest whole save
+  there that is at most 240 game hours behind the game, and only the country's `units` block of
+  it (`micro/own_units.py`): on a copy of rehearsal 10's 75 MB `autosave-leg1-end.hoi4` that takes
+  0.17 to 0.30 s (median 0.19 s over 7 reads, the game running on the same PC), against 1.5 s for
+  the save reader's country block and 30 s or more for the world tree's pass, and it names the
+  same 137 divisions with the same provinces and organisation. When no save on disk is fresh it
+  asks the game for an autosave (`CAutosave` over the session's command link, at most once a
+  minute; written within about 2 s, also while paused) and the intent waits
+  (`waiting: ["save"]`); the next tick reads it. A read runs on a worker thread and no call waits
+  for it more than the tool server's look bound (`tools.LOOK_BOUND_S`, 20 s where the session has
+  it).
+- **The bound.** An intent waits at most `WAIT_HOURS` (240) game hours or `WAIT_S` (900) wall
+  seconds, whichever comes first, then goes to the mod route with what it waited for. 900 s covers
+  a planning turn's hold (600 s) and the queue's drain.
+
+Each change is an `intent` row in `micro_decisions.jsonl` with `change`: `given; waits for
+steering` (or `save`), `steering live: unit orders go out`, `save read (N division(s) at the
+source): unit orders go out`, `to the mod route`. Rows of a waiting intent carry `waiting`, and
+`save` (what the save source found) when it waits for a save. `action=list` shows `unit orders
+wait for its steering to go live (thin at state A, reinforce at state B queued)` or `... a save
+at most 240 game hours old to name its divisions: <what the source found>`.
 
 What that session showed of the controller, run by `scripts/front_intent_probe.py` on ENG in an
 observer game:
@@ -124,6 +157,48 @@ observer game:
   Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet
   (the pairing check below is how), and neither is the controller against the plain AI (#304).
 
+### The same steering from two intents, and the queue's order (#660)
+
+Two moves into one state both post `reinforce` there. The live queue keeps one item per state
+for `set_front_order`, so the second post replaces the first while both are queued. When the two
+are the same order, the queue's drop says so (`... still queued (same_as <item>)`, also in
+`deliver.jsonl`), and the first intent waits for that item instead of going to the mod route: it
+is the same order at the same state, still on its way. A different order at the state (a `clear`,
+a `thin`) still sends the older intent to the mod route.
+
+`set_front_order` goes ahead of every other queued order (`live_queue.PRIORITY_ORDERS`), first
+in first out among front orders, condition probes last as before. After a load in rehearsal 10
+the queue held about 47 items, mostly diplomacy answers, and a front intent's steering waited
+304 s, 3.5 game days, behind them, with its unit orders waiting on that steering. This covers the
+model's own `set_front_order` posts too: they are front steering as well, and nothing else in the
+queue depends on going before a front order.
+
+### Unit orders that do not hold (#660, not changed)
+
+The three divisions i3 marched from state 66 to 86 on 1942-07-24 were in states 65, 68 and 56 on
+1942-09-01, none at 86, with `thin` at 66 and `reinforce` at 86 live the whole time. That save has
+all three on `move_priority=front_order`, in combat in August, and in other armies than on 07-19
+(Army 6 and Army 10 then, Army 15 and Army 7 by September): the game's AI regrouped its armies and
+took them back. A `CMoveCommand` is one player order; the division stays in its army, and the
+army's front order is what the allocator follows. The steering moves the allocator's wish
+between fronts, it does not move a division between armies.
+
+Two leaf changes were weighed and not made:
+
+- Re-ordering a division a later save shows away from the destination. The desk only knows where
+  a division stands when it reads a save, and a fresh one every few game days means asking the
+  game for a 75 MB autosave about once a minute for the whole hold. Telling "left after it
+  arrived" from "still on the way" needs a save while it is there. And a re-order is again one
+  player order against the army's front order, which is what took it back the first time.
+- Putting the moved divisions under the destination front's army. That is the lever the reading
+  points at, and it is `COrderAssignCommand` (an existing army, its handle at +0x40) or
+  `COrderGroupCommand` (a new army in a theatre): both `static`, neither posted, and the second
+  crashed the game once (#537). It needs the rig steps of #537 first.
+
+Whether the marches of #660 hold is the live measurement of #660 clause (d): at least 10 unit
+orders acked `posted=1`, `tactical.outcomes` after 1 and 14 game days, against the mod route alone
+and no intent, from the same save.
+
 ## Limits
 
 - At most 10 unit orders per in-game hour per country.
@@ -135,13 +210,18 @@ observer game:
 - An intent orders only the divisions that stood at its source when it was given, each once. Two
   intents never order the same division. The same intent given again changes nothing.
 - An order over a limit waits for a later hour.
+- A strategic redeployment the game's own check refuses is asked again in a later hour as a
+  `CMoveCommand` to the same province, and the intent's other orders go that way too (#660;
+  [unit-commands.md](unit-commands.md#why-the-redeployment-was-refused-660)). The refusal counts
+  as one of the division's three tries.
 - A refusal by the game's own check is recorded as the game's, is not asked again that hour, goes
   behind the divisions not yet tried, and is given up after three refusals.
 - A post with no ack counts as given: the game may have run it, so it is not sent twice.
-- The save the divisions come from must be at most 10 game days behind the game. An older one
-  names no divisions, and the intent goes by the mod route.
-- The controller can build two commands, the move and the redeployment. It has no pause or speed
-  command.
+- The save the divisions come from must be at most 10 game days behind the game. With none on
+  disk the game is asked for an autosave and the intent waits for it, at most 240 game hours or
+  900 s (#639).
+- The controller can build two commands, the move and the redeployment. The route also posts the
+  autosave when no save is fresh (at most once a minute). There is no pause or speed command.
 
 Every intent, post, deferral, refusal and fallback is a row in `<run_dir>/micro_decisions.jsonl`
 with `controller: "tactical"`.
@@ -187,8 +267,9 @@ Per arm, in the rig (a throwaway observer game, never a rehearsal that is runnin
 2. Take a named save, `<arm>-0`. Within the first game day:
    `python scripts/front_move_eval.py state --run-dir <session>/eng move state=A to_state=B divisions=15`.
    The answer must say `15 are ordered directly`. If it says `No direct unit orders (...)`, the
-   reason is in the brackets and the arm has not started: fix that first ("no fresh save" means
-   the responder has not read a save within 10 game days of the game's date yet). If it says
+   reason is in the brackets and the arm has not started: fix that first. Since #639 an answer
+   `Its unit orders wait for ...` is normal (a planning turn holds the clock, or a save was asked
+   for); the orders follow at a later tick. If it says
    `that intent already stands`, the run folder is not a fresh one.
 3. Check `<session>/eng/micro_decisions.jsonl`: the `intent` row has `route: command`, `paired:
    true` and `steering: [[A, "thin", true], [B, "reinforce", true]]` (the control arm: `paired:
