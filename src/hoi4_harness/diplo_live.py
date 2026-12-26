@@ -176,6 +176,46 @@ def var(me: str, action: str) -> str:
     return f"llmb_dl_{me}_{action}"
 
 
+def standing_from_save(data: bytes, me: str) -> dict[tuple[str, str], str]:
+    """``{(target, action): answer}``: the answers ``me``'s steering left standing in a text
+    save (the :func:`var` variables on each target, which the game writes lowercased). The
+    save carries them: a load of it keeps them, so they need not be posted again (rehearsal 10:
+    about 80 ``diplomacy_steer`` items queued after every load, ahead of the front orders).
+    ``send`` is a one-off and ``stop`` stands for none: neither is returned."""
+    import bisect
+    import re
+
+    data = data or b""
+    start = data.find(b"\ncountries={")
+    if start < 0:
+        return {}
+    # the variables set on countries: after the countries block opens (the states' variables
+    # come before it), each under the nearest country heading above it
+    body = data[start:]
+    heads = [(m.start(), m.group(1).decode()) for m in
+             re.finditer(rb"\n\t([A-Z][A-Z0-9]{2})=\{", body)]
+    if not heads:
+        return {}
+    starts = [at for at, _tag in heads]
+    names = list(ANSWERS)
+    prefix = f"llmb_dl_{me.lower()}_".encode()
+    out: dict[tuple[str, str], str] = {}
+    for m in re.finditer(rb"\n\t\t\t" + re.escape(prefix) + rb"([a-z_]+)=(-?[\d.]+)", body):
+        action = m.group(1).decode()
+        if action not in STEER_ACTIONS:
+            continue
+        try:
+            answer = names[int(float(m.group(2))) - 1]
+        except (ValueError, IndexError):
+            continue
+        if answer not in ("accept", "refuse"):
+            continue
+        i = bisect.bisect_right(starts, m.start()) - 1
+        if i >= 0:
+            out[(heads[i][1], action)] = answer
+    return out
+
+
 def code(answer: str) -> int:
     return list(ANSWERS).index(answer) + 1
 
