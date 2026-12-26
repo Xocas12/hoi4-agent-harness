@@ -1069,6 +1069,16 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         world = getattr(watch, "world", None)
         return focus_bypass.bypassed(index, tag, focus_bypass.from_public(world, tag))
 
+    def unavailable() -> set[str]:
+        from . import focus_bypass
+
+        if focus_state.stale:
+            return set()
+        world = getattr(watch, "world", None)
+        # the harness's country is run by the game's AI: its is_ai = yes branches apply (#615)
+        return focus_bypass.unavailable(index, tag, focus_bypass.from_public(
+            world, tag, ai=True, index=index))
+
     def standing():
         """The diplomacy answers the save of this timeline holds: the watch's save when it is of
         this timeline, else the save the game was loaded from (None while neither is known)."""
@@ -1086,7 +1096,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
 
     desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
-                          standing=standing,
+                          unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say))
