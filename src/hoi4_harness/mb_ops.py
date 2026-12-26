@@ -1287,8 +1287,10 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
     tag = tag.upper()
     base = Tables.from_index(index)
     every_tag = set(base.tags)
-    targets = tuple(sorted(t for t in (target_tags or modgen.DEFAULT_TAGS)
-                           if not every_tag or t in every_tag))
+    # #703: every country tag of the playset (modgen.target_tags), as the install's directive
+    # files have them; a given list is kept to the playset's tags, sorted
+    targets = (tuple(sorted(t for t in target_tags if not every_tag or t in every_tag))
+               if target_tags else modgen.target_tags(every_tag))
     known = {"tag": set(targets)}
     try:
         known["archetype"] = set(index.equipment_archetypes())
@@ -1564,8 +1566,13 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
     op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
     session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
-    from .modgen import write_live_config
+    from .modgen import write_live_config, write_playset_tags
 
+    index = channel.index
+    if getattr(index, "playset", None) is not None and getattr(index, "tags", None):
+        # the slot table and the directive targets for the playset's country tags (#703), so the
+        # ai.targets rows below have their blocks and every harness country has a slot
+        write_playset_tags(mod_dir, index.tags)
     try:
         from .air_navy import bind_index
 

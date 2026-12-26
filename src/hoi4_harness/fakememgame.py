@@ -39,6 +39,7 @@ from .modcontext.script import parse
 
 MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
 FILES = ("common/scripted_effects/llm_bridge_mailbox.txt",
+         "common/scripted_effects/llm_bridge_mb_slots.txt",
          "common/scripted_effects/llm_bridge_hourly.txt",
          "common/scripted_effects/llm_bridge_hourly_plan.txt",
          "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt")

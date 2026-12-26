@@ -371,7 +371,7 @@ def beacon_low(slot: int) -> int:
 
 def classify_beacon(raw: int, slots: Iterable[int] | None = None) -> tuple[int, int] | None:
     """(slot, scale) when ``raw`` is an exact integer in a slot's beacon range at one of SCALES."""
-    top = len(modgen.MB_SLOT_TAGS)
+    top = len(modgen.slot_table())
     allowed = set(slots) if slots is not None else None
     for scale in SCALES:
         if raw <= 0 or raw % scale:
