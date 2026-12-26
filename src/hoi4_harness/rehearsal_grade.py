@@ -898,10 +898,11 @@ def _reviews(r: Run, ident: str, title: str) -> Result:
 @clause("#510d", "the debrief notes list how the goals changed")
 def _debrief(r: Run, ident: str, title: str) -> Result:
     reviewed = any(x.get("kind") == "goal_review" for t in r.tags() for x in r.rows(t, "timeline.jsonl"))
-    notes = [r.tag_dir(t) / f"system_{t}_debrief.md" for t in r.tags()]
+    # The notes the debrief model was asked with (#633); the system_ file is only its prompt.
+    notes = [r.tag_dir(t) / f"notes_{t}_debrief.md" for t in r.tags()]
     notes = [p for p in notes if p.is_file()]
     if not notes:
-        return Result(ident, title, NOT_EXERCISED, ["no system_<TAG>_debrief.md (no debrief ran)"])
+        return Result(ident, title, NOT_EXERCISED, ["no notes_<TAG>_debrief.md (no debrief ran)"])
     if not reviewed:
         return Result(ident, title, NOT_EXERCISED, ["no goal review happened"])
     has = [p for p in notes if re.search(r"how your goals changed", r.text(p), re.I)]
