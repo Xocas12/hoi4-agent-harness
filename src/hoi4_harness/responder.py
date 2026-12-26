@@ -1477,9 +1477,10 @@ class Responder:
 
     def fronts_tick(self) -> threading.Thread | None:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
-        time, and only while an intent has unit orders owed."""
+        time, and only while an intent has unit orders owed or is in its hold."""
         fronts = getattr(self, "fronts", None)
-        if fronts is None or not fronts.controller.available() or not fronts.owed():
+        if fronts is None or not fronts.controller.available() \
+                or not (fronts.owed() or fronts.holding()):
             return None
         last = getattr(self, "_fronts_thread", None)
         if last is not None and last.is_alive():
@@ -1491,6 +1492,10 @@ class Responder:
                 posted = sum(1 for r in rows if str(r.get("what", "")).startswith("posted"))
                 if posted:
                     self._log(f"responder {self.tag}: front intents: {posted} unit order(s) posted")
+                back = sum(1 for r in rows if r.get("what") == "re-ordered")
+                if back:
+                    self._log(f"responder {self.tag}: front intents: {back} division(s) ordered "
+                              "back to their destination (hold)")
             except Exception as exc:  # noqa: BLE001 - the controller must never kill its thread
                 self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
 
