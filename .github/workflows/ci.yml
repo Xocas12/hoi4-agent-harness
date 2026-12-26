@@ -94,7 +94,8 @@ jobs:
       - run: pip install -e ".[dev,maps]"
       - name: the DLL tests and the Windows-only tests
         shell: bash
-        run: pytest -q -rs $(python .github/scripts/windows_tests.py)
+        # (tr: Python on Windows ends its lines with CR LF, and bash keeps the CR in a name)
+        run: pytest -q -rs $(python .github/scripts/windows_tests.py | tr -d '\r')
 
   agent-smoke:
     name: agent smoke run
