@@ -803,3 +803,49 @@ hand: none. Clauses: #641 doctrines, with the evidence below. Grade: pass when b
 2. **Clear gives it back.** Before the pick, give `{"doctrine": "new_mobile_warfare", "level":
    "clear"}`. Pass: the next save has `llmb_w_doctrine_<row>` at 0 for that row (the row is in
    the installed mod's `llmb_steer_rows.json`). Fail: it keeps 1.
+
+### Mod-agnostic layer on popular mods (#643, #648, #649, #650, #655, #656, #657, #662)
+
+Offline evidence: docs/mod-coverage.md (before and after per installed mod, the top-50 table, the
+total-conversion map table) and docs/mod-atlas.md. These checks need the live game; nothing below
+sends a click or a key. Presses go through the plan path or the live `surface` op, reads through
+the probe log lines.
+
+**By hand (the person), in the rig's launcher.** Enable the mods named in each check, `llm_bridge`
+last, and start the game. No Workshop subscription is needed: every mod named is already installed.
+
+1. **A selected-window button pressed with a target (#643).** Playset: KaiserreduX
+   (`2076426030`). Before the run, `hoi4-harness mod-atlas ... --mod <workshop>/2076426030` and
+   pick from atlas.md a `gui_button` marked "runs in the selected state's scope" (or country's)
+   that the played country can see. In the run, a `press` order naming it with `target=<state id
+   or name>`. Pass: one `LLMB|v5|act|...|ok=1` line; the effect lands on that state (or country),
+   not on the played country; error.log has no scope error naming the press file. Fail: `ok=1` with
+   the effect on the wrong scope, or a scope error.
+2. **A decision with a variable cost (#649).** Playset: Millennium Dawn (`2777392649`). Pick from
+   atlas.md a decision whose cost is `var:` or `@constant` (the atlas shows the cost clause). Press
+   it. Pass: `ok=1`, political power drops by exactly the cost the decision tooltip shows (the
+   person reads it on screen), once. Fail: a different amount, or charged twice.
+3. **A target the game computes (#648).** Same Millennium Dawn playset. Pick a decision whose
+   targets come from a `target_array` or `targets_dynamic`. Press it on a target in the array.
+   Pass: `ok=1`. Press it on a tag not in the array. Pass: `ok=0` with the target clause named.
+   error.log: no line naming `any_of_scopes`.
+4. **Numbers drawn in list rows (#662).** Playset: KaiserreduX. After the first weekly probe,
+   game.log has `LLMB|v5|surfw|...|w=<n>|r=0|v=...` lines for a window with a list, and
+   `world/you/surfaces.md` shows `row 1: .., row 2: ..` matching the rows the window draws (the
+   person opens the window to compare). Fail: `r=` lines all logging `r=0` (the counter did not
+   carry across the scope loop), values from the played country instead of the rows, or an
+   error.log line naming `for_each_scope_loop` in `llmb_<TAG>_surface_probe.txt`.
+5. **you/systems.md on a total conversion (#655, #656).** Playset: The New Order (`2438003901`)
+   as GER, or Old World Blues (`2265420196`). Pass: `world/you/systems.md` names the mod's custom
+   windows and ideologies in the mod's words; the world pages name the mod's countries by their
+   mod names (no bare tags such as `D01` where the mod has a name), and on TNO the ideologies
+   with no English key of their own (27 of 37) show a name on systems.md or the country's page.
+   Fail: a bare tag where docs/mod-coverage.md's map table says the tag is named.
+6. **Cheat tools are refused (#650).** Playset: KaiserreduX + Toolpack without the Errors
+   (`2913150560`), run without `allow_cheats`. Pass: `you/surfaces.md` lists no Toolpack button as
+   pressable, and a `press` naming one is refused with "a cheat or debug tool". Fail: any Toolpack
+   button pressed.
+7. **Player-Led Peace Conferences with a human (#657).** Only if a co-op or human-attended peace
+   conference happens: with PLPC (`846066944`) enabled, `you/systems.md` shows the PLPC note, and at
+   a conference a human attends the LLM country passes (the note says so). Without a human in the
+   war, peace aims apply as without the mod. Fail: the note missing while the mod is loaded.
