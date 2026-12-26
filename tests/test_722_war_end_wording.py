@@ -23,3 +23,23 @@ def test_722_system_text_names_the_scripted_war_endings():
     text = surrender.SYSTEM_TEXT
     assert "white peace" in text and "limited peace conference" in text
     assert "The one shortcut open to any war is a Conditional Surrender" in text
+
+
+def test_722_peace_text_names_every_way_a_war_ends():
+    """peace.py and docs/features/peace.md said a conference opens only when a whole side is
+    out or a Conditional Surrender is accepted; scripted endings end a war too."""
+    from pathlib import Path
+
+    from hoi4_harness import peace
+
+    root = Path(__file__).resolve().parents[1]
+    sources = {
+        "peace.py": Path(peace.__file__).read_text(encoding="utf-8"),
+        "peace.md": (root / "docs" / "features" / "peace.md").read_text(encoding="utf-8"),
+    }
+    for name, text in sources.items():
+        flat = " ".join(text.split())
+        assert "opens only when a whole side is out or" not in flat, name
+        assert "opens only when one whole side is out or" not in flat, name
+        assert "white peace" in flat or "white_peace" in flat, name
+        assert "limited" in flat and "conference" in flat, name

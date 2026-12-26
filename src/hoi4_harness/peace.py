@@ -26,8 +26,11 @@ and the defines say. A desire changes what the AI wants, never what an action co
 
 Aims apply only when a whole war ends. A capitulation is not a peace: the country that
 capitulates stays at war beside its allies (rehearsal 5: eight countries capitulated to GER and
-none of GER's wars ended while ENG fought on), and a conference opens only when one whole side
-is out or a war leader's conditional surrender is accepted (surrender.py).
+none of GER's wars ended while ENG fought on). A war ends when one whole side is out, when a
+war leader's conditional surrender is accepted (surrender.py), or when a scripted ending closes
+that one war: events call ``white_peace``, and the effect ``start_peace_conference`` opens a
+limited conference (effects_documentation.md; ITA_forced_italo_ethiopian_peace_deal uses it,
+#722 item 8).
 
 Faithful: the AI still pays each action's cost from its own conference score, bids only for what
 the game offers a winner, and contests as the game's AI does; ``ai_desire`` is the AI's want only
@@ -561,7 +564,8 @@ def only_var(tag: str) -> str:
     "at most 7 aims (a country you give states to takes one more); send more as several "
     "orders. Aims count only when a whole war ends in a peace conference: a country that "
     "capitulates is out of the fighting but its war goes on while its allies fight, and no "
-    "conference is held for it until then.",
+    "conference is held for it until then, unless an event ends that war early (a white peace "
+    "or a limited peace conference).",
     {"type": "object", "properties": {
         "take_states": {"type": "array", "items": {"type": ["integer", "string"]}},
         "give_states": {"type": "object"},
@@ -1003,8 +1007,9 @@ def peace_line(ctx) -> list[str]:
         return []
     return ["- at a peace conference the game's AI bids for you; peace_aims orders say what it "
             "goes for (view peace: war score, occupied states, the rules). A capitulation is not "
-            "a peace: a conference opens only when a whole side is out or a Conditional Surrender "
-            "is accepted, and only then do your aims count (view peace: conditional_surrender)"]
+            "a peace: a war ends when a whole side is out, a Conditional Surrender is accepted or "
+            "an event ends it (a white peace, a limited conference), and only a conference "
+            "makes your aims count (view peace: conditional_surrender)"]
 
 
 _PEACE_LINE = re.compile(r"LLMB\|v\d+\|evt\|tag=(?P<a>[A-Z0-9]{3})\|other=(?P<b>[A-Z0-9]{3})\|"

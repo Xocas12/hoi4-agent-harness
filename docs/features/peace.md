@@ -42,7 +42,8 @@ occupation and cores/claims (map modes), war goals that involve you (diplomacy),
 
 **Header line** (`@government`). While at war, one line says that the AI bids for the country at a
 conference, that `peace_aims` orders set what it goes for, and that a capitulation is not a peace:
-a conference opens only when a whole side is out or a Conditional Surrender is accepted.
+a war ends when a whole side is out, a Conditional Surrender is accepted or an event ends it
+(a white peace, a limited conference), and only a conference makes the aims count.
 
 **News** (`@news`). The bridge's `LLMB|v5|evt|...|kind=39` (`on_before_peace_conference_start`),
 `kind=34` (started) and `kind=35` (ended) lines are reported as "peace conference is about to
@@ -50,8 +51,13 @@ begin/began/ended: A (a winner) and B (a loser)" when the model's country is one
 
 ## When a conference happens (#394)
 
-A conference opens only when a war ends: one whole side is out, or the losing side's war leader's
-Conditional Surrender is accepted. **A capitulation is not a peace.** A country that capitulates
+A conference opens only when a war ends: one whole side is out, the losing side's war leader's
+Conditional Surrender is accepted, or a scripted ending closes that one war. The install has
+both kinds of script: events call `white_peace`, which ends the war with no conference, and the
+effect `start_peace_conference` ("Starts a limited peace conference", `effects_documentation.md`)
+opens one; `ITA_forced_italo_ethiopian_peace_deal` (`common/scripted_effects/ITA_scripted_effects.txt`)
+uses it for Italy's war on Ethiopia (#722 item 8). No define or localisation line opens a
+conference when a side's majors capitulate. **A capitulation is not a peace.** A country that capitulates
 is out of the fighting, but its war goes on beside its allies, and nothing it held is split until
 the whole war ends. Rehearsal 5 (12-18, GER against a person, 1939-1942) shows it: POL, BEL, HOL,
 LUX, FRA, NOR, YUG and GRE capitulated to GER (evt kind 2 in game.log), their war lines read
