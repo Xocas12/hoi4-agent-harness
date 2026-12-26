@@ -237,7 +237,7 @@ def test_545_a_peek_left_open_is_shut_by_its_watchdog_and_the_budget_is_kept(tmp
     Timer.made.clear()
     game = ClockGame(speed=4)
     now = [0.0]
-    c, peek = peek_on(game, tmp_path, mono=lambda: now[0], budget_s=20.0, window_s=300.0)
+    c, peek = peek_on(game, tmp_path, mono=lambda: now[0], budget_s=20.0, window_s=300.0, turn_s=60.0)
     hold = ClockHold(c, "ger-plan", tmp_path / "clock", timer=Timer)
     hold.begin()
     assert peek.open()
