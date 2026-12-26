@@ -782,6 +782,11 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
+        # #699: the static strategies are allowed for the harness countries only (this one
+        # added to the ones an earlier install of the session named)
+        from . import ai_allowed
+
+        written += ai_allowed.restrict(mod_dir, [tag.upper()])
         if strong is not None:
             # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
             # config every harness country runs (modgen.mailbox_config)
@@ -2082,23 +2087,6 @@ def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
 # --- the chat --------------------------------------------------------------------------
 
 
-def latest_state(log_path: Path | None, tag: str) -> str | None:
-    """The last state line the country logged (it is marked at startup), or None."""
-    if log_path is None:
-        return None
-    try:
-        with Path(log_path).open("rb") as handle:
-            handle.seek(0, 2)
-            size = handle.tell()
-            handle.seek(max(0, size - 262144))
-            tail = handle.read().decode("utf-8", "replace")
-    except OSError:
-        return None
-    needle = "|state|"
-    lines = [ln for ln in tail.splitlines() if needle in ln and f"tag={tag}" in ln]
-    return lines[-1].split("LLMB|", 1)[-1] if lines else None
-
-
 def merge_rules(rules: list, changed: list, drop) -> list:
     """The plan in force with ``changed`` rules put in (same id: in its place; new id: at the
     end) and the ``drop`` ids taken out."""
@@ -2114,16 +2102,6 @@ def merge_rules(rules: list, changed: list, drop) -> list:
     return out
 
 
-#: What a chat prompt says about when a revised plan acts: by the launch, or (the live channel on)
-#: within seconds, but still only once the harness says it ran.
-REVISION_TEXT = {
-    False: ("A revised plan takes effect the next time the game is launched, not now: until then "
-            "the game runs the plan in force. "),
-    True: ("A revised plan goes to the running game through the live channel, usually within a "
-           "second or two, and a rule with a condition is judged live once it holds; it is not "
-           "done until the harness says it ran. "),
-}
-
 #: Mid-game (#467): the path and the goals are the model's to change at any time.
 REPLAN_TEXT = ("You may change your focus path (a new set_focus_path) and your goals whenever "
                "you like. ")
@@ -2134,105 +2112,6 @@ def goals_line(plan: dict) -> str:
     goals = [str(g) for g in plan.get("goals") or []] if isinstance(plan, dict) else []
     return ("Your goals (you set them; change them as you see fit):\n- " + "\n- ".join(goals)
             + "\n\n") if goals else ""
-
-
-def chat_once(client, channel, chat, tag: str, player: str, plan: dict, mod_dir: Path | None,
-              log_path: Path | None = None, run_dir: Path | None = None,
-              instructions: str | None = None, sheet: str = "",
-              world: str | None = None, lookup=None, live=None, notes: list[str] | None = None,
-              sight: GameSight | None = None, channel_on: bool = False) -> tuple[dict, str | None]:
-    """Answer the person's new messages; rewrite the plan if the model chose to. ``notes`` is the
-    game news since the last prompt; ``sight`` (GameSight) gives the live lines, the save's world
-    and the views, and the first answer after a restart waits for the first read of the save.
-    ``channel_on``: the live channel is configured, so the prompt does not say a revision waits
-    for the next launch (#349).
-
-    Returns the plan in force and the reply sent (None when there was nothing new)."""
-    new = chat.new()
-    if not new:
-        return plan, None
-    history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-20:]
-    tiered = sight is not None and not PUSH_TIER_B_IN_CHAT
-    if tiered:
-        # Tier A: the live front, map and news, about a day old. The answer never waits for the
-        # save (at most LIVE_WAIT_SECONDS for the live reader); tier A says while it is unread.
-        lookup = sight.lookup
-        state = None
-        world = sight.chat_world(notes)
-    else:
-        if sight is not None:
-            # Live 12-16 the first answer after a restart came before the save was read, and the
-            # model told the person the game had no save: wait for the first read (~2 minutes).
-            sight.wait()
-            live, lookup = sight.live_text, sight.lookup
-        state = (live() if live else None) or latest_state(log_path, tag)
-        if sight is not None:
-            world = sight.world()      # after the live read: its age is against the live date
-    request = (
-        f"New lines in the game's chat ({player} is the other side). You are {tag}. Your plan in "
-        f"force:\n{json.dumps({k: v for k, v in plan.items() if k not in ('analysis', 'goals')})}\n\n"
-        + goals_line(plan)
-        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
-        + (f"{world}\n\n" if world else "")
-        + (since_you_looked(notes) + "\n\n" if notes and not tiered else "")
-        + "The chat (newest last):\n" + "\n".join(history)
-        + "\n\nWhat you write back, and whether you change your plan, is up to you. "
-        + REVISION_TEXT[bool(channel_on)] + REPLAN_TEXT
-        + "To change your plan, send only the rules you add "
-        "or change (a rule with the id of one in force replaces it) and the ids of any you drop; "
-        "every other rule stays as it is. Reply with one JSON object: "
-        '{"reply": "your message", "rules": [...] (only rules you add or change), '
-        '"drop": ["rule ids"] (only rules you remove), "summary": "your whole plan in a few '
-        'sentences" (only when you change it), "goals": ["..."] (only when you change them)}')
-    data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
-                       rounds=CHAT_LOOK_ROUNDS)
-    chat.mark_seen()
-    reply = " ".join(str(data.get("reply") or "").split())
-    if not reply:       # live 12-16 an answer without "reply" went out as "..."
-        again = ask(client, tag, player, request + '\n\nYour answer had no "reply". Reply with '
-                    'the same JSON object, with "reply" filled in.', instructions, sheet)
-        if isinstance(again, dict) and again.get("reply"):
-            data = {**data, **again}
-            reply = " ".join(str(again["reply"]).split())
-    # The reply goes before the revision is compiled and installed (seconds of event files):
-    # the person is waiting for an answer, and the plan only takes effect at the next launch.
-    if reply:
-        chat.send("person", reply)
-    if data.get("rules") or data.get("drop"):
-        # Live 12-16 a chat answer sent the 9 rules it changed and the other 22 of the plan
-        # were dropped without anyone deciding it: a revision now changes only what it names.
-        changed = data.get("rules") or []
-        data = {**data, "rules": merge_rules(plan.get("rules") or [], changed, data.get("drop"))}
-        compiled = compile_plan(data, tag, channel, (player,))
-        if compiled.refused:
-            # Live 12-16 a revision lost an order ("'sell' is not a market steer") and the model
-            # was never told. One go at the refused parts, as make_plan gives the first plan.
-            fix = (f"You changed your plan with these rules:\n{json.dumps(changed)}\n\nThese "
-                   "parts could not be compiled and were left out:\n- "
-                   + "\n- ".join(compiled.refused)
-                   + '\n\nReply with one JSON object: {"rules": [...the rules you changed, '
-                   'fixed...]}')
-            again = ask(client, tag, player, fix, instructions, sheet)
-            if isinstance(again, dict) and again.get("rules"):
-                fixed = {**data, "rules": merge_rules(data["rules"], again["rules"], None)}
-                retried = compile_plan(fixed, tag, channel, (player,))
-                if len(retried.refused) < len(compiled.refused) and retried.rules:
-                    data, compiled = fixed, retried
-        if compiled.rules:
-            plan = {**plan, "rules": data["rules"],
-                    "summary": data.get("summary") or plan.get("summary", "")}
-            if isinstance(data.get("goals"), list) and data["goals"]:
-                plan["goals"] = [str(g) for g in data["goals"]]
-            if mod_dir is not None:
-                install(compiled, mod_dir)
-            if run_dir is not None:
-                save(run_dir, plan, compiled)
-    elif isinstance(data.get("goals"), list) and data["goals"]:
-        # New goals with no rule changed (#467): kept with the plan in force.
-        plan = {**plan, "goals": [str(g) for g in data["goals"]]}
-        if run_dir is not None:
-            save(run_dir, plan, compile_plan(plan, tag, channel, (player,)))
-    return plan, reply
 
 
 _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{2})\.(?P<d>\d{2})")
@@ -2389,25 +2268,6 @@ class GameNews:
         return out
 
 
-#: Real seconds between two offers to speak first, and in-game months of quiet that are news.
-SPEAK_GAP_SECONDS = 120
-QUIET_MONTHS = 3
-
-
-def time_to_speak(notes: list[str], month: tuple[int, int], last_month: tuple[int, int] | None,
-                  seconds_since: float) -> bool:
-    """Whether to offer the player a chance to write first: something happened and it is a new
-    in-game month since the last offer (a war, at once), or a quiet stretch of months."""
-    if seconds_since < SPEAK_GAP_SECONDS:
-        return False
-    if last_month is None:
-        return bool(notes)
-    months = (month[0] - last_month[0]) * 12 + month[1] - last_month[1]
-    if any(n.startswith("war:") for n in notes):
-        return True
-    return (bool(notes) and months >= 1) or months >= QUIET_MONTHS
-
-
 #: News lines put in one prompt: the newest, wars first.
 NOTES_SHOWN = 30
 
@@ -2490,32 +2350,6 @@ def since_you_looked(notes, today: str | None = None) -> str:
     return ("Since you last looked (wars first, newest first): "
             + "; ".join(dated_text(n, today) for n in chosen)
             + (f"; and {more} older" if more else "") + ".")
-
-
-def speak_up(client, chat, tag: str, player: str, plan: dict, notes: list[str], state: str | None,
-             date: str | None, instructions: str | None = None, sheet: str = "",
-             world: str | None = None, lookup=None) -> str | None:
-    """Offer the country the chance to write first. Returns what it sent, or None (it chose not)."""
-    history = [f"{m.frm} -> {m.to}: {m.text}" for m in chat.log.visible_to(tag)][-12:]
-    request = (
-        f"You are {tag}; {player} is the other side. The game is at {date or 'an unknown date'}. "
-        + (since_you_looked(notes, date) + "\n\n" if notes
-           else "Nothing in particular happened for a while.\n\n")
-        + (f"{tag} now, live from the game:\n{state}\n\n" if state else "")
-        + (f"{world}\n\n" if world else "")
-        + f"Your plan's summary: {plan.get('summary', '')}\n\n"
-        + goals_line(plan)
-        + ("The chat so far (newest last):\n" + "\n".join(history) + "\n\n" if history
-           else "Nobody has written in the chat yet.\n\n")
-        + "Write in the chat now if you want to. Reply with one JSON object: {\"message\": \"...\"} "
-        "to write, or {\"message\": \"\"} to write nothing.")
-    data = ask_looking(client, tag, player, request, instructions, sheet, lookup,
-                       rounds=CHAT_LOOK_ROUNDS)
-    text = " ".join(str(data.get("message") or "").split())
-    if not text:
-        return None
-    chat.send("person", text, date=date)
-    return text
 
 
 #: The engine's stamp on a mod line: ``[19:42:06][1940.01.01.01]``.
@@ -2726,9 +2560,6 @@ def event_summary(full: dict) -> dict:
     return out
 
 
-#: How long the first chat answer waits for the first read of the newest save (about two
-#: minutes for a 74 MB save on the person's PC).
-FIRST_READ_SECONDS = 180
 _HEAD_DATE = re.compile(rb'\bdate="?(\d+\.\d+\.\d+)')
 
 
@@ -2744,9 +2575,6 @@ def _save_head_date(path: Path) -> str | None:
     return sg.save_date(m.group(1).decode()) if m else None
 
 
-#: Rollback switch: True pushes the whole save picture (tier B) into every chat prompt, as
-#: before the tiers; False pushes tier A and a pointer to tier B.
-PUSH_TIER_B_IN_CHAT = False
 #: Seconds a chat answer waits for the live reader (never for the save).
 LIVE_WAIT_SECONDS = 2.0
 #: A "since your last look" diff is cut to this many characters.
@@ -3173,9 +3001,6 @@ class GameSight:
         threading.Thread(target=run, name="first-read", daemon=True).start()
         return self
 
-    def wait(self, timeout: float = FIRST_READ_SECONDS) -> bool:
-        return self.ready.wait(timeout)
-
     def live_text(self) -> str | None:
         return self.live.text() if self.live is not None else None
 
@@ -3317,13 +3142,6 @@ class GameSight:
         from .tiers import tier_b_pointer
 
         return tier_b_pointer(self)
-
-    def chat_world(self, notes: list[str] | None = None) -> str:
-        """What a chat prompt carries: tier A (with the news) and the pointer to tier B; with
-        PUSH_TIER_B_IN_CHAT the whole save picture as before."""
-        if PUSH_TIER_B_IN_CHAT:
-            return self.world() or ""
-        return self.tier_a("chat", notes) + "\n\n" + self.pointer()
 
     def plan_world(self, notes: list[str] | None = None) -> str:
         """What a planning prompt carries: tier A, tier B's government and own country (a plan
@@ -3516,9 +3334,6 @@ LOOK_VIEWS = (
     "with what each does now and the days left on timed ones; id=idea id: one spirit). A screen "
     "you opened before under an older save starts with since_your_last_look")
 LOOK_ROUNDS = 4
-#: A chat answer looks once: each round is a model call, and live 12-16 four rounds of looking
-#: kept the other player waiting seven minutes for a reply.
-CHAT_LOOK_ROUNDS = 1
 LOOKS_PER_ROUND = 6
 LOOK_CHARS = 40000
 
