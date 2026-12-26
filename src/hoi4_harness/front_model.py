@@ -187,17 +187,19 @@ class FrontModel:
 
 # --- geometry -------------------------------------------------------------------------------------
 
-_GRAPHS: dict[int, dict[int, set[int]]] = {}
+_GRAPHS: dict[int, tuple[object, dict[int, set[int]]]] = {}
 
 
 def state_graph(layer) -> dict[int, set[int]]:
     """State -> neighbouring states over land borders and straits (cached per layer)."""
     if layer is None:
         return {}
+    # Keyed by id() and checked by identity (#786): a dropped layer's id can be reused by a new
+    # one, which then got the old layer's graph. The entry holds its layer, so few are kept.
     key = id(layer)
     got = _GRAPHS.get(key)
-    if got is not None:
-        return got
+    if got is not None and got[0] is layer:
+        return got[1]
     graph: dict[int, set[int]] = defaultdict(set)
     for p in getattr(layer, "provinces", {}) or {}:
         a = layer.state_of(p)
@@ -208,8 +210,10 @@ def state_graph(layer) -> dict[int, set[int]]:
             if b is not None and b != a:
                 graph[a].add(b)
                 graph[b].add(a)
-    _GRAPHS[key] = dict(graph)
-    return _GRAPHS[key]
+    if len(_GRAPHS) > 4:
+        _GRAPHS.clear()
+    _GRAPHS[key] = (layer, dict(graph))
+    return _GRAPHS[key][1]
 
 
 def regions_by_state(layer, regions) -> dict[int, tuple[int, str]]:
