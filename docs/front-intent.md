@@ -121,7 +121,7 @@ a median 55 game days behind at speed 5, #637). Neither sends an intent to the m
   by a later order: the mod route, with the reason.
 - **Divisions from a fresh save.** With `--command-route fronts` the route knows the saves folder
   (`<Documents>/save games`, or the folder of `--live-save`). The desk reads the newest whole save
-  there that is at most 240 game hours behind the game, and only the country's `units` block of
+  there that is at most 72 game hours behind the game (240 before the hold), and only the country's `units` block of
   it (`micro/own_units.py`): on a copy of rehearsal 10's 75 MB `autosave-leg1-end.hoi4` that takes
   0.17 to 0.30 s (median 0.19 s over 7 reads, the game running on the same PC), against 1.5 s for
   the save reader's country block and 30 s or more for the world tree's pass, and it names the
@@ -140,7 +140,7 @@ steering` (or `save`), `steering live: unit orders go out`, `save read (N divisi
 source): unit orders go out`, `to the mod route`. Rows of a waiting intent carry `waiting`, and
 `save` (what the save source found) when it waits for a save. `action=list` shows `unit orders
 wait for its steering to go live (thin at state A, reinforce at state B queued)` or `... a save
-at most 240 game hours old to name its divisions: <what the source found>`.
+at most 72 game hours old to name its divisions: <what the source found>`.
 
 What that session showed of the controller, run by `scripts/front_intent_probe.py` on ENG in an
 observer game:
@@ -199,6 +199,28 @@ Whether the marches of #660 hold is the live measurement of #660 clause (d): at 
 orders acked `posted=1`, `tactical.outcomes` after 1 and 14 game days, against the mod route alone
 and no intent, from the same save.
 
+### Holding: the hold pass (#733)
+
+The rig probe of 2026-12-26 settled the army question. GER was run by the plain AI from the
+1942-07-19 save. Two divisions were grouped into a new army with `COrderGroupCommand` (acked
+`posted=1`; the next save had Army 14 with both). By day 3.5 the AI had moved them into Army 7
+and Army 10 on `front_order`, and Army 14 was gone. Nine other divisions with a redeployment or a
+march were all back on the AI's orders by day 3.5. On a country the game's AI runs, a new army is
+regrouped as fast as a lone order, so army assignment is not what keeps a division there.
+
+What a player does instead is order the division back. For `tactical.HOLD_HOURS` (30 game days)
+after a move or pull back with a destination, the controller looks at the divisions it ordered,
+at most every `HOLD_EVERY_HOURS` (48), in a save newer than its last look. A division outside the
+destination state and not marching there (the last province of its `path` is not in that state)
+is ordered back: a march when its state touches the destination, otherwise a redeployment to a
+province with no battle. That happens at most `MAX_REORDERS` (4) times per division, inside the
+same caps. A division that arrived, is on its way, or is gone is left alone. Each look writes
+`re-ordered` rows, or a `held` row when every division is where it was sent. `action=list`
+counts the orders back. The responder keeps ticking the desk while an intent is in its hold.
+
+Divisions are named from a save at most 72 game hours behind the game (`own_units.FRESH_HOURS`;
+it was 240). The game is asked for an autosave when none is that fresh.
+
 ## Limits
 
 - At most 10 unit orders per in-game hour per country.
@@ -220,7 +242,7 @@ and no intent, from the same save.
 - A refusal by the game's own check is recorded as the game's, is not asked again that hour, goes
   behind the divisions not yet tried, and is given up after three refusals.
 - A post with no ack counts as given: the game may have run it, so it is not sent twice.
-- The save the divisions come from must be at most 10 game days behind the game. With none on
+- The save the divisions come from must be at most 3 game days behind the game. With none on
   disk the game is asked for an autosave and the intent waits for it, at most 240 game hours or
   900 s (#639).
 - The controller can build two commands, the move and the redeployment. The route also posts the

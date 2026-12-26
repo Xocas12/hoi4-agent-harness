@@ -36,17 +36,17 @@ One intent stands per state: a new one for the same ``state`` replaces the old (
 old one left elsewhere are cleared), and the same one given again changes nothing. The book is
 ``<run_dir>/front_intents.json`` and survives a restart.
 
-Waiting (#639). A planning turn holds the clock, so the live channel answers "game paused" and
-the steering is only queued; and the world tree's save is often weeks old. Neither sends the
-intent to the mod route any more. A command-route intent waits (``Intent.waiting``) for its
-queued ``set_front_order`` posts to go live (the delivery's queue reports each item settled,
-``FrontDesk.on_settled``) and for a save at most 240 game hours old to name its divisions (the
-command route's saves folder, read by micro/own_units.py, the game asked for an autosave when
-none is fresh). It gives its unit orders on the first tick after both. It goes to the mod route
-only when a steering post is refused, dropped from the queue or replaced, when no division of
-the country stands at its source, or after ``WAIT_HOURS`` game hours or ``WAIT_S`` wall seconds
-of waiting, whichever comes first. Every change is an ``intent`` row in ``micro_decisions.jsonl``
-(``change`` says which) and shows in the listing.
+Waiting (#639). A planning turn holds the clock, so the live channel answers "game paused" and the
+steering is only queued; and the world tree's save is often weeks old. Neither sends the intent to
+the mod route any more. A command-route intent waits (``Intent.waiting``) for its queued
+``set_front_order`` posts to go live (the delivery's queue reports each item settled,
+``FrontDesk.on_settled``) and for a save at most ``own_units.FRESH_HOURS`` (72) game hours old to
+name its divisions (the command route's saves folder, read by micro/own_units.py, the game asked
+for an autosave when none is fresh). It gives its unit orders on the first tick after both. It
+goes to the mod route only when a steering post is refused, dropped from the queue or replaced,
+when no division of the country stands at its source, or after ``WAIT_HOURS`` game hours or
+``WAIT_S`` wall seconds of waiting, whichever comes first. Every change is an ``intent`` row in
+``micro_decisions.jsonl`` (``change`` says which) and shows in the listing.
 """
 
 from __future__ import annotations
@@ -68,8 +68,8 @@ PACES = ("push", "exploit", "attack", "careful", "probe")
 MAX_INTENTS = 40
 MAX_DIVISIONS = 200
 #: How long an intent waits for its queued steering and a fresh save before it goes to the mod
-#: route (#639), whichever bound comes first. 240 game hours is the save bound itself: past it
-#: the source read when the intent was given is as stale as an old save. 900 wall seconds covers
+#: route (#639), whichever bound comes first. 240 game hours is ten days: past it the source read
+#: when the intent was given is as stale as an old save. 900 wall seconds covers
 #: a planning turn's hold (responder.PLAN_DEADLINE_S, 600 s) with room for the queue to drain.
 WAIT_HOURS = 240
 WAIT_S = 900.0
@@ -142,6 +142,10 @@ class Intent:
     #: When the waiting began: wall seconds (time.time) and the game hour.
     wait_since: float | None = None
     wait_hour: int | None = None
+    #: The hold (tactical.HOLD_HOURS): division key -> how often it was ordered back, and the
+    #: game hour of the last look.
+    held: dict[str, int] = field(default_factory=dict)
+    checked_hour: int | None = None
 
     def words(self) -> str:
         if self.action == "attack":
@@ -819,6 +823,13 @@ class FrontDesk:
         with self._lock:
             return any(i.route == "command" and i.status == "standing" for i in self.book.intents)
 
+    def holding(self, hour: int | None = None) -> list[Intent]:
+        """The finished command-route moves and pull backs still inside their hold."""
+        with self._lock:
+            return [i for i in self.book.intents if i.route == "command" and i.status == "done"
+                    and i.action in tactical.UNIT_ACTIONS and i.to_state is not None and i.ordered
+                    and (hour is None or i.hour is None or hour - int(i.hour) <= tactical.HOLD_HOURS)]
+
     def tick(self, hour: int | None = None) -> list[dict]:
         """Give the controller its pass for in-game ``hour`` (default: the clock's). An intent
         whose route turned out not to work (the DLL refused the layout) falls back to the mod
@@ -835,7 +846,7 @@ class FrontDesk:
                     self._change(intent, before, hour)
                 self.book.save()
             if not self.owed():
-                return []
+                return self._hold(hour)
             if hour is None:
                 hour = self.now()[1]
             for intent in [i for i in self.book.intents if i.route == "command"]:
@@ -864,9 +875,21 @@ class FrontDesk:
                         intent.paired = intent.paired or not intent.ordered
                         self._post_mod(intent)
                         self._record(intent)
+            rows += self._hold(hour)
             if rows:
                 self.book.save()
             return rows
+
+    def _hold(self, hour: int | None) -> list[dict]:
+        """The controller's hold pass over the finished intents (tactical.Controller.hold)."""
+        if not self.holding():
+            return []
+        if hour is None:
+            hour = self.now()[1]
+        rows = self.controller.hold(hour, self.holding(hour))
+        if rows:
+            self.book.save()
+        return rows
 
     # --- what the model reads ---------------------------------------------------------------------
 
@@ -886,6 +909,9 @@ class FrontDesk:
                         line += f"; {len(i.ordered)} of {tactical.wanted(i)} ordered"
                         if i.status == "done":
                             line += ", no more to give"
+                            if i.held:
+                                line += (f"; {sum(i.held.values())} order(s) back to state "
+                                         f"{i.to_state} for divisions that strayed")
                         if divisions is not None and i.ordered:
                             got = tactical.outcomes(i, divisions, layer)
                             line += (f" ({got['arrived']} arrived, {got['on_the_way']} on the way, "
