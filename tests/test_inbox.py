@@ -159,6 +159,7 @@ def test_the_cli_provider_runs_claude_with_no_tools_no_settings_and_no_api_key(t
 
     def run(cmd, **kwargs):
         seen["cmd"], seen["kwargs"] = cmd, kwargs
+        seen["system"] = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         body = {"text": "hold", "calls": [{"name": "advance_time", "arguments": {"days": 30}}]}
         return _Proc(json.dumps({"result": json.dumps(body), "is_error": False,
                                  "usage": {"input_tokens": 10, "output_tokens": 5},
@@ -172,7 +173,7 @@ def test_the_cli_provider_runs_claude_with_no_tools_no_settings_and_no_api_key(t
     assert "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
     assert "ANTHROPIC_API_KEY" not in seen["kwargs"]["env"]
     assert "brief" in seen["kwargs"]["input"] and "ONLY one JSON object" in seen["kwargs"]["input"]
-    assert (tmp_path / "system.md").read_text(encoding="utf-8") == "system text"
+    assert seen["system"] == "system text" and not list(tmp_path.glob("system*.md"))
     assert [(c.name, c.arguments) for c in out.tool_calls] == [("advance_time", {"days": 30})]
     assert out.usage.input_tokens == 10 and client.total_cost_usd == pytest.approx(0.001)
 
