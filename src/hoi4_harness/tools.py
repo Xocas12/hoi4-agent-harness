@@ -36,6 +36,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -677,6 +678,19 @@ def _normalise(result) -> tuple[bool, float, list[str], str]:
     return True, float(result.get("pp_cost") or 0.0), list(result.get("lines") or []), ""
 
 
+#: The longest a ``look`` holds the tool server (#631). A look can wait on a save read or a
+#: world tree build (their locks, or a first parse of the save): past this it is answered "not
+#: ready" and the read goes on in its own thread, so the same look later takes its result.
+LOOK_BOUND_S = 20.0
+
+#: Looks answered by the live game, not from the save: they have caps of their own and run here
+#: (the screen they fall back to is bounded by the responder).
+LIVE_VIEWS = ("now", "live")
+
+#: How long the turn engine waits for a call still running when a turn reached its deadline.
+SETTLE_S = LOOK_BOUND_S + 10.0
+
+
 class ToolHost:
     """The harness side of the tools for one country: checks, compiles, stages, reports.
 
@@ -727,7 +741,28 @@ class ToolHost:
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
+        self.look_bound_s = LOOK_BOUND_S
+        #: Looks still running past the bound: key -> (thread, result box).
+        self._looking: dict[tuple, tuple[threading.Thread, dict]] = {}
+        #: (tool, seconds until its reply was ready) since the last ``take_timings`` (#631).
+        self._timings: list[tuple[str, float]] = []
         self.reset()
+
+    def take_timings(self) -> list[tuple[str, float]]:
+        """The reply times since the last take, and forget them."""
+        out, self._timings = self._timings, []
+        return out
+
+    def settled_changes(self, timeout: float = SETTLE_S) -> tuple[dict, list[str]]:
+        """``(changes(), refused)`` once a call still running has finished (#631): a turn that
+        reached its deadline can end while its last add_rule is still being checked. Past
+        ``timeout`` the changes are what is staged by then."""
+        held = self._lock.acquire(timeout=timeout)
+        try:
+            return self.changes(), list(self.refused)
+        finally:
+            if held:
+                self._lock.release()
 
     def reset(self) -> None:
         """Forget what this turn staged (after the turn engine took ``changes()``)."""
@@ -746,7 +781,12 @@ class ToolHost:
         return {"rules": list(self.staged.values()), "drop": list(self.dropped),
                 "say": list(self.says.values())}
 
-    def call(self, name: str, args) -> Outcome:
+    def call(self, name: str, args, *, sent: float | None = None) -> Outcome:
+        """One tool call. ``sent`` (``time.time()`` of the caller, same machine): the reply time
+        then counts from the request leaving the MCP process, so a harness too busy to pick the
+        request up shows too (#631)."""
+        queued = max(0.0, time.time() - sent) if sent is not None else 0.0
+        started = time.monotonic()
         with self._lock:
             try:
                 outcome = self._call(name, args if args is not None else {})
@@ -754,7 +794,9 @@ class ToolHost:
                 outcome = Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
                                   "nothing was staged", True)
             self.calls.append((name, args, outcome))
-            self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'}: "
+            took = queued + time.monotonic() - started
+            self._timings.append((strip_tool_prefix(name), took))
+            self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'} in {took:.2f} s: "
                       f"{outcome.text[:160]}")
             return outcome
 
@@ -1012,19 +1054,57 @@ class ToolHost:
         if self.look_fn is None:
             return Outcome("look is not available here; the views are files: Read views/ and "
                            "reference/", True)
-        if args.get("facets"):
-            try:
-                result = self.look_fn(args["view"], args.get("id"), facets=args["facets"])
-            except TypeError:               # a look without facets (no live channel)
-                result = self.look_fn(args["view"], args.get("id"))
+        view, ident, facets = args["view"], args.get("id"), args.get("facets")
+
+        def read():
+            if facets:
+                try:
+                    return self.look_fn(view, ident, facets=facets)
+                except TypeError:           # a look without facets (no live channel)
+                    pass
+            return self.look_fn(view, ident)
+
+        if str(view).lower() in LIVE_VIEWS:
+            result = read()
         else:
-            result = self.look_fn(args["view"], args.get("id"))
+            key = (str(view).lower(), str(ident), str(facets))
+            done, result = self._bounded(key, read)
+            if not done:
+                return Outcome(f"look {view}: not ready after {self.look_bound_s:g} s (the harness "
+                               "is still reading the save or building the tree). Go on with what "
+                               "you have, or ask for the same look again later.", True)
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                   indent=1, default=str)
         is_error = isinstance(result, dict) and set(result) == {"error"}
         if len(text) > self.look_chars:
             text = text[:self.look_chars] + "\n... (cut)"
         return Outcome(text, is_error)
+
+    def _bounded(self, key: tuple, read: Callable[[], object]) -> tuple[bool, object]:
+        """``(True, read())`` within ``look_bound_s``, else ``(False, None)`` while ``read`` goes
+        on in its thread; the same look then waits on that thread, not a second read (#631)."""
+        pending = self._looking.get(key)
+        if pending is None:
+            box: dict = {}
+
+            def run() -> None:
+                try:
+                    box["result"] = read()
+                except BaseException as exc:  # noqa: BLE001 - raised in the caller's thread
+                    box["error"] = exc
+
+            thread = threading.Thread(target=run, daemon=True, name=f"look-{self.tag}")
+            pending = (thread, box)
+            thread.start()
+        thread, box = pending
+        thread.join(self.look_bound_s)
+        if thread.is_alive():
+            self._looking[key] = pending
+            return False, None
+        self._looking.pop(key, None)
+        if "error" in box:
+            raise box["error"]
+        return True, box.get("result")
 
     def _front_intent(self, args: dict) -> Outcome:
         if self.fronts is None:
@@ -1192,7 +1272,9 @@ class ToolServer:
             specs = (order_specs(self.host.tag, on, clock) if self.toolset == "plan"
                      else chat_specs(self.host.tag, on, clock))
             return {"tools": to_mcp(specs)}
-        outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"))
+        sent = request.get("sent")
+        outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"),
+                                 sent=sent if isinstance(sent, (int, float)) else None)
         return {"text": outcome.text, "is_error": outcome.is_error}
 
     def close(self) -> None:
@@ -1204,7 +1286,8 @@ def call_endpoint(endpoint: str, token: str, request: dict, timeout: float = 120
     """One request to a ToolServer (used by the MCP process)."""
     host, _, port = endpoint.rpartition(":")
     with socket.create_connection((host or "127.0.0.1", int(port)), timeout=timeout) as conn:
-        conn.sendall((json.dumps({**request, "token": token}) + "\n").encode("utf-8"))
+        conn.sendall((json.dumps({**request, "token": token, "sent": time.time()}) + "\n")
+                     .encode("utf-8"))
         data = b""
         while not data.endswith(b"\n"):
             chunk = conn.recv(65536)
