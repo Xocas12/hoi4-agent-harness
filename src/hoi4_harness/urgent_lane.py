@@ -28,6 +28,7 @@ Rows in the timeline: ``plan_start``, ``decided`` and ``applied`` with ``lane: "
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from dataclasses import dataclass, field
@@ -213,7 +214,10 @@ class Lane:
             self.hold.applying()           # the mod reads its orders on the game's hourly tick
         started = time.monotonic()
         try:
-            result.applied = r.apply(staged, "urgent turn")
+            # its orders go ahead of the live queue's backlog (#764)
+            scope = getattr(getattr(r, "delivery", None), "urgent_scope", None)
+            with scope() if callable(scope) else contextlib.nullcontext():
+                result.applied = r.apply(staged, "urgent turn")
         finally:
             host.reset()
         r.mark("applied", lane=ROLE, applied=[str(a)[:160] for a in (result.applied or [])][:12],
