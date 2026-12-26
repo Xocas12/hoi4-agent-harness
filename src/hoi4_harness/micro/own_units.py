@@ -1,12 +1,12 @@
 """Where the own divisions stand, from a save no older than the front desk may act on (#639).
 
 The tactical controller names a division by the ``{id, type}`` handle a save writes, and it may
-only act on a save at most ``FRESH_HOURS`` (240 game hours) behind the game: an older one does
-not say where the divisions stand now. The world tree's save runs a median 55 game days behind
-at speed 5 (#637), because it parses the whole 75 MB save for every page. The controller needs
-four things per division (handle, province, organisation, and the state the map puts that
-province in), all inside one block of the save: ``countries={ <TAG>={ ... units={ division={
-... } } } }``.
+only act on a save at most ``FRESH_HOURS`` (72 game hours; 240 before #733) behind the game: an
+older one does not say where the divisions stand now. The world tree's save runs a median 55 game
+days behind at speed 5 (#637), because it parses the whole 75 MB save for every page. The
+controller needs four things per division (handle, province, organisation, and the state the map
+puts that province in), all inside one block of the save: ``countries={ <TAG>={ ... units={
+division={ ... } } } }``.
 
 ``read_units`` finds that block by its indentation, which the game writes the same way in every
 text save (one tab per level), and reads only it: about 0.3 s on a 75 MB 1941 save, most of it
@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 #: A save more than this many game hours behind the game does not say where the divisions stand.
-FRESH_HOURS = 240
+FRESH_HOURS = 72
 #: A save dated this far after the game.log's hour is another, later game's (world.LOG_LAG_DAYS).
 AHEAD_HOURS = 31 * 24
 #: A save written in the last SETTLE_S seconds may still be being written: not read yet.
@@ -49,6 +49,11 @@ _DATE = re.compile(rb'(?m)^date="?(\d{3,4}\.\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)"?\r?
 _ID = re.compile(rb"(?m)^\t\t\t\tid=\{ id=(\d+) type=(\d+) \}")
 _LOC = re.compile(rb"(?m)^\t\t\t\tlocation=(\d+)")
 _ORG = re.compile(rb"(?m)^\t\t\t\torganisation=(-?[\d.]+)")
+_PATH = re.compile(rb"(?m)^\t\t\t\tpath=\{\s*([\d\s]*?)\s*\}")
+#: A division that is retreating: it cannot be given orders until it stands (#775).
+_RETREAT = re.compile(rb"(?m)^\t\t\t\tretreat=yes\r?$")
+#: A division on the rails (a strategic redeployment the game's AI or a player ordered).
+_RAILS = re.compile(rb"(?m)^\t\t\t\tstrategic_redeployment=yes\r?$")
 #: A land battle in the save's top-level ``combat`` block: its id line, then its province (#731).
 _BATTLE = re.compile(rb"\n\tland_combat=\{\r?\n\t\tid=\{[^}\n]*\}\r?\n\t\tlocation=(\d+)")
 
@@ -60,6 +65,12 @@ class Unit:
     key: str
     province: int
     organisation: float | None = None
+    #: The last province of the division's ``path``: where it is marching to, None when it stands.
+    heading: int | None = None
+    #: ``retreat=yes`` in the save: the division is falling back from a lost battle (#775).
+    retreating: bool = False
+    #: ``strategic_redeployment=yes``: on the rails. Recorded on the order rows only (#775).
+    redeploying: bool = False
 
 
 def save_date(path) -> str | None:
@@ -125,9 +136,11 @@ def units_of(data: bytes, tag: str) -> list[Unit] | None:
         ident, loc = _ID.search(body), _LOC.search(body)
         if ident is None or loc is None:
             continue
-        org = _ORG.search(body)
+        org, path = _ORG.search(body), _PATH.search(body)
+        steps = path.group(1).split() if path else []
         out.append(Unit(f"{int(ident.group(1))}:{int(ident.group(2))}", int(loc.group(1)),
-                        float(org.group(1)) if org else None))
+                        float(org.group(1)) if org else None, int(steps[-1]) if steps else None,
+                        _RETREAT.search(body) is not None, _RAILS.search(body) is not None))
     return out
 
 
@@ -228,6 +241,11 @@ class Source:
         self._units: list[Unit] = []
         #: provinces with a land battle in the last save read (#731); read by tactical.plan
         self.battles: frozenset[int] = frozenset()
+        #: division key -> the province it is marching to, in the last save read (the hold)
+        self.headings: dict[str, int] = {}
+        #: the divisions the same save shows retreating (#775)
+        self.retreating: frozenset[str] = frozenset()
+        self.redeploying: frozenset[str] = frozenset()
         self._asked_at: float | None = None
         #: how the last ask went: "asked" or the reason it could not be
         self.asked = ""
@@ -328,6 +346,9 @@ class Source:
             return
         self._have, (self._date, self._units) = key, tuple(got[:2])
         self.battles = frozenset(got[2]) if len(got) > 2 else frozenset()
+        self.headings = {u.key: u.heading for u in self._units if getattr(u, "heading", None)}
+        self.retreating = frozenset(u.key for u in self._units if getattr(u, "retreating", False))
+        self.redeploying = frozenset(u.key for u in self._units if getattr(u, "redeploying", False))
 
     def __call__(self) -> list | None:
         with self._lock:

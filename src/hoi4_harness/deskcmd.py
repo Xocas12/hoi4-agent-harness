@@ -33,6 +33,7 @@ mod's standing answer. The engine's own check (cost, conditions) decides, as for
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections.abc import Callable
@@ -367,3 +368,358 @@ class DiplomacyRoute(_Route):
                            text=f"{got.text}; sending it now was refused by the game's own check")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")
+
+
+# --- focus and doctrines (#725) ---------------------------------------------------------------
+#
+# Both are carried by the command the game's own screen posts (CSetNationalFocusCommand, the
+# focus window; CUnlockGrandDoctrineCommand / CUnlockSubDoctrineCommand, the officer corps
+# screen). Their constructors take game objects, so the DLL finds them by name the way each
+# command's Read slot does (cmdchannel ``"mode": "named"``). Read from the 1.20.2.1 executable
+# and not yet posted: ``static``, posted only with ``unproven=True``.
+
+FOCUS, GRAND, SUB = "CSetNationalFocusCommand", "CUnlockGrandDoctrineCommand", "CUnlockSubDoctrineCommand"
+FOCUS_ORDER, DOCTRINE_ORDER = "pick_focus", "set_doctrine"
+_FOCUS_TREE = re.compile(r'(?m)^\t\tfocus_tree="?([^"\r\n]+)"?')
+_COUNTRIES = re.compile(r"(?m)^countries=\{")
+
+
+class Refused(RuntimeError):
+    """The order cannot be carried as the screen would carry it, and nothing was posted: the
+    harness's own reading of the save says the screen would not offer it."""
+
+
+def _country(text: str, tag: str) -> tuple[int, int] | None:
+    head = _COUNTRIES.search(text)
+    return save.find(text, tag.upper(), 1, head.end()) if head else None
+
+
+@dataclass(frozen=True)
+class FocusState:
+    """One country's focuses as a save shows them: ``completed``, the running focus and the id
+    of the focus tree it has now (``focus_tree``; None when the save does not name one)."""
+    completed: tuple[str, ...]
+    current: str | None
+    tree: str | None
+
+
+def focus_state(text: str, tag: str) -> FocusState | None:
+    """``tag``'s :class:`FocusState` in a text save; None when the save has no such country."""
+    own = _country(text, tag)
+    if own is None:
+        return None
+    tree = _FOCUS_TREE.search(text, own[0], own[1])
+    block = save.find(text, "focus", 2, own[0], own[1])
+    if block is None:
+        return FocusState((), None, tree.group(1) if tree else None)
+    node = save.parse(text, block[0] + 1, block[1])
+    completed = tuple(str(v) for v in save.every(node, "completed") if isinstance(v, str) and v)
+    current = save.get(node, "current")
+    return FocusState(completed, current if isinstance(current, str) and current else None,
+                      tree.group(1) if tree else None)
+
+
+def tree_focuses(index, tree: str | None) -> dict | None:
+    """The focuses of the tree with id ``tree`` and every shared focus (a shared focus belongs to
+    no tree: the engine's tree test passes it), from the playset index; None when the index does
+    not know that tree."""
+    if index is None or not tree:
+        return None
+    for t in getattr(index, "trees", ()) or ():
+        if getattr(t, "id", None) == tree:
+            return {**(getattr(index, "shared_focuses", None) or {}), **t.focuses}
+    return None
+
+
+def check_focus(fid: str, state: FocusState, focuses: dict | None) -> None:
+    """What the focus window would refuse, read from the save, before anything is posted.
+    Refused: completed, outside the country's tree, a prerequisite missing, closed by an
+    exclusive. NotNow (later): a focus is running. The command's Execute drops a running focus,
+    progress and all, before it starts the new one (0x75adb0), and the window offers no pick while
+    one runs, so the route waits for the slot to free."""
+    done = set(state.completed)
+    if fid in done:
+        raise Refused(f"{fid} is completed already")
+    if state.current == fid:
+        raise Refused(f"{fid} is running already")
+    if state.current:
+        raise NotNow(f"{state.current} is running: {fid} is started when the slot frees", later=True)
+    if focuses is None:
+        return                                  # the tree is not known: the engine's own test
+    focus = focuses.get(fid)
+    if focus is None:
+        raise Refused(f"{fid} is not in the focus tree {state.tree} the country has now")
+    for group in getattr(focus, "prerequisites", None) or []:
+        if group and not set(group) & done:
+            raise Refused(f"{fid} needs one of {', '.join(group)} completed first")
+    closed = set(getattr(focus, "exclusive", None) or []) & done
+    closed |= {f for f in done if fid in (getattr(focuses.get(f), "exclusive", None) or [])}
+    if closed:
+        raise Refused(f"{fid} is closed by {', '.join(sorted(closed))}")
+
+
+class FocusRoute(_Route):
+    """``route(order) -> Delivered`` for the decision desk's focus kind (decisions.routes_for). The
+    mod's pick (the pick gate) is delivered first, as on the mod route; then, when the slot is
+    free, the pick is posted as the focus window's own command, which starts it now at the
+    engine's own checks. While a focus runs the pick is held (``standing``) and posted at the next
+    :meth:`retry` that finds the slot free; the pick gate makes the AI start the same focus
+    meanwhile, so whichever comes first starts it and the other finds it running."""
+
+    kind = "focus"
+    needed = (FOCUS, SAVE)
+
+    def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
+                 indexes: Callable[[], dict[str, int]], *, index=None,
+                 save_wait_s: float = SAVE_WAIT_S, **kw):
+        super().__init__(tag, mod, channel, indexes, **kw)
+        self.autosave, self.index, self.save_wait_s = Path(autosave), index, save_wait_s
+        #: the focus picked and not yet started by command (None: nothing waits)
+        self.standing: str | None = None
+
+    _stamp = EventRoute._stamp
+    _save = EventRoute._save
+
+    def _start(self) -> str:
+        """Post the standing pick. What happened, in words; NotNow when it cannot be posted now
+        (with ``later`` when the cause passes), Refused when the window would not offer it."""
+        fid = self.standing
+        channel = self._ready()
+        text = self._save(channel)
+        state = focus_state(text, self.tag)
+        if state is None:
+            raise NotNow(f"the save has no country {self.tag}")
+        if state.current == fid:
+            self.standing = None
+            return f"{fid} is running"
+        try:
+            check_focus(fid, state, tree_focuses(self.index, state.tree))
+        except Refused:
+            self.standing = None
+            raise
+        ack = self._post(channel, FOCUS, country=self._index(self.tag), focus=fid)
+        if ack.refused:
+            raise NotNow(f"not posted ({ack.refused})")
+        self.standing = None
+        if not ack.posted:
+            raise Refused(f"the game's own check refused {fid}")
+        return f"{fid} started by the focus window's command"
+
+    def _attempt(self) -> tuple[str | None, bool]:
+        """``(what happened, refused)``; (None, False) when nothing could be done now."""
+        try:
+            return self._start(), False
+        except Refused as exc:
+            return f"{exc}", True
+        except NotNow as exc:
+            if exc.later:
+                self._log(f"focus {self.tag}: command route not used now: {exc}")
+            else:
+                self._once(str(exc))
+            return None, False
+        except Exception as exc:  # noqa: BLE001 - the pick gate's delivery stands
+            self._log(f"focus {self.tag}: command route failed: {type(exc).__name__}: {exc}")
+            return None, False
+
+    def retry(self) -> list[str]:
+        """The held pick, against the slot as it is now (the desk calls this monthly)."""
+        self.unsettled = []
+        if not self.standing:
+            return []
+        self._wait_until = float("-inf")
+        what, refused = self._attempt()
+        if what is None:
+            return []
+        self._log(f"focus {self.tag}: {what}")
+        if refused:
+            self.unsettled.append(("refused", f"focus by command: {what}"))
+        return [what]
+
+    def reset(self) -> None:
+        self.standing = None
+        self._said.clear()
+
+    def __call__(self, order: dict):
+        got = self.mod(order)
+        if order.get("name") != FOCUS_ORDER:
+            return got
+        fid = str((order.get("arguments") or {}).get("focus") or "")
+        if not fid:
+            self.standing = None            # wait or release: nothing is to be started
+            return got
+        if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
+            return got                      # the pick is not in the game: nothing to start
+        self.standing = fid
+        what, refused = self._attempt()
+        if what is None:
+            return got
+        self._log(f"focus {self.tag}: {what}")
+        if refused:
+            return replace(got, ok=False, guard=True, text=f"{got.text}; not started by command: {what}")
+        return replace(got, text=f"{got.text}; {what}")
+
+
+@dataclass(frozen=True)
+class DoctrineState:
+    """One country's doctrines as a save shows them. ``folders``: folder -> (grand doctrine or
+    None, the subdoctrine in each of its tracks or None); ``xp``: army, navy, air experience;
+    ``reductions``: (folder, cost factor) of each cost reduction with uses left."""
+    folders: dict
+    xp: dict
+    reductions: tuple
+
+
+def doctrine_state(text: str, tag: str) -> DoctrineState | None:
+    """``tag``'s :class:`DoctrineState` in a text save; None when the save has no doctrine record
+    for it (the top-level ``doctrine={ countries={ { ... country="TAG" } } }``)."""
+    top = save.find(text, "doctrine", 0)
+    if top is None:
+        return None
+    countries = save.get(save.parse(text, top[0] + 1, top[1]), "countries")
+    mine = None
+    for _key, body in countries or []:
+        if isinstance(body, list) and save.get(body, "country") == tag.upper():
+            mine = body
+            break
+    if mine is None:
+        return None
+    folders = {}
+    for _key, entry in save.get(mine, "folder") or []:
+        if not isinstance(entry, list) or not save.get(entry, "folder"):
+            continue
+        grand = save.get(entry, "grand_doctrine")
+        tracks = tuple((save.get(t, "sub_doctrine") or None) if isinstance(t, list) else None
+                       for _k, t in (save.get(entry, "tracks") or []))
+        folders[save.get(entry, "folder")] = (grand or None, tracks)
+    reductions = []
+    for _key, r in save.get(mine, "cost_reduction") or []:
+        if isinstance(r, list) and save.num(save.get(r, "uses")) > 0:
+            reductions.append((save.get(r, "folder") or "", save.num(save.get(r, "cost_factor"))))
+    xp = {"army": 0.0, "navy": 0.0, "air": 0.0}
+    own = _country(text, tag)
+    status = save.find(text, "experience_status", 2, own[0], own[1]) if own else None
+    if status is not None:
+        node = save.parse(text, status[0] + 1, status[1])
+        for kind in xp:
+            xp[kind] = save.num(save.get(node, f"{kind}_experience"))
+    return DoctrineState(folders, xp, tuple(reductions))
+
+
+def doctrine_cost(base: float, folder: str, state: DoctrineState) -> int:
+    """The experience the screen asks: the base cost times one plus the folder's cost reductions
+    with uses left (their sum no lower than -1), rounded up (0x146fb60)."""
+    total = sum(f for name, f in state.reductions if name == folder)
+    return max(0, math.ceil(round(base * (1 + max(total, -1.0)), 6)))
+
+
+def plan_doctrine(ident: str, known: dict, state: DoctrineState) -> tuple[str, dict]:
+    """``(command, values)`` that takes ``ident`` as the officer corps screen would, or Refused
+    with what the screen would show: not a doctrine, held already, too little experience, a
+    subdoctrine with no held grand doctrine opening one of its tracks, one of its ``xor`` set
+    held. A subdoctrine goes in the first of the grand doctrine's matching tracks that is empty,
+    else the first matching one (the screen lets a held subdoctrine be replaced)."""
+    d = known.get(ident)
+    if d is None:
+        raise Refused(f"{ident} is not a doctrine of this playset")
+    held = {s for _g, subs in state.folders.values() for s in subs if s}
+    held |= {g for g, _subs in state.folders.values() if g}
+    if ident in held:
+        raise Refused(f"{ident} is held already")
+    if d["kind"] == "grand":
+        folder, values, name = d.get("folder") or "", {"doctrine": ident}, GRAND
+        if not folder:
+            raise Refused(f"{ident} names no folder")
+    else:
+        mine = set(d.get("tracks") or ())
+        found = None
+        for folder, (grand, subs) in state.folders.items():
+            g = known.get(grand or "")
+            if g and mine & set(g.get("tracks") or ()):
+                found = folder, grand, g, subs
+                break
+        if found is None:
+            raise Refused(f"{ident} needs a grand doctrine that opens one of its tracks "
+                          f"({', '.join(sorted(mine)) or 'none named'}) and none is held")
+        folder, grand, g, subs = found
+        clash = sorted(set(d.get("xor") or ()) & held)
+        if clash:
+            raise Refused(f"{ident} cannot be taken with {', '.join(clash)}")
+        slots = [i for i, t in enumerate(g.get("tracks") or ()) if t in mine]
+        empty = [i for i in slots if i >= len(subs) or not subs[i]]
+        track = (empty or slots)[0]
+        values, name = {"doctrine": ident, "folder": folder, "track": track}, SUB
+    cost = doctrine_cost(float(d["cost"]), folder, state)
+    have = state.xp.get(d["xp"], 0.0)
+    if have + 1e-6 < cost:
+        raise Refused(f"{ident} costs {cost} {d['xp']} experience and {have:g} is held")
+    return name, values
+
+
+class DoctrineRoute(_Route):
+    """``route(order, rule) -> Delivered`` for ``set_doctrine`` (baked.Delivery.command_routes).
+    Unlike the other routes the mod's order is not delivered as well: it takes the doctrine and
+    charges the experience itself, so both would take it twice. The command goes alone; the mod's
+    order is the fallback when the command cannot be posted (the layout not confirmed, the DLL
+    not in the game, the save not read), never after the command was sent."""
+
+    kind = "doctrines"
+    needed = (GRAND, SUB, SAVE)
+
+    def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
+                 indexes: Callable[[], dict[str, int]], known: Callable[[], dict], *,
+                 save_wait_s: float = SAVE_WAIT_S, **kw):
+        super().__init__(tag, mod, channel, indexes, **kw)
+        self.autosave, self.known, self.save_wait_s = Path(autosave), known, save_wait_s
+
+    _stamp = EventRoute._stamp
+    _save = EventRoute._save
+
+    def __call__(self, order: dict, rule: str | None = None):
+        from .baked import Delivered
+
+        if order.get("name") != DOCTRINE_ORDER:
+            return self.mod(order, rule)
+        ident = str((order.get("arguments") or {}).get("doctrine") or "")
+        try:
+            channel = self._ready()
+            text = self._save(channel)
+            state = doctrine_state(text, self.tag)
+            if state is None:
+                raise NotNow(f"the save has no doctrine record for {self.tag}")
+            name, values = plan_doctrine(ident, self.known() or {}, state)
+            recipe = cmdchannel.recipe_for(name, layouts=self.layouts, allow_static=self.unproven,
+                                           country=self._index(self.tag), **values)
+        except Refused as exc:
+            self._log(f"doctrines {self.tag}: {exc}; nothing posted")
+            return Delivered("live", False, text=f"{DOCTRINE_ORDER} {ident} refused: {exc}")
+        except NotNow as exc:
+            if exc.later:
+                self._log(f"doctrines {self.tag}: command route not used: {exc}")
+            else:
+                self._once(str(exc))
+            return self.mod(order, rule)
+        except Exception as exc:  # noqa: BLE001 - nothing was sent: the mod's order carries it
+            self._log(f"doctrines {self.tag}: command route failed: {type(exc).__name__}: {exc}")
+            return self.mod(order, rule)
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:          # not sent: the mod's order
+            self._log(f"doctrines {self.tag}: not sent ({type(exc).__name__}: {exc})")
+            return self.mod(order, rule)
+        if ack is None:
+            # sent and not answered: it may still run, so the mod's order is not sent as well
+            self._log(f"doctrines {self.tag}: {ident} sent, no answer from the command DLL")
+            return Delivered("live", False, pending=True,
+                             text=f"{DOCTRINE_ORDER} {ident}: sent by command, not answered yet")
+        if ack.refused:
+            # the DLL built nothing (a name it could not find, not the main thread): not taken
+            self._log(f"doctrines {self.tag}: {ident} not posted ({ack.refused})")
+            return self.mod(order, rule)
+        if not ack.posted:
+            self._log(f"doctrines {self.tag}: the game's own check refused {ident}")
+            return Delivered("live", False, guard=True,
+                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check")
+        where = f" (track {values['track']} of {values['folder']})" if "track" in values else ""
+        self._log(f"doctrines {self.tag}: {ident}{where} posted as the officer corps screen's command")
+        return Delivered("live", True, text=f"{DOCTRINE_ORDER} {ident}{where}: taken by the officer "
+                                             "corps screen's command, its experience charged")

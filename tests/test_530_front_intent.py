@@ -735,7 +735,10 @@ def test_530_the_responder_ticks_the_controller_only_while_orders_are_owed(tmp_p
     thread = r.fronts_tick()
     thread.join(10)
     assert len(t.sent) == 2 and r.fronts.book.at(1).status == "done"
-    assert r.fronts_tick() is None                  # nothing owed: no thread, no clock read
+    # #733: a finished move stays in its hold, so the desk still ticks; nothing more is posted
+    hold = r.fronts_tick()
+    hold.join(10)
+    assert hold is not None and len(t.sent) == 2
     mod_only = _bare_responder(tmp_path / "m")
     mod_only.fronts = front_intent.FrontDesk("GER", tmp_path / "m", deliver=lambda o: None)
     assert mod_only.fronts_tick() is None           # no command route: never ticks

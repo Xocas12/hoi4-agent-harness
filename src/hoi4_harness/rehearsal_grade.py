@@ -157,6 +157,10 @@ class Run:
     probe_results: list[Path] = field(default_factory=list)
     #: wall-clock seconds to local seconds of day: the game stamps its log with local time
     localtime: Callable[[float], time.struct_time] = time.localtime
+    #: ``"launch"``: only what this launch of play-ai wrote (session.json's ``started``): a leg
+    #: continued in an earlier session's folder carries that session's rows, and game.log holds
+    #: only this launch anyway. ``"all"``: every row in the folder.
+    span: str = "launch"
     _cache: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -180,6 +184,30 @@ class Run:
         if self.dlc_load is None and user is not None:
             self.dlc_load = _first(user / "dlc_load.json")
         self.saves = [Path(p) for p in self.saves]
+        #: the wall time (epoch) rows must be at or after; None grades every row
+        self.since: float | None = None
+        if self.span == "launch":
+            try:
+                self.since = float(session["started"]) if session.get("started") else None
+            except (TypeError, ValueError):
+                self.since = None
+
+    def in_span(self, row: dict) -> bool:
+        """Whether a row is of the graded span. A row with no wall time (memchannel's clock is
+        monotonic) is kept."""
+        if self.since is None:
+            return True
+        for key in ("ts", "t"):
+            value = row.get(key)
+            if isinstance(value, (int, float)) and value > 1e9:
+                return value >= self.since
+        return True
+
+    def span_text(self) -> str:
+        if self.since is None:
+            return "every row in the session folder"
+        return ("this launch only: rows from session.json's start "
+                + time.strftime("%Y-%m-%d %H:%M:%S", self.localtime(self.since)))
 
     def missing(self) -> list[str]:
         """Paths given on the command line that are not files: a typo must not read as a clean
@@ -212,7 +240,8 @@ class Run:
     def rows(self, tag: str, name: str) -> list[dict]:
         key = ("rows", tag, name)
         if key not in self._cache:
-            self._cache[key] = read_jsonl(self.tag_dir(tag) / name)
+            self._cache[key] = [row for row in read_jsonl(self.tag_dir(tag) / name)
+                                if self.in_span(row)]
         return self._cache[key]
 
     def orders(self, tag: str) -> list[dict]:
@@ -226,14 +255,35 @@ class Run:
 
     def chat(self) -> list[dict]:
         if "chat" not in self._cache:
-            self._cache["chat"] = read_jsonl(self.folder / "chat.jsonl")
+            self._cache["chat"] = [row for row in read_jsonl(self.folder / "chat.jsonl")
+                                   if self.in_span(row)]
         return self._cache["chat"]
 
     def chat_out(self, tag: str) -> list[str]:
+        """The responder's console log of the graded span. chat.out is appended across launches
+        and has no times: the launch starts at the size session.json noted for it
+        (``chat_out_at``), or, for an older session, at the last plan-file line a launch writes
+        first."""
         key = ("chat_out", tag)
         if key not in self._cache:
-            self._cache[key] = _lines(self.tag_dir(tag) / "chat.out")
+            lines = _lines(self.tag_dir(tag) / "chat.out")
+            if self.since is not None:
+                lines = self._launch_part(tag, lines)
+            self._cache[key] = lines
         return self._cache[key]
+
+    def _launch_part(self, tag: str, lines: list[str]) -> list[str]:
+        at = (self.session().get("chat_out_at") or {}).get(tag.upper())
+        if isinstance(at, int) and at >= 0:
+            try:
+                data = (self.tag_dir(tag) / "chat.out").read_bytes()[at:]
+            except OSError:
+                return lines
+            return data.decode("utf-8", errors="replace").splitlines()
+        mark = f"llm_bridge_plan_{tag.upper()}.txt"
+        starts = [i for i, line in enumerate(lines) if line.startswith("wrote ") and mark in line
+                  and "scripted_effects" in line]
+        return lines[starts[-1]:] if starts else lines
 
     # -- game files
 
@@ -672,6 +722,30 @@ def _speed5_longest(r: Run, ident: str, title: str) -> Result:
           f"{speed5.TARGET_HOLD_MAX_S:.0f} s (median {m['merged']['median']:g} s, "
           f"p90 {m['merged']['p90']:g} s)" for t, m in runs]
     bad = any(m["longest_s"] > speed5.TARGET_HOLD_MAX_S for _t, m in runs)
+    return Result(ident, title, FAIL if bad else PASS, ev)
+
+
+@clause("#759a", "speed 5: an urgent wake's orders are applied within a median of "
+                 f"{speed5.TARGET_URGENT_MEDIAN_H:g} game hours")
+def _speed5_urgent(r: Run, ident: str, title: str) -> Result:
+    runs = _speed5(r)
+    if not runs:
+        return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl"])
+    ev, bad, any_urgent = [], False, False
+    for tag, m in runs:
+        u, o = m["react_urgent_hours"], m["react_other_hours"]
+        if u["n"]:
+            any_urgent = True
+            bad = bad or u["median"] > speed5.TARGET_URGENT_MEDIAN_H
+            ev.append(f"{tag}: {u['n']} urgent wakes, median {u['median']:g} game hours to their orders "
+                      f"(p90 {u['p90']:g}, longest {u['max']:g})")
+        else:
+            ev.append(f"{tag}: no urgent wake")
+        ev.append(f"{tag}: other wakes: {o['n']}, median {o['median']:g} game hours; "
+                  f"{m['reflex_wakes']} urgent alerts answered by a rule; {m['wakes_unanswered']} "
+                  "wakes with no orders after")
+    if not any_urgent:
+        return Result(ident, title, PASS, ev)
     return Result(ident, title, FAIL if bad else PASS, ev)
 
 

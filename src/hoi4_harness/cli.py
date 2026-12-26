@@ -1079,12 +1079,24 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         return focus_bypass.unavailable(index, tag, focus_bypass.from_public(
             world, tag, ai=True, index=index))
 
+    def standing():
+        """The diplomacy answers the save of this timeline holds: the watch's save when it is of
+        this timeline, else the save the game was loaded from (None while neither is known)."""
+        from . import diplo_live
+        from .adapters.savegame import save_bytes
+
+        path = getattr(watch, "_path", None) if not focus_state.stale else None
+        if path is None:
+            focus_state()                   # finds the start save once the load day is known
+            path = focus_state.start_path
+        return diplo_live.standing_from_save(save_bytes(Path(path)), tag) if path else None
+
     def context() -> str:
         return responder._world_text()
 
     desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
-                          unavailable=unavailable,
+                          unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say))
@@ -1204,17 +1216,26 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
+                          urgent_hold=getattr(held, "urgent", None),
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods))
     responder.clock_sweep = held.sweep
-    from .responder import gather_from_env
+    from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
     responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    war = getattr(args, "plan_gather_war", None)
+    responder.plan_gather_war_s = (float(war) if war is not None
+                                   else gather_from_env(name=GATHER_WAR_ENV))
     if responder.plan_gather_s > 0:
-        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn")
+        from .responder import GATHER_WAR_SHARE
+
+        at_war = (responder.plan_gather_war_s if responder.plan_gather_war_s is not None
+                  else responder.plan_gather_s * GATHER_WAR_SHARE)
+        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn "
+            f"({at_war:g} s while {tag} is at war)")
     if held.tool is not None:
         held.tool._mark = responder.mark
     if talk != "normal":
@@ -1309,8 +1330,12 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         say(f"clock: the harness's; {pace.text()} while {tag} decides")
         game_clock.quick_threads()
         plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, log=say)
+        # The urgent lane's own hold (#761), on the same budget: an urgent alert no rule answers
+        # gets a short turn of its own, beside whatever the plan job is doing.
+        urgent = pace_mod.PacedHold(game, f"{name}-urgent", folder, pace=pace, log=say)
         return SimpleNamespace(
-            plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep,
+            plan=plan, urgent=urgent, tool=game_clock.ClockTool(game, tag, folder, log=say),
+            sweep=plan.sweep,
             game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
             desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
@@ -1516,7 +1541,10 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
     Three decision kinds are built (#502): production (prodcmd.ProductionRoute), events and
-    diplomacy (deskcmd.EventRoute, DiplomacyRoute). Each delivers the mod's order as well and
+    diplomacy (deskcmd.EventRoute, DiplomacyRoute); and focus (deskcmd.FocusRoute) and
+    ``set_doctrine`` (deskcmd.DoctrineRoute, put in ``delivery.command_routes``: doctrines are
+    not a desk kind), #725, posted only as ``focus-unproven`` / ``doctrines-unproven`` until
+    their layouts are confirmed. Each delivers the mod's order as well and
     stays on it alone, with the reason logged, whenever the DLL is not in the game or a layout
     is not confirmed. The event and diplomacy layouts are read from the executable and not yet
     posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
@@ -1530,7 +1558,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     #: word -> (kind, post a layout that is only read from the executable)
     words = {"production": ("production", False), "events": ("events", False),
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
-             "diplomacy-unproven": ("diplomacy", True)}
+             "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
+             "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
+             "doctrines-unproven": ("doctrines", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1538,7 +1568,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy") if k in unproven]
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines") if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
         say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
@@ -1580,6 +1610,28 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             "posted as the diplomacy screen's command"
             + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+    if "focus" in built:
+        routes["focus"] = deskcmd.FocusRoute(tag, delivery.deliver, link.channel, autosave, indexes,
+                                             index=index, unproven=unproven["focus"], log=say)
+        say("decisions: a focus pick goes through the command route as well as the mod's pick gate "
+            "(started by the focus window's own command when the slot is free"
+            + ("" if unproven["focus"] else "; its layout is not confirmed, so nothing is posted "
+               "until it is, or until --command-route names focus-unproven") + ")")
+    if "doctrines" in built:
+        from .baked_effects import doctrines
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            command_routes[deskcmd.DOCTRINE_ORDER] = deskcmd.DoctrineRoute(
+                tag, delivery.deliver_mod, link.channel, autosave, indexes,
+                lambda: doctrines(index) if index is not None else {},
+                unproven=unproven["doctrines"], log=say)
+            say("decisions: set_doctrine goes through the command route instead of the mod (the "
+                "officer corps screen's own command; the mod's order only when it cannot be posted"
+                + ("" if unproven["doctrines"] else "; its layouts are not confirmed, so nothing "
+                   "is posted until they are, or until --command-route names doctrines-unproven")
+                + ")")
+        built = [k for k in built if k != "doctrines"]     # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
@@ -1668,10 +1720,10 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
     command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
     from . import pace as pace_mod
-    from .responder import GATHER_ENV
+    from .responder import GATHER_ENV, GATHER_WAR_ENV
 
     for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV),
-                           ("plan_gather", GATHER_ENV)):
+                           ("plan_gather", GATHER_ENV), ("plan_gather_war", GATHER_WAR_ENV)):
         if getattr(args, flag, None) is not None:
             os.environ[env_name] = str(getattr(args, flag))        # the responders read it
     if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
@@ -3233,7 +3285,7 @@ def _role_model_args(parser) -> None:
     parser.add_argument("--role-model", dest="role_model", action="append", default=None,
                         metavar="ROLE=MODEL",
                         help="the model of one role: planner, goal_review, chat, quick, speak, "
-                             "decide, fact_guard, judge, debrief = haiku, sonnet, opus or a "
+                             "decide, fact_guard, urgent, judge, debrief = haiku, sonnet, opus or a "
                              "claude-... id; repeat it or separate with commas (default: "
                              "--plan-model / --chat-model as before; HOI4_ROLE_MODELS)")
     parser.add_argument("--models-config", dest="models_config", metavar="FILE",
@@ -3598,6 +3650,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "wall seconds after a planning turn before it gets one of its own, so a "
                           "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
                           "30 s is about 12 game days")
+    play_ai.add_argument("--plan-gather-war", dest="plan_gather_war", type=float, default=None,
+                     metavar="SECONDS",
+                     help="the same while the country is at war, when that news is about its own "
+                          "fronts (#768; default: a third of --plan-gather)")
     play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3617,7 +3673,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
                           "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), fronts "
+                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
+                          "post their layouts as read; set_doctrine goes by command instead of "
+                          "the mod), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -3781,6 +3840,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "wall seconds after a planning turn before it gets one of its own, so a "
                           "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
                           "30 s is about 12 game days")
+    baked.add_argument("--plan-gather-war", dest="plan_gather_war", type=float, default=None,
+                     metavar="SECONDS",
+                     help="the same while the country is at war, when that news is about its own "
+                          "fronts (#768; default: a third of --plan-gather)")
     baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3800,7 +3863,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
                           "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), fronts "
+                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
+                          "post their layouts as read; set_doctrine goes by command instead of "
+                          "the mod), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")

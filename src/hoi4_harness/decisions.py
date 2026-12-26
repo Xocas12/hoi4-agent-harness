@@ -106,14 +106,17 @@ class DecisionError(ValueError):
 #   ``--command-route production``), for events and diplomacy (deskcmd.EventRoute and
 #   DiplomacyRoute, #502: ``--command-route events,diplomacy``; their layouts are read from the
 #   executable and not yet posted, so they post only as ``events-unproven`` /
-#   ``diplomacy-unproven``) and for the front intents (``--command-route fronts``, below);
+#   ``diplomacy-unproven``), for focus (deskcmd.FocusRoute, #725: ``--command-route focus``,
+#   ``focus-unproven`` until its layout is confirmed) and for the front intents
+#   (``--command-route fronts``, below);
 #   COMMAND_CLASSES says which class each other kind would post, from the 1.20.2.1 command map
 #   (scripts/hoi4_command_map.py). A command route delivers the mod's order as well, first, and
 #   falls back to it alone, with the reason logged, whenever the command cannot be posted.
 MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
 ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
 COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
-    # posted_by is empty for both in the map: the AI starts a focus without a command
+    # posted_by is empty for both in the map: the AI starts a focus without a command; the
+    # first is built (deskcmd.FocusRoute, #725)
     "focus": ("CSetNationalFocusCommand", "CDropCurrentNationalFocusCommand"),
     "events": ("CSelectEventOptionCommand",),                       # session (the UI's button)
     # a send is CDiplomaticActionCommand (built: deskcmd.DiplomacyRoute); the AI's answer to a
@@ -477,6 +480,8 @@ class GameFocus:
         self._stale: tuple | None = None
         #: the save the picture before the first save of this game came from (a name), or why none
         self.source = ""
+        #: that save's path, once found (Desk's standing diplomacy answers read it too)
+        self.start_path: Path | None = None
 
     @property
     def stale(self) -> bool:
@@ -510,6 +515,7 @@ class GameFocus:
         got = self.watch() if self.watch is not None else None
         self._stale = (list(got[0] or []), got[1] or None) if got is not None else None
         self._start = None
+        self.start_path = None
         self._reloaded = True
 
     def _find(self, day: str) -> tuple | None:
@@ -533,6 +539,7 @@ class GameFocus:
             got = save_focus(path, self.tag)
             if got is not None:
                 self.source = f"{path.name}, the save the game was started from"
+                self.start_path = path
                 self._log(f"decisions {self.tag}: focus: the completed focuses are read from "
                           f"{path.name} ({len(got[0])} completed) until a save of this game is read")
                 return got
@@ -558,12 +565,14 @@ class Desk:
     ``look(view, id) -> dict``: the game's screens. ``focus_state()
     -> (completed, current)``: from the newest save. ``context() -> str``: put before each
     question (the country's situation). ``bypassed() -> {focus id}``: the focuses whose bypass holds.
-    ``unavailable() -> {focus id}``: the focuses whose ``available`` fails on the newest save."""
+    ``unavailable() -> {focus id}``: the focuses whose ``available`` fails on the newest save.
+    ``standing() -> {(target, action): answer} | None``: the diplomacy answers the save this
+    timeline was loaded from already holds (None while it is not known)."""
 
     def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
                  focus_state=None, context=None, run_dir: Path | None = None, log=None,
                  clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None,
-                 bypassed=None, unavailable=None):
+                 bypassed=None, unavailable=None, standing=None):
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
@@ -623,6 +632,10 @@ class Desk:
         self.asked_events: set[str] = set()
         # the steered kinds
         self.diplo: dict[tuple[str, str], str] = {}
+        #: ``() -> {(target, action): answer} | None``: the answers the loaded save holds
+        self.standing_fn = standing
+        #: whether ``diplo`` was filled from the loaded save on this timeline
+        self.diplo_seeded = False
         self.mix: dict[str, int] = {}
         #: production orders that did not go through since the last production question, by the
         #: name the model wrote: why (#578). The next question says so.
@@ -722,6 +735,7 @@ class Desk:
         self.every_time.clear()
         self.asked_events.clear()
         self.diplo.clear()
+        self.diplo_seeded = False
         self.mix.clear()
         self.unsent.clear()
         self._waiting.clear()
@@ -1121,9 +1135,29 @@ class Desk:
                 out.append(t)
         return out[:DIPLO_COUNTRIES]
 
+    def _seed_diplomacy(self) -> None:
+        """Fill ``diplo`` from the save this timeline was loaded from, once it is known: an answer
+        the save holds is standing in the game, and the same answer is not posted again
+        (rehearsal 10: about 80 diplomacy_steer items queued after every load)."""
+        if self.diplo_seeded or self.standing_fn is None:
+            return
+        try:
+            got = self.standing_fn()
+        except Exception as exc:  # noqa: BLE001 - not known: every answer is sent, as before
+            self._log(f"decisions {self.tag}: diplomacy: standing answers: {exc}")
+            return
+        if got is None:
+            return
+        self.diplo_seeded = True
+        for key, answer in got.items():
+            self.diplo.setdefault(key, answer)
+        if got:
+            self.record("diplomacy", "standing in the save", count=len(got))
+
     def _ask_diplomacy(self) -> None:
         from .diplo_live import STEER_ACTIONS
 
+        self._seed_diplomacy()
         countries = self._diplo_countries()
         actions = "\n".join(f"- {a}: {STEER_ACTIONS[a][0]}" for a in ANSWERABLE)
         standing = {f"{t}:{a}": v for (t, a), v in self.diplo.items()}
@@ -1149,6 +1183,7 @@ class Desk:
             table = answer.get("answers")
             if not isinstance(table, dict):
                 raise DecisionError("no answers table")
+            self._seed_diplomacy()          # the save may be known by now: only changes are sent
             orders = []
             for target, row in table.items():
                 target = str(target).upper()
