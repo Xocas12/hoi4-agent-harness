@@ -89,7 +89,8 @@ PLUGIN = "surface_probe"
 GROUP_LABELS = frozenset({"category.allowed", "category.visible", "window.visible", "focus_tree",
                           "inlay.visible"})
 VIS_LABELS = frozenset({"allowed", "visible", "element.visible", "target_root_trigger",
-                        "target_trigger", "target_in_list", "target_exists", "range"})
+                        "target_trigger", "target_in_list", "target_exists", "range",
+                        "target_in_array", "state_target"})
 COST_LABELS = frozenset({"cost", "custom_cost_trigger"})
 ACTIVE_LABELS = frozenset({"not_active"})
 ROLES = ("vis", "av", "co", "na")
@@ -273,7 +274,8 @@ def _wrap_target(clauses, target: str) -> str:
 
 #: Targeted decisions whose targets the game computes or which target states: the probe cannot
 #: stand in for the game's target list (catalog fidelity reasons).
-_GAME_TARGETS = ("target_array", "targets_dynamic", "state-targeted")
+_GAME_TARGETS = ("target_array", "targets_dynamic", "state-targeted", "a target in ",
+                 "a country made from one", "any state the target_trigger")
 
 
 def _plan_item(item, group_scripts: set[str], loops_left: int) -> tuple[_Plan | None, str]:

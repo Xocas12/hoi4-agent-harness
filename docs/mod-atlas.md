@@ -184,6 +184,42 @@ map icons with `mapicon_targets` (the game computes which icons are drawn), and 
 `national_focus_context` and `diplomatic_action` contexts. `you/surfaces.md` lists these buttons
 under "Windows drawn for a selected state or country" with how to name the target.
 
+## Targets the game computes (#648)
+
+A targeted decision's offer is its own data, so the press checks it as a guard clause:
+
+- `target_array = <array>` (`controlled_states`, `subjects`, `ROOT.allies`, a global array): clause
+  `target_in_array`, `any_of_scopes = { array = <array> tag = <target> }` in the deciding country's
+  scope; the press writes `state = <id>` for a state target. An array the harness cannot write
+  plainly (with `^` or maths) stays refused.
+- `targets_dynamic = yes` with a list: the listed tags and the dynamic countries made from them,
+  so `target_in_list` tests `original_tag`; the press accepts any tag and the guard decides.
+- `state_target = yes` (or `any`) with no list: any state the `target_trigger` accepts; the target
+  is named by id or name. `any_owned_state` and `any_controlled_state` add `is_owned_by = ROOT` /
+  `is_controlled_by = ROOT` on the state, a continent key `is_on_continent`.
+- Still refused: `targets_dynamic` with no list and no array, and FROM.<something> in a trigger.
+  A target array of states is told apart from one of countries by its name (`*states*`), or by
+  `state_target`.
+
+## Variable costs (#649)
+
+`cost = <variable>` (bare, `var:`, `name?default`, `ROOT.name`, `constant:name`) becomes the cost
+clause `check_variable = { var = political_power value = <variable> compare =
+greater_than_or_equals }`: `political_power` is a country dynamic variable
+(dynamic_variables_documentation.md), so the probe and the press test what the screen tests.
+`activate_decision` charges the cost itself, as with a fixed cost (#428). `cost = @NAME` is read
+from the decision file's own `@NAME = <number>`. Inline maths and unknown forms stay refused.
+
+## Cheat and debug tools (#650)
+
+`modcontext/cheats.py` refuses, by one generic rule and no per-mod list, every item of a mod
+tagged `Cheats` or named as a cheat, toolpack, easybuff, debug or god-mode tool, and in any mod an
+item whose id, window, category or English name says debug (or cheat next to menu, tool, mode,
+panel or button; not the base game's `MTG_cheat_on_treaty`), or whose guard asks for
+`is_debug = yes` outside a NOT or a game rule named for cheats, debug or tools. The reason class is
+"a cheat or debug tool (refused by default)". `SurfaceCatalog(allow_cheats=True)` or
+`HOI4_ALLOW_CHEATS=1` lifts it.
+
 ## Numbers drawn in list rows (#662)
 
 A number a window draws in a list row (a `dynamic_lists` entry container) exists only in that

@@ -117,8 +117,10 @@ def test_414_decisions_keep_guards_cost_and_targeted_from(cat):
     assert court.action == ("activate_targeted_decision = { target = $TARGET$ "
                             "decision = FIN_court_a_neighbour }")
     priced = items["FIN_priced_by_script"]
-    assert priced.fidelity == "no" and "FIN_vote_cost" in priced.fidelity_reason
-    assert priced.cost.raw == "FIN_vote_cost" and not priced.pressable
+    # a variable cost is tested live against political_power since #649
+    assert priced.fidelity == "yes" and priced.cost.raw == "FIN_vote_cost" and priced.pressable
+    assert ("cost", "check_variable = { var = political_power value = FIN_vote_cost "
+                    "compare = greater_than_or_equals }") in [(c.label, c.script) for c in priced.guard]
 
 
 def test_414_review_once_only_from_var_and_neighbour_reach(cat):
