@@ -358,10 +358,16 @@ class MapLayer:
             cache_path = Path(cache_dir) if cache_dir else default_cache_dir()
             cache_path = cache_path / f"map-{key}.json"
         layer = _from_cache(cache_path) if cache_path else None
+        if layer is not None:
+            try:
+                os.utime(cache_path)        # the newest use counts for prune_cache (#684)
+            except OSError:
+                pass
         if layer is None:
             layer = _scan(files)
             if cache_path:
                 _write_cache(cache_path, layer, key)
+                prune_cache(cache_path.parent, keep=cache_path)
         layer.cache_key = key
         layer._bmp_path = files["provinces"]
         layer._stacks_path = resolve_file(playset, "map/unitstacks.txt")
@@ -614,6 +620,44 @@ def _cache_key(playset: Playset, files: dict[str, Path | None]) -> str:
         digest.update(f"{kind}:{path.name}:{st.st_size}:{st.st_mtime_ns}".encode())
     digest.update(playset.name.encode())  # the stats carry the rest of the playset
     return digest.hexdigest()[:16]
+
+
+#: The map cache keeps the CACHE_KEEP most recently used layers and none unused for
+#: CACHE_MAX_AGE_DAYS (#684): a playset's layer is one file, and every changed map file makes a
+#: new one, so an unbounded folder grew to 11,500 files.
+CACHE_KEEP = 24
+CACHE_MAX_AGE_DAYS = 60
+
+
+def prune_cache(folder: Path, *, keep: Path | None = None, keep_n: int = CACHE_KEEP,
+                max_age_days: float = CACHE_MAX_AGE_DAYS, now: float | None = None) -> int:
+    """Delete the ``map-*.json`` files of ``folder`` past the ``keep_n`` most recently used, and
+    any unused for ``max_age_days``; ``keep`` (the layer just written) always stays. The number
+    deleted."""
+    import time
+
+    now = time.time() if now is None else now
+    rows = []
+    try:
+        for path in Path(folder).glob("map-*.json"):
+            try:
+                rows.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    rows.sort(reverse=True)
+    gone = 0
+    for n, (mtime, path) in enumerate(rows):
+        if keep is not None and path == keep:
+            continue
+        if n >= keep_n or now - mtime > max_age_days * 86400:
+            try:
+                path.unlink()
+                gone += 1
+            except OSError:
+                pass
+    return gone
 
 
 def _write_cache(path: Path, layer: MapLayer, key: str) -> None:

@@ -50,6 +50,18 @@ from pathlib import Path
 from .responder_watch import MAX_RESTARTS
 
 REPO = Path(__file__).resolve().parents[2]
+#: What play-ai needs from the clone besides the package (#713): only an editable install from a
+#: clone is supported, as the README says.
+CLONE_PARTS = ("scripts/live_setup.py", "mod/llm_bridge", "src/hoi4_harness")
+NOT_A_CLONE = ("play-ai runs only from a clone of the repository, installed with `pip install -e .` "
+               "in its folder: this install has no {missing} beside the package ({repo}).")
+
+
+def clone_problem(repo: Path | None = None) -> str | None:
+    """The sentence that refuses a non-clone install, or None when the clone's parts are there."""
+    repo = REPO if repo is None else Path(repo)
+    missing = [part for part in CLONE_PARTS if not (repo / part).exists()]
+    return NOT_A_CLONE.format(missing=", ".join(missing), repo=repo) if missing else None
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
 READY_CAP_S = 300.0
@@ -58,6 +70,10 @@ READY_CAP_S = 300.0
 READY_PER_EXTRA_COUNTRY_S = 150.0
 
 
+#: Seconds finish() gives the responders to stop by themselves (close(): the clock hold
+#: released, the claude sessions closed) before it terminates them (#679).
+RESPONDER_STOP_S = 10.0
+
 
 def _size(path: Path) -> int:
     """A file's size in bytes; 0 when it is not there yet."""
@@ -65,6 +81,7 @@ def _size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
 
 def ready_cap(countries: int) -> float:
     return READY_CAP_S + READY_PER_EXTRA_COUNTRY_S * max(0, countries - 1)
@@ -501,7 +518,7 @@ class Session:
         from .session_pids import GamePids, list_processes
 
         self.game_pids = GamePids(self.dir / "pids.json", since=time.time(),
-                                  find=find_games or list_processes)
+                                  find=find_games or list_processes, user_dir=self.user_dir)
 
     def saved_start(self) -> str | None:
         """The bookmark this matchup's saved plans were written for (the first AI's that has one),
@@ -553,6 +570,9 @@ class Session:
         from .multi_llm import check_countries
 
         problems = check_countries(self.me, self.ais) + self.check_disk()
+        clone = clone_problem()
+        if clone:
+            problems.append(clone)
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
@@ -596,10 +616,18 @@ class Session:
 
         # DirectX 11 exists on Windows only: elsewhere the renderer line is left as it is (#469).
         keep = {} if plat.is_windows() else {"keep_renderer": True}
-        live.prepare(self.user_dir, apply=True, expert_ai=False, repo_mod=REPO / "mod",
-                     lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir, **keep)
-        after = [p.name for p in live.list_backups(self.user_dir) if p.name not in before]
-        self.backup = after[-1] if after else None
+        try:
+            live.prepare(self.user_dir, apply=True, expert_ai=False, repo_mod=REPO / "mod",
+                         lister=live.list_processes, out=lambda line: None, game_dir=self.game_dir,
+                         **keep)
+        finally:
+            # #677: the backup prepare made is known even when prepare failed after making it (a
+            # locked settings.txt, Ctrl+C), so run() rolls the folder back from that one.
+            try:
+                after = [p.name for p in live.list_backups(self.user_dir) if p.name not in before]
+            except OSError:
+                after = []
+            self.backup = after[-1] if after else None
         from .playset_files import enabled_mod_dirs, playset_hash, stale
 
         dlc = self.user_dir / "dlc_load.json"
@@ -613,6 +641,10 @@ class Session:
             # The person's playset (wave 3d): prepare kept their mods, in their order, and put
             # llm_bridge last, and it built the playset files for exactly those mods.
             line = "built by prepare"
+        # #699: the AI mod's static strategies are allowed for this session's LLM countries only
+        from . import ai_allowed
+
+        ai_allowed.restrict(self.mod_dir, self.ais, replace=True)
         entries, folders = enabled_mod_dirs(self.user_dir)
         self.mod_folders = [f for f in folders if f.is_dir()]
         if stale(self.mod_dir, self.user_dir):
@@ -721,7 +753,15 @@ class Session:
             if source:
                 keep_brief(run_dir, source)
             brief = read_brief(run_dir)
-            plan = None if self.new else baked.load(run_dir, self.start)
+            try:
+                plan = None if self.new else baked.load(run_dir, self.start)
+            except baked.PlanUnreadable as exc:
+                # An unreadable plan is not a missing one (#710): writing a fresh plan from the
+                # bookmark would replace a mid-game plan. The session stops instead.
+                raise LaunchRefused(f"{tag}'s saved plan is there but could not be read, so no new "
+                                    f"plan is written over it: {exc}. Close whatever holds it "
+                                    "(OneDrive, an antivirus) and start again, or pass --new to "
+                                    "plan afresh on purpose.") from exc
             if self.new:
                 # A new game starts a new world tree: the last one is moved aside, not read (#376).
                 from .world_file import TREE_ROOT, set_aside
@@ -858,7 +898,10 @@ class Session:
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
-            self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
+            # A restart runs while the game does: the responder keeps its queued live orders and
+            # live-held rules rather than clearing them as at a launch (#676).
+            self.watch.add(tag, child, functools.partial(self._spawn_responder, tag,
+                                                         argv + ["--restarted"], env, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
                            where=str(run_dir / "chat.out"))
         overlay = windowless if windowless.exists() else Path(python)
@@ -1175,8 +1218,37 @@ class Session:
         except Exception as exc:  # noqa: BLE001 - the game goes on without the watchdog
             self.out(f"The responder watchdog failed: {type(exc).__name__}: {exc}")
 
+    def ask_responders_to_stop(self, wait_s: float | None = None,
+                               sleep: Callable[[float], None] = time.sleep) -> None:
+        """#679: each responder is asked to stop (its run folder's QUIT_FILE, and STOP_FILE so the
+        watchdog does not start it again) and given ``wait_s`` to run its close(), which releases
+        a clock hold it has on the game. Those still running after that are terminated."""
+        from .responder_watch import QUIT_FILE, STOP_FILE
+
+        running = []
+        for tag, (child, _out, _offset) in list(getattr(self, "responders", {}).items()):
+            if child.poll() is not None:
+                continue
+            run_dir = self.dir / tag.lower()
+            try:
+                run_dir.mkdir(parents=True, exist_ok=True)
+                (run_dir / STOP_FILE).write_text("play-ai finish", encoding="utf-8")
+                (run_dir / QUIT_FILE).write_text("play-ai finish", encoding="utf-8")
+            except OSError:
+                continue
+            running.append(child)
+        deadline = time.monotonic() + (RESPONDER_STOP_S if wait_s is None else wait_s)
+        while running and time.monotonic() < deadline:
+            running = [c for c in running if c.poll() is None]
+            if running:
+                sleep(0.2)
+
     def finish(self) -> None:
         self.game_pids.stop()
+        try:
+            self.ask_responders_to_stop()
+        except Exception as exc:  # noqa: BLE001 - terminate below still ends them
+            self.out(f"Could not ask the responders to stop ({type(exc).__name__}: {exc})")
         self.stop_hooked_game()
         for child in self.children:
             try:
@@ -1191,6 +1263,11 @@ class Session:
                              lister=live.list_processes, out=lambda line: None)
             except live.SetupError as exc:     # in words, with the command that finishes it (#331)
                 self.out(f"Your game settings were NOT put back: {exc}\nWhen the game is closed, run:\n"
+                         f"  {restore_command(self.backup, self.user_dir)}")
+            except Exception as exc:  # noqa: BLE001 - #677: a locked file or a bad manifest
+                where = self.user_dir / live.BACKUP_DIR / self.backup
+                self.out(f"Your game settings were NOT put back ({type(exc).__name__}: {exc}); the "
+                         f"backup is {where}.\nWhen the game is closed, run:\n"
                          f"  {restore_command(self.backup, self.user_dir)}")
             else:
                 self.out("Your game settings and mods are back as they were.")
@@ -1222,9 +1299,14 @@ class Session:
             return 1
         try:
             self.prepare_playset()
-        except _live_setup().SetupError as exc:    # e.g. the last session was not tidied up (#331)
-            self.out(f"Cannot start: {exc}")
+        except (Exception, KeyboardInterrupt) as exc:   # e.g. the last session was not tidied (#331)
+            if isinstance(exc, _live_setup().SetupError):
+                self.out(f"Cannot start: {exc}")
+            else:
+                # #677: a failed write or Ctrl+C midway through prepare
+                self.out(f"Cannot start: preparing your playset failed ({type(exc).__name__}: {exc})")
             if self.backup:                        # this session changed the settings: put them back
+                self.out(f"Putting your settings back from the backup this start made ({self.backup}).")
                 self.finish()
                 return 1
             last = self.last_backup()

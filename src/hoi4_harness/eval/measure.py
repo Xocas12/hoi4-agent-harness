@@ -22,12 +22,13 @@ from characters that the transcript counted directly.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .. import game_calendar
 
 DAYS_PER_MONTH = 30.44
 
@@ -172,7 +173,7 @@ def _reason_key(reason: str) -> str:
 
 def _days(start: str | None, end: str | None) -> int:
     try:
-        return max(0, (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days)
+        return max(0, game_calendar.days_between(start, end))
     except (TypeError, ValueError):
         return 0
 

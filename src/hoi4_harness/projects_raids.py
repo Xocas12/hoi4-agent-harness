@@ -764,12 +764,11 @@ def raid_ladder_text(targets) -> str:
 
 def raid_targets(index=None) -> tuple[str, ...]:
     """The rows of the AI ops' target table ``ai.targets`` as mb_ops.live_tables builds it for an
-    install (no target_tags: modgen.DEFAULT_TAGS kept to the playset's tags, sorted), so the
-    pick file maps a row to the tag the table holds there. test_419 checks the two agree."""
-    from .modgen import DEFAULT_TAGS
+    install (no target_tags: modgen.target_tags, every tag of the playset, #703), so the pick
+    file maps a row to the tag the table holds there. test_419 checks the two agree."""
+    from .modgen import target_tags
 
-    every = {str(t).upper() for t in (getattr(index, "tags", None) or ())} if index is not None else set()
-    return tuple(sorted(t for t in DEFAULT_TAGS if not every or t in every))
+    return target_tags(getattr(index, "tags", None) or () if index is not None else ())
 
 
 def _live_raid(tag: str, args: dict) -> str:

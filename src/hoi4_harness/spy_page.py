@@ -336,6 +336,10 @@ def detect_lines(lines, tag: str) -> list:
         if kind not in LINE_KINDS:
             continue
         sev, text = LINE_KINDS[kind]
+        if kind == "killed" and not _is_other_tag(row.get("other", ""), tag):
+            # on_operative_death's ROOT is "the killer country (optional)" (05_lar_on_actions.txt):
+            # with no killer the token may print empty or unexpanded, so no "(by ...)" (#722).
+            text = "an operative of yours was killed"
         if kind == "ops" and row.get("was") and row.get("n"):
             try:
                 if float(row["n"]) < float(row["was"]):
@@ -352,6 +356,15 @@ def detect_lines(lines, tag: str) -> list:
         out.append(Alert(f"spy_{kind}", sev, tag, words, iso_day(row.get("date", "")) or row.get("date", ""),
                          f"{tag}:spy:{kind}:{row.get('other', '')}:{row.get('date', '')}"))
     return out
+
+
+_TAG = re.compile(r"[A-Z][A-Z0-9]{2}")
+
+
+def _is_other_tag(value: str, tag: str) -> bool:
+    """Whether a line's ``other`` is a country tag that is not ``tag`` itself."""
+    value = value.strip().upper()
+    return bool(_TAG.fullmatch(value)) and value != tag
 
 
 class _Default(dict):

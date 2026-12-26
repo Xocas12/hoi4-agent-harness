@@ -14,14 +14,13 @@ supervisor (Phase P) runs it in the rig, against the rig's own -userdir:
     python scripts/probe_gui_reload.py prepare --mod-dir <rig>/hoi4user/mod/llm_bridge
     (the supervisor launches the game with -debug_mode and waits for the boot line)
     python scripts/probe_gui_reload.py poke --mod-dir ... --log-dir <rig>/hoi4user/logs \\
-        --pokes 5 --gap 30 --out <evidence>/p7.json [--shots <evidence>/p7]
+        --pokes 5 --gap 30 --out <evidence>/p7.json
     python scripts/probe_gui_reload.py clean --mod-dir ...
 
 ``poke`` rewrites both texts ``--pokes`` times, ``--gap`` seconds apart, and records every new line
-of game.log and error.log that mentions a reload or the probe's files; with ``--shots`` it saves a
-window-handle screenshot after each poke (only through the harness's capture function, if this
-build has one). The verdict per route is ``reload seen`` (a log line names the file after a poke),
-``no reload line`` (judge the screenshots), or ``error`` (the game logged an error on the file).
+of game.log and error.log that mentions a reload or the probe's files. The verdict per route is
+``reload seen`` (a log line names the file after a poke), ``no reload line`` (look at the game), or
+``error`` (the game logged an error on the file).
 
 It refuses a mod folder inside the real game's user folder unless ``--allow-real-user-dir`` is
 given, and a mod folder inside the game install always: the probe belongs in the rig, the real
@@ -157,24 +156,7 @@ def unattributed(hits: list[dict]) -> list[dict]:
             and not any(_names(f, h["line"]) for f in (GUI, LOC))]
 
 
-def _capture(shots: Path | None, n: int) -> str | None:
-    if shots is None:
-        return None
-    try:
-        from hoi4_harness import capture  # type: ignore  # Track 7's window-handle capture
-    except ImportError:
-        return "no capture function in this build"
-    try:
-        shots.mkdir(parents=True, exist_ok=True)
-        path = shots / f"poke{n}.png"
-        capture.capture_window(path)
-        return str(path)
-    except Exception as exc:  # noqa: BLE001 - a probe reports, never crashes the night
-        return f"capture failed: {type(exc).__name__}: {exc}"
-
-
-def poke(mod_dir: Path, log_dir: Path, pokes: int, gap: float, shots: Path | None,
-         sleep=time.sleep) -> dict:
+def poke(mod_dir: Path, log_dir: Path, pokes: int, gap: float, sleep=time.sleep) -> dict:
     tails = {name: Tail(log_dir / name) for name in ("game.log", "error.log")}
     hits: list[dict] = []
     record = {"started": time.time(), "pokes": [], "hits": hits}
@@ -184,7 +166,6 @@ def poke(mod_dir: Path, log_dir: Path, pokes: int, gap: float, shots: Path | Non
         sleep(gap)
         for name, tail in tails.items():
             hits += [{"poke": n, "log": name, "line": line[:400]} for line in interesting(tail.read())]
-        record["pokes"][-1]["shot"] = _capture(shots, n)
     record["B_gui"] = verdict(GUI, hits)
     record["C_loc"] = verdict(LOC, hits)
     record["unattributed"] = unattributed(hits)
@@ -234,7 +215,6 @@ def main(argv=None) -> int:
     parser.add_argument("--pokes", type=int, default=5)
     parser.add_argument("--gap", type=float, default=30.0)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--shots", type=Path)
     parser.add_argument("--allow-real-user-dir", action="store_true")
     args = parser.parse_args(argv)
     _guard(args.mod_dir, args.allow_real_user_dir)
@@ -248,7 +228,7 @@ def main(argv=None) -> int:
         return 0
     if args.log_dir is None:
         parser.error("poke needs --log-dir")
-    result = poke(args.mod_dir, args.log_dir, args.pokes, args.gap, args.shots)
+    result = poke(args.mod_dir, args.log_dir, args.pokes, args.gap)
     text = json.dumps(result, indent=1)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

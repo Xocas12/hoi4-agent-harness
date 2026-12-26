@@ -48,6 +48,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from .chat import FACTION, ChatLog, FileLock, Message, _norm, is_tag
+from .game_calendar import MONTH_START as _MONTH_START  # HOI4 has no leap years (#706)
 
 PAIR_CAP = 3
 DAILY_CREDITS = 2
@@ -107,7 +108,6 @@ def _normal(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", " ".join((text or "").lower().split()))
 
 
-_MONTH_START = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)    # HOI4 has no leap years
 
 
 def _game_day(date) -> int | None:

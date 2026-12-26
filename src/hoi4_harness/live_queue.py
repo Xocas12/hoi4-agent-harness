@@ -36,6 +36,7 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -43,6 +44,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+_log = logging.getLogger(__name__)
 
 QUEUE_FILE = "live_queue.jsonl"
 #: Orders that go ahead of the other queued orders (#660): the steering a front intent's unit
@@ -291,6 +294,11 @@ class LiveQueue:
         try:
             finished = self.settle(item, result)
         except Exception:  # noqa: BLE001 - a callback must never stop the drainer
+            # The item is finished all the same, so its order is dropped: say which (#710).
+            what = item.order if item.kind == "order" else {"op": item.op, "args": item.args}
+            _log.exception("live_queue %s: settling %s %s (%s) raised; the item is dropped: %s",
+                           self.tag, item.kind, item.id, item.key,
+                           json.dumps(what, default=str, sort_keys=True))
             finished = True
         with self._lock:
             self.current = None
