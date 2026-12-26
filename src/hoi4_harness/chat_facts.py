@@ -805,6 +805,44 @@ def plan_talk(text: str, me: str, begun) -> list[tuple[str, str, tuple[str, ...]
     return out
 
 
+#: A first-person subject or owner: the act is ours ("I will", "our plan is", "my army").
+_OURS = re.compile(r"\b(?:we|i|us|our|ours|my|let['’]?s)\b|\b(?:we|i)['’](?:ll|re|m|ve|d)\b",
+                   re.I)
+#: A denial: "I have declared nothing on Britain", "no plans against France".
+_DENIED = re.compile(r"\b(?:not|never|no|nothing|none|neither|nor)\b|n['’]t\b", re.I)
+#: What puts a sentence in the future: the closed set of English future and intent markers.
+#: Grammar, not a list of plan words: "my log shows the handover to the Soviet Union" is the past,
+#: and names no plan; "going to" is the future before a verb, not before a name ("Vilna going to
+#: Lithuania"). A date is no marker: "Poland capitulated on 29 September" is the past.
+_LATER = re.compile(
+    r"\b(?:will|shall|going to (?=(?-i:[a-z]))|gonna|intend\w*|plan\w*|aim\w*|mean to|about to|"
+    r"prepar\w*|ready to|soon|next|tomorrow|until)\b|['’]ll\b", re.I)
+
+
+def plan_leaks(text: str, me: str, targets) -> list[tuple[str, tuple[str, ...]]]:
+    """``(sentence, tags)`` for each sentence of ``text`` that speaks of us (``_OURS``) in the
+    future (``_LATER``) and names a country of ``targets`` (the countries our plan makes war
+    on), neither a question nor a denial. No list of plan words: what makes it a plan is the
+    target the plan holds and, for the caller, that the war had not begun when the line was
+    written (rehearsal 10 S5, to everyone on 1939-08-15: "I will finish the Polish campaign.
+    Our plan is to sign the pact with the Soviet Union and go to war with Poland around 1
+    September").
+
+    Whether to say it is the model's choice (#467): this reports it, the harness does not stop
+    it."""
+    want = {t.upper() for t in targets}
+    out = []
+    for sentence in _sentences(text):
+        clean = sentence.strip()
+        if (not clean or clean.endswith("?") or not _OURS.search(clean) or _DENIED.search(clean)
+                or not _LATER.search(clean)):
+            continue
+        named = tuple(t for t in named_tags(clean, me) if t in want)
+        if named:
+            out.append((clean, named))
+    return out
+
+
 def drop_sentences(text: str, sentences) -> str:
     """``text`` without ``sentences`` (as ``plan_talk`` returned them). '' when nothing is left."""
     gone = {s.strip() for s in sentences}
