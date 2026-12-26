@@ -133,7 +133,7 @@ def _run(tmp_path: Path, rows: list[dict]) -> dict[str, RG.Result]:
     shutil.copytree(FIX, tmp_path / "r")
     path = tmp_path / "r" / "run" / "ger" / "timeline.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    run = RG.Run(tmp_path / "r" / "run")
+    run = RG.Run(tmp_path / "r" / "run", span="all")    # rows stamped before the fixture's start (#742)
     return {r.clause: r for r in RG.grade(run, ["#644", "clock"])}
 
 
