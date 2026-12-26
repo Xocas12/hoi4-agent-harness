@@ -256,6 +256,62 @@ def _owner_first(pair: dict, tag: str) -> bool:
     return isinstance(pair, dict) and pair.get("first") == tag
 
 
+def _war_item(war: dict, tag: str) -> dict:
+    """One ``war_relation`` block, from ``tag``'s side of it."""
+    mine = war.get("first") == tag
+    ours = war.get("war_score_first_vs_second" if mine else "war_score_second_vs_first") or {}
+    theirs = war.get("war_score_second_vs_first" if mine else "war_score_first_vs_second") or {}
+    return {
+        "since": war.get("start_date"),
+        "instigator": bool(war.get("first_was_instigator") == "yes") == mine,
+        "casualties_ours": _int(war.get("first_casualties" if mine else "second_casualties")),
+        "casualties_theirs": _int(war.get("second_casualties" if mine else "first_casualties")),
+        "score_ours": _score(ours), "score_theirs": _score(theirs)}
+
+
+def read_wars(text: str) -> dict[str, dict[str, dict]]:
+    """``{tag: {enemy: war}}`` from every ``war_relation`` in the save, each from that tag's side.
+
+    The save writes a war once per pair, in the block of the country listed ``first``. Read from
+    the own block alone (:func:`read_relations`), a country sees only the wars it is ``first``
+    in: GER on rehearsal 10's 1941-09-14 save had 24 wars and its diplomacy page listed four,
+    without Britain or France (#666)."""
+    out: dict[str, dict[str, dict]] = {}
+    pos = 0
+    while True:
+        start = text.find("war_relation={", pos)
+        if start < 0:
+            return out
+        depth, end = 0, start
+        for end in range(text.index("{", start), len(text)):
+            char = text[end]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+        pos = end + 1
+        if depth:
+            return out
+        try:
+            war = sg.parse_clausewitz(text[start:end + 1]).get("war_relation")
+        except Exception:  # noqa: BLE001 - one war that cannot be parsed must not cost the others
+            continue
+        if not isinstance(war, dict):
+            continue
+        first, second = war.get("first"), war.get("second")
+        if isinstance(first, str) and isinstance(second, str) and first != second:
+            out.setdefault(first, {})[second] = _war_item(war, first)
+            out.setdefault(second, {})[first] = _war_item(war, second)
+
+
+def add_wars(relations: dict[str, dict], wars: dict[str, dict]) -> None:
+    """Put the wars written in the other party's block into ``relations``."""
+    for other, war in wars.items():
+        relations.setdefault(other, {}).setdefault("war", war)
+
+
 def read_relations(block: dict, tag: str) -> tuple[dict[str, dict], list[dict]]:
     """``diplomacy.active_relations``: one entry per other country; only those carrying a treaty, a
     war or a notable opinion are kept (the save lists all ~440)."""
@@ -288,15 +344,7 @@ def read_relations(block: dict, tag: str) -> tuple[dict[str, dict], list[dict]]:
             item["market_access"] = True
         war = rel.get("war_relation")
         if isinstance(war, dict):
-            mine = war.get("first") == tag
-            ours = war.get("war_score_first_vs_second" if mine else "war_score_second_vs_first") or {}
-            theirs = war.get("war_score_second_vs_first" if mine else "war_score_first_vs_second") or {}
-            item["war"] = {
-                "since": war.get("start_date"),
-                "instigator": bool(war.get("first_was_instigator") == "yes") == mine,
-                "casualties_ours": _int(war.get("first_casualties" if mine else "second_casualties")),
-                "casualties_theirs": _int(war.get("second_casualties" if mine else "first_casualties")),
-                "score_ours": _score(ours), "score_theirs": _score(theirs)}
+            item["war"] = _war_item(war, tag)
         notable = (set(item) - {"opinion", "attitude"}) or abs(item.get("opinion", 0)) >= 50
         if notable:
             out[other] = item

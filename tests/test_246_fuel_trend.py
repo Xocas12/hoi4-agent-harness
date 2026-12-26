@@ -23,4 +23,4 @@ def test_246_a_falling_stock_says_when_it_runs_out_and_warns_under_a_quarter():
     observer.fuel_lines(pic("1941-01-01", 300_000))
     line = observer.fuel_lines(pic("1941-03-02", 150_000))[0]
     assert "-2,500 a day over 60 days, empty in about 60 days at this rate" in line
-    assert "under 25% of capacity" in line
+    assert "the stockpile is under 25% of capacity" in line
