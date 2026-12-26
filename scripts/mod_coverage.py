@@ -39,6 +39,10 @@ RIG = ("2076426030", "2913150560")
 
 def descriptor(folder: Path) -> dict:
     path = folder / "descriptor.mod"
+    if not path.is_file():
+        # some Workshop mods ship only their own <name>.mod (Thousand Week Reich: twr.mod, #656)
+        own = sorted(folder.glob("*.mod"))
+        path = own[0] if own else path
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
