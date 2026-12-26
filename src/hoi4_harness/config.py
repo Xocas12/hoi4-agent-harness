@@ -704,9 +704,10 @@ class HarnessConfig:
         path = Path(path)
         raw = path.read_text(encoding="utf-8")
         if path.suffix.lower() == ".toml":
-            import tomllib
+            # tomllib is 3.11+ and the harness declares 3.10 (#689)
+            from . import tomlcompat
 
-            data = tomllib.loads(raw)
+            data = tomlcompat.loads(raw)
         else:
             import json
 

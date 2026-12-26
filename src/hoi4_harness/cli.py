@@ -76,9 +76,9 @@ def _read_control_map(value: str):
     if path.suffix.lower() in (".json", ".toml") and path.exists():
         text = path.read_text(encoding="utf-8")
         if path.suffix.lower() == ".toml":
-            import tomllib
+            from . import tomlcompat
 
-            data = tomllib.loads(text)
+            data = tomlcompat.loads(text)
         else:
             data = json.loads(text)
         return data.get("control", data) if isinstance(data, dict) else data
