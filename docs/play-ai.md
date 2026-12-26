@@ -135,18 +135,21 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
   yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the
   countries get no clock tool.
-- `--clock-hold pause` (the default) pauses the game while a country decides and runs it at
-  speed 1 while its orders are delivered; `slow` keeps it at speed 1 throughout; `off` holds
-  nothing, and only leaves the countries their `game_clock` tool.
-- `--clock-hold urgent` is for a game that runs at speed 5 ([speed5.md](speed5.md), #647). Only
+- `--clock-hold pause` pauses the game while a country decides and runs it at speed 1 while its
+  orders are delivered; `slow` keeps it at speed 1 throughout; `off` holds nothing, and only
+  leaves the countries their `game_clock` tool.
+- `--clock-hold urgent` (the default) is for a game that runs at speed 5
+  ([speed5.md](speed5.md), #647). Only
   a planning turn that an urgent alert woke (war declared on or by the country, a capitulation on
   its side, a landing, a core state lost, enemy divisions in an empty sector) pauses the game,
   for at most `--hold-cap` seconds (20): after that the turn goes on with the game running.
   All holds together take at most `--hold-share` of the wall time (0.05) plus one minute. Desk
   questions and every other planning turn are answered with the game running, and leave a
   `clock_hold` row with `step: skip` and the reason (`not urgent`, `budget`). A country's own
-  `game_clock` pause is its choice and is not capped. `pause` stays the default until a live run
-  with `urgent` passes the grader's `#644a` and `#644b`.
+  `game_clock` pause is its choice and is not capped. An urgent alert a rule of the plan already
+  answers holds nothing; any other gets a short turn of its own on a fast model (role `urgent`).
+  With no `--plan-gather` the gather is 30 s. It became the default when a live run from 1939 to
+  1943 passed the grader's `#644a` and `#644b` (62 minutes, 4.0% held, longest hold 17.4 s).
 
 The game goes back to the speed it had when the last country is done. A game that is already
 paused when a hold begins (the pause at load, a menu) is left paused, so an unattended game still
