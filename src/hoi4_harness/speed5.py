@@ -252,6 +252,12 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         out_tokens += int(u.get("output") or 0)
         errors += 1 if (u.get("error") or u.get("timed_out")) else 0
     decided = [r for r in rows if r.get("kind") == "decided"]
+    # a paced hold (pace.PacedHold, #647) writes a skip row for a decision it did not hold for;
+    # the early call and the turn's own are two rows for one decision, so the turn's is counted
+    skipped: dict[str, int] = defaultdict(int)
+    for r in rows:
+        if r.get("kind") == "clock_hold" and r.get("step") == "skip" and not r.get("early"):
+            skipped[str(r.get("reason") or "other")] += 1
     desk = defaultdict(int)
     for d in decisions or []:
         if d.get("what") == "answered":
@@ -272,7 +278,7 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "over_target": sum(1 for a, b in held_spans if b - a > TARGET_HOLD_MAX_S),
         "own_pauses": _stats([h.seconds for h in holds if h.own]),
         "by_reason": {k: _stats(v) for k, v in sorted(by_reason.items(), key=lambda kv: -sum(kv[1]))},
-        "react_game_hours": _stats(react),
+        "react_game_hours": _stats(react), "unheld": dict(skipped),
         "model_s": {f"{role} ({model})": _stats(v) for (role, model), v in sorted(roles.items())},
         "planner": {"turns": len(decided), "seconds": _stats([r.get("seconds") or 0.0 for r in decided]),
                     "timed_out": sum(1 for r in decided if r.get("timed_out")),
@@ -346,6 +352,9 @@ def text(rep: dict[str, dict]) -> str:
         if m["by_reason"]:
             lines.append("  holds by reason:")
             lines += ["  " + _line(k, v) for k, v in m["by_reason"].items()]
+        if m["unheld"]:
+            lines.append(f"  planning turns made with the game running: {sum(m['unheld'].values())} ("
+                         + ", ".join(f"{k} {v}" for k, v in sorted(m["unheld"].items())) + ")")
         if m["react_game_hours"]["n"]:
             lines.append(_line("game hours from a wake to its orders applied", m["react_game_hours"], "h"))
         p = m["planner"]
