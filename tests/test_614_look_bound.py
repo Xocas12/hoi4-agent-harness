@@ -7,6 +7,7 @@ No test sleeps: ``sight.wait`` and the monotonic clock are fakes. The stuck fall
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -165,3 +166,31 @@ def test_614_before_runs_under_the_cap(fake, monkeypatch):
     fake.sight.look = lambda ident, fallback=None, peek=False: {}
     prelook.TurnLooks(fake.sight, "GER").before(["who holds state 55?"])
     assert capped == [([55], [])]
+
+
+def test_614_the_cut_look_gets_only_what_the_earlier_ones_left(fake, monkeypatch):
+    monkeypatch.setattr(prelook, "time", SimpleNamespace(monotonic=lambda: fake.now))
+    stuck, waits = threading.Event(), []
+    spends = {"FRA": 4.39, "ENG": 4.08}
+
+    def look(ident, fallback=None, peek=False):
+        if ident not in spends:
+            stuck.set()
+            fake.release.wait(STUCK_S)
+        fake.advance(spends.get(ident, 0.0))
+        return {"country": {"tag": ident}, "as_of": "game hour 1941.01.12.8"}
+
+    def cap(event, seconds):
+        waits.append(seconds)
+        stuck.wait(5)
+        fake.advance(seconds - fake.now)                  # the batch's time runs out
+        return event.is_set()
+
+    fake.sight.look, fake.sight.wait, fake.sight.peek = look, cap, None
+    looks = prelook.TurnLooks(fake.sight, "GER")
+    looks._before_capped([], ["FRA", "ENG", "ITA", "JAP"])
+    assert waits == [10.0], "one wait for the whole batch"
+    cut = {look.what: look.seconds for look in looks.looks}
+    assert cut["ITA"] == pytest.approx(10.0 - 4.39 - 4.08) and cut["JAP"] == 0.0
+    assert looks.seconds == 10.0
+    assert looks.log_line().startswith("looks (10.00 s):")

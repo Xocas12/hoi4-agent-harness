@@ -336,10 +336,13 @@ class TurnLooks:
         left = [i for i in states if i not in self.states and i not in self.saved]
         missed = [f"states {', '.join(str(i) for i in left)}"] if left else []
         missed += [tag for tag in tags if tag not in self.countries]
+        # The look that was cut gets what the answered ones left of the batch's time, so the
+        # turn's total is the time it waited, not the answered looks counted twice.
+        cut = max(0.0, time.monotonic() - began - sum(look.seconds for look in part.looks))
         for n, what in enumerate(missed):
             self.misses.append(f"{what}: {why}")
             self.looks.append(Look(what, [], "nothing: not looked at in time", False,
-                                   time.monotonic() - began if n == 0 else 0.0, why))
+                                   cut if n == 0 else 0.0, why))
 
     def _peeked(self, states, tags) -> None:
         peeking = getattr(self.sight, "peeking", None)
