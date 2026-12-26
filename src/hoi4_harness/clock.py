@@ -818,6 +818,11 @@ class _Held:
 #: world on under it. Rig, 25 December: a chat turn's looks took 0.72 s and 3 game hours at the
 #: median; 8 s at speed 3 is 26 game hours.
 PEEK_MAX_S, PEEK_BUDGET_S, PEEK_WINDOW_S = 3.0, 8.0, 300.0
+#: What all peeks under one deciding hold may spend, however long the hold: a planning turn that
+#: outlasts PEEK_WINDOW_S got a second window's budget, and in rehearsal 10 S5 one GER turn of
+#: 408 s ran 27 game hours through five peeks (#481a: at most 24). 6 s at speed 3 is about
+#: 19 game hours, leaving the hours the pause itself takes to land.
+PEEK_TURN_S = 6.0
 #: The speed a peek runs the game at (1 to 5). The mod takes one mailbox op a game hour: at speed
 #: 1 (half a game hour a second) a turn's three looks took 29 s in the rig, at speed 3 (3.24) 0.95 s,
 #: for the same game hours.
@@ -842,11 +847,14 @@ class ClockPeek(ClockHold):
 
     def __init__(self, clock: Clock, name: str, folder: Path, *, speed: int = PEEK_SPEED,
                  max_s: float = PEEK_MAX_S, budget_s: float = PEEK_BUDGET_S,
-                 window_s: float = PEEK_WINDOW_S, **kw):
+                 window_s: float = PEEK_WINDOW_S, turn_s: float = PEEK_TURN_S, **kw):
         super().__init__(clock, name, folder, mode=PAUSE, max_s=max_s, **kw)
         if speed not in SPEEDS:
             raise ValueError(f"a peek's speed is 1 to 5, not {speed!r}")
-        self.speed, self.budget_s, self.window_s = speed, budget_s, window_s
+        self.speed, self.budget_s, self.window_s, self.turn_s = speed, budget_s, window_s, turn_s
+        #: The deciding hold the game stands under, and what peeks spent under it (#481a).
+        self._turn: tuple | None = None
+        self._turn_spent = 0.0
         self._open = 0
         self._opened_at = 0.0
         #: Counts the peeks opened: what ``shut(session)`` is checked against.
@@ -861,6 +869,12 @@ class ClockPeek(ClockHold):
         now = self._mono()
         self._spent = [(t, s) for t, s in self._spent if now - t < self.window_s]
         return self.budget_s - sum(s for _t, s in self._spent)
+
+    def _deciding(self) -> tuple | None:
+        """The deciding hold the game stands under: the oldest of the think-phase holds."""
+        thinking = sorted((float(o.get("t") or 0.0), str(o.get("name") or ""))
+                          for o in self._others() if o.get("phase") == "think")
+        return thinking[0] if thinking else None
 
     def _held_by_us(self) -> bool:
         """With the folder's lock: is the game paused by a deciding hold of this session?"""
@@ -890,6 +904,15 @@ class ClockPeek(ClockHold):
                                         f"of the last {self.window_s / 60:.0f} minutes have used the "
                                         f"{self.budget_s:.0f} s of game time they may")
                         return False
+                    turn = self._deciding()
+                    if turn != self._turn:
+                        self._turn, self._turn_spent = turn, 0.0
+                    if self.turn_s - self._turn_spent <= 0:
+                        self.refused = (f"the clock is held while a decision is made, and the live looks "
+                                        f"under this decision have used the {self.turn_s:.0f} s of game "
+                                        f"time they may")
+                        return False
+                    left = min(left, self.turn_s - self._turn_spent)
                     self._began = self._now()
                     self._write("peek")
                     shared = self._shared()
@@ -959,6 +982,7 @@ class ClockPeek(ClockHold):
     def _close(self, last: bool = False) -> None:
         took = self._mono() - self._opened_at
         self._spent.append((self._mono(), took))
+        self._turn_spent += took
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
