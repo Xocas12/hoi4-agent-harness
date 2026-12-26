@@ -539,6 +539,12 @@ class FakeGame:
         #: Country variables (set_variable and friends: the guarantee's price, #459).
         self.variables: dict[str, float] = {}
         self.at_war_with: set[str] = set()
+        #: World tension 0..1 (``global.threat``), the playing country's modifier totals
+        #: (``modifier@<name>``), and each country's ruling ideology group (``has_government``,
+        #: unnamed: neutrality): the guarantee's two screen rules (#673).
+        self.threat = 1.0
+        self.modifiers: dict[str, float] = {}
+        self.governments: dict[str, str] = {}
         self.existing_countries = {"GER", "POL", "FIN", "ENG", "SOV", "FRA", "ITA", "USA", "JAP"}
         self.occupied_countries: set[str] = {"POL"}
         self.occupation_law = "military_governor_occupation"
@@ -1523,6 +1529,10 @@ class FakeGame:
         """A number, a country variable, or the ``political_power`` game variable."""
         if raw == "political_power":
             return self.world.state.political_power
+        if raw == "global.threat":
+            return self.threat
+        if raw.startswith("modifier@"):
+            return self.modifiers.get(raw[len("modifier@"):], 0.0)
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", raw):
             return self.variables.get(raw, 0.0)
         return _number(raw)
@@ -1678,6 +1688,12 @@ class FakeGame:
             return str(entry.value) in self.at_war_with
         if key == "has_guaranteed":
             return str(entry.value) in self.guaranteed
+        if key == "has_government":
+            # an ideology group, or a country tag: the same ruling ideology group as that country
+            mine = self.governments.get(self.country, "neutrality")
+            value = str(entry.value)
+            return mine == (self.governments.get(value, "neutrality")
+                            if re.fullmatch(r"[A-Z][A-Z0-9]{2}", value) else value)
         if key == "country_exists":
             return str(entry.value) in self.existing_countries
         if key == "is_in_faction":
