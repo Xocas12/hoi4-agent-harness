@@ -246,10 +246,10 @@ def test_428_press_tool_offers_the_country_item_list(cat, monkeypatch):
     assert "FIN_court_a_listed_one (target: SWE, GER)" in text
     assert "FIN_council_gui.fin_member_pick_click (row)" in text
     assert "FIN_council_continuous (AI-steered)" in text
-    assert "FIN_priced_by_script" not in text
+    assert "FIN_priced_by_script" in text          # a variable cost, tested live (#649)
     _steer_patch(monkeypatch, None)
     bare = surface_ops.offer_text("FIN", cat)
-    assert "FIN has 7 items to press (7 more are listed but cannot be pressed)" in bare
+    assert "FIN has 8 items to press (6 more are listed but cannot be pressed)" in bare
     assert "AI-steered" not in bare
     surface_ops.bind(catalog=cat)
     try:
@@ -298,8 +298,10 @@ def test_428_install_writes_a_documented_tree_and_items_encode_to_their_rows(cat
     cells = mb_ops.encode_installed(name, {"item": "FIN_council_gui.fin_member_pick_click", "row": 4,
                                            "times": 2}, loaded, op_table)[1]
     assert cells[2:4] == [2, 4]
+    # a variable cost has a row since #649; an id the country does not have is still refused
+    mb_ops.encode_installed(name, {"item": "FIN_priced_by_script"}, loaded, op_table)
     with pytest.raises(mb_ops.OpError):
-        mb_ops.encode_installed(name, {"item": "FIN_priced_by_script"}, loaded, op_table)
+        mb_ops.encode_installed(name, {"item": "FIN_no_such_item"}, loaded, op_table)
     # every effect and trigger the two files use is documented (1.20) or defined
     optext = (tmp_path / mb_ops.ops_file("FIN")).read_text(encoding="utf-8")
     checker = mod_docs.check(BRIDGE, extra=[(surface_ops.dispatch_file("FIN"), text),
