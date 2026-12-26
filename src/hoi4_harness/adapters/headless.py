@@ -530,6 +530,32 @@ def build_headless(config: HarnessConfig, fake=None) -> CompositeAdapter:
     return adapter
 
 
+def _silence_aware(resume, watchdog, sleep, poll_seconds: float = 5.0):
+    """``resume`` that lets the watchdog speak first when the date does not move (#787).
+
+    A log that goes quiet (the mod stopped reporting for the player) on the very day the agent
+    wakes made the next resume's probe raise ClockUnobservable, a crash, before the watchdog's
+    silence check could end the run with STOP and RESUME lines. Here the probe's failure waits,
+    asking the watchdog each poll, for up to twice its silence bound (a stray line restarts its
+    count): a log that stays quiet ends in its GameLost, the clean stop; a watchdog that never
+    speaks in that time gives the probe's own error as before."""
+
+    def guarded(*args, **kwargs):
+        try:
+            return resume(*args, **kwargs)
+        except ClockUnobservable:
+            if not watchdog.silence_seconds:
+                raise
+            limit = 2 * (watchdog.silence_seconds + watchdog.check_every) + poll_seconds
+            started = watchdog.now()
+            while watchdog.now() - started <= limit:
+                watchdog.check()                          # GameLost: the clean stop
+                sleep(poll_seconds)
+            raise
+
+    return guarded
+
+
 def _watch_for_campaign(adapter, config: HarnessConfig, fake, driver, sleep) -> None:
     """An unattended run's guards: the death/silence watchdog inside every clock wait, and
     a focus check that waits for the game to come back to the front instead of failing."""
@@ -546,6 +572,9 @@ def _watch_for_campaign(adapter, config: HarnessConfig, fake, driver, sleep) -> 
                         process_alive=alive, now=now)
     adapter.watchdog = watchdog
     adapter.on_poll, adapter.on_advance = watchdog.check, watchdog.reset
+    clock = getattr(getattr(adapter, "writer", None), "clock", None)
+    if clock is not None and hasattr(clock, "resume"):
+        clock.resume = _silence_aware(clock.resume, watchdog, sleep or time.sleep)
     # Every key the harness sends is gated on this; it now waits for the focus (a minute at
     # a time) where it used to refuse, and still never sends a key to another window.
     inner = driver._focus_check

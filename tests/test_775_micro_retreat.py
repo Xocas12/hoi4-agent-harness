@@ -31,7 +31,8 @@ def test_775_the_source_keeps_the_retreating_divisions_of_its_save(tmp_path):
     folder = tmp_path / "save games"
     folder.mkdir()
     (folder / "autosave.hoi4").write_bytes(text.encode())
-    src = own_units.Source(folder, "GER", layer=None, now=lambda: hour_of("1942.7.19.0"), settle_s=0)
+    src = own_units.Source(folder, "GER", layer=None, now=lambda: hour_of("1942.7.19.0"), settle_s=0,
+                            bound_s=30.0)
     src()
     assert src.retreating == frozenset({"2:51"})
 

@@ -497,6 +497,8 @@ class Controller:
         self.run_dir = Path(run_dir) if run_dir else None
         self.post, self.divisions, self._layer = post, divisions, layer
         self.budget = HourBudget(per_hour, run_dir)
+        #: how long after an intent the hold pass looks at its divisions; 0: no hold (#798)
+        self.hold_hours = HOLD_HOURS
         self.log = log or (lambda text: None)
         self.saved = saved or (lambda: None)
         #: (intent id, hour) pairs whose deferral is already logged: one row an hour, not one a tick.
@@ -638,14 +640,14 @@ class Controller:
         newer than the last look shows astray (``strays``) are ordered to the destination again,
         inside the same caps. A save older than the last look is not read for it: the
         divisions would look as they did then."""
-        if hour is None or self.post is None:
+        if hour is None or self.post is None or self.hold_hours <= 0:
             return []
         due = []
         for i in intents:
             if i.action not in UNIT_ACTIONS or i.to_state is None or i.status != "done" \
                     or not i.ordered or i.hour is None:
                 continue
-            if hour - int(i.hour) > HOLD_HOURS:
+            if hour - int(i.hour) > self.hold_hours:
                 continue
             last = getattr(i, "checked_hour", None)
             # the first look comes HOLD_EVERY_HOURS after the intent: the march takes days

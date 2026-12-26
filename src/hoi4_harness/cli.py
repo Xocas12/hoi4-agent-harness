@@ -1478,7 +1478,7 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
 
 #: ``--command-route`` words for the front intents (#530): ``fronts`` posts unit orders beside
 #: the mod steering; ``fronts-unpaired`` posts them alone, the control arm of the live comparison.
-FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False}
+FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False, "fronts-nohold": True}
 
 
 def _asked_routes(args) -> list[str]:
@@ -1575,6 +1575,10 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
     live_save = getattr(args, "live_save", None)
     saves = Path(live_save).parent if live_save else Path(user) / "save games"
     route = tactical.command_route(link.channel, why=lambda: link.error, saves=saves)
+    if "fronts-nohold" in words:
+        # #798: each intent's orders go out once; no hold pass orders the divisions back
+        route.hold = False
+        say(f"front intents {tag}: unit orders are posted once, with no hold pass (nohold=micro)")
     if pair:
         say(f"front intents {tag}: unit orders go through the command route, beside the mod "
             "steering (thin, reinforce, withdraw)")
