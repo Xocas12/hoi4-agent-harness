@@ -208,3 +208,14 @@ def test_734_the_first_resume_is_asked_again_while_the_save_loads(tmp_path):
     row2, rig2, _, _ = run(tmp_path / "b", "micro", rig=FakeRig(paths2.user_dir, clock_ok=False),
                            timing=never)
     assert row2["status"].startswith("the command DLL did not take") and rig2.killed == [4242]
+
+
+def test_734_a_retried_run_does_not_read_the_last_attempts_game_pid(tmp_path):
+    import json
+
+    session = tmp_path / "runs" / "ger_1939-micro-s1" / "session" / "play-hai-vs-ger"
+    session.mkdir(parents=True)
+    (session / "pids.json").write_text(json.dumps([{"pid": 1111, "status": "live"}]), encoding="utf-8")
+    row, rig, _, _ = run(tmp_path, "micro")
+    assert row["status"] == "ok" and row["game_pid"] == 4242 and rig.killed == [4242]
+    assert list((tmp_path / "runs" / "ger_1939-micro-s1").glob("pids.before-*.json"))

@@ -356,6 +356,10 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
     argv = play_ai_argv(scn, arm, seat=seat, save_name=save_name, rig=rig, runs=run_dir / "session")
     (run_dir / "argv.json").write_text(json.dumps(argv, indent=1), encoding="utf-8")
     session = run_dir / "session" / f"play-{seat.lower()}-vs-{scn.llm.lower()}"
+    stale = session / "pids.json"
+    if stale.is_file():
+        # a run tried before in this folder: its dead game's pid must not be read as this one's
+        shutil.move(str(stale), str(run_dir / f"pids.before-{int(time.time())}.json"))
     autosave = rig.save_dir / AUTOSAVE
     if autosave.is_file():
         # The last game's autosave would read as this run's date: kept aside in the run folder.
