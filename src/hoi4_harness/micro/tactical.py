@@ -623,6 +623,119 @@ class Controller:
                 self.saved()
         return rows
 
+    def hold(self, hour: int | None, intents: Iterable) -> list[dict]:
+        """The hold pass (``HOLD_HOURS``): for each finished command-route move or pull back still
+        inside its hold, at most every ``HOLD_EVERY_HOURS``, the divisions it ordered that a save
+        newer than the last look shows astray (``strays``) are ordered to the destination again,
+        inside the same caps. A save older than the last look is not read for it: the
+        divisions would look as they did then."""
+        if hour is None or self.post is None:
+            return []
+        due = []
+        for i in intents:
+            if i.action not in UNIT_ACTIONS or i.to_state is None or i.status != "done" \
+                    or not i.ordered or i.hour is None:
+                continue
+            if hour - int(i.hour) > HOLD_HOURS:
+                continue
+            last = getattr(i, "checked_hour", None)
+            # the first look comes HOLD_EVERY_HOURS after the intent: the march takes days
+            if hour - int(last if last is not None else i.hour) < HOLD_EVERY_HOURS:
+                continue
+            due.append(i)
+        if not due:
+            return []
+        divisions = self.divisions()
+        if divisions is None:
+            return []
+        saved_at = None
+        date = getattr(self.divisions, "date", None)
+        if date:
+            from ..watch import game_hour
+
+            saved_at = game_hour(date)
+        layer = self.layer
+        if layer is None:
+            return []
+        hour = self.budget.at(hour)
+        battles = frozenset(getattr(self.divisions, "battles", None) or ())
+        headings = getattr(self.divisions, "headings", None) or {}
+        rows: list[dict] = []
+        for intent in due:
+            since = getattr(intent, "checked_hour", None)
+            floor = since if since is not None else int(intent.hour)
+            if saved_at is not None and saved_at <= floor:
+                continue                     # the save is older than the last look: wait for one
+            intent.checked_hour = hour
+            astray = strays(intent, divisions, layer, headings)
+            arrived = sum(1 for d in divisions if d.key in set(intent.ordered)
+                          and d.state == int(intent.to_state))
+            if not astray:
+                rows.append(self._row(hour, "held", intent=intent.id, arrived=arrived,
+                                      ordered=len(intent.ordered)))
+                self.saved()
+                continue
+            for d in astray:
+                if self.budget.refusal(hour, d.key) is not None:
+                    break
+                kind = MOVE if d.state is not None and touching(layer, d.state, intent.to_state) \
+                    else REDEPLOY
+                target, kind, note = target_of(divisions, intent.to_state, layer, kind, battles)
+                if target is None:
+                    break
+                order = UnitOrder(d.key, target, kind, intent.id,
+                                  f"hold {intent.id}: back to state {intent.to_state} from state "
+                                  f"{d.state}{note}")
+                posted = self.post(order)
+                if posted.unavailable:
+                    rows += self._skip(hour, f"the command route cannot carry it: {posted.text}")
+                    return rows
+                self.budget.spend(hour, d.key)
+                held = getattr(intent, "held", None)
+                if held is not None:
+                    held[d.key] = held.get(d.key, 0) + 1
+                rows.append(self._row(hour, "re-ordered" if posted.ok or posted.pending
+                                      else "re-order refused", intent=intent.id, division=d.key,
+                                      province=target, command=COMMANDS[kind], was_state=d.state,
+                                      arrived=arrived, reason=order.reason, text=posted.text))
+                self.saved()
+        return rows
+
+
+#: The hold: for this many game hours after a move or pull back is given, the divisions it ordered
+#: are looked at again every HOLD_EVERY_HOURS, and one that a fresh save shows away from the
+#: destination and not marching to it is ordered there again, at most MAX_REORDERS times. A
+#: division of a country the game's AI runs keeps a player order only until the army pass takes it
+#: back (3.5 game days in the 2026-12-26 rig probe; a new army made with COrderGroupCommand was
+#: regrouped as fast, see docs/front-intent.md "Holding").
+HOLD_HOURS = 30 * 24
+HOLD_EVERY_HOURS = 48
+MAX_REORDERS = 4
+
+
+def strays(intent, divisions: Iterable, layer, headings: dict | None = None) -> list:
+    """The divisions ``intent`` ordered that a later save shows neither in its destination state
+    nor marching to it (the last province of their path is not in it), and that may still be
+    ordered again. Gone divisions are not strays."""
+    if intent.to_state is None:
+        return []
+    heads = headings or {}
+    held = getattr(intent, "held", None) or {}
+    out = []
+    by_key = {d.key: d for d in divisions}
+    for key in intent.ordered:
+        d = by_key.get(key)
+        if d is None or d.state == int(intent.to_state):
+            continue
+        head = heads.get(key)
+        going = layer.state_of(head) if head is not None and layer is not None else None
+        if going == int(intent.to_state):
+            continue
+        if held.get(key, 0) >= MAX_REORDERS:
+            continue
+        out.append(d)
+    return out
+
 
 def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool | None = None) -> dict:
     """What became of the divisions ``intent`` ordered, from a later save: ``arrived`` (standing
