@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import threading
 import time
@@ -247,6 +248,29 @@ _CTL = re.compile(r"LLMB\|v\d+\|ctl\|state=(?P<state>\d+)\|to=(?P<to>[A-Z0-9]{3}
 _RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
 
 
+#: How a plan job's reason starts when it is news from the game (fast_wake, tick).
+GAME_NEWS = "something happened in the game: "
+#: The environment variable play-ai's ``--plan-gather`` sets for its responders.
+GATHER_ENV = "HOI4_PLAN_GATHER_S"
+#: How often a gathering job is looked at again (it may have turned urgent).
+GATHER_POLL_S = 0.2
+
+
+def _can_wait(job) -> bool:
+    """Is a queued plan job only news that can wait (#652): game news, none of it urgent, nobody
+    to answer, no goal review due."""
+    return bool(job.reasons and not job.reply_to and not job.reviews and not _urgent(job.alerts)
+                and all(str(r).startswith(GAME_NEWS) for r in job.reasons))
+
+
+def gather_from_env(environ=None) -> float:
+    try:
+        value = float((os.environ if environ is None else environ).get(GATHER_ENV, "") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if 0.0 <= value <= 3600.0 else 0.0
+
+
 def _urgent(alerts) -> bool:
     """Did an urgent alert (severity 3) wake this: what a paced clock hold holds for (#647)."""
     return any(getattr(a, "severity", 0) >= alerts_mod.URGENT for a in alerts or ())
@@ -263,6 +287,8 @@ class Job:
     more: int = 0
     #: Goal reviews the model scheduled that came due (goal_review, #510).
     reviews: list = field(default_factory=list)
+    #: Wall seconds the job waited for more news before its turn (``plan_gather_s``, #652).
+    gathered_s: float = 0.0
 
 
 @dataclass
@@ -595,6 +621,11 @@ class Responder:
         #: clock.ClockHold (#481): the game clock is held while a plan job decides, when the
         #: harness owns the clock and the command DLL is attached. None: the clock is never touched.
         self.clock_hold = clock_hold
+        #: News that can wait gathers this many wall seconds after the last planning turn ended
+        #: before it gets a turn of its own (#652); 0: a queued job starts at once.
+        self.plan_gather_s = 0.0
+        self._plan_ended = float("-inf")
+        self._mono = time.monotonic
         #: clock.ClockTool: the model's game_clock tool, under the same rule.
         self.clock_tool = clock_tool
         #: ``clock_sweep() -> bool``: lifts a pause whose holder died (ClockHold.sweep).
@@ -3292,14 +3323,42 @@ class Responder:
 
     def _run_jobs(self) -> None:
         while True:
+            gathered = self._gather()
             job = self._take_job()
             if job is None:
                 return
+            job.gathered_s = gathered
             try:
                 self.plan_job(job)
             except Exception as exc:  # noqa: BLE001 - a failed job must not end the responder
                 self._log(f"responder {self.tag}: plan job failed: {type(exc).__name__}: {exc}")
                 self._review_unanswered(job, f"{type(exc).__name__}: {exc}")
+            finally:
+                self._plan_ended = self._mono()
+
+    def _gather(self) -> float:
+        """Let news that can wait gather (#652): the queued job is left where more reasons join it
+        until ``plan_gather_s`` wall seconds have passed since the last planning turn ended. It
+        starts at once when it is urgent, owes someone an answer, has a goal review due, or was
+        asked for (``_can_wait``), when the clock is held for it, and when the responder stops.
+        Returns the seconds waited."""
+        if self.plan_gather_s <= 0:
+            return 0.0
+        began = self._mono()
+        while not self._stopping.is_set():
+            with self._job_lock:
+                job = self._job
+                waits = job is not None and _can_wait(job)
+            if not waits or getattr(self.clock_hold, "holding", False):
+                break
+            left = self.plan_gather_s - (self._mono() - self._plan_ended)
+            if left <= 0:
+                break
+            self._gather_wait(min(left, GATHER_POLL_S))
+        return max(0.0, self._mono() - began)
+
+    def _gather_wait(self, seconds: float) -> None:
+        self._stopping.wait(seconds)
 
     def run_pending_job(self) -> TurnResult | None:
         """Run the queued plan job in this thread (threaded=False, the tests)."""
@@ -3363,7 +3422,8 @@ class Responder:
             + self._late_refused_text(late))
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
-                  alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour)
+                  alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour,
+                  **({"gathered_s": round(job.gathered_s, 1)} if job.gathered_s else {}))
         try:
             # Tier A is cut for the process that answers: a month change between building it and
             # ask would otherwise start a fresh process and hand it only the diff.
