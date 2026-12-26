@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -190,6 +191,12 @@ class GamePids:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:           # Windows: a reader has it open this instant (#710)
+                time.sleep(0.01 * (attempt + 1))
         os.replace(tmp, self.path)
 
     def reset(self) -> None:

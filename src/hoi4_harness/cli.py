@@ -918,7 +918,13 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
-    plan = None if args.new else baked.load(run_dir, args.start)
+    try:
+        plan = None if args.new else baked.load(run_dir, args.start)
+    except baked.PlanUnreadable as exc:
+        # not "no plan" (#710): a fresh plan written now would replace the game's plan
+        raise SystemExit(f"baked: the saved plan is there but unreadable, so no new plan is "
+                         f"written over it: {exc}. Close what holds it and run again (--new "
+                         "plans afresh on purpose).") from exc
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:

@@ -3450,13 +3450,32 @@ def saved_start(run_dir: Path) -> str | None:
     return str(data.get("start") or "1936") if isinstance(data, dict) else None
 
 
-def load(run_dir: Path, start: str | None = None) -> dict | None:
-    """The saved plan, or None. With ``start``, a plan written for another bookmark is None too:
-    a 1936 opening plan is not kept for a 1939 game."""
+class PlanUnreadable(RuntimeError):
+    """The plan file is there but could not be read (#710): in use by OneDrive or an antivirus,
+    or not ours to read. Not "no plan": nobody may write a fresh plan over it."""
+
+
+def load(run_dir: Path, start: str | None = None, *, tries: int = 3,
+         pause_s: float = 0.25) -> dict | None:
+    """The saved plan, or None when there is none. With ``start``, a plan written for another
+    bookmark is None too: a 1936 opening plan is not kept for a 1939 game. A plan file that
+    exists but cannot be read (PermissionError and the like, tried ``tries`` times) raises
+    PlanUnreadable: a transient lock on it must not read as "no plan" and be replanned over."""
+    path = Path(run_dir) / PLAN_FILE
+    for attempt in range(max(1, tries)):
+        try:
+            text = path.read_text(encoding="utf-8")
+            break
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as exc:
+            if attempt + 1 >= max(1, tries):
+                raise PlanUnreadable(f"{path} could not be read ({type(exc).__name__}: {exc})") from exc
+            time.sleep(pause_s)
     try:
-        data = json.loads((Path(run_dir) / PLAN_FILE).read_text(encoding="utf-8"))
+        data = json.loads(text)
         plan = data["plan"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return None
     if start is not None and str(data.get("start") or "1936") != str(start):
         return None

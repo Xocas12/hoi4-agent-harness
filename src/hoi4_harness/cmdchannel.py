@@ -1051,20 +1051,23 @@ class FileLock:
         self._alive = alive
         self._mine = ""
 
-    def _owner_gone(self) -> bool:
+    def _owner_gone(self):
+        """The lock file as judged (lockfile.Judged) when it is stale and its owner gone, else
+        None. The takeover removes only that file (#708)."""
+        from . import lockfile
+
+        judged = lockfile.judge(self.path, self.stale_s)
+        if judged is None:
+            return None                     # young, or being removed this instant: look again
         try:
-            if time.time() - self.path.stat().st_mtime <= self.stale_s:
-                return False
-            pid = int(self.path.read_text(encoding="utf-8").split()[0])
-        except OSError:
-            return False                    # being removed this instant: look again
+            pid = int(judged.text.split()[0])
         except (ValueError, IndexError):
-            return True                     # old and never filled in: its maker died in between
+            return judged                   # old and never filled in: its maker died in between
         if self._alive is not None:
-            return not self._alive(pid)
+            return judged if not self._alive(pid) else None
         from .clock import _pid_alive
 
-        return not _pid_alive(pid)
+        return judged if not _pid_alive(pid) else None
 
     def __enter__(self):
         deadline = time.monotonic() + self.wait_s
@@ -1078,12 +1081,14 @@ class FileLock:
                     os.close(fd)
                 return self
             except (FileExistsError, PermissionError):
-                if self._owner_gone():
-                    try:
-                        self.path.unlink()
-                    except OSError:
-                        pass
-                    continue
+                judged = self._owner_gone()
+                if judged is not None:
+                    from . import lockfile
+
+                    # one atomic step: a second waiter that judged the same dead lock cannot
+                    # remove the lock the first one has just made (#708)
+                    if lockfile.take_over(self.path, judged):
+                        continue
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"{self.path.name} is held by another process")
             time.sleep(0.02)

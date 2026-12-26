@@ -738,7 +738,15 @@ class Session:
             if source:
                 keep_brief(run_dir, source)
             brief = read_brief(run_dir)
-            plan = None if self.new else baked.load(run_dir, self.start)
+            try:
+                plan = None if self.new else baked.load(run_dir, self.start)
+            except baked.PlanUnreadable as exc:
+                # An unreadable plan is not a missing one (#710): writing a fresh plan from the
+                # bookmark would replace a mid-game plan. The session stops instead.
+                raise LaunchRefused(f"{tag}'s saved plan is there but could not be read, so no new "
+                                    f"plan is written over it: {exc}. Close whatever holds it "
+                                    "(OneDrive, an antivirus) and start again, or pass --new to "
+                                    "plan afresh on purpose.") from exc
             if self.new:
                 # A new game starts a new world tree: the last one is moved aside, not read (#376).
                 from .world_file import TREE_ROOT, set_aside
