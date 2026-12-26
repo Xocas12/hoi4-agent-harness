@@ -31,8 +31,8 @@ the 12 MB budget. A number that matches no country leaves the ack at ok=2.
 What a click costs is from ``common/defines/00_defines.lua`` (1.20): ``EMBARGO_COST = 100``,
 ``REVOKE_EMBARGO_COST = 0``, ``EMBARGO_THREAT_THRESHOLD = 30`` (the target's generated tension,
 ``has_added_tension_amount``), ``REVOKE_GUARANTEE_COST = 15``. The embargo's two are scaled in
-script by the sender's ``embargo_cost_factor`` and ``embargo_threshold_factor`` (#674). Effects and triggers are in
-``documentation/effects_documentation.md`` and ``triggers_documentation.md`` (1.20).
+script by the sender's ``embargo_cost_factor`` and ``embargo_threshold_factor`` (#674).
+Effects and triggers are in ``documentation/effects_documentation.md`` and ``triggers_documentation.md`` (1.20).
 
 Not live, on purpose: ``release_subject``. The 1.20 diplomacy screen has no button that frees a
 subject (an overlord only reduces autonomy; the subject raises its own), so ``end_puppet`` would do
