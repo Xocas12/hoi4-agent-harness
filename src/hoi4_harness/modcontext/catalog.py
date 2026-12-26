@@ -37,7 +37,7 @@ from pathlib import Path
 
 from . import script as S
 from .diplo_actions import DiploAction, parse_actions
-from .gui import PLAYER_CONTEXTS, GuiButton, reach, ui_only, unscoped_prev
+from .gui import PLAYER_CONTEXTS, SELECTED_CONTEXTS, GuiButton, reach, ui_only, unscoped_prev
 from .inlay import InlayWindow, parse_inlays, tree_inlays
 
 #: Bumped when the item record or the JSON shape changes (it is part of the playset hash).
@@ -911,24 +911,40 @@ class SurfaceCatalog:
         if row is None and list_names and words & list_names:
             row = next(iter(lists.values()), {"array": None, "change_scope": False})
         row_scope = "row" if row is not None and row.get("change_scope") else "ROOT"
+        # A window drawn for a selected state or country: THIS is the selection and ROOT stays
+        # the player, which is what opening the target's scope from the player's gives (#643).
+        selected = SELECTED_CONTEXTS.get(gui.context)
+        sel_scope = "target" if selected else "ROOT"
+        if selected and row_scope == "ROOT":
+            row_scope = "target"
         if window_visible:
-            guard.append(_clause("window.visible", window_visible))
+            guard.append(_clause("window.visible", window_visible, sel_scope))
         if element_visible:
             guard.append(_clause("element.visible", element_visible, row_scope))
         if button.enabled:
             guard.append(_clause("click_enabled", button.enabled, row_scope))
         reach_class, detail, opaque = _reach_class(button.effect, scripted, tags, tag)
         row_reach = None
+        if selected and row is None and reach_class == "own":
+            # The click runs in the selected state's or country's scope: that is what the
+            # window is for, as with a targeted decision, so it is reported, not refused.
+            reach_class, row_reach = "targets_other", f"runs in the selected {selected}'s scope"
         if row is not None and row.get("change_scope") and reach_class == "own":
             # The effect runs in the row's scope (another country): that is what the window is
             # for, so it is reported, not refused.
             reach_class, row_reach = "targets_other", "runs in the list row's scope"
         fidelity, why, needs_global = "yes", "", False
         gone = self.ctx.needs(gui.visible, button.visible, button.enabled)
-        if gui.context not in PLAYER_CONTEXTS:
-            fidelity, why = "no", (f"the window's context is {gui.context}: its scope is a selected "
-                                   "state or country (or a map icon), not the player, and the harness "
-                                   "has no selection to give it")
+        if gui.context not in PLAYER_CONTEXTS and selected is None:
+            fidelity, why = "no", (f"the window's context is {gui.context}: its scope is not the "
+                                   "player, and the harness has no such view to give it")
+        elif selected and S.get(self._gui_specs().get(gui.id, []), "mapicon_targets") is not None:
+            fidelity, why = "no", (f"the window's context is {gui.context}: its icons are drawn for "
+                                   "the targets mapicon_targets computes, which the harness cannot "
+                                   "list or check")
+        elif selected and row is not None:
+            fidelity, why = "no", (f"the window's context is {gui.context} and the button is in a "
+                                   "list row: the harness gives the selection or the row, not both")
         elif not (_SAFE.match(gui.id) and _SAFE.match(button.key)):
             fidelity, why = "no", "its id has characters the harness will not write into script"
         elif gone:
@@ -971,6 +987,16 @@ class SurfaceCatalog:
             why = f"{why}; ai_enabled = no"
         extra = {"combo": button.combo, "ui_only": ui_only(button.effect, scripted),
                  "context": gui.context}
+        if selected:
+            extra["target_kind"] = selected
+            if fidelity != "no":
+                why = ((why + "; ") if why else "") + (
+                    f"drawn for a selected {selected}: the press names it as the target "
+                    f"({'a state id' if selected == 'state' else 'a country tag'}), and the window's "
+                    "and the button's own triggers run in its scope")
+        action = S.inline(button.effect)
+        if selected:
+            action = f"{TARGET} = {{ {action} }}"
         if opaque:
             extra["opaque"] = sorted(set(opaque))
         box = boxes.get(gui.window or "")
@@ -981,12 +1007,13 @@ class SurfaceCatalog:
         return SurfaceItem(
             kind="gui_button", id=f"{gui.id}.{button.key}", tag=tag, group=gui.id,
             group_label="", source=gui.source, file=rel, guard=tuple(guard),
-            action=S.inline(button.effect) if fidelity != "no" else "",
+            action=action if fidelity != "no" else "",
             effect=S.inline(button.effect), reach=reach_class, reach_detail=detail,
             cost=Cost(paid_by_effect=_paid(button.effect),
                       unchecked=("charged by the click effect itself",) if _paid(button.effect) else ()),
             fidelity=fidelity, fidelity_reason=why, needs_allow_global=needs_global,
-            stripped=stripped, args=("row",) if row is not None else (),
+            stripped=stripped,
+            args=("row",) if row is not None else ("target",) if selected else (),
             row_array=(row or {}).get("array"),
             ai_hook="ai_weights" if button.ai_will_do is not None else None,
             ai_disabled=ai_disabled, window=gui.window, element=button.element,

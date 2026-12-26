@@ -804,10 +804,11 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
         in the scope the mod wrote them for (a targeted decision's with FROM as the target the
         press names): those the press copied verbatim."""
         words: set[tuple[str, str, str]] = set()
-        from .gui import PLAYER_CONTEXTS
+        from .gui import PLAYER_CONTEXTS, SELECTED_CONTEXTS
 
-        if (it.extra or {}).get("context", "player_context") not in PLAYER_CONTEXTS:
-            return words    # the mod runs these in a selected state or country, not here
+        context = (it.extra or {}).get("context", "player_context")
+        if context not in PLAYER_CONTEXTS and context not in SELECTED_CONTEXTS:
+            return words    # the mod runs these in a view the harness does not give
         target = _press_args(it, atlas.tags)[0]
         parts = []
         for c in it.guard:
@@ -815,8 +816,9 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
                 continue
             script = c.script.replace(TARGET, target or "")
             parts.append((f"{target} = {{ {script} }}" if c.scope == "target" else script, "trigger"))
-        if it.action and TARGET not in it.action and "row" not in it.args:
-            parts.append((it.action, "effect"))
+        if it.action and (TARGET not in it.action or (target and it.kind == "gui_button")) \
+                and "row" not in it.args:
+            parts.append((it.action.replace(TARGET, target or ""), "effect"))
         for script, ctx in parts:
             for f in C.check(f"llmb_atlas_own = {{\n{script}\n}}", "COUNTRY", ctx, table,
                              definitions=True, scripted=scripted):
