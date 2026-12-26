@@ -7,6 +7,7 @@ the mod prints (llm_bridge_on_actions.txt, llm_bridge_live.txt, llm_bridge_divis
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
@@ -21,7 +22,9 @@ from hoi4_harness.live_front import (
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "live_front" / "real_1941_game_log.txt"
-REAL_LOG = Path("C:/Users/joaqu/OneDrive/Documents/Paradox Interactive/Hearts of Iron IV/logs/game.log")
+#: A real game.log to time the reader on: named by the person (HOI4_REAL_LOG), never found.
+#: The path used to be this PC's Documents folder, read by every local test run (#683).
+REAL_LOG = Path(os.environ.get("HOI4_REAL_LOG") or "no-real-log-named")
 
 
 def stamp(day: str, hour: int = 12) -> str:
@@ -392,7 +395,8 @@ def test_missing_log_is_an_empty_picture(tmp_path):
 
 # --- the real log --------------------------------------------------------------------------------
 
-@pytest.mark.skipif(not REAL_LOG.exists(), reason="the real game.log is not on this machine")
+@pytest.mark.skipif(not REAL_LOG.exists(),
+                    reason="set HOI4_REAL_LOG to a copy of a real game.log to time the reader on it")
 @pytest.mark.parametrize("tag", ["SOV", "GER"])
 def test_real_log_first_poll_under_2s(tag):
     import hoi4_harness.baked  # noqa: F401 - imported by the harness already; not part of a poll

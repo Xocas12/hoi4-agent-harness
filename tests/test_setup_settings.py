@@ -25,6 +25,8 @@ def _clean_env(monkeypatch, tmp_path):
         if name.startswith("HOI4_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("HOI4_HARNESS_HOME", str(tmp_path / "home"))
+    # with no HOI4_USER_DIR the lookups below found the person's own Documents folder (#683)
+    monkeypatch.setenv("HOI4_USER_DIR", str(tmp_path / "no-user-folder"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "present-not-a-real-key")
 
 
