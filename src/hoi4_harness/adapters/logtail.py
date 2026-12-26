@@ -201,7 +201,7 @@ def parse_date(raw: str) -> str | None:
     match = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.\d{1,2})?", raw)
     if match:
         year, month, day = (int(part) for part in match.groups())
-        return date(year, month, day).isoformat()
+        return _iso(year, month, day)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
         return raw
     # The game's date text: "12:00, 1 January, 1936" (hour prefix, commas).
@@ -211,8 +211,17 @@ def parse_date(raw: str) -> str | None:
                   "august", "september", "october", "november", "december"]
         name = match.group(2).lower()
         if name in months:
-            return date(int(match.group(3)), months.index(name) + 1, int(match.group(1))).isoformat()
+            return _iso(int(match.group(3)), months.index(name) + 1, int(match.group(1)))
     return None
+
+
+def _iso(year: int, month: int, day: int) -> str | None:
+    """The ISO date, or None for an impossible one ("1936.2.30"; a mod with another calendar), as
+    the docstring of parse_date promises rather than a ValueError (#722)."""
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
 
 
 def _manpower(state: GameState, fields: dict[str, str]) -> None:
