@@ -4,8 +4,6 @@ not; the layout needs the class tests, in ``recipe_for`` and again in the DLL (F
 Nothing here is posted into a game: the layout is ``static`` until rehearsal 10."""
 
 import copy
-import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -14,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from hoi4_harness import cmdchannel, ordergroup
+from llmb_cc import require_cc
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -217,13 +216,6 @@ def test_537_the_log_says_whether_the_dll_takes_recipe_v4(tmp_path):
     assert plain.wire == 2 and struct.unpack_from("<I", plain.pack(), 0)[0] == cmdchannel.RECIPE_MAGIC
 
 
-def _cc() -> str | None:
-    for cand in (os.environ.get("LLMB_CC"), "clang"):
-        if cand and shutil.which(cand):
-            return shutil.which(cand)
-    return None
-
-
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\nextern char __ImageBase;\n"
     "#define T_RVA(s) ((uintptr_t)&(s) - (uintptr_t)&__ImageBase)\n"
@@ -252,9 +244,7 @@ def test_537_the_dll_does_not_build_a_flagged_command_off_the_wrapper_path(tmp_p
     is refused by the wrapper's check on the main thread, and off it the command is not built at
     all. Negative, in the same program: without the flag the wrong-class command is posted there.
     Skipped without the toolchain (LLMB_CC or clang)."""
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     (tmp_path / "signatures.h").write_text(_SIGNATURES, encoding="utf-8")
     exe = tmp_path / "t.exe"
     made = subprocess.run(

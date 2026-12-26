@@ -75,6 +75,24 @@ def test_a_reaction_after_a_day_fails_and_a_far_away_order_does_not_count(tmp_pa
     assert FE.compare(llm, FE.RunFacts("base", "SOV", ["GER"]))["checks"]["reaction"]["pass"] is False
 
 
+def test_786_a_new_layer_at_a_dead_layers_address_gets_its_own_state_graph():
+    """#786: state_graph cached by id(layer) alone. A layer an earlier test built and dropped
+    left its graph behind, and the GridLayer(1, 4) above could be allocated at the same address
+    (CPython reuses freed memory), so it got the old layer's neighbours: state 3 was not next to
+    2, and model_hours came back None on the macOS job. Here the reuse is sought on purpose
+    (before the fix the first new layer took the slot); with the fix the cache keeps its layer
+    alive, the address is not reused, and the new layer must still get its own graph."""
+    old = GridLayer(1, 2)                          # states 1-2 only
+    FM.state_graph(old)
+    dead = id(old)
+    del old
+    keep = [GridLayer(1, 4)]
+    while id(keep[-1]) != dead and len(keep) < 1000:     # the freed slot is normally the first
+        keep.append(GridLayer(1, 4))
+    layer = keep[-1] if id(keep[-1]) == dead else keep[0]
+    assert FM.state_graph(layer) == {1: {2}, 2: {1, 3}, 3: {2, 4}, 4: {3}}
+
+
 def test_staged_states_come_from_the_thinnest_sector_and_the_effect_is_documented():
     model = FM.FrontModel("SOV", None, None, None)
     model.fronts["GER"] = FM.Front("GER", [
