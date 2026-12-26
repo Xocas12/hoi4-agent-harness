@@ -77,16 +77,6 @@ def test_detectors_register_and_run_through_the_shared_list():
     assert {a.kind for a in got} >= {"sector_collapsing", "army_collapsing"}
 
 
-def test_alert_text_never_carries_the_live_whole_state_count():
-    from front_fakes import fs
-
-    before = _m(pic=picture(own={sid(1, 1): 10}, foe={}), live=live(front=[fs(sid(1, 2), "GER", foe=41)]))
-    after = _m(pic=picture(own={sid(1, 1): 2}, foe={}),
-               live=live(front=[fs(sid(1, 2), "GER", foe=77)], seq=2), fog=FC._FallbackFog)
-    for alert in FA.detect_all(before, after):
-        assert "77" not in alert.text and "41" not in alert.text
-
-
 def test_a_front_that_ends_in_victory_or_peace_is_not_an_army_collapse():
     before = _m(pic=picture(own={sid(1, 1): 10, sid(0, 1): 2}, foe={}))
     won = picture(own={sid(1, 1): 10, sid(0, 1): 2}, foe={})

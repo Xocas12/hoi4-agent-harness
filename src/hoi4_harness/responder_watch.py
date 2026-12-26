@@ -25,6 +25,9 @@ from typing import Protocol
 
 #: The file that marks a responder's stop as deliberate (in its run folder).
 STOP_FILE = "responder.stop"
+#: The file play-ai's finish() writes to ask a responder to stop by itself (#679): its tick loop
+#: sees it within half a second and runs close() (the clock hold released) before it exits.
+QUIT_FILE = "responder.quit"
 #: Seconds before restart 1, 2 and 3; after the last one fails, the watchdog gives up.
 BACKOFF_S = (5.0, 30.0, 120.0)
 MAX_RESTARTS = len(BACKOFF_S)

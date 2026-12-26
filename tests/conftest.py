@@ -191,6 +191,13 @@ def _no_network_no_shared_cache(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _quick_responder_stop(monkeypatch):
+    """play-ai's finish() gives each responder RESPONDER_STOP_S to stop by itself (#679); the
+    tests' stand-in responders never read the quit file, so they get a short wait."""
+    monkeypatch.setattr("hoi4_harness.play_session.RESPONDER_STOP_S", 0.3)
+
+
+@pytest.fixture(autouse=True)
 def _no_campaign_left_over(monkeypatch):
     """A test that runs ``baked`` marks a play session (world.begin_campaign); it ends with the
     test, so the next one's saves are judged by date alone again."""

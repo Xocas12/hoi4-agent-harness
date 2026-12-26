@@ -38,8 +38,10 @@ do not count, because that mode may not use them. The LLM sees the game in two w
    Since #406 it gets the world of the bookmark's start day (tier A, government, own country and
    the look views) when a text save of that day exists, and never the newest save; without one it
    is still written from the bookmark alone.
-2. **Chat time (game running):** `baked.chat_once` → `ask_looking`. The prompt holds the plan, the
-   latest state line (`baked.latest_state`: pp, stab, ws, civ, mil, doc, owned, mp, techs, built_*,
+2. **Chat time (game running):** as written, this item describes `baked.chat_once` and
+   `ask_looking`, removed from the chat in #687; the live chat path is `responder.Responder`
+   (`chat_turn`, `speak_turn`). The prompt held the plan, the
+   latest state line (pp, stab, ws, civ, mil, doc, owned, mp, techs, built_*,
    rslots, surr) and `WorldWatch.text`, which is `OwnView.brief` (`world.brief_lines` +
    `world_full.brief_lines`) followed by `world_public.brief`. The model can also look at up to
    4 × 6 views (`LOOK_VIEWS`) read from the newest save. Autosaves are monthly by default. A plan
@@ -75,7 +77,7 @@ Two limits of `baked.OwnView` (`src/hoi4_harness/baked.py`) shape many of the SE
 ## 1. Top bar and alerts
 Wiki: https://hoi4.paradoxwikis.com/User_interface , https://hoi4.paradoxwikis.com/Political_power , https://hoi4.paradoxwikis.com/Stability , https://hoi4.paradoxwikis.com/Command_power
 
-- [x] Political power stock. SEE, top bar. `baked.latest_state` (`pp=`), `world_full.view_economy`/`view_politics` (`politics.political_power`).
+- [x] Political power stock. SEE, top bar. `world_full.view_economy`/`view_politics` (`politics.political_power`).
 - [ ] Political power daily gain and its breakdown (tooltip). SEE, top bar. Not in the save. Add the dynamic variable `political_power_growth` to `llm_bridge_emit_state` (`mod/llm_bridge/common/scripted_effects/llm_bridge_telemetry.txt`).
 - [x] Stability and war support. SEE, top bar. State line `stab=`/`ws=`; `world_full.read_economy` (`stability`, `war_support` base).
 - [ ] Stability and war support breakdown (bombing, casualties, convoys, offensive war). SEE, top-bar tooltip. Save `countries.<TAG>.being_bombed_support_penalty`, `heroes_dying_war_support_penalty`; triggers `has_bombing_war_support`, `has_casualties_war_support`, `has_convoys_war_support`.
@@ -89,7 +91,7 @@ Wiki: https://hoi4.paradoxwikis.com/User_interface , https://hoi4.paradoxwikis.c
 - [x] Command power. SEE, top bar. `view_economy.command_power`.
 - [x] Army, navy and air experience. SEE, top bar. `templates.read_xp` (`experience_status`), brief templates line.
 - [x] Nuclear bombs. SEE, top bar. `view_economy.nukes`.
-- [ ] World tension percent (the globe). SEE, top bar. The mod already logs `LLMB|v5|tension|threat=` weekly (`llm_bridge_observe.txt`), but baked chat never reads it. Parse it in `baked.latest_state`, or sum the save's `threat.threat[].threat`.
+- [ ] World tension percent (the globe). SEE, top bar. The mod already logs `LLMB|v5|tension|threat=` weekly (`llm_bridge_observe.txt`), but baked chat never reads it. Parse it in the live state reader, or sum the save's `threat.threat[].threat`.
 - [x] World tension contributors (globe list: who did what). SEE, globe popup. `world_public.brief` ("World tension, newest last"), from the save's `threat` block.
 - [ ] Alerts strip (no focus, idle research slot, idle factories, unused XP, low supply, decision available, army without commander, ...). SEE, alert icons. Some pieces exist (`view_research.idle_slots`, `economy_check` lines, supply line). Build one "alerts" line from the save: `focus.current` empty, `technology.slots.empty`, idle `military_lines`, XP over a threshold, `decision_status`.
 - [ ] Message log / notifications (a unit arrived, a battle won, a state lost). SEE, message feed. Not in the save. Read the `evt` lines the mod already writes from on_actions (`on_state_control_changed`, `on_capitulation`, `on_naval_invasion`, `on_paradrop`, `on_nuke_drop`, `on_operative_captured`, `on_ruling_party_change`) in `baked.GameNews`, which today keeps only wars.
@@ -99,7 +101,7 @@ Wiki: https://hoi4.paradoxwikis.com/User_interface , https://hoi4.paradoxwikis.c
 ## 2. Map and map modes
 Wiki: https://hoi4.paradoxwikis.com/Map , https://hoi4.paradoxwikis.com/State , https://hoi4.paradoxwikis.com/Terrain , https://hoi4.paradoxwikis.com/Weather
 
-- [ ] Owner and controller of any state on the world map. SEE, political map. `world.read_states`/`read_controllers` hold them for every state, but no view answers for an arbitrary state (`view=state` gives `held_by` only for border states). Add owner/controller to `view=state`.
+- [ ] Owner and controller of any state on the world map. SEE, political map. `world.read_states`/`read_provinces` hold them for every state, but no view answers for an arbitrary state (`view=state` gives `held_by` only for border states). Add owner/controller to `view=state`.
 - [x] Border states facing own land: holder and terrain. SEE, map. `world.query view=borders`.
 - [ ] Terrain of any province (terrain map mode). SEE, terrain map mode. `mapdata.MapLayer.provinces[p].terrain` is loaded; show it in `view=state`.
 - [ ] Rivers, straits, crossings. SEE, map. `WorldObserver.crossings` exists for the live mode and is not in `OwnView`. Wire `rivers.py`/`crossings` into `OwnView.query`.
@@ -373,7 +375,7 @@ Wiki: https://hoi4.paradoxwikis.com/Diplomacy
 - [ ] Send an attaché. DO, diplomacy. (d). Only `recall_attache` exists.
 - [ ] Boost party popularity (non-LaR) and stage a coup. DO, diplomacy. (c) `influence` / `topple_government` strategies; with LaR, operations (section 19).
 - [ ] Market access. DO, diplomacy. (b) `give_market_access`; (c) `diplo_action_desire market_access_rights`.
-- [x] Talk to the human player (promises, threats, deals). DO, chat. `baked.chat_once`, `speak_up`.
+- [x] Talk to the human player (promises, threats, deals). DO, chat. `responder.Responder` (`chat_turn`, `speak_turn`).
 
 ## 23. Factions (post-1.17 system, current in 1.20)
 Wiki: https://hoi4.paradoxwikis.com/Faction

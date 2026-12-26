@@ -89,7 +89,7 @@ def test_daily_credits_and_replies_to_the_person_are_exempt(tmp_path):
 
 
 def test_m5_unprompted_lines_to_the_person_spend_credits(tmp_path):
-    """Review 12-16: every line to the person was exempt, so an unprompted speak_up to the person
+    """Review 12-16: every line to the person was exempt, so an unprompted line to the person
     had no limit at all. Only a reply to a line of the person's is exempt now."""
     policy, log = setup(tmp_path)
     day = "1941.06.01"
@@ -192,7 +192,7 @@ def test_m1_a_moving_game_date_does_not_reset_the_counters(tmp_path):
 
 
 def test_m1_dated_and_undated_lines_share_one_window(tmp_path):
-    """Review 12-16: undated lines (chat_once) and dated ones (speak_up) counted apart, each
+    """Review 12-16: undated lines (chat answers) and dated ones (speak turns) counted apart, each
     against its own kind, and never added up."""
     policy, log = setup(tmp_path)
     assert post_if_ok(policy, log, "SOV", "ITA", "an undated line to Rome", None)[0]

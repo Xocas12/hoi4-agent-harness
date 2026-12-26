@@ -964,17 +964,6 @@ def pick_body(tag: str, args: dict) -> str:
     return " ".join(branches) + " else = { set_variable = { llmb_mb_ok = 2 } }"
 
 
-def pick_args(index, kind: str, item_id: str | None, tag: str | None = None) -> dict:
-    """``{"kind", "row", "hold"}`` of a pick post: ``item_id`` None or "" releases the hold (row 0,
-    hold 0). ValueError for a kind without the pick gate or an entry outside the table."""
-    if kind not in PICK_KINDS:
-        raise ValueError(f"{kind} has no pick gate; known: {', '.join(PICK_KINDS)}")
-    if not item_id:
-        return {"kind": kind_number(kind), "row": 0, "hold": 0}
-    row = want_args(index, kind, item_id, "only", tag=tag)["row"]
-    return {"kind": kind_number(kind), "row": row, "hold": 1}
-
-
 def _live_ops():
     from .mb_ops import VALUE_TABLE, Arg, LiveOp
 

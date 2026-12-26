@@ -56,8 +56,9 @@ ORDERS: dict[str, Order] = {
     "trade_embargo": Order(
         "Embargo a country's trade, or lift your embargo (lift: true), as the diplomacy screen "
         "does: an embargo costs 100 political power and needs the target to have generated 30 "
-        "world tension (EMBARGO_COST, EMBARGO_THREAT_THRESHOLD); lifting it is free. Waits "
-        "until both hold.",
+        "world tension (EMBARGO_COST, EMBARGO_THREAT_THRESHOLD), both scaled by your "
+        "embargo_cost_factor and embargo_threshold_factor (a democracy pays 50 and needs 15, a "
+        "fascist country pays 200); lifting it is free. Waits until both hold.",
         _schema({**_TARGET, "lift": {"type": "boolean"}}, ["target"])),
     "recall_volunteers": Order(
         "Bring home the volunteers you have serving a country, as the diplomacy screen does. "

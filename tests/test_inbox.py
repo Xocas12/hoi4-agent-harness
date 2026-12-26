@@ -98,8 +98,8 @@ def test_the_mod_ships_the_empty_inbox_and_fires_it_daily_for_the_human():
         assert (REPO_MOD / rel).read_text(encoding="utf-8").replace("\r\n", "\n") == text
     hook = (REPO_MOD / "common" / "on_actions" / "llm_bridge_on_actions.txt").read_text(encoding="utf-8")
     block = hook[hook.index("on_daily"):hook.index("on_weekly")]
-    assert ("limit = { llm_bridge_is_harness = yes }\n\t\t\t\tcountry_event = { id = llmb_inbox.1 }"
-            in block)
+    assert ("limit = { llm_bridge_is_harness = yes llm_bridge_inbox_on = yes }\n"
+            "\t\t\t\tcountry_event = { id = llmb_inbox.1 }" in block)
     assert native.installed_mod_problems(REPO_MOD) == []
 
 

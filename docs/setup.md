@@ -59,7 +59,7 @@ with the API keys in that process's environment (`ANTHROPIC_API_KEY`, `OPENAI_AP
 
 ### The same thing as flags
 
-Every field has a flag. `hoi4-harness start --setup FILE` and the flags below mean the same run (`Setup.native_args()` prints the flags for a file; tests assert the two build the same configuration). A flag beats the file.
+Every field has a flag. `hoi4-harness start --setup FILE` and the flags below mean the same run (tests assert the two build the same configuration). A flag beats the file.
 
 | Window field | Flag |
 |---|---|
