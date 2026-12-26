@@ -66,6 +66,7 @@ from . import (
     chat_facts,
     goal_review,
     manpower_words,
+    pace,
     plan_commit,
     plan_readback,
     prelook,
@@ -244,6 +245,11 @@ _CTL = re.compile(r"LLMB\|v\d+\|ctl\|state=(?P<state>\d+)\|to=(?P<to>[A-Z0-9]{3}
                   r"(?:\|owner=(?P<owner>[A-Z0-9]{3}))?")
 #: evt kinds that are a war or a relations change (baked._WAR_KINDS): a speak-first turn too.
 _RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
+
+
+def _urgent(alerts) -> bool:
+    """Did an urgent alert (severity 3) wake this: what a paced clock hold holds for (#647)."""
+    return any(getattr(a, "severity", 0) >= alerts_mod.URGENT for a in alerts or ())
 
 
 @dataclass
@@ -1589,7 +1595,7 @@ class Responder:
                 hour, still = now, time.monotonic()
         return hour
 
-    def _hold_early(self, why: str) -> str | None:
+    def _hold_early(self, why: str, urgent: bool = False) -> str | None:
         """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
         thread gets to it. The job's own begin takes this hold over. Returns game.log's newest
         hour as it was before the pause was posted: the wake row's ``hour``, which a row written
@@ -1601,7 +1607,8 @@ class Responder:
         if hold.mark_fn is None:
             hold.mark_fn = self.mark
         try:
-            hold.begin(why[:160], early=True)
+            # ``urgent`` goes to a paced hold only (pace.PacedHold, #647): it holds for nothing else
+            pace.begin(hold, why[:160], early=True, urgent=urgent)
         except Exception as exc:  # noqa: BLE001 - the wake goes on without the hold
             self._log(f"responder {self.tag}: early clock hold: {type(exc).__name__}: {exc}")
         return seen
@@ -3314,7 +3321,7 @@ class Responder:
                 return self._plan_job(job)
             if hold.mark_fn is None:
                 hold.mark_fn = self.mark
-            hold.begin("; ".join(job.reasons[:2])[:160])
+            pace.begin(hold, "; ".join(job.reasons[:2])[:160], urgent=_urgent(job.alerts))
             try:
                 return self._plan_job(job)
             finally:
@@ -3833,7 +3840,8 @@ class Responder:
             # The pause is posted here, where the trigger is first seen, before a mark is
             # written or the job's thread starts (#481).
             seen_hour = self._hold_early("something happened in the game: "
-                                         + "; ".join(a.text for a in woke[:2]))
+                                         + "; ".join(a.text for a in woke[:2]),
+                                         urgent=_urgent(woke))
         if alerts:
             self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
@@ -4009,7 +4017,8 @@ class Responder:
         seen_hour = None
         if woke:
             seen_hour = self._hold_early("something happened in the game: "
-                                         + "; ".join(a.text for a in woke[:2]))
+                                         + "; ".join(a.text for a in woke[:2]),
+                                         urgent=_urgent(woke))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:
