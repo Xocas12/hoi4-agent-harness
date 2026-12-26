@@ -1,0 +1,3 @@
+SWE_reach_category = {
+	allowed = { original_tag = SWE }
+}

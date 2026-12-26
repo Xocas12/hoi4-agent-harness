@@ -1,0 +1,28 @@
+@SWE_LEVY_COST = 35
+
+SWE_reach_category = {
+	SWE_levy_constant = {
+		cost = @SWE_LEVY_COST
+		complete_effect = { add_manpower = 1000 }
+	}
+	SWE_reform_variable = {
+		cost = SWE_reform_cost
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_reform_var_prefix = {
+		cost = var:SWE_reform_cost
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_reform_default = {
+		cost = SWE_reform_cost?50
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_reform_maths = {
+		cost = "[?SWE_reform_cost|0]"
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_levy_unknown_constant = {
+		cost = @SWE_NOT_DEFINED
+		complete_effect = { add_stability = 0.01 }
+	}
+}
