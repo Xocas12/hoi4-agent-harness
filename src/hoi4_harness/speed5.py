@@ -333,6 +333,7 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
             desk[str(d.get("kind"))] += 1
     hours_wall = counted / 3600 if counted else 0.0
     return {
+        "events": event_counts(decisions or []),
         "wall_s": round(counted, 1), "down_s": round(down, 1),
         "game_days": round(span_h / 24, 1), "game_years": round(years, 3),
         "free_s": round(free_s, 1), "free_days_per_s": round(free_h / 24 / free_s, 3) if free_s else None,
@@ -368,6 +369,25 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "target": {"held_share": TARGET_HELD_SHARE, "hold_max_s": TARGET_HOLD_MAX_S,
                    "urgent_median_h": TARGET_URGENT_MEDIAN_H},
     }
+
+
+def event_counts(decisions: list[dict]) -> dict:
+    """The country's events that fired, from decisions.jsonl (#667): ``llm`` fired with the LLM's
+    answer standing, ``ai`` taken by the game's AI with none; ``repeat_llm`` / ``repeat_ai`` the
+    same for firings of an id that had fired before (the after-the-fact answer covers those)."""
+    seen: set[str] = set()
+    out = {"fired": 0, "llm": 0, "ai": 0, "repeat": 0, "repeat_llm": 0, "repeat_ai": 0}
+    for d in decisions:
+        if d.get("kind") != "events" or not d.get("event") or "taken" not in str(d.get("what", "")):
+            continue
+        ident, mine = str(d["event"]), d.get("llm") is not None
+        out["fired"] += 1
+        out["llm" if mine else "ai"] += 1
+        if ident in seen:
+            out["repeat"] += 1
+            out["repeat_llm" if mine else "repeat_ai"] += 1
+        seen.add(ident)
+    return out
 
 
 def country_dirs(run: Path) -> list[Path]:
@@ -474,6 +494,11 @@ def text(rep: dict[str, dict]) -> str:
             y = m["per_game_year"]
             lines.append(f"  per game year: {y['plan_turns']:g} planning turns, {y['holds']:g} holds, "
                          f"{y['desk_answers']:g} desk answers")
+        ev = m.get("events") or {}
+        if ev.get("fired"):
+            lines.append(f"  events fired: {ev['fired']}, the LLM's answer {ev['llm']}, the game's AI "
+                         f"{ev['ai']} ({100 * ev['llm'] / ev['fired']:.0f}% the LLM's); ids firing "
+                         f"again: {ev['repeat']}, of those the LLM's {ev['repeat_llm']}")
         missed = verdict(m)
         lines.append("  target: " + ("met" if not missed else "missed: " + "; ".join(missed)))
         lines.append("")
