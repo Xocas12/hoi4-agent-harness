@@ -1795,8 +1795,48 @@ class Responder:
         return {k: v for k, v in got.items() if isinstance(v, dict)}
 
     def _faction_members(self) -> dict[str, list[str]]:
-        return {c: list(row.get("members") or []) for c, row in self.factions.all().items()
-                if isinstance(row, dict)}
+        got = {c: list(row.get("members") or []) for c, row in self.factions.all().items()
+               if isinstance(row, dict)}
+        return got or self._start_factions()
+
+    def _start_factions(self) -> dict[str, list[str]]:
+        """The factions of the save this session was loaded from, while no save of this session
+        has been read (the factions file is then another session's and is not read). Rehearsal
+        10, leg 2: the save watch had not finished a pass in an hour, and GER's line asking ROM,
+        HUN and ITA to keep pressure on the Soviets was refused ("faction:axis: no faction by that
+        id") though the save it was loaded from had the Axis with all three in it."""
+        from . import world as W
+        from .adapters.savegame import save_bytes, save_date, save_files
+        from .chat import _norm, save_factions
+
+        campaign = getattr(W, "CAMPAIGN", None)
+        day = campaign.loaded() if campaign is not None else None
+        watch = getattr(getattr(self, "sight", None), "watch", None)
+        save_dir = getattr(watch, "save_dir", None)
+        if not day or save_dir is None:
+            return {}
+        cached = getattr(self, "_start_factions_got", None)
+        if cached is not None and cached[0] == day:
+            return cached[1]
+        out: dict[str, list[str]] = {}
+        try:
+            slack = campaign.start_slack()
+            for path, _mtime in save_files(Path(save_dir)):
+                head = W._head(path)
+                m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
+                if not m or not W.started_from(save_date(m.group(1)), day, slack):
+                    continue
+                found = save_factions(save_bytes(path))
+                out = {_norm(FACTION + ident): row["members"] for ident, row in found.items()}
+                if out:
+                    self._log(f"responder {self.tag}: factions from {path.name} (no save of this "
+                              "session read yet)")
+                break
+        except Exception as exc:  # noqa: BLE001 - without it the lines are checked as before
+            self._log(f"responder {self.tag}: start save factions: {exc}")
+            return {}
+        self._start_factions_got = (day, out)
+        return out
 
     def _faction_route(self, messages, members: dict[str, list[str]]) -> list:
         """Lines to a faction channel the world picture does not have go to ours. Rehearsal 7
