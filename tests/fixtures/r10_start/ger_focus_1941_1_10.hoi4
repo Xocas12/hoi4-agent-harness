@@ -1,0 +1,13 @@
+HOI4txt
+date="1941.1.10.21"
+countries={
+	GER={
+		focus={
+			completed="GER_army_indoctrination"
+			completed="GER_befriend_japan"
+			progress=68
+			current="GER_innovative_warfare"
+			paused=no
+		}
+	}
+}
