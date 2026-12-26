@@ -95,7 +95,7 @@ Write the answers in a `note`, one line each. Leaving a lever to the game's AI i
   - Equipment unproduced is equipment unreinforced: a large army without the factories behind it is a hollow one.
 - **The core trade-off.** Factories built early compound; factories built late come too late. The longer the peace, the more building pays. The nearer the war, the more each civilian factory should have been a military one. Know when your war starts.
 - **Research.**
-  - Each slot researches one tech at a time. Techs ahead of their year cost much more; techs behind it cost less.
+  - Each slot researches one tech at a time. Techs ahead of their year research much slower; a tech past its year gets no discount, it simply loses the penalty.
   - Industry and construction techs pay back across everything, so they come early. Then equipment you actually produce, the doctrine you committed to, and air.
   - Research nothing you will not build. An idle slot is the most common waste in the game.
 - **Manpower.** Conscription laws set how much of the population can be drafted. Losses drain it. Training divisions holds manpower before they reach the front.
@@ -240,7 +240,7 @@ What control gates:
 
 ## Research and doctrines
 
-- **Cost and ahead of time.** A technology has a base cost and a year. Researching it before its year multiplies the cost, and researching it after lowers it. A late tech is a bargain, an early tech is a gamble.
+- **Cost and ahead of time.** A technology has a base cost and a year. Researching it before its year slows it by the ahead-of-time penalty, which shrinks as the year approaches; from its year on it costs the base, with no discount for being late. Waiting for the year saves the penalty, and an early tech is a gamble.
 - **Research slots** are the scarce item. Fill each with something you will build in this war. A slot left idle banks only a small amount of progress.
 - **Sharing.** Factions can share research, and licensing equipment gives a bonus to the research it matches.
 - **Doctrines.** Each branch has a grand doctrine you commit to. You earn **mastery** by training and fighting with units of that branch, and you spend it on subdoctrine rewards. Doctrines change what the army is good at. Choose one that matches the templates you can produce, not the other way round.
@@ -449,7 +449,7 @@ Each number below was read from the 1.20 install (`common/defines/00_defines.lua
 - **Scientists.** Hiring costs 25, 50, 75, then 100 political power depending on how many you already have free (`RECRUIT_SCIENTIST_COST`). Levelling up needs 100, 100, 300, 700 and 1500 experience for the successive levels, and the level sets a progress modifier: -100% at level 0, -5% at level 1, then +5%, +10%, +15% and +25% at the top (`SCIENTIST_SKILL_LEVEL_THRESHOLDS`, `SCIENTIST_SKILL_LEVEL_SPEED_MODIFIER`). A new scientist has a 35% chance of a trait. Unassigning one takes 10 days (`DAYS_TO_REMOVE_SCIENTIST`).
 - **Projects.** A prototype phase needs 100 progress points (`PROTOTYPE_PHASE_MAX_PROGRESS`). Full speed needs 3 supply in the facility's province and the floor is 20% of speed (`NEEDED_SUPPLY_FOR_FULL_SPEED_PROJECT`, `MINIMUM_PROJECT_SPEED_FACTOR_FROM_SUPPLY`). A cancelled project takes 10 days to stop and dismantling a facility takes 100 (`DEFAULT_STOP_PROJECT_DAYS`, `DISMANTLE_FACILITY_DAYS`). A captured facility passes 20% of its progress to the captor (`PROJECT_CAPTURE_GAIN_RATIO`).
 - **Faction share.** A faction can run at most 3 projects and a facility can have 3 supportive scientists (`MAX_PROJECT_COUNT` in `NFactions`, `AMOUNT_OF_SUPPORTIVE_SCIENTISTS`).
-- **MIOs.** A design team on a matching tech gives +5% research speed and costs 0.1 political power a day (`DESIGN_TEAM_RESEARCH_BONUS`, `ASSIGN_DESIGN_TEAM_PP_COST_PER_DAY`). The first size-up needs 700 funds (`FUNDS_FOR_SIZE_UP`) and gives 1 trait point.
+- **MIOs.** A design team on a matching tech gives +5% research speed and costs 0.1 political power a day (`DESIGN_TEAM_RESEARCH_BONUS`, `ASSIGN_DESIGN_TEAM_PP_COST_PER_DAY`). Each size-up needs 700 plus 100 times (size + 1) to the power 1.8 funds, so 800 for the first, about 1,050 for the second and rising (`FUNDS_FOR_SIZE_UP`, `FUNDS_FOR_SIZE_UP_LEVEL_FACTOR`, `FUNDS_FOR_SIZE_UP_LEVEL_POW`), and each gives 1 trait point (`UNLOCKED_TRAITS_PER_SIZE_UP`).
 
 ### Research and doctrine
 - **Tech cost.** Base 110, with a year-ahead penalty factor of 2 (`BASE_TECH_COST`, `BASE_YEAR_AHEAD_PENALTY_FACTOR`). A slot can bank 30 research points (`BASE_RESEARCH_POINTS_SAVED`). License production gives +20% research on that tech (`LICENSE_PRODUCTION_TECH_BONUS`). Tech sharing gives up to +50% (`MAX_TECH_SHARING_BONUS`).
