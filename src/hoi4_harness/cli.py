@@ -1243,24 +1243,52 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
-        try:
-            while True:
-                try:
-                    responder.tick()
-                except Exception as exc:          # a failed call must not end the chat
-                    say(f"chat: {type(exc).__name__}: {exc}")
-                    time.sleep(10)
-                # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
-                # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
-                responder.kick.wait(TICK_S)
-        except KeyboardInterrupt:
-            return 0
-        finally:
-            if desk is not None:
-                desk.stop()
-            responder.close()
-            if link is not None:
-                link.stop()
+        return _run_responder(responder, Path(run_dir), say, desk=desk, link=link, tick_s=TICK_S)
+
+
+def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:
+    """The responder's tick loop until Ctrl+C or play-ai's quit file (#679), then ``close()``:
+    the clock hold is released, the claude sessions closed, typing cleared. play-ai starts the
+    responders with no console, so Ctrl+C never reaches them; its ``finish()`` writes
+    ``<run_dir>/responder.quit`` and waits before it terminates one."""
+    from .responder_watch import QUIT_FILE
+
+    quit_file = Path(run_dir) / QUIT_FILE
+    quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
+    try:
+        while True:
+            try:
+                responder.tick()
+            except Exception as exc:          # a failed call must not end the chat
+                say(f"chat: {type(exc).__name__}: {exc}")
+                if _wait_or_quit(threading.Event(), quit_file, 10.0):
+                    break
+            # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
+            # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
+            if _wait_or_quit(responder.kick, quit_file, tick_s):
+                break
+        say("play-ai asked this responder to stop: closing (#679)")
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if desk is not None:
+            desk.stop()
+        responder.close()
+        if link is not None:
+            link.stop()
+        quit_file.unlink(missing_ok=True)
+
+
+def _wait_or_quit(event, quit_file: Path, seconds: float, step: float = 0.5) -> bool:
+    """Wait up to ``seconds`` for ``event``; True as soon as ``quit_file`` exists."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if quit_file.exists():
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0 or event.wait(min(step, left)):
+            return quit_file.exists()
 
 
 def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | None:
