@@ -33,6 +33,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import speed5
+
 PASS, FAIL, NOT_EXERCISED, MANUAL, INFO = "pass", "fail", "not-exercised", "manual", "info"
 VERDICTS = (PASS, FAIL, NOT_EXERCISED, MANUAL, INFO)
 
@@ -610,32 +612,62 @@ def _apply(r: Run, ident: str, title: str) -> Result:
 
 @clause("clock", "how much of the wall time the harness held the clock")
 def _share(r: Run, ident: str, title: str) -> Result:
-    spans = []
+    # Holds are paired by hold name (speed5.holds_of): a desk hold begins inside a plan hold, and
+    # pairing each begin with the next end of any name read 42% where 85.5% was held (#644).
+    spans, why = [], {}
     for tag in r.tags():
-        for h in _holds_of(r, tag):
-            if "end" in h:
-                spans.append((h["begin"], h["end"]))
+        for h in speed5.holds_of(r.rows(tag, "timeline.jsonl")):
+            if h.own:
+                continue
+            spans.append((h.begin, h.end))
+            key = re.sub(r"\d+", "N", h.why)[:60]
+            why[key] = why.get(key, 0) + 1
     if not spans:
         return Result(ident, title, NOT_EXERCISED, ["no clock hold in timeline.jsonl"])
-    spans.sort()
-    merged = [list(spans[0])]
-    for a, b in spans[1:]:
-        if a <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], b)
-        else:
-            merged.append([a, b])
-    held = sum(b - a for a, b in merged)
-    total = spans[-1][1] - spans[0][0]
-    why: dict[str, int] = {}
-    for tag in r.tags():
-        for h in _holds_of(r, tag):
-            key = re.sub(r"\d+", "N", h["why"])[:60]
-            why[key] = why.get(key, 0) + 1
+    held = speed5.total(spans)
+    total = max(b for _a, b in spans) - min(a for a, _b in spans)
     top = sorted(why.items(), key=lambda kv: -kv[1])[:4]
     return Result(ident, title, INFO,
                   [f"{len(spans)} holds; held {held / 60:.0f} of {total / 60:.0f} wall minutes "
                    f"({100 * held / total if total else 0:.0f}%)",
                    "most common reasons: " + "; ".join(f"{k} x{v}" for k, v in top)])
+
+
+def _speed5(r: Run) -> list[tuple[str, dict]]:
+    out = []
+    for tag in r.tags():
+        rows = r.rows(tag, "timeline.jsonl")
+        if rows:
+            out.append((tag, speed5.measure(rows)))
+    return out
+
+
+@clause("#644a", f"speed 5: the harness holds the clock at most {100 * speed5.TARGET_HELD_SHARE:.0f}% "
+                 "of the wall time")
+def _speed5_share(r: Run, ident: str, title: str) -> Result:
+    runs = [(t, m) for t, m in _speed5(r) if m["held_share"] is not None]
+    if not runs:
+        return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl with wall time in it"])
+    ev = [f"{t}: {m['holds']} holds, held {m['held_s'] / 60:.1f} of {m['wall_s'] / 60:.1f} wall minutes "
+          f"({100 * m['held_share']:.1f}%): paused {m['paused_s'] / 60:.1f}, slowed {m['slowed_s'] / 60:.1f}"
+          + (f"; free at {m['free_days_per_s']:g} game days a wall second" if m["free_days_per_s"] else "")
+          for t, m in runs]
+    bad = any(m["held_share"] > speed5.TARGET_HELD_SHARE for _t, m in runs)
+    return Result(ident, title, FAIL if bad else PASS, ev)
+
+
+@clause("#644b", f"speed 5: no single clock hold is longer than {speed5.TARGET_HOLD_MAX_S:.0f} s")
+def _speed5_longest(r: Run, ident: str, title: str) -> Result:
+    runs = _speed5(r)
+    if not runs:
+        return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl"])
+    if not any(m["holds"] for _t, m in runs):
+        return Result(ident, title, PASS, ["no clock hold in timeline.jsonl"])
+    ev = [f"{t}: longest {m['longest_s']:.0f} s, {m['over_target']} of {m['merged']['n']} over "
+          f"{speed5.TARGET_HOLD_MAX_S:.0f} s (median {m['merged']['median']:g} s, "
+          f"p90 {m['merged']['p90']:g} s)" for t, m in runs]
+    bad = any(m["longest_s"] > speed5.TARGET_HOLD_MAX_S for _t, m in runs)
+    return Result(ident, title, FAIL if bad else PASS, ev)
 
 
 # --- chat -------------------------------------------------------------------------------------------
