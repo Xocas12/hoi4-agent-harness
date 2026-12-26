@@ -73,6 +73,7 @@ class Country:
     volunteers_sent: int = 0
     volunteer_theatres: set[str] = field(default_factory=set)
     focus: str = ""
+    focus_progress: float | None = None
     completed: list[str] = field(default_factory=list)
     #: Spirits and laws (the save's ``ideas``), timed ones' days left, dynamic modifiers' values.
     ideas: list[str] = field(default_factory=list)
@@ -313,6 +314,11 @@ class _Reader:
             self.country(tag).ruling_party = _text(value)
         elif depth == 3 and path[2] == "focus" and key == "current":
             self.country(tag).focus = _text(value)
+        elif depth == 3 and path[2] == "focus" and key == "progress":
+            try:
+                self.country(tag).focus_progress = float(_text(value))
+            except ValueError:
+                pass
         elif depth == 3 and path[2] == "focus" and key == "completed":
             self.country(tag).completed.append(_text(value))
         # The spirits sit in the country's politics block (countries/SOV/politics/ideas).
@@ -1182,7 +1188,15 @@ class WorldWatch:
         with self._lock:
             if self._seen is None:
                 return None
-            return list(self._completed), self._current
+            from .adapters.savegame import save_date
+            from .decisions import FocusPicture
+
+            world = getattr(self, "_world", None)
+            own = world.countries.get(self.me) if world is not None else None
+            dated = getattr(world, "date", None)
+            return FocusPicture(list(self._completed), self._current,
+                                getattr(own, "focus_progress", None),
+                                save_date(dated) if dated else None)
 
     def query(self, view: str, ident: str | None) -> dict:
         """One screen, from the cache when it was rendered for this save already."""
