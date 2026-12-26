@@ -626,6 +626,13 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 2
 
 
+def cmd_soak(args: argparse.Namespace) -> int:
+    """``soak``: a game from a save to an end date in as many legs as it takes (#654)."""
+    from . import soak
+
+    return soak.main(args.rest)
+
+
 def cmd_bench_live(args: argparse.Namespace) -> int:
     """``bench-live``: the LLM against the plain game AI over seeds, with no input (#572)."""
     from . import bench_live
@@ -3881,6 +3888,13 @@ def build_parser() -> argparse.ArgumentParser:
              "(docs/benchmark.md)")
     bl.add_argument("rest", nargs=argparse.REMAINDER)
     bl.set_defaults(func=cmd_bench_live)
+    sk = sub.add_parser(
+        "soak", add_help=False,
+        help="play a game from a save to an end date in as many legs as it takes, unattended and "
+             "with no input: play-ai --continue-save per leg, the next leg from the autosave when "
+             "the game exits or stalls, a speed-5 report (#654, docs/speed5.md): plan, run, report")
+    sk.add_argument("rest", nargs=argparse.REMAINDER)
+    sk.set_defaults(func=cmd_soak)
 
     nt = sub.add_parser(
         "night", help="keep a campaign going unattended: resume after every recoverable stop, "

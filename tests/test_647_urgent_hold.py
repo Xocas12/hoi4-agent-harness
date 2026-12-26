@@ -328,3 +328,19 @@ def test_647_the_session_records_how_it_holds():
 
     assert '"clock_hold": self.clock_hold' in inspect.getsource(play_session.Session)
     assert SimpleNamespace  # the helper import above is used by _baked_args
+
+
+def test_647_the_speed_5_report_counts_the_turns_made_with_the_game_running():
+    from hoi4_harness import speed5
+
+    rows = [{"ts": 10.0, "kind": "wake", "hour": "1939.09.01.00"},
+            {"ts": 11.0, "kind": "clock_hold", "hold": "ger-plan", "step": "skip", "reason": "not urgent",
+             "early": True},
+            {"ts": 12.0, "kind": "clock_hold", "hold": "ger-plan", "step": "skip", "reason": "not urgent",
+             "early": False},
+            {"ts": 50.0, "kind": "clock_hold", "hold": "ger-plan", "step": "skip", "reason": "budget",
+             "early": False},
+            {"ts": 100.0, "kind": "wake", "hour": "1939.09.02.00"}]
+    m = speed5.measure(rows)
+    assert m["unheld"] == {"not urgent": 1, "budget": 1} and m["holds"] == 0 and m["held_share"] == 0.0
+    assert "planning turns made with the game running: 2 (budget 1, not urgent 1)" in speed5.text({"GER": m})
