@@ -37,6 +37,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import lockfile
 from .home import home_dir
 
 log = logging.getLogger(__name__)
@@ -220,19 +221,20 @@ class FileLock:
         while True:
             try:
                 self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self._fd, str(os.getpid()).encode())
+                # pid and a nonce: a takeover tells this lock from the stale one it judged (#708)
+                os.write(self._fd, f"{os.getpid()} {os.urandom(8).hex()}".encode())
                 return self
             except FileExistsError:
-                try:
-                    age = time.time() - self.path.stat().st_mtime
-                except OSError:
-                    continue                      # released between the two calls: try again
-                if age > LOCK_STALE_SECONDS:
-                    try:
-                        self.path.unlink()
+                now = time.time()
+                judged = lockfile.judge(self.path, LOCK_STALE_SECONDS, now)
+                if judged is not None:
+                    age = now - judged.mtime_ns / 1e9
+                    # Only the file judged stale is removed, in one step: a waiter that judged
+                    # the same file a moment later finds it gone, not the next holder's (#708).
+                    if lockfile.take_over(self.path, judged):
                         log.warning("chat: broke a stale lock %s (%.0f s old)", self.path, age)
-                    except OSError:
-                        pass
+                    else:
+                        time.sleep(delay)
                     continue
                 if self.clock() - start > self.timeout:
                     raise TimeoutError(f"chat: {self.path} stayed locked for {self.timeout:.0f} s") from None
