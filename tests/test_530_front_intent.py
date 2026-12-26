@@ -390,8 +390,11 @@ def test_530_without_a_dll_a_confirmed_layout_or_a_save_the_mod_route_carries_it
     t = Transport()
     desk, posted, _ = make_desk(tmp_path / "b", None, transport=t)
     ok, text = desk.call(move)
-    assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "no fresh save" in text
+    # #639: it waits for a save (bounded), then the mod route carries it with the reason logged
+    assert flags(posted) == [(1, "thin"), (3, "reinforce")] and "wait for a save" in text
     assert desk.tick() == [] and t.sent == []
+    assert desk.tick(1000 + front_intent.WAIT_HOURS + 1) == [] and t.sent == []
+    assert desk.book.at(1).route == "mod" and "for a save" in rows(tmp_path / "b", "intent")[-1]["route_why"]
     # a layout only read off the executable (status static): refused unless the rig says so
     unproven = copy.deepcopy(LAYOUTS)
     for name in tactical.COMMANDS.values():

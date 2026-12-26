@@ -4,7 +4,10 @@ The model states an operational intent (front_intent.py): move N divisions from 
 another, pull back from a salient. This module turns one into unit orders and posts them as the
 commands the game's AI and the UI post for the same thing (docs/unit-commands.md):
 ``CStrategicRedeploymentCommand`` for a move between states that do not touch (the rail move a
-player gives), ``CMoveCommand`` for a move into a neighbouring state.
+player gives), ``CMoveCommand`` for a move into a neighbouring state. When the game's own check
+refuses a redeployment (its strategic path search finds no route, as for every target on the
+front in rehearsal 10), the division is asked again in a later hour as a ``CMoveCommand`` to the
+same province, and the intent's other orders go that way too (#660, ``as_march``).
 
 Where the handles come from. A division is named by the ``{type, id}`` pair the save writes
 (``division={ id={ id=256 type=51 } ...``, world.Division.key ``"<id>:<type>"``). Nothing is read
@@ -20,7 +23,7 @@ Limits (docs/llm-control-design.md), held here and nowhere else:
   fight for it: ``outcomes`` reports it, and the mod-route steering (front_orders ``withdraw``,
   ``thin``, ``reinforce``) is what makes the AI's allocator agree with the move;
 * nothing here pauses the game or changes its speed: the only commands it can build are the two
-  in ``COMMANDS``.
+  in ``COMMANDS``, and the route's ``save_now`` posts ``CAutosave`` (#639).
 
 The caps are kept in ``<run_dir>/micro_budget.json``, so a restart inside an hour does not
 start a second budget, and the hour only moves forward (``HourBudget``). An order over a limit
@@ -49,6 +52,8 @@ NAME = "tactical"
 REDEPLOY, MOVE = "redeploy", "move"
 #: order kind -> the command class it is posted as. The controller builds nothing else.
 COMMANDS = {REDEPLOY: "CStrategicRedeploymentCommand", MOVE: "CMoveCommand"}
+#: The one other command the route posts: an autosave, so a fresh save names the divisions (#639).
+SAVE_COMMAND = "CAutosave"
 #: Intent actions that carry unit orders (the rest are postures the game's AI carries out).
 UNIT_ACTIONS = ("move", "pull_back")
 #: Seconds channel_post waits for the DLL's ack line.
@@ -266,7 +271,28 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple
     kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
     reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
               f"(intent {intent.id})")
-    return [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]], None
+    out = [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]]
+    return [as_march(o, intent) for o in out], None
+
+
+def as_march(order: UnitOrder, intent) -> UnitOrder:
+    """``order`` as a ``CMoveCommand`` to the same province when the game's own check has refused
+    a strategic redeployment of ``intent`` (``intent.march``, #660); otherwise ``order``.
+
+    Why the whole intent and not only the refused division: the redeployment's check
+    (``CUnitStrategicMoveAction``, vtable slot 10, 0x12ca140) tests the handle, that the province
+    exists, then asks the strategic path search (0x12c8ec0 -> 0xe9e5e0) for a route from where
+    the division stands to the province. In rehearsal 10 every refused target bordered provinces
+    the enemy controlled, while the same divisions took ``CMoveCommand``, whose check asks only
+    the unit's can-move test of the target. The refusal follows the destination, which the
+    intent's divisions share (docs/unit-commands.md, "Why the redeployment was refused")."""
+    if order.kind != REDEPLOY or not getattr(intent, "march", None):
+        return order
+    first = intent.march[0]
+    why = ("the game refused it" if order.division == first
+           else f"the game refused the redeployment of {first}")
+    return UnitOrder(order.division, order.province, MOVE, order.intent,
+                     f"{order.reason}; as a march: {why} as a strategic redeployment")
 
 
 #: plan's reason when nothing more can be ordered for an intent: it is finished.
@@ -312,7 +338,8 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                   layouts: dict | None = None,
                   sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic,
-                  why: Callable[[], str | None] | None = None) -> Callable[[dict], object]:
+                  why: Callable[[], str | None] | None = None,
+                  saves: Path | None = None) -> Callable[[dict], object]:
     """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
     cmdchannel.CommandChannel. ``live`` and ok: the session took the command; ``guard``: the
     command's own validity check refused it; ``plan``: the route cannot carry it (not ready, a
@@ -323,7 +350,13 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
     what a play-ai session has: the DLL is attached when the game has settled, and again after a
     relaunch). ``why()`` says why that callable gave None. ``route.why_not()`` is the reason no
     unit order can go out now (None when one can), asked by the front desk before it promises
-    the model direct orders."""
+    the model direct orders.
+
+    ``route.saves`` is the folder the game writes its saves to (None: not known), and
+    ``route.save_now()`` asks the game for an autosave over the same channel (``CAutosave``,
+    confirmed in the rig: ``autosave.hoi4`` within about 2 s, also while paused). The front desk
+    reads the own divisions from such a save when no fresh one is on disk (#639, own_units.py).
+    It is not a unit order and does not count against the caps; it never pauses the game."""
     from .. import cmdchannel
     from ..baked import Delivered
 
@@ -383,7 +416,16 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
             return "the command DLL in the game is not ready (signatures unmatched or no ready line)"
         return None
 
+    def save_now() -> int:
+        """Post ``CAutosave`` (flag 1) and return its sequence number; NotReady or ValueError
+        when it cannot be sent. The ack is not waited for: the save on disk is the answer."""
+        built = cmdchannel.recipe_for(SAVE_COMMAND, layouts=layouts, allow_static=allow_static,
+                                      flag=1)
+        return resolve().post(built)
+
     route.why_not = why_not
+    route.save_now = save_now
+    route.saves = Path(saves) if saves is not None else None
     return route
 
 
@@ -501,6 +543,8 @@ class Controller:
                 if self.budget.refusal(hour, order.division) is not None:
                     waiting += 1
                     continue
+                # a redeployment refused earlier in this pass turns the rest into marches (#660)
+                order = as_march(order, intent)
                 posted = self.post(order)
                 if posted.unavailable:
                     # the route, not the division: nothing was sent, nothing counts against the cap
@@ -510,6 +554,10 @@ class Controller:
                 self.budget.spend(hour, order.division)
                 base = {"intent": intent.id, "division": order.division, "province": order.province,
                         "command": COMMANDS[order.kind], "reason": order.reason, "text": posted.text}
+                if order.kind == MOVE and getattr(intent, "march", None):
+                    base["instead_of"] = COMMANDS[REDEPLOY]
+                    if order.division in intent.march:
+                        base["retry"] = True
                 if posted.ok or posted.pending:
                     # no ack is not a refusal: the game may have run it, so it is not sent twice
                     intent.ordered.append(order.division)
@@ -517,9 +565,20 @@ class Controller:
                 else:
                     # spent above: the one-per-division cap keeps it from being asked again this hour
                     intent.tries[order.division] = intent.tries.get(order.division, 0) + 1
+                    extra = {}
+                    march = getattr(intent, "march", None)
+                    if posted.guard and order.kind == REDEPLOY and march is not None:
+                        # #660: the strategic path search found no route. The division is asked
+                        # again in a later hour (one order per division per hour) as a
+                        # CMoveCommand to the same province, and so is the rest of the intent.
+                        # The refusal counts as a try, so MAX_TRIES still bounds every division.
+                        if order.division not in march:
+                            march.append(order.division)
+                        extra["then"] = (f"{COMMANDS[MOVE]} to province {order.province} in a "
+                                         "later hour, and the intent's other orders as marches")
                     rows.append(self._row(hour, "refused by the game" if posted.guard
                                           else "not posted", tries=intent.tries[order.division],
-                                          **base))
+                                          **base, **extra))
                 self.saved()
             if waiting and (intent.id, hour) not in self._deferred:
                 self._deferred.add((intent.id, hour))
