@@ -5,9 +5,10 @@ before it goes out.
 Live 12-25 GER said "hessen's gone" while it held Hessen, and "i'll check the map" without ever
 looking. Asking in the prompt was not enough, so the harness does it:
 
-1. Before the turn, :func:`subjects` finds the states (by name, ``state <id>``, ``p<province>``) and
-   countries the person's lines and the recent thread name, and :class:`TurnLooks` asks the live
-   query (world_sight) about them: one post for up to 8 states, one per country. The answers go
+1. Before the turn, :func:`subjects` finds the states (by name, ``state <id>``, ``p<province>``, or a
+   city in it, city_names.py) and countries the person's lines and the recent thread name, and
+   :class:`TurnLooks` asks the live query (world_sight) about them: one post for up to 8 states,
+   one per country. The answers go
    into the turn's prompt with their as-of, and into the facts the line checks read.
 2. Before each line is sent (responder._send_own), :meth:`TurnLooks.check` looks up any state or
    country the line names that was not looked at this turn, and compares what the line says
@@ -24,6 +25,8 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+
+from . import city_names
 
 #: Most states and countries one turn looks at before it starts (one post of 8 states, then
 #: one per country: about a quarter second each on the live channel).
@@ -70,7 +73,8 @@ def _names(index) -> list[tuple[re.Pattern, int, str]]:
 
 
 def states_in(text: str, index) -> list[int]:
-    """The states ``text`` names: by name, ``state <id>`` or ``p<province>``, in order, once each."""
+    """The states ``text`` names: by name, ``state <id>``, ``p<province>`` or a city in them,
+    in order, once each."""
     found: list[tuple[int, int]] = []
     taken: list[tuple[int, int]] = []
     for pattern, sid, _name in _names(index):
@@ -79,6 +83,9 @@ def states_in(text: str, index) -> list[int]:
                 continue
             taken.append((m.start(), m.end()))
             found.append((m.start(), sid))
+    for start, end, _city, sids in city_names.find(text or "", index):
+        if not any(a < end and start < b for a, b in taken):    # a state name wins (#565)
+            found += [(start, sid) for sid in sids]
     states = getattr(index, "states", None) or {}
     for m in _STATE_ID.finditer(text or ""):
         if not states or m.group(1) in states:
@@ -202,6 +209,8 @@ class TurnLooks:
     #: States answered from the newest save because the live look failed (#545): shown with
     #: their as-of, never used to contradict a drafted line, and not asked for again this turn.
     saved: dict[int, str] = field(default_factory=dict)
+    #: City names the conversation used, as written, and their states (#565).
+    cities: dict[str, tuple[int, ...]] = field(default_factory=dict)
 
     def _look(self, ident: str) -> dict:
         """One look; under the clock hold's peek when the sight has one (#545)."""
@@ -274,7 +283,11 @@ class TurnLooks:
                                False, took, why))
 
     def before(self, texts) -> None:
+        texts = list(texts)
         states, tags = subjects(texts, self.index, self.me)
+        for text in texts:
+            for _start, _end, city, sids in city_names.find(text, self.index):
+                self.cities[city] = sids
         if not states and not tags:
             return
         peeking = getattr(self.sight, "peeking", None)
@@ -307,6 +320,10 @@ class TurnLooks:
                 stale = True
                 out.append(f"- {look.what}: could not be looked at ({look.why or look.as_of}); "
                            f"you have {look.as_of}")
+        # Without this the model has a state's line and a question about a city (#565).
+        for city, sids in self.cities.items():
+            out += [f"- {city} is in state {sid}." for sid in sids
+                    if sid in self.states or sid in self.saved]
         if stale:
             # Rehearsal 9 (#545): a look that failed left only "no live answer", and the reply
             # was "I don't know" about a state the save of that month answered for.

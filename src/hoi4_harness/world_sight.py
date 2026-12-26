@@ -32,6 +32,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import city_names
 from .modlines import _fields
 
 MODULE = "world_sight"
@@ -479,7 +480,9 @@ class LiveSight:
             return int(part) if (not states or part in states) else None
         resolve = getattr(self.index, "resolve_state", None)
         info = resolve(part) if resolve else None
-        return int(info.id) if info is not None else None
+        if info is not None:
+            return int(info.id)
+        return city_names.state_of(part, self.index)     # "Paris": its state (#565)
 
     def _name(self, sid) -> str | None:
         info = (getattr(self.index, "states", None) or {}).get(str(sid))
