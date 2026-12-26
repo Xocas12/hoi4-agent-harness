@@ -1077,6 +1077,15 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
     say = say_line
+    from . import control_profile as CP
+
+    # #641: the control profile and what runs underneath it, before the install (the patched
+    # copies follow the profile)
+    profile = _control_profile(args, say)
+    CP.save(run_dir, profile)
+    for line in CP.describe(profile):
+        say(line)
+    mods, strong = _ai_mods_report(profile, user, say)
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
@@ -1096,7 +1105,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first):
+                                               first=first, profile=profile, strong=strong):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
@@ -1155,12 +1164,6 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
-    from . import control_profile as CP
-
-    profile = _control_profile(args, say)
-    CP.save(run_dir, profile)
-    for line in CP.describe(profile):
-        say(line)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
@@ -1177,7 +1180,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
-                          profile=profile)
+                          profile=profile, base_ai=_base_name(mods))
     responder.clock_sweep = held.sweep
     if held.tool is not None:
         held.tool._mark = responder.mark
@@ -1341,6 +1344,34 @@ def _asked_routes(args) -> list[str]:
         return [*profile.route_words(), *profile.unknown_routes]
     return [k.strip().lower() for k in (getattr(args, "command_route", None) or "").split(",")
             if k.strip()]
+
+
+def _ai_mods_report(profile, user, say) -> tuple[list, bool | None]:
+    """The AI mods under the LLM countries (ai_mods.py, #641): their report said line by line,
+    and whether the strong directive weights go on (None: the playset cannot be read)."""
+    from . import ai_mods
+
+    try:
+        found = ai_mods.find(user)
+    except Exception as exc:  # noqa: BLE001 - a report never stops a session
+        say(f"AI mods: not read ({type(exc).__name__}: {exc})")
+        return [], None
+    if found is None:
+        say("AI mods: the launcher's playset could not be read; assuming the game's own AI")
+        return [], None
+    mods, bridge = found
+    for line in ai_mods.report(profile, mods, bridge):
+        say(line)
+    strong = ai_mods.strong_directives(mods, profile)
+    if strong:
+        say("strong directive weights on: an AI mod is underneath and you steer strategy or fronts")
+    return mods, strong
+
+
+def _base_name(mods) -> str | None:
+    from . import ai_mods
+
+    return ai_mods.base_name(mods)
 
 
 def _control_profile(args, say=None):
@@ -1615,6 +1646,29 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     if args.pause_at_end:
         input("Press Enter to close this window.")
     return code
+
+
+def cmd_control(args: argparse.Namespace) -> int:
+    """``control``: the resolved control profile and the AI mod report, read only (#641)."""
+    from . import control_profile as CP
+    from . import paths
+
+    try:
+        profile = _control_profile(args)
+    except CP.ControlError as exc:
+        print(f"control: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
+                          "unproven": sorted(profile.unproven), "unpaired": profile.unpaired,
+                          "route_words": profile.route_words(), "decide": profile.decide()},
+                         indent=1))
+        return 0
+    for line in CP.describe(profile):
+        print(line)
+    user = Path(args.user_dir) if args.user_dir else paths.find_game_dir()
+    _ai_mods_report(profile, user, print)
+    return 0
 
 
 def cmd_clock(args: argparse.Namespace) -> int:
@@ -3536,6 +3590,19 @@ def build_parser() -> argparse.ArgumentParser:
     clock_p.add_argument("--user-dir", dest="user_dir", default=None,
                          help="the game's user folder (default: the session's)")
     clock_p.set_defaults(func=cmd_clock)
+
+    control_p = sub.add_parser(
+        "control", help="print a control profile (#641, docs/control-levels.md) and what the "
+                        "enabled AI mods override against it; starts nothing")
+    control_p.add_argument("--control", default=None, metavar="PRESET,DOMAIN=LEVEL,...")
+    control_p.add_argument("--control-file", dest="control_file", default=None, metavar="PATH")
+    control_p.add_argument("--decide", default=None, metavar="KIND=WHO,...")
+    control_p.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS")
+    control_p.add_argument("--user-dir", dest="user_dir", default=None, metavar="PATH",
+                           help="the game's user folder whose dlc_load.json names the playset "
+                                "(default: found); only read")
+    control_p.add_argument("--json", action="store_true", help="the profile as JSON")
+    control_p.set_defaults(func=cmd_control)
 
     debrief_p = sub.add_parser(
         "debrief", help="after a play-ai game: each AI country says what it was really doing "
