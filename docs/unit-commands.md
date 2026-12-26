@@ -486,7 +486,10 @@ refused by the engine's own check), one per diplomatic send. If the constructors
 found to copy, the block can go back to being a stack local; record the disassembly here when
 that is done.
 
-The other builders pass by reference too and are not changed by #709: `build_event` and
-`build_named` hand the constructor a pointer to a stack `int32_t` tag, and every unit command
-reads its `{type, id}` struct from the recipe's blob, which lives only for the post. CPauseGame
+`build_event` and `build_named` pass the country by reference too, and since #709 follow the
+same rule: a 4-byte block from `operator_new`, null-checked and never freed (one per event
+answer or focus or doctrine pick built), in place of the stack `int32_t` tag they used to
+pass. The hosts in `tests/data/llmb_cmd_desk.c` and `tests/data/llmb_cmd_named.c` check the
+constructor is handed that block. Every unit command still reads its `{type, id}` struct from
+the recipe's blob, which lives only for the post. CPauseGame
 is the one constructor read to copy its argument (the user name, into +0x28).

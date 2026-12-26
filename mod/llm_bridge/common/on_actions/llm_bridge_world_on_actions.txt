@@ -120,9 +120,10 @@ on_actions = {
 	}
 
 	# Why rehearsal 5 logged no peace conference (#390): the hook was right, nothing fired
-	# for GER because no war of GER's ended. A conference opens only when a whole side is out; the
-	# eight countries that capitulated to GER stayed at war with it (surr=100 on the last war
-	# lines of 1942.06.30) while ENG fought on. The one conference of that game, China's on
+	# for GER because no war of GER's ended. A conference opens only when a war ends (a whole side
+	# out, a Conditional Surrender accepted, or an event's scripted ending); the eight countries
+	# that capitulated to GER stayed at war with it (surr=100 on the last war lines of
+	# 1942.06.30) while ENG fought on. The one conference of that game, China's on
 	# 1942.02.14 (seven annexations and a puppet on one tick), had no harness country in it and
 	# the old limit dropped it. Kinds 34/35 in llm_bridge_on_actions.txt stay for the player's own.
 	on_peaceconference_started = {

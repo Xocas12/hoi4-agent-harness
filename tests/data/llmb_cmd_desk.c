@@ -14,7 +14,7 @@ extern char __ImageBase;
 #define T_RVA32(s) ((uint32_t)((uintptr_t)&(s) - (uintptr_t)&__ImageBase))
 uint8_t t_class_byte = 1;
 static int g_posts, g_dtors, g_checks, g_valid = 1;
-static uint32_t g_news[8]; static int g_new_n;
+static uint32_t g_news[8]; static int g_new_n; static void *g_last_new;
 
 /* --- the stand-in engine ------------------------------------------------------------------- */
 typedef struct { void *vt; uint64_t handle; } t_event;                  /* handle at +8 */
@@ -38,17 +38,22 @@ void *t_lookup(void *game, int32_t id) {                /* 0x1f1420's shape */
     for (int i = 0; i < n; i++) if (r[i].id == id) return &r[i];
     return NULL;
 }
-void *t_opnew(uint64_t size) { g_news[g_new_n++ & 7] = (uint32_t)size; return malloc(size); }
+void *t_opnew(uint64_t size) {
+    g_news[g_new_n++ & 7] = (uint32_t)size; return g_last_new = malloc(size);
+}
 
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
 static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
 /* what the constructors were handed */
-static struct { int calls; uint32_t id; void *event; int32_t tag; void *scope; uint32_t option; } g_ev;
+/* heap: the country came in the last block from operator_new, not off build_event's stack (#709) */
+static struct { int calls; uint32_t id; void *event; int32_t tag; void *scope; uint32_t option;
+                int heap; } g_ev;
 void *t_event_ctor(void *obj, uint32_t id, void *event, int32_t *tag, void *scope, uint32_t option) {
     *(void ***)obj = t_vtable;
     g_ev.calls++; g_ev.id = id; g_ev.event = event; g_ev.tag = *tag; g_ev.scope = scope;
+    g_ev.heap = (void *)tag == g_last_new;
     g_ev.option = option;
     return obj;
 }
@@ -128,7 +133,8 @@ int main(int argc, char **argv) {
     event(argv[1], "event.bin", 1, &c);
     post_command(&c);
     CHECK(g_ev.calls == 1 && g_ev.id == 191 && g_ev.event == &ev_a && g_ev.tag == 5
-          && g_ev.scope == &sc_five && g_ev.option == 1 && g_posts == 1 && g_news[0] == 0xf0);
+          && g_ev.scope == &sc_five && g_ev.option == 1 && g_posts == 1 && g_news[0] == 0xf0
+          && g_news[1] == 4 && g_ev.heap);
     /* 3: negatives - each is refused by name before anything is allocated or built */
     int news = g_new_n;
     event(argv[1], "event.bin", 2, &c); c.r.arg[0] = 999;            /* no such record */

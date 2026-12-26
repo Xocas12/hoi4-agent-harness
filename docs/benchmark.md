@@ -130,6 +130,7 @@ help in a live war. Three arms per seed, all from the same start save:
 | `micro` | `--arm llm --control general,strategy=ai,micro=command` | the model's front intents, carried by unit orders (command DLL) beside the steering, with the hold (#733) |
 | `steer` | `--arm llm --control general,strategy=ai` | the same model and instructions, its intents carried by steering alone |
 | `plain` | `--arm plain` | the game's AI, no model |
+| `micro_free` | `--arm llm --control general,strategy=ai,micro=command,nohold=micro` | as `micro`, but each intent's unit orders go out once and no hold pass orders the divisions back (#798) |
 
 Everything else is the game's AI in all three arms, so the arms differ only at the front. Each
 scenario's `tell` is given to both model arms (`--tell`). Run it with

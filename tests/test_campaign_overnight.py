@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from campaign_helpers import LazyClient, build_env, campaign_config
 from hoi4_harness.adapters.window import FocusCheck
 from hoi4_harness.campaign import runner
@@ -89,9 +91,7 @@ def test_a_silent_log_leaves_the_same_resume_instructions(tmp_path):
 
     def tick_then_lose_the_flag():
         tick()
-        # a day after a wake, not on it: a log that goes quiet on the wake day itself makes the
-        # next resume's pause probe raise ClockUnobservable before the watchdog speaks (filed
-        # separately; #706 moved the wake onto 03-05 by counting February as the game does)
+        # a day after a wake, not on it (the wake day is test_787's)
         if fake.date == "1936-03-10":
             fake.flags.discard("llmb_harness")
 
@@ -99,6 +99,27 @@ def test_a_silent_log_leaves_the_same_resume_instructions(tmp_path):
     run_campaign(config, planner=LazyClient(nap=30), env=env)
     log = (tmp_path / "run" / "campaign.log").read_text(encoding="utf-8")
     assert "STOP: game.log has not grown" in log and "RESUME:" in log
+
+
+@pytest.mark.parametrize("day", ("1936-03-03", "1936-03-04", "1936-03-05"))
+def test_787_a_log_silent_on_the_wake_day_ends_with_the_watchdogs_stop(tmp_path, day):
+    """#787: losing the flag on the wake day (#706 put the wake on 03-05) used to make the
+    next resume's probe raise ClockUnobservable, a CRASH, before the watchdog's STOP."""
+    config = campaign_config(tmp_path, campaign_until="1940-01-01", campaign_silence_minutes=10)
+    env = build_env(config)
+    fake = env.adapter.fake_game
+    tick = fake.tick_day
+
+    def tick_then_lose_the_flag():
+        tick()
+        if fake.date == day:
+            fake.flags.discard("llmb_harness")
+
+    fake.tick_day = tick_then_lose_the_flag
+    run_campaign(config, planner=LazyClient(nap=30), env=env)
+    log = (tmp_path / "run" / "campaign.log").read_text(encoding="utf-8")
+    assert "STOP: game.log has not grown" in log and "RESUME:" in log
+    assert "CRASH" not in log
 
 
 # --- the focus policy ---------------------------------------------------------------------------
@@ -141,3 +162,29 @@ def test_the_wait_is_bounded_and_ends_in_a_stop(tmp_path):
     with pytest.raises(GameLost, match="has not come back to the front"):
         patient("Hearts of Iron IV")
     assert window.taken == 0
+
+
+def test_787_a_clock_that_cannot_be_seen_with_a_live_log_still_raises():
+    from hoi4_harness.adapters import headless
+    from hoi4_harness.adapters.input_driver import ClockUnobservable
+
+    wall = [0.0]
+
+    class Dog:
+        silence_seconds, check_every = 600.0, 15.0
+        checks = 0
+
+        def now(self):
+            return wall[0]
+
+        def check(self):
+            self.checks += 1                     # the log keeps growing: never GameLost
+
+    def resume(*a, **k):
+        raise ClockUnobservable("the date did not move")
+
+    dog = Dog()
+    guarded = headless._silence_aware(resume, dog, lambda s: wall.__setitem__(0, wall[0] + s))
+    with pytest.raises(ClockUnobservable):
+        guarded()
+    assert dog.checks > 1 and wall[0] <= 2 * (600 + 15) + 10

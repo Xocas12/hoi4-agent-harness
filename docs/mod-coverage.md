@@ -259,7 +259,7 @@ installed was not measured (Workshop items are never downloaded by the harness).
 | 23 | Endsieg | 1532883122 | overhaul | no | no | not measured |
 | 24 | Thousand Week Reich | 2204739234 | total conversion | yes | no | generic; read since #656 (its only descriptor is `twr.mod`) |
 | 25 | OWB Radio | 2051348857 | music | no | no | cosmetic |
-| 26 | State Transfer Tool | 1367081844 | cheat tool | no | no | not installed; its name has no cheat word, so the mod-level rule would not catch it by name (see below) |
+| 26 | State Transfer Tool | 1367081844 | cheat tool | no | no | refused by default (#790): the mod-level rule now names a state transfer tool a cheat mod |
 | 27 | Expert AI 5.0 | 741805475 | AI mod | yes | no | AI behaviour; layered under the control profile by #641 (other work) |
 | 28 | BlackICE Event-GFX | 842834893 | graphics submod | no | no | cosmetic |
 | 29 | Rise of Nations | 2026448968 | total conversion | no | no | not measured |
@@ -307,10 +307,10 @@ the rest change only sound, graphics or defines.
 - **Equipment-renaming overhauls** (BlackICE, not installed): the offline auto-production
   defaults in `auto/production.py` name vanilla equipment; the live production path reads the
   save's own equipment. Not measured here.
-- **State Transfer Tool** (`1367081844`, not installed): its name has no cheat word, so the
-  mod-level rule would not refuse it by name; its items are refused only if their ids, names or
-  guards say debug or cheat. KaiserreduX's in-mod state transfer tool is refused (its guard asks
-  for debug mode or the `state_transfer_tool_options` rule).
+- **State Transfer Tool** (`1367081844`): a cheat mod by its name since #790 (the mod-level
+  rule names a state transfer tool), so every item is refused unless the run sets allow_cheats.
+  KaiserreduX's in-mod state transfer tool is refused by its guard (debug mode or the
+  `state_transfer_tool_options` rule).
 - **Mods not installed** were not measured: the harness never subscribes to or downloads a
   Workshop item.
 

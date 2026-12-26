@@ -16,12 +16,14 @@ extern char __ImageBase;
 #define T_RVA32(s) ((uint32_t)((uintptr_t)&(s) - (uintptr_t)&__ImageBase))
 uint8_t t_class_byte = 1;
 static int g_posts, g_dtors, g_checks, g_valid = 1;
-static uint32_t g_news[8]; static int g_new_n;
+static uint32_t g_news[8]; static int g_new_n; static void *g_last_new;
 
 /* --- the stand-in engine ------------------------------------------------------------------- */
 static uint8_t g_state[0x600];
 void *t_game = g_state;
-void *t_opnew(uint64_t size) { g_news[g_new_n++ & 7] = (uint32_t)size; return malloc(size); }
+void *t_opnew(uint64_t size) {
+    g_news[g_new_n++ & 7] = (uint32_t)size; return g_last_new = malloc(size);
+}
 
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
 static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
@@ -69,15 +71,16 @@ static void put(t_db *db, uint32_t sym, void *value, int shift) {
     if (shift) { db->table[h].dist = 1; db->table[h].key = 999u; db->table[h].value = NULL; }
 }
 
-static struct { int calls; int32_t tag; void *first; void *second; uint32_t track; } g_ct;
+/* heap: the country came in the last block from operator_new, not off build_named's stack (#709) */
+static struct { int calls; int32_t tag; void *first; void *second; uint32_t track; int heap; } g_ct;
 void *t_ctor2(void *obj, int32_t *tag, void *first) {            /* focus, grand doctrine */
     *(void ***)obj = t_vtable;
-    g_ct.calls++; g_ct.tag = *tag; g_ct.first = first; g_ct.second = NULL; g_ct.track = 0;
+    g_ct.calls++; g_ct.tag = *tag; g_ct.heap = (void *)tag == g_last_new; g_ct.first = first; g_ct.second = NULL; g_ct.track = 0;
     return obj;
 }
 void *t_ctor_sub(void *obj, int32_t *tag, uint32_t track, void *sub, void *folder) {
     *(void ***)obj = t_vtable;
-    g_ct.calls++; g_ct.tag = *tag; g_ct.track = track; g_ct.first = sub; g_ct.second = folder;
+    g_ct.calls++; g_ct.tag = *tag; g_ct.heap = (void *)tag == g_last_new; g_ct.track = track; g_ct.first = sub; g_ct.second = folder;
     return obj;
 }
 uint8_t t_wrapper(void *cmd, uint64_t unused) {
@@ -173,14 +176,16 @@ int main(int argc, char **argv) {
     focus(argv[1], 1, &c);
     post_command(&c);
     CHECK(g_ct.calls == 1 && g_ct.tag == 5 && g_ct.first == &t_focus_rhineland && g_posts == 1
-          && g_news[0] == 0x38);
+          && g_news[0] == 0x38 && g_news[1] == 4 && g_ct.heap);
     grand(argv[1], 2, &c);
     post_command(&c);
-    CHECK(g_ct.calls == 2 && g_ct.tag == 5 && g_ct.first == &t_mobile_warfare && g_posts == 2);
+    CHECK(g_ct.calls == 2 && g_ct.tag == 5 && g_ct.first == &t_mobile_warfare && g_posts == 2
+          && g_ct.heap);
     sub(argv[1], 3, &c);
     post_command(&c);
     CHECK(g_ct.calls == 3 && g_ct.tag == 5 && g_ct.track == 2 && g_ct.first == &t_mobile_infantry
-          && g_ct.second == &t_land && g_posts == 3 && g_news[2] == 0x40);
+          && g_ct.second == &t_land && g_posts == 3 && g_news[4] == 0x40 && g_news[5] == 4
+          && g_ct.heap);
 
     /* 3: negatives - each is refused by name before anything is allocated or built */
     int news = g_new_n, calls = g_ct.calls;

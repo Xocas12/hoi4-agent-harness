@@ -223,6 +223,7 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
+    "fronts-nohold": ("micro", "nohold"),
     "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
 }
@@ -268,6 +269,9 @@ class Profile:
     unpaired: bool = False
     #: --command-route words with no route (kept so the start log says so)
     unknown_routes: tuple[str, ...] = ()
+    #: unit orders posted once, with no hold pass after them (#798: the benchmark's arm that
+    #: tells a tug of war with the game's AI from orders that hurt by themselves)
+    nohold: bool = False
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -333,6 +337,8 @@ class Profile:
             for word in d.route:
                 if name == "micro" and self.unpaired:
                     word = "fronts-unpaired"
+                elif name == "micro" and self.nohold:
+                    word = "fronts-nohold"
                 elif name in self.unproven:
                     word = f"{word}-unproven"
                 words.append(word)
@@ -358,6 +364,8 @@ class Profile:
         parts += [f"unproven={d}" for d in sorted(self.unproven)]
         if self.unpaired:
             parts.append("unpaired=micro")
+        if self.nohold:
+            parts.append("nohold=micro")
         return ",".join(parts)
 
     def table(self) -> list[tuple[str, str, str]]:
@@ -415,9 +423,9 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
-          unknown_routes: Iterable[str] = ()) -> Profile:
-    """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``
-    and ``unpaired=micro`` are the two options)."""
+          unknown_routes: Iterable[str] = (), nohold: bool = False) -> Profile:
+    """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
+    ``unpaired=micro`` and ``nohold=micro`` are the options)."""
     name = (preset or DEFAULT_PRESET).lower()
     if name not in PRESETS:
         raise ControlError(f"unknown preset {preset!r}; the presets are {', '.join(PRESETS)}")
@@ -429,6 +437,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             unproven_set.add(_domain(value))
         elif k == "unpaired":
             unpaired = True
+        elif k == "nohold":
+            nohold = True
         else:
             domain = _domain(key)
             levels[domain] = _level(domain, value)
@@ -436,7 +446,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
     bad = unproven_set - set(UNPROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
-    return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes))
+    return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
+                   bool(nohold))
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -460,11 +471,12 @@ def from_mapping(data: Mapping) -> Profile:
         raise ControlError("levels: an object of domain -> level")
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
-              if k not in ("preset", "levels", "unproven", "unpaired", "comment")]
+              if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "comment")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
-    return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")))
+    return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
+                 nohold=bool(data.get("nohold")))
 
 
 def load_file(path: str | Path) -> Profile:
@@ -516,7 +528,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         if base is not None and preset is None:
             preset, pairs = base.preset, [*base.levels.items(), *pairs]
         profile = build(preset, pairs, base.unproven if base else (),
-                        base.unpaired if base else False)
+                        base.unpaired if base else False, nohold=base.nohold if base else False)
     else:
         profile = base or build()
     levels = dict(profile.levels)
@@ -537,6 +549,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             else:
                 levels[domain] = LEVELS[min(rank, LEVELS.index(STEER))]
     unproven, unpaired, unknown = set(profile.unproven), profile.unpaired, []
+    nohold = profile.nohold
     for word in (w.strip().lower() for w in (command_route or "").split(",")):
         if not word:
             continue
@@ -551,8 +564,10 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             unproven.add(domain)
         elif option == "unpaired":
             unpaired = True
+        elif option == "nohold":
+            nohold = True
     _check(levels)
-    return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown))
+    return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold)
 
 
 def save(run_dir: Path, profile: Profile) -> Path:
@@ -561,7 +576,8 @@ def save(run_dir: Path, profile: Profile) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                                 "unproven": sorted(profile.unproven),
-                                "unpaired": profile.unpaired}, indent=1), encoding="utf-8")
+                                "unpaired": profile.unpaired, "nohold": profile.nohold}, indent=1),
+                    encoding="utf-8")
     return path
 
 
