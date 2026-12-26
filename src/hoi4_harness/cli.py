@@ -2489,6 +2489,11 @@ def cmd_inbox(args: argparse.Namespace) -> int:
     problems = native.installed_mod_problems(mod_dir)
     if args.verb == "status":
         print(f"mod:  {mod_dir}" + ("" if not problems else "  NOT READY: " + "; ".join(problems)))
+        from .inbox import switch_on
+
+        print("switch: " + ("on" if switch_on(mod_dir) else
+                            "off (the daily hook fires nothing; --transport inbox turns it on, "
+                            "read at the next game load; #701)"))
         print(f"log:  {log}")
         if native.game_running():
             print(f"game: {native.check_debug_mode(native.game_command_line()).message}")
@@ -2514,6 +2519,14 @@ def cmd_inbox(args: argparse.Namespace) -> int:
         print("inbox probe: game.log shows no human country yet (load a game first)", file=sys.stderr)
         return 2
     tag = humans[-1]
+    from .inbox import switch_on
+
+    if not switch_on(mod_dir):
+        # #701: the daily hook is off until the switch is on, and the game reads the switch at
+        # load: a running game started with it off never fires the inbox.
+        print("inbox probe: the inbox switch was off; posting turns it on, and the game reads it "
+              "at the next load, so restart the game (with -debug_mode) before this can pass",
+              file=sys.stderr)
     started = time.monotonic()
     (batch,) = box.post([f"effect {tag} llm_bridge_emit_state"])
     print(f"posted probe batch {batch.id} for {tag}; unpause the game and wait "

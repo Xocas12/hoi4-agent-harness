@@ -116,12 +116,15 @@ Still open: A4 (create an army from a box selection) and A5 (drag a selection on
 
 ## Live check (a person at the game, at war, not the model)
 
+Historical: this checks the click path, which has had no route since #568 (agents never click), so
+it cannot be run as written. It is kept as the record of what the check was.
+
 1. Profile: `army_ui = true`, `unit_orders = true`, a fresh `camera.json`, `save_as_binary=no`.
 2. `hoi4-harness calibrate army.create army.<name> plan.assign_units plan.execute_careful
    plan.execute_balanced plan.execute_rush` (the card, the army, the assign button, the three pace
    buttons, with the pace window open).
-3. Play to a war with a land border. Run `assign_army_front` for one army with `--dry-run` first: the
-   log lists every gesture and the province.
+3. Play to a war with a land border. Run `assign_army_front` for one army with the config's `dry_run`
+   (`HOI4_DRY_RUN=1`, the default) first: the log lists every gesture and the province.
 4. Run it for real with the game paused. Watch: the army selected, the tool lit, the line drawn on the
    border, the pace window set.
 5. Let the game save (the harness's save cadence). The brief must say `confirmed: ... holds a ... line

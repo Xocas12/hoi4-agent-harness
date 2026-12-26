@@ -44,6 +44,29 @@ from pathlib import Path
 
 EVENTS_FILE = "events/llm_bridge_inbox_events.txt"
 EFFECTS_FILE = "common/scripted_effects/llm_bridge_inbox.txt"
+# The switch the daily hook tests before it fires llmb_inbox.1 (#701). The mod ships it off:
+# the inbox does not work in 1.20 (docs/inbox.md), and an unswitched hook fired a hidden
+# event per harness country per day for nothing. An Inbox that writes the mod folder (the
+# opt-in ``--transport inbox``) turns it on; the game reads it at the next load.
+SWITCH_FILE = "common/scripted_triggers/llm_bridge_inbox_switch.txt"
+SWITCH_TRIGGER = "llm_bridge_inbox_on"
+
+
+def switch_text(on: bool) -> str:
+    """The switch file: ``llm_bridge_inbox_on`` is ``always = yes`` only when ``on``."""
+    return ("# The inbox switch (#701): the daily hook fires llmb_inbox.1 only when this is yes.\n"
+            "# Shipped off; hoi4-harness turns it on when a run uses --transport inbox\n"
+            "# (src/hoi4_harness/inbox.py, docs/inbox.md).\n\n"
+            f"{SWITCH_TRIGGER} = {{\n\talways = {'yes' if on else 'no'}\n}}\n")
+
+
+def switch_on(mod_dir: Path) -> bool:
+    """Whether the installed mod's inbox switch is on."""
+    try:
+        text = (Path(mod_dir) / SWITCH_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return "always = yes" in text
 NAMESPACE = "llmb_inbox"
 FLAG_PREFIX = "llmb_inbox_"
 #: Days a batch's done-flag lives in the save.
@@ -190,6 +213,13 @@ class Inbox:
         """Write the empty inbox if the mod has none (the game must see the events at load)."""
         if not (self.mod_dir / EVENTS_FILE).exists() or not (self.mod_dir / EFFECTS_FILE).exists():
             self._write()
+        self._switch_on()
+
+    def _switch_on(self) -> None:
+        if not switch_on(self.mod_dir):
+            target = self.mod_dir / SWITCH_FILE
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(switch_text(True), encoding="utf-8", newline="\n")
 
     def new_id(self) -> str:
         self._counter += 1
@@ -215,6 +245,7 @@ class Inbox:
         return batches
 
     def _write(self) -> None:
+        self._switch_on()
         for rel, text in render(self.pending).items():
             target = self.mod_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
