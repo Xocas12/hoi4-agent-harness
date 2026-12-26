@@ -5,7 +5,6 @@ and the DLL's own handling of it; whether the engine takes each command is the r
 import copy
 import hashlib
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -15,6 +14,7 @@ import pytest
 
 from hoi4_harness import cmdchannel, cmdmap
 from hoi4_harness.cmdchannel import Recipe
+from llmb_cc import require_cc
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/common/"
@@ -273,20 +273,11 @@ def test_528_negative_layouts_for_another_build_are_reported():
         f"{cmdmap.read_image(data).timestamp}"]
 
 
-def _cc() -> str | None:
-    for cand in (os.environ.get("LLMB_CC"), "clang"):
-        if cand and shutil.which(cand):
-            return shutil.which(cand)
-    return None
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="the DLL is a Windows build")
 def test_528_the_dll_decodes_both_recipes_and_appends_through_the_arrays_allocator(tmp_path):
     """The DLL's own decode, field writes and array appends, compiled into a small program and run
     against recipes cmdchannel packed (no game). Skipped without the toolchain (LLMB_CC or clang)."""
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     (tmp_path / "signatures.h").write_text(
         "#define LLMB_PE_TIMESTAMP 1u\n#define LLMB_SESSION_POST_RVA 0x1000u\n"
         "static const unsigned char LLMB_SESSION_POST_SIG[] = {0};\n"
