@@ -1,0 +1,18 @@
+{
+ "mod": "Peace Deals",
+ "workshop_id": "2412445347",
+ "match": {"names": ["Peace Deals"], "ids": ["2412445347"]},
+ "system": "A negotiated peace in the middle of a war, outside the peace conference. One scripted diplomatic action, offer_peace_deal, sent to an enemy: its terms (states taken or given, puppet, demilitarize, liberate, reparations, disarmament) are composed in the diplomatic action's own window and paid for in war score points the mod keeps per enemy. Every week an AI country at war picks an enemy the mod's rules say it should offer peace to, fills in terms by script and raises its desire to send the offer; the receiver accepts or refuses by the action's AI acceptance (surrender progress, war support, stability).",
+ "read": "The generic layer catalogs offer_peace_deal as a scripted diplomatic action (steered, kind diplo). The term window is a diplomatic_action window, which the probe cannot read for the player (the same refusal as the base game's diplomatic action windows). The mod's weekly AI logic runs for the country the LLM plays, because that country is an AI country to the game.",
+ "act": "The LLM cannot write the terms: no press stands in for the diplomatic action window. What it can do is steer the action (steer_patch kind diplo on offer_peace_deal): forbid stops the country offering the terms the mod's script composed; more or much_more lets it offer them when the script has picked an enemy. An offer the country receives is accepted or refused by the mod's AI acceptance rules for that country, not by the LLM.",
+ "notes": [
+  "the mod's own AI may offer an enemy a negotiated peace in your name, with terms its script picks; you cannot write the terms. Steer the diplomatic action offer_peace_deal (forbid to stop such offers, more to allow them).",
+  "a peace offer an enemy sends you is accepted or refused by the mod's AI rules (your surrender progress, war support and stability), not by you."
+ ],
+ "checks": [
+  {"file": "common/scripted_diplomatic_actions/pd_scripted_diplomatic_actions.txt",
+   "contains": ["offer_peace_deal", "send_scripted_gui = pd_offer_peace_deal", "receive_scripted_gui = pd_offer_peace_deal_receive", "ai_acceptance", "pd_ai_want_peace"]},
+  {"file": "common/on_actions/pd_on_action.txt",
+   "contains": ["is_ai = yes", "pd_ai_prepare_peace_deal", "set_country_flag = pd_ai_want_peace"]}
+ ]
+}
