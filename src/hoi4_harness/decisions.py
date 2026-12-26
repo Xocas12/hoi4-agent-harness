@@ -560,12 +560,13 @@ class Desk:
     responder's baked.Delivery (the mod route); ``routes`` swaps it per kind (routes_for).
     ``look(view, id) -> dict``: the game's screens. ``focus_state()
     -> (completed, current)``: from the newest save. ``context() -> str``: put before each
-    question (the country's situation). ``bypassed() -> {focus id}``: the focuses whose bypass holds."""
+    question (the country's situation). ``bypassed() -> {focus id}``: the focuses whose bypass holds.
+    ``unavailable() -> {focus id}``: the focuses whose ``available`` fails on the newest save."""
 
     def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
                  focus_state=None, context=None, run_dir: Path | None = None, log=None,
                  clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None,
-                 bypassed=None):
+                 bypassed=None, unavailable=None):
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
@@ -578,6 +579,8 @@ class Desk:
         self.focus_state_fn, self.context_fn = focus_state, context
         #: ``() -> {focus id}``: the focuses whose bypass holds on the newest save (#615)
         self.bypassed_fn = bypassed
+        #: ``() -> {focus id}``: the focuses whose ``available`` fails on the newest save (#615)
+        self.unavailable_fn = unavailable
         #: focus id -> the day it was found not started after a pick (#615)
         self.refused: dict[str, str] = {}
         self.run_dir = Path(run_dir) if run_dir else None
@@ -852,6 +855,14 @@ class Desk:
         except Exception:  # noqa: BLE001 - not judged: nothing is left out
             return set()
 
+    def _unavailable(self) -> set[str]:
+        if self.unavailable_fn is None:
+            return set()
+        try:
+            return set(self.unavailable_fn() or ())
+        except Exception:  # noqa: BLE001 - not judged: nothing is left out
+            return set()
+
     def _note_reopened(self, completed: list[str]) -> None:
         """The game can take a completed focus back (``uncomplete_national_focus``: rehearsal 10's
         GER replaced an inner circle advisor, and ``GER_ascension_of_speer`` could be taken
@@ -897,7 +908,7 @@ class Desk:
         focuses = self._focuses()
         current = self.current
         candidates = focus_candidates(focuses, self._done(), current) if focuses else []
-        refused, gone = self._refused(), self._bypassed()
+        refused, gone, shut = self._refused(), self._bypassed(), self._unavailable()
         left_out = ""
         if refused:
             left_out += ("Refused by the game: "
@@ -907,7 +918,12 @@ class Desk:
         skipped = [fid for fid in candidates if fid in gone and fid not in refused]
         if skipped:
             left_out += (f"Left out, bypassed (the game will not start them): {', '.join(skipped)}.\n")
-        candidates = [fid for fid in candidates if fid not in refused and fid not in gone]
+        closed_now = [fid for fid in candidates if fid in shut and fid not in refused and fid not in gone]
+        if closed_now:
+            left_out += ("Left out, their condition (available) fails on the newest save (the game "
+                         f"will not start them now): {', '.join(closed_now)}.\n")
+        candidates = [fid for fid in candidates
+                      if fid not in refused and fid not in gone and fid not in shut]
         when = f"when {current} completes" if current else "now (your focus slot is empty)"
         listed = []
         for fid in candidates[:80]:
@@ -939,6 +955,9 @@ class Desk:
             if fid in self._bypassed():
                 raise DecisionError(f"{fid} is bypassed (its bypass condition holds): the game "
                                     "will not start it; pick another focus from the list")
+            if fid in self._unavailable():
+                raise DecisionError(f"{fid} cannot start now: its condition (available) fails on "
+                                    "the newest save; pick another focus from the list")
             if candidates and fid not in candidates:
                 raise DecisionError(f"{fid} cannot follow now: a prerequisite is missing or it is closed")
             return [("focus", {"name": "pick_focus", "arguments": {"focus": fid}},

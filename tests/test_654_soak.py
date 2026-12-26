@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ class Proc:
 class Game:
     def __init__(self, user: Path, *, days_per_min=30.0, crash_at=(), freeze_at=(), stranger_at=None,
                  no_pid=False, clock_ok=True, play_ai_hangs=False, play_ai_dies_at=None,
-                 stranger_before=False, comes_up_paused=False):
+                 stranger_before=False, comes_up_paused=False, loading_asks=0, stale_date=None):
         self.user, self.t = user, 0.0
         self.day = 0.0                          # game days since START
         self.rate = days_per_min
@@ -57,6 +58,7 @@ class Game:
         self.no_pid, self.clock_ok = no_pid, clock_ok
         self.play_ai_hangs, self.play_ai_dies_at = play_ai_hangs, play_ai_dies_at
         self.comes_up_paused = comes_up_paused
+        self.loading_asks, self.stale_date = loading_asks, stale_date
         self.running = self.frozen = False
         self.dead = True
         self.pid = 4000
@@ -84,11 +86,17 @@ class Game:
             self.session.mkdir(parents=True, exist_ok=True)
             (self.session / "pids.json").write_text(json.dumps([{"pid": self.pid, "status": "live"}]),
                                                     encoding="utf-8")
+            if self.stale_date:                 # play-ai's first write, from the last game's log
+                (self.session / "game_date.json").write_text(
+                    json.dumps({"date": self.stale_date, "ts": time.time() - 5.0}), encoding="utf-8")
         return Proc(self)
 
     def clock(self, *, session, dll, user_dir, args):
         self.posts.append(list(args))
         if not self.clock_ok or self.dead:
+            return False
+        if self.loading_asks > 0:               # the save is still loading: no game state yet
+            self.loading_asks -= 1
             return False
         if args[0] == "resume":
             if self.comes_up_paused and self.posts.count(["resume"]) < 2:
@@ -133,8 +141,8 @@ class Game:
             self.saved_month = (day.year, day.month)
             write_save(self.user / "save games" / BL.AUTOSAVE, day.replace(day=1))
         if self.session is not None and not self.dead:
-            (self.session / "game_date.json").write_text(json.dumps({"date": day.isoformat()}),
-                                                         encoding="utf-8")
+            (self.session / "game_date.json").write_text(
+                json.dumps({"date": day.isoformat(), "ts": time.time()}), encoding="utf-8")
 
 
 PLAN = SK.Plan(save="START.hoi4", ais=["GER"], seat="HAI", end_date="1940-06-01", name="t")
@@ -310,3 +318,39 @@ def test_654_the_module_has_no_input_path_and_kills_only_by_pid():
     src = (ROOT / "src" / "hoi4_harness" / "soak.py").read_text(encoding="utf-8")
     assert not re.search(r"input_driver|pyautogui|keysend|SendInput|\.click\(|press_key|GameRestarter", src)
     assert "taskkill" not in src and "/IM" not in src
+
+
+def test_729_a_save_that_is_still_loading_is_asked_again_until_it_takes_the_clock(tmp_path):
+    soak, game, _said = make(tmp_path, loading_asks=3)
+    state = soak.run()
+    leg = state["legs"][0]
+    assert state["status"] == SK.DONE and len(state["legs"]) == 1 and leg["why"] == "end date"
+    assert leg["clock_retries"] == 3 and game.posts[:4] == [["resume"]] * 4
+    assert game.killed == [leg["game_pid"]]
+
+
+def test_729_a_clock_that_never_answers_stops_the_run_after_the_load_wait(tmp_path):
+    soak, game, _said = make(tmp_path, clock_ok=False)
+    state = soak.run()
+    leg = state["legs"][0]
+    assert state["status"] == SK.STOPPED and leg["why"] == "the command DLL did not take resume/speed"
+    assert leg["clock_retries"] >= 600 / 15 - 1 and game.killed == [leg["game_pid"]]
+
+
+def test_729_a_date_the_last_game_left_is_not_read_as_this_legs(tmp_path):
+    # play-ai writes game_date.json from the old log before its game opens it: 1942, in a 1939 leg
+    soak, game, _said = make(tmp_path, stale_date="1942-08-03")
+    state = soak.run()
+    leg = state["legs"][0]
+    assert state["status"] == SK.DONE and leg["why"] == "end date"
+    assert "1940-06-01" <= leg["end_date"] < "1940-08-01", leg
+    assert game.date() >= dt.date(1940, 6, 1)          # the game really got there
+
+
+def test_729_read_date_takes_a_row_with_no_stamp_and_refuses_an_older_one(tmp_path):
+    row = {"date": "1940-01-02", "ts": 100.0}
+    (tmp_path / "game_date.json").write_text(json.dumps(row), encoding="utf-8")
+    assert SK.read_date(tmp_path) == "1940-01-02" and SK.read_date(tmp_path, 99.0) == "1940-01-02"
+    assert SK.read_date(tmp_path, 101.0) is None
+    (tmp_path / "game_date.json").write_text(json.dumps({"date": "1940-01-02"}), encoding="utf-8")
+    assert SK.read_date(tmp_path, 101.0) == "1940-01-02"
