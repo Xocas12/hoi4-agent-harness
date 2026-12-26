@@ -419,6 +419,11 @@ def _early_lookup(folder: Path, view: str, ident, game_lookup) -> dict:
     return {"error": error}
 
 
+def _answers_person(message) -> bool:
+    """Whether a sent line answers the person: one to them, or a reply to everyone (#627)."""
+    return message.to == "person" or (message.to == "global" and message.reply_to is not None)
+
+
 def _quick_messages(messages, owed: list[str]) -> list[dict]:
     """The quick session's ``messages`` as ``{to, text}`` lines. No schema binds that session: a
     bare string, or "message"/"content" for the text, is a line to the first waiting sender, and
@@ -2095,7 +2100,7 @@ class Responder:
         unanswered: a line that names a country no sent line names (all of them when nothing was
         sent). [] when nothing is owed."""
         asked = self._questions([m for m in waking or () if m.frm == "person"])
-        texts = [s.message.text for s in sent or () if s.message.to == "person"]
+        texts = [s.message.text for s in sent or () if _answers_person(s.message)]
         if not asked:
             return []
         if not texts:
@@ -2106,8 +2111,12 @@ class Responder:
             named.add("USA")
         # Only a line that names a country can be told apart: "hey" or "you there?" beside a
         # question is answered by the answer to it (PR #411 review).
-        return [m for m in asked if (tags := chat_facts.named_tags(m.text or "", self.tag))
-                and not named & set(tags)]
+        # A line to everyone names the countries it asks, not only its subject (#627).
+        llms = set(getattr(self.policy, "llm_tags", None) or ())
+        return [m for m in asked
+                if (tags := set(chat_facts.named_tags(m.text or "", self.tag))
+                    - (llms if m.to == "global" else set()))
+                and not named & tags]
 
     def _honest(self, line, n: int = 0, unsure: bool = False) -> str:
         """The harness's status line for a line the model could not answer in time (#488: the
@@ -2207,11 +2216,14 @@ class Responder:
 
     @staticmethod
     def _reply_ids(waking) -> dict[str, int]:
-        """Who this turn answers, with the id of the newest line of theirs it answers (#363)."""
+        """Who this turn answers, with the id of the newest line of theirs it answers (#363).
+        ``global``: the person's line to everyone, which may be answered there (#627)."""
         ids: dict[str, int] = {}
         for m in waking or ():
             party = m.to if m.to.startswith(FACTION) else m.frm
             ids[party] = max(ids.get(party, 0), m.id)
+            if m.frm == "person" and m.to == "global":
+                ids["global"] = max(ids.get("global", 0), m.id)
         return ids
 
     # --- speaking first (#323) -------------------------------------------------------------------
@@ -2624,6 +2636,13 @@ class Responder:
         # length). What is checked is truth: the fact guards below.
         from .chat import _norm
 
+        # A line to everyone answers the person's line to everyone (#627): always when a direct
+        # line of theirs is owed too, else unless this batch answers them privately.
+        public = (reply_ids or {}).get("global")
+        if public and (public != reply_ids.get("person") or not any(
+                isinstance(m, dict) and _norm(str(m.get("to") or "")) == "person"
+                for m in messages or [])):
+            replies_to = [*(replies_to or ()), "global"]
         replies = {_norm(str(p)) for p in replies_to or ()}
         clean, voiced = [], []
         # The numbers and map a line's economy and ground claims are checked against (#495).
@@ -2860,7 +2879,7 @@ class Responder:
                                    lambda: min(self.chat_deadline_s, left() - self.quick_deadline_s),
                                    reply_ids=reply_ids, facts=facts)
             owed = [p for p in senders if p == "person"
-                    and not any(s.message.to == "person" for s in result.sent)]
+                    and not any(_answers_person(s.message) for s in result.sent)]
             if answer is None:
                 owed = [p for p in senders if not any(s.message.to == p for s in result.sent)]
             # A late line to the person still gets the quick session, with a short deadline: an
@@ -2893,8 +2912,9 @@ class Responder:
         # them, is not an answer: the line stays unread and the turn tries again (on 12-18 the
         # France question was marked read after both answers were refused).
         refused_person = ("person" in senders
-                          and not any(s.message.to == "person" for s in result.sent)
-                          and any(r.to == "person" for r in result.refused))
+                          and not any(_answers_person(s.message) for s in result.sent)
+                          and any(r.to == "person" or (r.to == "global" and "global" in reply_ids)
+                                  for r in result.refused))
         owed_id = min((m.id for m in waking or () if m.frm == "person"), default=None)
         tries = self._person_tries.get(owed_id, 0) + 1 if owed_id is not None else 0
         if ((answer is None and not result.sent) or refused_person) and owed_id is not None \
@@ -2943,7 +2963,7 @@ class Responder:
         retry answered "what happened to finland?" and never "whats italy up to lately?")."""
         if len(self._questions([m for m in waking or () if m.frm == "person"])) < 2:
             return
-        if not any(s.message.to == "person" for s in result.sent):
+        if not any(_answers_person(s.message) for s in result.sent):
             return
         missed = self._missed(waking, result.sent)
         if not missed:

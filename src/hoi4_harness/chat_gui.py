@@ -215,7 +215,7 @@ class ChatModel:
 
     def conversation(self, channel_id: str) -> list[Message]:
         """Global: everything said to everyone, and a country's answer to a line the person said
-        to everyone (in a 1v1 that line wakes the LLM country, chat_policy.wakes). A country: the
+        to everyone (that line wakes each LLM country, chat_policy.wakes). A country: the
         person's lines to it and its lines to the person (what two countries say to each other
         stays between them). A faction: its lines, if the person's country was a member when each
         was sent. Overheard (spectate only): the private lines between countries and the factions

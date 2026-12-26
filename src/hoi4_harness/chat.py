@@ -537,8 +537,8 @@ class ChatChannel:
 
     def wakes(self, tag: str | None = None, policy=None) -> list[Message]:
         """The new lines that should wake ``tag`` (this channel's country by default): direct and
-        faction lines, not global ones (but the person's, when ``policy`` knows ``tag`` is the
-        session's only LLM country), and not an LLM's bare acknowledgement (chat_policy). The
+        faction lines, not global ones (but the person's, when ``policy`` knows ``tag`` is one
+        of the session's LLM countries), and not an LLM's bare acknowledgement (chat_policy). The
         person's direct lines always wake."""
         from . import chat_policy
 
