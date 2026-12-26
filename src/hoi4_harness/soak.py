@@ -63,6 +63,8 @@ class Plan:
 @dataclass
 class Timing:
     gate_s: float = 90.0            # after the game's pid appears: the DLL's 60 s gate and the load
+    load_wait_s: float = 600.0      # a save still loading refuses the clock: asked again this long
+    retry_s: float = 15.0
     pid_wait_s: float = 900.0       # play-ai's setup (the first plan) and the game's start
     poll_s: float = 20.0
     stall_s: float = 600.0          # no date change this long: one resume; twice: the leg ends
@@ -87,11 +89,18 @@ def play_ai_argv(plan: Plan, save_name: str, rig: BL.RigPaths, runs: Path, *, fi
     return argv + list(plan.extra)
 
 
-def read_date(session: Path) -> str | None:
-    """The game date the responders last wrote (``<session>/game_date.json``), ISO; None if none."""
+def read_date(session: Path, since: float | None = None) -> str | None:
+    """The game date the responders last wrote (``<session>/game_date.json``), ISO; None if none.
+
+    ``since`` (wall time): a row stamped earlier is not this game's. play-ai writes the file once
+    from the log the last game left, before its own game has opened it (#729: a leg from a 1939
+    save read 1942-08-03, the date of the game before)."""
     try:
         row = json.loads((Path(session) / "game_date.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    if since is not None and isinstance(row, dict) and isinstance(row.get("ts"), (int, float)) \
+            and row["ts"] < since:
         return None
     date = str(row.get("date") or "") if isinstance(row, dict) else ""
     return date if speed5.game_hours(date) is not None else None
@@ -227,9 +236,18 @@ class Soak:
             d.sleep(t.gate_s)
             clock = dict(session=self.session, dll=Path(self.rig.dll).resolve(),
                          user_dir=Path(self.rig.user_dir).resolve())
-            if not (d.clock(**clock, args=["resume"])
-                    and d.clock(**clock, args=["speed", str(self.plan.speed)])):
-                return done("the command DLL did not take resume/speed", kill=True, fatal=True)
+            # a save that is still loading refuses the clock (the DLL acks posted=0), and how long
+            # a load takes is the machine's business: asked again until it is taken (#729)
+            asked = d.now()
+            while not (d.clock(**clock, args=["resume"])
+                       and d.clock(**clock, args=["speed", str(self.plan.speed)])):
+                if not d.alive(pid):
+                    return done("the game exited before it took the clock")
+                if d.now() - asked > t.load_wait_s:
+                    return done("the command DLL did not take resume/speed", kill=True, fatal=True)
+                leg["clock_retries"] = leg.get("clock_retries", 0) + 1
+                d.sleep(t.retry_s)
+            took = time.time() - 1.0
             date, changed, nudged = None, d.now(), False
             while True:
                 if not d.alive(pid):
@@ -243,7 +261,7 @@ class Soak:
                                 "paused, saved and ended", kill=True, fatal=True)
                 if proc.poll() is not None:
                     return done(f"play-ai exited at {date or leg['start_date']}", kill=True)
-                got = read_date(self.session)
+                got = read_date(self.session, took)
                 if got and got != date:
                     date, changed, nudged = got, d.now(), False
                     leg["end_date"] = date
