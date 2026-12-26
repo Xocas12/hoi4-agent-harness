@@ -58,7 +58,8 @@ from .event_steer import _Doc
 
 #: The kinds; a0 is the 1-based place here. APPEND-ONLY, so a kind added later leaves every
 #: earlier number where it was.
-KINDS: tuple[str, ...] = ("focus", "event", "decision", "continuous", "ability", "diplo")
+KINDS: tuple[str, ...] = ("focus", "event", "decision", "continuous", "ability", "diplo",
+                          "doctrine")
 #: The weight steps a2 carries (the variable's value): index = value.
 STEPS: tuple[str, ...] = ("clear", "forbid", "more", "much_more", "only")
 #: Every variable starts with this (``llmb_w_<kind>_<row>``).
@@ -116,7 +117,13 @@ KIND_SPECS: dict[str, KindSpec] = {
     "continuous": KindSpec("continuous", "common/continuous_focus", "ai_will_do"),
     "ability": KindSpec("ability", "common/abilities", "ai_will_do", scope="FROM"),
     "diplo": KindSpec("diplo", "common/scripted_diplomatic_actions", "ai_desire", scope="ROOT"),
+    # #641: grand doctrines and subdoctrines (common/doctrines/_documentation.md); their
+    # ai_will_do is read in the country's scope (INFERRED: the file's own modifiers test country
+    # triggers such as is_major; live clause in docs/rehearsal10.md)
+    "doctrine": KindSpec("doctrine", "common/doctrines", "ai_will_do"),
 }
+#: The doctrine folders whose entries are doctrines (folders/ and tracks/ hold no choice).
+DOCTRINE_FOLDERS = ("common/doctrines/grand_doctrines/", "common/doctrines/subdoctrines/")
 
 #: The events whose options are weighed in a country's scope (event_steer.KINDS). State, unit
 #: leader and operative events are not listed: their options are weighed in another scope.
@@ -347,6 +354,8 @@ def _entries(kind: str, doc: _Doc) -> list[_Entry]:
         for key, a, b in top:
             if key == "scripted_diplomatic_actions":
                 out += [_Entry(name, "", "", da, db) for name, da, db in _children(doc, a + 1, b)]
+    elif kind == "doctrine":
+        out += [_Entry(key, "", "", a, b) for key, a, b in top]
     else:
         raise ValueError(f"unknown kind {kind!r}")
     return sorted(out, key=lambda e: e.open)
@@ -446,6 +455,8 @@ def source_files(index, kind: str) -> dict[str, Path]:
     found = industry_files.source_files(index, folder)
     if kind == "decision":
         found = {rel: p for rel, p in found.items() if not rel.startswith(folder + "/categories/")}
+    if kind == "doctrine":
+        found = {rel: p for rel, p in found.items() if rel.startswith(DOCTRINE_FOLDERS)}
     return found
 
 
@@ -602,11 +613,14 @@ def tag_rows(index, tag: str) -> list[Item]:
 
 
 def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
-                   refused: list[str] | None = None) -> dict[str, str]:
+                   refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
     """``rel path -> text``: the copy of every file that holds a row of ``tags``' tables, with
     every steerable entry of the file gated (the same copy for any set of tags), first line
     :data:`HEADER`; and :data:`DISPATCH_FILE`. ``refused`` collects the files that could not be
-    patched (their weights stay the game's own)."""
+    patched (their weights stay the game's own). Only ``kinds`` get copies (#641: a domain the
+    control profile leaves to the game's AI, or an AI mod, gets none, so that mod's files
+    stand); ``plans`` False leaves the strategy plan copies out (they serve the focus pick only).
+    The row numbering and the dispatch cover every kind whatever is copied."""
     catalog = build(index)
     tags = list(tags)
     wanted = {(i.kind, i.file) for t in tags for i in tag_rows(index, t) if i.kind in kinds}
@@ -627,7 +641,7 @@ def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                                "weights stay the game's own")
             continue
         out[rel] = with_header(patched)
-    if "focus" in kinds:
+    if "focus" in kinds and plans:
         out.update(plan_files(index))      # #477: the LLM's pick outranks a historical focus list
     out[DISPATCH_FILE] = dispatch_text(catalog)
     return out
@@ -774,7 +788,8 @@ def write_rows(mod_dir: Path, index, tags: Iterable[str]) -> Path:
     return path
 
 
-def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None = None) -> list[Path]:
+def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None = None,
+            kinds: Sequence[str] = KINDS, plans: bool = True) -> list[Path]:
     """Write the patched copies, the dispatch effect and the row table into ``mod_dir``, and turn
     the op on for this playset (:func:`bind_index`, :func:`mark_installed`). Call before
     ``mb_ops.install_live``, under the same install lock, and before the game starts (the game
@@ -786,7 +801,7 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     the new install does not produce (another set of tags, a changed playset) is removed."""
     tags = [str(t).upper() for t in tags]
     root = Path(mod_dir)
-    files = generate_files(index, tags, refused=refused)
+    files = generate_files(index, tags, kinds, refused=refused, plans=plans)
     written = []
     for rel, text in files.items():
         path = root / rel
@@ -880,6 +895,39 @@ def bound() -> bool:
     return "installed" in _BOUND
 
 
+#: The order that weighs one doctrine (#641): ``{"doctrine": <id>, "level": <step>}``.
+DOCTRINE_ORDER = "steer_doctrine"
+
+
+def doctrine_args(index, args: dict, tag: str | None = None) -> dict:
+    """The want op's arguments for a ``steer_doctrine`` order; ValueError says what is wrong."""
+    ident = str((args or {}).get("doctrine") or "")
+    level = str((args or {}).get("level") or "")
+    if level not in STEPS:
+        raise ValueError(f"level {level!r}: one of {', '.join(STEPS)}")
+    return want_args(index, "doctrine", ident, level, tag)
+
+
+def deliver_doctrine(session, tag: str, order: dict, timeout_s: float = 30.0):
+    """``steer_doctrine`` through the mailbox: one ``steer_patch.want`` post. NotReady (not
+    transient: the order stays a plan order) when the weights are not installed."""
+    from .memchannel import NotReady
+
+    tag = tag.upper()
+    op_table = (session.tables_for(tag) or (None, None))[1] or {}
+    if OP_NAME not in op_table:
+        return NotReady(f"no live op {OP_NAME} in {tag}'s install", transient=False)
+    index = getattr(session, "index", None)
+    if index is None or not bound():
+        return NotReady("the doctrine weights (steer_patch.py) are not installed for this playset",
+                        transient=False)
+    try:
+        args = doctrine_args(index, (order or {}).get("arguments") or {}, tag)
+    except ValueError as exc:
+        return NotReady(str(exc), transient=False)
+    return session.post(tag, OP_NAME, args, timeout_s=timeout_s)
+
+
 def want_args(index, kind: str, item_id: str, step: str | int, tag: str | None = None) -> dict:
     """The op's arguments for one want, ``{"kind": a0, "row": a1, "step": a2}`` (numbers), for
     ``mb_ops.encode(OP_NAME, args, ops, tables)``. ValueError names what is wrong: an unknown
@@ -932,7 +980,7 @@ def _live_ops():
 
     return [LiveOp("want", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
                             Arg("step", VALUE_TABLE, len(STEPS) - 1)),
-                   want_body, routes=("set_focus_path", "answer_events")),
+                   want_body, routes=("set_focus_path", "answer_events", DOCTRINE_ORDER)),
             # #477: named after "want" so it sorts after it and no earlier op number moves
             LiveOp("want_pick", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
                                  Arg("hold", VALUE_TABLE, 1)),

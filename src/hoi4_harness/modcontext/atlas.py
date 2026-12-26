@@ -611,6 +611,9 @@ class Atlas:
                 label = e.item.label if e.item.label and e.item.label != e.item.id else ""
                 kind = "variable" if ex.get("binding_kind") == "var" else "getter"
                 state = "read by the probe" if e.readable else f"not read ({e.read_why})"
+                row = e.item.extra.get("row") if e.readable else None
+                if row:
+                    state += f", row by row from `{row['array']}`"
                 lines.append(f"- `{ex.get('binding')}` ({kind}"
                              + (f", in `{where}`" if where else "") + ")"
                              + (f": {label}" if label else "") + f"; {state}")
@@ -680,6 +683,7 @@ class Atlas:
 
 #: Refusal reasons, folded into classes for the coverage table (first match wins).
 _REASONS: tuple[tuple[str, str], ...] = (
+    ("a cheat or debug tool", "a cheat or debug tool (refused by default)"),
     ("a mission", "mission (the game activates it)"),
     ("window's context is", "window context is not the player (a selected state, country or icon)"),
     ("changes more than this country", "changes other countries (needs allow_global)"),
@@ -738,7 +742,8 @@ def render_coverage(cov: dict) -> str:
 
 
 #: Guard clauses the catalog writes itself (not the mod's): never "copied from the mod".
-HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists"})
+HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists",
+                             "target_in_array", "state_target"})
 
 
 @dataclass

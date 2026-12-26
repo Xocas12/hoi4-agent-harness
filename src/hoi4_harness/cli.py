@@ -76,9 +76,9 @@ def _read_control_map(value: str):
     if path.suffix.lower() in (".json", ".toml") and path.exists():
         text = path.read_text(encoding="utf-8")
         if path.suffix.lower() == ".toml":
-            import tomllib
+            from . import tomlcompat
 
-            data = tomllib.loads(text)
+            data = tomlcompat.loads(text)
         else:
             data = json.loads(text)
         return data.get("control", data) if isinstance(data, dict) else data
@@ -626,6 +626,13 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 2
 
 
+def cmd_soak(args: argparse.Namespace) -> int:
+    """``soak``: a game from a save to an end date in as many legs as it takes (#654)."""
+    from . import soak
+
+    return soak.main(args.rest)
+
+
 def cmd_bench_live(args: argparse.Namespace) -> int:
     """``bench-live``: the LLM against the plain game AI over seeds, with no input (#572)."""
     from . import bench_live
@@ -1086,6 +1093,15 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .responder import TICK_S, LiveLink, Responder, default_session_factory
 
     say = say_line
+    from . import control_profile as CP
+
+    # #641: the control profile and what runs underneath it, before the install (the patched
+    # copies follow the profile)
+    profile = _control_profile(args, say)
+    CP.save(run_dir, profile)
+    for line in CP.describe(profile):
+        say(line)
+    mods, strong = _ai_mods_report(profile, user, say)
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
@@ -1105,7 +1121,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first):
+                                               first=first, profile=profile, strong=strong):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
@@ -1164,12 +1180,6 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
-    from . import control_profile as CP
-
-    profile = _control_profile(args, say)
-    CP.save(run_dir, profile)
-    for line in CP.describe(profile):
-        say(line)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
@@ -1186,8 +1196,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
-                          profile=profile)
+                          profile=profile, base_ai=_base_name(mods))
     responder.clock_sweep = held.sweep
+    from .responder import gather_from_env
+
+    gather = getattr(args, "plan_gather", None)
+    responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    if responder.plan_gather_s > 0:
+        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn")
     if held.tool is not None:
         held.tool._mark = responder.mark
     if talk != "normal":
@@ -1252,6 +1268,7 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from types import SimpleNamespace
 
     from . import clock as game_clock
+    from . import pace as pace_mod
 
     parts = _clock_parts(args, tag, person, run_dir, user, say)
     none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
@@ -1271,6 +1288,20 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
                                sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
+    if mode == pace_mod.URGENT_MODE:
+        # A game that runs at speed 5 (#647): the plan job holds only for an urgent wake, capped
+        # and within a budget; the desk never holds. A look under such a hold peeks as under any.
+        pace = pace_mod.from_env({pace_mod.CAP_ENV: getattr(args, "hold_cap", None) or
+                                  os.environ.get(pace_mod.CAP_ENV, ""),
+                                  pace_mod.SHARE_ENV: getattr(args, "hold_share", None) or
+                                  os.environ.get(pace_mod.SHARE_ENV, "")})
+        say(f"clock: the harness's; {pace.text()} while {tag} decides")
+        game_clock.quick_threads()
+        plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, log=say)
+        return SimpleNamespace(
+            plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep,
+            game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
+            desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
     if mode == game_clock.PAUSE:
         game_clock.quick_threads()         # the pause is posted between this process's other work
@@ -1350,6 +1381,34 @@ def _asked_routes(args) -> list[str]:
         return [*profile.route_words(), *profile.unknown_routes]
     return [k.strip().lower() for k in (getattr(args, "command_route", None) or "").split(",")
             if k.strip()]
+
+
+def _ai_mods_report(profile, user, say) -> tuple[list, bool | None]:
+    """The AI mods under the LLM countries (ai_mods.py, #641): their report said line by line,
+    and whether the strong directive weights go on (None: the playset cannot be read)."""
+    from . import ai_mods
+
+    try:
+        found = ai_mods.find(user)
+    except Exception as exc:  # noqa: BLE001 - a report never stops a session
+        say(f"AI mods: not read ({type(exc).__name__}: {exc})")
+        return [], None
+    if found is None:
+        say("AI mods: the launcher's playset could not be read; assuming the game's own AI")
+        return [], None
+    mods, bridge = found
+    for line in ai_mods.report(profile, mods, bridge):
+        say(line)
+    strong = ai_mods.strong_directives(mods, profile)
+    if strong:
+        say("strong directive weights on: an AI mod is underneath and you steer strategy or fronts")
+    return mods, strong
+
+
+def _base_name(mods) -> str | None:
+    from . import ai_mods
+
+    return ai_mods.base_name(mods)
 
 
 def _control_profile(args, say=None):
@@ -1597,7 +1656,18 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
 
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
     command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
-    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
+    from . import pace as pace_mod
+    from .responder import GATHER_ENV
+
+    for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV),
+                           ("plan_gather", GATHER_ENV)):
+        if getattr(args, flag, None) is not None:
+            os.environ[env_name] = str(getattr(args, flag))        # the responders read it
+    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
+        print(f"The game clock is the harness's: {pace_mod.from_env().text()} while an LLM country "
+              "decides (desk questions and other turns are answered with the game running), and "
+              "the LLM countries may set the speed.")
+    elif owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
         print(f"The game clock is the harness's: it is held ({args.clock_hold}) while an LLM country "
               "decides, and the LLM countries may set the speed.")
     elif command_dll is not None:
@@ -1628,6 +1698,29 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     if args.pause_at_end:
         input("Press Enter to close this window.")
     return code
+
+
+def cmd_control(args: argparse.Namespace) -> int:
+    """``control``: the resolved control profile and the AI mod report, read only (#641)."""
+    from . import control_profile as CP
+    from . import paths
+
+    try:
+        profile = _control_profile(args)
+    except CP.ControlError as exc:
+        print(f"control: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
+                          "unproven": sorted(profile.unproven), "unpaired": profile.unpaired,
+                          "route_words": profile.route_words(), "decide": profile.decide()},
+                         indent=1))
+        return 0
+    for line in CP.describe(profile):
+        print(line)
+    user = Path(args.user_dir) if args.user_dir else paths.find_game_dir()
+    _ai_mods_report(profile, user, print)
+    return 0
 
 
 def cmd_clock(args: argparse.Namespace) -> int:
@@ -1702,6 +1795,13 @@ def cmd_cost(args: argparse.Namespace) -> int:
     else:
         print(usage_ledger.text(rep, markdown=args.markdown))
     return 0 if rep.lines else 1
+
+
+def cmd_speed5(args: argparse.Namespace) -> int:
+    """``speed5 <run>``: how close a run is to a seamless game at speed 5 (speed5.py, #644)."""
+    from . import speed5
+
+    return speed5.main([str(args.run)] + (["--json"] if args.json else []))
 
 
 def cmd_production_ledger(args: argparse.Namespace) -> int:
@@ -3471,10 +3571,22 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
                      default="pause",
                      help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1) or off")
+                          "(the default), slow (speed 1), urgent (for a game at speed 5, "
+                          "docs/speed5.md: only a planning turn an urgent alert woke holds it, "
+                          "for at most --hold-cap seconds and --hold-share of the wall time; "
+                          "everything else is answered with the game running) or off")
+    play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+                     help="with --clock-hold urgent: the longest one hold lasts (20)")
+    play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+                     help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
+    play_ai.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
+                     help="news that can wait (not urgent, nobody to answer) gathers for this many "
+                          "wall seconds after a planning turn before it gets one of its own, so a "
+                          "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
+                          "30 s is about 12 game days")
     play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3550,6 +3662,19 @@ def build_parser() -> argparse.ArgumentParser:
                          help="the game's user folder (default: the session's)")
     clock_p.set_defaults(func=cmd_clock)
 
+    control_p = sub.add_parser(
+        "control", help="print a control profile (#641, docs/control-levels.md) and what the "
+                        "enabled AI mods override against it; starts nothing")
+    control_p.add_argument("--control", default=None, metavar="PRESET,DOMAIN=LEVEL,...")
+    control_p.add_argument("--control-file", dest="control_file", default=None, metavar="PATH")
+    control_p.add_argument("--decide", default=None, metavar="KIND=WHO,...")
+    control_p.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS")
+    control_p.add_argument("--user-dir", dest="user_dir", default=None, metavar="PATH",
+                           help="the game's user folder whose dlc_load.json names the playset "
+                                "(default: found); only read")
+    control_p.add_argument("--json", action="store_true", help="the profile as JSON")
+    control_p.set_defaults(func=cmd_control)
+
     debrief_p = sub.add_parser(
         "debrief", help="after a play-ai game: each AI country says what it was really doing "
                         "(writes <run>/debrief.md)")
@@ -3567,6 +3692,13 @@ def build_parser() -> argparse.ArgumentParser:
     cost_p.add_argument("--markdown", action="store_true", help="a Markdown table (as in the debrief)")
     cost_p.add_argument("--json", action="store_true", help="the figures as JSON")
     cost_p.set_defaults(func=cmd_cost)
+    speed5_p = sub.add_parser(
+        "speed5", help="how close a run is to a seamless game at speed 5: game days per wall "
+                       "second, the share of wall time the clock was held, holds by reason, the "
+                       "model's seconds per role (docs/speed5.md); exit 1 when the target is missed")
+    speed5_p.add_argument("run", help="a play-ai session folder, or one country's folder")
+    speed5_p.add_argument("--json", action="store_true", help="the figures as JSON")
+    speed5_p.set_defaults(func=cmd_speed5)
 
     ledger_p = sub.add_parser(
         "production-ledger", help="after a game: each production order, whether the lines took it, "
@@ -3624,10 +3756,20 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
                      default="pause",
                      help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1) or off")
+                          "(the default), slow (speed 1), urgent (only for an urgent wake, capped; "
+                          "docs/speed5.md) or off")
+    baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+                     help="with --clock-hold urgent: the longest one hold lasts (20)")
+    baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+                     help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
+    baked.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
+                     help="news that can wait (not urgent, nobody to answer) gathers for this many "
+                          "wall seconds after a planning turn before it gets one of its own, so a "
+                          "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
+                          "30 s is about 12 game days")
     baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3717,6 +3859,13 @@ def build_parser() -> argparse.ArgumentParser:
              "(docs/benchmark.md)")
     bl.add_argument("rest", nargs=argparse.REMAINDER)
     bl.set_defaults(func=cmd_bench_live)
+    sk = sub.add_parser(
+        "soak", add_help=False,
+        help="play a game from a save to an end date in as many legs as it takes, unattended and "
+             "with no input: play-ai --continue-save per leg, the next leg from the autosave when "
+             "the game exits or stalls, a speed-5 report (#654, docs/speed5.md): plan, run, report")
+    sk.add_argument("rest", nargs=argparse.REMAINDER)
+    sk.set_defaults(func=cmd_soak)
 
     nt = sub.add_parser(
         "night", help="keep a campaign going unattended: resume after every recoverable stop, "

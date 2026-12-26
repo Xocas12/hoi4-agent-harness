@@ -188,7 +188,12 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
             continue
         values = groups.setdefault(home(w.group), {"items": []}).setdefault("values", {})
         name = w.binding if w.binding not in values else f"{w.group}: {w.binding}"
-        values[name] = value["v"]
+        if "rows" in value:
+            # One value per drawn row, in the list's order (#662).
+            rows = value["rows"]
+            values[name] = ", ".join(f"row {r + 1}: {rows[r]}" for r in sorted(rows)) or "no rows"
+        else:
+            values[name] = value["v"]
     if state.bar and layout.bar and shown.get(layout.bar):
         g = groups.setdefault(layout.bar, {"items": []})
         g.setdefault("values", {})["balance"] = state.bar.get("v", "")

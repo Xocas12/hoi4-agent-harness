@@ -1,5 +1,9 @@
 # Expert AI as the base AI
 
+For play-ai (the LLM country runs under the AI mod) see [control-levels.md](control-levels.md),
+"AI mods underneath": what Expert AI overrides per domain, the copies llm_bridge layers on its files,
+the load order and the conflicts that cannot be resolved (#641). This page is the campaign's view.
+
 Everything the game's own AI does for the harness is whatever AI the game runs:
 - the whole country under `human_ai`;
 - an army handed to the AI;

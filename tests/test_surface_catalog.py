@@ -117,8 +117,10 @@ def test_414_decisions_keep_guards_cost_and_targeted_from(cat):
     assert court.action == ("activate_targeted_decision = { target = $TARGET$ "
                             "decision = FIN_court_a_neighbour }")
     priced = items["FIN_priced_by_script"]
-    assert priced.fidelity == "no" and "FIN_vote_cost" in priced.fidelity_reason
-    assert priced.cost.raw == "FIN_vote_cost" and not priced.pressable
+    # a variable cost is tested live against political_power since #649
+    assert priced.fidelity == "yes" and priced.cost.raw == "FIN_vote_cost" and priced.pressable
+    assert ("cost", "check_variable = { var = political_power value = FIN_vote_cost "
+                    "compare = greater_than_or_equals }") in [(c.label, c.script) for c in priced.guard]
 
 
 def test_414_review_once_only_from_var_and_neighbour_reach(cat):
@@ -173,7 +175,9 @@ def test_414_bop_ranges_and_window_numbers_are_read_kinds(cat):
     assert numbers["fin_reform_inlay.FIN_reform_progress"].extra["via"] == "progressbar"
     assert numbers["category:FIN_council_category.FIN_council_mood"].extra["via"] == "category_loc"
     row = numbers["FIN_council_gui.THIS.FIN_loyalty"]
-    assert row.fidelity == "no" and "list row" in row.fidelity_reason
+    # read row by row from the list's array since #662
+    assert row.fidelity == "steered" and "list row" in row.fidelity_reason
+    assert row.extra["row"]["array"] == "FIN_council_members"
     # GetName in a tooltip only names the row: not a number.
     assert not any("GetName" in i for i in numbers)
 
