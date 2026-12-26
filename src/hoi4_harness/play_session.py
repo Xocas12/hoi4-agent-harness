@@ -619,7 +619,8 @@ class Session:
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
-             "clock_owner": self.clock_owner, "user_dir": str(self.user_dir),
+             "clock_owner": self.clock_owner, "clock_hold": self.clock_hold,
+             "user_dir": str(self.user_dir),
              "command_dll": str(self.command_dll) if self.command_dll else None,
              "continue_save": self.continue_save,
              "started": time.time()}, indent=2),

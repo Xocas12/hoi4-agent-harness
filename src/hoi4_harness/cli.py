@@ -1252,6 +1252,7 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from types import SimpleNamespace
 
     from . import clock as game_clock
+    from . import pace as pace_mod
 
     parts = _clock_parts(args, tag, person, run_dir, user, say)
     none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
@@ -1271,6 +1272,20 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
         return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
                                sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
+    if mode == pace_mod.URGENT_MODE:
+        # A game that runs at speed 5 (#647): the plan job holds only for an urgent wake, capped
+        # and within a budget; the desk never holds. A look under such a hold peeks as under any.
+        pace = pace_mod.from_env({pace_mod.CAP_ENV: getattr(args, "hold_cap", None) or
+                                  os.environ.get(pace_mod.CAP_ENV, ""),
+                                  pace_mod.SHARE_ENV: getattr(args, "hold_share", None) or
+                                  os.environ.get(pace_mod.SHARE_ENV, "")})
+        say(f"clock: the harness's; {pace.text()} while {tag} decides")
+        game_clock.quick_threads()
+        plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, log=say)
+        return SimpleNamespace(
+            plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep,
+            game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
+            desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
     if mode == game_clock.PAUSE:
         game_clock.quick_threads()         # the pause is posted between this process's other work
@@ -1593,7 +1608,16 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
 
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
     command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
-    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
+    from . import pace as pace_mod
+
+    for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV)):
+        if getattr(args, flag, None) is not None:
+            os.environ[env_name] = str(getattr(args, flag))        # the responders read it
+    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
+        print(f"The game clock is the harness's: {pace_mod.from_env().text()} while an LLM country "
+              "decides (desk questions and other turns are answered with the game running), and "
+              "the LLM countries may set the speed.")
+    elif owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
         print(f"The game clock is the harness's: it is held ({args.clock_hold}) while an LLM country "
               "decides, and the LLM countries may set the speed.")
     elif command_dll is not None:
@@ -3467,10 +3491,17 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
                      default="pause",
                      help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1) or off")
+                          "(the default), slow (speed 1), urgent (for a game at speed 5, "
+                          "docs/speed5.md: only a planning turn an urgent alert woke holds it, "
+                          "for at most --hold-cap seconds and --hold-share of the wall time; "
+                          "everything else is answered with the game running) or off")
+    play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+                     help="with --clock-hold urgent: the longest one hold lasts (20)")
+    play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+                     help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3620,10 +3651,15 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "off"),
+    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
                      default="pause",
                      help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1) or off")
+                          "(the default), slow (speed 1), urgent (only for an urgent wake, capped; "
+                          "docs/speed5.md) or off")
+    baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+                     help="with --clock-hold urgent: the longest one hold lasts (20)")
+    baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+                     help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
