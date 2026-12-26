@@ -825,7 +825,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
     wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]
     wanted += [t for t in neighbours_of(me, world.states, world.controllers, layer) if t not in wanted]
     wanted += [t for t in members if t not in wanted]
-    skills_by_leader = None
+    skills_by_leader = wars = None
     for tag in wanted[:MAX_COUNTRIES + 1]:
         block = mine if tag == me else sg.country_block(text, tag)
         if block is None:
@@ -851,6 +851,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                     doctrine_top=shared.doctrine_top if tag == me else None,
                     index=(shared.order.index(tag) + 1 if tag in shared.order else None),
                     province_state=(layer.state_of if layer is not None else None), own=tag == me)
+                if wars is None:
+                    wars = F.read_wars(text)
+                F.add_wars(country.full.relations, wars.get(tag, {}))
             except Exception as exc:  # noqa: BLE001 - a panel that cannot be read must not cost the army
                 world.full_error = f"{tag}: {type(exc).__name__}: {exc}"
     world.full = shared
