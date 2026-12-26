@@ -439,11 +439,55 @@ _LOC = re.compile(r'^\s*([A-Za-z][A-Za-z0-9_]*):\d*\s*"([^"]*)"')
 _REF = re.compile(r"\$([A-Za-z0-9_]+)\$")
 
 
-def country_names(game_dir: Path | None) -> dict[str, str]:
+#: A localisation key that names a country: ``GER``, ``GER_DEF``, ``GER_ADJ``, ``GER_fascism``,
+#: ``FRA_FREE_democratic``, ``NCR_democratic_DEF`` (display_name reads these).
+_COUNTRY_KEY = re.compile(r"^[A-Z][A-Z0-9]{2}(?:_[A-Z][A-Z0-9]*)*(?:_[a-z][a-z0-9_]*?)?(?:_DEF|_ADJ)?$")
+_PLAYSET_LOC: dict[str, tuple[dict[str, str], dict[int, str]]] = {}
+
+
+def _playset_key(playset) -> str:
+    return "|".join([str(playset.game_dir)] + [str(m.path) for m in getattr(playset, "mods", ())])
+
+
+def _playset_loc(playset) -> tuple[dict[str, str], dict[int, str]]:
+    """``(country keys -> English text, state id -> English name)`` over the playset's English
+    localisation as the game loads it (mods override the base game, ``replace_path`` honoured,
+    every file and subfolder: a total conversion names its countries wherever it likes, #656)."""
+    key = _playset_key(playset)
+    if key in _PLAYSET_LOC:
+        return _PLAYSET_LOC[key]
+    names: dict[str, str] = {}
+    states: dict[int, str] = {}
+    files = [path for path in playset.layered("localisation", "*.yml")
+             if "english" in path.as_posix().lower()]
+    # a key defined twice keeps the last layer's text unless the earlier one sits in replace/
+    files.sort(key=lambda path: "replace" in path.parent.parts)
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = _LOC.match(line)
+            if not m:
+                continue
+            if m[1].startswith("STATE_"):
+                if (s := _STATE_LOC.match(line)) is not None:
+                    states[int(s[1])] = s[2]
+            elif _COUNTRY_KEY.match(m[1]):
+                names[m[1]] = m[2]
+    _PLAYSET_LOC[key] = names, states
+    return names, states
+
+
+def country_names(game_dir: Path | None, playset=None) -> dict[str, str]:
     """Tag -> English name from the game's localisation ({} when it cannot be read). The
     ideology forms (``SOV_communism``) and cosmetic names (``FRA_FREE_democratic``) are kept
-    too: the game shows those (display_name)."""
+    too: the game shows those (display_name). With ``playset`` (an identifiers.Playset that has
+    mods), the mods' names are read too: a total conversion's countries (#656)."""
     names: dict[str, str] = {}
+    if playset is not None and getattr(playset, "mods", None):
+        return dict(_playset_loc(playset)[0])
     if game_dir is None:
         return names
     for path in sorted((Path(game_dir) / "localisation" / "english").glob("countries*_l_english.yml")):
@@ -537,15 +581,31 @@ def _owner_in_history(text: str) -> str | None:
     return None
 
 
-def start_map(game_dir: Path | None) -> tuple[dict[int, str], dict[int, str]]:
+def start_map(game_dir: Path | None, playset=None) -> tuple[dict[int, str], dict[int, str]]:
     """``(state id -> owner in the game's 1936 history, state id -> English name)`` from the
-    game files ({} each when they cannot be read)."""
+    game files ({} each when they cannot be read). With ``playset`` (with mods), the mods'
+    state history and names, as the game loads them (a total conversion's own map, #656)."""
+    if playset is not None and getattr(playset, "mods", None):
+        key = "playset:" + _playset_key(playset)
+        if key in _MAP_CACHE:
+            return _MAP_CACHE[key]
+        owners: dict[int, str] = {}
+        for path in playset.layered("history/states"):
+            try:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            state, owner = _STATE_ID.search(text), _owner_in_history(text)
+            if state and owner:
+                owners[int(state.group(1))] = owner
+        _MAP_CACHE[key] = owners, dict(_playset_loc(playset)[1])
+        return _MAP_CACHE[key]
     if game_dir is None:
         return {}, {}
     key = str(game_dir)
     if key in _MAP_CACHE:
         return _MAP_CACHE[key]
-    owners: dict[int, str] = {}
+    owners = {}
     for path in sorted((Path(game_dir) / "history" / "states").glob("*.txt")):
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -1083,9 +1143,10 @@ class WorldWatch:
         #: spirits.Spirits: names and effects of every country's spirits (the ``spirits`` view).
         self.spirits = spirits
         self._holdings: dict = {}
-        self.names = country_names(game_dir)
-        #: 1936 state owners and state names, to read the map against.
-        self.start_owners, self.labels = start_map(game_dir)
+        playset = getattr(index, "playset", None)
+        self.names = country_names(game_dir, playset)
+        #: 1936 state owners and state names (the playset's map, #656), to read the map against.
+        self.start_owners, self.labels = start_map(game_dir, playset)
         self.poll = poll_seconds
         self.text: str | None = None
         #: The parts of ``text``: government, own, and brief_sections' parts.
