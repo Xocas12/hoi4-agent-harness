@@ -253,3 +253,44 @@ def test_734_a_held_lock_is_waited_for_and_nothing_is_touched(tmp_path):
     assert row["status"] == "the rig lock was held by another session" and rig.argv == []
     assert lock.read_text(encoding="utf-8").startswith("focus") and auto.is_file()
     assert any("the rig is locked (focus" in line for line in logs)
+
+
+def test_734_the_lock_stays_free_between_arms_so_a_waiting_session_gets_a_turn(tmp_path):
+    from test_572_bench_live import _Fresh
+
+    paths = rig_paths(tmp_path)
+    lock = BL.lock_path(paths)
+
+    class Peer(_Fresh):
+        """Another session that polls for the lock and takes it for two of its own polls."""
+        took, held = 0, 0
+
+        def sleep(self, seconds):
+            if self.held:
+                self.held -= 1
+                if not self.held:
+                    lock.unlink()
+            elif self.seen and not self.took and not lock.exists():
+                lock.write_text("focus 2026-12-26T20:00 play-ai 9\n", encoding="utf-8")
+                type(self).took, self.held = 1, 2
+            super().sleep(seconds)
+
+    plan = BL.Plan([TOLD], arms=("micro", "plain"), seeds=(1,))
+    rig = Peer(paths)
+    logs = []
+    rows = BL.run_all(plan, rig=paths, runs_root=tmp_path / "runs", driver=rig, timing=FAST,
+                      scorer=fake_score, log=logs.append, lock=True)
+    assert [r["status"] for r in rows] == ["ok", "ok"] and Peer.took == 1
+    assert any("the rig is locked (focus" in line for line in logs)
+    assert not lock.exists()
+
+
+def test_734_a_casualty_ratio_is_reported_with_two_decimals():
+    rows = [{"key": "ger_1942", "arm": arm, "seed": seed, "status": "ok", "commit": "abc",
+             "run": f"ger_1942-{arm}-s{seed}", "start": {}, "end": {}, "casualty_ratio": ratio}
+            for arm, seed, ratio in (("micro", 1, 0.94), ("plain", 1, 0.81),
+                                     ("micro", 2, 0.90), ("plain", 2, 0.85))]
+    text = BL.report(rows)
+    lines = [x for x in text.splitlines() if x.startswith("| casualty_ratio |")]
+    assert lines and "+0.92, sd 0.03, [+0.9..+0.9], n=2" in lines[0], lines
+    assert "+0.09 [" in lines[-1] and "(n=2, 2/0/0)" in lines[-1], lines

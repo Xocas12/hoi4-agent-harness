@@ -65,6 +65,14 @@ END_METRICS = ("own_casualties", "enemy_casualties", "enemy_capitulations", "own
                "wars_won",   # over the run (outcome())
                "casualty_ratio", "own_cut_off", "enemy_cut_off", "own_cut_off_max",
                "enemy_cut_off_max")   # the front's own measures (#734, FrontTracker)
+#: Metrics whose values are fractions, shown with two decimals (#734): a casualty ratio of 0.94
+#: is not "+1".
+FINE_METRICS = ("casualty_ratio",)
+
+
+def _p(metric_name: str) -> int:
+    """Decimals for a metric's mean, interval and sd in the report."""
+    return 2 if metric_name in FINE_METRICS else 1
 
 
 @dataclass
@@ -217,6 +225,7 @@ class Timing:
     exit_wait_s: float = 180.0    # play-ai's tidy-up after the game ends
     rig_wait_s: float = RIG_WAIT_S  # a game this run did not start: wait this long for it to close
     rig_poll_s: float = 60.0
+    rig_gap_s: float = 300.0      # between two locked runs: the lock stays free this long (#734)
     clock_wait_s: float = 420.0   # the first resume is asked again this long while the save loads
     clock_retry_s: float = 15.0
     front_every_days: int = 15    # the front tracker's pockets read, every this many game days
@@ -592,6 +601,7 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
     # A run that raises anything else (a bug) is not caught: it is not a result to record.
     keys = set(only)
     rows = []
+    ran = False
     for seed in plan.seeds:
         for scn in plan.scenarios:
             if keys and scn.key not in keys:
@@ -599,6 +609,11 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
             for arm in plan.arms:
                 if (scn.key, arm, seed) in done:
                     continue
+                if lock and ran:
+                    # The lock was dropped a moment ago: leave it free a while, so a session
+                    # waiting on it (another agent's soak) gets a turn between arms.
+                    driver.sleep(timing.rig_gap_s if timing else Timing().rig_gap_s)
+                ran = True
                 try:
                     rows.append(run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver,
                                         timing=timing, scorer=scorer, log=log, lock=lock))
@@ -914,8 +929,10 @@ def report(rows: list[dict]) -> str:
             for arm in arms:
                 st = stats([v for r in mine if r["arm"] == arm and (v := metric(r, m)) is not None])
                 table[(m, arm)] = st
+                k, e = _p(m), _p(m) - 1
                 cells.append("-" if st is None else
-                             f"{st.mean:+.1f}, sd {st.sd:.1f}, [{st.lo:+.0f}..{st.hi:+.0f}], n={st.n}")
+                             f"{st.mean:+.{k}f}, sd {st.sd:.{k}f}, [{st.lo:+.{e}f}..{st.hi:+.{e}f}], "
+                             f"n={st.n}")
             out.append(f"| {m} | " + " | ".join(cells) + " |")
         out += ["", f"Difference from {BASE_ARM} (mean, Welch 95% interval; '-' with under 2 runs a side "
                 "or no spread on either):",
@@ -928,7 +945,8 @@ def report(rows: list[dict]) -> str:
                     continue
                 a, b = table.get((m, arm)), table.get((m, BASE_ARM))
                 d = difference(a, b) if a and b else None
-                cells.append("-" if d is None else f"{d[0]:+.1f} [{d[1]:+.1f}, {d[2]:+.1f}]")
+                k = _p(m)
+                cells.append("-" if d is None else f"{d[0]:+.{k}f} [{d[1]:+.{k}f}, {d[2]:+.{k}f}]")
             out.append(f"| {m} | " + " | ".join(cells) + " |")
         out.append("")
         out += paired_lines(mine, metrics)
@@ -973,11 +991,13 @@ def paired_lines(rows: list[dict], metrics) -> list[str]:
                 continue
             tally = (f"{sum(d > 0 for d in diffs)}/{sum(d == 0 for d in diffs)}/"
                      f"{sum(d < 0 for d in diffs)}")
+            k = _p(m)
             if st.n < 2 or st.sd == 0:
-                cells.append(f"{st.mean:+.1f} (n={st.n}, {tally})")
+                cells.append(f"{st.mean:+.{k}f} (n={st.n}, {tally})")
                 continue
             h = t95(st.n - 1) * st.sd / math.sqrt(st.n)
-            cells.append(f"{st.mean:+.1f} [{st.mean - h:+.1f}, {st.mean + h:+.1f}] (n={st.n}, {tally})")
+            cells.append(f"{st.mean:+.{k}f} [{st.mean - h:+.{k}f}, {st.mean + h:+.{k}f}] "
+                         f"(n={st.n}, {tally})")
         out.append(f"| {m} | " + " | ".join(cells) + " |")
     out.append("")
     return out
