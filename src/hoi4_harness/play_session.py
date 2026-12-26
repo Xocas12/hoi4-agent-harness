@@ -493,7 +493,7 @@ class Session:
         from .session_pids import GamePids, list_processes
 
         self.game_pids = GamePids(self.dir / "pids.json", since=time.time(),
-                                  find=find_games or list_processes)
+                                  find=find_games or list_processes, user_dir=self.user_dir)
 
     def saved_start(self) -> str | None:
         """The bookmark this matchup's saved plans were written for (the first AI's that has one),
