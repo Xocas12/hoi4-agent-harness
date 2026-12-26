@@ -840,7 +840,7 @@ doctrine layouts. After that `--command-route focus,doctrines` posts without the
 words. A crash at any step: keep the crash folder, the last `llmb_cmd.log` lines and the recipe,
 and stop the section; the layout goes to `unsafe`.
 
-### Rehearsal 10 fixes: what only a live run can show (#615, #744, #764, #481, #637, #752, #769)
+### Rehearsal 10 fixes: what only a live run can show (#615, #744, #764, #481, #637, #752, #769, #667)
 
 Session: the next long playthrough leg (one LLM country at war, speed 5), and for the last check a
 session with three LLM countries like S5. Launch: as the leg itself, each leg in its own `--runs`
@@ -873,3 +873,11 @@ By hand: none. Grade: pass when every check below passes; each names the issue i
 7. **Every LLM country's channel attaches (#769).** Session with three LLM countries. Pass: each
    country's `memchannel.jsonl` reaches `ready` and its `deliver.jsonl` has `live` rows; a goal
    review waiting on a game condition comes due (#510a). Fail: a country that never attaches.
+8. **Probes and urgent orders do not wait behind a load's backlog (#764).** Pass: after a load,
+   the first condition probe in `deliver.jsonl` is acked within a few game hours of the channel
+   coming up, ahead of the queued diplomacy answers, and an urgent turn's orders go out before
+   them. Fail: a probe acked only after the backlog drained.
+9. **Events the game's AI took are answered for next time (#667 clause d).** Pass: over at least
+   one game year, `hoi4-harness speed5` reports the share of the country's events the LLM
+   answered, and an event id that fires again is the LLM's from its second firing (the report's
+   "ids firing again ... of those the LLM's"). Fail: repeated ids still taken by the game's AI.
