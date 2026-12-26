@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import threading
 import time
@@ -51,6 +52,14 @@ FLAG_CLASS_TESTS = 32
 #: (``"mode": "action"``). The arguments are plain numbers; see ``_event_recipe`` and
 #: ``_action_recipe``.
 FLAG_EVENT, FLAG_ACTION = 64, 128
+#: A command whose constructor takes game objects the DLL finds by name, the way the network layer
+#: reads the same command (``"mode": "named"``, #725): a focus, a grand doctrine, a subdoctrine and
+#: its folder. See ``_named_recipe``.
+FLAG_NAMED = 256
+#: How a named object is found (llmb_cmd.c find_named): the database's getter and find-by-name,
+#: or a symbol lookup and the global of a map keyed by symbol.
+FIND_FINDER, FIND_SYMBOL = 1, 2
+_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 #: Recipe v4: v3's bytes under another magic. A recipe with a flag past FLAG_STATE goes this way,
 #: so a DLL built before the flag refuses it (malformed) instead of ignoring the flag.
 RECIPE4_MAGIC = 0x344D4C4C         # "LLM4"
@@ -238,6 +247,8 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
         return _event_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "action":
         return _action_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "named":
+        return _named_recipe(name, cmd, values, flags)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -311,6 +322,45 @@ def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     args = (int(made["ctor_rva"], 16), int(made["size"]), actor, target, first, second,
             int(cmd["date_offset"], 16))
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, b"", flags | FLAG_ACTION)
+
+
+def _found_by(name: str, obj: dict) -> tuple[int, int, int]:
+    """``(how, rva a, rva b)`` for one of a named layout's ``objects``."""
+    if obj.get("find") == "finder":
+        return FIND_FINDER, int(obj["getter_rva"], 16), int(obj["find_rva"], 16)
+    if obj.get("find") == "symbol":
+        return FIND_SYMBOL, int(obj["symbol_rva"], 16), int(obj["table_rva"], 16)
+    raise ValueError(f"{name}: no way to find {obj.get('name')!r} ({obj.get('find')!r})")
+
+
+def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
+    """``"mode": "named"`` (#725): the command's constructor takes game objects, which the DLL
+    finds by name on the game's main thread the way the command's own Read slot finds them, and
+    refuses by name when a name finds nothing. ``values``: ``country`` (the tag index), the name
+    of each of the layout's ``objects`` (``focus``; ``doctrine``; ``doctrine`` and ``folder``)
+    and, for a layout with ``shape`` 1, ``track`` (the index among the grand doctrine's tracks)."""
+    objects = cmd.get("objects") or []
+    shape = int(cmd.get("shape", 0))
+    if len(objects) != (2 if shape == 1 else 1):
+        raise ValueError(f"{name}: shape {shape} takes {2 if shape == 1 else 1} named objects")
+    country = _whole(name, values, "country", 1)
+    track = _whole(name, values, "track") if shape == 1 else 0
+    if track > 0xFF:
+        raise ValueError(f"{name}: track {track} is out of range")
+    blob, found = b"", []
+    for obj in objects:
+        key = obj["name"]
+        text = str(values.get(key) or "")
+        if not _NAME.match(text):
+            raise ValueError(f"{name}: {key} {text!r} is not a game id")
+        blob += text.encode("ascii") + b"\0"
+        found += _found_by(name, obj)
+    if len(blob) > BLOB3_BYTES:
+        raise ValueError(f"{name}: the names take {len(blob)} bytes, more than the {BLOB3_BYTES} "
+                         "a recipe carries")
+    found += [0, 0, 0] * (2 - len(objects))
+    args = (country, shape, track, *found)
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, blob, flags | FLAG_NAMED)
 
 
 #: Report the clock and post nothing (the DLL answers before it looks at the constructor).

@@ -109,9 +109,9 @@ def test_641b_command_route_gives_the_words_it_gave_before(route):
 
 
 def test_641b_a_route_word_with_no_route_is_kept_for_the_log():
-    profile = CP.resolve(command_route="focus,production", environ={})
-    assert profile.route_words() == ["production"] and profile.unknown_routes == ("focus",)
-    assert any("focus has no command route" in line for line in CP.describe(profile))
+    profile = CP.resolve(command_route="research,production", environ={})
+    assert profile.route_words() == ["production"] and profile.unknown_routes == ("research",)
+    assert any("research has no command route" in line for line in CP.describe(profile))
 
 
 def test_641b_standard_is_what_play_ai_did_before():

@@ -77,7 +77,7 @@ static HINSTANCE g_self;        /* our own module, for our folder */
 static HMODULE g_base;          /* the loaded hoi4.exe image base */
 static FILE   *g_log;
 static volatile LONG g_ready;   /* 1 once the Present hook has run at least once */
-static uint32_t g_text_lo, g_text_hi;
+static uint32_t g_text_lo, g_text_hi, g_image_size;
 
 #define RVA(x) ((void *)((uintptr_t)g_base + (uintptr_t)(x)))
 
@@ -101,6 +101,7 @@ static int signatures_match(void) {
         logf("PE timestamp: want %u, got %u", LLMB_PE_TIMESTAMP, nt->FileHeader.TimeDateStamp);
         return 0;
     }
+    g_image_size = nt->OptionalHeader.SizeOfImage;
     const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
     for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
         if (memcmp(s->Name, ".text", 6) == 0) {
@@ -138,7 +139,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        FLAG_CLASS_TESTS = 32,
        /* the two commands a plain recipe cannot build (#502): the answer to a pending event,
         * made from the game's own record of it, and a diplomatic action, made in two stages */
-       FLAG_EVENT = 64, FLAG_ACTION = 128 };
+       FLAG_EVENT = 64, FLAG_ACTION = 128,
+       /* a command whose constructor takes game objects the DLL finds by name, as the network
+        * layer reads the same command (#725): a focus, a grand doctrine, a subdoctrine */
+       FLAG_NAMED = 256 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -148,7 +152,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0xffu
+#define KNOWN_FLAGS 0x1ffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -443,6 +447,100 @@ static void *build_action(const cmd_t *c, const char **why) {
     return obj;
 }
 
+/* FLAG_NAMED (#725): a command whose constructor takes game objects, found here by name the way
+ * the network layer finds them when it reads the same command (the command's Read slot), then
+ * built by the command's own constructor as the screen builds it.
+ *   arg0 the country (tag index), passed by reference as the screens pass the player's tag
+ *   arg1 the shape: 0 ctor(obj, &tag, first): CSetNationalFocusCommand (11d7320 in 1.20.2.1),
+ *        CUnlockGrandDoctrineCommand (1b18290); 1 ctor(obj, &tag, arg2, first, second):
+ *        CUnlockSubDoctrineCommand (1b182d0: r8d the track index, r9 the subdoctrine, the
+ *        stack its folder)
+ *   arg2 the track index (shape 1)
+ *   arg3..arg5 how the first object is found, and two RVAs; arg6..arg8 the second (shape 1)
+ *     1 a finder: db = a() (no arguments), object = b(db, name). The focus database's getter
+ *       (247a90) and its find-by-name (2eb610), what CSetNationalFocusCommand's Read calls.
+ *     2 a symbol map: a(&sym, name, NO_SYMBOL) looks the name up without adding it (246f60), b
+ *       is the global that holds the database, a map keyed by symbol (the doctrine Reads inline
+ *       the probe below: table +0x38, mask +0x44, longest probe +0x48, 24-byte entries with the
+ *       probe length at +4, the symbol at +8 and the object at +0x10).
+ *   blob: the names, NUL-terminated, the first at 0 and the second right after it.
+ * Only on the game's main thread, where the databases are not being reloaded. Nothing is built
+ * when a name finds nothing; the command's own check (cost, conditions) runs after, as always. */
+#define NO_SYMBOL 0xffffffffu
+static void *find_named(uint64_t how, uint64_t a, uint64_t b, const char *name) {
+    typedef void *(*getter_t)(void);
+    typedef void *(*finder_t)(void *db, const char *name);
+    typedef uint32_t *(*symfind_t)(uint32_t *out, const char *name, uint32_t fallback);
+    if (how == 1) {
+        if (!in_text(a) || !in_text(b)) return NULL;
+        void *db = ((getter_t)RVA(a))();
+        return db ? ((finder_t)RVA(b))(db, name) : NULL;
+    }
+    if (how != 2 || !in_text(a) || in_text(b) || b < 0x1000 || b + 8 > g_image_size) return NULL;
+    const char *db = *(const char **)RVA(b);
+    if (!db) return NULL;
+    uint32_t sym = NO_SYMBOL;
+    ((symfind_t)RVA(a))(&sym, name, NO_SYMBOL);
+    if (sym == NO_SYMBOL) return NULL;
+    const char *table = *(const char **)(db + 0x38);
+    uint32_t mask; memcpy(&mask, db + 0x44, 4);
+    uint8_t longest = *(const uint8_t *)(db + 0x48);
+    if (!table || mask > (1u << 20)) return NULL;
+    uint32_t h = ((sym >> 16) ^ sym) * 0x45d9f3bu;
+    h = ((h >> 16) ^ h) * 0x45d9f3bu;
+    h = ((h >> 16) ^ h) & mask;
+    const char *end = table + (uint64_t)(mask + 1u + longest) * 0x18;
+    const char *e = table + (uint64_t)h * 0x18;
+    for (uint32_t dist = 1; dist <= 255 && e < end && *(const uint8_t *)(e + 4) >= dist;
+         dist++, e += 0x18) {
+        uint32_t key; memcpy(&key, e + 8, 4);
+        if (key == sym) return *(void **)(e + 0x10);
+    }
+    return NULL;
+}
+
+static void *build_named(const cmd_t *c, const char **why) {
+    const recipe3_t *r = &c->r;
+    if (c->wire != 4 || r->argc != 9) { *why = "a named recipe has nine arguments"; return NULL; }
+    for (int i = 0; i < 9; i++)
+        if (r->kind[i] != ARG_IMM) { *why = "a named recipe has plain arguments"; return NULL; }
+    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || r->arg[1] > 1 || r->arg[2] > 0xff) {
+        *why = "bad named recipe"; return NULL;
+    }
+    /* the names: the first, then (shape 1) the second, each ended inside the blob */
+    const char *first = (const char *)r->blob, *second = NULL;
+    const void *nul = memchr(r->blob, 0, c->blob_len);
+    if (!nul || nul == r->blob) { *why = "a named recipe carries a name"; return NULL; }
+    if (r->arg[1] == 1) {
+        second = (const char *)nul + 1;
+        size_t left = c->blob_len - (size_t)(second - (const char *)r->blob);
+        if (!left || !*second || !memchr(second, 0, left)) {
+            *why = "a subdoctrine recipe carries two names"; return NULL;
+        }
+    }
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) { *why = "no game yet"; return NULL; }
+    void *o1 = find_named(r->arg[3], r->arg[4], r->arg[5], first);
+    if (!o1) { *why = "the first name finds nothing in the game"; return NULL; }
+    void *o2 = NULL;
+    if (second) {
+        o2 = find_named(r->arg[6], r->arg[7], r->arg[8], second);
+        if (!o2) { *why = "the second name finds nothing in the game"; return NULL; }
+    }
+    int32_t tag = (int32_t)r->arg[0];
+    void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
+    if (!obj) { *why = "operator_new null"; return NULL; }
+    memset(obj, 0, r->size);
+    if (r->arg[1] == 0)
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)&tag, (uint64_t)(uintptr_t)o1,
+                                   0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    else
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)&tag, (uint32_t)r->arg[2],
+                                   (uint64_t)(uintptr_t)o1, (uint64_t)(uintptr_t)o2,
+                                   0, 0, 0, 0, 0, 0, 0, 0);
+    return obj;
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -481,11 +579,12 @@ static void post_command(cmd_t *c) {
         return;
     }
     void *obj;
-    if (r->flags & (FLAG_EVENT | FLAG_ACTION)) {
-        const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_FACTORY);
-        const char *why = "an event or an action, not both, and not a factory";
+    if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED)) {
+        const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_FACTORY);
+        const char *why = "one of event, action or named, and not a factory";
         obj = how == FLAG_EVENT ? build_event(c, &why)
-            : how == FLAG_ACTION ? build_action(c, &why) : NULL;
+            : how == FLAG_ACTION ? build_action(c, &why)
+            : how == FLAG_NAMED ? build_named(c, &why) : NULL;
         if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
     } else if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
@@ -632,6 +731,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
     logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
     logf("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
+    /* The by-name mode (#725). A DLL built before it refuses that flag as malformed. */
+    logf("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER
     /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
      * each ack, and a state read, names the path. */
