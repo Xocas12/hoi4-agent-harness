@@ -169,6 +169,7 @@ def test_documents_redirected_into_onedrive_is_searched(monkeypatch, tmp_path):
     monkeypatch.setenv("OneDrive", str(redirected))
     monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path / "elsewhere"))
     monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("HOI4_USER_DIR")           # every test starts with one (#683): this is discovery
 
     assert paths.find_in_game_dir("logs", "game.log") == game / "game.log"
 
