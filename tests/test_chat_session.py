@@ -26,7 +26,7 @@ LINES = itertools.cycle([
 
 
 class FakeResponder:
-    """What baked's chat_once will do (Track 3), with a canned model: wake, type, answer each
+    """A stand-in for the chat responder (Track 3), with a canned model: wake, type, answer each
     sender through send_many under the shared policy, mark seen."""
 
     def __init__(self, tag, log, policy, typing, tmp_path):
