@@ -309,6 +309,8 @@ def main(argv=None) -> int:
     ap.add_argument("--clock-hold", dest="clock_hold", default="urgent",
                     choices=("pause", "slow", "urgent", "off"))
     ap.add_argument("--plan-gather", dest="plan_gather", type=float, default=30.0)
+    ap.add_argument("--start", choices=("1936", "1939"), default=None,
+                    help="the bookmark the first leg plans from (play-ai --start)")
     ap.add_argument("--dll", type=Path, default=None, help="the built llmb_cmd.dll")
     ap.add_argument("--game-dir", type=Path, default=None)
     ap.add_argument("--stall", type=float, default=Timing.stall_s, help="seconds without a date change")
@@ -328,7 +330,8 @@ def main(argv=None) -> int:
         ap.error("--end is a date, YYYY-MM-DD")
     plan = Plan(save=args.save, ais=[t.strip().upper() for t in args.ai.split(",") if t.strip()],
                 seat=args.me.upper(), end_date=args.end, speed=args.speed, clock_hold=args.clock_hold,
-                plan_gather_s=args.plan_gather, name=args.name, extra=list(args.extra))
+                plan_gather_s=args.plan_gather, name=args.name,
+                extra=(["--start", args.start] if args.start else []) + list(args.extra))
     rig = BL.RigPaths(user_dir=args.rig / "user", dll=args.dll or Path("<llmb_cmd.dll>"),
                       game_dir=args.game_dir)
     if args.step == "plan":
