@@ -258,7 +258,7 @@ def wanted(intent) -> int:
 
 
 def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
-         battles: Iterable[int] = ()) -> tuple[list[UnitOrder], str | None]:
+         battles: Iterable[int] = (), retreating: Iterable[str] = ()) -> tuple[list[UnitOrder], str | None]:
     """``(orders, why_not)``: the unit orders still owed for ``intent``, or the reason it has
     none. Only the divisions of ``intent.source`` (``source_of``) are candidates. A move takes
     the divisions with the most organisation (they are going to fight); a pull back takes the
@@ -266,7 +266,8 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
     yet tried, and is given up after MAX_TRIES. Ties go by the handle, so the same save always
     gives the same orders. ``taken``: divisions another intent has ordered, which this one leaves
     alone (two intents never pull one division two ways). ``battles``: provinces with a land
-    battle in the save (``target_of``, #731)."""
+    battle in the save (``target_of``, #731). ``retreating``: divisions the save shows retreating,
+    which cannot be given orders until they stand; they go behind the others (#775)."""
     if intent.action not in UNIT_ACTIONS:
         return [], f"{intent.action} is carried out by the game's AI under the front order"
     if intent.to_state is None:
@@ -298,7 +299,9 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
         return int(kind or 0), int(ident)
 
     strongest_first = intent.action == "move"
-    pool.sort(key=lambda d: (tries.get(d.key, 0), (-org(d) if strongest_first else org(d)), handle(d)))
+    falling_back = set(retreating)
+    pool.sort(key=lambda d: (tries.get(d.key, 0), d.key in falling_back,
+                             (-org(d) if strongest_first else org(d)), handle(d)))
     reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
               f"(intent {intent.id}){note}")
     out = [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]]
@@ -559,11 +562,12 @@ class Controller:
         self._deferred = {key for key in self._deferred if key[1] == hour}
         # the provinces with a land battle, from the same save as the divisions (#731)
         battles = frozenset(getattr(self.divisions, "battles", None) or ())
+        retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
         rows: list[dict] = []
         for intent in work:
             # a finished intent's divisions too: the save may still show them at the source
             taken = {key for other in everyone if other is not intent for key in other.ordered}
-            orders, why = plan(intent, divisions, layer, taken, battles)
+            orders, why = plan(intent, divisions, layer, taken, battles, retreating)
             if not orders:
                 if why == DONE:
                     rows.append(self._finish(hour, intent))
@@ -587,6 +591,8 @@ class Controller:
                 self.budget.spend(hour, order.division)
                 base = {"intent": intent.id, "division": order.division, "province": order.province,
                         "command": COMMANDS[order.kind], "reason": order.reason, "text": posted.text}
+                if order.division in retreating:
+                    base["retreating"] = True     # the save shows it falling back (#775)
                 if order.kind == MOVE and getattr(intent, "march", None):
                     base["instead_of"] = COMMANDS[REDEPLOY]
                     if order.division in intent.march:
@@ -618,7 +624,7 @@ class Controller:
                 rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
                                       reason=f"{self.budget.per_hour} unit orders an hour, one per "
                                              f"division: {waiting} wait for a later hour"))
-            if not waiting and plan(intent, divisions, layer, taken, battles)[1] == DONE:
+            if not waiting and plan(intent, divisions, layer, taken, battles, retreating)[1] == DONE:
                 rows.append(self._finish(hour, intent))
                 self.saved()
         return rows
@@ -660,6 +666,7 @@ class Controller:
         hour = self.budget.at(hour)
         battles = frozenset(getattr(self.divisions, "battles", None) or ())
         headings = getattr(self.divisions, "headings", None) or {}
+        retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
         rows: list[dict] = []
         for intent in due:
             since = getattr(intent, "checked_hour", None)
@@ -670,9 +677,13 @@ class Controller:
             astray = strays(intent, divisions, layer, headings)
             arrived = sum(1 for d in divisions if d.key in set(intent.ordered)
                           and d.state == int(intent.to_state))
+            # a retreating division cannot be ordered: it is looked at again next time (#775)
+            falling = [d for d in astray if d.key in retreating]
+            astray = [d for d in astray if d.key not in retreating]
             if not astray:
+                extra = {"retreating": len(falling)} if falling else {}
                 rows.append(self._row(hour, "held", intent=intent.id, arrived=arrived,
-                                      ordered=len(intent.ordered)))
+                                      ordered=len(intent.ordered), **extra))
                 self.saved()
                 continue
             for d in astray:

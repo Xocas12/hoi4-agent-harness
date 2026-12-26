@@ -221,6 +221,17 @@ counts the orders back. The responder keeps ticking the desk while an intent is 
 Divisions are named from a save at most 72 game hours behind the game (`own_units.FRESH_HOURS`;
 it was 240). The game is asked for an autosave when none is that fresh.
 
+### Retreating divisions (#775)
+
+A division that is retreating from a lost battle cannot be given orders, and the save marks it
+with `retreat=yes` in its block. The units read takes it (`Unit.retreating`,
+`Source.retreating`). A move or pull back orders retreating divisions after the ones standing,
+whatever their organisation; one left alone at its source is still ordered. The hold leaves a
+retreating stray for its next look, and its `held` row counts them as `retreating`. Every order
+row for a division the save shows retreating carries `retreating: true`. The live bench run this
+came from (`ger_1942-micro-s1`) had 48 marches refused by the game's check, following the
+division and not the province; whether those were the retreating ones is what the rows now show.
+
 ## Limits
 
 - At most 10 unit orders per in-game hour per country.
