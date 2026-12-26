@@ -25,6 +25,17 @@ def find_cc(explicit: str | None) -> str:
     raise SystemExit("no C compiler found (pass --cc, set LLMB_CC, or put clang on PATH)")
 
 
+# The warnings the DLL is held to (#709, #685): CI builds it with these and -Werror.
+WARNINGS = ("-Wall", "-Wextra")
+
+
+def compile_command(cc: str, include: Path, dll: Path, extra: tuple[str, ...] = ()) -> list[str]:
+    """The one compile line of llmb_cmd.dll: `include` holds signatures.h."""
+    return [cc, "--target=x86_64-w64-windows-gnu", "-O2", "-shared", "-municode", *WARNINGS, *extra,
+            "-I", str(include), str(HERE / "llmb_cmd.c"),
+            "-o", str(dll), "-static-libgcc", "-lkernel32", "-luser32", "-ld3d11", "-ldxgi"]
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--exe", required=True)
@@ -40,9 +51,7 @@ def main(argv: list[str]) -> int:
     (a.out / "signatures.h").write_text(gen.stdout, encoding="utf-8")
     cc = find_cc(a.cc)
     dll = a.out / "llmb_cmd.dll"
-    cmd = [cc, "--target=x86_64-w64-windows-gnu", "-O2", "-shared", "-municode",
-           "-I", str(a.out), str(HERE / "llmb_cmd.c"),
-           "-o", str(dll), "-static-libgcc", "-lkernel32", "-luser32", "-ld3d11", "-ldxgi"]
+    cmd = compile_command(cc, a.out, dll)
     print(" ".join(cmd))
     r = subprocess.run(cmd)
     if r.returncode == 0:

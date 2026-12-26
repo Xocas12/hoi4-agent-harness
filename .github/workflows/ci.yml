@@ -53,6 +53,50 @@ jobs:
       - name: the task port as root
         run: sudo HOI4_REQUIRE_TASK_PORT=1 "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
 
+  # The command DLL's tests and the Windows-only tests (#685). The DLL tests compile
+  # mod/command_dll/llmb_cmd.c with llvm-mingw into small programs and run them, and build the
+  # DLL itself with -Wall -Wextra -Werror (#709); under CI a missing compiler fails them instead
+  # of skipping (tests/llmb_cc.py). The files are found by .github/scripts/windows_tests.py.
+  # Tests that need the game installed skip here as everywhere on CI.
+  test-windows:
+    name: tests (Windows, command DLL, py3.12)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LLVM_MINGW: llvm-mingw-20261215-ucrt-x86_64
+      LLVM_MINGW_SHA256: 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: cache llvm-mingw
+        id: llvm
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/${{ env.LLVM_MINGW }}
+          key: ${{ env.LLVM_MINGW }}
+      - name: install llvm-mingw (pinned release, checked)
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$env:LLVM_MINGW.zip" -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw checksum: $got" }
+          7z x $zip "-o$env:RUNNER_TEMP" -y | Out-Null
+      - name: LLMB_CC
+        shell: pwsh
+        run: |
+          $cc = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin\clang.exe"
+          & $cc --version
+          "LLMB_CC=$cc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - run: pip install -e ".[dev,maps]"
+      - name: the DLL tests and the Windows-only tests
+        shell: bash
+        # (tr: Python on Windows ends its lines with CR LF, and bash keeps the CR in a name)
+        run: pytest -q -rs $(python .github/scripts/windows_tests.py | tr -d '\r')
+
   agent-smoke:
     name: agent smoke run
     runs-on: ubuntu-latest

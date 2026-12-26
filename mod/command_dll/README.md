@@ -23,6 +23,11 @@ vtable offsets of the sink getter and the command's validity check — then
 compiles `llmb_cmd.c`. `signatures.h` and the built `.dll` are generated per game build and are not
 committed.
 
+The build line has `-Wall -Wextra` (`build.WARNINGS`). The Windows CI job (#685) installs a pinned
+llvm-mingw, builds the file with that line plus `-Werror` against stand-in `signatures.h` files
+(`tests/test_709_dll_hardening.py`), and runs every test that compiles it; under CI a missing
+compiler fails those tests rather than skipping them (`tests/llmb_cc.py`).
+
 ## Safety
 
 - Never writes to the game install. The DLL and its log live in the `--out` folder.

@@ -81,7 +81,7 @@ static uint32_t g_text_lo, g_text_hi, g_image_size;
 
 #define RVA(x) ((void *)((uintptr_t)g_base + (uintptr_t)(x)))
 
-static void logf(const char *fmt, ...) {
+static void llmb_log(const char *fmt, ...) {
     if (!g_log) return;
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
     fputc('\n', g_log); fflush(g_log);
@@ -90,7 +90,7 @@ static void logf(const char *fmt, ...) {
 /* Compare the first N bytes at an RVA with a baked signature. */
 static int sig_ok(uint32_t rva, const uint8_t *want, size_t n, const char *what) {
     if (memcmp(RVA(rva), want, n) == 0) return 1;
-    logf("signature mismatch: %s at rva 0x%x", what, rva);
+    llmb_log("signature mismatch: %s at rva 0x%x", what, rva);
     return 0;
 }
 
@@ -98,7 +98,7 @@ static int signatures_match(void) {
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)g_base;
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const char *)g_base + dos->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != LLMB_PE_TIMESTAMP) {
-        logf("PE timestamp: want %u, got %u", LLMB_PE_TIMESTAMP, nt->FileHeader.TimeDateStamp);
+        llmb_log("PE timestamp: want %u, got %u", LLMB_PE_TIMESTAMP, nt->FileHeader.TimeDateStamp);
         return 0;
     }
     g_image_size = nt->OptionalHeader.SizeOfImage;
@@ -346,7 +346,7 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
     if (!command_valid(obj, &path)) {
         (*(dtor_t **)obj)[0](obj, 1);
         QueryPerformanceCounter(&t1);
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
+        llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
              "|speed=%d", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
              (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
         return;
@@ -354,7 +354,7 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
     /* The session owns the command from here: it frees a dropped one itself. */
     uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
     QueryPerformanceCounter(&t1);
-    logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|check=%s|lax=%d|us=%lld|paused=%d"
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|check=%s|lax=%d|us=%lld|paused=%d"
          "|speed=%d", r->seq, r->ctor_rva, ok, CHECK_NAME[path], class_byte(),
          (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
 }
@@ -416,6 +416,13 @@ static void *build_event(const cmd_t *c, const char **why) {
  *   arg3 the target's   arg4/arg5 the two pointers of the "when" the screen passes (RVAs)
  *   arg6 where the game state keeps today's date
  * NULL with *why set. */
+/* The action constructor's by-reference arguments, kept together in one game-heap block. */
+typedef struct {
+    struct { void *first; int32_t date; int32_t pad; void *second; } when;
+    int32_t actor, target;
+} action_args_t;
+_Static_assert(sizeof(action_args_t) == 32, "the action's argument block is 32 bytes");
+
 static void *build_action(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
     if (c->wire != 4 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
@@ -429,19 +436,28 @@ static void *build_action(const cmd_t *c, const char **why) {
     }
     char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
     if (!game) { *why = "no game yet"; return NULL; }
-    struct { void *first; int32_t date; int32_t pad; void *second; } when;
-    when.first = RVA(r->arg[4]); when.pad = 0; when.second = RVA(r->arg[5]);
-    memcpy(&when.date, game + r->arg[6], sizeof when.date);
-    int32_t actor = (int32_t)r->arg[2], target = (int32_t)r->arg[3];
     void *action = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->arg[1]);
     if (!action) { *why = "operator_new null"; return NULL; }
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
     /* (the DLL has no operator delete: an action with no command to own it is left, 120 bytes,
      * in a process that is out of memory) */
     if (!obj) { *why = "operator_new null"; return NULL; }
+    /* #709: the action constructor takes the actor, the target and the "when" by reference.
+     * Whether it copies them is not proven (docs/unit-commands.md, "The diplomatic action's
+     * arguments"), so they are not stack locals: they are one block from the game's own
+     * operator_new that outlives this call, and that the DLL never frees. Freeing it after the
+     * constructor returns would be safe only if the constructor copies, the very thing not
+     * proven. The cost is 32 bytes per action built (posted or refused by the engine's check), a
+     * bounded leak: one block per diplomatic send the desk makes. */
+    action_args_t *a = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *a);
+    if (!a) { *why = "operator_new null"; return NULL; }
+    memset(a, 0, sizeof *a);
+    a->when.first = RVA(r->arg[4]); a->when.second = RVA(r->arg[5]);
+    memcpy(&a->when.date, game + r->arg[6], sizeof a->when.date);
+    a->actor = (int32_t)r->arg[2]; a->target = (int32_t)r->arg[3];
     memset(action, 0, r->arg[1]);
-    ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&actor, (uint64_t)(uintptr_t)&target,
-                             (uint64_t)(uintptr_t)&when, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&a->actor, (uint64_t)(uintptr_t)&a->target,
+                             (uint64_t)(uintptr_t)&a->when, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     memset(obj, 0, r->size);
     ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)action, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     return obj;
@@ -549,7 +565,7 @@ static void post_command(cmd_t *c) {
     LARGE_INTEGER f, t0; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     int paused = clock_paused(), speed = clock_speed();
     if (c->wire != 0 && (r->flags & FLAG_STATE)) {
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|check=%s|lax=%d|us=0"
+        llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|check=%s|lax=%d|us=0"
              "|paused=%d|speed=%d", r->seq, CHECK_NAME[check_path()], class_byte(), paused, speed);
         return;
     }
@@ -557,7 +573,7 @@ static void post_command(cmd_t *c) {
         && (paused < 0 || ((r->flags & FLAG_IF_PAUSED) && !paused)
             || ((r->flags & FLAG_IF_RUNNING) && paused))) {
         /* Not the state the caller named: nothing is built, nothing is posted. */
-        logf("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=0|skip=1|us=0|paused=%d|speed=%d",
+        llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=0|skip=1|us=0|paused=%d|speed=%d",
              r->seq, r->ctor_rva, paused, speed);
         return;
     }
@@ -565,17 +581,17 @@ static void post_command(cmd_t *c) {
         || r->argc > c->max_args
         || r->size < 0x28 || r->size > 0x1000
         || r->ctor_rva < g_text_lo || r->ctor_rva >= g_text_hi) {
-        logf("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
+        llmb_log("LLMB|v5|dll|refused|seq=%u|malformed recipe (magic 0x%x ctor 0x%x size %u argc %u)",
              r->seq, r->magic, r->ctor_rva, r->size, r->argc);
         return;
     }
     /* No game, no post: checked before anything is allocated. */
     void *sink = command_sink();
-    if (!sink) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+    if (!sink) { llmb_log("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
     /* A command that needs the class tests is not built without them: its raw check takes a
      * handle of the wrong class for the right one and reads through it (#537). */
     if ((r->flags & FLAG_CLASS_TESTS) && check_path() != CHECK_WRAPPER) {
-        logf("LLMB|v5|dll|refused|seq=%u|class tests are off on this thread", r->seq);
+        llmb_log("LLMB|v5|dll|refused|seq=%u|class tests are off on this thread", r->seq);
         return;
     }
     void *obj;
@@ -585,13 +601,13 @@ static void post_command(cmd_t *c) {
         obj = how == FLAG_EVENT ? build_event(c, &why)
             : how == FLAG_ACTION ? build_action(c, &why)
             : how == FLAG_NAMED ? build_named(c, &why) : NULL;
-        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+        if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
     } else if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
-        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|factory returned null", r->seq); return; }
+        if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|factory returned null", r->seq); return; }
         if (!apply_fields(obj, c)) {
             (*(dtor_t **)obj)[0](obj, 1);
-            logf("LLMB|v5|dll|refused|seq=%u|field write out of bounds", r->seq);
+            llmb_log("LLMB|v5|dll|refused|seq=%u|field write out of bounds", r->seq);
             return;
         }
     } else {
@@ -600,15 +616,15 @@ static void post_command(cmd_t *c) {
             if (r->kind[i] == ARG_IMM) a[i] = r->arg[i];
             else if (r->kind[i] == ARG_USER) {
                 const void *name = local_user_name();
-                if (!name) { logf("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
+                if (!name) { llmb_log("LLMB|v5|dll|refused|seq=%u|no game yet", r->seq); return; }
                 a[i] = (uint64_t)(uintptr_t)name;
             } else if (r->kind[i] == ARG_BLOB && r->arg[i] <= c->blob_len - (c->wire >= 3 ? 32 : 16)) {
                 /* v3: the largest struct a constructor reads is a unit, 32 bytes */
                 a[i] = (uint64_t)(uintptr_t)(r->blob + r->arg[i]);
-            } else { logf("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
+            } else { llmb_log("LLMB|v5|dll|refused|seq=%u|bad arg %u", r->seq, i); return; }
         }
         obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
-        if (!obj) { logf("LLMB|v5|dll|refused|seq=%u|operator_new null", r->seq); return; }
+        if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|operator_new null", r->seq); return; }
         memset(obj, 0, r->size);
         /* ctor(obj, a0..a11) - Microsoft x64: rcx=obj, rdx/r8/r9, then the stack in order. The
          * caller owns the stack arguments, so passing more than the constructor reads is safe. */
@@ -645,7 +661,7 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
             decode(buf, got, &c);
             EnterCriticalSection(&g_qlock);
             if (g_qtail - g_qhead < QCAP) g_q[g_qtail++ % QCAP] = c;
-            else logf("LLMB|v5|dll|refused|seq=%u|queue full", c.r.seq);
+            else llmb_log("LLMB|v5|dll|refused|seq=%u|queue full", c.r.seq);
             LeaveCriticalSection(&g_qlock);
         }
         DisconnectNamedPipe(g_pipe);
@@ -665,7 +681,7 @@ static void drain_queue(void) {
 }
 
 static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
-    if (InterlockedExchange(&g_ready, 1) == 0) logf("LLMB|v5|dll|present|first frame");
+    if (InterlockedExchange(&g_ready, 1) == 0) llmb_log("LLMB|v5|dll|present|first frame");
     drain_queue();
     return g_present_orig(swap, sync, flags);
 }
@@ -687,14 +703,24 @@ static int install_present_hook(void) {
     IDXGISwapChain *sc = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
     HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0,
                                                D3D11_SDK_VERSION, &sd, &sc, &dev, NULL, &ctx);
-    if (FAILED(hr) || !sc) { logf("D3D11CreateDeviceAndSwapChain failed: 0x%lx", hr);
+    if (FAILED(hr) || !sc) { llmb_log("D3D11CreateDeviceAndSwapChain failed: 0x%lx", hr);
         if (hwnd) DestroyWindow(hwnd); return 1; }
     void **vtbl = *(void ***)sc;            /* IDXGISwapChain::Present is vtable index 8 */
-    g_present_orig = (present_t)vtbl[8];
     DWORD old;
-    VirtualProtect(&vtbl[8], sizeof(void *), PAGE_EXECUTE_READWRITE, &old);
+    /* #709: a page that cannot be made writable is left alone (a write there would crash the
+     * game at load); the caller logs "could not install the present hook" and does nothing. */
+    if (!VirtualProtect(&vtbl[8], sizeof(void *), PAGE_EXECUTE_READWRITE, &old)) {
+        llmb_log("VirtualProtect on the Present slot failed: %lu", GetLastError());
+        sc->lpVtbl->Release(sc); ctx->lpVtbl->Release(ctx); dev->lpVtbl->Release(dev);
+        DestroyWindow(hwnd);
+        return 1;
+    }
+    g_present_orig = (present_t)vtbl[8];
     vtbl[8] = (void *)present_hook;
-    VirtualProtect(&vtbl[8], sizeof(void *), old, &old);
+    DWORD unused;
+    if (!VirtualProtect(&vtbl[8], sizeof(void *), old, &unused))
+        llmb_log("VirtualProtect could not restore the Present slot's protection: %lu",
+                 GetLastError());
     sc->lpVtbl->Release(sc); ctx->lpVtbl->Release(ctx); dev->lpVtbl->Release(dev);
     DestroyWindow(hwnd);
     return 0;
@@ -708,7 +734,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     g_log = fopen(path, "a");
     g_base = GetModuleHandleA(NULL);
     if (!signatures_match()) {
-        logf("signatures did not match; doing nothing (pid %lu)", GetCurrentProcessId());
+        llmb_log("signatures did not match; doing nothing (pid %lu)", GetCurrentProcessId());
         return 0;
     }
     InitializeCriticalSection(&g_qlock);
@@ -718,29 +744,29 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char name[64]; snprintf(name, sizeof name, "Local\\llmb-cmd-%lu", GetCurrentProcessId());
     HANDLE once = CreateMutexA(NULL, FALSE, name);
     if (!once || GetLastError() == ERROR_ALREADY_EXISTS) {
-        logf("llmb_cmd is already loaded in this game; doing nothing (pid %lu)", GetCurrentProcessId());
+        llmb_log("llmb_cmd is already loaded in this game; doing nothing (pid %lu)", GetCurrentProcessId());
         return 0;
     }
     char pipe[64]; snprintf(pipe, sizeof pipe, "\\\\.\\pipe\\llmb-cmd-%lu", GetCurrentProcessId());
     g_pipe = CreateNamedPipeA(pipe, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                               PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT
                               | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 65536, 0, NULL);
-    if (g_pipe == INVALID_HANDLE_VALUE) { logf("could not create %s; doing nothing", pipe); return 0; }
-    if (install_present_hook()) { logf("could not install the present hook; doing nothing"); return 0; }
+    if (g_pipe == INVALID_HANDLE_VALUE) { llmb_log("could not create %s; doing nothing", pipe); return 0; }
+    if (install_present_hook()) { llmb_log("could not install the present hook; doing nothing"); return 0; }
     CreateThread(NULL, 0, pipe_thread, NULL, 0, NULL);
     /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
-    logf("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
-    logf("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
     /* The by-name mode (#725). A DLL built before it refuses that flag as malformed. */
-    logf("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER
     /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
      * each ack, and a state read, names the path. */
-    logf("llmb_cmd validation wrapper (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd validation wrapper (pid %lu)", GetCurrentProcessId());
 #else
-    logf("llmb_cmd validation raw (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd validation raw (pid %lu)", GetCurrentProcessId());
 #endif
-    logf("llmb_cmd ready: signatures matched, pipe %s", pipe);
+    llmb_log("llmb_cmd ready: signatures matched, pipe %s", pipe);
     return 0;
 }
 

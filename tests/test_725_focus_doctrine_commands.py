@@ -6,7 +6,6 @@ executable and ``static``: nothing here is posted into a game. The game is a fak
 recipe as the DLL would, and the DLL's by-name builder is compiled against a stand-in engine."""
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +16,7 @@ import pytest
 from hoi4_harness import cmdchannel, deskcmd
 from hoi4_harness import control_profile as CP
 from hoi4_harness.baked import Delivered, Delivery
+from llmb_cc import require_cc
 
 ROOT = Path(__file__).resolve().parents[1]
 LAY = cmdchannel.load_layouts()
@@ -474,13 +474,6 @@ def test_725_the_mods_order_carries_the_doctrine_only_when_nothing_was_sent(tmp_
 
 # --- the DLL's by-name builder, compiled -------------------------------------------------------
 
-def _cc() -> str | None:
-    for cand in (os.environ.get("LLMB_CC"), "clang"):
-        if cand and shutil.which(cand):
-            return shutil.which(cand)
-    return None
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="the DLL is a Windows build")
 def test_725_the_dll_builds_the_three_commands_by_name_and_refuses_a_name_it_cannot_find(tmp_path):
     """post_command, build_named and find_named compiled against a stand-in engine, fed the bytes
@@ -492,9 +485,7 @@ def test_725_the_dll_builds_the_three_commands_by_name_and_refuses_a_name_it_can
     allocated or built. Skipped without the toolchain (LLMB_CC or clang)."""
     from test_502_event_diplomacy_commands import _SIGNATURES
 
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     (tmp_path / "signatures.h").write_text(_SIGNATURES, encoding="utf-8")
     (tmp_path / "focus.bin").write_bytes(cmdchannel.recipe_for(
         deskcmd.FOCUS, allow_static=True, country=5, focus="GER_rhineland").pack(1))
