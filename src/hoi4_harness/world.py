@@ -39,7 +39,8 @@ EXACT, ESTIMATE = 0.70, 0.05
 #: A country the mod has logged no intel line for: unknown, never an assumed level (it was 0.4,
 #: which put every unlogged country in the estimate band; fair play, #246 item 4).
 DEFAULT_INTEL = None
-#: How many foreign countries the reader parses (each is ~0.25 s on a 60 MB save).
+#: How many foreign countries the reader parses (each is ~0.25 s on a 60 MB save). Enemies across
+#: a land border are read on top of these (#721).
 MAX_COUNTRIES = 16
 #: A save older than this many days before the game's date is another moment, not this one.
 STALE_DAYS = 62
@@ -842,11 +843,14 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.template_battalions = TP.read_battalions(text)
     except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
         world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
-    wanted = _rank_wanted(me, world.player, (*also, *enemies),
-                          neighbours_of(me, world.states, world.controllers, layer), members,
-                          world.states)
+    near = neighbours_of(me, world.states, world.controllers, layer)
+    wanted = _rank_wanted(me, world.player, (*also, *enemies), near, members, world.states)
+    # An enemy across a land border is read whatever the cap: a front against a country left
+    # unread printed as empty, "enemy seen 0" and "empty province: walk in" (#721).
+    bordering = set(near) & world.enemies
+    wanted = wanted[:MAX_COUNTRIES + 1] + [t for t in wanted[MAX_COUNTRIES + 1:] if t in bordering]
     skills_by_leader = wars = None
-    for tag in wanted[:MAX_COUNTRIES + 1]:
+    for tag in wanted:
         block = mine if tag == me else sg.country_block(text, tag)
         if block is None:
             continue
