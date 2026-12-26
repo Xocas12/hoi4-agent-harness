@@ -2895,9 +2895,14 @@ class WorldFile:
     def paths(self) -> list[str]:
         self._admit()
         with self._lock:
-            if self._texts:
-                return sorted(self._texts)
-        return sorted(str(p.relative_to(self.out)).replace("\\", "/") for p in self.out.rglob("*.md"))
+            built = set(self._texts)
+        # Other writers put pages in the tree's folder too (the views/ pages of the production
+        # ledger and the watch, #620): list them beside the tree's own, each once.
+        try:
+            disk = {str(p.relative_to(self.out)).replace("\\", "/") for p in self.out.rglob("*.md")}
+        except OSError:
+            disk = set()
+        return sorted(built | disk)
 
     def _resolve(self, ident: str) -> str | None:
         paths = self.paths()
