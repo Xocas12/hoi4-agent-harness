@@ -803,3 +803,37 @@ hand: none. Clauses: #641 doctrines, with the evidence below. Grade: pass when b
 2. **Clear gives it back.** Before the pick, give `{"doctrine": "new_mobile_warfare", "level":
    "clear"}`. Pass: the next save has `llmb_w_doctrine_<row>` at 0 for that row (the row is in
    the installed mod's `llmb_steer_rows.json`). Fail: it keeps 1.
+
+### Rehearsal 10 fixes: what only a live run can show (#615, #744, #764, #481, #637, #752, #769)
+
+Session: the next long playthrough leg (one LLM country at war, speed 5), and for the last check a
+session with three LLM countries like S5. Launch: as the leg itself, each leg in its own `--runs`
+folder or graded with `grade_run.py --span launch` (#742), so a leg is graded on its own dates.
+By hand: none. Grade: pass when every check below passes; each names the issue it would close.
+
+1. **The focus desk offers only what can start (#615 clause 4).** Pass: in `decisions.jsonl` no
+   focus the desk asked about and the model picked fails to start in game.log more than twice in a
+   row, and the desk's prompt lists focuses "Left out, their condition (available) fails" when the
+   save has any. Fail: the same pick queued and never started three times running.
+2. **Plane losses wake at most about once a game week (#744 clause 5).** Pass: in a leg with an
+   air war, `timeline.jsonl` wake rows whose reason names "planes lost" (or "lost within the
+   hour") come at most about once per 7 game days, each a big hour (100+ planes or a quarter of a
+   type) or a weekly total. Fail: such wakes every game day or two.
+3. **No diplomacy burst after a load (#764).** Pass: after each load of a save, the first planning
+   turn's `deliver.jsonl` has no run of `diplomacy_steer` orders re-sending answers the save
+   already holds (rehearsal 10 had about 80). Fail: a burst of 20 or more right after a load.
+4. **A planning turn stays under 24 game hours (#481a) and is stamped with its own date
+   (#481b).** Pass: `grade_run.py` grades #481a PASS, and #481b lists only turns whose `hour`
+   moved too (game time passed inside the turn), not turns with the same hour and another date.
+   Fail: a turn over 24 game hours, or a stale stamp.
+5. **Save pages keep up and looks are answered (#637 clause c).** Pass: the world tree's builds
+   read a save under 45 game days older than the build's date; a `look` stopped by the 20 s bound
+   answers with the same look's last answer and says so, not "not ready", whenever the model asked
+   that look before. Fail: a STALE PAGE banner over 45 days in chat.out, or a repeated look
+   refused as not ready.
+6. **A faction line after a load (#752).** Pass: right after a load, before the save watch has
+   finished a pass, a chat line to a faction id (for example `faction:axis`) is sent, and
+   play-ai.log shows the start save's factions read. Fail: "no faction by that id".
+7. **Every LLM country's channel attaches (#769).** Session with three LLM countries. Pass: each
+   country's `memchannel.jsonl` reaches `ready` and its `deliver.jsonl` has `live` rows; a goal
+   review waiting on a game condition comes due (#510a). Fail: a country that never attaches.
