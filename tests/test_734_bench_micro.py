@@ -219,3 +219,37 @@ def test_734_a_retried_run_does_not_read_the_last_attempts_game_pid(tmp_path):
     row, rig, _, _ = run(tmp_path, "micro")
     assert row["status"] == "ok" and row["game_pid"] == 4242 and rig.killed == [4242]
     assert list((tmp_path / "runs" / "ger_1939-micro-s1").glob("pids.before-*.json"))
+
+
+def test_734_the_rig_lock_is_taken_for_one_arm_and_dropped_after_the_tidy_up(tmp_path):
+    paths = rig_paths(tmp_path)
+    lock = BL.lock_path(paths)
+    rig = FakeRig(paths.user_dir)
+    seen = {}
+
+    real_spawn = rig.spawn
+
+    def spawn(argv, log):
+        seen["during"] = lock.read_text(encoding="utf-8")
+        return real_spawn(argv, log)
+
+    rig.spawn = spawn
+    row = BL.run_one(TOLD, "micro", 1, rig=paths, runs_root=tmp_path / "runs", driver=rig, timing=FAST,
+                     scorer=fake_score, log=lambda s: None, lock=True)
+    assert row["status"] == "ok" and seen["during"].startswith("micro ") and not lock.exists()
+
+
+def test_734_a_held_lock_is_waited_for_and_nothing_is_touched(tmp_path):
+    paths = rig_paths(tmp_path)
+    lock = BL.lock_path(paths)
+    lock.write_text("focus 2026-12-26T18:00 play-ai 1\n", encoding="utf-8")
+    auto = paths.user_dir / "save games" / BL.AUTOSAVE
+    make_save(auto, date="1944.1.1.1")
+    rig = FakeRig(paths.user_dir)
+    timing = BL.Timing(**{**FAST.__dict__, "rig_wait_s": 120, "rig_poll_s": 60})
+    logs = []
+    row = BL.run_one(TOLD, "micro", 1, rig=paths, runs_root=tmp_path / "runs", driver=rig, timing=timing,
+                     scorer=fake_score, log=logs.append, lock=True)
+    assert row["status"] == "the rig lock was held by another session" and rig.argv == []
+    assert lock.read_text(encoding="utf-8").startswith("focus") and auto.is_file()
+    assert any("the rig is locked (focus" in line for line in logs)

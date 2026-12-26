@@ -297,6 +297,59 @@ def _days_between(a: str, b: str) -> int:
     return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
 
 
+#: The shared rig's lock (C:/dev/hoi4-rehearse/RIG.lock): one session launches at a time. It is
+#: created atomically before anything in the rig is touched and removed once play-ai has tidied up.
+LOCK_NAME = "RIG.lock"
+LOCK_ROLE = "micro"
+
+
+def lock_path(rig: RigPaths) -> Path:
+    return Path(rig.user_dir).parent / LOCK_NAME
+
+
+def take_lock(path: Path, driver, timing: Timing, log: Callable[[str], None], name: str) -> bool:
+    """Create ``path`` atomically (O_CREAT | O_EXCL), waiting up to ``timing.rig_wait_s`` while
+    another session holds it. False when it never came free."""
+    import os
+
+    waited, told = 0.0, False
+    while True:
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if waited >= timing.rig_wait_s:
+                return False
+            if not told:
+                try:
+                    held = path.read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    held = "?"
+                log(f"bench-live {name}: the rig is locked ({held}); waiting")
+                told = True
+            driver.sleep(timing.rig_poll_s)
+            waited += timing.rig_poll_s
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"{LOCK_ROLE} {time.strftime('%Y-%m-%dT%H:%M:%S')} bench-live {name} runner "
+                     f"{os.getpid()}\n")
+        return True
+
+
+def note_lock(path: Path, pid: int) -> None:
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"play-ai {pid}\n")
+    except OSError:
+        pass
+
+
+def drop_lock(path: Path) -> None:
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
 def rig_free(driver, timing: Timing, log: Callable[[str], None], name: str) -> bool:
     """True when no hoi4.exe runs on the PC (``driver.games()``), waiting up to
     ``timing.rig_wait_s`` for one to close. The rig is shared: a game this runner did not start is
@@ -320,9 +373,9 @@ def rig_free(driver, timing: Timing, log: Callable[[str], None], name: str) -> b
         waited += timing.rig_poll_s
 
 
-def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
+def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
             timing: Timing | None = None, scorer: Callable[..., dict] | None = None,
-            log: Callable[[str], None] = print) -> dict:
+            log: Callable[[str], None] = print, on_spawn=None) -> dict:
     """One scenario, one arm, one seed. Returns the result row, also appended to results.jsonl.
     A run that does not reach its end date is a row with ``status`` saying why and no score.
     Raises Unfinished when play-ai had to be terminated (its tidy-up did not run)."""
@@ -371,6 +424,8 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                        log)
     wall0 = time.time()
     proc = driver.spawn(argv, run_dir / "play-ai.out")
+    if on_spawn is not None:
+        on_spawn(proc.pid)
     t0 = driver.now()
     pid = None
     wars = WarTracker(scn.llm)
@@ -466,6 +521,36 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                              "game ending and was terminated, so the playset was not put back")
 
 
+def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
+            timing: Timing | None = None, scorer: Callable[..., dict] | None = None,
+            log: Callable[[str], None] = print, lock: bool = False) -> dict:
+    """One scenario, one arm, one seed (``_run_one``). With ``lock`` the shared rig's lock is taken
+    first (waiting while another session holds it) and dropped once play-ai has tidied up, so the
+    rig is held for one arm at a time. A play-ai that did not tidy up (Unfinished) keeps the lock:
+    the playset is not back, and nobody else should launch on it."""
+    timing = timing or Timing()
+    if not lock:
+        return _run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver, timing=timing,
+                        scorer=scorer, log=log)
+    path, name = lock_path(rig), run_name(scn, arm, seed)
+    if not take_lock(path, driver, timing, log, name):
+        run_dir = Path(runs_root).resolve() / name
+        run_dir.mkdir(parents=True, exist_ok=True)
+        row = {"key": scn.key, "arm": arm, "seed": seed, "run": name, "nudges": 0}
+        return _finish(row, run_dir, "the rig lock was held by another session", log)
+    try:
+        row = _run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver, timing=timing,
+                       scorer=scorer, log=log, on_spawn=lambda pid: note_lock(path, pid))
+    except Unfinished:
+        log(f"bench-live {name}: the rig lock {path} is kept: play-ai did not tidy up")
+        raise
+    except BaseException:
+        drop_lock(path)
+        raise
+    drop_lock(path)
+    return row
+
+
 def _finish(row: dict, run_dir: Path, why: str, log, *, kill=None) -> dict:
     if kill is not None:
         driver, pid = kill
@@ -499,7 +584,7 @@ def _commit() -> str | None:
 
 def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = None,
             only: Iterable[str] = (), timing: Timing | None = None, scorer=None,
-            log: Callable[[str], None] = print) -> list[dict]:
+            log: Callable[[str], None] = print, lock: bool = False) -> list[dict]:
     """Every scenario x arm x seed not yet in results.jsonl with status ok, seeds outermost so
     a night cut short still has every arm of the first seeds."""
     driver = driver or RealRig()
@@ -516,7 +601,7 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
                     continue
                 try:
                     rows.append(run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver,
-                                        timing=timing, scorer=scorer, log=log))
+                                        timing=timing, scorer=scorer, log=log, lock=lock))
                 except Unfinished as exc:
                     # The playset was not put back: the next run would refuse to start or start
                     # on a modded playset. Stop the night and say so.
@@ -957,6 +1042,6 @@ def main(argv=None) -> int:
         return 0
     if args.dll is None or not args.dll.is_file():
         ap.error("run needs --dll, a built llmb_cmd.dll")
-    rows = run_all(plan, rig=rig, runs_root=runs, only=args.only)
+    rows = run_all(plan, rig=rig, runs_root=runs, only=args.only, lock=True)
     print(report(read_results(runs)))
     return 0 if all(r.get("status") == "ok" for r in rows) else 1
