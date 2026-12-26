@@ -207,7 +207,8 @@ def test_660_a_front_order_goes_ahead_of_the_startup_backlog(tmp_path):
     reinforce = d.deliver({"name": "set_front_order", "arguments": {"state": 86, "order": "reinforce"}})
     assert thin.channel == reinforce.channel == "queued"
     names = [(i.order or {}).get("name", i.op) for i in d.queue.pending()]
-    assert names[:2] == ["set_front_order", "set_front_order"] and names[-1] == "cond"
+    # #764: the probe comes after the front orders and before the backlog
+    assert names[:3] == ["set_front_order", "set_front_order", "cond"]
     order = [i.order["arguments"].get("order") for i in d.queue.pending()[:2]]
     assert order == ["thin", "reinforce"]            # first in, first out among front orders
     sess.is_ready = True
