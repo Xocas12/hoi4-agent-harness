@@ -700,6 +700,33 @@ class Typing:
 # --- factions -----------------------------------------------------------------------------------
 
 
+_FACTION_BLOCK = re.compile(rb"^faction=\{\r?\n(.*?)^\}", re.M | re.S)
+_FACTION_FIELD = re.compile(rb'^\t(name|template|ideology)="?([^"\r\n]*)"?\r?$', re.M)
+_FACTION_MEMBERS = re.compile(rb"^\tmembers=\{([^}]*)\}", re.M)
+
+
+def save_factions(data: bytes) -> dict[str, dict]:
+    """The factions of a text save, as :meth:`Factions.write` takes them (``{id: {"name",
+    "members"}}``, the ids baked.GameSight writes): a scan of the save's top-level ``faction``
+    blocks, seconds faster than a full read. A block's name is its ``name``, else its
+    ``template`` without ``faction_template_`` (as world_public names it)."""
+    out: dict[str, dict] = {}
+    for block in _FACTION_BLOCK.finditer(data or b""):
+        body = block.group(1)
+        fields = {m.group(1).decode(): m.group(2).decode("utf-8", "replace")
+                  for m in _FACTION_FIELD.finditer(body)}
+        members = _FACTION_MEMBERS.search(body)
+        tags = re.findall(r'"?([A-Z][A-Z0-9]{2})"?', members.group(1).decode("latin-1")) \
+            if members else []
+        if not tags:
+            continue
+        name = (fields.get("name") or fields.get("template") or "faction")
+        name = name.replace("faction_template_", "").replace("_", " ")
+        ident = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "faction"
+        out[ident] = {"name": name, "members": tags}
+    return out
+
+
 class Factions:
     """``~/.hoi4-harness/factions.json``: ``{"faction:<id>": {"name", "members": [TAG...]}}``
     from the latest world picture. The responder writes it on each new save (Track 3); the chat
