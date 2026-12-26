@@ -210,6 +210,9 @@ and no intent, from the same save.
 - An intent orders only the divisions that stood at its source when it was given, each once. Two
   intents never order the same division. The same intent given again changes nothing.
 - An order over a limit waits for a later hour.
+- A strategic redeployment goes to a province of the destination state with no land battle in
+  it, since the game refuses one into a battle (#731), and as a `CMoveCommand` when every
+  province there has one.
 - A strategic redeployment the game's own check refuses is asked again in a later hour as a
   `CMoveCommand` to the same province, and the intent's other orders go that way too (#660;
   [unit-commands.md](unit-commands.md#why-the-redeployment-was-refused-660)). The refusal counts

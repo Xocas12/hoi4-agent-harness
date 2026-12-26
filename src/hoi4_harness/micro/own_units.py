@@ -49,6 +49,8 @@ _DATE = re.compile(rb'(?m)^date="?(\d{3,4}\.\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)"?\r?
 _ID = re.compile(rb"(?m)^\t\t\t\tid=\{ id=(\d+) type=(\d+) \}")
 _LOC = re.compile(rb"(?m)^\t\t\t\tlocation=(\d+)")
 _ORG = re.compile(rb"(?m)^\t\t\t\torganisation=(-?[\d.]+)")
+#: A land battle in the save's top-level ``combat`` block: its id line, then its province (#731).
+_BATTLE = re.compile(rb"\n\tland_combat=\{\r?\n\t\tid=\{[^}\n]*\}\r?\n\t\tlocation=(\d+)")
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,32 @@ def read_units(path, tag: str) -> tuple[str | None, list[Unit]] | None:
     return (m.group(1).decode("ascii") if m else None), units
 
 
+def battles_of(data: bytes) -> frozenset[int]:
+    """The provinces with a land battle in them, from the save's top-level ``combat`` block (#731):
+    the game refuses a strategic redeployment that ends in one. Empty when the save has none."""
+    start = _line(data, b"combat={", 0)
+    if start < 0:
+        return frozenset()
+    end = _close(data, 0, start)
+    return frozenset(int(m.group(1)) for m in _BATTLE.finditer(data, start, end if end > 0 else len(data)))
+
+
+def read_picture(path, tag: str) -> tuple[str | None, list[Unit], frozenset[int]] | None:
+    """``(date, units, battles)``: :func:`read_units` and the provinces with a land battle in
+    them (:func:`battles_of`), from one read of the file. None as for read_units."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if not data.startswith(b"HOI4txt"):
+        return None
+    m = _DATE.search(data, 0, HEAD_BYTES)
+    units = units_of(data, tag)
+    if units is None:
+        return None
+    return (m.group(1).decode("ascii") if m else None), units, battles_of(data)
+
+
 def divisions(units, tag: str, layer=None) -> list:
     """world.Division for each unit, its state from ``layer`` (None without a map)."""
     from ..world import Division
@@ -179,7 +207,7 @@ class Source:
                  fresh_hours: int = FRESH_HOURS, ask_every_s: float = ASK_EVERY_S,
                  settle_s: float = SETTLE_S, wall: Callable[[], float] = time.time,
                  clock: Callable[[], float] = time.monotonic,
-                 read: Callable = read_units, log: Callable[[str], None] | None = None):
+                 read: Callable = read_picture, log: Callable[[str], None] | None = None):
         self.saves, self.tag = Path(saves), tag.upper()
         self.now, self._layer, self.ask = now, layer, ask
         if bound_s is None:
@@ -198,6 +226,8 @@ class Source:
         self._have: tuple | None = None
         self._date: str | None = None
         self._units: list[Unit] = []
+        #: provinces with a land battle in the last save read (#731); read by tactical.plan
+        self.battles: frozenset[int] = frozenset()
         self._asked_at: float | None = None
         #: how the last ask went: "asked" or the reason it could not be
         self.asked = ""
@@ -296,7 +326,8 @@ class Source:
                 return
         except OSError:
             return
-        self._have, (self._date, self._units) = key, got
+        self._have, (self._date, self._units) = key, tuple(got[:2])
+        self.battles = frozenset(got[2]) if len(got) > 2 else frozenset()
 
     def __call__(self) -> list | None:
         with self._lock:

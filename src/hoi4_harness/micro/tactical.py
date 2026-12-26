@@ -5,8 +5,8 @@ another, pull back from a salient. This module turns one into unit orders and po
 commands the game's AI and the UI post for the same thing (docs/unit-commands.md):
 ``CStrategicRedeploymentCommand`` for a move between states that do not touch (the rail move a
 player gives), ``CMoveCommand`` for a move into a neighbouring state. When the game's own check
-refuses a redeployment (its strategic path search finds no route, as for every target on the
-front in rehearsal 10), the division is asked again in a later hour as a ``CMoveCommand`` to the
+refuses a redeployment (a land battle in the destination province, #731; ``target_of`` aims
+around the battles the save shows), the division is asked again in a later hour as a ``CMoveCommand`` to the
 same province, and the intent's other orders go that way too (#660, ``as_march``).
 
 Where the handles come from. A division is named by the ``{type, id}`` pair the save writes
@@ -198,17 +198,45 @@ def touching(layer, a: int, b: int) -> bool:
     return any(n in there for p in _provinces(layer, a) for n in layer.neighbours(p))
 
 
-def destination(divisions: Iterable, state: int, layer) -> int | None:
+def destination(divisions: Iterable, state: int, layer, avoid: Iterable[int] = ()) -> int | None:
     """The province of ``state`` a moved division is sent to: where most own divisions already
-    stand in it (so it is a province the country holds), else its lowest-numbered land province."""
+    stand in it (so it is a province the country holds), else its lowest-numbered land province.
+    Provinces in ``avoid`` are never picked (None when that leaves none)."""
+    skip = set(avoid)
     counts: dict[int, int] = {}
     for d in divisions:
-        if d.state == int(state):
+        if d.state == int(state) and d.province not in skip:
             counts[d.province] = counts.get(d.province, 0) + 1
     if counts:
         return min(counts, key=lambda p: (-counts[p], p))
-    land = sorted(p for p in _provinces(layer, state) if _is_land(layer, p))
+    land = sorted(p for p in _provinces(layer, state) if _is_land(layer, p) and p not in skip)
     return land[0] if land else None
+
+
+def target_of(divisions: Iterable, state: int, layer, kind: str,
+              battles: Iterable[int] = ()) -> tuple[int | None, str, str]:
+    """``(province, kind, note)`` for a move into ``state``. The game refuses a strategic
+    redeployment whose destination province has a land battle in it (#731: 0 of 5 such posts
+    taken in the rig, 10 of 10 to provinces without one, front and enemy-owned ones included), and
+    ``destination`` alone picks where most own divisions stand, which on a front is the province
+    being fought over. So a redeployment goes to a province of the state with no battle in the
+    save the divisions came from; when every province has one it goes as a ``CMoveCommand`` to the
+    usual province. A march (``MOVE``) keeps the usual province: its check does not test battles."""
+    divs = list(divisions)
+    if kind != REDEPLOY:
+        return destination(divs, state, layer), kind, ""
+    fought = set(battles)
+    quiet = destination(divs, state, layer, avoid=fought)
+    if quiet is not None:
+        usual = destination(divs, state, layer)
+        note = (f"; to province {quiet}, not {usual}: a battle is fought there and the game refuses "
+                "a strategic redeployment into a battle" if usual != quiet and usual in fought else "")
+        return quiet, REDEPLOY, note
+    usual = destination(divs, state, layer)
+    if usual is None:
+        return None, kind, ""
+    return usual, MOVE, ("; as a march: every province of the state has a battle, and the game "
+                         "refuses a strategic redeployment into one")
 
 
 #: Times one division is asked for before the intent gives it up (the engine keeps refusing it).
@@ -229,14 +257,16 @@ def wanted(intent) -> int:
     return min(int(intent.divisions), have) if intent.divisions is not None else have
 
 
-def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple[list[UnitOrder], str | None]:
+def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
+         battles: Iterable[int] = ()) -> tuple[list[UnitOrder], str | None]:
     """``(orders, why_not)``: the unit orders still owed for ``intent``, or the reason it has
     none. Only the divisions of ``intent.source`` (``source_of``) are candidates. A move takes
     the divisions with the most organisation (they are going to fight); a pull back takes the
     weakest first (they need the rest most); a division the game refused goes behind the ones not
     yet tried, and is given up after MAX_TRIES. Ties go by the handle, so the same save always
     gives the same orders. ``taken``: divisions another intent has ordered, which this one leaves
-    alone (two intents never pull one division two ways)."""
+    alone (two intents never pull one division two ways). ``battles``: provinces with a land
+    battle in the save (``target_of``, #731)."""
     if intent.action not in UNIT_ACTIONS:
         return [], f"{intent.action} is carried out by the game's AI under the front order"
     if intent.to_state is None:
@@ -248,7 +278,8 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple
     owed = wanted(intent) - len(already)
     if owed <= 0:
         return [], DONE
-    target = destination(divs, intent.to_state, layer)
+    kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
+    target, kind, note = target_of(divs, intent.to_state, layer, kind, battles)
     if target is None:
         return [], f"state {intent.to_state} has no province on this map"
     busy = set(taken) - already
@@ -268,9 +299,8 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = ()) -> tuple
 
     strongest_first = intent.action == "move"
     pool.sort(key=lambda d: (tries.get(d.key, 0), (-org(d) if strongest_first else org(d)), handle(d)))
-    kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
     reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
-              f"(intent {intent.id})")
+              f"(intent {intent.id}){note}")
     out = [UnitOrder(d.key, target, kind, intent.id, reason) for d in pool[:owed]]
     return [as_march(o, intent) for o in out], None
 
@@ -282,10 +312,11 @@ def as_march(order: UnitOrder, intent) -> UnitOrder:
     Why the whole intent and not only the refused division: the redeployment's check
     (``CUnitStrategicMoveAction``, vtable slot 10, 0x12ca140) tests the handle, that the province
     exists, then asks the strategic path search (0x12c8ec0 -> 0xe9e5e0) for a route from where
-    the division stands to the province. In rehearsal 10 every refused target bordered provinces
-    the enemy controlled, while the same divisions took ``CMoveCommand``, whose check asks only
-    the unit's can-move test of the target. The refusal follows the destination, which the
-    intent's divisions share (docs/unit-commands.md, "Why the redeployment was refused")."""
+    the division stands to the province, and refuses a province with a land battle in it (#731,
+    the rig probe). ``target_of`` already avoids the battles of the save; this catches one that
+    started since. ``CMoveCommand``'s check asks only the unit's can-move test of the target. The
+    refusal follows the destination, which the intent's divisions share (docs/unit-commands.md,
+    "Why the redeployment was refused")."""
     if order.kind != REDEPLOY or not getattr(intent, "march", None):
         return order
     first = intent.march[0]
@@ -526,11 +557,13 @@ class Controller:
             return self._skip(hour, "the map is not loaded: no province to send a division to")
         hour = self.budget.at(hour)
         self._deferred = {key for key in self._deferred if key[1] == hour}
+        # the provinces with a land battle, from the same save as the divisions (#731)
+        battles = frozenset(getattr(self.divisions, "battles", None) or ())
         rows: list[dict] = []
         for intent in work:
             # a finished intent's divisions too: the save may still show them at the source
             taken = {key for other in everyone if other is not intent for key in other.ordered}
-            orders, why = plan(intent, divisions, layer, taken)
+            orders, why = plan(intent, divisions, layer, taken, battles)
             if not orders:
                 if why == DONE:
                     rows.append(self._finish(hour, intent))
@@ -585,7 +618,7 @@ class Controller:
                 rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
                                       reason=f"{self.budget.per_hour} unit orders an hour, one per "
                                              f"division: {waiting} wait for a later hour"))
-            if not waiting and plan(intent, divisions, layer, taken)[1] == DONE:
+            if not waiting and plan(intent, divisions, layer, taken, battles)[1] == DONE:
                 rows.append(self._finish(hour, intent))
                 self.saved()
         return rows
