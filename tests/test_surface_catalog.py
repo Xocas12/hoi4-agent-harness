@@ -173,7 +173,9 @@ def test_414_bop_ranges_and_window_numbers_are_read_kinds(cat):
     assert numbers["fin_reform_inlay.FIN_reform_progress"].extra["via"] == "progressbar"
     assert numbers["category:FIN_council_category.FIN_council_mood"].extra["via"] == "category_loc"
     row = numbers["FIN_council_gui.THIS.FIN_loyalty"]
-    assert row.fidelity == "no" and "list row" in row.fidelity_reason
+    # read row by row from the list's array since #662
+    assert row.fidelity == "steered" and "list row" in row.fidelity_reason
+    assert row.extra["row"]["array"] == "FIN_council_members"
     # GetName in a tooltip only names the row: not a number.
     assert not any("GetName" in i for i in numbers)
 

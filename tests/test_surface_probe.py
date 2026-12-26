@@ -69,7 +69,8 @@ def _keys(nodes, out: set) -> set:
 OWN_TOKENS = {"log", "set_temp_variable", "add_to_temp_variable", "set_variable", "if", "limit",
               "check_variable", "OR", "NOT", "AND", "any_country", "tag", "ROOT", "var", "value",
               "compare", "has_country_flag", "clr_country_flag", "set_country_flag", "always",
-              "effect", "on_actions", "SWE", "GER"}
+              "effect", "on_actions", "SWE", "GER", "for_each_scope_loop", "for_each_loop",
+              "array", "index"}
 
 
 def _own_tokens(script: str, guards: list[str]) -> set[str]:
@@ -157,8 +158,9 @@ def test_427_group_clauses_wrap_items_and_windows_only_log_while_drawn(cat, fin)
     gui = text.split("# window numbers: FIN_council_gui")[1].split("# window numbers")[0]
     assert gui.lstrip().startswith(
         "if = { limit = { original_tag = FIN has_country_flag = FIN_council_open }")
-    # The list-row number (THIS.FIN_loyalty) is not logged: its scope exists only in a drawn row.
-    assert "FIN_loyalty" not in text.split("# window numbers")[1]
+    # The list-row number (THIS.FIN_loyalty) is logged once per row, in the row's scope (#662).
+    assert "for_each_scope_loop = { array = FIN_council_members" in gui
+    assert "|r=[?llmb_spr]|v=[?THIS.FIN_loyalty]" in gui
     assert "[?FIN_council_seats]" in gui
 
 

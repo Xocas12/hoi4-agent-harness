@@ -50,6 +50,10 @@ FIDELITY: tuple[str, ...] = ("yes", "steered", "no")
 REACH: tuple[str, ...] = ("own", "targets_other", "global")
 #: Clause scopes: the acting country, the target of a targeted item, a dynamic list's row.
 SCOPES: tuple[str, ...] = ("ROOT", "target", "row")
+#: How many rows of a list the surface probe logs per number (#662).
+ROW_CAP = 20
+#: An array the probe can name in a loop (``global.rom_partners``, ``ROOT.arr``, ``arr``).
+_ROW_ARRAY = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 #: Placeholders in ``SurfaceItem.action`` that the press fills in.
 TARGET = "$TARGET$"
 
@@ -1211,12 +1215,25 @@ class SurfaceCatalog:
         files = self._gui_files()
 
         def add(window_id: str, window: str | None, binding: str, kind: str, via: str,
-                element: str | None, loc_key: str | None, row: bool, source: str, file: str,
+                element: str | None, loc_key: str | None, row, source: str, file: str,
                 gui_file: str | None) -> None:
             ident = f"{window_id}.{binding}"
             if ident in found:
                 return
-            if row:
+            extra = {"binding": binding, "binding_kind": kind, "via": via, "loc_key": loc_key}
+            if row and isinstance(row, dict) and row.get("array") and _ROW_ARRAY.match(row["array"]):
+                # A list row's number: the probe walks the list's array as the window does (#662).
+                fidelity = "steered"
+                how = ("for_each_scope_loop, in each row's scope" if row.get("change_scope") else
+                       f"for_each_loop with {row.get('value', 'v')}/{row.get('index', 'i')}")
+                why = (f"drawn in a list row: the probe walks {row['array']} ({how}) and logs "
+                       f"each row up to {ROW_CAP} (unverified live)")
+                extra["row"] = {"array": row["array"], "change_scope": bool(row.get("change_scope")),
+                                "value": row.get("value") or "v", "index": row.get("index") or "i"}
+            elif row and isinstance(row, dict):
+                fidelity, why = "no", ("drawn in a list row; the list has no walkable array, so its "
+                                       "scope exists only in the drawn row")
+            elif row:
                 fidelity, why = "no", ("drawn in a list row: its scope exists only in the drawn row")
             elif kind == "var":
                 fidelity, why = "yes", "a variable: the probe logs it with [?var]"
@@ -1226,10 +1243,11 @@ class SurfaceCatalog:
             found[ident] = SurfaceItem(
                 kind="window_var", id=ident, tag=tag, group=window_id, source=source, file=file,
                 fidelity=fidelity, fidelity_reason=why, window=window, element=element,
-                gui_file=gui_file,
-                extra={"binding": binding, "binding_kind": kind, "via": via, "loc_key": loc_key})
+                gui_file=gui_file, extra=extra)
 
-        def harvest(window_id, containers: dict[str, bool], source, file, extra_texts=()) -> None:
+        def harvest(window_id, containers: dict, source, file, extra_texts=()) -> None:
+            """``containers``: name -> False for the window, or the list spec for a list's entry
+            container (its rows)."""
             boxes = self.containers(set(containers))
             pairs: list[tuple[str | None, str, bool, str | None]] = []
             for name, is_row in containers.items():
@@ -1257,7 +1275,7 @@ class SurfaceCatalog:
             spec = specs.get(gui.id, [])
             lists = self._lists(gui.id)
             containers = {n: False for n in [gui.window] if n}
-            containers.update({n: True for n in lists})
+            containers.update({n: spec for n, spec in lists.items()})
             harvest(gui.id, containers, gui.source, files.get(gui.id, ""))
             for element, _op, prop in S.block(spec, "properties") or []:
                 if not (element and isinstance(prop, list)):

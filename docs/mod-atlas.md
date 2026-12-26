@@ -51,7 +51,8 @@ Each definition is built once through the catalog's own builders (`_gui_buttons`
 - **readable**: the surface probe can log the item's state (shown, pressable, cost, running) or
   its value as the screen shows it. Not readable: a window whose own `visible` reads FROM or PREV
   (nothing in it is), an item whose visibility depends on a list row or its targets, a number
-  drawn in a list row.
+  drawn in a list row whose list has no array (one whose list has an array is read row by row,
+  #662).
 - **pressable**: a direct press runs the guard and effect (catalog fidelity `yes`, or `steered`
   with a documented deviation: a list row, a stripped `is_ai = no`, fire_only_once tracked by the
   harness).
@@ -74,7 +75,7 @@ custom window, from Minigame Test Mod; for SWE; .gui window `SWE_investigation_w
 
 What the screen shows:
 - `SWE_evidence` (variable, in `swe_evidence_text`); read by the probe
-- `THIS.SWE_guilt` (variable, in `swe_guilt_text`); not read (drawn in a list row: ...)
+- `THIS.SWE_guilt` (variable, in `swe_guilt_text`); read by the probe, row by row from `SWE_suspects`
 
 Buttons:
 - **Question a witness (`SWE_investigation_gui.swe_question_click`)**
@@ -182,3 +183,16 @@ refused: buttons that read FROM or PREV outside a scope change, list rows inside
 map icons with `mapicon_targets` (the game computes which icons are drawn), and the
 `national_focus_context` and `diplomatic_action` contexts. `you/surfaces.md` lists these buttons
 under "Windows drawn for a selected state or country" with how to name the target.
+
+## Numbers drawn in list rows (#662)
+
+A number a window draws in a list row (a `dynamic_lists` entry container) exists only in that
+row's scope. When the list names an `array`, the surface probe walks it the way the window does:
+`for_each_scope_loop` when the list has `change_scope = yes` (the number is read in each row's
+scope), otherwise `for_each_loop` with the list's own `value` and `index` names (default `v` and
+`i`), so a binding such as `[?v]` or `[?debt]` reads the same temp variable the window reads. Each
+row logs `LLMB|v5|surfw|tag=<TAG>|h=..|w=<n>|r=<row>|v=<value>` up to `ROW_CAP` (20) rows per
+number, with the tag written out because THIS is the row inside the loop. Every run logs every
+row; you/surfaces.md shows the values as `row 1: .., row 2: ..` and forgets rows a newer run did
+not log. A list with no array stays refused ("drawn in a list row; the list has no walkable
+array"). The temp-variable counter across a scope loop is unverified live (docs/rehearsal10.md).

@@ -130,6 +130,9 @@ class WinVar:
     binding: str
     kind: str
     change_only: bool
+    #: For a number drawn in a list row: {array, change_scope, value, index}; the probe walks the
+    #: array and logs one line per row (``r=``), up to ROW_CAP (#662).
+    rows: dict | None = None
 
 
 @dataclass
@@ -159,7 +162,8 @@ class Layout:
                                          "flags": list(e.flags), "why": e.why}
                                         for e in ch.entries]} for ch in self.chunks],
                 "windows": [{"w": w.w, "key": w.key, "row": w.row, "group": w.group,
-                             "binding": w.binding, "kind": w.kind, "change_only": w.change_only}
+                             "binding": w.binding, "kind": w.kind, "change_only": w.change_only,
+                             **({"rows": w.rows} if w.rows else {})}
                             for w in self.windows]}
 
     @classmethod
@@ -497,9 +501,11 @@ def build_layout(catalog, tag: str) -> Layout:
             kind = str(it.extra.get("binding_kind") or "var")
             if not binding or not _LOG_SAFE.match(binding):
                 continue
+            row = it.extra.get("row")
             layout.windows.append(WinVar(len(layout.windows) + 1, it.key, rows[it.key], group,
                                          binding, kind,
-                                         kind == "var" and bool(_SIMPLE_VAR.match(binding))))
+                                         not row and kind == "var" and bool(_SIMPLE_VAR.match(binding)),
+                                         dict(row) if row else None))
     return layout
 
 
@@ -622,6 +628,9 @@ def probe_script(catalog, tag: str, layout: Layout | None = None) -> str:
         body = []
         for w in wins:
             value = f"[?{w.binding}]" if w.kind == "var" else f"[{w.binding}]"
+            if w.rows:
+                body.append(_row_loop(w, layout.tag, h, value))
+                continue
             log = f'log = "LLMB|v5|surfw|tag=[THIS.GetTag]|h={h}|w={w.w}|v={value}"'
             if w.change_only:
                 body.append(
@@ -647,6 +656,25 @@ def probe_script(catalog, tag: str, layout: Layout | None = None) -> str:
     lines.append(f'\tlog = "LLMB|v5|surfend|tag=[THIS.GetTag]|h={h}"')
     lines.append("}")
     return "\n".join(lines) + "\n"
+
+
+def _row_loop(w: WinVar, tag: str, h: str, value: str) -> str:
+    """The loop that logs a list row's number once per row, as the window draws it: in each row's
+    scope (``change_scope``: for_each_scope_loop) or with the list's value and index names
+    (for_each_loop). The tag is written literally: in a row's scope THIS is the row. Every run
+    logs every row (no change-only), so the page can forget rows a newer run did not log."""
+    from .modcontext.catalog import ROW_CAP
+
+    spec = w.rows or {}
+    log = (f'log = "LLMB|v5|surfw|tag={tag}|h={h}|w={w.w}|r=[?llmb_spr]|v={value}"')
+    step = (f"if = {{ limit = {{ check_variable = {{ llmb_spr < {ROW_CAP} }} }} {log} }} "
+            "add_to_temp_variable = { llmb_spr = 1 }")
+    if spec.get("change_scope"):
+        loop = f"for_each_scope_loop = {{ array = {spec['array']} {step} }}"
+    else:
+        loop = (f"for_each_loop = {{ array = {spec['array']} value = {spec.get('value') or 'v'} "
+                f"index = {spec.get('index') or 'i'} {step} }}")
+    return f"set_temp_variable = {{ llmb_spr = 0 }} {loop}"
 
 
 def _guarded(scripts: list[str], body: list[str]) -> list[str]:
@@ -806,8 +834,12 @@ def probe_cost(catalog, tag: str, layout: Layout | None = None) -> dict[str, int
                     else:
                         blocks += 1
             loops += plan.loops
-    blocks += 2 * len(layout.windows)
-    lines = 2 + len(layout.chunks) + len(layout.windows) + (1 if layout.bar else 0)
+    from .modcontext.catalog import ROW_CAP
+
+    per_row = sum(1 for w in layout.windows if w.rows)
+    blocks += 2 * len(layout.windows) + 2 * ROW_CAP * per_row
+    lines = (2 + len(layout.chunks) + len(layout.windows) - per_row + ROW_CAP * per_row
+             + (1 if layout.bar else 0))
     return {"blocks": blocks, "loops": loops, "lines": lines,
             "bytes": len(probe_script(catalog, tag, layout).encode("utf-8"))}
 
@@ -933,6 +965,18 @@ class SurfaceState:
                 value = row.get("v", "")
                 if w is None or value.startswith("[") and value.endswith("]"):
                     continue
+                if "r" in row:
+                    r = _int(row.get("r"))
+                    if r is None:
+                        continue
+                    old = self.windows.get(w) or {}
+                    # A row from another run starts the list over: rows the newer run did not
+                    # log are gone from the window (#662).
+                    same = old.get("date") == self.date and old.get("run") == self.runs
+                    kept = dict(old.get("rows") or {}) if same else {}
+                    kept[r] = value
+                    self.windows[w] = {"rows": kept, "date": self.date, "run": self.runs}
+                    continue
                 self.windows[w] = {"v": value, "date": self.date}
             elif kind == "surfb":
                 v, wk = row.get("v", ""), row.get("wk", "")
@@ -1043,12 +1087,13 @@ def newly_pressable(layout: Layout, before: SurfaceState, after: SurfaceState) -
 
 
 def simulate(layout: Layout, truth: dict[str, dict], *, groups: dict[str, bool] | None = None,
-             windows: dict[int, str] | None = None, date: str = "1936.1.1", full: bool = True,
+             windows: dict[int, str | list[str]] | None = None, date: str = "1936.1.1", full: bool = True,
              previous: dict | None = None) -> tuple[list[str], dict]:
     """The lines the probe script would log for ``truth`` (key -> {vis, av, co, na} booleans; a
     missing item or ``vis`` is hidden, a missing av/co/na holds), with ``groups`` shown (default
     all), window values and the previous stored numbers (change-only). Returns (lines, the new
-    stored numbers). Mirrors probe_script (no ``surfb`` line)."""
+    stored numbers). A list row's number takes a list of row values. Mirrors probe_script (no
+    ``surfb`` line)."""
     groups = groups or {}
     windows = windows or {}
     stored = dict(previous or {})
@@ -1076,6 +1121,12 @@ def simulate(layout: Layout, truth: dict[str, dict], *, groups: dict[str, bool] 
         if not (groups.get(w.group, True) and groups.get(parent, True)) or w.w not in windows:
             continue
         value = windows[w.w]
+        if w.rows:
+            from .modcontext.catalog import ROW_CAP
+
+            for r, v in enumerate(list(value)[:ROW_CAP]):
+                lines.append(f"LLMB|v5|surfw|tag={tag}|h={h}|w={w.w}|r={r}|v={v}")
+            continue
         key = ("w", w.w)
         if not w.change_only or full or stored.get(key) != value:
             stored[key] = value

@@ -611,6 +611,9 @@ class Atlas:
                 label = e.item.label if e.item.label and e.item.label != e.item.id else ""
                 kind = "variable" if ex.get("binding_kind") == "var" else "getter"
                 state = "read by the probe" if e.readable else f"not read ({e.read_why})"
+                row = e.item.extra.get("row") if e.readable else None
+                if row:
+                    state += f", row by row from `{row['array']}`"
                 lines.append(f"- `{ex.get('binding')}` ({kind}"
                              + (f", in `{where}`" if where else "") + ")"
                              + (f": {label}" if label else "") + f"; {state}")
