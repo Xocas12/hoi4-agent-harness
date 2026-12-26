@@ -162,7 +162,7 @@ def test_the_sheets_new_file_numbers_match_the_installed_game():
     # the numbers the prose quotes, tied to the defines above
     for quoted in ("holds 200 planes", "Troops carry 72 hours", "after 30 days", "takes 60 days to prepare",
                    "capitulates at 80% occupation", "Base 110", "base resistance target is 35%",
-                   "A base truce lasts 180 days", "needs 700 funds", "and 5 factories"):
+                   "A base truce lasts 180 days", "Each size-up needs 700 plus", "and 5 factories"):
         assert quoted in vanilla, quoted
     recruit = re.search(r"RECRUIT_SCIENTIST_COST\s*=\s*\{(.*?)\}", (GAME / "common" / "defines" /
                         "00_defines.lua").read_text(encoding="utf-8-sig"), re.S)

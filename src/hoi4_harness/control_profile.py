@@ -14,8 +14,9 @@ profile says, per domain, how far the LLM takes over from that AI:
              doctrines); still weighed by the AI where it has none (production factories,
              answers to diplomatic requests).
     command  as ``decide``, and carried by the command DLL as the UI's own command where that
-             route is built (production lines, event answers, diplomacy sends, unit orders, the
-             clock). Without ``--command-dll`` the domain stays on the mod's route and says so.
+             route is built (production lines, event answers, diplomacy sends, focus picks,
+             doctrines, unit orders, the clock). Without ``--command-dll`` the domain stays on the
+             mod's route and says so.
 
 Not every domain can honour every level: :data:`DOMAINS` lists the levels each one has, and a
 profile that asks for another is refused with the ones it has. Presets go from abstract to full
@@ -77,11 +78,14 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         AI: "the game's AI picks whom to court, contain and attack",
         STEER: "you set standing directives toward countries (ai_strategy); the AI acts on them"},
        {STEER: ("set_ai_directive", "clear_ai_directives")}),
-    _D("focus", "national focus", (AI, STEER, DECIDE), {
+    _D("focus", "national focus", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI picks every focus (its own or the AI mod's focus weights and plans)",
         STEER: "you weigh a focus path (set_focus_path); the AI picks along it",
-        DECIDE: "you pick each next focus when the slot frees; the pick gate makes it exact"},
-       {STEER: ("set_focus_path",)}, desk="focus", patch=("focus", "continuous")),
+        DECIDE: "you pick each next focus when the slot frees; the pick gate makes it exact",
+        COMMAND: "as decide, and your pick is started by the focus window's own command (DLL) "
+                 "when the slot is free"},
+       {STEER: ("set_focus_path",)}, desk="focus", patch=("focus", "continuous"),
+       route=("focus",)),
     _D("events", "events", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI answers every event",
         STEER: "you answer events ahead in your plan (answer_events); the rest are the AI's",
@@ -110,13 +114,16 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         AI: "the game's AI picks every technology",
         STEER: "you put a technology first (steer_research); the AI fills the slots"},
        {STEER: ("steer_research",)}),
-    _D("doctrines", "doctrines", (AI, STEER, DECIDE), {
+    _D("doctrines", "doctrines", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI picks grand doctrines and subdoctrines",
         STEER: "you weigh doctrines for the AI (steer_doctrine: more, only, forbid); it takes "
                "them when it spends the experience",
         DECIDE: "you also take a grand doctrine or a subdoctrine at once (set_doctrine), paying "
-                "its experience"},
-       {STEER: ("steer_doctrine",), DECIDE: ("set_doctrine",)}, patch=("doctrine",)),
+                "its experience",
+        COMMAND: "as decide, and set_doctrine is posted as the officer corps screen's own command "
+                 "(DLL), at the experience the screen asks"},
+       {STEER: ("steer_doctrine",), DECIDE: ("set_doctrine",)}, patch=("doctrine",),
+       route=("doctrines",)),
     _D("production", "production", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs production lines and the market",
         STEER: "you set factory minimums and shares (production_target, steer_production, "
@@ -216,7 +223,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
+    "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
+    "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
 }
+#: Domains whose command route posts a layout only read from the executable until it is
+#: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -421,9 +433,9 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
-    bad = unproven_set - {"events", "diplomacy"}
+    bad = unproven_set - set(UNPROVEN)
     if bad:
-        raise ControlError(f"unproven= takes events or diplomacy, not {', '.join(sorted(bad))}")
+        raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes))
 
 

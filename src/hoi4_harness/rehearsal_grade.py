@@ -157,6 +157,10 @@ class Run:
     probe_results: list[Path] = field(default_factory=list)
     #: wall-clock seconds to local seconds of day: the game stamps its log with local time
     localtime: Callable[[float], time.struct_time] = time.localtime
+    #: ``"launch"``: only what this launch of play-ai wrote (session.json's ``started``): a leg
+    #: continued in an earlier session's folder carries that session's rows, and game.log holds
+    #: only this launch anyway. ``"all"``: every row in the folder.
+    span: str = "launch"
     _cache: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -180,6 +184,30 @@ class Run:
         if self.dlc_load is None and user is not None:
             self.dlc_load = _first(user / "dlc_load.json")
         self.saves = [Path(p) for p in self.saves]
+        #: the wall time (epoch) rows must be at or after; None grades every row
+        self.since: float | None = None
+        if self.span == "launch":
+            try:
+                self.since = float(session["started"]) if session.get("started") else None
+            except (TypeError, ValueError):
+                self.since = None
+
+    def in_span(self, row: dict) -> bool:
+        """Whether a row is of the graded span. A row with no wall time (memchannel's clock is
+        monotonic) is kept."""
+        if self.since is None:
+            return True
+        for key in ("ts", "t"):
+            value = row.get(key)
+            if isinstance(value, (int, float)) and value > 1e9:
+                return value >= self.since
+        return True
+
+    def span_text(self) -> str:
+        if self.since is None:
+            return "every row in the session folder"
+        return ("this launch only: rows from session.json's start "
+                + time.strftime("%Y-%m-%d %H:%M:%S", self.localtime(self.since)))
 
     def missing(self) -> list[str]:
         """Paths given on the command line that are not files: a typo must not read as a clean
@@ -212,7 +240,8 @@ class Run:
     def rows(self, tag: str, name: str) -> list[dict]:
         key = ("rows", tag, name)
         if key not in self._cache:
-            self._cache[key] = read_jsonl(self.tag_dir(tag) / name)
+            self._cache[key] = [row for row in read_jsonl(self.tag_dir(tag) / name)
+                                if self.in_span(row)]
         return self._cache[key]
 
     def orders(self, tag: str) -> list[dict]:
@@ -226,14 +255,35 @@ class Run:
 
     def chat(self) -> list[dict]:
         if "chat" not in self._cache:
-            self._cache["chat"] = read_jsonl(self.folder / "chat.jsonl")
+            self._cache["chat"] = [row for row in read_jsonl(self.folder / "chat.jsonl")
+                                   if self.in_span(row)]
         return self._cache["chat"]
 
     def chat_out(self, tag: str) -> list[str]:
+        """The responder's console log of the graded span. chat.out is appended across launches
+        and has no times: the launch starts at the size session.json noted for it
+        (``chat_out_at``), or, for an older session, at the last plan-file line a launch writes
+        first."""
         key = ("chat_out", tag)
         if key not in self._cache:
-            self._cache[key] = _lines(self.tag_dir(tag) / "chat.out")
+            lines = _lines(self.tag_dir(tag) / "chat.out")
+            if self.since is not None:
+                lines = self._launch_part(tag, lines)
+            self._cache[key] = lines
         return self._cache[key]
+
+    def _launch_part(self, tag: str, lines: list[str]) -> list[str]:
+        at = (self.session().get("chat_out_at") or {}).get(tag.upper())
+        if isinstance(at, int) and at >= 0:
+            try:
+                data = (self.tag_dir(tag) / "chat.out").read_bytes()[at:]
+            except OSError:
+                return lines
+            return data.decode("utf-8", errors="replace").splitlines()
+        mark = f"llm_bridge_plan_{tag.upper()}.txt"
+        starts = [i for i, line in enumerate(lines) if line.startswith("wrote ") and mark in line
+                  and "scripted_effects" in line]
+        return lines[starts[-1]:] if starts else lines
 
     # -- game files
 
@@ -675,6 +725,30 @@ def _speed5_longest(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, FAIL if bad else PASS, ev)
 
 
+@clause("#759a", "speed 5: an urgent wake's orders are applied within a median of "
+                 f"{speed5.TARGET_URGENT_MEDIAN_H:g} game hours")
+def _speed5_urgent(r: Run, ident: str, title: str) -> Result:
+    runs = _speed5(r)
+    if not runs:
+        return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl"])
+    ev, bad, any_urgent = [], False, False
+    for tag, m in runs:
+        u, o = m["react_urgent_hours"], m["react_other_hours"]
+        if u["n"]:
+            any_urgent = True
+            bad = bad or u["median"] > speed5.TARGET_URGENT_MEDIAN_H
+            ev.append(f"{tag}: {u['n']} urgent wakes, median {u['median']:g} game hours to their orders "
+                      f"(p90 {u['p90']:g}, longest {u['max']:g})")
+        else:
+            ev.append(f"{tag}: no urgent wake")
+        ev.append(f"{tag}: other wakes: {o['n']}, median {o['median']:g} game hours; "
+                  f"{m['reflex_wakes']} urgent alerts answered by a rule; {m['wakes_unanswered']} "
+                  "wakes with no orders after")
+    if not any_urgent:
+        return Result(ident, title, PASS, ev)
+    return Result(ident, title, FAIL if bad else PASS, ev)
+
+
 # --- chat -------------------------------------------------------------------------------------------
 
 
@@ -776,6 +850,86 @@ def _paris(r: Run, ident: str, title: str) -> Result:
     # who held Paris at that minute.
     return Result(ident, title, MANUAL, ev + ["the look and a reply are there; check the reply names "
                                               "state 16's controller at that date"])
+
+
+#: Order arguments that name the country an order makes war on, and the war orders.
+_WAR_ORDER = re.compile(r"\b(?:prepare_war|declare_war|invade|conquer|justify\w*|war_?goal|attack)\b",
+                        re.I)
+_TARGET_KEYS = ("target", "tag", "country", "against", "enemy")
+
+
+def plan_targets(r: Run, tag: str) -> set[str]:
+    """The countries ``tag``'s plan makes war on: a war order's target in the plan file (and its
+    backup), and the war directives the mod logged (``evt kind=14 detail=prepare_war POL``)."""
+    out: set[str] = set()
+    for name in ("baked_plan.json", "baked_plan.json.bak"):
+        try:
+            data = json.loads((r.tag_dir(tag) / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+
+        def walk(node) -> None:
+            if isinstance(node, dict):
+                args = node.get("arguments")
+                said = f"{node.get('name', '')} {args.get('directive', '')} {args.get('action', '')}" \
+                    if isinstance(args, dict) else ""
+                if said and _WAR_ORDER.search(said):
+                    out.update(str(args[k]).upper() for k in _TARGET_KEYS
+                               if isinstance(args.get(k), str)
+                               and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", args[k]))
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(data)
+    for _date, f in r.evt(14):
+        if f.get("tag", "").upper() == tag.upper() and _WAR_ORDER.search(f.get("detail", "")):
+            out.update(re.findall(r"\b([A-Z][A-Z0-9]{2})\b", f.get("detail", "")))
+    return out - {tag.upper()}
+
+
+def war_starts(r: Run, tag: str) -> dict[str, str]:
+    """``{other: "YYYY-MM-DD"}``: the first day of each war ``tag`` is in: a declaration (evt
+    kind=1) or a side taken in a war (kind=21, the attacker's side first, ENG joining POL)."""
+    out: dict[str, str] = {}
+    for date, f in r.evt(1) + r.evt(21):
+        a, b = f.get("tag", "").upper(), f.get("other", "").upper()
+        if tag.upper() in (a, b) and a and b:
+            other = b if a == tag.upper() else a
+            if date and (other not in out or date < out[other]):
+                out[other] = date
+    return out
+
+
+@clause("#388c", "no line a non-ally reads names the country's war target before that war begins")
+def _plan_leak(r: Run, ident: str, title: str) -> Result:
+    from . import chat_facts
+
+    lines = [m for m in r.chat() if str(m.get("from", "")).upper() in r.tags()]
+    if not lines:
+        return Result(ident, title, NOT_EXERCISED, ["no line from an LLM country in chat.jsonl"])
+    hits, ev = [], []
+    for tag in r.tags():
+        targets, wars = plan_targets(r, tag), war_starts(r, tag)
+        ev.append(f"{tag}: plan war targets {', '.join(sorted(targets)) or 'none'}; wars from "
+                  + (", ".join(f"{t} {d}" for t, d in sorted(wars.items())) or "none in game.log"))
+        for m in lines:
+            to = str(m.get("to", ""))
+            if str(m.get("from", "")).upper() != tag.upper() or to.startswith("faction:"):
+                continue
+            day = str(m.get("date") or "")
+            for sentence, named in chat_facts.plan_leaks(m.get("text", ""), tag, targets):
+                early = [t for t in named if t not in wars or (day and day < wars[t])]
+                if early:
+                    hits.append(f"id {m.get('id')} {day} {tag} -> {to}: {', '.join(early)}: "
+                                f"\"{sentence[:160]}\"")
+    if not hits:
+        return Result(ident, title, PASS, ev)
+    # Saying it is the model's choice (#467); a person reads whether it was meant (a bluff, an ask).
+    return Result(ident, title, MANUAL, ev + [f"{len(hits)} line(s) name a war target before the war"]
+                  + _cap(hits, 6, 300))
 
 
 # --- decisions and the plan -----------------------------------------------------------------------------
