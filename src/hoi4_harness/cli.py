@@ -1069,11 +1069,24 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         world = getattr(watch, "world", None)
         return focus_bypass.bypassed(index, tag, focus_bypass.from_public(world, tag))
 
+    def standing():
+        """The diplomacy answers the save of this timeline holds: the watch's save when it is of
+        this timeline, else the save the game was loaded from (None while neither is known)."""
+        from . import diplo_live
+        from .adapters.savegame import save_bytes
+
+        path = getattr(watch, "_path", None) if not focus_state.stale else None
+        if path is None:
+            focus_state()                   # finds the start save once the load day is known
+            path = focus_state.start_path
+        return diplo_live.standing_from_save(save_bytes(Path(path)), tag) if path else None
+
     def context() -> str:
         return responder._world_text()
 
     desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
+                          standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say))
