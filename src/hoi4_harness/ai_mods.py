@@ -77,7 +77,8 @@ SCRIPT_FOLDERS = ("common/scripted_effects",)
 #: steer_patch kind -> the folder its copies are written in (steer_patch.KIND_SPECS).
 PATCH_FOLDERS = {"focus": "common/national_focus", "event": "events",
                  "decision": "common/decisions", "continuous": "common/continuous_focus",
-                 "ability": "common/abilities", "diplo": "common/scripted_diplomatic_actions"}
+                 "ability": "common/abilities", "diplo": "common/scripted_diplomatic_actions",
+                 "doctrine": "common/doctrines"}
 
 
 @dataclass

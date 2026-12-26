@@ -787,3 +787,19 @@ checks pass; a failure leaves #641 open with the file, line and game date in a c
    AI's picks with no `followed` line from the desk in `decisions.jsonl` (focus is the AI's at
    `general`), and the desk asks nothing (`decisions.jsonl` has no `answered` row). Fail: a desk
    question or a focus pick by the LLM.
+
+### Doctrine weights (#641)
+
+Session: S2 (the probe game), one LLM country with army experience to spend (GER 1936 has it by
+1937). Launch: add `--control standard` (the default) or any profile with `doctrines=steer`. By
+hand: none. Clauses: #641 doctrines, with the evidence below. Grade: pass when both checks pass.
+
+1. **A forbid holds and an only is taken.** Have the model (or a staged rule) give `steer_doctrine
+   {"doctrine": "new_mobile_warfare", "level": "forbid"}` and `{"doctrine": "superior_firepower",
+   "level": "only"}` before the country takes its land grand doctrine. Pass: `deliver.jsonl` has
+   both as `live`, the game's `error.log` has no line naming `common/doctrines`, and the land grand
+   doctrine the country takes (the save's doctrines, `hoi4-harness save-inspect`) is
+   `superior_firepower`. Fail: an error line, or another grand doctrine taken.
+2. **Clear gives it back.** Before the pick, give `{"doctrine": "new_mobile_warfare", "level":
+   "clear"}`. Pass: the next save has `llmb_w_doctrine_<row>` at 0 for that row (the row is in
+   the installed mod's `llmb_steer_rows.json`). Fail: it keeps 1.
