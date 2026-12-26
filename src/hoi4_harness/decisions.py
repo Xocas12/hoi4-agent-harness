@@ -299,6 +299,8 @@ EARLY_KEPT = 64
 FOCUS_FAILURES = 3
 #: Game days a standing pick may go unstarted with the slot empty before it is asked again.
 FOCUS_STUCK_DAYS = 3
+#: Game days a focus the game did not start after a pick is not offered again (#615).
+FOCUS_COOLING_DAYS = 60
 #: Game days the focus question waits for a picture of this game's focuses (#546): a save of
 #: the running game, or the save it was started from. Past it the question is asked with what is
 #: known, and says that the completed focuses are not known.
@@ -456,6 +458,11 @@ class GameFocus:
         #: the save the picture before the first save of this game came from (a name), or why none
         self.source = ""
 
+    @property
+    def stale(self) -> bool:
+        """The watch still holds the save of a timeline that was left (``reloaded``)."""
+        return self._stale is not None
+
     def __call__(self) -> tuple[list[str], str | None] | None:
         got = self.watch() if self.watch is not None else None
         if got is not None and self._stale is not None and \
@@ -529,11 +536,12 @@ class Desk:
     responder's baked.Delivery (the mod route); ``routes`` swaps it per kind (routes_for).
     ``look(view, id) -> dict``: the game's screens. ``focus_state()
     -> (completed, current)``: from the newest save. ``context() -> str``: put before each
-    question (the country's situation)."""
+    question (the country's situation). ``bypassed() -> {focus id}``: the focuses whose bypass holds."""
 
     def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
                  focus_state=None, context=None, run_dir: Path | None = None, log=None,
-                 clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None):
+                 clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None,
+                 bypassed=None):
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
@@ -544,6 +552,10 @@ class Desk:
         self.routes.update(routes or {})
         self.index, self.look_fn = index, look
         self.focus_state_fn, self.context_fn = focus_state, context
+        #: ``() -> {focus id}``: the focuses whose bypass holds on the newest save (#615)
+        self.bypassed_fn = bypassed
+        #: focus id -> the day it was found not started after a pick (#615)
+        self.refused: dict[str, str] = {}
         self.run_dir = Path(run_dir) if run_dir else None
         self._log = log or (lambda message: None)
         self.clock = clock
@@ -668,6 +680,7 @@ class Desk:
         self.focus_waiting, self.focus_waiting_day = None, ""
         self.focus_unknown_ok = False
         self.seen_done.clear()
+        self.refused.clear()
         # the watch still holds the left timeline's save: not this timeline's picture (#546)
         reloaded = getattr(self.focus_state_fn, "reloaded", None)
         if reloaded is not None:
@@ -713,6 +726,7 @@ class Desk:
             note = (f"{self.pick} was picked {days_between(self.pick_day, self.date)} days ago and "
                     "has not started: the game does not allow it now")
             self.record("focus", "pick not started", why=note, focus=self.pick)
+            self.refused[self.pick] = self.date
             self.pick = None
             self._ask_focus(note)
         elif not self.pick and self.focus_waiting is None:
@@ -734,6 +748,7 @@ class Desk:
             self._ask_focus(f"{fid} is running")
             return
         self.synced = True
+        self.refused.pop(fid, None)          # the game started it after all
         if self.current:
             self.seen_done.append(self.current)
         self.current = fid
@@ -772,6 +787,20 @@ class Desk:
         done = list(got[0] or []) if got else []
         return [*done, *[f for f in self.seen_done if f not in done]]
 
+    def _refused(self) -> dict[str, str]:
+        """``{focus id: day}`` of the picks the game did not start, still cooling (#615)."""
+        self.refused = {fid: day for fid, day in self.refused.items()
+                        if days_between(day, self.date or day) < FOCUS_COOLING_DAYS}
+        return self.refused
+
+    def _bypassed(self) -> set[str]:
+        if self.bypassed_fn is None:
+            return set()
+        try:
+            return set(self.bypassed_fn() or ())
+        except Exception:  # noqa: BLE001 - not judged: nothing is left out
+            return set()
+
     def _ask_focus(self, reason: str) -> None:
         known = self._picture() is not None
         if not known:
@@ -801,6 +830,17 @@ class Desk:
         focuses = self._focuses()
         current = self.current
         candidates = focus_candidates(focuses, self._done(), current) if focuses else []
+        refused, gone = self._refused(), self._bypassed()
+        left_out = ""
+        if refused:
+            left_out += ("Refused by the game: "
+                         + ", ".join(f"{fid} (picked, not started by {day})"
+                                     for fid, day in sorted(refused.items()))
+                         + ". Do not pick it again; pick another focus.\n")
+        skipped = [fid for fid in candidates if fid in gone and fid not in refused]
+        if skipped:
+            left_out += (f"Left out, bypassed (the game will not start them): {', '.join(skipped)}.\n")
+        candidates = [fid for fid in candidates if fid not in refused and fid not in gone]
         when = f"when {current} completes" if current else "now (your focus slot is empty)"
         listed = []
         for fid in candidates[:80]:
@@ -812,6 +852,7 @@ class Desk:
                   "Only the focus you choose will be started, and none until you choose.\n"
                   + ("Focuses whose prerequisites will be met (the game still checks each one's own "
                      "conditions when it starts):\n" + "\n".join(listed) + "\n" if listed else "")
+                  + left_out
                   + "Answer with the JSON object {\"focus\": \"<focus id>\", \"why\": \"...\"}.")
 
         def handle(answer: dict) -> list:
@@ -825,6 +866,12 @@ class Desk:
             if fid in self._done():
                 raise DecisionError(f"{fid} is completed already in this game: a completed focus "
                                     "cannot be taken again; pick one from the list")
+            if fid in self._refused():
+                raise DecisionError(f"{fid} was picked and the game did not start it: it is not "
+                                    "offered for now; pick another focus from the list")
+            if fid in self._bypassed():
+                raise DecisionError(f"{fid} is bypassed (its bypass condition holds): the game "
+                                    "will not start it; pick another focus from the list")
             if candidates and fid not in candidates:
                 raise DecisionError(f"{fid} cannot follow now: a prerequisite is missing or it is closed")
             return [("focus", {"name": "pick_focus", "arguments": {"focus": fid}},

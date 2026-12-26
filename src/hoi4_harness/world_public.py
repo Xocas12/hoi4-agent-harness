@@ -1240,7 +1240,13 @@ class WorldWatch:
         if (view or "").lower() == "focus" and self.focus_view is not None:
             with self._lock:
                 completed, current = list(self._completed), self._current
-            return self.focus_view(ident, completed, current)
+            from . import focus_bypass
+
+            world = self._world
+            return focus_bypass.mark_view(
+                self.focus_view(ident, completed, current),
+                focus_bypass.bypassed(self.index, self.me, focus_bypass.from_public(world, self.me))
+                if self.me else set())
         from . import hooks
         hooks.load()
         plugin = hooks.VIEWS.get((view or "").lower())
