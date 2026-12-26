@@ -87,6 +87,15 @@ ORDERS: dict[str, Order] = {
         "applied, so it can cost a little more than the screen shows). Waits until you have the "
         "experience. Ids are in the reference sheet (Doctrines).",
         _schema({"doctrine": {"type": "string"}}, ["doctrine"])),
+    "steer_doctrine": Order(
+        "Steered: weigh one grand doctrine or subdoctrine for the game's AI, which still picks "
+        "when to spend the experience and pays what the screen asks: level more, much_more, only "
+        "(it takes this one when it next takes one of its kind), forbid (never this one) or clear. "
+        "For a doctrine taken at once, set_doctrine. Ids are in the reference sheet (Doctrines). "
+        "Needs the weights installed with the live channel.",
+        _schema({"doctrine": {"type": "string"},
+                 "level": {"type": "string", "enum": ["more", "much_more", "only", "forbid", "clear"]}},
+                ["doctrine", "level"])),
     "add_faction_goal": Order(
         "As faction leader, add a goal to your faction (ids in the reference sheet, Faction "
         "goals).",
@@ -339,6 +348,18 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         return guarded(f"is_faction_leader = yes NOT = {{ any_other_country = {{ "
                        f"is_in_faction_with = {tag} NOT = {{ is_subject_of = {tag} }} }} }}",
                        "dismantle_faction = yes")
+    if name == "steer_doctrine":
+        from . import steer_patch
+
+        if index is None or not steer_patch.bound():
+            raise OrderError("the doctrine weights are not installed for this playset (they come "
+                             "with the live channel's install); set_doctrine takes one at once")
+        try:
+            want = steer_patch.doctrine_args(index, args, tag)
+        except ValueError as exc:
+            raise OrderError(str(exc)) from None
+        var = steer_patch.variable("doctrine", want["row"])
+        return [f"set_variable = {{ {var} = {want['step']} }} {mark}"]
     if name == "set_doctrine":
         ident = str(args.get("doctrine") or "")
         known = doctrines(index) if index is not None else {}
