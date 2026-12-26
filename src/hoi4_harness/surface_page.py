@@ -115,6 +115,25 @@ def _how(item) -> str:
     return ""
 
 
+def selection_rows(items: dict) -> list[dict]:
+    """Buttons on windows drawn for a selected state or country (#643): the probe cannot read
+    them without a selection, so they are listed with how to name one; the press checks the
+    window's and the button's own conditions in the target's scope."""
+    from .modcontext.gui import SELECTED_CONTEXTS
+
+    out = []
+    for key, item in sorted(items.items()):
+        extra = getattr(item, "extra", None) or {}
+        if item.kind != "gui_button" or extra.get("context") not in SELECTED_CONTEXTS:
+            continue
+        if item.fidelity == "no":
+            continue
+        kind = SELECTED_CONTEXTS[extra["context"]]
+        out.append({"id": item.id, "name": _name(item, key), "window": item.group,
+                    "target": kind, "cost": _cost_text(item)})
+    return out
+
+
 def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
           items: dict | None = None) -> dict:
     """The view's data: per screen, the shown groups with their numbers and items."""
@@ -184,7 +203,7 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
         screens.setdefault(info.get("screen", "windows"), []).append(
             {"group": group, "label": label, **data})
     return {"tag": tag, "probed": True, "date": state.date, "playset_hash": layout.playset_hash,
-            "rewound": state.rewound,
+            "rewound": state.rewound, "selection": selection_rows(items),
             "stale_playset": stale, "screens": screens, "hidden": hidden, "not_yet_probed": unknown,
             "unprobed": len(layout.unprobed)}
 
@@ -240,6 +259,21 @@ def render(data: dict) -> str:
             if len(g["items"]) > CAP:
                 out.append(f"- +{len(g['items']) - CAP} more (view `surfaces id={g['group']}`)")
             out.append("")
+    sel = data.get("selection") or []
+    if sel:
+        out += ["## Windows drawn for a selected state or country", "",
+                "Open when you select a state (left click) or a country on the map. Press with "
+                "`press`, the item's id and `target=` the state's id or name, or the country's "
+                "tag; the window's and the button's own conditions are checked for that target at "
+                "the press.", ""]
+        for row in sel[:CAP]:
+            text = f"- {row['name']} [target: a {row['target']}]"
+            if row.get("cost"):
+                text += f" ({row['cost']})"
+            out.append(text)
+        if len(sel) > CAP:
+            out.append(f"- +{len(sel) - CAP} more")
+        out.append("")
     counts = []
     if data.get("hidden"):
         counts.append(f"{data['hidden']} items are not shown on your screens now")

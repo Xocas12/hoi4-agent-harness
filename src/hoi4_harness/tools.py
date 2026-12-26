@@ -494,19 +494,29 @@ def hidden_text(hidden: dict[str, str]) -> str:
             + "; ".join(f"{k} ({why})" for k, why in sorted(hidden.items())) + ".")
 
 
-def _meta_specs(tag: str, live: bool = False) -> list[ToolSpec]:
+def _profile_kinds(profile) -> list[str]:
+    """The order kinds a control profile (control_profile.Profile, #641) offers; every kind
+    without one."""
+    if profile is None:
+        return kinds()
+    return [k for k in kinds() if profile.refusal(k) is None]
+
+
+def _meta_specs(tag: str, live: bool = False, profile=None) -> list[ToolSpec]:
     from . import live_routes
 
     item = ORDER_ITEM
     note = ""
-    if live:
+    if live or profile is not None:
         # #349: while the live channel is configured, the kinds that cannot reach a running game
-        # are not offered (the list does not change while the channel locates: config, not state)
-        offered = [k for k in kinds() if live_routes.is_live(k)]
+        # are not offered (the list does not change while the channel locates: config, not state).
+        # #641: nor the kinds of a domain the control profile leaves to the game's AI.
+        offered = [k for k in _profile_kinds(profile) if not live or live_routes.is_live(k)]
         item = copy.deepcopy(ORDER_ITEM)
         item["properties"]["name"] = {"type": "string", "enum": offered,
                                       "description": "The order kind."}
-        note = hidden_text(live_routes.hidden(kinds()))
+        if live:
+            note = hidden_text(live_routes.hidden(_profile_kinds(profile)))
     return [
         ToolSpec("add_rule",
                  f"Add a rule to {tag}'s plan, or replace the rule with this id: when the condition "
@@ -618,18 +628,25 @@ CHECK_ORDER = ToolSpec(
      "required": ["name"], "additionalProperties": False})
 
 
-def order_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolSpec]:
+def order_specs(tag: str, live: bool = False, clock: bool = False, profile=None) -> list[ToolSpec]:
     """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, the goal reviews
     (goal_review, #510), and one per order kind (which checks and compiles the order; it does not
     stage it). ``live``: the live channel is configured, so the kinds with no live route are left
     out (live_routes). ``clock``: the harness owns the game clock and the command DLL is
-    configured, so game_clock is offered (never when a person owns the clock, #481)."""
+    configured, so game_clock is offered (never when a person owns the clock, #481). ``profile``
+    (control_profile.Profile, #641): a domain it leaves to the game's AI gets no tool, and
+    front_intent and game_clock follow their domains (fronts, timing)."""
     from . import goal_review, live_routes, surface_ops
     from .prod_ledger import WATCH_TOOL as PRODUCTION_WATCH
 
-    specs = (_meta_specs(tag, live) + [CHECK_ORDER, *goal_review.SPECS, PRODUCTION_WATCH]
-             + ([WATCH, FRONT_INTENT] if live else []) + ([GAME_CLOCK] if clock else []))
-    for kind in kinds():
+    def wanted(tool: str) -> bool:
+        return profile is None or profile.tool_offered(tool)
+
+    fronts = [FRONT_INTENT] if wanted(FRONT_INTENT.name) else []
+    specs = (_meta_specs(tag, live, profile) + [CHECK_ORDER, *goal_review.SPECS, PRODUCTION_WATCH]
+             + ([WATCH, *fronts] if live else [])
+             + ([GAME_CLOCK] if clock and wanted(GAME_CLOCK.name) else []))
+    for kind in _profile_kinds(profile):
         if live and not live_routes.is_live(kind):
             continue
         offer = surface_ops.offer_text(tag) if kind == surface_ops.ORDER else ""
@@ -639,11 +656,12 @@ def order_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolS
     return specs
 
 
-def chat_specs(tag: str, live: bool = False, clock: bool = False) -> list[ToolSpec]:
+def chat_specs(tag: str, live: bool = False, clock: bool = False, profile=None) -> list[ToolSpec]:
     """The chat's tools: few, so the tool block stays small and the reply fast."""
     from . import goal_review
 
-    return (_meta_specs(tag, live)[:3] + [CHECK_ORDER, *goal_review.SPECS]
+    clock = clock and (profile is None or profile.tool_offered(GAME_CLOCK.name))
+    return (_meta_specs(tag, live, profile)[:3] + [CHECK_ORDER, *goal_review.SPECS]
             + ([GAME_CLOCK] if clock else []))
 
 
@@ -738,6 +756,8 @@ class ToolHost:
         #: ``clock_fn(args) -> (ok, text)``: the game_clock tool (clock.ClockTool.call, #481). Set
         #: only when the harness owns the clock; None means the tool is neither offered nor run.
         self.clock_fn: Callable[[dict], tuple[bool, str]] | None = None
+        #: control_profile.Profile (#641): the domains the LLM owns. None: every order is offered.
+        self.profile = None
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -817,6 +837,8 @@ class ToolHost:
                                + f". Expected: {name} {shape(meta[name].parameters)}", True)
             return handlers[name](args)
         if name == GAME_CLOCK.name:
+            if self.profile is not None and not self.profile.tool_offered(name):
+                return Outcome("game_clock refused: " + self.profile.refusal(name), True)
             if self.clock_fn is None:
                 return Outcome("game_clock is not available: a person owns the game clock, or the "
                                "command DLL is not part of this session", True)
@@ -857,6 +879,10 @@ class ToolHost:
         kind, args = strip_tool_prefix(order["name"]), order.get("arguments")
         if args is None:
             args = {}
+        why = (self.profile.refusal(kind, args if isinstance(args, dict) else None)
+               if self.profile is not None else None)
+        if why:
+            return False, f"{kind} refused: {why}", {"refused": True, "reason": why}
         if self.channel_on:
             from . import live_routes
 
@@ -1107,6 +1133,8 @@ class ToolHost:
         return True, box.get("result")
 
     def _front_intent(self, args: dict) -> Outcome:
+        if self.profile is not None and not self.profile.tool_offered("front_intent"):
+            return Outcome("front_intent refused: " + self.profile.refusal("front_intent"), True)
         if self.fronts is None:
             return Outcome("front_intent needs the live channel (play-ai --live-channel); without "
                            "it use set_front_order in a rule: the plan carries it at the next "
@@ -1269,8 +1297,9 @@ class ToolServer:
             return {"text": "bad token", "is_error": True}
         if request.get("list"):
             on, clock = self.host.channel_on, self.host.clock_fn is not None
-            specs = (order_specs(self.host.tag, on, clock) if self.toolset == "plan"
-                     else chat_specs(self.host.tag, on, clock))
+            profile = self.host.profile
+            specs = (order_specs(self.host.tag, on, clock, profile) if self.toolset == "plan"
+                     else chat_specs(self.host.tag, on, clock, profile))
             return {"tools": to_mcp(specs)}
         sent = request.get("sent")
         outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"),

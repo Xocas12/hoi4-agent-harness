@@ -407,7 +407,7 @@ class Session:
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
-                 arm: str = "llm"):
+                 arm: str = "llm", control: str | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -444,6 +444,9 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
+        #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
+        #: every responder as ``baked --control``. None: the responders resolve their own.
+        self.control = control
         #: The mod folders the game will load, in order (llm_bridge not among them), and the hash
         #: of that playset (playset_files.playset_hash); set by prepare_playset.
         self.mod_folders: list[Path] = []
@@ -614,7 +617,7 @@ class Session:
         (self.dir / "session.json").write_text(json.dumps(
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
-             "decide": self.decide, "arm": self.arm, "model_slots": self.slots,
+             "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "clock_hold": self.clock_hold,
              "user_dir": str(self.user_dir),
@@ -840,6 +843,7 @@ class Session:
                     + ["--clock", self.clock_owner, "--clock-hold", self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
+                    + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag, argv, env, flags),
