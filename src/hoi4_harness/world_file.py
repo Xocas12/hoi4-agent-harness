@@ -2449,7 +2449,8 @@ class WorldFile:
         from . import fog
 
         base = dict(self._ledger)
-        merged, problems = fog.reconcile(base, list(self._intelb.values()), self.me)
+        merged, problems = fog.reconcile(base, list(self._intelb.values()), self.me,
+                                         asof=iso(getattr(self._public, "date", "")))
         src.ledger = merged
         src.intelb = {tag for tag in merged if merged[tag] is not base.get(tag)}
         src.problems += [("intel", p) for p in problems]

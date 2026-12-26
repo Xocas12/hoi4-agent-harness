@@ -165,13 +165,13 @@ def test_published_ledger_is_the_only_intel_the_live_readers_get():
 def test_an_intelb_line_that_agrees_is_used_and_one_that_disagrees_is_dropped():
     base = {"GER": Intel(civilian=0.36, army=0.59, navy=0.27, air=0.46),
             "ITA": Intel(civilian=0.1, army=0.1, navy=0.1, air=0.1)}
-    lines = ["[x][1941.05.10.01]: LLMB|v5|intelb|tag=SOV|of=GER|civ=0.3|army=0.5|navy=0.1|air=0.3",
-             "[x][1941.05.10.01]: LLMB|v5|intelb|tag=SOV|of=ITA|civ=0.9|army=0.1|navy=0.1|air=0.1",
-             "[x][1941.05.10.01]: LLMB|v5|intelb|tag=GER|of=SOV|civ=0.9|army=0.9|navy=0.9|air=0.9"]
+    lines = ["[x][1941.05.10.01]: LLMB|v5|intelb|tag=SOV|of=GER|civ=3|army=5|navy=2|air=4",
+             "[x][1941.05.10.01]: LLMB|v5|intelb|tag=SOV|of=ITA|civ=8|army=1|navy=1|air=1",
+             "[x][1941.05.10.01]: LLMB|v5|intelb|tag=GER|of=SOV|civ=8|army=8|navy=8|air=8"]
     merged, problems = fog.reconcile(base, lines, "SOV")
-    assert merged["GER"].army == 0.5 and merged["GER"].civilian == 0.3
+    assert merged["GER"] == base["GER"]
     assert merged["ITA"] is base["ITA"]
-    assert len(problems) == 1 and "SOV->ITA dropped" in problems[0] and "civilian 0.90" in problems[0]
+    assert len(problems) == 1 and "SOV->ITA dropped" in problems[0] and "civilian band 8" in problems[0]
 
 
 def test_map_vision_by_army_intel():
