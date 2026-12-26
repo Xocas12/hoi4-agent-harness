@@ -50,7 +50,7 @@ def _real_user_folders() -> tuple[str, ...]:
 
 REAL_USER_FOLDERS = _real_user_folders()
 #: True while a test of tests/live runs: those are opt-in and exist to read a real game.
-_LIVE_TEST = False
+_LIVE_TEST = [False]
 _GUARDED_EVENTS = frozenset({"open", "os.listdir", "os.scandir"})
 
 
@@ -68,7 +68,7 @@ def _refuse_the_real_user_folder(event, args):
     """No test opens or lists the person's real HOI4 user folder (#683): the game may be running
     there, and a fake-game test's result must not depend on what it and the launcher write. An
     audit hook, since a read can start anywhere (a log tail, the DLC list, the playset)."""
-    if (event in _GUARDED_EVENTS and not _LIVE_TEST and args and args[0] is not None
+    if (event in _GUARDED_EVENTS and not _LIVE_TEST[0] and args and args[0] is not None
             and _under_real_user_folder(args[0])):
         raise RealUserFolderInTest(f"a test reached into the real HOI4 user folder: {args[0]} "
                                    "(point the code at a temp folder, or HOI4_USER_DIR)")
@@ -117,7 +117,7 @@ def _no_real_user_folder(monkeypatch, request):
                 monkeypatch.delenv(name, raising=False)
             else:
                 monkeypatch.setenv(name, value)
-        monkeypatch.setattr(sys.modules[__name__], "_LIVE_TEST", True)
+        monkeypatch.setitem(_LIVE_TEST, 0, True)
         return
     monkeypatch.setenv("HOI4_USER_DIR", NO_USER_FOLDER)
     monkeypatch.setenv("HOI4_MAP_CACHE", MAP_CACHE)
@@ -125,6 +125,18 @@ def _no_real_user_folder(monkeypatch, request):
 
 def _is_live_test(path) -> bool:
     return Path(__file__).resolve().parent / "live" in Path(str(path)).resolve().parents
+
+
+@pytest.fixture
+def isolation():
+    """The guard's own names, for its test. A fixture, not `import conftest`: tests/live has a
+    conftest.py too, and whichever was imported last is the module that name finds."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        NO_USER_FOLDER=NO_USER_FOLDER, MAP_CACHE=MAP_CACHE, REAL_USER_FOLDERS=REAL_USER_FOLDERS,
+        RealUserFolderInTest=RealUserFolderInTest, under_real_user_folder=_under_real_user_folder,
+        is_live_test=_is_live_test, live_test=_LIVE_TEST)
 
 
 @pytest.fixture(autouse=True)
