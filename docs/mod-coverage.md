@@ -16,105 +16,303 @@ most screens.
 
 | Mod | Screens (GUI / categories) | GUI buttons | Counters | Decisions | Missions | Presses checked | Harness findings | Mod's own | Probes | Time |
 |---|---|---|---|---|---|---|---|---|---|---|
-| KaiserreduX (rig) `2076426030` | 61 / 822 | 126 / 86 / 76 / 50 | 1275 / 1193 / - / 51 | 6427 / 6120 / 5210 / 1217 | 767 / 766 / 0 / 767 | 6024 | 0 | 0 | RUS 0h/0m; UKR 0h/0m | 176.0 s |
-| Toolpack without the Errors (rig) `2913150560` | 21 / 1 | 541 / 23 / 0 / 541 | 151 / 30 / - / 19 | 4 / 4 / 0 / 4 | - | 0 | 0 | 0 | - | 47.4 s |
-| +++Easybuff - TNO `3015271507` | 15 / 0 | 96 / 96 / 87 / 9 | 31 / 31 / - / 0 | - | - | 87 | 0 | 0 | - | 17.0 s |
-| Across The Dnieper \| Reborn `3367567696` | 40 / 49 | 129 / 128 / 123 / 6 | 485 / 463 / - / 22 | 296 / 296 / 226 / 70 | 77 / 77 / 0 / 77 | 349 | 0 | 0 | SOV 0h/0m; UKR 0h/0m | 17.6 s |
-| Better AI `822874218` | 0 / 0 | - | - | - | - | 0 | 0 | 0 | - | 9.3 s |
-| Better AI \| 1.15 `3369706283` | 0 / 1 | - | - | 139 / 139 / 139 / 0 | - | 139 | 0 | 0 | - | 9.5 s |
-| Better Mechanics : Kaiserredux Enhanced AI `3567214731` | 0 / 1 | - | - | 9 / 9 / 8 / 1 | - | 8 | 0 | 0 | - | 17.5 s |
-| East Coast Rebirth `2665358623` | 4 / 72 | 17 / 17 / 17 / 0 | 56 / 55 / - / 1 | 588 / 588 / 545 / 43 | 40 / 40 / 0 / 40 | 562 | 0 | 0 | HSY 0h/2m; EEN 0h/2m | 32.7 s |
-| East Showdown `2948642461` | 91 / 103 | 3514 / 275 / 240 / 3274 | 4148 / 573 / - / 6 | 1678 / 1678 / 1364 / 314 | 422 / 422 / 0 / 422 | 1604 | 0 | 0 | RUS 0h/0m; UKR 0h/0m | 20.8 s |
-| Eight Years' War of Resistance `2828712151` | 9 / 249 | 24 / 20 / 19 / 5 | 141 / 106 / - / 32 | 1229 / 1219 / 981 / 248 | 292 / 285 / 0 / 292 | 1102 | 0 | 0 | JAP 0h/0m; SOV 0h/0m | 18.8 s |
-| Enclave City Rename `3119476424` | 0 / 1 | - | - | 49 / 49 / 49 / 0 | - | 49 | 0 | 2 | - | 9.8 s |
-| Enclave Focuses+ Redux `3436501066` | 22 / 58 | 23 / 7 / 3 / 20 | 52 / 38 / - / 4 | 594 / 594 / 541 / 53 | 28 / 28 / 0 / 28 | 544 | 0 | 0 | ERB 0h/4m; ENC 0h/4m | 41.9 s |
-| Enclave Officers+ `2956920857` | 0 / 1 | - | - | 2 / 2 / 2 / 0 | - | 2 | 0 | 0 | - | 12.4 s |
-| Enclave Reborn Redux `3027327881` | 34 / 76 | 98 / 80 / 79 / 19 | 246 / 199 / - / 26 | 1776 / 1776 / 1715 / 61 | 57 / 57 / 0 / 57 | 1799 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 32.9 s |
-| Enclave Reborn Redux+ `3620612939` | 0 / 45 | - | 1 / 1 / - / 0 | 1644 / 1644 / 1596 / 48 | 15 / 15 / 0 / 15 | 1601 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 60.9 s |
-| ERX Military Installations `3255417215` | 0 / 5 | - | - | 412 / 412 / 409 / 3 | 1 / 1 / 0 / 1 | 409 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 59.6 s |
-| ERX Universities `3325953306` | 0 / 1 | - | - | 6 / 6 / 6 / 0 | - | 6 | 0 | 0 | - | 10.2 s |
-| Europe in Flames AGORA `2716194283` | 61 / 595 | 177 / 161 / 152 / 25 | 408 / 360 / - / 19 | 3329 / 3305 / 2858 / 471 | 561 / 556 / 0 / 561 | 3325 | 0 | 1 | GER 0h/0m; ARG 0h/0m | 28.9 s |
-| Expert AI 5.0 `741805475` | 81 / 291 | 505 / 484 / 290 / 215 | 216 / 210 / - / 6 | 1820 / 1805 / 1446 / 374 | 295 / 295 / 0 / 295 | 1908 | 0 | 0 | GER 0h/0m; CHI 0h/0m | 26.6 s |
-| Fixed Offmap Factories `2762828458` | 0 / 3 | - | 3 / 3 / - / 0 | 39 / 39 / 39 / 0 | - | 39 | 0 | 0 | - | 10.6 s |
-| Führerreich `3036458446` | 37 / 201 | 65 / 39 / 31 / 34 | 237 / 179 / - / 40 | 1284 / 1284 / 984 / 300 | 136 / 129 / 0 / 136 | 1345 | 0 | 0 | GER 0h/0m; ITA 0h/0m | 28.6 s |
-| Increased Volunteer Limit `753392174` | 0 / 1 | - | - | 3 / 3 / 0 / 3 | - | 0 | 0 | 0 | - | 9.4 s |
-| KaiserreduX ⇾ Roter Morgen \| NMDVP `3277861826` | 5 / 27 | 21 / 21 / 20 / 1 | 43 / 36 / - / 1 | 438 / 438 / 260 / 178 | 2 / 2 / 0 / 2 | 313 | 0 | 0 | GRU 0h/0m; DEN 0h/0m | 32.3 s |
-| Kaiserreich `1521695605` | 45 / 567 | 71 / 41 / 18 / 53 | 794 / 732 / - / 40 | 3868 / 3421 / 2858 / 1010 | 534 / 534 / 0 / 534 | 3312 | 0 | 0 | GER 0h/0m; CEN 0h/0m | 62.0 s |
-| KX-RoterMorgen `2423375050` | 0 / 25 | - | - | 132 / 132 / 132 / 0 | - | 146 | 0 | 0 | GRU 0h/0m; PRC 0h/0m | 20.1 s |
-| L’Empire Éternel \| A French Mainland & Colonial Expansion `3493321125` | 0 / 12 | - | - | 50 / 50 / 49 / 1 | 9 / 9 / 0 / 9 | 51 | 0 | 0 | FRA 0h/0m; POR 0h/0m | 14.0 s |
-| Millennium Dawn: A Modern Day Mod `2777392649` | 193 / 677 | 1168 / 1039 / 193 / 975 | 3382 / 2930 / - / 291 | 5977 / 5977 / 5717 / 260 | 759 / 759 / 0 / 759 | 6039 | 0 | 0 | CZE 0h/0m; POL 0h/0m | 70.2 s |
-| Mister Burke's Framework & Utilities `3487867164` | 3 / 303 | 4 / 2 / 1 / 3 | 52 / 46 / - / 1 | 1842 / 1826 / 1543 / 299 | 235 / 232 / 0 / 235 | 1729 | 0 | 0 | GER 0h/0m; SOV 0h/0m | 33.6 s |
-| No Special Forces Cap Updated `2962289491` | 0 / 1 | - | - | 2 / 2 / 2 / 0 | - | 2 | 0 | 0 | - | 9.0 s |
-| Old World Blues `2265420196` | 129 / 376 | 415 / 377 / 346 / 69 | 1034 / 767 / - / 190 | 2580 / 2569 / 2330 / 250 | 214 / 214 / 0 / 214 | 2750 | 0 | 0 | NCR 0h/2m; BAG 0h/2m | 311.3 s |
-| OWB - Across the Caribbean `3321237942` | 0 / 4 | - | - | 5 / 5 / 5 / 0 | 5 / 5 / 0 / 5 | 5 | 0 | 0 | JBM 0h/2m; PUE 0h/2m | 31.8 s |
-| OWB - Enclave Reborn `1355856476` | 21 / 36 | 22 / 5 / 5 / 17 | 30 / 20 / - / 2 | 188 / 188 / 160 / 28 | 30 / 30 / 0 / 30 | 169 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 104.4 s |
-| OWB - Fountain of Dreams `3296248182` | 0 / 4 | - | - | 8 / 8 / 8 / 0 | 1 / 1 / 0 / 1 | 8 | 0 | 0 | BGF 0h/2m; FEC 0h/2m | 44.1 s |
-| OWB - Monarchs and Margaritas `3335439646` | 0 / 9 | - | - | 69 / 69 / 66 / 3 | 1 / 1 / 0 / 1 | 66 | 0 | 0 | SHM 0h/2m; MAG 0h/2m | 32.3 s |
-| OWB - Old World Rewards `3502229945` | 0 / 3 | - | - | 14 / 14 / 14 / 0 | - | 14 | 0 | 0 | MOJ 0h/2m | 31.4 s |
-| OWB ERX - Back In Business `3601609527` | 0 / 1 | - | - | 51 / 51 / 51 / 0 | - | 51 | 0 | 0 | - | 10.4 s |
-| OWB ERX Enclave Facilities `3052701361` | 0 / 1 | - | - | 42 / 42 / 41 / 1 | - | 41 | 0 | 0 | ERB 0h/2m | 40.7 s |
-| OWB ERX Sigma Intervention `3042399218` | 0 / 1 | - | - | 16 / 16 / 16 / 0 | - | 16 | 0 | 0 | ERB 0h/2m | 39.6 s |
-| OWB From the Ashes `2815447971` | 0 / 0 | - | - | - | - | 0 | 0 | 0 | - | 8.4 s |
-| OWB Tech Expansion `2821243420` | 0 / 1 | - | - | 8 / 8 / 8 / 0 | - | 8 | 0 | 0 | - | 8.0 s |
-| OWB Tech Expansion Materials Expansion `3424072226` | 0 / 7 | - | 19 / 19 / - / 0 | 89 / 89 / 54 / 35 | - | 54 | 0 | 0 | BOS 0h/2m | 33.2 s |
-| OWB: Restoring cities `3491518350` | 0 / 1 | - | - | 18 / 18 / 18 / 0 | - | 18 | 0 | 0 | - | 9.9 s |
-| OWB: Ultimate Tech Compatibility Mod `3462816659` | 0 / 1 | - | - | 1 / 1 / 1 / 0 | - | 1 | 0 | 0 | - | 12.0 s |
-| Pax Americana \| A United States Expansion `3497252032` | 0 / 1 | - | - | 6 / 6 / 6 / 0 | 1 / 1 / 0 / 1 | 6 | 0 | 0 | USA 0h/0m | 11.5 s |
-| Portugal Rework Mod [2.0] \| La Resistance (UPDATED) `3546899435` | 0 / 11 | - | - | 42 / 41 / 35 / 7 | - | 35 | 0 | 0 | POR 0h/0m | 10.8 s |
-| Red Dusk `3314680066` | 48 / 113 | 145 / 86 / 75 / 70 | 680 / 576 / - / 23 | 1065 / 1065 / 981 / 84 | 106 / 106 / 0 / 106 | 1124 | 0 | 0 | SOV 0h/0m; ENG 0h/0m | 7.9 s |
-| Red Flood `2815832636` | 20 / 169 | 21 / 4 / 3 / 18 | 164 / 37 / - / 13 | 1049 / 1049 / 1022 / 27 | 360 / 360 / 0 / 360 | 1064 | 0 | 0 | ITA 0h/0m; PER 0h/0m | 7.0 s |
-| Red World Fan Fork `2166453693` | 3 / 49 | - | 20 / 16 / - / 4 | 616 / 616 / 590 / 26 | 338 / 338 / 0 / 338 | 598 | 0 | 0 | SPR 0h/0m; NEA 0h/0m | 9.0 s |
-| Red World: Alien Nation `3279394255` | 8 / 67 | - | 47 / 37 / - / 4 | 728 / 714 / 679 / 49 | 344 / 344 / 0 / 344 | 697 | 0 | 0 | GER 0h/0m; TEX 0h/0m | 22.3 s |
-| Reworked Air Designer `2948174914` | 0 / 13 | - | 1 / 1 / - / 0 | 47 / 47 / 37 / 10 | 4 / 4 / 0 / 4 | 37 | 0 | 0 | CHI 0h/0m; SWI 0h/0m | 12.3 s |
-| Rustbelt Rising `3201239826` | 2 / 27 | 5 / 5 / 5 / 0 | 14 / 14 / - / 0 | 228 / 228 / 180 / 48 | 12 / 12 / 0 / 12 | 186 | 0 | 0 | AVI 0h/2m; TCE 0h/2m | 54.3 s |
-| Special Project Cheat Decisions `3366502189` | 0 / 1 | - | - | 4 / 4 / 1 / 3 | - | 1 | 0 | 0 | - | 10.6 s |
-| The Fire Rises `3350890356` | 170 / 306 | 144 / 143 / 130 / 14 | 1021 / 941 / - / 70 | 4230 / 4229 / 3754 / 476 | 241 / 241 / 0 / 241 | 4036 | 0 | 0 | SOV 0h/0m; PRC 0h/0m | 52.6 s |
-| The Fire Rises - cheat decision `3353368438` | 6 / 2 | 284 / 143 / 10 / 274 | 26 / 23 / - / 1 | 17 / 17 / 0 / 17 | - | 10 | 0 | 0 | - | 9.3 s |
-| The New Order: Last Days of Europe `2438003901` | 405 / 484 | 1716 / 1684 / 1180 / 536 | 5867 / 5299 / - / 504 | 8146 / 8145 / 7072 / 1074 | 733 / 733 / 0 / 733 | 8267 | 0 | 0 | USA 0h/0m; ENG 0h/0m | 164.6 s |
-| The Road to 56 `820260968` | 20 / 921 | 134 / 134 / 131 / 3 | 536 / 534 / - / 1 | 5321 / 5287 / 4746 / 575 | 656 / 653 / 0 / 656 | 5397 | 0 | 0 | GER 0h/0m; AFG 0h/0m | 69.5 s |
-| TNO  Economy System Cheat `2727639721` | 0 / 1 | - | - | 11 / 11 / 0 / 11 | - | 0 | 0 | 0 | - | 10.5 s |
-| tno cheat `2309654066` | 0 / 1 | - | - | 16 / 16 / 16 / 0 | - | 16 | 0 | 0 | - | 13.3 s |
-| TNO Requiem `2980739000` | 364 / 533 | 1593 / 1544 / 1153 / 440 | 4869 / 4446 / - / 379 | 8062 / 8061 / 7198 / 864 | 761 / 761 / 0 / 761 | 8382 | 0 | 0 | USA 0h/0m; ENG 0h/0m | 190.4 s |
-| TNO Tool Mod `3206655381` | 18 / 0 | 497 / 20 / 0 / 497 | 127 / 26 / - / 17 | - | - | 0 | 0 | 0 | - | 34.7 s |
-| TNO: 2WRW-TNO `3449417512` | 141 / 168 | 600 / 588 / 425 / 175 | 1771 / 1557 / - / 157 | 2167 / 2166 / 2003 / 164 | 116 / 116 / 0 / 116 | 2442 | 0 | 0 | USA 0h/0m; NOV 0h/0m | 161.3 s |
-| TNO: Second West Russian War Continued `3649456037` | 168 / 231 | 637 / 623 / 451 / 186 | 1916 / 1733 / - / 161 | 3715 / 3714 / 3209 / 506 | 291 / 291 / 0 / 291 | 3683 | 0 | 0 | USA 0h/0m; NOV 0h/0m | 178.9 s |
-| Toolpack Equipment Expansion `3193790043` | 5 / 0 | 112 / 24 / 0 / 112 | 36 / 31 / - / 0 | - | - | 0 | 0 | 0 | - | 4.9 s |
-| Toolpakt: Toolpack for TNO `2700327893` | 17 / 0 | 448 / 20 / 0 / 448 | 127 / 26 / - / 17 | - | - | 0 | 0 | 0 | - | 24.1 s |
-| USSR Powerup Balance `1870703722` | 0 / 5 | - | - | 86 / 86 / 85 / 1 | 3 / 3 / 0 / 3 | 86 | 0 | 0 | SOV 0h/0m; SWI 0h/0m | 22.8 s |
-| Yugoslavia Overhaul Fan Made Remake `3221599067` | 0 / 69 | - | 4 / 4 / - / 0 | 204 / 204 / 202 / 2 | 18 / 18 / 0 / 18 | 306 | 0 | 0 | YUG 0h/0m; CRO 0h/0m | 20.7 s |
-| Yugoslavia Overhaul Revived `3754454429` | 0 / 70 | - | 4 / 4 / - / 0 | 207 / 207 / 205 / 2 | 18 / 18 / 0 / 18 | 309 | 0 | 0 | YUG 0h/0m; CRO 0h/0m | 14.6 s |
+| KaiserreduX (rig) `2076426030` | 61 / 822 | 126 / 86 / 93 / 33 | 1275 / 1201 / - / 43 | 6427 / 6120 / 5407 / 1020 | 767 / 766 / 0 / 767 | 6382 | 0 | 0 | RUS 0h/0m; UKR 0h/0m | 54.3 s |
+| Toolpack without the Errors (rig) `2913150560` | 21 / 1 | 541 / 23 / 0 / 541 | 151 / 31 / - / 18 | 4 / 4 / 0 / 4 | - | 0 | 0 | 0 | - | 5.5 s |
+| +++Easybuff - TNO `3015271507` | 15 / 0 | 96 / 96 / 0 / 96 | 31 / 31 / - / 0 | - | - | 0 | 0 | 0 | - | 15.9 s |
+| Across The Dnieper \| Reborn `3367567696` | 40 / 49 | 129 / 128 / 123 / 6 | 485 / 476 / - / 9 | 296 / 296 / 220 / 76 | 77 / 77 / 0 / 77 | 365 | 0 | 0 | SOV 0h/0m; UKR 0h/0m | 5.1 s |
+| Better AI `822874218` | 0 / 0 | - | - | - | - | 0 | 0 | 0 | - | 13.1 s |
+| Better AI \| 1.15 `3369706283` | 0 / 1 | - | - | 139 / 139 / 139 / 0 | - | 139 | 0 | 0 | - | 10.3 s |
+| Better Mechanics : Kaiserredux Enhanced AI `3567214731` | 0 / 1 | - | - | 9 / 9 / 8 / 1 | - | 8 | 0 | 0 | - | 25.6 s |
+| East Coast Rebirth `2665358623` | 4 / 72 | 17 / 17 / 17 / 0 | 56 / 56 / - / 0 | 588 / 588 / 536 / 52 | 40 / 40 / 0 / 40 | 561 | 0 | 0 | HSY 0h/2m; EEN 0h/2m | 43.1 s |
+| East Showdown `2948642461` | 91 / 103 | 3514 / 275 / 240 / 3274 | 4148 / 575 / - / 3 | 1678 / 1678 / 1334 / 344 | 422 / 422 / 0 / 422 | 1575 | 0 | 0 | RUS 0h/0m; UKR 0h/0m | 38.3 s |
+| Eight Years' War of Resistance `2828712151` | 9 / 249 | 24 / 20 / 19 / 5 | 141 / 107 / - / 31 | 1229 / 1219 / 1001 / 228 | 292 / 285 / 0 / 292 | 1315 | 0 | 0 | JAP 0h/0m; SOV 0h/0m | 34.3 s |
+| Enclave City Rename `3119476424` | 0 / 1 | - | - | 49 / 49 / 49 / 0 | - | 49 | 0 | 2 | - | 10.8 s |
+| Enclave Focuses+ Redux `3436501066` | 22 / 58 | 23 / 7 / 14 / 9 | 52 / 40 / - / 2 | 594 / 594 / 538 / 56 | 28 / 28 / 0 / 28 | 564 | 0 | 0 | ERB 0h/4m; ENC 0h/4m | 41.8 s |
+| Enclave Officers+ `2956920857` | 0 / 1 | - | - | 2 / 2 / 2 / 0 | - | 2 | 0 | 0 | - | 17.7 s |
+| Enclave Reborn Redux `3027327881` | 34 / 76 | 98 / 80 / 90 / 8 | 246 / 220 / - / 2 | 1776 / 1776 / 1715 / 61 | 57 / 57 / 0 / 57 | 1829 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 37.4 s |
+| Enclave Reborn Redux+ `3620612939` | 0 / 45 | - | 1 / 1 / - / 0 | 1644 / 1644 / 1596 / 48 | 15 / 15 / 0 / 15 | 1612 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 58.8 s |
+| ERX Military Installations `3255417215` | 0 / 5 | - | - | 412 / 412 / 409 / 3 | 1 / 1 / 0 / 1 | 409 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 51.0 s |
+| ERX Universities `3325953306` | 0 / 1 | - | - | 6 / 6 / 6 / 0 | - | 6 | 0 | 0 | - | 10.1 s |
+| Europe in Flames AGORA `2716194283` | 61 / 595 | 177 / 161 / 152 / 25 | 408 / 373 / - / 6 | 3329 / 3305 / 2911 / 418 | 561 / 556 / 0 / 561 | 3793 | 0 | 1 | GER 0h/0m; ARG 0h/0m | 33.0 s |
+| Expert AI 5.0 `741805475` | 81 / 291 | 505 / 484 / 303 / 202 | 216 / 216 / - / 0 | 1820 / 1805 / 1535 / 285 | 295 / 295 / 0 / 295 | 2301 | 0 | 0 | GER 0h/0m; CHI 0h/0m | 22.0 s |
+| Fixed Offmap Factories `2762828458` | 0 / 3 | - | 3 / 3 / - / 0 | 39 / 39 / 39 / 0 | - | 39 | 0 | 0 | - | 11.6 s |
+| Führerreich `3036458446` | 37 / 201 | 65 / 39 / 35 / 30 | 237 / 196 / - / 23 | 1284 / 1284 / 1080 / 204 | 136 / 129 / 0 / 136 | 1506 | 0 | 0 | GER 0h/0m; ITA 0h/0m | 16.0 s |
+| Increased Volunteer Limit `753392174` | 0 / 1 | - | - | 3 / 3 / 0 / 3 | - | 0 | 0 | 0 | - | 7.5 s |
+| KaiserreduX ⇾ Roter Morgen \| NMDVP `3277861826` | 5 / 27 | 21 / 21 / 20 / 1 | 43 / 36 / - / 1 | 438 / 438 / 260 / 178 | 2 / 2 / 0 / 2 | 316 | 0 | 0 | GRU 0h/0m; DEN 0h/0m | 31.9 s |
+| Kaiserreich `1521695605` | 45 / 567 | 71 / 41 / 26 / 45 | 794 / 753 / - / 19 | 3868 / 3421 / 3042 / 826 | 534 / 534 / 0 / 534 | 3616 | 0 | 0 | GER 0h/0m; CEN 0h/0m | 29.2 s |
+| KX-RoterMorgen `2423375050` | 0 / 25 | - | - | 132 / 132 / 132 / 0 | - | 149 | 0 | 0 | GRU 0h/0m; PRC 0h/0m | 16.4 s |
+| L’Empire Éternel \| A French Mainland & Colonial Expansion `3493321125` | 0 / 12 | - | - | 50 / 50 / 47 / 3 | 9 / 9 / 0 / 9 | 50 | 0 | 0 | FRA 0h/0m; POR 0h/0m | 14.3 s |
+| Millennium Dawn: A Modern Day Mod `2777392649` | 193 / 677 | 1168 / 1039 / 195 / 973 | 3382 / 3198 / - / 18 | 5977 / 5977 / 5678 / 299 | 759 / 759 / 0 / 759 | 6103 | 0 | 8 | CZE 0h/0m; POL 0h/0m | 101.0 s |
+| Mister Burke's Framework & Utilities `3487867164` | 3 / 303 | 4 / 2 / 1 / 3 | 52 / 47 / - / 0 | 1842 / 1826 / 1629 / 213 | 235 / 232 / 0 / 235 | 1956 | 0 | 0 | GER 0h/0m; SOV 0h/0m | 25.3 s |
+| No Special Forces Cap Updated `2962289491` | 0 / 1 | - | - | 2 / 2 / 2 / 0 | - | 2 | 0 | 0 | - | 15.1 s |
+| Old World Blues `2265420196` | 129 / 376 | 415 / 377 / 350 / 65 | 1034 / 867 / - / 83 | 2580 / 2569 / 2285 / 295 | 214 / 214 / 0 / 214 | 2770 | 0 | 0 | NCR 0h/2m; BAG 0h/2m | 39.8 s |
+| OWB - Across the Caribbean `3321237942` | 0 / 4 | - | - | 5 / 5 / 5 / 0 | 5 / 5 / 0 / 5 | 5 | 0 | 0 | JBM 0h/2m; PUE 0h/2m | 28.0 s |
+| OWB - Enclave Reborn `1355856476` | 21 / 36 | 22 / 5 / 16 / 6 | 30 / 20 / - / 2 | 188 / 188 / 157 / 31 | 30 / 30 / 0 / 30 | 189 | 0 | 0 | ERB 0h/2m; ENC 0h/2m | 32.2 s |
+| OWB - Fountain of Dreams `3296248182` | 0 / 4 | - | - | 8 / 8 / 8 / 0 | 1 / 1 / 0 / 1 | 8 | 0 | 0 | BGF 0h/2m; FEC 0h/2m | 37.0 s |
+| OWB - Monarchs and Margaritas `3335439646` | 0 / 9 | - | - | 69 / 69 / 66 / 3 | 1 / 1 / 0 / 1 | 66 | 0 | 0 | SHM 0h/2m; MAG 0h/2m | 49.8 s |
+| OWB - Old World Rewards `3502229945` | 0 / 3 | - | - | 14 / 14 / 14 / 0 | - | 14 | 0 | 0 | MOJ 0h/2m | 45.9 s |
+| OWB ERX - Back In Business `3601609527` | 0 / 1 | - | - | 51 / 51 / 51 / 0 | - | 51 | 0 | 0 | - | 15.8 s |
+| OWB ERX Enclave Facilities `3052701361` | 0 / 1 | - | - | 42 / 42 / 41 / 1 | - | 41 | 0 | 0 | ERB 0h/2m | 50.6 s |
+| OWB ERX Sigma Intervention `3042399218` | 0 / 1 | - | - | 16 / 16 / 16 / 0 | - | 16 | 0 | 0 | ERB 0h/2m | 47.6 s |
+| OWB From the Ashes `2815447971` | 0 / 0 | - | - | - | - | 0 | 0 | 0 | - | 10.3 s |
+| OWB Tech Expansion `2821243420` | 0 / 1 | - | - | 8 / 8 / 8 / 0 | - | 8 | 0 | 0 | - | 14.4 s |
+| OWB Tech Expansion Materials Expansion `3424072226` | 0 / 7 | - | 19 / 19 / - / 0 | 89 / 89 / 51 / 38 | - | 52 | 0 | 0 | BOS 0h/2m | 34.3 s |
+| OWB: Restoring cities `3491518350` | 0 / 1 | - | - | 18 / 18 / 18 / 0 | - | 18 | 0 | 0 | - | 11.6 s |
+| OWB: Ultimate Tech Compatibility Mod `3462816659` | 0 / 1 | - | - | 1 / 1 / 1 / 0 | - | 1 | 0 | 0 | - | 13.0 s |
+| Pax Americana \| A United States Expansion `3497252032` | 0 / 1 | - | - | 6 / 6 / 6 / 0 | 1 / 1 / 0 / 1 | 6 | 0 | 0 | USA 0h/0m | 14.1 s |
+| Portugal Rework Mod [2.0] \| La Resistance (UPDATED) `3546899435` | 0 / 11 | - | - | 42 / 41 / 35 / 7 | - | 35 | 0 | 0 | POR 0h/0m | 13.3 s |
+| Red Dusk `3314680066` | 48 / 113 | 145 / 86 / 121 / 24 | 680 / 595 / - / 1 | 1065 / 1065 / 916 / 149 | 106 / 106 / 0 / 106 | 1112 | 0 | 0 | SOV 0h/0m; ENG 0h/0m | 6.2 s |
+| Red Flood `2815832636` | 20 / 169 | 21 / 4 / 6 / 15 | 164 / 37 / - / 13 | 1049 / 1049 / 935 / 114 | 360 / 360 / 0 / 360 | 990 | 0 | 0 | ITA 0h/0m; PER 0h/0m | 8.6 s |
+| Red World Fan Fork `2166453693` | 3 / 49 | - | 20 / 16 / - / 4 | 616 / 616 / 590 / 26 | 338 / 338 / 0 / 338 | 616 | 0 | 0 | SPR 0h/0m; NEA 0h/0m | 7.5 s |
+| Red World: Alien Nation `3279394255` | 8 / 67 | - | 47 / 37 / - / 4 | 728 / 714 / 677 / 51 | 344 / 344 / 0 / 344 | 713 | 0 | 0 | GER 0h/0m; TEX 0h/0m | 7.7 s |
+| Reworked Air Designer `2948174914` | 0 / 13 | - | 1 / 1 / - / 0 | 47 / 47 / 47 / 0 | 4 / 4 / 0 / 4 | 50 | 0 | 0 | CHI 0h/0m; SWI 0h/0m | 16.4 s |
+| Rustbelt Rising `3201239826` | 2 / 27 | 5 / 5 / 5 / 0 | 14 / 14 / - / 0 | 228 / 228 / 174 / 54 | 12 / 12 / 0 / 12 | 180 | 0 | 0 | AVI 0h/2m; TCE 0h/2m | 34.0 s |
+| Special Project Cheat Decisions `3366502189` | 0 / 1 | - | - | 4 / 4 / 0 / 4 | - | 0 | 0 | 0 | - | 8.6 s |
+| The Fire Rises `3350890356` | 170 / 306 | 144 / 143 / 130 / 14 | 1021 / 1011 / - / 0 | 4230 / 4229 / 3733 / 497 | 241 / 241 / 0 / 241 | 4063 | 0 | 0 | SOV 0h/0m; PRC 0h/0m | 26.3 s |
+| The Fire Rises - cheat decision `3353368438` | 6 / 2 | 284 / 143 / 0 / 284 | 26 / 24 / - / 0 | 17 / 17 / 0 / 17 | - | 0 | 0 | 0 | - | 7.3 s |
+| The New Order: Last Days of Europe `2438003901` | 405 / 484 | 1716 / 1684 / 1116 / 600 | 5867 / 5720 / - / 75 | 8146 / 8145 / 6327 / 1819 | 733 / 733 / 0 / 733 | 7501 | 0 | 0 | USA 0h/0m; ENG 0h/0m | 224.1 s |
+| The Road to 56 `820260968` | 20 / 921 | 134 / 134 / 131 / 3 | 536 / 535 / - / 0 | 5321 / 5287 / 4761 / 560 | 656 / 653 / 0 / 656 | 5878 | 0 | 0 | GER 0h/0m; AFG 0h/0m | 54.3 s |
+| Thousand Week Reich `2204739234` | 128 / 348 | 121 / 113 / 96 / 25 | 869 / 778 / - / 24 | 2660 / 2656 / 2315 / 345 | 503 / 503 / 0 / 503 | 2641 | 0 | 0 | USA 0h/0m; CRO 0h/0m | 29.3 s |
+| TNO  Economy System Cheat `2727639721` | 0 / 1 | - | - | 11 / 11 / 0 / 11 | - | 0 | 0 | 0 | - | 12.7 s |
+| tno cheat `2309654066` | 0 / 1 | - | - | 16 / 16 / 0 / 16 | - | 0 | 0 | 0 | - | 16.9 s |
+| TNO Requiem `2980739000` | 364 / 533 | 1593 / 1544 / 1122 / 471 | 4869 / 4756 / - / 68 | 8062 / 8061 / 6363 / 1699 | 761 / 761 / 0 / 761 | 7566 | 0 | 0 | USA 0h/0m; ENG 0h/0m | 173.4 s |
+| TNO Tool Mod `3206655381` | 18 / 0 | 497 / 20 / 0 / 497 | 127 / 26 / - / 17 | - | - | 0 | 0 | 0 | - | 38.8 s |
+| TNO: 2WRW-TNO `3449417512` | 141 / 168 | 600 / 588 / 420 / 180 | 1771 / 1694 / - / 20 | 2167 / 2166 / 1719 / 448 | 116 / 116 / 0 / 116 | 2153 | 0 | 0 | USA 0h/0m; NOV 0h/0m | 181.6 s |
+| TNO: Second West Russian War Continued `3649456037` | 168 / 231 | 637 / 623 / 447 / 190 | 1916 / 1874 / - / 20 | 3715 / 3714 / 2839 / 876 | 291 / 291 / 0 / 291 | 3340 | 0 | 0 | USA 0h/0m; NOV 0h/0m | 180.0 s |
+| Toolpack Equipment Expansion `3193790043` | 5 / 0 | 112 / 24 / 0 / 112 | 36 / 31 / - / 0 | - | - | 0 | 0 | 0 | - | 3.7 s |
+| Toolpakt: Toolpack for TNO `2700327893` | 17 / 0 | 448 / 20 / 0 / 448 | 127 / 26 / - / 17 | - | - | 0 | 0 | 0 | - | 32.2 s |
+| USSR Powerup Balance `1870703722` | 0 / 5 | - | - | 86 / 86 / 85 / 1 | 3 / 3 / 0 / 3 | 87 | 0 | 0 | SOV 0h/0m; SWI 0h/0m | 13.2 s |
+| Yugoslavia Overhaul Fan Made Remake `3221599067` | 0 / 69 | - | 4 / 4 / - / 0 | 204 / 204 / 202 / 2 | 18 / 18 / 0 / 18 | 316 | 0 | 0 | YUG 0h/0m; CRO 0h/0m | 15.7 s |
+| Yugoslavia Overhaul Revived `3754454429` | 0 / 70 | - | 4 / 4 / - / 0 | 207 / 207 / 205 / 2 | 18 / 18 / 0 / 18 | 319 | 0 | 0 | YUG 0h/0m; CRO 0h/0m | 11.1 s |
 
 ## Totals
 
 | Kind | Catalogued | Readable | Pressable | Steered | Read only | Refused |
 |---|---|---|---|---|---|---|
-| bop_range | 1652 | 1652 | 0 | 0 | 1652 | 0 |
+| bop_range | 1762 | 1762 | 0 | 0 | 1762 | 0 |
 | continuous_focus | 130 | 130 | 0 | 130 | 0 | 0 |
-| decision | 72693 | 71809 | 63472 | 0 | 0 | 9221 |
-| gui_button | 13352 | 7919 | 5263 | 0 | 0 | 8089 |
+| decision | 75353 | 74465 | 63965 | 0 | 0 | 11388 |
+| gui_button | 13473 | 8032 | 5288 | 0 | 0 | 8185 |
 | inlay_button | 15 | 15 | 15 | 0 | 0 | 0 |
-| mission | 8483 | 8457 | 0 | 0 | 0 | 8483 |
-| scripted_diplo | 50 | 43 | 0 | 50 | 0 | 0 |
-| targeted_decision | 6552 | 3180 | 3627 | 0 | 0 | 2925 |
-| window_var | 30034 | 23296 | 0 | 0 | 27932 | 2102 |
+| mission | 8986 | 8960 | 0 | 0 | 0 | 8986 |
+| scripted_diplo | 64 | 43 | 0 | 57 | 0 | 7 |
+| targeted_decision | 6895 | 3464 | 6184 | 0 | 0 | 711 |
+| window_var | 30903 | 25649 | 0 | 0 | 30380 | 523 |
 
 ## What cannot be done, and why
 
-- **decision**: tests is_ai 2699; variable cost 2353; effect takes a resource with no cost trigger 1568; reads FROM or PREV outside its screen 1275; inert (no effect) 1092; never takeable (available always = no) 233; id the harness will not write 1
-- **decision (unread)**: reads FROM or PREV outside its screen 884
-- **gui_button**: window context is not the player (a selected state, country or icon) 5274; changes other countries (needs allow_global) 2168; button not placed in its window or list 325; tests is_ai 298; reads FROM or PREV outside its screen 24
-- **gui_button (unread)**: its window is drawn for a selected state or country or a map icon ... 5272; visibility depends on a list row 97; no country can see it (its tag tests rule out every one) 54; reads FROM or PREV outside its screen 10
-- **mission**: mission (the game activates it) 8483
+- **decision**: a cheat or debug tool (refused by default) 3999; tests is_ai 2764; effect takes a resource with no cost trigger 1711; reads FROM or PREV outside its screen 1416; inert (no effect) 1117; never takeable (available always = no) 258; variable cost 122; id the harness will not write 1
+- **decision (unread)**: reads FROM or PREV outside its screen 888
+- **gui_button**: window context is not the player (a selected state, country or icon) 3244; changes other countries (needs allow_global) 2340; tests is_ai 1791; button not placed in its window or list 328; a cheat or debug tool (refused by default) 251; reads FROM or PREV outside its screen 231
+- **gui_button (unread)**: its window is drawn for a selected state or country or a map icon ... 5276; visibility depends on a list row 99; no country can see it (its tag tests rule out every one) 56; reads FROM or PREV outside its screen 10
+- **mission**: mission (the game activates it) 8986
 - **mission (unread)**: reads FROM or PREV outside its screen 26
-- **scripted_diplo (unread)**: visibility depends on its targets 7
-- **targeted_decision**: targets computed by the game 1586; state-targeted with no static targets 599; variable cost 283; reads FROM or PREV outside its screen 183; inert (no effect) 111; tests is_ai 87; effect takes a resource with no cost trigger 72; never takeable (available always = no) 4
-- **targeted_decision (unread)**: visibility depends on its targets 3329; reads FROM or PREV outside its screen 43
-- **window_var**: number drawn in a list row 2102
-- **window_var (unread)**: its window is drawn for a selected state or country or a map icon ... 4210; number drawn in a list row 1787; no country can see it (its tag tests rule out every one) 725; reads FROM or PREV outside its screen 16
+- **scripted_diplo**: variable cost 7
+- **scripted_diplo (unread)**: visibility depends on its targets 21
+- **targeted_decision**: reads FROM or PREV outside its screen 204; tests is_ai 173; effect takes a resource with no cost trigger 120; inert (no effect) 111; its targets are computed by the game (targets_dynamic with no list), so the ... 79; variable cost 8; targets computed by the game 6; never takeable (available always = no) 5
+- **targeted_decision (unread)**: visibility depends on its targets 3386; reads FROM or PREV outside its screen 45
+- **window_var**: number drawn in a list row 523
+- **window_var (unread)**: its window is drawn for a selected state or country or a map icon ... 4232; no country can see it (its tag tests rule out every one) 789; number drawn in a list row 217; reads FROM or PREV outside its screen 16
 
 ## Harness findings left
 
 None.
+
+## Before and after the mod-agnostic fixes
+
+The tables above are the run of 2026-12-26 with #643, #648, #649, #650, #655, #656, #657, #662
+and #726 in. Below, each cell is `before -> after` against the #591 run (the doc as of #591), and
+a cell with one number did not change. "Readable" and "Pressable" are counts of items; a fall in
+a gameplay mod's pressable decisions is items now refused as cheat or debug tools (#650): the
+mods' own developer categories (TNO's `global_debug_decisions` and per-country
+`*_debug_category`, Red Flood's `RF_Debug`, OWB's), which a person playing the country does not
+see without debug mode.
+
+What moved, by fix:
+
+- **Windows for a selected state or country (#643):** "window context is not the player" fell
+  from 5,274 to 3,244 GUI buttons. Most of the rest are refused for a second reason that now
+  shows: they test `is_ai`, read FROM, or change other countries (Millennium Dawn's investment
+  windows write global arrays: allowed only with `allow_global`). Toolpack's 453 selected-window
+  buttons are cheat tools.
+- **Targets the game computes (#648):** targeted decisions pressable 3,627 -> 6,184; "targets
+  computed by the game" 1,586 -> 6 and "state-targeted with no static targets" 599 -> 0. Left:
+  79 with `targets_dynamic` and no list or array (the game builds the list in code).
+- **Variable costs (#649):** "variable cost" 2,353 -> 122 decisions (283 -> 8 targeted). Left:
+  costs that are scripted expressions the harness does not evaluate.
+- **Cheat and debug tools (#650, #726):** 3,999 decisions, 251 GUI buttons and no targeted
+  decision refused as cheat or debug tools: the cheat mods (Toolpack, Toolpakt, Easybuff, tno
+  cheat, The Fire Rises cheat decision, Special Project Cheat Decisions) and the gameplay mods'
+  debug categories. #726 removed the false ones (debug mode as one branch of an OR): the first
+  run after #650 refused 5,150.
+- **List rows (#662):** window numbers refused for "drawn in a list row" 2,102 -> 523 (the
+  lists with no array the probe can walk), unread 1,787 -> 217.
+- **Thousand Week Reich (#656):** read for the first time (its only descriptor is `twr.mod`).
+
+| Kind | Readable | Pressable | Steered | Read only | Refused |
+|---|---|---|---|---|---|
+| bop_range | 1652 -> 1762 | 0 | 0 | 1652 -> 1762 | 0 |
+| continuous_focus | 130 | 0 | 130 | 0 | 0 |
+| decision | 71809 -> 74465 | 63472 -> 63965 | 0 | 0 | 9221 -> 11388 |
+| gui_button | 7919 -> 8032 | 5263 -> 5288 | 0 | 0 | 8089 -> 8185 |
+| inlay_button | 15 | 15 | 0 | 0 | 0 |
+| mission | 8457 -> 8960 | 0 | 0 | 0 | 8483 -> 8986 |
+| scripted_diplo | 43 | 0 | 50 -> 57 | 0 | 0 -> 7 |
+| targeted_decision | 3180 -> 3464 | 3627 -> 6184 | 0 | 0 | 2925 -> 711 |
+| window_var | 23296 -> 25649 | 0 | 0 | 27932 -> 30380 | 2102 -> 523 |
+
+| Mod | GUI buttons pressable | GUI buttons refused | Counters readable | Decisions pressable | Decisions refused | Harness findings |
+|---|---|---|---|---|---|---|
+| +++Easybuff - TNO `3015271507` | 87 -> 0 | 9 -> 96 | 31 | - | - | 0 |
+| Across The Dnieper \| Reborn `3367567696` | 123 | 6 | 463 -> 476 | 226 -> 220 | 70 -> 76 | 0 |
+| East Coast Rebirth `2665358623` | 17 | 0 | 55 -> 56 | 545 -> 536 | 43 -> 52 | 0 |
+| East Showdown `2948642461` | 240 | 3274 | 573 -> 575 | 1364 -> 1334 | 314 -> 344 | 0 |
+| Eight Years' War of Resistance `2828712151` | 19 | 5 | 106 -> 107 | 981 -> 1001 | 248 -> 228 | 0 |
+| Enclave Focuses+ Redux `3436501066` | 3 -> 14 | 20 -> 9 | 38 -> 40 | 541 -> 538 | 53 -> 56 | 0 |
+| Enclave Reborn Redux `3027327881` | 79 -> 90 | 19 -> 8 | 199 -> 220 | 1715 | 61 | 0 |
+| Europe in Flames AGORA `2716194283` | 152 | 25 | 360 -> 373 | 2858 -> 2911 | 471 -> 418 | 0 |
+| Expert AI 5.0 `741805475` | 290 -> 303 | 215 -> 202 | 210 -> 216 | 1446 -> 1535 | 374 -> 285 | 0 |
+| Führerreich `3036458446` | 31 -> 35 | 34 -> 30 | 179 -> 196 | 984 -> 1080 | 300 -> 204 | 0 |
+| KaiserreduX (rig) `2076426030` | 76 -> 93 | 50 -> 33 | 1193 -> 1201 | 5210 -> 5407 | 1217 -> 1020 | 0 |
+| Kaiserreich `1521695605` | 18 -> 26 | 53 -> 45 | 732 -> 753 | 2858 -> 3042 | 1010 -> 826 | 0 |
+| L’Empire Éternel \| A French Mainland & Colonial Expansion `3493321125` | - | - | - | 49 -> 47 | 1 -> 3 | 0 |
+| Millennium Dawn: A Modern Day Mod `2777392649` | 193 -> 195 | 975 -> 973 | 2930 -> 3198 | 5717 -> 5678 | 260 -> 299 | 0 |
+| Mister Burke's Framework & Utilities `3487867164` | 1 | 3 | 46 -> 47 | 1543 -> 1629 | 299 -> 213 | 0 |
+| Old World Blues `2265420196` | 346 -> 350 | 69 -> 65 | 767 -> 867 | 2330 -> 2285 | 250 -> 295 | 0 |
+| OWB - Enclave Reborn `1355856476` | 5 -> 16 | 17 -> 6 | 20 | 160 -> 157 | 28 -> 31 | 0 |
+| OWB Tech Expansion Materials Expansion `3424072226` | - | - | 19 | 54 -> 51 | 35 -> 38 | 0 |
+| Red Dusk `3314680066` | 75 -> 121 | 70 -> 24 | 576 -> 595 | 981 -> 916 | 84 -> 149 | 0 |
+| Red Flood `2815832636` | 3 -> 6 | 18 -> 15 | 37 | 1022 -> 935 | 27 -> 114 | 0 |
+| Red World: Alien Nation `3279394255` | - | - | 37 | 679 -> 677 | 49 -> 51 | 0 |
+| Reworked Air Designer `2948174914` | - | - | 1 | 37 -> 47 | 10 -> 0 | 0 |
+| Rustbelt Rising `3201239826` | 5 | 0 | 14 | 180 -> 174 | 48 -> 54 | 0 |
+| Special Project Cheat Decisions `3366502189` | - | - | - | 1 -> 0 | 3 -> 4 | 0 |
+| The Fire Rises `3350890356` | 130 | 14 | 941 -> 1011 | 3754 -> 3733 | 476 -> 497 | 0 |
+| The Fire Rises - cheat decision `3353368438` | 10 -> 0 | 274 -> 284 | 23 -> 24 | 0 | 17 | 0 |
+| The New Order: Last Days of Europe `2438003901` | 1180 -> 1116 | 536 -> 600 | 5299 -> 5720 | 7072 -> 6327 | 1074 -> 1819 | 0 |
+| The Road to 56 `820260968` | 131 | 3 | 534 -> 535 | 4746 -> 4761 | 575 -> 560 | 0 |
+| Thousand Week Reich `2204739234` | - -> 96 | - -> 25 | - -> 778 | - -> 2315 | - -> 345 | - -> 0 |
+| tno cheat `2309654066` | - | - | - | 16 -> 0 | 0 -> 16 | 0 |
+| TNO Requiem `2980739000` | 1153 -> 1122 | 440 -> 471 | 4446 -> 4756 | 7198 -> 6363 | 864 -> 1699 | 0 |
+| TNO: 2WRW-TNO `3449417512` | 425 -> 420 | 175 -> 180 | 1557 -> 1694 | 2003 -> 1719 | 164 -> 448 | 0 |
+| TNO: Second West Russian War Continued `3649456037` | 451 -> 447 | 186 -> 190 | 1733 -> 1874 | 3209 -> 2839 | 506 -> 876 | 0 |
+| Toolpack without the Errors (rig) `2913150560` | 0 | 541 | 30 -> 31 | 0 | 4 | 0 |
+
+
+## Total-conversion maps and names (#656)
+
+`python scripts/tc_map_check.py <ids>` on the installed total conversions. Every map is the
+mod's own (provinces, definitions, adjacencies) and every state is on it. "Names shared": state
+names two or more states carry; a lookup by such a name is refused (surface_ops; the core lookup
+is #659) and the state is named by id. "Tags named": tags with an English name, before #656
+(base-game files only) and after (the whole playset). The tags still unnamed are dynamic or
+placeholder tags that get a name from a cosmetic tag in play, which the save carries. TNO adds
+37 ideologies of which 10 have an English name in its localisation; whether the others show a
+name in play is a live check (docs/rehearsal10.md).
+
+| Mod | Map from | Provinces | States | Off the map | Named | Names shared | Tags | Tags named before / after #656 | New ideologies (named / described) |
+|---|---|---|---|---|---|---|---|---|---|
+| Old World Blues `2265420196` | mod | 21833 | 1524 | 0 | 1524 | 10 | 423 | 50 / 350 | 4 (4 / 4) |
+| The New Order: Last Days of Europe `2438003901` | mod | 20006 | 2525 | 0 | 2514 | 11 | 512 | 161 / 491 | 37 (10 / 10) |
+| Kaiserreich `1521695605` | mod | 13951 | 1126 | 0 | 1126 | 3 | 332 | 177 / 257 | 10 (10 / 10) |
+| Millennium Dawn: A Modern Day Mod `2777392649` | mod | 16536 | 1250 | 0 | 1250 | 1 | 468 | 190 / 468 | 1 (1 / 1) |
+| The Fire Rises `3350890356` | mod | 15079 | 1502 | 0 | 1502 | 11 | 685 | 276 / 596 | 11 (11 / 11) |
+| KaiserreduX `2076426030` | mod | 16100 | 1371 | 0 | 1365 | 5 | 406 | 182 / 330 | 10 (10 / 10) |
+| Red Flood `2815832636` | mod | 13743 | 1363 | 0 | 1361 | 1 | 327 | 151 / 307 | 11 (11 / 11) |
+| The Road to 56 `820260968` | mod | 13535 | 1143 | 0 | 1143 | 3 | 510 | 365 / 430 | 0 (0 / 0) |
+| Thousand Week Reich `2204739234` | mod | 13753 | 1308 | 0 | 1308 | 0 | 492 | 219 / 417 | 9 (9 / 0) |
+
+
+## The top 50 Workshop mods (#657)
+
+The 50 most-subscribed HOI4 Workshop items (Steam's public listing, read 2026-12-26), what kind
+each is, whether it is installed here, and whether it needs an adapter. "Generic" means the
+mod's systems are scripted windows, decision categories, decisions, missions, ideologies and
+localisation, which the surface catalog, the atlas, the probe and the press route read the same
+way for every mod; the numbers for the installed ones are in the tables above. A mod that is not
+installed was not measured (Workshop items are never downloaded by the harness).
+
+| # | Mod | Workshop id | Kind | Installed | Adapter | Why |
+|---|---|---|---|---|---|---|
+| 1 | The Road to 56 | 820260968 | overhaul | yes | no | generic: vanilla-style decisions and focuses on a modded map (map check below) |
+| 2 | Kaiserreich | 1521695605 | total conversion | yes | no | generic: custom windows, decision categories, selected-state windows (#643) |
+| 3 | Millennium Dawn | 2777392649 | total conversion | yes | no | generic: variable costs (#649) and computed targets (#648) were the gaps |
+| 4 | The Great War | 699709023 | total conversion | no | no | not measured; decisions and focuses, nothing the generic layer lacks is known |
+| 5 | Player-Led Peace Conferences | 846066944 | peace-conference AI | yes | **yes** | its peace AI makes every AI country pass while a human attends, and the LLM country counts as AI: no press can stand in for that, so the adapter says so on you/systems.md |
+| 6 | The New Order | 2438003901 | total conversion | yes | no | generic: power-struggle categories, balance of power, custom windows |
+| 7 | Old World Blues | 2265420196 | total conversion | yes | no | generic; country names from the playset (#656) |
+| 8 | FPS Map | 2404689961 | performance / map graphics | yes | no | no game systems (map graphics only) |
+| 9 | 52 Chinese Localisation | 698748356 | localisation | no | no | localisation only; the harness reads English |
+| 10 | The Fire Rises | 3350890356 | total conversion | yes | no | generic |
+| 11 | KaiserreduX | 2076426030 | total conversion | yes | no | generic; its in-mod state transfer tool is refused as a debug tool (#650) |
+| 12 | Cold War Iron Curtain | 1458561226 | total conversion | no | no | not measured |
+| 13 | Great War Redux [OUTDATED] | 1946557392 | total conversion | no | no | not measured; superseded by #19 |
+| 14 | TFR Music | 3350892196 | music | yes | no | cosmetic |
+| 15 | Kaiserreich Music | 1360299796 | music | no | no | cosmetic |
+| 16 | Coloured Buttons | 699235856 | interface skin | no | no | cosmetic (graphics of existing buttons) |
+| 17 | KR Music Kaisercat | 1721597650 | music | no | no | cosmetic |
+| 18 | KR Music Internationales | 1721585687 | music | no | no | cosmetic |
+| 19 | Great War Redux | 3365515312 | total conversion | no | no | not measured |
+| 20 | BlackICE | 1137372539 | overhaul | no | no | not measured; equipment and technology overhaul: the offline auto-production defaults name vanilla equipment (see "What is still out of reach") |
+| 21 | Equestria at War | 1826643372 | total conversion | no | no | not measured |
+| 22 | Novum Vexillum | 1827273767 | total conversion | no | no | not measured |
+| 23 | Endsieg | 1532883122 | overhaul | no | no | not measured |
+| 24 | Thousand Week Reich | 2204739234 | total conversion | yes | no | generic; read since #656 (its only descriptor is `twr.mod`) |
+| 25 | OWB Radio | 2051348857 | music | no | no | cosmetic |
+| 26 | State Transfer Tool | 1367081844 | cheat tool | no | no | not installed; its name has no cheat word, so the mod-level rule would not catch it by name (see below) |
+| 27 | Expert AI 5.0 | 741805475 | AI mod | yes | no | AI behaviour; layered under the control profile by #641 (other work) |
+| 28 | BlackICE Event-GFX | 842834893 | graphics submod | no | no | cosmetic |
+| 29 | Rise of Nations | 2026448968 | total conversion | no | no | not measured |
+| 30 | Road to 56 (CN) | 2129897125 | overhaul repack | no | no | as #1 |
+| 31 | TNO (CN) | 2243912940 | total conversion repack | no | no | as #6 |
+| 32 | More Division Icons | 699735138 | graphics | no | no | cosmetic |
+| 33 | No Division Limit | 1324280145 | defines | no | no | changes a limit; nothing to read or press |
+| 34 | KaiserreduX (CN) | 2142407679 | total conversion repack | no | no | as #11 |
+| 35 | Colored Puppets | 1085252317 | map colours | no | no | cosmetic |
+| 36 | Pax Britannica | 2792132018 | total conversion | no | no | not measured |
+| 37 | CWIC Music | 1364520259 | music | no | no | cosmetic |
+| 38 | Modifier Icons | 2668048070 | graphics | no | no | cosmetic |
+| 39 | KR Models Base | 2364431052 | 3D models | no | no | cosmetic |
+| 40 | OWB Music | 1303360855 | music | no | no | cosmetic |
+| 41 | Peace Deals | 2412445347 | content | no | no | not measured |
+| 42 | Toolpack without the Errors | 2913150560 | cheat tool | yes | no | refused by default (#650): every button is a cheat or debug tool unless the run sets allow_cheats |
+| 43 | KR Models (DLC pack) | 2364382040 | 3D models | no | no | cosmetic |
+| 44 | KR Models (DLC pack) | 2364383431 | 3D models | no | no | cosmetic |
+| 45 | KR Models (DLC pack) | 2364383134 | 3D models | no | no | cosmetic |
+| 46 | KR Models (DLC pack) | 2364428411 | 3D models | no | no | cosmetic |
+| 47 | The Lord of the Rings | 1314446921 | total conversion | no | no | not measured |
+| 48 | New Ways (alpha) | 2197593000 | overhaul | no | no | not measured |
+| 49 | Strategic View Adjustments | 704963980 | camera / defines | no | no | cosmetic |
+| 50 | Red Flood | 2815832636 | total conversion | yes | no | generic |
+
+One adapter out of fifty. Every other gameplay mod's systems are things the generic layer reads;
+the rest change only sound, graphics or defines.
+
+## What is still out of reach, and why
+
+- **National focus and diplomatic-action windows** (`national_focus_context`,
+  `diplomatic_action` scripted GUIs) stay refused: their scope is a focus or a diplomatic action
+  in progress, which no press can reproduce from the player's country.
+- **Buttons that test `is_ai` inside a block** (1,791 GUI buttons, 2,764 decisions): the country
+  the LLM plays is an AI country to the game, so the button would behave differently for it than
+  for a person. A UI-only top-level `is_ai = no` is already stripped.
+- **Effects that change other countries or globals** (2,340 GUI buttons): refused unless the run
+  sets `allow_global`.
+- **Visibility that depends on a list row or a target** (99 GUI buttons, 3,386 targeted
+  decisions): the probe cannot tell, per row or target, whether the item is drawn; the press
+  route still checks the guard at press time.
+- **Missions** (8,986): the game activates them; there is nothing to press.
+- **Player-Led Peace Conferences with a human attending:** the LLM country passes (the adapter's
+  note on you/systems.md). No press can stand in for the conference screen.
+- **Equipment-renaming overhauls** (BlackICE, not installed): the offline auto-production
+  defaults in `auto/production.py` name vanilla equipment; the live production path reads the
+  save's own equipment. Not measured here.
+- **State Transfer Tool** (`1367081844`, not installed): its name has no cheat word, so the
+  mod-level rule would not refuse it by name; its items are refused only if their ids, names or
+  guards say debug or cheat. KaiserreduX's in-mod state transfer tool is refused (its guard asks
+  for debug mode or the `state_transfer_tool_options` rule).
+- **Mods not installed** were not measured: the harness never subscribes to or downloads a
+  Workshop item.
 
 ## A page per mod (the first custom window with a button the LLM can press)
 
@@ -147,85 +345,6 @@ Buttons:
   - does: Hohenstaufen_click_effect
   - can be pressed when: category.allowed: original_tag GER; category.visible: original_tag GER, has_country_flag kaiserwaffe_projects_started; window.visible: (tag GER)
   - the LLM can press it
-
-### +++Easybuff - TNO
-
-#### `esbuff_cheat_menu_categories`
-
-custom window, from +++Easybuff - TNO; for any country; .gui window `esbuff_cheat_menu_categories_window`.
-
-What the screen shows:
-- `esbuff_cheat_menu_categories_header` (getter, in `title`); read by the probe
-- `esbuff_cheat_menu_category_10_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_10_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_1_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_1_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_2_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_2_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_3_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_3_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_4_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_4_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_5_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_5_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_6_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_6_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_7_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_7_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_8_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_8_name` (getter, in `header`); read by the probe
-- `esbuff_cheat_menu_category_9_descr` (getter, in `set_law_tno_political_parties_1_txt`); read by the probe
-- `esbuff_cheat_menu_category_9_name` (getter, in `header`); read by the probe
-
-Buttons:
-- **Click this button to return to menu (`esbuff_cheat_menu_categories.esb_cm_back_to_menu_click`)**
-  - does: set_variable{esbuff_cheat_menu_opened 1}
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM can press it
-- **Close (`esbuff_cheat_menu_categories.esb_cm_close_click`)**
-  - does: clear_variable esbuff_cheat_menu_opened
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM can press it
-- **`esbuff_cheat_menu_categories.esbuff_cm_10_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: clear_variable esbuff_cheat_menu_opened; else if check_variable{esbuff_cheat_menu_opened 2}: clear_variable esbuff_cheat_menu_opened; else if check_variable{esbuff_cheat...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM can press it
-- **`esbuff_cheat_menu_categories.esbuff_cm_1_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 2}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_1 and clear_variable esbuff_cheat_menu_opened); else i...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (GER's scope, every_country, every_state, random_country): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_2_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 3}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_3 and clear_variable esbuff_cheat_menu_opened); else i...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (ITA's scope, every_state, random_country, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_3_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 4}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_5 and clear_variable esbuff_cheat_menu_opened); else i...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (JAP's scope, every_country, every_state, random_country): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_4_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 5}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_7 and clear_variable esbuff_cheat_menu_opened); else i...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (USA's scope, every_state, random_country, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_5_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 6}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_9 and clear_variable esbuff_cheat_menu_opened); else i...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (every_state, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_6_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 7}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_11 and clear_variable esbuff_cheat_menu_opened); else...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (every_state, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_7_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: (set_variable{esbuff_cheat_menu_opened 8} and esbuff_cm_cores_domain_cat); else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_13 and clear_variable...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (every_state, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_8_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 9}; else if check_variable{esbuff_cheat_menu_opened 2}: (esbuff_cm_buildings_15 and clear_variable esbuff_cheat_menu_opened); else...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (every_country, every_state, random_state): pressing it would change other players' game. Allowed only with allow_global
-- **`esbuff_cheat_menu_categories.esbuff_cm_9_category_button_click`**
-  - does: (if check_variable{esbuff_cheat_menu_opened 1}: set_variable{esbuff_cheat_menu_opened 10}; else if check_variable{esbuff_cheat_menu_opened 2}: set_variable{esbuff_cheat_menu_opened 12}; else if check_variable{esbuff_c...
-  - can be pressed when: window.visible: has_variable esbuff_cheat_menu_opened
-  - the LLM cannot press it: it changes more than this country (every_state, random_state): pressing it would change other players' game. Allowed only with allow_global
 
 ### Across The Dnieper | Reborn
 
@@ -741,43 +860,69 @@ Buttons:
 
 ### Enclave Focuses+ Redux
 
-#### `enc_legitimacy`
+#### `add_slaves`
 
-custom window, from Enclave Focuses+ Redux; for ERB, EUR; .gui window `legitimacy_container`.
+custom window, from Enclave Focuses+ Redux; for no country (its tag tests rule out every one); context selected_state_context; .gui window `add_slaves_container`.
+
+Not readable: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope.
 
 What the screen shows:
-- `enc_legitimacy` (variable, in `legitimacy_text`); read by the probe
-- `enc_legitimacy_compliance_growth` (variable, in `legitimacy_text`); read by the probe
-- `enc_legitimacy_mobilization_speed` (variable, in `legitimacy_text`); read by the probe
-- `enc_legitimacy_political_power_factor` (variable, in `legitimacy_text`); read by the probe
-- `enc_legitimacy_relevance` (variable, in `legitimacy_text`); read by the probe
-- `enc_percentage_population_non_enclave` (variable, in `legitimacy_text`); read by the probe
-- `legitimacy_modifier_var` (variable, in `legitimacy_text`); read by the probe
+- `slaves_in_state` (variable, in `add_slaves`); not read (its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
 
 Buttons:
-- **`enc_legitimacy.legitimacy_bg_click`**
-  - can be pressed when: window.visible: ((original_tag ERB and has_completed_focus enc_reform and has_idea slavery_outlawed) or (original_tag EUR and has_completed_focus erx_broken_arrow_seize_stat...
-  - the LLM can press it
+- **Change slaves () (`add_slaves.add_slaves_click`)**
+  - does: set_temp_variable{slavery_change 0.10}, add_to_variable{slaves_in_state 1}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_right_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state -1}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_shift_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state 10}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_shift_right_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state -10}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
 
 ### Enclave Reborn Redux
 
-#### `deez_sp_events_scripted_gui`
+#### `add_slaves`
 
-custom window, from Enclave Reborn Redux; for any country; .gui window `deez_sp_events_window`.
+custom window, from Enclave Reborn Redux; for no country (its tag tests rule out every one); context selected_state_context; .gui window `add_slaves_container`.
 
-Lists: `deez_sp_events_list_entry` rows from `deez_sp_events_list_array`
+Not readable: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope.
 
 What the screen shows:
-- `deez_sp_events_list_v` (variable, in `deez_sp_events_list_image`); read by the probe
-- `deez_sp_events_quote_scripted` (getter, in `deez_sp_events_list_quote`); not read (drawn in a list row: its scope exists only in the drawn row)
-- `deez_sp_events_remark_scripted` (getter, in `deez_sp_events_list_close_button`); not read (drawn in a list row: its scope exists only in the drawn row)
-- `deez_sp_events_title_scripted` (getter, in `deez_sp_events_list_title`); not read (drawn in a list row: its scope exists only in the drawn row)
+- `slaves_in_state` (variable, in `add_slaves`); not read (its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
 
 Buttons:
-- **`deez_sp_events_scripted_gui.deez_sp_events_list_close_button_click`**
-  - does: deez_sp_events_list_close_button_click_scripted_effect
-  - needs: a list row (from `deez_sp_events_list_array`)
-  - the LLM can press it: a list row: the harness sets deez_sp_events_list_v/deez_sp_events_list_idx from deez_sp_events_list_array before the guard runs; ai_enabled = no: the game's AI never presses it, so only a direct press can
+- **Change slaves () (`add_slaves.add_slaves_click`)**
+  - does: set_temp_variable{slavery_change 0.10}, add_to_variable{slaves_in_state 1}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: ai_enabled = no: the game's AI never presses it, so only a direct press can; drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_right_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state -1}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: ai_enabled = no: the game's AI never presses it, so only a direct press can; drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_shift_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state 10}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: ai_enabled = no: the game's AI never presses it, so only a direct press can; drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
+- **Change slaves () (`add_slaves.add_slaves_shift_right_click`)**
+  - does: set_temp_variable{slavery_change 1}, add_to_variable{slaves_in_state -10}
+  - can be pressed when: window.visible: not always
+  - needs: a target
+  - the LLM can press it: ai_enabled = no: the game's AI never presses it, so only a direct press can; drawn for a selected state: the press names it as the target (a state id), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_state_context), so its conditions run in that scope)
 
 ### Europe in Flames AGORA
 
@@ -820,7 +965,7 @@ Lists: `BA_target_country_entry` rows from `BA_target_country_array`; `BA_countr
 
 What the screen shows:
 - `BA_GetBorderControlSelectedRules` (getter, in `BA_countries_with_rules_target_countries_title`); read by the probe
-- `this.GetName` (variable, in `name`); not read (drawn in a list row: its scope exists only in the drawn row)
+- `this.GetName` (variable, in `name`); read by the probe, row by row from `BA_target_country_array`
 
 Buttons:
 - **Clear selected targets (`BA_country_mode.BA_clear_target_countries_button_click`)**
@@ -879,3 +1024,23 @@ Buttons:
   - does: (if has_country_flag GRU_HOG_second_veiw: (clr_country_flag GRU_HOG_second_veiw and (else: set_country_flag GRU_HOG_second_veiw))), (if has_country_flag GRU_HOG_veiw: clr_country_flag GRU_HOG_veiw)
   - can be pressed when: window.visible: GRU_uses_leader_gui; element.visible: GRU_uses_double_leader_gui
   - the LLM can press it
+
+### Kaiserreich
+
+#### `KR_economic_sphere_gui`
+
+custom window, from Kaiserreich; for any country; context selected_country_context; .gui window `economic_sphere_button_container`.
+
+Not readable: its window is drawn for a selected state or country or a map icon (selected_country_context), so its conditions run in that scope.
+
+What the screen shows:
+- `GetEconomicSphereDesc` (getter, in `economic_sphere_button`); not read (its window is drawn for a selected state or country or a map icon (selected_country_context), so its conditions run in that scope)
+- `GetEconomicSphereName` (getter, in `economic_sphere_button`); not read (its window is drawn for a selected state or country or a map icon (selected_country_context), so its conditions run in that scope)
+- `THIS.GetEconomicSphereIcon` (getter, in `economic_sphere_button`); not read (its window is drawn for a selected state or country or a map icon (selected_country_context), so its conditions run in that scope)
+
+Buttons:
+- **`KR_economic_sphere_gui.economic_sphere_button_click`**
+  - does: set_temp_variable{leader ROOT.economic_sphere_list_array^0}, clear_array ROOT.economic_sphere_list_array, (if not check_variable{leader economic_sphere:members^0}: for_each_loop{array economic_sphere:members, add_to_a...
+  - can be pressed when: element.visible: has_variable economic_sphere
+  - needs: a target
+  - the LLM can press it: ai_enabled = no: the game's AI never presses it, so only a direct press can; drawn for a selected country: the press names it as the target (a country tag), and the window's and the button's own triggers run in its scope (its state is not read: its window is drawn for a selected state or country or a map icon (selected_country_context), so its conditions run in that scope)

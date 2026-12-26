@@ -1225,7 +1225,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
-    responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    responder.plan_gather_s = _plan_gather(gather, os.environ, getattr(held.plan, "paced", False))
     war = getattr(args, "plan_gather_war", None)
     responder.plan_gather_war_s = (float(war) if war is not None
                                    else gather_from_env(name=GATHER_WAR_ENV))
@@ -1292,6 +1292,19 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
+def _plan_gather(flag, environ, paced: bool) -> float:
+    """The planner's gather in seconds: ``--plan-gather``, else HOI4_PLAN_GATHER_S, else under a
+    paced hold the gather the passing soak ran with (#647 d: a paced hold with every wake a turn
+    of its own is a configuration no live run has shown), else none."""
+    from .responder import GATHER_ENV, PACED_GATHER_S, gather_from_env
+
+    if flag is not None:
+        return float(flag)
+    if str(environ.get(GATHER_ENV, "")).strip():
+        return gather_from_env(environ)
+    return PACED_GATHER_S if paced else 0.0
+
+
 def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
     """What a responder holds the game clock with (#481): ``plan`` (the plan job's ClockHold),
     ``desk(mark)`` (the decision desk's), ``tool`` (the model's game_clock) and ``sweep`` (lifts a
@@ -1312,7 +1325,7 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     if game.owner != game_clock.HARNESS:
         say("clock: a person owns it; the harness never pauses the game or changes its speed")
         return none
-    mode = getattr(args, "clock_hold", "pause") or "pause"
+    mode = getattr(args, "clock_hold", None) or pace_mod.URGENT_MODE
     name = tag.lower()
     if mode == "off":
         say("clock: the harness's; not held (--clock-hold off)")
@@ -3635,12 +3648,13 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="pause",
-                     help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1), urgent (for a game at speed 5, "
-                          "docs/speed5.md: only a planning turn an urgent alert woke holds it, "
-                          "for at most --hold-cap seconds and --hold-share of the wall time; "
-                          "everything else is answered with the game running) or off")
+                     default="urgent",
+                     help="how a harness-owned clock is held while a country decides: urgent "
+                          "(the default since the 1939-1943 soak passed, docs/speed5.md: only an "
+                          "urgent alert holds it, for at most --hold-cap seconds and --hold-share "
+                          "of the wall time; everything else is answered with the game running), "
+                          "pause (every planning turn and desk question holds it), slow (the "
+                          "same at speed 1) or off")
     play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
@@ -3827,10 +3841,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="pause",
-                     help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1), urgent (only for an urgent wake, capped; "
-                          "docs/speed5.md) or off")
+                     default="urgent",
+                     help="how a harness-owned clock is held while a country decides: urgent "
+                          "(the default: only for an urgent wake, capped; docs/speed5.md), pause, "
+                          "slow (speed 1) or off")
     baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",

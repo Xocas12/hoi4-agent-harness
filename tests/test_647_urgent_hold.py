@@ -162,12 +162,15 @@ def test_647_the_models_own_pause_is_not_paced(tmp_path):
     assert ok and not game.paused
 
 
-def test_647_the_flags_parse_and_default_to_pause():
+def test_647_the_flags_parse_and_default_to_urgent_since_the_live_soak_passed():
     from hoi4_harness import cli
 
     parser = cli.build_parser()
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER"])
-    assert (args.clock_hold, args.hold_cap, args.hold_share) == ("pause", None, None)
+    assert (args.clock_hold, args.hold_cap, args.hold_share) == ("urgent", None, None)
+    assert parser.parse_args(["baked", "--tag", "GER", "--game-dir", "x"]).clock_hold == "urgent"
+    args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock-hold", "pause"])
+    assert args.clock_hold == "pause"                      # still there to be asked for
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock-hold", "urgent",
                               "--hold-cap", "15", "--hold-share", "0.03"])
     assert (args.clock_hold, args.hold_cap, args.hold_share) == ("urgent", 15.0, 0.03)
@@ -344,3 +347,34 @@ def test_647_the_speed_5_report_counts_the_turns_made_with_the_game_running():
     m = speed5.measure(rows)
     assert m["unheld"] == {"not urgent": 1, "budget": 1} and m["holds"] == 0 and m["held_share"] == 0.0
     assert "planning turns made with the game running: 2 (budget 1, not urgent 1)" in speed5.text({"GER": m})
+
+
+def test_647_a_benchmark_keeps_the_plain_pause_its_arms_were_always_compared_under():
+    import inspect
+
+    from hoi4_harness import bench_live
+
+    src = inspect.getsource(bench_live)
+    assert '"--clock-hold", "pause"' in src
+
+
+def test_647_a_setup_with_no_flag_holds_the_paced_way(tmp_path, monkeypatch):
+    from hoi4_harness import cli
+
+    held = cli._clock_setup(_baked_args(tmp_path), "GER", None, tmp_path, tmp_path, lambda s: None)
+    assert isinstance(held.plan, PacedHold) and held.plan.paced
+    plain = cli._clock_setup(_baked_args(tmp_path, clock_hold="pause"), "GER", None, tmp_path, tmp_path,
+                             lambda s: None)
+    assert not isinstance(plain.plan, PacedHold)            # the control: asked for, it is plain
+
+
+def test_647_a_paced_hold_gathers_as_the_passing_soak_did_unless_told_otherwise():
+    from hoi4_harness import cli
+    from hoi4_harness import responder as R
+
+    assert cli._plan_gather(None, {}, True) == R.PACED_GATHER_S == 30.0
+    assert cli._plan_gather(None, {}, False) == 0.0                    # a plain hold: as before
+    assert cli._plan_gather(0.0, {}, True) == 0.0                      # asked for none
+    assert cli._plan_gather(None, {R.GATHER_ENV: "12"}, True) == 12.0
+    assert cli._plan_gather(None, {R.GATHER_ENV: "0"}, True) == 0.0
+    assert cli._plan_gather(45, {R.GATHER_ENV: "12"}, False) == 45.0
