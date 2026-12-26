@@ -7,7 +7,10 @@ the equipment furthest under its share of the total, with shares from
 0.15, anti-air 0.1). A line the game refuses (a technology missing, a line that cannot be
 changed) is left alone for 60 days, and the leftover goes to the biggest running line.
 
-Equipment ids are the usual vanilla ones and are not checked against a live playset. Over the
+Equipment ids are the usual vanilla ones. With a playset index, an id the playset does not define
+is left out and the other shares grow to fill its place (#790): Cold War Iron Curtain has no towed
+anti-air and The Great War Redux no ``artillery_equipment_1``, and a line the game can never open
+would otherwise be retried every 60 days while its share sat idle. Over the
 console a line can only be OPENED, not changed (docs/headless.md), so on a live headless run the
 top-up of an existing line is refused and reported as such.
 """
@@ -30,6 +33,15 @@ def _military_lines(state: GameState):
     return lines
 
 
+def _playset_equipment(index) -> set[str]:
+    """The equipment the playset defines, or an empty set without an index (#790)."""
+    get = getattr(index, "equipment_types", None)
+    try:
+        return set(get()) if callable(get) else set()
+    except Exception:  # noqa: BLE001 - a playset that cannot be read leaves the ratios as given
+        return set()
+
+
 class ProductionScript(Script):
     domain = "production"
     name = "production ratios"
@@ -37,6 +49,18 @@ class ProductionScript(Script):
     def __init__(self, ctx=None):
         super().__init__(ctx)
         self.ratios = dict((self.ctx.option("production") or {}).get("ratios") or DEFAULT_RATIOS)
+        #: Ratio ids the playset does not define (#790): left out, so their share goes to the rest.
+        self.unknown: list[str] = []
+        known = _playset_equipment(self.ctx.index)
+        if known:
+            self.unknown = [eq for eq in self.ratios if eq not in known]
+            if len(self.unknown) < len(self.ratios):
+                whole = sum(self.ratios.values())
+                kept = {eq: share for eq, share in self.ratios.items() if eq in known}
+                scale = whole / sum(kept.values()) if sum(kept.values()) > 0 else 1.0
+                self.ratios = {eq: share * scale for eq, share in kept.items()}
+            else:
+                self.unknown = []   # nothing would be left: keep the ids and let the game say no
 
     def reflex(self, state: GameState) -> list[ActionCall]:
         """The old reflex, exactly: idle military factories go to the biggest line."""
