@@ -44,11 +44,13 @@ ARMS = ("llm", "plain", "reflex")
 #: (``--control general,strategy=ai``), its front intents carried by steering alone (``steer``) or
 #: by unit orders beside the steering (``micro``, ``micro=command``). Both are play-ai's ``llm``
 #: arm with a control profile; ``plain`` is the game's AI with no model.
-MICRO_ARMS = ("micro", "steer")
+MICRO_ARMS = ("micro", "steer", "micro_free")
 ALL_ARMS = ARMS + MICRO_ARMS
 #: arm -> (play-ai --arm, --control)
 ARM_CONTROL = {"micro": ("llm", "general,strategy=ai,micro=command"),
-               "steer": ("llm", "general,strategy=ai")}
+               "steer": ("llm", "general,strategy=ai"),
+               # #798: the same unit orders, posted once, with no hold pass after them
+               "micro_free": ("llm", "general,strategy=ai,micro=command,nohold=micro")}
 BASE_ARM = "plain"
 #: Wall seconds a run waits for a game it did not start to close before it is skipped (the rig is
 #: shared: another session's game must never be touched, and only one game runs on the PC).
@@ -972,8 +974,8 @@ def report(rows: list[dict]) -> str:
 
 
 #: The comparisons made seed by seed: each seed's arms start from the same save (#734).
-PAIRS = (("micro", "steer"), ("micro", "plain"), ("steer", "plain"), ("llm", "plain"),
-         ("reflex", "plain"))
+PAIRS = (("micro", "steer"), ("micro", "plain"), ("steer", "plain"), ("micro_free", "micro"),
+         ("micro_free", "steer"), ("micro_free", "plain"), ("llm", "plain"), ("reflex", "plain"))
 
 
 def paired(rows: list[dict], arm: str, other: str, name: str) -> tuple[list[float], Stats | None]:

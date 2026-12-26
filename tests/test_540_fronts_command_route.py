@@ -236,7 +236,7 @@ def test_540_the_parsers_and_the_session_carry_the_word(tmp_path):
     child = parser.parse_args(["baked", "--tag", "GER", "--game-dir", str(tmp_path),
                                "--command-route", "production,fronts-unpaired"])
     assert cli._asked_routes(child) == ["production", "fronts-unpaired"]     # the responder's flag
-    assert set(cli.FRONT_ROUTES) == {"fronts", "fronts-unpaired"}
+    assert set(cli.FRONT_ROUTES) == {"fronts", "fronts-unpaired", "fronts-nohold"}   # #798
     assert cli.FRONT_ROUTES["fronts"] is True and cli.FRONT_ROUTES["fronts-unpaired"] is False
 
 
