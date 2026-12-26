@@ -1,0 +1,22 @@
+SWE_reach_category = {
+	SWE_debug_spawn_army = {
+		complete_effect = { add_manpower = 100000 }
+	}
+	SWE_open_debate = {
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_pay_debt = {
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_dev_shortcut = {
+		visible = { OR = { is_debug = yes has_game_rule = { rule = swe_sandbox_tools option = ON } } }
+		complete_effect = { add_stability = 0.10 }
+	}
+	SWE_outside_sandbox = {
+		visible = { NOT = { is_debug = yes } }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_named_helper = {
+		complete_effect = { add_political_power = 999 }
+	}
+}
