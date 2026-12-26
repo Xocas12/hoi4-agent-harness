@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from ...actions.registry import ToolSpec
@@ -200,33 +200,48 @@ class ClaudeCliClient(LLMClient):
         if self.plain:
             return self._complete_plain(system, messages)
         tools = list(tools or [])
-        self.workdir.mkdir(parents=True, exist_ok=True)
-        system_file = self.workdir / "system.md"
-        system_file.write_text(system, encoding="utf-8")
         prompt = render_markdown(self.seq, tools, messages) + ANSWER_INSTRUCTION
         usage, text, problem = Usage(), "", ""
-        for attempt in range(self.retries + 1):
-            ask = prompt if attempt == 0 else (
-                prompt + f"\n\nYour previous reply could not be used ({problem}). Reply with the "
-                "JSON object only.")
-            text, envelope = self._call(system_file, ask)
-            usage = usage + self._usage(envelope)
-            try:
-                data = extract_json(text)
-            except ValueError as exc:
-                problem = str(exc)
-                continue
-            return self._response(data, usage)
+        with self._system_file(system) as system_file:
+            for attempt in range(self.retries + 1):
+                ask = prompt if attempt == 0 else (
+                    prompt + f"\n\nYour previous reply could not be used ({problem}). Reply with "
+                    "the JSON object only.")
+                text, envelope = self._call(system_file, ask)
+                usage = usage + self._usage(envelope)
+                try:
+                    data = extract_json(text)
+                except ValueError as exc:
+                    problem = str(exc)
+                    continue
+                return self._response(data, usage)
         return LLMResponse(text=text, tool_calls=[], stop_reason="end_turn", usage=usage,
                            model=self.model)
 
+    @contextmanager
+    def _system_file(self, system: str):
+        """The system prompt in a file of this call's own, removed when the call is over.
+
+        It used to be ``workdir/system.md``, and the default workdir is one temp folder for
+        every client and every process: countries planning at once (play_session's pool, one
+        responder process per country) overwrote each other's prompt between the write and the
+        moment the CLI opened the file, so GER could plan under ITA's system prompt (#691)."""
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix="system-", suffix=".md", dir=self.workdir)
+        path = Path(name)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(system)
+            yield path
+        finally:
+            with suppress(OSError):
+                path.unlink()
+
     def _complete_plain(self, system: str, messages: list[Msg]) -> LLMResponse:
         """One call, the reply as it comes: a briefing is prose, not a tool-call envelope."""
-        self.workdir.mkdir(parents=True, exist_ok=True)
-        system_file = self.workdir / "system.md"
-        system_file.write_text(system, encoding="utf-8")
         prompt = "\n\n".join(m.text for m in messages if m.text)
-        text, envelope = self._call(system_file, prompt)
+        with self._system_file(system) as system_file:
+            text, envelope = self._call(system_file, prompt)
         return LLMResponse(text=text.strip(), stop_reason="end_turn", usage=self._usage(envelope),
                            model=self.model)
 
