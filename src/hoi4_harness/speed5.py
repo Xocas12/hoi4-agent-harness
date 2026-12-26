@@ -7,7 +7,10 @@ per LLM country, ``timeline.jsonl``, ``usage.jsonl`` and ``decisions.jsonl`` and
   (overall and per half year: the game slows in the war years);
 * the share of wall time the harness held the clock: paused (a decision being made) and slowed
   (its orders going out at the slowest speed), the longest hold, and the holds by reason;
-* how long the game ran between a wake and its orders being applied (the price of not holding);
+* how long the game ran between a wake and its orders being applied (the price of not holding):
+  per wake, to the orders of the first planning turn that started at or after it, for urgent
+  wakes and for the rest apart (#759), and how many urgent wakes a rule of the plan answered
+  with no turn (a reflex, #760);
 * the model's seconds per role and model, and the tokens per wall hour and per game year;
 * plan turns, holds and desk questions per game year.
 
@@ -38,6 +41,9 @@ from pathlib import Path
 #: (paused or slowed), and the longest single hold in seconds.
 TARGET_HELD_SHARE = 0.05
 TARGET_HOLD_MAX_S = 20.0
+#: The target for the reaction to an urgent wake (#759): the median game hours from the wake to
+#: the orders of the planning turn that answered it.
+TARGET_URGENT_MEDIAN_H = 48.0
 #: Two timeline rows further apart than this, outside a hold, are two sessions in one folder (the
 #: game was not running in between): the gap is "down", not free running.
 BREAK_S = 900.0
@@ -190,6 +196,63 @@ def _half(hours: int) -> str:
     return f"{day.year} H{1 if day.month <= 6 else 2}"
 
 
+def urgent_wake(row: dict) -> bool:
+    """Is a ``wake`` row an urgent one: what the row says (``urgent``, #759), else read from its
+    idents (a timeline from before the rows said): a war declared on or by the country, its own
+    capitulation, a landing or a drop, a lost core state, enemy contact in an empty sector."""
+    if isinstance(row.get("urgent"), bool):
+        return row["urgent"]
+    tag = str(row.get("tag") or "").upper()
+    for ident in row.get("idents") or []:
+        part = str(ident).split("|")
+        if part[0] in ("contact", "core", "merged"):
+            return True
+        if part[0] == "evt" and len(part) >= 3:
+            if part[1] in ("30", "32"):
+                return True
+            if part[1] == "1" and tag and tag in part[2:4]:
+                return True
+            if part[1] == "2" and tag and part[2] == tag:
+                return True
+    return False
+
+
+def reactions(rows: list[dict], key: str = "hour") -> dict:
+    """Per wake, the game hours until the orders of the planning turn that answered it were
+    applied (#759). A wake is answered by the first turn whose ``plan_start`` comes at or after
+    it and that reached ``applied``: a wake that comes while a turn is being made waits for the
+    next one, and is counted from its own hour, not from that turn's start. Urgent wakes and the
+    rest are listed apart; ``reflex`` counts the urgent wakes a rule of the plan answered
+    (``reflex`` rows, #760), which are among the rest; ``unanswered`` the wakes no turn applied
+    orders after."""
+    # a planning turn and an urgent turn (``lane``, #761) run side by side: paired per lane
+    turns, started = [], {}
+    for r in rows:
+        lane = str(r.get("lane") or "plan")
+        if r.get("kind") == "plan_start":
+            started[lane] = r["ts"]
+        elif r.get("kind") == "applied" and lane in started:
+            turns.append((started.pop(lane), game_hours(r.get(key)), lane))
+    turns.sort(key=lambda t: t[0])
+    out = {"urgent": [], "other": [], "unanswered": 0,
+           "reflex": sum(1 for r in rows if r.get("kind") == "reflex")}
+    for r in rows:
+        if r.get("kind") != "wake":
+            continue
+        at = game_hours(r.get(key))
+        if at is None:
+            continue
+        urgent = urgent_wake(r)
+        # an urgent turn answers urgent wakes only; the rest wait for the planner's
+        done = next((hours for start, hours, lane in turns
+                     if start >= r["ts"] and hours is not None and (urgent or lane == "plan")), None)
+        if done is None:
+            out["unanswered"] += 1
+            continue
+        out["urgent" if urgent else "other"].append(float(max(0, done - at)))
+    return out
+
+
 def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[dict] | None = None) -> dict:
     """The figures of one country's run. ``rows``: timeline.jsonl; ``usage``: usage.jsonl;
     ``decisions``: decisions.jsonl."""
@@ -232,6 +295,8 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
     # from a wake to its orders: the game hours that passed (what a turn costs when not held)
     react, wake = [], None
     for r in rows:
+        if r.get("lane"):
+            continue                             # an urgent turn's rows: counted per wake below
         if r.get("kind") in ("wake", "plan_start") and wake is None:
             wake = game_hours(r.get(key))
         elif r.get("kind") == "applied":
@@ -239,6 +304,8 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
             if wake is not None and now is not None and now >= wake:
                 react.append(float(now - wake))
             wake = None
+
+    per_wake = reactions(rows, key)
 
     by_reason: dict[str, list[float]] = defaultdict(list)
     for h in holds:
@@ -251,7 +318,8 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         tokens += sum(int(u.get(k) or 0) for k in ("input", "cache_read", "cache_write", "output"))
         out_tokens += int(u.get("output") or 0)
         errors += 1 if (u.get("error") or u.get("timed_out")) else 0
-    decided = [r for r in rows if r.get("kind") == "decided"]
+    urgent_turns = [r for r in rows if r.get("kind") == "decided" and r.get("lane")]
+    decided = [r for r in rows if r.get("kind") == "decided" and not r.get("lane")]
     # a paced hold (pace.PacedHold, #647) writes a skip row for a decision it did not hold for;
     # the early call and the turn's own are two rows for one decision, so the turn's is counted
     skipped: dict[str, int] = defaultdict(int)
@@ -279,6 +347,12 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "own_pauses": _stats([h.seconds for h in holds if h.own]),
         "by_reason": {k: _stats(v) for k, v in sorted(by_reason.items(), key=lambda kv: -sum(kv[1]))},
         "react_game_hours": _stats(react), "unheld": dict(skipped),
+        "react_urgent_hours": _stats(per_wake["urgent"]), "react_other_hours": _stats(per_wake["other"]),
+        "wakes_unanswered": per_wake["unanswered"], "reflex_wakes": per_wake["reflex"],
+        "plan_wait_s": _stats([r["wait_s"] for r in decided if isinstance(r.get("wait_s"), (int, float))]),
+        "plan_stalls": sum(1 for r in rows if r.get("kind") == "plan_stall"),
+        "urgent_turns": {"seconds": _stats([r.get("seconds") or 0.0 for r in urgent_turns]),
+                         "timed_out": sum(1 for r in urgent_turns if r.get("timed_out"))},
         "model_s": {f"{role} ({model})": _stats(v) for (role, model), v in sorted(roles.items())},
         "planner": {"turns": len(decided), "seconds": _stats([r.get("seconds") or 0.0 for r in decided]),
                     "timed_out": sum(1 for r in decided if r.get("timed_out")),
@@ -290,7 +364,8 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "per_game_year": ({"plan_turns": round(len(decided) / years, 1), "holds": round(len(ours) / years, 1),
                            "desk_answers": round(sum(desk.values()) / years, 1)} if years else {}),
         "desk_answers": dict(desk),
-        "target": {"held_share": TARGET_HELD_SHARE, "hold_max_s": TARGET_HOLD_MAX_S},
+        "target": {"held_share": TARGET_HELD_SHARE, "hold_max_s": TARGET_HOLD_MAX_S,
+                   "urgent_median_h": TARGET_URGENT_MEDIAN_H},
     }
 
 
@@ -326,6 +401,10 @@ def verdict(m: dict) -> list[str]:
     if m["longest_s"] > TARGET_HOLD_MAX_S:
         out.append(f"longest hold {m['longest_s']:.0f} s ({m['over_target']} over the target), target "
                    f"at most {TARGET_HOLD_MAX_S:.0f} s")
+    urgent = m.get("react_urgent_hours") or {}
+    if urgent.get("n") and urgent["median"] > TARGET_URGENT_MEDIAN_H:
+        out.append(f"urgent wakes answered after a median of {urgent['median']:g} game hours, target "
+                   f"at most {TARGET_URGENT_MEDIAN_H:g}")
     return out
 
 
@@ -357,10 +436,31 @@ def text(rep: dict[str, dict]) -> str:
                          + ", ".join(f"{k} {v}" for k, v in sorted(m["unheld"].items())) + ")")
         if m["react_game_hours"]["n"]:
             lines.append(_line("game hours from a wake to its orders applied", m["react_game_hours"], "h"))
+        if m["react_urgent_hours"]["n"] or m["react_other_hours"]["n"] or m["reflex_wakes"]:
+            lines.append("  the same per wake, to the orders of the turn that answered it:")
+            if m["react_urgent_hours"]["n"]:
+                lines.append("  " + _line("urgent wakes", m["react_urgent_hours"], "h")
+                             + f" (target: median at most {TARGET_URGENT_MEDIAN_H:g} h)")
+            else:
+                lines.append("    urgent wakes: none")
+            if m["react_other_hours"]["n"]:
+                lines.append("  " + _line("other wakes", m["react_other_hours"], "h"))
+            if m["reflex_wakes"]:
+                lines.append("    urgent alerts a rule of the plan answered with no hold: "
+                             f"{m['reflex_wakes']}")
+            if m["wakes_unanswered"]:
+                lines.append(f"    wakes no turn applied orders after: {m['wakes_unanswered']}")
+        if m["plan_wait_s"]["n"] and (m["plan_wait_s"]["max"] >= 5 or m["plan_stalls"]):
+            lines.append(_line("planning turns, seconds between the start and the model call",
+                               m["plan_wait_s"])
+                         + f"; {m['plan_stalls']} over 20 s")
         p = m["planner"]
         if p["turns"]:
             lines.append(_line("planning turns, model seconds", p["seconds"])
                          + f"; {p['timed_out']} timed out; largest context {p['context_tokens_max']} tokens")
+        if m["urgent_turns"]["seconds"]["n"]:
+            lines.append(_line("urgent turns, model seconds", m["urgent_turns"]["seconds"])
+                         + f"; {m['urgent_turns']['timed_out']} cut at the deadline")
         if m["model_s"]:
             lines.append("  model seconds per turn, by role (model):")
             lines += ["  " + _line(k, v) for k, v in m["model_s"].items()]

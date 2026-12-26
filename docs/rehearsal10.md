@@ -803,3 +803,39 @@ hand: none. Clauses: #641 doctrines, with the evidence below. Grade: pass when b
 2. **Clear gives it back.** Before the pick, give `{"doctrine": "new_mobile_warfare", "level":
    "clear"}`. Pass: the next save has `llmb_w_doctrine_<row>` at 0 for that row (the row is in
    the installed mod's `llmb_steer_rows.json`). Fail: it keeps 1.
+
+### Focus and doctrines by command (#725)
+
+Joins **S2** (the probe game), after the DLL block of #542/#537/#502, with the same `P`
+(`scripts/cmdpost.py`). The three layouts (`CSetNationalFocusCommand`,
+`CUnlockGrandDoctrineCommand`, `CUnlockSubDoctrineCommand`) are `static`: read from the 1.20.2.1
+executable, never posted into a game. They are `"mode": "named"`: the DLL finds the focus and the
+doctrines by name in the game's own tables on the main thread, so a post needs `check=wrapper`.
+Nothing is clicked or typed into the game.
+
+**Launch.** S2's command as written, with this branch's DLL or later: `llmb_cmd.log` says
+`llmb_cmd named objects`. Pause before each step (`P clock pause`) and take the save each step
+names with `P clock save`. `<HAI>` is HAI's tag index (as in the #502 block). The focus ids come
+from the save's `focus={ ... }` block of HAI and its tree in `common/national_focus`; the
+experience from the country's `experience_status`.
+
+**By hand (the person).** None.
+
+| step | post | clause | evidence that closes it |
+|---|---|---|---|
+| F1 | `P --need-wrapper --allow-static layout CSetNationalFocusCommand country=<HAI> focus=<a focus HAI can take now, slot free>`, then one game day, `P clock save` | #725 live (a posted focus starts) | `posted=1\|guard=0\|check=wrapper`; the save's HAI `focus={ current=<that focus> }`, its progress started. The focus window, if open, shows it |
+| F2 | the same with `focus=<a focus of HAI's tree whose prerequisite is not completed>` | #725 live (the guard refuses a bad post) | `posted=0\|guard=1`, no crash, the next save still has F1's focus running |
+| F3 | the same with `focus=GER_rhineland` (another tree) and `focus=no_such_focus` | #725 live (tree mismatch; unknown name) | the first `posted=0\|guard=1`; the second `refused\|...\|the first name finds nothing in the game`; no crash, F1's focus still running |
+| D1 | `P --need-wrapper --allow-static layout CUnlockGrandDoctrineCommand country=<HAI> doctrine=<a land grand doctrine>` with HAI's army experience at or above its `xp_cost` after reductions | #725 live (a posted doctrine is taken, experience charged) | `posted=1\|guard=0`; the next save's top-level `doctrine` block has the grand doctrine in HAI's land folder, and `army_experience` lower by the cost the screen shows |
+| D2 | `P --need-wrapper --allow-static layout CUnlockSubDoctrineCommand country=<HAI> folder=land track=0 doctrine=<a subdoctrine of D1's grand doctrine's first track>` | #725 live (subdoctrine by command) | `posted=1\|guard=0`; the save has it in track 0, experience charged |
+| D3 | D1 again for the naval folder with HAI's navy experience below the cost; D2 with `track=1` and a subdoctrine of track 0 | #725 live (the guard refuses without the experience or on the wrong track) | both `posted=0\|guard=1`, no crash, nothing new in the next save's doctrines |
+
+**Through the routes.** S1 with `--command-route focus-unproven,doctrines-unproven` (or a
+control profile with `focus=command`, `doctrines=command` and `unproven=focus,doctrines`) and the
+DLL: `deliver.jsonl` has the LLM's focus picks and `set_doctrine` orders as `live` with
+`taken by the ... command` text, and none of them also went through the mod's route.
+
+**What a pass moves.** F1-F3 move `CSetNationalFocusCommand` to `confirmed`; D1-D3 move both
+doctrine layouts. After that `--command-route focus,doctrines` posts without the `-unproven`
+words. A crash at any step: keep the crash folder, the last `llmb_cmd.log` lines and the recipe,
+and stop the section; the layout goes to `unsafe`.
