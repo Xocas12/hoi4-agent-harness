@@ -1173,12 +1173,6 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
-    from . import control_profile as CP
-
-    profile = _control_profile(args, say)
-    CP.save(run_dir, profile)
-    for line in CP.describe(profile):
-        say(line)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
