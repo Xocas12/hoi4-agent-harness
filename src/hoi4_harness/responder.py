@@ -4614,6 +4614,10 @@ class LiveLink:
         self.mod_dir, self.run_dir = Path(mod_dir), Path(run_dir)
         self.save = Path(save) if save else None
         self.poll_s = poll_s
+        #: How long to wait after an attach finds no live game before reading pids.json again.
+        #: An attribute so a test can shorten it: a relaunch the rig writes just after a failed
+        #: attach used to wait the full 5 s, which is as long as the test waited for it.
+        self.retry_s = 5.0
         self._starter = starter
         self._log = log or (lambda message: None)
         self.session = None
@@ -4718,7 +4722,7 @@ class LiveLink:
         while not self._stop.is_set():
             if self.session is None:
                 if not self.attach():
-                    self._stop.wait(5.0)
+                    self._stop.wait(self.retry_s)
                     continue
             try:
                 gone = self._game_gone()

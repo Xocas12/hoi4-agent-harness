@@ -270,6 +270,10 @@ def test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relau
                     starter=starter, log=said.append)
     (tmp_path / "game.log").write_text("", encoding="utf-8")
     link.poll_s = 0.01
+    # The link may notice the crash before the relaunch's pids.json row is written (a slow CI
+    # runner does): its attach then finds only the dead PID and waits retry_s before reading the
+    # file again. Left at 5 s, that wait alone used up the 5 s deadline below.
+    link.retry_s = 0.01
     link.start()
     try:
         deadline = time.monotonic() + 5
@@ -286,6 +290,44 @@ def test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relau
     assert getattr(link.session, "mem", None) is procs[200]     # the exited PID is skipped
     assert procs[100].closed
     assert any("has exited" in line for line in said)
+
+
+def test_324_a_relaunch_written_after_the_link_found_no_live_game_is_attached_within_retry_s(
+        tmp_path):
+    """The CI flake of the test above, made deterministic: the link sees the crash, its attach
+    finds only the dead PID in pids.json and gives up, and only then does the rig write the
+    relaunch's row. The next attach must come retry_s later, not after a fixed 5 s."""
+    pids = _pids(tmp_path, 100)
+    procs = {100: _Proc(), 200: _Proc()}
+    said: list[str] = []
+
+    def starter(*, pid, **kw):
+        return memchannel.Session.start(pid=pid, opener=lambda p: procs[p], threaded=False, **kw)
+    link = LiveLink("SOV", pid_files=[pids], save_dir=tmp_path, game_log=tmp_path / "game.log",
+                    mod_dir=tmp_path, run_dir=tmp_path / "run", save=_save(tmp_path),
+                    starter=starter, log=said.append)
+    (tmp_path / "game.log").write_text("", encoding="utf-8")
+    link.poll_s = 0.01
+    link.retry_s = 0.05
+    link.start()
+    try:
+        deadline = time.monotonic() + 5
+        while getattr(link.session, "mem", None) is not procs[100] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert link.session.mem is procs[100]
+        procs[100]._alive = False                        # the game crashed
+        deadline = time.monotonic() + 5                  # wait for the failed attach CI hit
+        while not any("not attached: PID 100 has exited" in line for line in said) \
+                and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert any("not attached: PID 100 has exited" in line for line in said)
+        _pids(tmp_path, 100, 200)                        # only now: the relaunch's row
+        deadline = time.monotonic() + 2                  # well under the old fixed 5 s wait
+        while getattr(link.session, "mem", None) is not procs[200] and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        link.stop()
+    assert getattr(link.session, "mem", None) is procs[200]
 
 
 def test_324_two_countries_whose_mailboxes_sit_side_by_side_are_rejected_without_a_write(tmp_path):
