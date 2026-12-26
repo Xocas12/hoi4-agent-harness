@@ -354,6 +354,9 @@ class FrontDesk:
             self.tag, run_dir, post=tactical.post_via(command) if command is not None else None,
             divisions=divisions or (lambda: None), layer=layer, per_hour=per_hour, log=self.log,
             saved=lambda: self.book.save())
+        # #798: a command route with ``hold = False`` (nohold=micro) has no hold pass
+        if command is not None and getattr(command, "hold", True) is False:
+            self.controller.hold_hours = 0
         self.book = Book(run_dir)
         self._lock = threading.RLock()
 
@@ -828,7 +831,9 @@ class FrontDesk:
         with self._lock:
             return [i for i in self.book.intents if i.route == "command" and i.status == "done"
                     and i.action in tactical.UNIT_ACTIONS and i.to_state is not None and i.ordered
-                    and (hour is None or i.hour is None or hour - int(i.hour) <= tactical.HOLD_HOURS)]
+                    and self.controller.hold_hours > 0
+                    and (hour is None or i.hour is None
+                         or hour - int(i.hour) <= self.controller.hold_hours)]
 
     def tick(self, hour: int | None = None) -> list[dict]:
         """Give the controller its pass for in-game ``hour`` (default: the clock's). An intent

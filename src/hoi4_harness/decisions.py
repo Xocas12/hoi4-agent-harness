@@ -330,6 +330,8 @@ class Question:
     handle: Callable[[dict], list] = field(compare=False)
     #: called with the reason when no usable answer came
     failed: Callable[[str], None] | None = field(compare=False, default=None)
+    #: False: asked with the game running (an answer for an event's next firing, #667).
+    hold: bool = field(compare=False, default=True)
 
 
 def fire_ids(text: str) -> list[str]:
@@ -629,6 +631,9 @@ class Desk:
         self.answers: dict[str, int] = {}
         self.every_time: dict[str, int] = {}
         self.asked_events: set[str] = set()
+        #: Event ids the game's AI answered with no answer standing, asked once each for their
+        #: next firing (#667).
+        self.asked_after: set[str] = set()
         # the steered kinds
         self.diplo: dict[tuple[str, str], str] = {}
         #: ``() -> {(target, action): answer} | None``: the answers the loaded save holds
@@ -733,6 +738,7 @@ class Desk:
         self.answers.clear()
         self.every_time.clear()
         self.asked_events.clear()
+        self.asked_after.clear()
         self.diplo.clear()
         self.diplo_seeded = False
         self.mix.clear()
@@ -993,6 +999,7 @@ class Desk:
 
         before = set(self.windows.expected)
         self.windows.feed(lines, self.index)
+        unanswered: dict[str, int] = {}
         for line in lines:
             m = _TAKEN.search(line)
             if not m or m["tag"] != self.tag:
@@ -1005,10 +1012,76 @@ class Desk:
             else:
                 self.record("events", f"{ident}: option {n} taken by the game's AI (no answer stood)",
                             event=ident, option=n, llm=None, followed=None)
+                if ident not in self.every_time:
+                    unanswered.setdefault(ident, n)
             if ident in self.every_time:
                 self._post_events({ident: self.every_time[ident]}, "answered every time")
+        if unanswered:
+            self.answer_afterwards(unanswered)
         if set(self.windows.expected) - before:
             self.expect_events()
+
+    def answer_afterwards(self, taken: dict[str, int]) -> None:
+        """Events the game's AI just answered with no answer standing (#667): one question, with
+        the game running, that stores an answer for their next firing (``every_time``). Asked once
+        per event id; an event that fires only once costs one question and changes nothing. At
+        speed 5 nobody can be asked before the game's timeout: in rehearsal 10 S1 the AI took all
+        49 events that fired for GER, and many ids fire again (news, repeated country events)."""
+        if not self.on("events"):
+            return
+        try:
+            events = self.windows.bind(self.index)
+            catalog = events.catalog if events is not None else {}
+        except Exception:  # noqa: BLE001 - no event files: nothing to answer
+            events, catalog = None, {}
+        batch: dict[str, int] = {}
+        for ident, n in taken.items():
+            event = catalog.get(ident)
+            if event is None or event.hidden or len(event.options) < 2:
+                continue
+            if ident in self.asked_after or ident in self.every_time:
+                continue
+            batch[ident] = n
+            if len(batch) >= EVENTS_PER_QUESTION:
+                break
+        if not batch:
+            return
+        self.asked_after.update(batch)
+        parts = []
+        for ident, n in batch.items():
+            view = events.view(ident) if events is not None else {}
+            parts.append(f"## {ident} (fired just now; the game's AI took option {n})\n"
+                         + _cut(json.dumps(view, default=str), 2500))
+        prompt = ("DECISION: events, for next time. These events fired for your country and the "
+                  "game's AI answered them before you could. They may fire again. Choose the option "
+                  "you want each time they fire from now on, by its number; the game takes it the "
+                  "moment the event opens.\n\n" + "\n\n".join(parts)
+                  + "\n\nAnswer with the JSON object {\"answers\": [{\"event\": \"<id>\", "
+                    "\"option\": <n>, \"why\": \"...\"}]}.")
+
+        def handle(answer: dict) -> list:
+            rows = answer.get("answers")
+            if not isinstance(rows, list):
+                raise DecisionError("no answers list")
+            chosen: dict[str, int] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                ident = str(row.get("event") or "")
+                try:
+                    n = int(row.get("option"))
+                except (TypeError, ValueError):
+                    continue
+                if ident in batch and n >= 1:
+                    chosen[ident] = n
+            if not chosen:
+                raise DecisionError("no usable answer")
+            self.every_time.update(chosen)
+            return [("events", {"name": "answer_events", "arguments": {"events": chosen}},
+                     "for the next firing: " + "; ".join(f"{k}: {v}" for k, v in chosen.items()),
+                     chosen)]
+
+        self._put("events", "events-after:" + ",".join(sorted(batch)), prompt, handle, hold=False)
 
     def _expected(self) -> dict[str, str]:
         """event id -> why it is expected, for the events not answered or asked yet."""
@@ -1378,16 +1451,17 @@ class Desk:
 
     # --- asking -------------------------------------------------------------------------------
 
-    def _put(self, kind: str, key: str, prompt: str, handle, failed=None) -> None:
+    def _put(self, kind: str, key: str, prompt: str, handle, failed=None, hold: bool = True) -> None:
         with self._lock:
             # the newest question for a key replaces a waiting one (it knows more); the old one
             # stays in the heap and is skipped in step (#477 review)
             self._seq += 1
             self._queued[key] = self._seq
-            self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed))
+            self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed,
+                                     hold))
         # The clock stops where the question arises, not when its turn comes (#481). A question
         # the hourly budget keeps waiting does not hold the game meanwhile.
-        if self.clock_hold is not None and self._budget_ok():
+        if hold and self.clock_hold is not None and self._budget_ok():
             self._early_hold(f"decision: {kind}")
 
     def _early_hold(self, why: str | None) -> None:
@@ -1438,7 +1512,7 @@ class Desk:
         prompt = (f"Game date {self.date or 'unknown'}.\n" + (context + "\n\n" if context else "")
                   + q.prompt)
         hold = self.clock_hold
-        if hold is None:
+        if hold is None or not q.hold:
             return self._answer(q, prompt)
         hold.begin(f"decision: {q.kind}")     # the game clock waits for the answer (#481)
         try:
@@ -1481,7 +1555,7 @@ class Desk:
                 lines = []
             if lines:
                 self.feed(lines)
-        if self.clock_hold is not None and orders:
+        if self.clock_hold is not None and orders and q.hold:
             self.clock_hold.applying()        # the mod reads orders on the hourly tick
         for kind, order, note, value in orders:
             got = self._deliver(kind, order, note)
