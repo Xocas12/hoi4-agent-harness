@@ -632,7 +632,7 @@ def test_502_the_dll_builds_both_commands_from_the_messages_cmdchannel_packs(tmp
     assert [acks[n].refused for n in (2, 3, 4, 5, 6, 7)] == [
         "no such pending event", "the pending event is another country's",
         "the pending event's event has no handle", "the pending event has no event or no scope",
-        "bad event recipe", "an event or an action, not both, and not a factory"]
+        "bad event recipe", "one of event, action or named, and not a factory"]
     assert "malformed recipe" in acks[8].refused
     assert (acks[9].posted, acks[9].guard) == (False, True)
     assert (acks[10].posted, acks[10].check) == (True, "wrapper")

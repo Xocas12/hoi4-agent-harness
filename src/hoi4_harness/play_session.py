@@ -63,6 +63,14 @@ READY_PER_EXTRA_COUNTRY_S = 150.0
 RESPONDER_STOP_S = 10.0
 
 
+def _size(path: Path) -> int:
+    """A file's size in bytes; 0 when it is not there yet."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def ready_cap(countries: int) -> float:
     return READY_CAP_S + READY_PER_EXTRA_COUNTRY_S * max(0, countries - 1)
 #: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
@@ -636,6 +644,10 @@ class Session:
              "user_dir": str(self.user_dir),
              "command_dll": str(self.command_dll) if self.command_dll else None,
              "continue_save": self.continue_save,
+             # where this launch's lines start in each chat.out (appended across launches): the
+             # grader reads a leg's own span (rehearsal_grade.Run.chat_out)
+             "chat_out_at": {tag.upper(): _size(self.dir / tag.lower() / "chat.out")
+                             for tag in self.ais},
              "started": time.time()}, indent=2),
             encoding="utf-8")
         if self.vanilla:

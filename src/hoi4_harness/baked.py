@@ -400,6 +400,10 @@ class Delivery:
         self.probe_listeners: list = []
         #: item id -> the Delivered a queued order settled to (read by the quick path).
         self._settled: dict[str, Delivered] = {}
+        #: order name -> a command route that carries it instead (#725: ``set_doctrine`` at
+        #: ``doctrines=command``, deskcmd.DoctrineRoute). The route gets the order and the rule and
+        #: falls back to :meth:`deliver_mod` itself; empty: every order takes the mod's route.
+        self.command_routes: dict = {}
         self.queue = None
         if queue and enabled:
             from .live_queue import LiveQueue
@@ -439,6 +443,13 @@ class Delivery:
         return self.why_not_live() is None
 
     def deliver(self, order: dict, rule: str | None = None) -> Delivered:
+        route = self.command_routes.get(str((order or {}).get("name") or ""))
+        if route is not None:
+            return route(order, rule)
+        return self.deliver_mod(order, rule)
+
+    def deliver_mod(self, order: dict, rule: str | None = None) -> Delivered:
+        """The mod's route: the live channel, or the plan."""
         from . import live_routes
 
         name = str((order or {}).get("name") or "?")
