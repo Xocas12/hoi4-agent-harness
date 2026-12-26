@@ -35,6 +35,7 @@ as every live order is.
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import re
@@ -42,6 +43,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 KINDS: tuple[str, ...] = ("focus", "events", "diplomacy", "production", "prototypes")
@@ -299,6 +301,8 @@ EARLY_KEPT = 64
 FOCUS_FAILURES = 3
 #: Game days a standing pick may go unstarted with the slot empty before it is asked again.
 FOCUS_STUCK_DAYS = 3
+#: Game days a focus the game did not start after a pick is not offered again (#615).
+FOCUS_COOLING_DAYS = 60
 #: Game days the focus question waits for a picture of this game's focuses (#546): a save of
 #: the running game, or the save it was started from. Past it the question is asked with what is
 #: known, and says that the completed focuses are not known.
@@ -403,12 +407,24 @@ def prototype_choices(view) -> dict[str, list[str]]:
     return out
 
 
-def save_focus(path: Path, tag: str) -> tuple[list[str], str | None] | None:
-    """``(completed focuses, current focus)`` of ``tag`` in a text save, from its own ``focus``
-    block alone (no parse of the whole save, which takes seconds); None when the save cannot be
+class FocusPicture(tuple):
+    """``(completed, current)`` as a save shows them, with the running focus's ``progress``
+    (days done) and the save's date ``saved`` ("YYYY-MM-DD"); both None when not known (#629)."""
+
+    def __new__(cls, completed, current, progress=None, saved=None):
+        self = super().__new__(cls, (completed, current))
+        self.progress, self.saved = progress, saved
+        return self
+
+
+def save_focus(path: Path, tag: str) -> FocusPicture | None:
+    """``(completed focuses, current focus)`` (a :class:`FocusPicture`) of ``tag`` in a text save,
+    from its own ``focus`` block alone (no parse of the whole save, which takes seconds);
+    None when the save cannot be
     read or has no block for the country. A country with no ``focus`` block has completed
     none and runs none."""
     from . import industry_save as isave
+    from .adapters.savegame import save_date
 
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -422,11 +438,17 @@ def save_focus(path: Path, tag: str) -> tuple[list[str], str | None] | None:
         return None
     block = isave.find(text, "focus", 2, own[0], own[1])
     if block is None:
-        return [], None
+        return FocusPicture([], None)
     node = isave.parse(text, block[0] + 1, block[1])
     completed = [str(v) for v in isave.every(node, "completed") if isinstance(v, str)]
     current = isave.get(node, "current")
-    return completed, (str(current) if isinstance(current, str) and current else None)
+    try:
+        progress = float(isave.get(node, "progress"))
+    except (TypeError, ValueError):
+        progress = None
+    dated = re.search(r'(?m)^date="?([\d.]+)', text[:2000])
+    return FocusPicture(completed, str(current) if isinstance(current, str) and current else None,
+                        progress, save_date(dated.group(1)) if dated else None)
 
 
 class GameFocus:
@@ -456,6 +478,11 @@ class GameFocus:
         #: the save the picture before the first save of this game came from (a name), or why none
         self.source = ""
 
+    @property
+    def stale(self) -> bool:
+        """The watch still holds the save of a timeline that was left (``reloaded``)."""
+        return self._stale is not None
+
     def __call__(self) -> tuple[list[str], str | None] | None:
         got = self.watch() if self.watch is not None else None
         if got is not None and self._stale is not None and \
@@ -464,7 +491,8 @@ class GameFocus:
         if got is not None:
             self._stale = None
             self.source = "the newest save of this game"
-            return list(got[0] or []), got[1] or None
+            return FocusPicture(list(got[0] or []), got[1] or None,
+                                getattr(got, "progress", None), getattr(got, "saved", None))
         day = self.loaded() if self.loaded is not None else None
         if not day:
             self.source = "no save of this game read and the game not loaded yet"
@@ -529,11 +557,12 @@ class Desk:
     responder's baked.Delivery (the mod route); ``routes`` swaps it per kind (routes_for).
     ``look(view, id) -> dict``: the game's screens. ``focus_state()
     -> (completed, current)``: from the newest save. ``context() -> str``: put before each
-    question (the country's situation)."""
+    question (the country's situation). ``bypassed() -> {focus id}``: the focuses whose bypass holds."""
 
     def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
                  focus_state=None, context=None, run_dir: Path | None = None, log=None,
-                 clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None):
+                 clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None,
+                 bypassed=None):
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
@@ -544,6 +573,10 @@ class Desk:
         self.routes.update(routes or {})
         self.index, self.look_fn = index, look
         self.focus_state_fn, self.context_fn = focus_state, context
+        #: ``() -> {focus id}``: the focuses whose bypass holds on the newest save (#615)
+        self.bypassed_fn = bypassed
+        #: focus id -> the day it was found not started after a pick (#615)
+        self.refused: dict[str, str] = {}
         self.run_dir = Path(run_dir) if run_dir else None
         self._log = log or (lambda message: None)
         self.clock = clock
@@ -562,6 +595,10 @@ class Desk:
         self.focus_day = ""
         self.pick: str | None = None
         self.pick_day = ""
+        #: the live queue's item id of the pick's order while it waits there: not in the game yet
+        self.pick_item: str | None = None
+        #: ``(focus id, "YYYY-MM-DD")``: the focus a save showed running, and the day it ends (#629)
+        self.running: tuple[str, str] | None = None
         self.focus_failures = 0
         self.released = False
         self.synced = False             # the focus picture matches the game (a save or a line)
@@ -572,6 +609,8 @@ class Desk:
         self.focus_unknown_ok = False
         self._tail: LogTail | None = None
         self.seen_done: list[str] = []
+        #: the completed focuses of the last picture read (``_note_reopened``)
+        self.pictured: set[str] = set()
         # events
         from .event_steer import Windows
 
@@ -625,10 +664,7 @@ class Desk:
         if self.on("focus"):
             self._wait("the game has started")
             if self.focus_state_fn is not None and self.current is None:
-                got = self._picture()
-                self.current = (got[1] or None) if got else None
-                # WorldWatch says ([], None) before it has read a save: that is not a picture
-                self.synced = bool(got and (got[0] or got[1]))
+                self._read_running(self._picture())
             self._ask_focus("the game has started")
         self.month()
 
@@ -664,10 +700,13 @@ class Desk:
         save has its own variables), so everything is asked and sent again."""
         self.current, self.focus_day, self.pick, self.pick_day = None, "", None, ""
         self.synced = False
+        self.pick_item, self.running = None, None
         self.released, self.focus_failures = False, 0
         self.focus_waiting, self.focus_waiting_day = None, ""
         self.focus_unknown_ok = False
         self.seen_done.clear()
+        self.refused.clear()
+        self.pictured = set()
         # the watch still holds the left timeline's save: not this timeline's picture (#546)
         reloaded = getattr(self.focus_state_fn, "reloaded", None)
         if reloaded is not None:
@@ -700,6 +739,10 @@ class Desk:
     def _day(self) -> None:
         if not self.on("focus") or self.released:
             return
+        if self.running is not None and self.running[0] == self.current \
+                and days_between(self.date, self.running[1]) > 0:
+            self.focus_day = self.date      # the save says the slot is busy, lines or not (#629)
+            return
         if days_between(self.focus_day, self.date) < 2:
             return
         # A whole day with no focus line of ours: the slot is empty.
@@ -707,12 +750,15 @@ class Desk:
             self.seen_done.append(self.current)
             self.record("focus", f"{self.current} completed")
             self.current = None
-        stuck = (self.pick and days_between(self.pick_day or self.date, self.date) >= FOCUS_STUCK_DAYS
+        # a pick still in the live queue has not reached the game: not judged (#629)
+        stuck = (self.pick and not self.pick_item
+                 and days_between(self.pick_day or self.date, self.date) >= FOCUS_STUCK_DAYS
                  and days_between(self.focus_day, self.date) > FOCUS_STUCK_DAYS)
         if stuck:
             note = (f"{self.pick} was picked {days_between(self.pick_day, self.date)} days ago and "
                     "has not started: the game does not allow it now")
             self.record("focus", "pick not started", why=note, focus=self.pick)
+            self.refused[self.pick] = self.date
             self.pick = None
             self._ask_focus(note)
         elif not self.pick and self.focus_waiting is None:
@@ -734,6 +780,7 @@ class Desk:
             self._ask_focus(f"{fid} is running")
             return
         self.synced = True
+        self.refused.pop(fid, None)          # the game started it after all
         if self.current:
             self.seen_done.append(self.current)
         self.current = fid
@@ -742,7 +789,7 @@ class Desk:
                                                  ": the LLM's pick" if followed
                                                  else f", not the LLM's pick {self.pick}"),
                     focus=fid, pick=self.pick, followed=followed)
-        self.pick, self.pick_day = None, ""
+        self.pick, self.pick_day, self.pick_item = None, "", None
         self._ask_focus(f"{fid} has just started")
         if self.on("events"):
             self.expect_events()
@@ -767,13 +814,61 @@ class Desk:
         except Exception:  # noqa: BLE001 - not known
             return None
 
+    def _read_running(self, got) -> None:
+        """Take the running focus from a save's picture: after a start or a load the slot is not
+        empty, and with the save's ``progress`` it is known until when (#629)."""
+        self.current = (got[1] or None) if got else None
+        # WorldWatch says ([], None) before it has read a save: that is not a picture
+        self.synced = bool(got and (got[0] or got[1]))
+        self.running = None
+        progress, saved = getattr(got, "progress", None), getattr(got, "saved", None)
+        cost = getattr(self._focuses().get(self.current), "cost", None) if self.current else None
+        if progress is None or not saved or not cost:
+            return
+        left = math.ceil(cost * 7 - progress)
+        if left > 0:
+            end = date.fromisoformat(saved) + timedelta(days=left)
+            self.running = (self.current, end.isoformat())
+
     def _done(self) -> list[str]:
         got = self._picture()
         done = list(got[0] or []) if got else []
         return [*done, *[f for f in self.seen_done if f not in done]]
 
+    def _refused(self) -> dict[str, str]:
+        """``{focus id: day}`` of the picks the game did not start, still cooling (#615)."""
+        self.refused = {fid: day for fid, day in self.refused.items()
+                        if days_between(day, self.date or day) < FOCUS_COOLING_DAYS}
+        return self.refused
+
+    def _bypassed(self) -> set[str]:
+        if self.bypassed_fn is None:
+            return set()
+        try:
+            return set(self.bypassed_fn() or ())
+        except Exception:  # noqa: BLE001 - not judged: nothing is left out
+            return set()
+
+    def _note_reopened(self, completed: list[str]) -> None:
+        """The game can take a completed focus back (``uncomplete_national_focus``: rehearsal 10's
+        GER replaced an inner circle advisor, and ``GER_ascension_of_speer`` could be taken
+        again). A focus an earlier picture listed and this one does not is recorded as open again,
+        so the run shows why it was offered (#546)."""
+        done = set(completed)
+        if not done:
+            return                      # a picture with no list says nothing
+        for fid in sorted(self.pictured - done):
+            if fid in self.seen_done:
+                self.seen_done.remove(fid)
+            self.record("focus", f"{fid} is open again: the newest save no longer lists it as "
+                                 "completed", reopened=fid)
+        self.pictured = done
+
     def _ask_focus(self, reason: str) -> None:
-        known = self._picture() is not None
+        got = self._picture()
+        known = got is not None
+        if known:
+            self._note_reopened(list(got[0] or []))
         if not known:
             # #546: what is completed in this game is not known yet (no save of it read, the save
             # it was started from not found): a focus the game finished long ago would be offered,
@@ -792,15 +887,24 @@ class Desk:
             self.focus_unknown_ok = True
             reason = (f"{reason}; no save of this game was read in {FOCUS_PICTURE_DAYS} days, so the "
                       "completed focuses are not known: the game will not start one already done")
-        resumed = self.focus_waiting is not None
         self.focus_waiting, self.focus_waiting_day = None, ""
-        if resumed and known and self.current is None and not self.synced:
-            got = self._picture()             # what begin() could not read: the running focus
-            self.current = (got[1] or None) if got else None
-            self.synced = bool(got and (got[0] or got[1]))
+        if known and self.current is None and not self.synced:
+            # what begin() could not read, or a load emptied: the running focus (#629)
+            self._read_running(self._picture())
         focuses = self._focuses()
         current = self.current
         candidates = focus_candidates(focuses, self._done(), current) if focuses else []
+        refused, gone = self._refused(), self._bypassed()
+        left_out = ""
+        if refused:
+            left_out += ("Refused by the game: "
+                         + ", ".join(f"{fid} (picked, not started by {day})"
+                                     for fid, day in sorted(refused.items()))
+                         + ". Do not pick it again; pick another focus.\n")
+        skipped = [fid for fid in candidates if fid in gone and fid not in refused]
+        if skipped:
+            left_out += (f"Left out, bypassed (the game will not start them): {', '.join(skipped)}.\n")
+        candidates = [fid for fid in candidates if fid not in refused and fid not in gone]
         when = f"when {current} completes" if current else "now (your focus slot is empty)"
         listed = []
         for fid in candidates[:80]:
@@ -812,6 +916,7 @@ class Desk:
                   "Only the focus you choose will be started, and none until you choose.\n"
                   + ("Focuses whose prerequisites will be met (the game still checks each one's own "
                      "conditions when it starts):\n" + "\n".join(listed) + "\n" if listed else "")
+                  + left_out
                   + "Answer with the JSON object {\"focus\": \"<focus id>\", \"why\": \"...\"}.")
 
         def handle(answer: dict) -> list:
@@ -825,6 +930,12 @@ class Desk:
             if fid in self._done():
                 raise DecisionError(f"{fid} is completed already in this game: a completed focus "
                                     "cannot be taken again; pick one from the list")
+            if fid in self._refused():
+                raise DecisionError(f"{fid} was picked and the game did not start it: it is not "
+                                    "offered for now; pick another focus from the list")
+            if fid in self._bypassed():
+                raise DecisionError(f"{fid} is bypassed (its bypass condition holds): the game "
+                                    "will not start it; pick another focus from the list")
             if candidates and fid not in candidates:
                 raise DecisionError(f"{fid} cannot follow now: a prerequisite is missing or it is closed")
             return [("focus", {"name": "pick_focus", "arguments": {"focus": fid}},
@@ -1148,7 +1259,8 @@ class Desk:
 
     def settled(self, item, out) -> None:
         """Delivery's listener: a queued order settled. One that ended in the plan channel did
-        not reach the game: it leaves what stands, and the next question says so (#578)."""
+        not reach the game: it leaves what stands, and the next question says so (#578). A focus
+        pick that reached it is judged "not started" from this day on (#629)."""
         key = getattr(item, "id", item)
         with self._lock:
             waited = self._waiting.pop(key, None)
@@ -1159,9 +1271,17 @@ class Desk:
                 while len(self._early) > EARLY_KEPT:
                     self._early.pop(next(iter(self._early)))
                 return
-            if getattr(out, "channel", "") != "plan":
-                return
             kind, value = waited
+            lost = getattr(out, "channel", "") == "plan"
+            if kind == "focus":
+                if key != self.pick_item:
+                    return                  # a later pick stands
+                self.pick_item, self.pick_day = None, self.date
+                if not lost:
+                    return
+                self.pick = None            # asked again once the slot is empty
+            if not lost:
+                return
             text = getattr(out, "text", "") or "not delivered"
             if kind == "production":
                 equipment, n = value
@@ -1327,6 +1447,9 @@ class Desk:
                     and getattr(got, "item", None):
                 self._queued_order(got.item, kind, value)
             if kind == "focus":
+                if getattr(got, "channel", "") == "queued" and getattr(got, "item", None):
+                    self.pick_item = got.item
+                    self._queued_order(got.item, kind, value)
                 with self._lock:
                     # a focus question the catch-up read queued is answered by this pick
                     if self._queued.get("focus", 0) > seq_before:
@@ -1336,6 +1459,7 @@ class Desk:
     def _took(self, kind: str, value) -> None:
         if kind == "focus":
             self.pick, self.pick_day, self.focus_failures = value, self.date, 0
+            self.pick_item = None
             self.released = False       # a hold is on again: watch it (#477 review)
             _mark_state(self.run_dir, focus_hold_posted=True)
             if self.on("events"):

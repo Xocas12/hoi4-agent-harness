@@ -100,12 +100,13 @@ def test_play_session_with_two_ais_opens_on_everyone(tmp_path):
 # --- (2) a line to Everyone in a 1v1 --------------------------------------------------------------
 
 
-def test_a_person_line_to_everyone_wakes_the_only_llm():
+def test_a_person_line_to_everyone_wakes_the_sessions_llms():
     from hoi4_harness.chat import Message
 
     line = Message(1, 0, None, "person", "global", "shut up")
     assert wakes(line, "GER", ["GER"])
-    assert not wakes(line, "GER", ["GER", "SOV"])            # several LLMs: nobody
+    assert wakes(line, "GER", ["GER", "SOV"])                # several LLMs: each (#627)
+    assert not wakes(line, "GER", ["SOV", "ENG"])            # not one of them: nobody
     assert not wakes(line, "GER")                            # not known: nobody
     assert not wakes(Message(2, 0, None, "SOV", "global", "a long line to all"), "GER", ["GER"])
 

@@ -40,6 +40,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -2791,6 +2792,15 @@ class _LiveAdapter:
         return state
 
 
+def _where(exc: BaseException, frames: int = 3) -> str:
+    """``exc`` for ``tree_error``: type, message (cut) and the innermost frames, short enough
+    for the 300 characters the responder logs, and the same text for the same failure, so it
+    is logged once (#623: a bare "max() iterable argument is empty" named no line)."""
+    at = " < ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                    for f in reversed(traceback.extract_tb(exc.__traceback__)[-frames:]))
+    return f"{type(exc).__name__}: {str(exc)[:120]} [at {at}]"
+
+
 def held_observer(observer, held=None):
     """``observer`` (the OwnView's WorldObserver) for the world tree: unable to read a save (no
     second parse, even when a newer save appears on disk between two builds), but following what
@@ -2831,6 +2841,8 @@ def _follow(held) -> None:
 #: The tree's views written as files after each save (Track 1 item 9 / Track 2 write_views), so
 #: a plain Read reaches them: (view, id).
 TREE_VIEWS = (("odds", None), ("focus", None), ("event", None))
+#: A save younger than this may still be being written (WorldWatch.check's settle time).
+CATCH_UP_SETTLE_S = 5.0
 #: Seconds between two map redraws on live control changes (render_set skips unchanged images).
 MAP_REDRAW_SECONDS = 30.0
 
@@ -2962,7 +2974,7 @@ class GameSight:
             try:
                 tools.write_reference(args["out_dir"], me)
             except Exception as exc:  # noqa: BLE001 - the reference files are a help
-                self.tree_error = f"reference: {type(exc).__name__}: {exc}"
+                self.tree_error = f"reference: {_where(exc)}"
             self._share_tree_view(me, other)
         else:
             self.tree._observer = self._held
@@ -3006,7 +3018,7 @@ class GameSight:
                 self.tree_alerts = list(tree.alerts)
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
-                self.tree_error = f"{type(exc).__name__}: {exc}"
+                self.tree_error = f"{_where(exc)}"
             try:
                 from . import tools
 
@@ -3014,13 +3026,13 @@ class GameSight:
                 tools.write_views(tree.out, self.lookup, list(TREE_VIEWS),
                                   asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
-                self.tree_error = f"views: {type(exc).__name__}: {exc}"
+                self.tree_error = f"views: {_where(exc)}"
         self._write_factions()
         for listener in list(self.save_listeners):
             try:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
-                self.tree_error = f"listener: {type(exc).__name__}: {exc}"
+                self.tree_error = f"listener: {_where(exc)}"
 
     def _write_factions(self) -> None:
         world = getattr(self.watch, "world", None)
@@ -3059,12 +3071,13 @@ class GameSight:
                 self._maps_at = time.time()
                 tree._draw_maps()
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
-            self.tree_error = f"{type(exc).__name__}: {exc}"
+            self.tree_error = f"{_where(exc)}"
         return list(self.tree_alerts)
 
     def _catch_up(self) -> None:
-        """When the own picture is more than world_file.STALE_DAYS behind the game, read the
-        newest fitting save in a thread of its own (#612: a watch pass of two readers, a tree
+        """When a newer save is on disk while the watch is busy with an older one (#637), or the
+        own picture is more than world_file.STALE_DAYS behind the game, read the newest fitting
+        save in a thread of its own (#612: a watch pass of two readers, a tree
         build and the screens outlasts the monthly autosave under a running game, and nothing
         else read a newer save for the tree). The watch's own read of that save then reuses
         this one. A later log pass builds from it (held_observer)."""
@@ -3088,15 +3101,24 @@ class GameSight:
             state = self.own._state()
             date = _game_date(state)
             age = days_between(iso(world.date or ""), iso(date or ""))
-            if age is None or age <= STALE_DAYS:
+            stale = age is not None and age > STALE_DAYS
+            # An idle watch takes a new save itself within its poll; a busy one is minutes away.
+            reading = getattr(self.watch, "reading", None)
+            if not stale and reading is None:
                 return
             path = newest_save(observer.save_dir, date, observer.player)
             # None, or the save already held: a refresh would drop the old picture or do nothing.
-            if path is None or (str(path), path.stat().st_mtime) == observer._key:
+            if path is None:
+                return
+            mark = (str(path), path.stat().st_mtime)
+            if mark == observer._key:
+                return
+            # Not the save the watch is parsing now, nor one still being written.
+            if not stale and (mark == reading[:2] or time.time() - mark[1] < CATCH_UP_SETTLE_S):
                 return
             observer.refresh(state)
         except Exception as exc:  # noqa: BLE001 - the tree keeps the picture it has
-            self.tree_error = f"catch-up: {type(exc).__name__}: {exc}"
+            self.tree_error = f"catch-up: {_where(exc)}"
 
     def read_now(self) -> bool:
         """Read the newest save now, in this thread."""

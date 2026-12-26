@@ -73,6 +73,7 @@ class Country:
     volunteers_sent: int = 0
     volunteer_theatres: set[str] = field(default_factory=set)
     focus: str = ""
+    focus_progress: float | None = None
     completed: list[str] = field(default_factory=list)
     #: Spirits and laws (the save's ``ideas``), timed ones' days left, dynamic modifiers' values.
     ideas: list[str] = field(default_factory=list)
@@ -313,6 +314,11 @@ class _Reader:
             self.country(tag).ruling_party = _text(value)
         elif depth == 3 and path[2] == "focus" and key == "current":
             self.country(tag).focus = _text(value)
+        elif depth == 3 and path[2] == "focus" and key == "progress":
+            try:
+                self.country(tag).focus_progress = float(_text(value))
+            except ValueError:
+                pass
         elif depth == 3 and path[2] == "focus" and key == "completed":
             self.country(tag).completed.append(_text(value))
         # The spirits sit in the country's politics block (countries/SOV/politics/ideas).
@@ -1109,6 +1115,9 @@ class WorldWatch:
         self.listener_error: str | None = None
         #: (save date, seconds) of the last finished pass: the reads and every listener.
         self.last_pass: tuple[str, float] | None = None
+        #: ``(path, mtime, size)`` of the save a pass or prewarm is busy with, None when idle
+        #: (#637: the world tree reads a newer save itself meanwhile, never this one twice).
+        self.reading: tuple | None = None
 
     def start(self) -> WorldWatch:
         threading.Thread(target=self._run, name="world-watch", daemon=True).start()
@@ -1182,7 +1191,15 @@ class WorldWatch:
         with self._lock:
             if self._seen is None:
                 return None
-            return list(self._completed), self._current
+            from .adapters.savegame import save_date
+            from .decisions import FocusPicture
+
+            world = getattr(self, "_world", None)
+            own = world.countries.get(self.me) if world is not None else None
+            dated = getattr(world, "date", None)
+            return FocusPicture(list(self._completed), self._current,
+                                getattr(own, "focus_progress", None),
+                                save_date(dated) if dated else None)
 
     def query(self, view: str, ident: str | None) -> dict:
         """One screen, from the cache when it was rendered for this save already."""
@@ -1240,7 +1257,13 @@ class WorldWatch:
         if (view or "").lower() == "focus" and self.focus_view is not None:
             with self._lock:
                 completed, current = list(self._completed), self._current
-            return self.focus_view(ident, completed, current)
+            from . import focus_bypass
+
+            world = self._world
+            return focus_bypass.mark_view(
+                self.focus_view(ident, completed, current),
+                focus_bypass.bypassed(self.index, self.me, focus_bypass.from_public(world, self.me))
+                if self.me else set())
         from . import hooks
         hooks.load()
         plugin = hooks.VIEWS.get((view or "").lower())
@@ -1285,6 +1308,7 @@ class WorldWatch:
         key = self._seen
         done: list[str] = []
         started = time.time()
+        self.reading = key
         for view, ident in views:
             if self._stop.is_set() or self._seen != key or self._newer_than(key):
                 break
@@ -1295,6 +1319,7 @@ class WorldWatch:
             except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
                 continue
             done.append(view)
+        self.reading = None
         self.prewarmed, self.prewarm_seconds = done, time.time() - started
         return done
 
@@ -1344,7 +1369,35 @@ class WorldWatch:
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
                 or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
             return False
-        began = time.time()
+        try:
+            return self._pass(path, mark, settle_seconds)
+        finally:
+            self.reading = None
+
+    def _superseding(self, mark: tuple, settle_seconds: float) -> tuple | None:
+        """``(path, mark)`` of a finished save written after ``mark``, else None."""
+        try:
+            date = _game_date(self.state() if self.state is not None else None)
+        except Exception:  # noqa: BLE001 - as in check
+            date = None
+        path = newest_save(self.save_dir, date)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        newer = (str(path), stat.st_mtime, stat.st_size)
+        if (newer == mark or stat.st_mtime < mark[1] or self._tries.get(newer, 0) >= MAX_TRIES
+                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
+            return None
+        return path, newer
+
+    def _pass(self, path: Path, mark: tuple, settle_seconds: float,
+              superseded: bool = False, began: float | None = None) -> bool:
+        """Read the save ``mark`` names and publish it (check)."""
+        self.reading = mark
+        began = began or time.time()
         try:
             _KEEP_BYTES.on = True
             try:
@@ -1355,6 +1408,12 @@ class WorldWatch:
             self._tries[mark] = self._tries.get(mark, 0) + 1
             self._failed(f"{path.name}: {exc}")
             return False
+        # A save written during that parse: this one is not built (#637). The own half would be
+        # read from the newer one anyway (the observer takes the newest), and the two halves of
+        # one tree would differ. Once a pass: saves that keep coming must not starve it.
+        newer = None if superseded else self._superseding(mark, settle_seconds)
+        if newer is not None:
+            return self._pass(*newer, settle_seconds, superseded=True, began=began)
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)
