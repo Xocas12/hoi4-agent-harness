@@ -31,6 +31,13 @@ from . import script as S
 
 #: Contexts whose scope is the player's own country.
 PLAYER_CONTEXTS = frozenset({"player_context", "decision_category"})
+#: Windows drawn for what the player selects (common/scripted_guis/_documentation.md): THIS is
+#: the selected state or country, ROOT stays the player (Millennium Dawn's investment window:
+#: "ROOT is the investor nation"). A press names the selection as its target (#643).
+SELECTED_CONTEXTS: dict[str, str] = {"selected_state_context": "state", "state_mapicon": "state",
+                                     "selected_country_context": "country",
+                                     "country_mapicon": "country",
+                                     "diplomacy_target_context": "country"}
 _COMBOS = ("right", "alt", "control", "shift")
 #: Effects that change the world beyond the country pressing the button.
 GLOBAL_EFFECTS = frozenset({
