@@ -9,6 +9,14 @@ game hour the mod runs it if `seq` differs from `ack`, logs an `LLMB|v5|mb|ack|.
 (the channel), `src/hoi4_harness/responder.py` (`LiveLink`), `scripts/mbprobe.py` (the read-only
 probe). Not to be confused with `docs/mailbox.md`, the file mailbox for an outside agent.
 
+Each harness country's values use its `slot`: its position in the slot table, +1. The install
+writes the table for every country tag of the playset (`modgen.write_playset_tags`, #703:
+`llm_bridge_mb_slots.txt` and `llmb_mb_slots.json` in the installed mod): `modgen.DEFAULT_TAGS`
+keep their committed slots 1-112 and every other tag of the game and the enabled mods follows,
+sorted, up to 799 slots. The same install writes the directive blocks and the live target table
+`ai.targets` for every tag of the playset, so a released or formed nation, or a total
+conversion's country, can be a harness country and the target of an order.
+
 ## Memory layout (measured 2026-12-18)
 
 Measured on the running 12-18 game (pid 39488, GER slot 1, HAI slot 64) with a process handle

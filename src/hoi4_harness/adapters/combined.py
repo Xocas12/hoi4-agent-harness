@@ -30,11 +30,11 @@ whatever needed it.
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from .. import game_calendar
 from ..identifiers import IdentifierIndex
 from ..types import GameState
 from .base import AdapterInfo, GameAdapter
@@ -119,7 +119,7 @@ class CombinedReader(GameAdapter):
         if self._cache is None or iso_date is None or self._cache_date is None:
             return False
         try:
-            gap = (dt.date.fromisoformat(self._cache_date) - dt.date.fromisoformat(iso_date)).days
+            gap = game_calendar.days_between(iso_date, self._cache_date)
         except ValueError:
             return False
         return 0 <= gap <= 1
@@ -132,7 +132,7 @@ class CombinedReader(GameAdapter):
         if not self.every_days or iso_date is None:
             return False
         try:
-            age = (dt.date.fromisoformat(iso_date) - dt.date.fromisoformat(self._cache_date)).days
+            age = game_calendar.days_between(self._cache_date, iso_date)
         except ValueError:
             return False
         return age >= self.every_days

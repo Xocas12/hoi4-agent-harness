@@ -33,7 +33,10 @@ from pathlib import Path
 
 from .loctext import strip_codes
 
-_TOKEN = re.compile(rb'"[^"]*"|[{}=]|[^\s{}="]+')
+# A quoted string may carry an escaped quote (the engine reads ``\"`` inside quotes: the install's
+# common/decisions/AFG.txt has ``"name = \"Sikh Division\" ..."``), so a player-typed name with a
+# quote does not end the string early and swallow the fields after it (#722).
+_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|[{}=]|[^\s{}="]+')
 
 #: Relations kept, and how a line about each reads. Trade and market access are left out:
 #: hundreds of them, and a player does not read them as news.
@@ -149,6 +152,8 @@ def _raw(path: Path) -> bytes:
 
 
 def _text(value: bytes) -> str:
+    if value[:1] == b'"' and value[-1:] == b'"' and len(value) >= 2:
+        return value[1:-1].replace(b'\\"', b'"').decode("utf-8", "replace")
     return value.strip(b'"').decode("utf-8", "replace")
 
 

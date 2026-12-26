@@ -47,6 +47,17 @@ SOURCES = {"0": "war score", "1": "events and effects", "2": "industrial capacit
            "3": "contribution", "4": "faction leader default"}
 #: NFactions.BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD in common/defines/00_defines.lua (1.20).
 TAKE_LEAD_SHARE = 0.4
+#: NDiplomacy.ASSUME_FACTION_LEADERSHIP_PP_COST and _COOLDOWN_DAYS (00_defines.lua:248, 251, 1.20).
+TAKE_LEAD_PP = 200
+TAKE_LEAD_COOLDOWN_DAYS = 180
+#: What the screen's "Take over faction" asks besides the share (diplomacy_l_english.yml,
+#: DIPLOMACY_ASSUME_FACTION_LEADERSHIP_*, 1.20 install; #722).
+TAKE_LEAD_ALSO = (f"{TAKE_LEAD_PP} political power",
+                  "in all of the current leader's wars",
+                  "not capitulated in an ongoing war",
+                  "not a subject of another country",
+                  f"{TAKE_LEAD_COOLDOWN_DAYS} days since the faction formed or its leader last changed",
+                  "whatever the faction's change-leader rule asks (rules above)")
 #: The ids the game's AI spends faction initiative on (common/factions/_documentation.md,
 #: "AI Faction Initiative Spending"; used in common/ai_strategy/default.txt).
 INITIATIVE_IDS = ("program", "unlock_doctrine_sharing", "unlock_faction_commander")
@@ -208,6 +219,8 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     out["influence"] = rows[:12] + ([mine] if mine not in rows[:12] else [])
     out["you"] = {"rank": mine["rank"], "share_pct": mine["share_pct"], "lead": members[0] == me,
                   "take_lead_needs_share_pct": round(100 * TAKE_LEAD_SHARE)}
+    if members[0] != me:
+        out["you"]["take_lead_also_needs"] = list(TAKE_LEAD_ALSO)
     out["orders"] = {
         "faction_initiative_priority": "weights what the game's AI spends your faction "
                                        "initiative on: " + ", ".join(INITIATIVE_IDS),

@@ -672,10 +672,9 @@ def test_481_the_decision_desk_holds_the_clock_around_each_question(tmp_path):
 
 # --- the wiring -----------------------------------------------------------------------------------
 
-def test_481_play_ai_and_baked_take_the_clock_flags_and_the_session_passes_them_on():
-    import inspect
-
-    from hoi4_harness import cli, play_session
+def test_481_play_ai_and_baked_take_the_clock_flags():
+    # The hand-off to every responder's argv: test_688_flag_handoff.py (through a fake spawn).
+    from hoi4_harness import cli
 
     parser = cli.build_parser()
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER"])
@@ -688,9 +687,6 @@ def test_481_play_ai_and_baked_take_the_clock_flags_and_the_session_passes_them_
     assert (args.clock, args.command_dll) == ("player", "C:/x/llmb_cmd.dll")
     with pytest.raises(SystemExit):
         parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock", "llm"])
-    src = inspect.getsource(play_session.Session)
-    assert '["--clock", self.clock_owner, "--clock-hold", self.clock_hold]' in src
-    assert '["--command-dll", str(self.command_dll)] if self.command_dll else []' in src
 
 
 def _baked_args(tmp_path, **kw):

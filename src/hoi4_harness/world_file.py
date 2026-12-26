@@ -38,10 +38,9 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import date as _date
 from pathlib import Path
 
-from . import manpower_words, war_ledger
+from . import game_calendar, manpower_words, war_ledger
 
 INDEX = "INDEX.md"
 CHANGES = "changes.md"
@@ -78,7 +77,7 @@ def iso(value) -> str:
 
 def days_between(earlier: str, later: str) -> int | None:
     try:
-        return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
+        return game_calendar.days_between(earlier, later)
     except (TypeError, ValueError):
         return None
 

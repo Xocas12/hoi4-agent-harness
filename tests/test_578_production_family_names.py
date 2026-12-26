@@ -223,7 +223,7 @@ def test_578_a_mix_entry_with_an_unreadable_count_is_left_standing(index, tmp_pa
     assert desk.mix == {"medium_tank_chassis": 12, "infantry_equipment": 10}
 
 
-def test_578_the_desk_listens_to_the_delivery_for_queued_orders():
+def test_578_the_desk_listens_to_the_delivery_for_queued_orders_text_guard():
     import inspect
 
     from hoi4_harness import cli

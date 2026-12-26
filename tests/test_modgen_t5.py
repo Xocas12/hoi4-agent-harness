@@ -117,7 +117,7 @@ def test_mailbox_switch_is_off_in_the_repo_and_on_only_when_written(tmp_path):
 
 
 def test_every_slot_tag_gets_its_own_slot():
-    text = (MOD / modgen.MAILBOX_PATH).read_text(encoding="utf-8")
+    text = (MOD / modgen.MAILBOX_SLOTS_PATH).read_text(encoding="utf-8")
     slots = dict(re.findall(r"tag = (\w+) \} set_variable = \{ llmb_mb_slot = (\d+) \}", text))
     assert len(slots) == len(modgen.MB_SLOT_TAGS) == len(set(slots.values()))
     assert all(int(slots[t]) == modgen.mb_slot(t) for t in modgen.MB_SLOT_TAGS)

@@ -111,7 +111,7 @@ def test_a_person_line_to_everyone_wakes_the_sessions_llms():
     assert not wakes(Message(2, 0, None, "SOV", "global", "a long line to all"), "GER", ["GER"])
 
 
-def test_baked_chat_builds_the_policy_with_the_session_llms():
+def test_baked_chat_builds_the_policy_with_the_session_llms_text_guard():
     source = inspect.getsource(cli._baked_chat)
     assert "Policy(run_dir, log, llm_tags=" in source
 

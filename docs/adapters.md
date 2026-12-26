@@ -576,7 +576,7 @@ action writes no file and sends no input; the result says which check failed.
 | no line for that equipment yet; `factories >= 1`; factories <= free military factories | reader (`production`, `military_factories`) | refuse |
 | advisor exists, one unambiguous base cost (pass `slot` if it has several) | `common/characters` | refuse |
 | political power >= that cost | reader (`political_power`) | refuse |
-| directive/theater target is a real tag the mod has plumbing for | index, `modgen.DEFAULT_TAGS` | refuse |
+| directive/theater target is a real tag the mod has plumbing for | index, `ConsoleConfig.target_tags` (`modgen.DEFAULT_TAGS`; the install compiler's is `modgen.target_tags` of the playset, #703) | refuse |
 | a province building (`fortification`), or a global `balanced` posture | no effect exists | refuse |
 
 Not observable by any reader today, so **unchecked** (listed in

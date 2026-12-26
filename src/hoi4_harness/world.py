@@ -28,9 +28,9 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path
 
+from . import game_calendar
 from .adapters import savegame as sg
 from .types import GameState, ProductionLine
 
@@ -39,7 +39,8 @@ EXACT, ESTIMATE = 0.70, 0.05
 #: A country the mod has logged no intel line for: unknown, never an assumed level (it was 0.4,
 #: which put every unlogged country in the estimate band; fair play, #246 item 4).
 DEFAULT_INTEL = None
-#: How many foreign countries the reader parses (each is ~0.25 s on a 60 MB save).
+#: How many foreign countries the reader parses (each is ~0.25 s on a 60 MB save). Enemies across
+#: a land border are read on top of these (#721).
 MAX_COUNTRIES = 16
 #: A save older than this many days before the game's date is another moment, not this one.
 STALE_DAYS = 62
@@ -287,10 +288,6 @@ def read_provinces(text: str, forts: dict[int, int] | None = None, ports: dict[i
             if port and ports is not None:
                 ports[ident] = port
     return controllers, points, logistics
-
-
-def read_controllers(text: str) -> dict[int, str]:
-    return read_provinces(text)[0]
 
 
 def read_templates(text: str) -> dict[str, dict[str, str]]:
@@ -842,11 +839,14 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.template_battalions = TP.read_battalions(text)
     except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
         world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
-    wanted = _rank_wanted(me, world.player, (*also, *enemies),
-                          neighbours_of(me, world.states, world.controllers, layer), members,
-                          world.states)
+    near = neighbours_of(me, world.states, world.controllers, layer)
+    wanted = _rank_wanted(me, world.player, (*also, *enemies), near, members, world.states)
+    # An enemy across a land border is read whatever the cap: a front against a country left
+    # unread printed as empty, "enemy seen 0" and "empty province: walk in" (#721).
+    bordering = set(near) & world.enemies
+    wanted = wanted[:MAX_COUNTRIES + 1] + [t for t in wanted[MAX_COUNTRIES + 1:] if t in bordering]
     skills_by_leader = wars = None
-    for tag in wanted[:MAX_COUNTRIES + 1]:
+    for tag in wanted:
         block = mine if tag == me else sg.country_block(text, tag)
         if block is None:
             continue
@@ -1036,7 +1036,9 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
     for tag, country in world.countries.items():
         if tag == me:
             continue
-        near = [d for d in country.divisions if d.province in seen]
+        # A division in a sea province is on transports: a player sees the convoy's ships, not
+        # the divisions aboard (#704).
+        near = [d for d in country.divisions if d.province in seen and not at_sea(d, layer)]
         if near:
             contact[tag] = near
         foreign[tag] = _foreign(world, country, near, intel.get(tag) or Intel(
@@ -1069,6 +1071,15 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
     pic.conditions = C.assess(world, me, layer, fighting)
     pic.fighting = set(fighting)
     return pic
+
+
+def at_sea(division: Division, layer) -> bool:
+    """Whether ``division`` stands in a sea province (map/definition.csv type ``sea``), that is, on
+    transports. Without the map, the save reader's ``ocean`` terrain says the same (#704)."""
+    info = layer.provinces.get(division.province) if layer is not None else None
+    if info is not None:
+        return getattr(info, "kind", "") == "sea"
+    return division.terrain == "ocean"
 
 
 def _foreign(world: World, country: CountryPicture, near: list[Division], intel: Intel) -> dict:
@@ -2205,11 +2216,6 @@ def begin_campaign(log_path: Path | None, started: float | None = None) -> Campa
     return CAMPAIGN
 
 
-def end_campaign() -> None:
-    global CAMPAIGN
-    CAMPAIGN = None
-
-
 def started_from(saved: str | None, loaded: str | None, slack: int = RELOAD_SLACK_DAYS) -> bool:
     """Whether a save dated ``saved`` can be the save the game was loaded from when the log's
     first date of that load is ``loaded``: the same day, or up to ``slack`` days before it (the
@@ -2286,12 +2292,10 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
 
 
 def _days(a: str, b: str) -> int | None:
-    from datetime import date
-
     try:
         ya, ma, da = _date_key(a)
         yb, mb, db = _date_key(b)
-        return (date(yb, mb, db) - date(ya, ma, da)).days
+        return game_calendar.ymd_number(yb, mb, db) - game_calendar.ymd_number(ya, ma, da)
     except (ValueError, TypeError):
         return None
 
@@ -2436,8 +2440,17 @@ class WorldObserver:
                 self.error = None
                 self._record_fronts(self.world)
                 self._publish_ledger(self.world)
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
+                # A save the game is still writing (a sharing lock on Windows): the next poll
+                # tries the same file again instead of waiting for the next save (#722).
                 self.error = str(exc)
+                return self.world
+            except ValueError as exc:
+                self.error = str(exc)
+            except Exception:
+                # Anything else is not retried on every poll either: a 74 MB parse per call.
+                self._key = key
+                raise
             self._key = key
         return self.world
 
@@ -2660,7 +2673,7 @@ class WorldObserver:
         lines = brief_lines(pic, self.index, self.layer, always=tuple(self.others)) if pic is not None else []
         if lines and pic is not None and pic.date and state.date:
             try:
-                age = (date.fromisoformat(state.date) - date.fromisoformat(pic.date)).days
+                age = game_calendar.days_between(pic.date, state.date)
             except ValueError:
                 age = None
             if age is not None and age > 3:
@@ -2715,7 +2728,7 @@ class WorldObserver:
         dates = sorted(seen)[-8:]
         self._fuel_seen = {d: seen[d] for d in dates}
         try:
-            days = (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days
+            days = game_calendar.days_between(dates[0], dates[-1])
         except ValueError:
             return []
         if days < 14:
