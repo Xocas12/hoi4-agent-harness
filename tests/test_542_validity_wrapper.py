@@ -4,7 +4,6 @@ wants (the crash of #537). Offline: the wrapper is found by its shape, the DLL's
 is compiled against a stand-in engine, and the ack names the path taken."""
 
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -14,6 +13,7 @@ import pytest
 
 from cmdmap_helpers import VALID_OFFSET, build
 from hoi4_harness import cmdchannel, cmdmap
+from llmb_cc import require_cc
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/common/"
@@ -185,13 +185,6 @@ def test_542_a_transport_that_says_nothing_is_raw():
     assert cmdchannel.validation(Says("something else")) == "raw"
 
 
-def _cc() -> str | None:
-    for cand in (os.environ.get("LLMB_CC"), "clang"):
-        if cand and shutil.which(cand):
-            return shutil.which(cand)
-    return None
-
-
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\n"
     "unsigned char t_wrapper(void *, unsigned long long);\nunsigned char t_is_main(void);\n"
@@ -229,9 +222,7 @@ def _host(cc: str, folder: Path, signatures: str) -> subprocess.CompletedProcess
 def test_542_a_wrong_class_handle_is_acked_guard_1_through_the_wrapper(tmp_path):
     """The DLL's own validation path (command_valid, check_and_post) compiled into a small program
     against a stand-in engine. Skipped without the toolchain (LLMB_CC or clang)."""
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     run = _host(cc, tmp_path / "wrapper", _SIGNATURES + _WRAPPER)
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.stdout.strip() == "ok 6", run.stdout          # every CHECK ran
@@ -254,9 +245,7 @@ def test_542_a_wrong_class_handle_is_acked_guard_1_through_the_wrapper(tmp_path)
 def test_542_negative_the_raw_slot_call_lets_the_wrong_class_through(tmp_path):
     """The same program built as the DLL was before (no wrapper in signatures.h): its first check,
     that a wrong-class handle is refused, fails."""
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     run = _host(cc, tmp_path / "raw", _SIGNATURES)
     assert run.returncode == 1 and run.stdout.startswith("FAILED line"), run.stdout + run.stderr
     first = cmdchannel.parse_ack((tmp_path / "raw" / "acks.log").read_text().splitlines()[0])
