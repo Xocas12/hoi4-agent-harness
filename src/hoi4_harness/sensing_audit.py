@@ -93,8 +93,8 @@ def facts(text: str, me: str) -> list[Fact]:
 
 
 def _low_facts(block: str, out: list[Fact]) -> None:
-    """#246 item 28: stability and war support under 50%, fuel under 25% of capacity (the fuel
-    penalty starts there, FUEL_PENALTY_START_RATIO)."""
+    """#246 item 28: stability and war support under 50%, fuel under 25% of capacity (a low
+    stockpile; the penalty of FUEL_PENALTY_START_RATIO is on a unit's own fuel, #694)."""
     for key, label in (("stability", "stability"), ("war_support", "war support")):
         found = re.search(rf"\n\t\t{key}=([\d.]+)", block)
         if found and float(found.group(1)) < 0.5:

@@ -836,6 +836,7 @@ def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path
     executable and the DLL's source are unchanged. None when it cannot be built here (no source
     tree, no compiler, or the build failed): the caller stays on the mod route."""
     import hashlib
+    import shutil
     import subprocess
     import sys
 
@@ -843,19 +844,40 @@ def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path
     if not exe.is_file() or not script.is_file():
         return None
     stat = exe.stat()
-    key = hashlib.sha256(f"{stat.st_size}:{stat.st_mtime_ns}".encode()
-                         + (DLL_SOURCE / "llmb_cmd.c").read_bytes()
-                         + (DLL_SOURCE / "gen_signatures.py").read_bytes()).hexdigest()[:16]
+    digest = hashlib.sha256(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
+    for source in dll_sources():
+        digest.update(source.read_bytes())
+    key = digest.hexdigest()[:16]
     out = Path(root) / "cmd_dll" / key
     dll = out / "llmb_cmd.dll"
     if dll.is_file():
         return dll
-    argv = [sys.executable, str(script), "--exe", str(exe), "--out", str(out)] + (["--cc", cc] if cc else [])
+    # Built beside its final folder and moved there whole: a build cut short (Ctrl+C, a crash)
+    # used to leave a partial llmb_cmd.dll under the key, reused from then on (#707).
+    building = out.with_name(f"{key}.building-{os.getpid()}")
+    shutil.rmtree(building, ignore_errors=True)
+    argv = ([sys.executable, str(script), "--exe", str(exe), "--out", str(building)]
+            + (["--cc", cc] if cc else []))
     try:
         done = (run or subprocess.run)(argv, capture_output=True, text=True, timeout=300)
+        if getattr(done, "returncode", 1) != 0 or not (building / "llmb_cmd.dll").is_file():
+            return None
+        shutil.rmtree(out, ignore_errors=True)          # a folder with no DLL in it, if any
+        os.replace(building, out)
     except (OSError, subprocess.SubprocessError):
-        return None
-    return dll if getattr(done, "returncode", 1) == 0 and dll.is_file() else None
+        return dll if dll.is_file() else None           # another process built it meanwhile
+    finally:
+        shutil.rmtree(building, ignore_errors=True)
+    return dll if dll.is_file() else None
+
+
+def dll_sources() -> list[Path]:
+    """Every file the built DLL depends on besides the executable. ``cmdmap.py`` is one:
+    gen_signatures.py derives each address through it, so a fix there must rebuild (#707)."""
+    from . import cmdmap
+
+    return [DLL_SOURCE / "llmb_cmd.c", DLL_SOURCE / "gen_signatures.py", DLL_SOURCE / "build.py",
+            Path(cmdmap.__file__)]
 
 
 def seq_base() -> int:
