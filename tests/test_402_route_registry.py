@@ -47,6 +47,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     expected["set_focus_path"] = ["Live", "steer_patch.want"]
     # #459: release_subject is no plan order any more (no 1.20 button frees a subject)
     expected.pop("release_subject", None)
+    # #641: doctrine weights are steered through the same want op
+    expected["steer_doctrine"] = ["Live", "steer_patch.want"]
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

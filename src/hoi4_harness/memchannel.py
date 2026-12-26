@@ -1978,6 +1978,11 @@ class Session:
             from .focus_steer import deliver_live
 
             return deliver_live(self, tag, order, timeout_s=timeout_s)
+        if str((order or {}).get("name")) == "steer_doctrine":
+            # one doctrine's weight (#641): a steer_patch want on its row
+            from .steer_patch import deliver_doctrine
+
+            return deliver_doctrine(self, tag, order, timeout_s=timeout_s)
         if str((order or {}).get("name")) == "pick_focus":
             # the LLM's one focus: the pick gate's variables (#477)
             from .focus_steer import deliver_pick
