@@ -3762,7 +3762,17 @@ class Responder:
             took = sum((getattr(last, "seconds", None) or {}).values())
             self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)")
+        watch = getattr(self.sight, "watch", None) if self.sight is not None else None
+        done = getattr(watch, "last_pass", None)
+        if done is not None and done != getattr(self, "_watch_pass_said", None):
+            self._watch_pass_said = done
+            self._log(f"responder {self.tag}: world tree: save of {done[0]} read and built "
+                      f"by the watch in {done[1]:.1f} s")
         errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
+        for label, name in (("save watch", "error"), ("save listener", "listener_error")):
+            found = getattr(watch, name, None)
+            if found:
+                errors.append(f"{label}: {found}")
         text = "; ".join(str(e) for e in errors if e)
         if text != getattr(self, "_tree_error_said", ""):
             self._tree_error_said = text

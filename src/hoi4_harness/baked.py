@@ -2792,20 +2792,40 @@ class _LiveAdapter:
 
 
 def held_observer(observer, held=None):
-    """``observer`` (the OwnView's WorldObserver) as it is now, unable to read a save: the world
-    tree builds from the picture the watch thread's read left (no second parse, even when a
-    newer save appears on disk between two builds). One copy per tree, refreshed per save."""
+    """``observer`` (the OwnView's WorldObserver) for the world tree: unable to read a save (no
+    second parse, even when a newer save appears on disk between two builds), but following what
+    the observer has read, whoever asked it to (#612: copied only at the end of a watch pass, the
+    tree stayed months behind a save the own reader already held). While a read is running the
+    last picture stands: a build never waits for it. One copy per tree."""
     import copy
 
     if held is None or held.__dict__.get("_source") is not observer:
         held = copy.copy(observer)
         held.__dict__["_source"] = observer
-        held.refresh = lambda state, held=held: held.world
-    for name in ("world", "_key", "error", "me", "layer", "faction_changes", "ledger", "index",
-                 "run_dir"):
-        if name in observer.__dict__:
-            held.__dict__[name] = observer.__dict__[name]
+
+        def follow(state, held=held):
+            _follow(held)
+            return held.world
+
+        held.refresh = follow
+    _follow(held)
     return held
+
+
+def _follow(held) -> None:
+    """Copy what the held observer's source has read, unless it is reading right now."""
+    source = held.__dict__["_source"]
+    lock = source.__dict__.get("_refresh_lock")
+    if lock is not None and not lock.acquire(blocking=False):
+        return
+    try:
+        for name in ("world", "_key", "error", "me", "layer", "faction_changes", "ledger",
+                     "index", "run_dir"):
+            if name in source.__dict__:
+                held.__dict__[name] = source.__dict__[name]
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 #: The tree's views written as files after each save (Track 1 item 9 / Track 2 write_views), so
@@ -2864,6 +2884,8 @@ class GameSight:
         self.save_listeners: list = []
         self._maps_at = 0.0
         self.tree_error: str | None = None
+        #: The own-country read the log pass started because the watch is behind (#612).
+        self._catching: threading.Thread | None = None
 
     @classmethod
     def build(cls, user_dir: Path, game_dir: Path, index, tag: str, player: str,
@@ -3028,6 +3050,7 @@ class GameSight:
         tree = self.tree
         if tree is None or not lines:
             return list(self.tree_alerts)
+        self._catch_up()
         try:
             if tree.on_log_lines(lines) is not None:
                 self.tree_alerts = list(tree.alerts)
@@ -3038,6 +3061,42 @@ class GameSight:
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
             self.tree_error = f"{type(exc).__name__}: {exc}"
         return list(self.tree_alerts)
+
+    def _catch_up(self) -> None:
+        """When the own picture is more than world_file.STALE_DAYS behind the game, read the
+        newest fitting save in a thread of its own (#612: a watch pass of two readers, a tree
+        build and the screens outlasts the monthly autosave under a running game, and nothing
+        else read a newer save for the tree). The watch's own read of that save then reuses
+        this one. A later log pass builds from it (held_observer)."""
+        worker = self._catching
+        observer = getattr(self.own, "observer", None) if self.own is not None else None
+        if observer is None or (worker is not None and worker.is_alive()):
+            return
+        world = observer.world
+        if world is None:
+            return
+        self._catching = threading.Thread(target=self._read_newer, args=(observer, world),
+                                          name="tree-catch-up", daemon=True)
+        self._catching.start()
+
+    def _read_newer(self, observer, world) -> None:
+        from .world import newest_save
+        from .world_file import STALE_DAYS, days_between, iso
+        from .world_public import _game_date
+
+        try:
+            state = self.own._state()
+            date = _game_date(state)
+            age = days_between(iso(world.date or ""), iso(date or ""))
+            if age is None or age <= STALE_DAYS:
+                return
+            path = newest_save(observer.save_dir, date, observer.player)
+            # None, or the save already held: a refresh would drop the old picture or do nothing.
+            if path is None or (str(path), path.stat().st_mtime) == observer._key:
+                return
+            observer.refresh(state)
+        except Exception as exc:  # noqa: BLE001 - the tree keeps the picture it has
+            self.tree_error = f"catch-up: {type(exc).__name__}: {exc}"
 
     def read_now(self) -> bool:
         """Read the newest save now, in this thread."""

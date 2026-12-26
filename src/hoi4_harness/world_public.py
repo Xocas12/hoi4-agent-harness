@@ -1107,6 +1107,8 @@ class WorldWatch:
         #: hangs the world tree's on_new_save here: the tree is built from this read, no parse).
         self.listeners: list = []
         self.listener_error: str | None = None
+        #: (save date, seconds) of the last finished pass: the reads and every listener.
+        self.last_pass: tuple[str, float] | None = None
 
     def start(self) -> WorldWatch:
         threading.Thread(target=self._run, name="world-watch", daemon=True).start()
@@ -1342,6 +1344,7 @@ class WorldWatch:
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
                 or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
             return False
+        began = time.time()
         try:
             _KEEP_BYTES.on = True
             try:
@@ -1419,6 +1422,7 @@ class WorldWatch:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
+        self.last_pass = (str(world.date or "?"), time.time() - began)
         return True
 
     def _drop_if_foreign(self, date: str | None) -> bool:
