@@ -2436,8 +2436,17 @@ class WorldObserver:
                 self.error = None
                 self._record_fronts(self.world)
                 self._publish_ledger(self.world)
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
+                # A save the game is still writing (a sharing lock on Windows): the next poll
+                # tries the same file again instead of waiting for the next save (#722).
                 self.error = str(exc)
+                return self.world
+            except ValueError as exc:
+                self.error = str(exc)
+            except Exception:
+                # Anything else is not retried on every poll either: a 74 MB parse per call.
+                self._key = key
+                raise
             self._key = key
         return self.world
 
