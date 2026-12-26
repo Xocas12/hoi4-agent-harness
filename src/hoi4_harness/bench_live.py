@@ -256,9 +256,9 @@ def fresh_save(driver: Rig, clock: dict, autosave: Path, wait_s: float) -> bool:
 
 
 def _days_between(a: str, b: str) -> int:
-    import datetime as dt
+    from .game_calendar import days_between
 
-    return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
+    return days_between(a, b)
 
 
 def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,

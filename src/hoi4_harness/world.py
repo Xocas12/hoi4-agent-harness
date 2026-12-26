@@ -28,9 +28,9 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path
 
+from . import game_calendar
 from .adapters import savegame as sg
 from .types import GameState, ProductionLine
 
@@ -2286,12 +2286,10 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
 
 
 def _days(a: str, b: str) -> int | None:
-    from datetime import date
-
     try:
         ya, ma, da = _date_key(a)
         yb, mb, db = _date_key(b)
-        return (date(yb, mb, db) - date(ya, ma, da)).days
+        return game_calendar.ymd_number(yb, mb, db) - game_calendar.ymd_number(ya, ma, da)
     except (ValueError, TypeError):
         return None
 
@@ -2660,7 +2658,7 @@ class WorldObserver:
         lines = brief_lines(pic, self.index, self.layer, always=tuple(self.others)) if pic is not None else []
         if lines and pic is not None and pic.date and state.date:
             try:
-                age = (date.fromisoformat(state.date) - date.fromisoformat(pic.date)).days
+                age = game_calendar.days_between(pic.date, state.date)
             except ValueError:
                 age = None
             if age is not None and age > 3:
@@ -2715,7 +2713,7 @@ class WorldObserver:
         dates = sorted(seen)[-8:]
         self._fuel_seen = {d: seen[d] for d in dates}
         try:
-            days = (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days
+            days = game_calendar.days_between(dates[0], dates[-1])
         except ValueError:
             return []
         if days < 14:

@@ -939,10 +939,10 @@ _MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", 
 
 
 def _gap(day: str, today: str) -> int | None:
-    from datetime import date as _d
+    from .game_calendar import days_between
 
     try:
-        return (_d.fromisoformat(today[:10]) - _d.fromisoformat(day[:10])).days
+        return days_between(day[:10], today[:10])
     except ValueError:
         return None
 

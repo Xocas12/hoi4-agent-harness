@@ -15,7 +15,8 @@ def test_246_the_fuel_trend_comes_from_the_stock_across_saves():
     observer = WorldObserver("GER", None)
     assert observer.fuel_lines(pic("1939-12-10", 425_720)) == []          # one save: no trend
     line = observer.fuel_lines(pic("1940-05-07", 556_021))[0]
-    assert line == "  Fuel trend (between saves): +875 a day over 149 days"
+    # 148 game days: the game has no 1940-02-29 (#706)
+    assert line == "  Fuel trend (between saves): +880 a day over 148 days"
 
 
 def test_246_a_falling_stock_says_when_it_runs_out_and_warns_under_a_quarter():

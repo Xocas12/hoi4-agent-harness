@@ -32,9 +32,9 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date as _date
 
 from . import front_compat as FC
+from . import game_calendar
 
 #: Days of live control changes that count as the sector's momentum.
 MOMENTUM_DAYS = 7
@@ -231,7 +231,7 @@ def regions_by_state(layer, regions) -> dict[int, tuple[int, str]]:
 
 def _days(a: str | None, b: str | None) -> int | None:
     try:
-        return (_date.fromisoformat(b[:10]) - _date.fromisoformat(a[:10])).days
+        return game_calendar.days_between(a[:10], b[:10])
     except (TypeError, ValueError):
         return None
 

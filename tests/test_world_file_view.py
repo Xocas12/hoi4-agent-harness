@@ -132,7 +132,7 @@ def test_a_save_a_few_days_ahead_of_the_log_is_this_moment(tmp_path):
     os.utime(new, (now - 20, now - 20))
     # Weekly telemetry: the last log line is of 02-24 when the game writes the save of 03-01.
     assert W.newest_save(folder, "1936-02-24") == new
-    assert W.newest_save(folder, "1936-02-29") == new
+    assert W.newest_save(folder, "1936-02-28") == new          # the game has no 02-29 (#706)
     # --telemetry-hours 720 (every 30 days): the last tick can be a whole month before the save.
     assert W.newest_save(folder, "1936-01-31") == new
     # A save more than one telemetry interval ahead is another (later) game left in the folder.

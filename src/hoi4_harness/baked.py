@@ -3180,8 +3180,7 @@ class GameSight:
 
     def age_line(self) -> str:
         """Which save the sections come from, against the live date as of this prompt."""
-        from datetime import date
-
+        from . import game_calendar
         from .adapters import savegame as sg
 
         world, path = getattr(self.watch, "_world", None), getattr(self.watch, "_path", None)
@@ -3193,7 +3192,7 @@ class GameSight:
         live = self.live.date if self.live is not None else None
         line = f"Sections below are from the save of {saved}{name}"
         try:
-            days = (date.fromisoformat(live) - date.fromisoformat(saved)).days if live else None
+            days = game_calendar.days_between(saved, live) if live else None
         except ValueError:
             days = None
         if days is not None and days > 0:

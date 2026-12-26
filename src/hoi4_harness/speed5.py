@@ -25,7 +25,6 @@ carried a name (rehearsal 9) is paired innermost first, which gives the same uni
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import json
 import re
 import statistics
@@ -33,6 +32,8 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import game_calendar
 
 #: The target of a seamless speed-5 game: the share of wall time the harness may hold the clock
 #: (paused or slowed), and the longest single hold in seconds.
@@ -46,7 +47,7 @@ TOOL_SUFFIX = "-tool"
 
 _HOUR = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})$")
 _DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
-_EPOCH = dt.date(1936, 1, 1)
+_EPOCH = game_calendar.ymd_number(1936, 1, 1)
 
 
 def game_hours(stamp) -> int | None:
@@ -55,10 +56,10 @@ def game_hours(stamp) -> int | None:
     if not m:
         return None
     try:
-        day = dt.date(int(m[1]), int(m[2]), int(m[3]))
+        day = game_calendar.ymd_number(int(m[1]), int(m[2]), int(m[3]))
     except ValueError:
         return None
-    return (day - _EPOCH).days * 24 + (int(m[4]) if m.lastindex == 4 else 0)
+    return (day - _EPOCH) * 24 + (int(m[4]) if m.lastindex == 4 else 0)
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -186,8 +187,8 @@ def _stats(values: list[float]) -> dict:
 
 
 def _half(hours: int) -> str:
-    day = _EPOCH + dt.timedelta(hours=hours)
-    return f"{day.year} H{1 if day.month <= 6 else 2}"
+    year, month, _day = (int(x) for x in game_calendar.from_number(_EPOCH + hours // 24).split("-"))
+    return f"{year} H{1 if month <= 6 else 2}"
 
 
 def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[dict] | None = None) -> dict:

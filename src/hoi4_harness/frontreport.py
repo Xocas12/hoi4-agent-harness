@@ -23,8 +23,9 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
 from pathlib import Path
+
+from . import game_calendar
 
 HISTORY_FILE = "front_history.json"
 #: The period the report speaks about, in days.
@@ -60,7 +61,7 @@ def ordinal(day: str | None) -> int | None:
     if len(found) < 3:
         return None
     try:
-        return date(*(int(x) for x in found)).toordinal()
+        return game_calendar.ymd_number(*(int(x) for x in found))
     except ValueError:
         return None
 

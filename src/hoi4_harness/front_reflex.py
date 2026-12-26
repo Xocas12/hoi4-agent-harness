@@ -217,9 +217,9 @@ def game_hours(stamp: tuple | None) -> int | None:
     """Hours since 0001-01-01 for a (y, m, d, h) stamp (the engine counts hours 1-24)."""
     if stamp is None:
         return None
-    from datetime import date
+    from .game_calendar import ymd_number
 
     try:
-        return date(stamp[0], stamp[1], stamp[2]).toordinal() * 24 + stamp[3]
+        return ymd_number(stamp[0], stamp[1], stamp[2]) * 24 + stamp[3]
     except ValueError:
         return None

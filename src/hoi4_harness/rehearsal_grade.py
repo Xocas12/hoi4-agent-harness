@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import speed5
+from . import game_calendar, speed5
 
 PASS, FAIL, NOT_EXERCISED, MANUAL, INFO = "pass", "fail", "not-exercised", "manual", "info"
 VERDICTS = (PASS, FAIL, NOT_EXERCISED, MANUAL, INFO)
@@ -91,7 +91,7 @@ def _first(*paths: Path) -> Path | None:
 
 def game_hour(y: int, m: int, d: int, h: int) -> int:
     """Hours since 1936-01-01 for a game date and hour (the game writes hour 24 at midnight)."""
-    return (dt.date(y, m, d) - dt.date(1936, 1, 1)).days * 24 + h
+    return (game_calendar.ymd_number(y, m, d) - game_calendar.ymd_number(1936, 1, 1)) * 24 + h
 
 
 def date_hours(date: str) -> int | None:

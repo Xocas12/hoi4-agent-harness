@@ -29,9 +29,10 @@ import json
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from .. import game_calendar
 from ..mapcamera import (
     CameraModelError,
     OffScreen,
@@ -567,7 +568,7 @@ class PendingOrder:
 
 def _days(a: str, b: str) -> int | None:
     try:
-        return (date.fromisoformat(b) - date.fromisoformat(a)).days
+        return game_calendar.days_between(a, b)
     except ValueError:
         return None
 
