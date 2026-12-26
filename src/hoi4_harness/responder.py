@@ -220,6 +220,14 @@ TIMELINE_FILE = "timeline.jsonl"
 #: (#481). ``date`` is the last tick's, which at speed 5 is days behind: in rehearsal 9 it made
 #: plan_start and decided differ in 12 of 19 cycles of a game that stood still between them.
 HOUR_MARKS = frozenset({"wake", "clock_hold", "plan_start", "decided", "applied"})
+
+
+def _hour_day(hour) -> str | None:
+    """"1939.09.09.19" as the date "1939-09-09"; None for anything else."""
+    parts = str(hour or "").split(".")
+    if len(parts) < 3 or not all(p.isdigit() for p in parts[:3]):
+        return None
+    return f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
 #: How long a held plan job waits for game.log to stand still before it reads the hold's hour.
 HOLD_HOUR_WAIT_S, HOLD_HOUR_STILL_S = 0.6, 0.15
 #: ``<run_dir>/probe-ops.jsonl``: harmless ops (``echo``) the rig asks this responder to post
@@ -1662,6 +1670,12 @@ class Responder:
         row = {"ts": round(time.time(), 3), "tag": self.tag, "kind": kind, "date": self._date(), **fields}
         if kind in HOUR_MARKS and "hour" not in row:
             row["hour"] = self._log_hour()
+        if kind in HOUR_MARKS and "date" not in fields:
+            # The row's date is the game's date now, from the hour stamp, not the last tick's,
+            # which stands days behind at speed 5 (#481b); the tick's goes on as ``tick_date``.
+            day = _hour_day(row.get("hour"))
+            if day and day != row["date"]:
+                row["tick_date"], row["date"] = row["date"], day
         try:
             with self._probe_lock, (self.run_dir / TIMELINE_FILE).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, default=str) + "\n")
@@ -1736,8 +1750,48 @@ class Responder:
         return {k: v for k, v in got.items() if isinstance(v, dict)}
 
     def _faction_members(self) -> dict[str, list[str]]:
-        return {c: list(row.get("members") or []) for c, row in self.factions.all().items()
-                if isinstance(row, dict)}
+        got = {c: list(row.get("members") or []) for c, row in self.factions.all().items()
+               if isinstance(row, dict)}
+        return got or self._start_factions()
+
+    def _start_factions(self) -> dict[str, list[str]]:
+        """The factions of the save this session was loaded from, while no save of this session
+        has been read (the factions file is then another session's and is not read). Rehearsal
+        10, leg 2: the save watch had not finished a pass in an hour, and GER's line asking ROM,
+        HUN and ITA to keep pressure on the Soviets was refused ("faction:axis: no faction by that
+        id") though the save it was loaded from had the Axis with all three in it."""
+        from . import world as W
+        from .adapters.savegame import save_bytes, save_date, save_files
+        from .chat import _norm, save_factions
+
+        campaign = getattr(W, "CAMPAIGN", None)
+        day = campaign.loaded() if campaign is not None else None
+        watch = getattr(getattr(self, "sight", None), "watch", None)
+        save_dir = getattr(watch, "save_dir", None)
+        if not day or save_dir is None:
+            return {}
+        cached = getattr(self, "_start_factions_got", None)
+        if cached is not None and cached[0] == day:
+            return cached[1]
+        out: dict[str, list[str]] = {}
+        try:
+            slack = campaign.start_slack()
+            for path, _mtime in save_files(Path(save_dir)):
+                head = W._head(path)
+                m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
+                if not m or not W.started_from(save_date(m.group(1)), day, slack):
+                    continue
+                found = save_factions(save_bytes(path))
+                out = {_norm(FACTION + ident): row["members"] for ident, row in found.items()}
+                if out:
+                    self._log(f"responder {self.tag}: factions from {path.name} (no save of this "
+                              "session read yet)")
+                break
+        except Exception as exc:  # noqa: BLE001 - without it the lines are checked as before
+            self._log(f"responder {self.tag}: start save factions: {exc}")
+            return {}
+        self._start_factions_got = (day, out)
+        return out
 
     def _faction_route(self, messages, members: dict[str, list[str]]) -> list:
         """Lines to a faction channel the world picture does not have go to ours. Rehearsal 7
