@@ -1052,14 +1052,23 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         lambda: W.CAMPAIGN.loaded() if W.CAMPAIGN is not None else None, log=say,
         slack=lambda: W.CAMPAIGN.start_slack() if W.CAMPAIGN is not None else W.RELOAD_SLACK_DAYS)
     look = getattr(sight, "lookup", None)
+    index = getattr(channel, "index", None)
+
+    def bypassed() -> set[str]:
+        from . import focus_bypass
+
+        if focus_state.stale:
+            return set()              # the watch's save is of the timeline that was left
+        world = getattr(watch, "world", None)
+        return focus_bypass.bypassed(index, tag, focus_bypass.from_public(world, tag))
 
     def context() -> str:
         return responder._world_text()
 
     desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
-                          index=getattr(channel, "index", None), look=look, focus_state=focus_state,
+                          index=index, look=look, focus_state=focus_state, bypassed=bypassed,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
-                          routes=_command_routes(args, tag, delivery, getattr(channel, "index", None),
+                          routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say))
     listeners = getattr(delivery, "listeners", None)
     if isinstance(listeners, list):
@@ -1164,6 +1173,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
+    from . import control_profile as CP
+
+    profile = _control_profile(args, say)
+    CP.save(run_dir, profile)
+    for line in CP.describe(profile):
+        say(line)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)

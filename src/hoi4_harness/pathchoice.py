@@ -622,7 +622,7 @@ def focus_days_left(index: IdentifierIndex, tag: str, decisions: dict | None, fo
 
 
 def path_progress(index: IdentifierIndex, tag: str, done, current: str | None = None,
-                  n: int = 4) -> list[str]:
+                  n: int = 4, bypassed=()) -> list[str]:
     """Where the tree's territorial focuses stand: done, takeable now (prerequisites met; the
     gates its ``available`` checks), or how many focuses and days away along the cheapest chain.
 
@@ -679,6 +679,9 @@ def path_progress(index: IdentifierIndex, tag: str, done, current: str | None = 
         name = f"{names.get(fid, fid)} [{fid}]"
         if fid == current:
             out.append(f"  {name}: in progress now")
+        elif steps == 1 and fid in bypassed:
+            out.append(f"  {name}: bypassed now (its bypass condition holds, so the game will not "
+                       "start it: do not pick it)")
         elif steps == 1:
             gates = _gates(by_id[fid])
             out.append(f"  {name}: takeable now (prerequisites done), {days:.0f} days to complete"
