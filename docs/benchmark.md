@@ -119,3 +119,37 @@ when they differ: rows from different code are not one sample.
 - Scoring was tried once, read-only, on the rig's 1940-02-01 GER autosave: 21 countries fought,
   BEL, HOL, LUX and POL capitulated, about 75 s for the end save's read.
 - Not run in this change: no game was started and no model was called.
+
+## The front micro benchmark (#734)
+
+`src/hoi4_harness/data/bench_micro.json` runs the question the v1 ruling asks: does front micro
+help in a live war. Three arms per seed, all from the same start save:
+
+| arm | play-ai | what plays the fronts |
+|---|---|---|
+| `micro` | `--arm llm --control general,strategy=ai,micro=command` | the model's front intents, carried by unit orders (command DLL) beside the steering, with the hold (#733) |
+| `steer` | `--arm llm --control general,strategy=ai` | the same model and instructions, its intents carried by steering alone |
+| `plain` | `--arm plain` | the game's AI, no model |
+
+Everything else is the game's AI in all three arms, so the arms differ only at the front. Each
+scenario's `tell` is given to both model arms (`--tell`). Run it with
+`hoi4-harness bench-live run --scenarios src/hoi4_harness/data/bench_micro.json --rig ... --dll ...
+--game-dir ...` (the install is needed for the map).
+
+Front measures, added to every run's row:
+
+- `controlled_provinces`: land provinces the country controls (needs the map). A front that moves
+  inside its states shows here and not in `controlled_states`.
+- `own_casualties`, `enemy_casualties`: over the run only. Each war's highest reading, less the
+  start save's (a run that starts at war used to count the war's dead since 1941). `casualty_ratio`
+  is enemy over own.
+- `own_cut_off`, `enemy_cut_off`: divisions standing in a pocket (pockets.py) at the end, and
+  `*_max`, the most seen at any read during the run (every 15 game days).
+
+The report adds a seed-paired table (micro - steer, micro - plain, steer - plain): the mean
+difference, a 95% t interval over the seeds, and how many seeds came out above, equal and below.
+
+**The shared rig.** Other sessions run games on the same PC. A run neither starts nor touches the
+save folder (it moves `autosave.hoi4` aside) while a hoi4.exe it did not start is running. It
+waits up to `RIG_WAIT_S` (3 hours) for that game to close, checks again right before the launch,
+and otherwise writes a row saying the rig was busy.
