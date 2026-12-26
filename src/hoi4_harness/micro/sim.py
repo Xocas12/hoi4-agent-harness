@@ -40,9 +40,9 @@ import copy
 import json
 import random
 from dataclasses import dataclass
-from datetime import date, timedelta
 from pathlib import Path
 
+from .. import game_calendar
 from .dataset import sector_reward
 from .features import sector_features
 from .interface import MicroOrder, Observation, SectorState
@@ -90,7 +90,7 @@ class FrontSim:
         self.seed = seed
         self.rng = random.Random(f"sim|{seed}")
         y, m, d = (int(x) for x in start.split("-"))
-        self.day = date(y, m, d)
+        self.day = game_calendar.ymd_number(y, m, d)       # 365-day game years (#706)
         self.turn = 0
         self.sectors = [self._draw_sector(i) for i in range(n_sectors)]
         self.history: dict = {"version": 1, "snapshots": [], "closed": [], "open": {}, "since": {}}
@@ -118,7 +118,7 @@ class FrontSim:
     # -- what the controller sees ----------------------------------------------------------------
 
     def date_string(self) -> str:
-        return f"{self.day.year}-{self.day.month:02d}-{self.day.day:02d}"
+        return game_calendar.from_number(self.day)
 
     def observation(self, current: dict[int, str] | None = None) -> Observation:
         secs = []
@@ -163,7 +163,7 @@ class FrontSim:
                             flank[self.sectors[j].state] += 0.1
             for s in self.sectors:
                 s.foe_org = _clip(s.foe_org - flank[s.state])
-        self.day += timedelta(days=TURN_DAYS)
+        self.day += TURN_DAYS
         self.turn += 1
         end_date = self.date_string()
         result: dict[int, dict] = {}

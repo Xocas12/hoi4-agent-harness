@@ -34,10 +34,10 @@ def _line(f: StateForces) -> str:
 
 
 def _days_between(a: str | None, b: str | None) -> int | None:
-    from datetime import date
+    from ..game_calendar import days_between
 
     try:
-        return abs((date.fromisoformat(b or "") - date.fromisoformat(a or "")).days)
+        return abs(days_between(a or "", b or ""))
     except ValueError:
         return None
 

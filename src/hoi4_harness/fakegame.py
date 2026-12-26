@@ -39,7 +39,6 @@ driven by the wall clock instead, and takes its keys from a file.
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 import re
 import threading
@@ -50,7 +49,7 @@ from pathlib import Path
 from . import cadence, fakesave, modgen
 from .actions.catalog import AI_DIRECTIVES
 from .adapters.keys import key_name
-from .adapters.mock import MockAdapter
+from .adapters.mock import MockAdapter, next_game_day
 from .adapters.window import FocusCheck
 from .cadence import DAILY_HOURS
 from .fakearmy import FakeArmy, FakeGui
@@ -1060,7 +1059,7 @@ class FakeGame:
 
     def tick_day(self) -> None:
         """One in-game day: the model moves, and the mod logs it."""
-        self.world.date += dt.timedelta(days=1)
+        self.world.date = next_game_day(self.world.date)
         self.world._tick_one_day()
         self._finish_province_queue()
         self._run_inbox()

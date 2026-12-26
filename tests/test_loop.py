@@ -1,8 +1,8 @@
-import datetime as dt
 import json
 
 import pytest
 
+from hoi4_harness import game_calendar
 from hoi4_harness.actions import catalog
 from hoi4_harness.adapters.mock import MockAdapter
 from hoi4_harness.agent.llm.base import LLMResponse, ToolCall, Usage
@@ -150,8 +150,9 @@ def _wakes_on_a_quiet_run(turns, adapter=None, **overrides):
 
 
 def _days_between_wakes(seen):
-    woke = [dt.date.fromisoformat(date) for date, decision in seen if decision.wake]
-    return [(later - earlier).days for earlier, later in zip(woke, woke[1:], strict=False)]
+    woke = [date for date, decision in seen if decision.wake]
+    return [game_calendar.days_between(earlier, later)                 # 365-day years (#706)
+            for earlier, later in zip(woke, woke[1:], strict=False)]
 
 
 @pytest.mark.parametrize("days_per_turn", [3, 7, 14])

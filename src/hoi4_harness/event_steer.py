@@ -828,11 +828,11 @@ class Windows:
 
 
 def _add_days(day: str, days: float) -> str:
-    from datetime import date, timedelta
+    from .game_calendar import from_number, ymd_number
 
     try:
         y, m, d = (int(x) for x in day.split("-"))
-        return (date(y, m, d) + timedelta(days=round(days))).isoformat()
+        return from_number(ymd_number(y, m, d) + round(days))
     except (ValueError, OverflowError):
         return day
 

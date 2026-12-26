@@ -27,10 +27,9 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
-from datetime import date as Date
 from pathlib import Path
 
-from . import hooks
+from . import game_calendar, hooks
 
 PLUGIN = "diplomacy_claims"
 #: A pulse is logged once per this many days per pair (the flag's ``days``).
@@ -394,17 +393,17 @@ _DECLARED: dict[str, set[tuple[str, str, str]]] = {}
 _LOG_LOCK = threading.Lock()
 
 
-def _day(stamp: str) -> Date | None:
+def _day(stamp: str) -> int | None:
     try:
         y, m, d = (int(x) for x in stamp.split(".")[:3])
-        return Date(y, m, d)
+        return game_calendar.ymd_number(y, m, d)
     except ValueError:
         return None
 
 
 def _gap(earlier: str, later: str) -> int:
     a, b = _day(earlier), _day(later)
-    return (b - a).days if a and b else 0
+    return b - a if a is not None and b is not None else 0
 
 
 def _who(tag: str, me: str) -> str:

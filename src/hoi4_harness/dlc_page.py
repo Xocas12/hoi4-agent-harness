@@ -609,12 +609,11 @@ def mission_ids(index) -> set[str] | None:
 
 
 def _add_days(date: str, days: int) -> str:
-    from datetime import date as D
-    from datetime import timedelta
+    from .game_calendar import from_number, ymd_number
 
     try:
         y, m, d = (int(x) for x in date.split("-"))
-        return (D(y, m, d) + timedelta(days=days)).isoformat()
+        return from_number(ymd_number(y, m, d) + days)
     except (ValueError, OverflowError):
         return "?"
 
@@ -796,10 +795,10 @@ def compare(before: dict, after: dict, tag: str, today: str | None = None) -> li
     # Missions are checked on every snapshot, not only on change: a deadline is a standing alert.
     for mid, days in after.get("missions", {}).items():
         if today and after.get("date"):
-            from datetime import date as D
+            from .game_calendar import days_between
 
             try:
-                gone = (D.fromisoformat(today) - D.fromisoformat(after["date"])).days
+                gone = days_between(after["date"], today)
             except ValueError:
                 gone = 0
             days -= max(0, gone)
