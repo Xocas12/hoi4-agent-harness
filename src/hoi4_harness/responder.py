@@ -581,8 +581,13 @@ class Responder:
                  clock_hold=None, clock_tool=None, clock_peek=None,
                  front_command: Callable[[dict], object] | None = None,
                  front_pair: bool = True, front_no_route: str | None = None,
-                 split_roles=(), slots=None):
+                 split_roles=(), slots=None, profile=None, base_ai: str | None = None):
         self.tag = tag.upper()
+        #: control_profile.Profile (#641): what the LLM runs and what the game's AI runs alone.
+        #: None: every order is offered, as before profiles.
+        self.profile = profile
+        #: What runs underneath ("Expert AI 5.0"), for the prompt; None: the game's AI.
+        self.base_ai = base_ai
         #: multi_llm.ModelSlots (#576): the session's model slots, shared by every LLM country's
         #: background turns (plan jobs, speak turns); None: no limit.
         self.slots = slots
@@ -806,6 +811,7 @@ class Responder:
                                         channel_on=live, rule_check=check,
                                         review_fn=self._review_tool, watch=self.watch)
         self.chat_host.controls_fn = self.plan_host.controls_fn = self._controls     # #516
+        self.chat_host.profile = self.plan_host.profile = self.profile               # #641
         self.plan_host.production_fn = self.production.tool                         # #570
         if self.clock_tool is not None:                                              # #481
             self.chat_host.clock_fn = self.plan_host.clock_fn = self.clock_tool.call
@@ -950,6 +956,9 @@ class Responder:
                 "drop, summary (your whole plan in a few sentences), goals (only when you change "
                 "them) and messages: whatever you want to write to anyone alongside the plan, or [].")
         extra = f"\n\nBefore the game the person told you:\n{self.instructions}" if self.instructions else ""
+        profile = getattr(self, "profile", None)
+        if profile is not None:
+            extra = f"\n\n{profile.prompt_text(getattr(self, 'base_ai', None))}" + extra
         brief = brief_block(self.brief)
         extra += f"\n\n{brief}" if brief else ""
         return common + body + extra
