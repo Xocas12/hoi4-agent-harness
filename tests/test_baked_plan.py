@@ -347,10 +347,14 @@ def test_effect_orders_compile_behind_the_games_own_conditions():
         {"name": "trade_embargo", "arguments": {"target": "SOV"}}]}]}
     compiled = baked.compile_plan(plan, "SOV", FakeChannel())
     text = compiled.files[baked.effects_file("SOV")]
-    # #459: the embargo is the screen's click (100 political power, 30 generated tension)
-    assert ("GER = { NOT = { is_embargoed_by = SOV } NOT = { has_added_tension_amount < 30 } "
-            "SOV = { has_political_power > 99.99 } } } GER = { SOV = { add_political_power = -100 "
+    # #459: the embargo is the screen's click; #674: its price (100 political power) and the
+    # tension the target must have generated (30) are scaled by the sender's modifiers in script
+    assert ("GER = { NOT = { is_embargoed_by = SOV } check_variable = { llmb_em_tn > -0.001 } "
+            "SOV = { check_variable = { llmb_em_left > -0.01 } } } } GER = { SOV = { "
+            "multiply_variable = { llmb_em_c = -1 } add_political_power = llmb_em_c "
             "send_embargo = PREV } }") in text
+    assert "multiply_variable = { llmb_em_c = 100 }" in text
+    assert "multiply_variable = { llmb_em_t = 30 }" in text
     assert ("D04 = { has_volunteers_amount_from = { tag = SOV count > 0 } } } "
             "recall_volunteers_from = D04") in text
     # #459: no 1.20 button frees a subject

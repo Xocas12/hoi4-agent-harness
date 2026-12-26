@@ -950,7 +950,8 @@ class MemChannel:
         self.tag = tag.upper()
         self.slot = modgen.mb_slot(self.tag)
         if self.slot == 0:
-            raise Refused(f"{self.tag} has no mailbox slot (modgen.MB_SLOT_TAGS)")
+            raise Refused(f"{self.tag} has no mailbox slot (not a country tag of the installed "
+                          "playset: modgen.write_playset_tags)")
         self._log = log
         self.journal = Path(run_dir) / "memchannel.jsonl" if run_dir else None
         self.clock, self.sleep = clock, sleep
@@ -1834,6 +1835,10 @@ class Session:
             except OSError:
                 pass
 
+        if mod_dir is not None:
+            # the slot table the install wrote for the playset's country tags (#703): a country
+            # outside the committed DEFAULT_TAGS has its slot only there
+            modgen.load_slot_tags(Path(mod_dir))
         self.locator = Locator(mem, cache_dir=cache_dir if cache_dir is not None else run_dir,
                                clock=clock, sleep=sleep, threaded=threaded, note=note,
                                slots=[s for t in tags if (s := modgen.mb_slot(t))])

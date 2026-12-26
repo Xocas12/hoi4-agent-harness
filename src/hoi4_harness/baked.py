@@ -33,6 +33,7 @@ rest in the plan, and says which happened.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -404,6 +405,8 @@ class Delivery:
         #: ``doctrines=command``, deskcmd.DoctrineRoute). The route gets the order and the rule and
         #: falls back to :meth:`deliver_mod` itself; empty: every order takes the mod's route.
         self.command_routes: dict = {}
+        #: Per thread: set inside :meth:`urgent_scope` (an urgent turn's apply, #764).
+        self._scope = threading.local()
         self.queue = None
         if queue and enabled:
             from .live_queue import LiveQueue
@@ -420,6 +423,18 @@ class Delivery:
         if session is not None and self.index is not None and getattr(session, "index", 1) is None:
             session.index = self.index
         return session
+
+    @contextlib.contextmanager
+    def urgent_scope(self):
+        """Orders this thread queues meanwhile go ahead of the queue's backlog (#764): an urgent
+        turn's orders, which otherwise waited behind a load's 64 to 100 diplomacy answers."""
+        scope = self.__dict__.setdefault("_scope", threading.local())
+        before = getattr(scope, "urgent", False)
+        scope.urgent = True
+        try:
+            yield self
+        finally:
+            scope.urgent = before
 
     def why_not_live(self) -> str | None:
         """None when an order can go live now, else the reason it cannot."""
@@ -527,7 +542,8 @@ class Delivery:
         name = str((order or {}).get("name") or "?")
         why = self.why_not_live()
         empty = len(self.queue) == 0
-        item = self.queue.put_order(order, rule)
+        urgent = getattr(getattr(self, "_scope", None), "urgent", False)
+        item = self.queue.put_order(order, rule, urgent=urgent)
         if why is None and empty:
             # Ready and nothing ahead: the drainer posts it now; wait a little for the ack.
             result = self.queue.wait(item, self.quick_s)
@@ -2080,8 +2096,14 @@ def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
 
     # No driver sends anything; a few planners ask whether this is a dry run (it is).
     driver = SimpleNamespace(dry_run=True, _sleep=lambda seconds: None)
-    return ConsoleChannel(driver, ConsoleConfig(country=tag), index=config.build_index(),
-                          sleep=lambda seconds: None)
+    index = config.build_index()
+    from .modgen import target_tags
+
+    # #703: the install writes the directive blocks for every country tag of this playset
+    # (modgen.write_playset_tags), so the plan and the live leaves may name any of them
+    return ConsoleChannel(driver, ConsoleConfig(country=tag, target_tags=target_tags(
+                              getattr(index, "tags", None) or ())),
+                          index=index, sleep=lambda seconds: None)
 
 
 # --- the chat --------------------------------------------------------------------------

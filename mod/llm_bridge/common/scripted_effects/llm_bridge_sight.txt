@@ -3,8 +3,8 @@
 # What a person at the screen sees, logged the moment the harness asks: the mailbox op
 # world_sight.* (src/hoi4_harness/world_sight.py) runs one of these effects inside the country's
 # hourly dispatch, and the harness reads the lines between the header and the ack line, about a
-# quarter of a second after the post. Nothing here changes the game: it sets the bridge's own
-# variables on the scope it reads and logs.
+# quarter of a second after the post. Nothing here changes the game: its counts are temp
+# variables (#700), gone when the effect ends, so nothing of the look stays in the save.
 #
 #   LLMB|v5|sight|tag=GER|q=<seq>|k=<s|c|f|m>      header, country scope, before the answer
 #   LLMB|v5|sights|tag=GER|state=242|ctl=SOV|...      one per state asked (k=s)
@@ -36,8 +36,11 @@
 #   country variables: stability, has_war_support, manpower_k, num_divisions,
 #     num_of_civilian_factories, num_of_military_factories, num_of_naval_factories,
 #     num_owned_states, num_controlled_states, surrender_progress (llm_bridge_telemetry.txt)
-#   log reads variables of the scope it runs in, so every count is copied into the scope's own
-#   variables first (llm_bridge_emit_front does the same).
+#   every count is copied into a temp variable (set_temp_variable effects_documentation.md:7822,
+#   multiply_temp_variable :5013) and log prints it as [?name]: a log reads the temp variables of
+#   the effect it runs in, in any scope (rehearsal 10's spy n= and air planes= lines). A
+#   set_variable here put ~33 names on every state and ~18 on every country looked at, kept in
+#   the save for good (#700). No other effect reads them: they live for the one log line.
 #
 # VERIFY LIVE (rehearsal 9, docs/live-sight.md): a sights line with numeric fields (no "[?"), ctl=
 # and owner= tags, and the division counts matching the state's map; a sightc line for a foreign
@@ -100,7 +103,7 @@ llm_bridge_sight_state = {
 			add_to_temp_variable = { llmb_sn = 1 }
 		}
 	}
-	set_variable = { llmb_s_vis = 0 }
+	set_temp_variable = { llmb_s_vis = 0 }
 	if = {
 		limit = {
 			OR = {
@@ -116,19 +119,19 @@ llm_bridge_sight_state = {
 				check_variable = { llmb_sa > 0 }
 			}
 		}
-		set_variable = { llmb_s_vis = 1 }
+		set_temp_variable = { llmb_s_vis = 1 }
 	}
-	set_variable = { llmb_s_own = llmb_so }
-	set_variable = { llmb_s_own_weak = llmb_so_weak }
-	set_variable = { llmb_s_own_org = llmb_so_org }
-	set_variable = { llmb_s_ally = llmb_sa }
-	set_variable = { llmb_s_foe = -1 }
-	set_variable = { llmb_s_foe_weak = -1 }
-	set_variable = { llmb_s_other = -1 }
+	set_temp_variable = { llmb_s_own = llmb_so }
+	set_temp_variable = { llmb_s_own_weak = llmb_so_weak }
+	set_temp_variable = { llmb_s_own_org = llmb_so_org }
+	set_temp_variable = { llmb_s_ally = llmb_sa }
+	set_temp_variable = { llmb_s_foe = -1 }
+	set_temp_variable = { llmb_s_foe_weak = -1 }
+	set_temp_variable = { llmb_s_other = -1 }
 	if = {
 		limit = { check_variable = { llmb_s_vis > 0 } }
-		set_variable = { llmb_s_foe = llmb_sf }
-		set_variable = { llmb_s_other = llmb_sn }
+		set_temp_variable = { llmb_s_foe = llmb_sf }
+		set_temp_variable = { llmb_s_other = llmb_sn }
 		if = {
 			limit = {
 				OR = {
@@ -136,38 +139,38 @@ llm_bridge_sight_state = {
 					check_variable = { llmb_sa > 0 }
 				}
 			}
-			set_variable = { llmb_s_foe_weak = llmb_sf_weak }
+			set_temp_variable = { llmb_s_foe_weak = llmb_sf_weak }
 		}
 	}
-	set_variable = { llmb_s_core = 0 }
+	set_temp_variable = { llmb_s_core = 0 }
 	if = {
 		limit = { is_core_of = ROOT }
-		set_variable = { llmb_s_core = 1 }
+		set_temp_variable = { llmb_s_core = 1 }
 	}
-	set_variable = { llmb_s_cont = 0 }
+	set_temp_variable = { llmb_s_cont = 0 }
 	if = {
 		limit = { NOT = { is_fully_controlled_by = CONTROLLER } }
-		set_variable = { llmb_s_cont = 1 }
+		set_temp_variable = { llmb_s_cont = 1 }
 	}
-	set_variable = { llmb_s_infra = infrastructure_level }
-	set_variable = { llmb_s_civ = industrial_complex_level }
-	set_variable = { llmb_s_mil = arms_factory_level }
-	set_variable = { llmb_s_dock = building_level@dockyard }
-	set_variable = { llmb_s_fort = building_level@bunker }
-	set_variable = { llmb_s_cfort = building_level@coastal_bunker }
-	set_variable = { llmb_s_air = building_level@air_base }
-	set_variable = { llmb_s_aa = building_level@anti_air_building }
-	set_variable = { llmb_s_radar = building_level@radar_station }
-	set_variable = { llmb_s_hub = building_level@supply_node }
-	set_variable = { llmb_s_rail = building_level@rail_way }
-	set_variable = { llmb_s_port = building_level@naval_base }
-	set_variable = { llmb_s_pop_k = state_population_k }
-	set_variable = { llmb_s_res = -1 }
-	set_variable = { llmb_s_comp = -1 }
+	set_temp_variable = { llmb_s_infra = infrastructure_level }
+	set_temp_variable = { llmb_s_civ = industrial_complex_level }
+	set_temp_variable = { llmb_s_mil = arms_factory_level }
+	set_temp_variable = { llmb_s_dock = building_level@dockyard }
+	set_temp_variable = { llmb_s_fort = building_level@bunker }
+	set_temp_variable = { llmb_s_cfort = building_level@coastal_bunker }
+	set_temp_variable = { llmb_s_air = building_level@air_base }
+	set_temp_variable = { llmb_s_aa = building_level@anti_air_building }
+	set_temp_variable = { llmb_s_radar = building_level@radar_station }
+	set_temp_variable = { llmb_s_hub = building_level@supply_node }
+	set_temp_variable = { llmb_s_rail = building_level@rail_way }
+	set_temp_variable = { llmb_s_port = building_level@naval_base }
+	set_temp_variable = { llmb_s_pop_k = state_population_k }
+	set_temp_variable = { llmb_s_res = -1 }
+	set_temp_variable = { llmb_s_comp = -1 }
 	if = {
 		limit = { is_controlled_by = ROOT }
-		set_variable = { llmb_s_res = resistance }
-		set_variable = { llmb_s_comp = compliance }
+		set_temp_variable = { llmb_s_res = resistance }
+		set_temp_variable = { llmb_s_comp = compliance }
 	}
 	log = "LLMB|v5|sights|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|owner=[THIS.Owner.GetTag]|core=[?llmb_s_core]|cont=[?llmb_s_cont]|vis=[?llmb_s_vis]|own=[?llmb_s_own]|own_weak=[?llmb_s_own_weak]|own_org=[?llmb_s_own_org]|ally=[?llmb_s_ally]|foe=[?llmb_s_foe]|foe_weak=[?llmb_s_foe_weak]|other=[?llmb_s_other]|infra=[?llmb_s_infra]|civ=[?llmb_s_civ]|mil=[?llmb_s_mil]|dock=[?llmb_s_dock]|fort=[?llmb_s_fort]|cfort=[?llmb_s_cfort]|air=[?llmb_s_air]|aa=[?llmb_s_aa]|radar=[?llmb_s_radar]|hub=[?llmb_s_hub]|rail=[?llmb_s_rail]|port=[?llmb_s_port]|pop_k=[?llmb_s_pop_k]|res=[?llmb_s_res]|comp=[?llmb_s_comp]"
 }
@@ -182,38 +185,38 @@ llmb_sc = {
 }
 
 llm_bridge_sight_country = {
-	set_variable = { llmb_sc_stab = stability }
-	multiply_variable = { llmb_sc_stab = 100 }
-	set_variable = { llmb_sc_ws = has_war_support }
-	multiply_variable = { llmb_sc_ws = 100 }
-	set_variable = { llmb_sc_mp_k = manpower_k }
-	set_variable = { llmb_sc_divs = num_divisions }
-	set_variable = { llmb_sc_civ = num_of_civilian_factories }
-	set_variable = { llmb_sc_mil = num_of_military_factories }
-	set_variable = { llmb_sc_dock = num_of_naval_factories }
-	set_variable = { llmb_sc_owned = num_owned_states }
-	set_variable = { llmb_sc_ctl = num_controlled_states }
-	set_variable = { llmb_sc_surr = surrender_progress }
-	multiply_variable = { llmb_sc_surr = 100 }
-	set_variable = { llmb_sc_war = 0 }
+	set_temp_variable = { llmb_sc_stab = stability }
+	multiply_temp_variable = { llmb_sc_stab = 100 }
+	set_temp_variable = { llmb_sc_ws = has_war_support }
+	multiply_temp_variable = { llmb_sc_ws = 100 }
+	set_temp_variable = { llmb_sc_mp_k = manpower_k }
+	set_temp_variable = { llmb_sc_divs = num_divisions }
+	set_temp_variable = { llmb_sc_civ = num_of_civilian_factories }
+	set_temp_variable = { llmb_sc_mil = num_of_military_factories }
+	set_temp_variable = { llmb_sc_dock = num_of_naval_factories }
+	set_temp_variable = { llmb_sc_owned = num_owned_states }
+	set_temp_variable = { llmb_sc_ctl = num_controlled_states }
+	set_temp_variable = { llmb_sc_surr = surrender_progress }
+	multiply_temp_variable = { llmb_sc_surr = 100 }
+	set_temp_variable = { llmb_sc_war = 0 }
 	if = {
 		limit = { has_war = yes }
-		set_variable = { llmb_sc_war = 1 }
+		set_temp_variable = { llmb_sc_war = 1 }
 	}
-	set_variable = { llmb_sc_foe = 0 }
+	set_temp_variable = { llmb_sc_foe = 0 }
 	if = {
 		limit = { has_war_with = ROOT }
-		set_variable = { llmb_sc_foe = 1 }
+		set_temp_variable = { llmb_sc_foe = 1 }
 	}
-	set_variable = { llmb_sc_ally = 0 }
+	set_temp_variable = { llmb_sc_ally = 0 }
 	if = {
 		limit = { is_in_faction_with = ROOT }
-		set_variable = { llmb_sc_ally = 1 }
+		set_temp_variable = { llmb_sc_ally = 1 }
 	}
-	set_variable = { llmb_sc_capit = 0 }
+	set_temp_variable = { llmb_sc_capit = 0 }
 	if = {
 		limit = { has_capitulated = yes }
-		set_variable = { llmb_sc_capit = 1 }
+		set_temp_variable = { llmb_sc_capit = 1 }
 	}
 	log = "LLMB|v5|sightc|tag=[ROOT.GetTag]|of=[THIS.GetTag]|stab=[?llmb_sc_stab]|ws=[?llmb_sc_ws]|mp_k=[?llmb_sc_mp_k]|divs=[?llmb_sc_divs]|civ=[?llmb_sc_civ]|mil=[?llmb_sc_mil]|dock=[?llmb_sc_dock]|owned=[?llmb_sc_owned]|ctl=[?llmb_sc_ctl]|surr=[?llmb_sc_surr]|war=[?llmb_sc_war]|foe=[?llmb_sc_foe]|ally=[?llmb_sc_ally]|capit=[?llmb_sc_capit]"
 	every_enemy_country = {

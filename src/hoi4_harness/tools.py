@@ -700,6 +700,8 @@ def _normalise(result) -> tuple[bool, float, list[str], str]:
 #: world tree build (their locks, or a first parse of the save): past this it is answered "not
 #: ready" and the read goes on in its own thread, so the same look later takes its result.
 LOOK_BOUND_S = 20.0
+#: How many looks keep their last answer for a look the bound stops (#637).
+LAST_LOOKS = 64
 
 #: Looks answered by the live game, not from the save: they have caps of their own and run here
 #: (the screen they fall back to is bounded by the responder).
@@ -771,6 +773,9 @@ class ToolHost:
         self._looking: dict[tuple, tuple[threading.Thread, dict]] = {}
         #: Guards ``_looking``: looks run outside ``_lock`` and may overlap (#675).
         self._look_lock = threading.Lock()
+        #: The last answer of each look the bound let through: key -> (result, monotonic time).
+        #: A look the bound stops while a save is read answers with it, marked (#637).
+        self._last_looks: dict[tuple, tuple[object, float]] = {}
         #: (tool, seconds until its reply was ready) since the last ``take_timings`` (#631).
         self._timings: list[tuple[str, float]] = []
         self.reset()
@@ -1127,9 +1132,26 @@ class ToolHost:
             key = (str(view).lower(), str(ident), str(facets))
             done, result = self._bounded(key, read)
             if not done:
-                return Outcome(f"look {view}: not ready after {self.look_bound_s:g} s (the harness "
-                               "is still reading the save or building the tree). Go on with what "
-                               "you have, or ask for the same look again later.", True)
+                last = self._last_looks.get(key)
+                if last is None:
+                    return Outcome(f"look {view}: not ready after {self.look_bound_s:g} s (the harness "
+                                   "is still reading the save or building the tree). Go on with what "
+                                   "you have, or ask for the same look again later.", True)
+                result, at = last
+                ago = max(0, round((time.monotonic() - at) / 60))
+                head = (f"look {view}: the harness is reading a newer save (not ready after "
+                        f"{self.look_bound_s:g} s). This is the same look's last answer, from "
+                        f"{ago} min ago; its own as-of date says how old it is.\n")
+                text = result if isinstance(result, str) else json.dumps(
+                    result, ensure_ascii=False, indent=1, default=str)
+                text = head + text
+                if len(text) > self.look_chars:
+                    text = text[:self.look_chars] + "\n... (cut)"
+                return Outcome(text, False)
+            if not (isinstance(result, dict) and set(result) == {"error"}):
+                if len(self._last_looks) >= LAST_LOOKS and key not in self._last_looks:
+                    self._last_looks.pop(next(iter(self._last_looks)))
+                self._last_looks[key] = (result, time.monotonic())
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                   indent=1, default=str)
         is_error = isinstance(result, dict) and set(result) == {"error"}

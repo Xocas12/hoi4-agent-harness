@@ -1,0 +1,15 @@
+{
+  "note": "Front micro benchmark (#734, docs/benchmark.md). The model plays only the fronts (micro: unit orders beside the steering; steer: steering alone); plain is the game's AI. Each seed's arms start from the same save. Seat HAI.",
+  "arms": ["micro", "steer", "plain"],
+  "seeds": [1, 2, 3, 4, 5, 6, 7, 8],
+  "scenarios": [
+    {"key": "ger_1942", "save": "R10_S4e_1942.hoi4", "llm": "GER", "end_date": "1942-10-19",
+     "start": "1939", "historical": null, "speed": 5,
+     "note": "rehearsal 10's leg 2 end: GER at war with SOV and the Allies, losing ground in Poland",
+     "tell": "You run Germany's armies; the game's AI runs everything else. Your job is the fronts. Each planning turn, read the front pages and act with front_intent: move divisions from quiet stretches to where you attack or where the line is breaking (action=move with state, to_state, divisions), pull back from salients about to be cut off, hold what holds, and attack only where you have the force for it. Use action=list to see what your moves did. Keep the intents few and deliberate."},
+    {"key": "ger_1941", "save": "R10_S4d_1941.hoi4", "llm": "GER", "end_date": "1941-12-14",
+     "start": "1939", "historical": null, "speed": 5,
+     "note": "rehearsal 10's leg 1 end: three months into the war with SOV",
+     "tell": "You run Germany's armies; the game's AI runs everything else. Your job is the fronts. Each planning turn, read the front pages and act with front_intent: move divisions from quiet stretches to where you attack or where the line is breaking (action=move with state, to_state, divisions), pull back from salients about to be cut off, hold what holds, and attack only where you have the force for it. Use action=list to see what your moves did. Keep the intents few and deliberate."}
+  ]
+}

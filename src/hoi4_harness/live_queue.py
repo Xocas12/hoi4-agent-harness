@@ -17,8 +17,14 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
   When the newer order is the same order (same name, same arguments), the drop says so and names
   the item that carries it on (``same_as``): whoever waited for the old item waits for that one
   (#660, front_intent.FrontDesk).
-* Orders go before condition probes (live_rules), and one op is in flight at a time: the drainer
-  posts, waits for the ack (memchannel.Session.post, at most ``timeout_s``), then the next.
+* One op is in flight at a time: the drainer posts, waits for the ack (memchannel.Session.post,
+  at most ``timeout_s``), then the next. The mod takes one op a game hour at any speed.
+* The order of the queue (#764): urgent items first (front orders, and the orders of an urgent
+  turn, ``urgent=True``), then condition probes (live_rules), then the other orders, first in
+  first out within each. After a load 64 to 100 diplomacy answers waited in the queue, and a
+  probe or an urgent turn's order behind them waited as many game hours: in a speed-5 soak the
+  first probe was acked after Poland had capitulated. A probe asked again while the same probe
+  still waits keeps its place (it asks the same thing) rather than go to the back.
 * Front orders (``PRIORITY_ORDERS``: ``set_front_order``) go ahead of the other orders, first in
   first out among themselves (#660). After a load the queue held about 47 items, mostly
   diplomacy answers, and a front intent's steering waited 304 s (3.5 game days) behind them,
@@ -67,6 +73,8 @@ class Item:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     t: float = 0.0
     tries: int = 0
+    #: Goes ahead of every probe and ordinary order (#764): an urgent turn's order.
+    urgent: bool = False
 
 
 def supersede_key(order: dict) -> str:
@@ -123,7 +131,8 @@ def same_as(why: str) -> str | None:
 
 
 def _urgent(item: Item) -> bool:
-    return item.kind == "order" and str((item.order or {}).get("name")) in PRIORITY_ORDERS
+    return item.kind == "order" and (bool(item.urgent)
+                                     or str((item.order or {}).get("name")) in PRIORITY_ORDERS)
 
 
 def clear(run_dir: Path | None) -> None:
@@ -198,17 +207,23 @@ class LiveQueue:
     # --- adding --------------------------------------------------------------------------------
 
     def put(self, item: Item) -> Item:
-        """Queue ``item`` (front orders first, then the other orders, then probes; a waiting item
-        with the same key is replaced)."""
+        """Queue ``item`` (urgent orders first, then probes, then the other orders; a waiting item
+        with the same key is replaced, except a probe, which keeps the one already waiting)."""
         item.t = item.t or self.clock()
         with self._lock:
+            if item.kind == "probe":
+                waiting = next((i for i in self.items if i.kind == "probe" and i.key == item.key
+                                and i.op == item.op and i.args == item.args), None)
+                if waiting is not None:
+                    return waiting          # the same question, already in line: keep its place
             replaced = [i for i in self.items if i.key == item.key and i.kind == item.kind]
             self.items = [i for i in self.items if i not in replaced]
             if _urgent(item):
                 at = next((n for n, i in enumerate(self.items) if not _urgent(i)), len(self.items))
                 self.items.insert(at, item)
-            elif item.kind == "order":
-                at = next((n for n, i in enumerate(self.items) if i.kind != "order"), len(self.items))
+            elif item.kind == "probe":
+                at = next((n for n, i in enumerate(self.items)
+                           if i.kind == "order" and not _urgent(i)), len(self.items))
                 self.items.insert(at, item)
             else:
                 self.items.append(item)
@@ -226,8 +241,8 @@ class LiveQueue:
         self._wake.set()
         return item
 
-    def put_order(self, order: dict, rule: str | None = None) -> Item:
-        return self.put(Item("order", supersede_key(order), order=order, rule=rule))
+    def put_order(self, order: dict, rule: str | None = None, urgent: bool = False) -> Item:
+        return self.put(Item("order", supersede_key(order), order=order, rule=rule, urgent=urgent))
 
     def put_probe(self, op: str, args: dict, key: str, rule: str | None = None) -> Item:
         return self.put(Item("probe", key, op=op, args=dict(args), rule=rule))

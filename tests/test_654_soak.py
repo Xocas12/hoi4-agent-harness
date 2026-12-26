@@ -70,7 +70,10 @@ class Game:
         self.saved_month = None
 
     def date(self) -> dt.date:
-        return START + dt.timedelta(days=int(self.day))
+        # the game's own calendar (#706): no 29 February, as the reader counts
+        from hoi4_harness import game_calendar
+
+        return dt.date.fromisoformat(game_calendar.add_days(START.isoformat(), int(self.day)))
 
     # --- the Rig seams ------------------------------------------------------------------------
     def spawn(self, argv, log):
@@ -78,7 +81,10 @@ class Game:
         self.session = Path(argv[argv.index("--runs") + 1]) / "play-hai-vs-ger"
         save = self.user / "save games" / argv[argv.index("--continue-save") + 1]
         m = re.search(r'date="(\d+)\.(\d+)\.(\d+)', save.read_text(encoding="utf-8"))
-        self.day = float((dt.date(int(m[1]), int(m[2]), int(m[3])) - START).days)
+        from hoi4_harness import game_calendar
+
+        self.day = float(game_calendar.days_between(START.isoformat(),
+                                                    f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}"))
         self.dead = self.no_pid
         self.running = self.frozen = False
         if not self.no_pid:

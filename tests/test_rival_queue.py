@@ -197,7 +197,7 @@ def test_actions_that_still_apply_are_not_stale(call, st):
 
 def test_an_action_older_than_the_stale_days_is_stale_whatever_it_says(tmp_path):
     reason = rival_stale_reason(DIRECTIVE, state("1936-05-01"), "1936-02-01", 60)
-    assert "queued 90 days ago" in reason
+    assert "queued 89 days ago" in reason      # #706: the game's February has 28 days
     assert rival_stale_reason(DIRECTIVE, state("1936-05-01"), "1936-02-01", 0) is None
 
 
