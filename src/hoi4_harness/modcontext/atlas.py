@@ -680,6 +680,7 @@ class Atlas:
 
 #: Refusal reasons, folded into classes for the coverage table (first match wins).
 _REASONS: tuple[tuple[str, str], ...] = (
+    ("a cheat or debug tool", "a cheat or debug tool (refused by default)"),
     ("a mission", "mission (the game activates it)"),
     ("window's context is", "window context is not the player (a selected state, country or icon)"),
     ("changes more than this country", "changes other countries (needs allow_global)"),
@@ -738,7 +739,8 @@ def render_coverage(cov: dict) -> str:
 
 
 #: Guard clauses the catalog writes itself (not the mod's): never "copied from the mod".
-HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists"})
+HARNESS_CLAUSES = frozenset({"cost", "not_active", "target_in_list", "target_exists",
+                             "target_in_array", "state_target"})
 
 
 @dataclass
@@ -804,10 +806,11 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
         in the scope the mod wrote them for (a targeted decision's with FROM as the target the
         press names): those the press copied verbatim."""
         words: set[tuple[str, str, str]] = set()
-        from .gui import PLAYER_CONTEXTS
+        from .gui import PLAYER_CONTEXTS, SELECTED_CONTEXTS
 
-        if (it.extra or {}).get("context", "player_context") not in PLAYER_CONTEXTS:
-            return words    # the mod runs these in a selected state or country, not here
+        context = (it.extra or {}).get("context", "player_context")
+        if context not in PLAYER_CONTEXTS and context not in SELECTED_CONTEXTS:
+            return words    # the mod runs these in a view the harness does not give
         target = _press_args(it, atlas.tags)[0]
         parts = []
         for c in it.guard:
@@ -815,8 +818,9 @@ def static_checks(atlas: Atlas, probe_tags=(), *, scripted=None, table=None) -> 
                 continue
             script = c.script.replace(TARGET, target or "")
             parts.append((f"{target} = {{ {script} }}" if c.scope == "target" else script, "trigger"))
-        if it.action and TARGET not in it.action and "row" not in it.args:
-            parts.append((it.action, "effect"))
+        if it.action and (TARGET not in it.action or (target and it.kind == "gui_button")) \
+                and "row" not in it.args:
+            parts.append((it.action.replace(TARGET, target or ""), "effect"))
         for script, ctx in parts:
             for f in C.check(f"llmb_atlas_own = {{\n{script}\n}}", "COUNTRY", ctx, table,
                              definitions=True, scripted=scripted):

@@ -157,6 +157,64 @@ Fixed on the way (each with a test on the fixture and a negative control):
   three minutes.
 
 Not covered: what a button does is shown as its script, read; a scripted effect it calls is named,
-not expanded. A window drawn for a selected state or country is listed and counted but cannot be
-read or pressed. Total-conversion maps and their state-targeted map minigames need a target the
+not expanded. A window drawn for a selected state or country is not read (the probe has no
+selection), but its buttons are pressed with the selection as the target (#643, below). Total-conversion maps and their state-targeted map minigames need a target the
 game computes, and are refused with that reason.
+
+## Windows drawn for a selection (#643)
+
+`selected_state_context`, `selected_country_context`, `state_mapicon`, `country_mapicon` and
+`diplomacy_target_context` windows are drawn for what the player selects: THIS is the selected
+state or country and ROOT stays the player. Their buttons are targeted items (`args = ("target",)`,
+`extra["target_kind"]` state or country). The press opens the target's scope from the country's,
+which gives the same THIS and ROOT, and runs the window's `visible`, the button's `_visible` and
+`_click_enabled` there before the click effect:
+
+```
+if = { limit = { NOT = { 2 = { <window visible> } } } log = "...fail=window.visible" }
+else_if = { limit = { NOT = { 2 = { <click_enabled> } } } log = "...fail=click_enabled" }
+else = { 2 = { <click effect> } log = "...ok=1" }
+```
+
+A state is named by its id or its name (`IdentifierIndex.resolve_state`); a country by its tag.
+Country targets run live through the tags table; state targets go through the plan path. Still
+refused: buttons that read FROM or PREV outside a scope change, list rows inside such a window,
+map icons with `mapicon_targets` (the game computes which icons are drawn), and the
+`national_focus_context` and `diplomatic_action` contexts. `you/surfaces.md` lists these buttons
+under "Windows drawn for a selected state or country" with how to name the target.
+
+## Targets the game computes (#648)
+
+A targeted decision's offer is its own data, so the press checks it as a guard clause:
+
+- `target_array = <array>` (`controlled_states`, `subjects`, `ROOT.allies`, a global array): clause
+  `target_in_array`, `any_of_scopes = { array = <array> tag = <target> }` in the deciding country's
+  scope; the press writes `state = <id>` for a state target. An array the harness cannot write
+  plainly (with `^` or maths) stays refused.
+- `targets_dynamic = yes` with a list: the listed tags and the dynamic countries made from them,
+  so `target_in_list` tests `original_tag`; the press accepts any tag and the guard decides.
+- `state_target = yes` (or `any`) with no list: any state the `target_trigger` accepts; the target
+  is named by id or name. `any_owned_state` and `any_controlled_state` add `is_owned_by = ROOT` /
+  `is_controlled_by = ROOT` on the state, a continent key `is_on_continent`.
+- Still refused: `targets_dynamic` with no list and no array, and FROM.<something> in a trigger.
+  A target array of states is told apart from one of countries by its name (`*states*`), or by
+  `state_target`.
+
+## Variable costs (#649)
+
+`cost = <variable>` (bare, `var:`, `name?default`, `ROOT.name`, `constant:name`) becomes the cost
+clause `check_variable = { var = political_power value = <variable> compare =
+greater_than_or_equals }`: `political_power` is a country dynamic variable
+(dynamic_variables_documentation.md), so the probe and the press test what the screen tests.
+`activate_decision` charges the cost itself, as with a fixed cost (#428). `cost = @NAME` is read
+from the decision file's own `@NAME = <number>`. Inline maths and unknown forms stay refused.
+
+## Cheat and debug tools (#650)
+
+`modcontext/cheats.py` refuses, by one generic rule and no per-mod list, every item of a mod
+tagged `Cheats` or named as a cheat, toolpack, easybuff, debug or god-mode tool, and in any mod an
+item whose id, window, category or English name says debug (or cheat next to menu, tool, mode,
+panel or button; not the base game's `MTG_cheat_on_treaty`), or whose guard asks for
+`is_debug = yes` outside a NOT or a game rule named for cheats, debug or tools. The reason class is
+"a cheat or debug tool (refused by default)". `SurfaceCatalog(allow_cheats=True)` or
+`HOI4_ALLOW_CHEATS=1` lifts it.
