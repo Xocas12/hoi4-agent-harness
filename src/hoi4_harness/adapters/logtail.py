@@ -331,6 +331,19 @@ def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
 #: not critical (it does not wake the planner by itself).
 MINOR_ENEMY_DIVISIONS = 10
 
+def _drop_after(seen: dict, day: str) -> bool:
+    """Forget the readings of ``seen`` dated after ``day``; True when there were any.
+
+    A state line older than one already read means an earlier save was loaded in the same game
+    process (the log is not replaced): the later days are a future that no longer happened. Kept,
+    they stayed the trend's newest day, and a country whose manpower was rising after the load
+    was told it was falling at the abandoned timeline's rate (#705). ISO dates compare as text."""
+    gone = [d for d in seen if d > day]
+    for d in gone:
+        del seen[d]
+    return bool(gone)
+
+
 class LogTailAdapter(GameAdapter):
     """Follows game.log and rebuilds GameState from the mod's telemetry."""
 
@@ -700,6 +713,8 @@ class LogTailAdapter(GameAdapter):
         if not state.date or state.political_power is None or "political_power" in state.unknown_fields:
             return
         pp = float(state.political_power)
+        if _drop_after(self._pp_seen, state.date):
+            self._pp_spends = [(day, spent) for day, spent in self._pp_spends if day <= state.date]
         last = max(self._pp_seen) if self._pp_seen else None
         if last is not None and last < state.date and self._pp_seen[last] - pp >= PP_SPEND_MIN:
             # A day's drop this large is a purchase (a law, an advisor, a decision), not upkeep.
@@ -724,11 +739,13 @@ class LogTailAdapter(GameAdapter):
         """Change a month of manpower and own surrender progress over up to TREND_DAYS."""
         if not state.date:
             return
+        longest = 0
         for name in TREND_FIELDS:
             value = getattr(state, name, None)
             if value is None or name in state.unknown_fields:
                 continue
             seen = self._trend_seen.setdefault(name, {})
+            _drop_after(seen, state.date)
             seen[state.date] = float(value)
             dates = sorted(seen)
             try:
@@ -740,7 +757,9 @@ class LogTailAdapter(GameAdapter):
             days = (newest - date.fromisoformat(kept[0])).days
             if days >= 14:
                 state.trends[name] = (seen[kept[-1]] - seen[kept[0]]) / days * 30
-                state.trend_days = max(state.trend_days or 0, days)
+                longest = max(longest, days)
+            else:
+                state.trends.pop(name, None)      # too short again after a load (#705)
             if name == "manpower":
                 recent = [d for d in kept if (newest - date.fromisoformat(d)).days <= RECENT_TREND_DAYS]
                 span = (newest - date.fromisoformat(recent[0])).days
@@ -750,6 +769,8 @@ class LogTailAdapter(GameAdapter):
                 else:
                     state.trends.pop("manpower_recent", None)
                     state.trends.pop("manpower_recent_days", None)
+        if longest:
+            state.trend_days = longest            # of this line's windows, not the longest ever
 
     def _intel(self, fields: dict[str, str]) -> None:
         """``intel|tag|of|civ|army|navy|air``: the country's intel against ``of``, x100. A value
