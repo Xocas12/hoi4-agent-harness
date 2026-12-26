@@ -173,13 +173,6 @@ def missing_targets(scripts: dict[str, list[Step]], coordinates: dict) -> list[s
     return [t for t in targets_in(scripts) if "{" not in t and t not in coordinates]
 
 
-def computed_targets(steps: list[Step]) -> set[str]:
-    """Click targets a script names that the resolver computes per call."""
-    from .ui_resolve import is_computed
-
-    return {s.value for s in steps if s.kind == "click" and is_computed(s.value)}
-
-
 def targets_in(scripts: dict[str, list[Step]]) -> list[str]:
     """Every click target the scripts need, for ``hoi4-harness calibrate``.
     Targets with placeholders are listed as written; a computed target is

@@ -1,0 +1,7 @@
+# The inbox switch (#701): the daily hook fires llmb_inbox.1 only when this is yes.
+# Shipped off; hoi4-harness turns it on when a run uses --transport inbox
+# (src/hoi4_harness/inbox.py, docs/inbox.md).
+
+llm_bridge_inbox_on = {
+	always = no
+}

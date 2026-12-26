@@ -1451,13 +1451,14 @@ NOT_FAITHFUL: tuple[tuple[str, str], ...] = (
     ("Game speed", "the clock is the person's when a person plays, and you cannot touch it. Only "
                    "in a session with nobody at the clock and the command DLL loaded is "
                    "game_clock among your tools; if it is not there, you cannot."),
-    ("Move or order one division or army; create armies; paradrop targets; exercises",
-     "no effect orders a unit except cheats; the game's AI draws the fronts. Steer it with "
-     "set_front_order and steer_army."),
+    ("Create armies; paradrop targets; exercises",
+     "no effect orders these except cheats and no command for them is confirmed; the game's AI "
+     "draws the fronts. Steer it with set_front_order and steer_army."),
     ("Garrison templates", "a UI-only command; no effect sets one."),
-    ("Edit, reorder or cancel production lines and queued construction",
-     "no effect does it; the game's AI does. Set production_target and construction_target "
-     "instead."),
+    ("Reorder or cancel production lines; edit queued construction",
+     "no effect or confirmed command does it; the game's AI does. production_target sets a "
+     "factory floor on a family (with the command DLL in the game, on the lines themselves); "
+     "construction_target steers what is built."),
     ("XP research boosts", "no script route."),
     ("Preferred tactic", "no script route."),
     ("Joint research facility", "no script route."),

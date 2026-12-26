@@ -8,7 +8,6 @@ import pytest
 
 from hoi4_harness import baked
 from hoi4_harness.adapters.console import Refused
-from hoi4_harness.chat import ChatChannel, ChatLog
 
 TAGS = {"SOV", "GER", "POL", "FIN"}
 
@@ -148,33 +147,9 @@ def test_make_plan_retries_what_was_refused():
     assert "XYZ" in client.asked[2]
 
 
-def test_chat_replies_and_rewrites_the_plan(tmp_path):
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    mod = tmp_path / "mod"
-    plan = {"rules": []}
-    client = Client({"reply": "We have no quarrel with Germany.", "rules": [
-        {"id": "watch", "when": {"war_between": ["GER", "POL"]},
-         "do": [{"name": "set_ai_directive", "arguments": {"directive": "prepare_war", "target": "GER"}}]}]})
-    assert baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod)[1] is None
-    log.post("person", "SOV", "Stay out of Poland and we are friends")
-    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod,
-                                  run_dir=tmp_path / "run")
-    assert reply == "We have no quarrel with Germany."
-    assert [m.text for m in log.visible_to("person") if m.frm == "SOV"] == [reply]
-    assert plan["rules"][0]["id"] == "watch"
-    assert "llmb_plan_watch" in (mod / baked.effects_file('SOV')).read_text(encoding="utf-8")
-    assert baked.load(tmp_path / "run")["rules"][0]["id"] == "watch"
-    assert "Stay out of Poland" in client.asked[0]
-    assert baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, mod)[1] is None
-
-
-def test_latest_state(tmp_path):
-    log = tmp_path / "game.log"
-    log.write_text("[1][1936.01.01]: LLMB|v5|state|date=x|tag=GER|pp=1\n"
-                   "[1][1936.01.02]: LLMB|v5|state|date=y|tag=SOV|pp=7\n", encoding="utf-8")
-    assert baked.latest_state(log, "SOV") == "v5|state|date=y|tag=SOV|pp=7"
-    assert baked.latest_state(log, "POL") is None
+# The chat_once reply-and-revise test moved to the responder (#687):
+# test_687_chat_on_the_responder.py::test_687_a_chat_turn_answers_and_revises_only_the_rules_it_names.
+# latest_state went with chat_once, its only caller (#687).
 
 
 TREE = """# braces in a comment { do not count
@@ -250,7 +225,7 @@ def test_instructions_and_sheet_reach_the_prompt():
     assert "in character" not in prompt and "bluff" not in prompt
 
 
-def test_game_news_and_speaking_first(tmp_path):
+def test_game_news(tmp_path):
     log = tmp_path / "game.log"
     log.write_text("[1][1936.01.01.12]: old line\n", encoding="utf-8")
     news = baked.GameNews(log, "SOV", "GER")
@@ -267,22 +242,9 @@ def test_game_news_and_speaking_first(tmp_path):
     assert notes == ["your plan's rule 'opening' started", "your country moved on to the focus SOV_b",
                      "war: GER declared war on POL", "D05 annexed EST"]
     assert news.date == "1936-03-01" and news.month == (1936, 3)
-    assert not baked.time_to_speak(notes, (1936, 3), (1936, 1), 30)          # too soon
-    assert baked.time_to_speak(notes, (1936, 3), (1936, 3), 300)             # a war: at once
-    assert not baked.time_to_speak(["x"], (1936, 3), (1936, 3), 300)         # same month
-    assert baked.time_to_speak(["x"], (1936, 4), (1936, 3), 300)
-    assert baked.time_to_speak([], (1936, 6), (1936, 3), 300)                # a quiet stretch
-    assert not baked.time_to_speak([], (1936, 5), (1936, 3), 300)
-
-    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), "SOV", seen_path=tmp_path / "seen.json")
-    quiet = Client({"message": ""})
-    assert baked.speak_up(quiet, chat, "SOV", "GER", {}, notes, None, news.date) is None
-    talk = Client({"message": "Poland? Interesting move."})
-    assert baked.speak_up(talk, chat, "SOV", "GER", {}, notes, None, news.date) == \
-        "Poland? Interesting move."
-    sent = [m for m in chat.log.visible_to("person") if m.frm == "SOV"]
-    assert sent[-1].text == "Poland? Interesting move." and sent[-1].date == "1936-03-01"
-    assert "war: GER declared war on POL" in talk.asked[0]
+    # time_to_speak and speak_up went with #687; the responder's speak turn is covered by
+    # test_baked_chat.py::test_a_war_line_wakes_the_plan_job_and_a_speak_turn_once and
+    # test_380_speak_at_key_moments.py.
 
 
 def test_two_ai_countries_have_their_own_files(tmp_path, no_plugin_files):
@@ -337,20 +299,9 @@ def test_revised_rule_does_not_inherit_old_progress():
     assert len({f for f in flags(t3) if "_o" in f and not f.endswith("_on")}) == 2
 
 
-def test_a_chat_revision_gets_one_go_at_what_was_refused(tmp_path):
-    """Live 12-16 a revision lost an order and the model was never told."""
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    log.post("person", "SOV", "will you trade?")
-    bad = {"reply": "Sure.", "rules": [
-        {"id": "t", "do": [{"name": "take_decision", "arguments": {"decision_id": "nope"}}]},
-        {"id": "u", "do": [ALLY_FIN]}]}
-    good = {"rules": [{"id": "t", "do": [ALLY_FIN]}], "summary": "fixed"}
-    client = Client(bad, good)
-    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", {"rules": []},
-                                  tmp_path / "mod", run_dir=tmp_path / "run")
-    assert reply == "Sure." and plan["rules"] == good["rules"] + bad["rules"][1:]
-    assert "could not be compiled" in client.asked[1] and "nope" in client.asked[1]
+# A refused part of a revision comes back to the model in the same turn, on the responder (#687):
+# an add_rule the host refuses answers the call with the error,
+# test_baked_chat.py::test_wants_plan_change_runs_a_plan_job_whose_report_goes_to_the_log_not_the_chat.
 
 
 def test_compiled_plan_runs_the_volunteer_watch_weekly_and_prompts_as_the_country():
@@ -396,10 +347,14 @@ def test_effect_orders_compile_behind_the_games_own_conditions():
         {"name": "trade_embargo", "arguments": {"target": "SOV"}}]}]}
     compiled = baked.compile_plan(plan, "SOV", FakeChannel())
     text = compiled.files[baked.effects_file("SOV")]
-    # #459: the embargo is the screen's click (100 political power, 30 generated tension)
-    assert ("GER = { NOT = { is_embargoed_by = SOV } NOT = { has_added_tension_amount < 30 } "
-            "SOV = { has_political_power > 99.99 } } } GER = { SOV = { add_political_power = -100 "
+    # #459: the embargo is the screen's click; #674: its price (100 political power) and the
+    # tension the target must have generated (30) are scaled by the sender's modifiers in script
+    assert ("GER = { NOT = { is_embargoed_by = SOV } check_variable = { llmb_em_tn > -0.001 } "
+            "SOV = { check_variable = { llmb_em_left > -0.01 } } } } GER = { SOV = { "
+            "multiply_variable = { llmb_em_c = -1 } add_political_power = llmb_em_c "
             "send_embargo = PREV } }") in text
+    assert "multiply_variable = { llmb_em_c = 100 }" in text
+    assert "multiply_variable = { llmb_em_t = 30 }" in text
     assert ("D04 = { has_volunteers_amount_from = { tag = SOV count > 0 } } } "
             "recall_volunteers_from = D04") in text
     # #459: no 1.20 button frees a subject
@@ -457,32 +412,10 @@ def test_an_answer_without_json_is_asked_again_at_once():
     assert len(seen) == 2 and "It had no JSON object" in seen[1]
 
 
-def test_a_chat_revision_changes_only_the_rules_it_names(tmp_path):
-    """Live 12-16 a chat answer sent 9 changed rules and the other 22 of the plan were lost."""
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    log.post("person", "SOV", "the Baltics are mine")
-    plan = {"rules": [{"id": "a", "do": [ALLY_FIN]}, {"id": "b", "do": [ALLY_FIN]},
-                      {"id": "c", "do": [ALLY_FIN]}], "summary": "old"}
-    changed_b = {"id": "b", "when": {"at_war_with": "GER"}, "do": [ALLY_FIN]}
-    client = Client({"reply": "No.", "rules": [changed_b, {"id": "d", "do": [ALLY_FIN]}],
-                     "drop": ["c"]})
-    plan, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, tmp_path / "mod",
-                                  run_dir=tmp_path / "run")
-    assert reply == "No."
-    assert [r["id"] for r in plan["rules"]] == ["a", "b", "d"] and plan["rules"][1] == changed_b
-    assert plan["summary"] == "old"
-    assert "every other rule stays" in client.asked[0]
-
-
-def test_an_answer_without_a_reply_is_asked_for_one_not_sent_as_dots(tmp_path):
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    log.post("person", "SOV", "hello?")
-    client = Client({"summary": "nothing"}, {"reply": "Hello."})
-    _, reply = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", {"rules": []}, None)
-    assert reply == "Hello."
-    assert [m.text for m in log.visible_to("person") if m.frm == "SOV"] == ["Hello."]
+# A chat revision changes only the rules it names, on the responder (#687):
+# test_687_chat_on_the_responder.py::test_687_a_chat_turn_answers_and_revises_only_the_rules_it_names.
+# An answer with nothing for the person is retried and then answered honestly, never sent as
+# dots: test_338_session_speed.py::test_338_a_turn_with_no_answer_at_all_retries_then_gives_up.
 
 
 def test_merge_rules():

@@ -26,6 +26,38 @@ from hoi4_harness.setup_model import PlayerSetup, Setup
 SECRET = "sk-test-SECRET-0123456789"
 
 
+def native_args(setup: Setup) -> list[str]:
+    """The ``native`` command line that does what ``setup`` does, every field as a flag and no
+    key (keys come from the environment). Test-only since #711: the product starts a setup with
+    ``start --setup FILE``; this checks the flags and the file still mean the same run."""
+    args = ["native", "--rival", ",".join(p.tag for p in setup.players)]
+    for p in setup.players:
+        row = setup.players_config()[p.tag]
+        args += ["--player-provider", f"{p.tag}={row['provider']}",
+                 "--player-model", f"{p.tag}={row['model']}"]
+        if row["base_url"]:
+            args += ["--player-base-url", f"{p.tag}={row['base_url']}"]
+        if row.get("api_key_env"):
+            args += ["--player-key-env", f"{p.tag}={row['api_key_env']}"]
+        if p.max_usd is not None and setup_model.BY_KEY[p.provider].paid:
+            args += ["--player-max-usd", f"{p.tag}={p.max_usd}"]
+        if p.usd_per_m_input is not None or p.usd_per_m_output is not None:
+            args += ["--player-price", f"{p.tag}={p.usd_per_m_input or 0},{p.usd_per_m_output or 0}"]
+        if row["instruction"]:
+            args += ["--player-instruction", f"{p.tag}={row['instruction']}"]
+    if setup.launch_game:
+        args.append("--launch")
+    if setup.game_dir:
+        args += ["--game-dir", setup.game_dir]
+    if setup.telemetry_hours is not None:
+        args += ["--telemetry-hours", str(setup.telemetry_hours)]
+    if setup.keep_running:
+        args.append("--keep-running")
+    if setup.until:
+        args += ["--until", setup.until]
+    return args
+
+
 def full_setup(**overrides) -> Setup:
     setup = Setup(
         players=[
@@ -114,7 +146,6 @@ def test_keys_stay_out_of_the_run_copy_the_argv_and_the_flags(tmp_path):
     plan = setup_model.build_launch(setup, home=tmp_path, python="python", base_env={})
     assert SECRET not in " ".join(plan.argv)
     assert SECRET not in plan.run_copy.read_text(encoding="utf-8")
-    assert SECRET not in " ".join(setup.native_args())
     assert SECRET not in repr(plan) and SECRET not in str(setup.players_config())
     assert plan.env["ANTHROPIC_API_KEY"] == SECRET
     assert plan.env["OPENAI_API_KEY"] == SECRET + "-o"
@@ -165,7 +196,7 @@ def test_a_run_never_prints_a_key(tmp_path, capsys, monkeypatch):
 def test_start_setup_and_the_flags_are_the_same_run(tmp_path):
     setup = full_setup(my_country="")
     from_file = _config(["native", "--setup", _saved(tmp_path), "--live"])
-    from_flags = _config(setup.native_args() + ["--live"])
+    from_flags = _config(native_args(setup) + ["--live"])
     assert from_file.rivals == from_flags.rivals == ["POL", "FRA", "ROM", "ITA", "SWE"]
     for tag in from_file.rivals:
         assert planner_config_for(from_file, tag) == planner_config_for(from_flags, tag)

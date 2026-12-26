@@ -22,9 +22,8 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Mapping
-from datetime import date as _date
 
-from . import manpower_words
+from . import game_calendar, manpower_words
 
 #: The hard cap on tier A.
 TIER_A_CHARS = 6000
@@ -46,7 +45,7 @@ EVERYTHING_IDS = ("government", "own", "map", "elsewhere", "other_player", "capi
 
 def _days(earlier: str | None, later: str | None) -> int | None:
     try:
-        return (_date.fromisoformat(later or "") - _date.fromisoformat(earlier or "")).days
+        return game_calendar.days_between(earlier or "", later or "")
     except ValueError:
         return None
 

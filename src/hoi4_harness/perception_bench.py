@@ -54,11 +54,11 @@ INTEL_TARGETS = 10
 
 
 def _prefix(hour: int, base=(1941, 6, 22)) -> str:
-    from datetime import date, timedelta
+    from .game_calendar import from_number, ymd_number
 
-    day = date(*base) + timedelta(days=hour // 24)
+    year, month, day = from_number(ymd_number(*base) + hour // 24).split("-")
     h = hour % 24 + 1                       # the engine stamps hours 1..24
-    return f"[12:00:00][{day.year}.{day.month:02d}.{day.day:02d}.{h:02d}]: "
+    return f"[12:00:00][{year}.{month}.{day}.{h:02d}]: "
 
 
 @dataclass

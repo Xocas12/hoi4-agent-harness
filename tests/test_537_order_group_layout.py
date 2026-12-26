@@ -29,7 +29,7 @@ def test_537_the_handle_at_0x48_is_the_theatres_and_the_layout_is_not_confirmed(
     assert [(f["name"], f["offset"]) for f in cmd["fields"]] == [
         ("mode", "0x28"), ("theatre_type", "0x48"), ("theatre_id", "0x4c")]
     assert "CTheatre" in cmd["evidence"] and "NEW army" in cmd["effect"]
-    assert cmd["effect"].startswith("as read from the executable, not posted")
+    assert cmd["effect"].startswith("as read from the executable")   # posted once in rehearsal 10 (#690)
     # the guard that let the army through was the DLL's raw call, and an AI country skips the unit tests
     assert "0x22e2ef0" in cmd["evidence"] and "0x749210" in cmd["evidence"]
     with pytest.raises(ValueError, match="not confirmed"):       # proposed, not confirmed

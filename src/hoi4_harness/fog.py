@@ -159,7 +159,10 @@ _published: dict[str, tuple[dict, str]] = {}
 
 
 def _install() -> Path | None:
-    env = os.environ.get("HOI4_INSTALL_DIR") or os.environ.get("HOI4_GAME_INSTALL")
+    # HOI4_GAME_DIR is the install everywhere else (config.game_dir, the CLI's --game-dir); the
+    # two older names stay as fallbacks (#690).
+    env = (os.environ.get("HOI4_GAME_DIR") or os.environ.get("HOI4_INSTALL_DIR")
+           or os.environ.get("HOI4_GAME_INSTALL"))
     from .plat import gamepaths
 
     for candidate in ([Path(env)] if env else []) + list(_DEFAULT_INSTALLS) + list(
@@ -253,7 +256,7 @@ def _build(values: dict, origin: str) -> Table:
 
 def load(path: str | os.PathLike | None = None, *, force: bool = False) -> Table:
     """The table, read once per process (``force`` rereads). ``path``: a defines file or the
-    game's install folder; default ``HOI4_INSTALL_DIR`` or the Steam install."""
+    game's install folder; default ``HOI4_GAME_DIR`` or the Steam install."""
     global _table
     with _lock:
         if _table is not None and not force and path is None:
@@ -263,7 +266,7 @@ def load(path: str | os.PathLike | None = None, *, force: bool = False) -> Table
             if target is not None and target.is_dir():
                 target = target / "common" / "defines" / "00_defines.lua"
             if target is None or not target.is_file():
-                table = Table({}, str(target or ""), "00_defines.lua not found (set HOI4_INSTALL_DIR)")
+                table = Table({}, str(target or ""), "00_defines.lua not found (set HOI4_GAME_DIR)")
             else:
                 text = target.read_text(encoding="utf-8-sig", errors="replace")
                 table = parse_defines(text, "00_defines.lua")
@@ -397,19 +400,6 @@ def day(text) -> str:
     if len(nums) >= 3:
         return f"{int(nums[0]):04d}-{int(nums[1]):02d}-{int(nums[2]):02d}"
     return str(text or "")
-
-
-def map_vision(intel) -> float:
-    """Map intel gained over a country at this army intel (MAP_INTEL_VISIBILITY_CUTOFFS): -50
-    below 10%, +50 from 60%; 0 when the table is not read."""
-    value = level(intel, "army")
-    gained = 0.0
-    if value is None:
-        return gained
-    for threshold, amount in load().map_cutoffs:
-        if value >= threshold:
-            gained = amount
-    return gained
 
 
 @contextmanager

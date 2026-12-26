@@ -72,10 +72,10 @@ def rebuild(transcript_path: str | Path) -> ResumeState:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
-                # The process died mid-write. Everything before this point is
-                # good; stop here rather than discarding the run.
+                # The process died mid-write (#678): that one line is lost; a resumed run
+                # appended after it, so the lines that follow are read too.
                 state.truncated = True
-                break
+                continue
             state.records += 1
             _apply(state, record, date_turn := _date_turn(record, date, turn))
             date, turn = date_turn

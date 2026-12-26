@@ -581,22 +581,6 @@ def _thread_priority(level: int, thread_id: int | None = None) -> bool:
         return False
 
 
-def _get_thread_priority() -> int | None:
-    """The calling thread's priority (Windows), or None."""
-    if os.name != "nt":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.GetCurrentThread.restype = wintypes.HANDLE
-    k.GetCurrentThread.argtypes = ()
-    k.GetThreadPriority.argtypes = (wintypes.HANDLE,)
-    k.GetThreadPriority.restype = ctypes.c_int
-    got = k.GetThreadPriority(k.GetCurrentThread())
-    return None if got == 0x7FFFFFFF else got
-
-
 class _Promoting:
     """The process memory as the locate worker reads it: counts the bytes, and once the locate
     has run PROMOTE_AFTER_S, raises the worker to normal priority when the rate so far projects
@@ -966,7 +950,8 @@ class MemChannel:
         self.tag = tag.upper()
         self.slot = modgen.mb_slot(self.tag)
         if self.slot == 0:
-            raise Refused(f"{self.tag} has no mailbox slot (modgen.MB_SLOT_TAGS)")
+            raise Refused(f"{self.tag} has no mailbox slot (not a country tag of the installed "
+                          "playset: modgen.write_playset_tags)")
         self._log = log
         self.journal = Path(run_dir) / "memchannel.jsonl" if run_dir else None
         self.clock, self.sleep = clock, sleep
@@ -1850,6 +1835,10 @@ class Session:
             except OSError:
                 pass
 
+        if mod_dir is not None:
+            # the slot table the install wrote for the playset's country tags (#703): a country
+            # outside the committed DEFAULT_TAGS has its slot only there
+            modgen.load_slot_tags(Path(mod_dir))
         self.locator = Locator(mem, cache_dir=cache_dir if cache_dir is not None else run_dir,
                                clock=clock, sleep=sleep, threaded=threaded, note=note,
                                slots=[s for t in tags if (s := modgen.mb_slot(t))])
@@ -2001,10 +1990,6 @@ class Session:
 
 
 # --- the night's stages (overnight S8): python -m hoi4_harness.memchannel ---------------------------
-
-
-def _percentile(values: list[float], q: float) -> float | None:
-    return _pct(values, q)
 
 
 def _wait_ready(session: Session, ch: MemChannel, discover_s: float, step_s: float, clock, sleep) -> None:

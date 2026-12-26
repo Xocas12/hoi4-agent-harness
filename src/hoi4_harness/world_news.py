@@ -65,8 +65,8 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
-from datetime import date as _date
 
+from . import game_calendar
 from .loctext import strip_codes
 from .war_ledger import MAJORS, ago
 
@@ -233,7 +233,7 @@ class Item:
 
 def _iso(y, m, d) -> str:
     try:
-        return _date(int(y), int(m), int(d)).isoformat()
+        return game_calendar.iso(int(y), int(m), int(d))
     except ValueError:
         return ""
 
@@ -1241,14 +1241,14 @@ def _conference_part(it: Item) -> bool:
 
 def _neg(day: str) -> int:
     try:
-        return -_date.fromisoformat(day).toordinal()
+        return -game_calendar.day_number(day)
     except (TypeError, ValueError):
         return 0
 
 
 def _days(earlier: str, later: str) -> int:
     try:
-        return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
+        return game_calendar.days_between(earlier, later)
     except (TypeError, ValueError):
         return 0
 

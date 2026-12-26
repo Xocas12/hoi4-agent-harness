@@ -39,6 +39,7 @@ from .modcontext.script import parse
 
 MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
 FILES = ("common/scripted_effects/llm_bridge_mailbox.txt",
+         "common/scripted_effects/llm_bridge_mb_slots.txt",
          "common/scripted_effects/llm_bridge_hourly.txt",
          "common/scripted_effects/llm_bridge_hourly_plan.txt",
          "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt")
@@ -336,6 +337,25 @@ class ScriptVM:
             address = self._insert(country, name)
         self.mem.poke(address, struct.pack("<q", int(round(value * self.scale))))
 
+    def saved(self, country: Country) -> dict[str, float]:
+        """The country's own variables as its memory holds them (never a temp of the last run)."""
+        return {name: struct.unpack("<q", self.mem.peek(address, 8))[0] / self.scale
+                for name, address in sorted(country.vars.items())}
+
+    def save_text(self) -> str:
+        """The variables a save written now would carry, in the save's shape: every country's
+        and every state's ``variables={...}``. Temp variables are not part of a save (#700)."""
+        def block(values: dict[str, float]) -> list[str]:
+            return ["\t\tvariables={", *(f"\t\t\t{n}={v:g}" for n, v in values.items()), "\t\t}"]
+
+        out = ["countries={"]
+        for tag in sorted(self.countries):
+            out += [f"\t{tag}={{", *block(self.saved(self.countries[tag])), "\t}"]
+        out += ["}", "states={"]
+        for sid in sorted(self.states):
+            out += [f"\t{sid}={{", *block(dict(sorted(self.states[sid].values.items()))), "\t}"]
+        return "\n".join(out + ["}", ""])
+
     # --- time --------------------------------------------------------------------------------
 
     def date(self, hour: int | None = None) -> str:
@@ -436,7 +456,7 @@ class ScriptVM:
     def _effect(self, country: Country, key, op, value) -> None:
         arith = {"set_variable": "=", "add_to_variable": "+", "subtract_from_variable": "-",
                  "multiply_variable": "*", "modulo_variable": "%", "set_temp_variable": "=",
-                 "add_to_temp_variable": "+"}
+                 "add_to_temp_variable": "+", "multiply_temp_variable": "*"}
         if key in arith:
             (name, _, raw), = [n for n in value if n[0]]
             temp = "temp" in key
@@ -514,6 +534,12 @@ class ScriptVM:
                 if self._check_in(division, limit):
                     self._in(division, value)
             return
+        if key == "every_state" and isinstance(country, Country):      # #700: the front picture
+            limit = next((v for k, _o, v in value if k == "limit"), [])
+            for sid in sorted(self.states):
+                if self._check_in(self.states[sid], limit):
+                    self._in(self.states[sid], value)
+            return
         if key == "every_enemy_country" and isinstance(country, Country):
             for other in list(self.countries.values()):
                 if other.tag in country.wars:
@@ -577,6 +603,14 @@ class ScriptVM:
         if key == "any_neighbor_state" and isinstance(country, FakeState):
             return any(self._check_in(self.states[n], value) for n in sorted(country.neighbors)
                        if n in self.states)
+        if key == "any_state_division" and isinstance(country, FakeState):
+            return any(self._check_in(d, value) for d in country.divisions)
+        if key == "is_neighbor_of" and isinstance(country, Country):
+            # a state THIS controls borders one the target controls (#700's war line)
+            other = self._target(value)
+            return any(s.controller == country.tag and any(
+                self.states[n].controller == other for n in s.neighbors if n in self.states)
+                for s in self.states.values())
         if key == "is_core_of" and isinstance(country, FakeState):
             return self._target(value) in country.cores
         if key == "is_fully_controlled_by" and isinstance(country, FakeState):
