@@ -1,6 +1,5 @@
 """What the baked chat's model sees, and when (visibility audit 12-16: #1, #7, #8, #14, #15)."""
 
-import json
 import threading
 import time
 from pathlib import Path
@@ -8,22 +7,7 @@ from types import SimpleNamespace
 
 from hoi4_harness import baked
 from hoi4_harness import world as W
-from hoi4_harness.chat import ChatChannel, ChatLog
 from hoi4_harness.types import GameState
-
-
-class Client:
-    def __init__(self, *answers):
-        self.answers, self.asked = list(answers), []
-
-    def complete(self, system, messages, tools=None, max_tokens=None):
-        self.asked.append(messages[-1].text)
-        return SimpleNamespace(text=json.dumps(self.answers.pop(0)))
-
-
-class Channel:
-    config = SimpleNamespace(effect_command="eval_effect")
-    index = SimpleNamespace(tags={"SOV", "GER"})
 
 
 def state(stamp: str, pp: float, tag: str = "SOV") -> str:
@@ -136,28 +120,9 @@ def save_dir(tmp_path: Path) -> Path:
     return folder
 
 
-def test_1_the_first_answer_after_a_restart_waits_for_the_save(tmp_path, monkeypatch):
-    # The rollback switch restores the old push, and with it the wait for the save; with tier A
-    # (the default) the answer does not wait: test_tiers.py covers that.
-    monkeypatch.setattr(baked, "PUSH_TIER_B_IN_CHAT", True)
-    watch = FakeWatch(save_dir(tmp_path))
-    log = tmp_path / "game.log"
-    log.write_text(state("1940.02.11.22", 94.6), encoding="utf-8")
-    sight = baked.GameSight(watch, baked.LiveView(log, "SOV")).start()
-    # While the first read runs, the views say so instead of "no save" (12-16 the model then
-    # told the person the game had no save).
-    assert "autosave.hoi4, 1940-02-01) is being read" in sight.lookup("divisions", None)["error"]
-    assert "is being read" in sight.world()
-    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), "SOV", seen_path=tmp_path / "seen.json")
-    chat.log.post("person", "SOV", "what do you see?")
-    client = Client({"reply": "185 divisions."})
-    baked.chat_once(client, Channel(), chat, "SOV", "GER", {"rules": []}, None, sight=sight)
-    prompt = client.asked[0]
-    assert "Army: 185 divisions" in prompt and "being read" not in prompt
-    assert ("Sections below are from the save of 1940-02-01 (autosave.hoi4), 10 days before the "
-            "live date 1940-02-11.") in prompt
-    time.sleep(0.05)
-    assert watch.checks == 1 and watch.started == 1    # one parse; the watch thread came after
+# The first chat answer after a restart waiting for the save was chat_once's, behind the rollback
+# switch; the responder never waits for the save in chat (#687):
+# test_687_chat_on_the_responder.py::test_687_the_chat_turn_carries_tier_a_and_never_waits_for_the_save.
 
 
 def test_1_the_plan_read_is_kept_for_the_chat(tmp_path):
@@ -194,35 +159,18 @@ def test_8_the_save_age_frozen_at_read_time_is_dropped(tmp_path):
 # --- #14: news in the chat, final-round looks, look log and caps --------------------------------
 
 
-def test_14_news_reaches_the_chat_newest_first_wars_first(tmp_path):
+def test_14_news_is_shown_newest_first_wars_first():
     notes = [f"old {i}" for i in range(40)] + ["war: GER declared war on POL", "new note"]
     line = baked.since_you_looked(notes)
     assert line.startswith("Since you last looked (wars first, newest first): war: GER declared "
                            "war on POL; new note; old 39")
     assert "old 11;" not in line and "and 12 older" in line
-    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), "SOV", seen_path=tmp_path / "seen.json")
-    chat.log.post("person", "SOV", "hello")
-    client = Client({"reply": "hi"})
-    baked.chat_once(client, Channel(), chat, "SOV", "GER", {"rules": []}, None, notes=notes)
-    assert "war: GER declared war on POL" in client.asked[0]
+    # The responder's speak prompt carries this line (#687):
+    # test_1218_chat_quality.py::test_362_speak_prompt_dates_each_reason.
 
 
-def test_14_a_look_in_the_last_round_is_opened_and_answered(tmp_path, capsys):
-    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), "SOV", seen_path=tmp_path / "seen.json")
-    chat.log.post("person", "SOV", "how big is your army?")
-    looks = [{"look": [{"view": "divisions"}]}] * baked.CHAT_LOOK_ROUNDS
-    client = Client(*looks, {"look": [{"view": "state", "id": "12"}]}, {"reply": "Big enough."})
-
-    def lookup(view, ident):
-        return {"error": "boom"} if ident else {"divisions": 185}
-
-    _, reply = baked.chat_once(client, Channel(), chat, "SOV", "GER", {"rules": []}, None,
-                               lookup=lookup)
-    assert reply == "Big enough."
-    assert '"divisions": 185' in client.asked[-1] and "last call" in client.asked[-1]
-    assert "boom" in client.asked[-1]                  # the last-round look was opened
-    out = capsys.readouterr().out
-    assert "look: divisions: 18 chars" in out and "look: state 12: error: boom" in out
+# A look asked for in the last round is opened and answered: ask_looking, covered by
+# test_world_public.py::test_the_model_can_look_before_it_answers (#687).
 
 
 def test_14_each_look_is_cut_on_its_own_and_named():
