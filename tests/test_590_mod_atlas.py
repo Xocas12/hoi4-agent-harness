@@ -49,7 +49,8 @@ def test_590_every_window_button_counter_decision_and_mission_once_with_owners_a
     accuse = e["gui_button:SWE_investigation_gui.swe_accuse_click"]
     assert accuse.verdict == "pressable" and accuse.item.args == ("row",)
     mark = e["gui_button:SWE_state_map_gui.swe_mark_click"]
-    assert mark.verdict == "refused" and "selected_state_context" in mark.item.fidelity_reason
+    # drawn for a selected state: pressed with the state as its target since #643
+    assert mark.verdict == "pressable" and mark.item.args == ("target",)
     mission = e["mission:SWE_verdict_deadline"]
     assert mission.verdict == "refused" and "mission" in mission.item.fidelity_reason
     assert e["decision:SWE_gather_witnesses"].verdict == "pressable"
@@ -82,7 +83,7 @@ def test_590_the_window_page_names_each_counter_and_button_with_what_it_does_and
     assert "costs: 30 political power" in cat and "says: Bring the witnesses" in cat
     assert "[mission]" in cat and "the LLM cannot press it: a mission" in cat
     mark = atlas.page(atlas.window("SWE_state_map_gui"))
-    assert "context selected_state_context" in mark and "the LLM cannot press it" in mark
+    assert "context selected_state_context" in mark and "the LLM can press it" in mark
 
 
 def test_590_coverage_adds_up_to_the_definitions(atlas):
@@ -94,14 +95,13 @@ def test_590_coverage_adds_up_to_the_definitions(atlas):
     assert cov["windows"]["decision_category"]["total"] == defs["decision_category"] == 1
     for kind, row in items.items():
         assert row["pressable"] + row["steered"] + row["read_only"] + row["refused"] == row["total"], kind
-    assert items["gui_button"] == {"total": 5, "readable": 4, "pressable": 4, "steered": 0,
-                                   "read_only": 0, "refused": 1}
+    assert items["gui_button"] == {"total": 5, "readable": 4, "pressable": 5, "steered": 0,
+                                   "read_only": 0, "refused": 0}
     assert items["targeted_decision"]["total"] == defs["targeted_decision"] == 1
     assert items["mission"]["refused"] == 1
     assert cov["windows"]["scripted_gui"]["total"] == defs["scripted_gui"] == 3
     assert cov["definitions"]["scripted_gui"] > 3          # the whole playset, vanilla included
-    reasons = dict(cov["reasons"]["gui_button"])
-    assert reasons == {"window context is not the player (a selected state, country or icon)": 1}
+    assert "gui_button" not in cov["reasons"]          # the selected-state button is pressable (#643)
 
 
 def test_590_scope_check_follows_a_mod_trigger_into_its_body():
@@ -134,7 +134,7 @@ def test_590_scope_check_reads_the_playset_definitions():
 def test_590_every_press_has_balanced_braces_and_no_harness_finding(atlas):
     res = static_checks(atlas, ["SWE"])
     pressable = [e for e in atlas.entries() if e.verdict == "pressable"]
-    assert res.pressed == len(pressable) == 8
+    assert res.pressed == len(pressable) == 9          # 8, and the selected-state button (#643)
     assert res.unbalanced == [] and res.failed == [] and res.harness == []
     own = dict(res.mod_own)
     assert "wrong in every scope" in own["SWE:decision:SWE_broken_trial"]
@@ -166,12 +166,12 @@ def test_590_mod_atlas_command_writes_the_pages_coverage_and_checks(tmp_path, ca
     assert "5 screens" in capsys.readouterr().out
     md = (out / "atlas.md").read_text(encoding="utf-8")
     assert md.startswith("# Mod atlas: Minigame Test Mod")
-    assert "| gui_button | 5 | 4 | 4 | 0 | 0 | 1 |" in md
+    assert "| gui_button | 5 | 4 | 5 | 0 | 0 | 0 |" in md
     assert "## The Investigation (`SWE_investigation_gui`)" in md
     data = json.loads((out / "atlas.json").read_text(encoding="utf-8"))
     assert data["coverage"]["items"]["gui_button"]["total"] == 5
-    assert data["checks"]["pressed"] == 8 and data["checks"]["harness"] == []
-    assert "Press scripts generated: 8" in (out / "checks.md").read_text(encoding="utf-8")
+    assert data["checks"]["pressed"] == 9 and data["checks"]["harness"] == []
+    assert "Press scripts generated: 9" in (out / "checks.md").read_text(encoding="utf-8")
 
 
 def test_590_a_state_target_keeps_the_harness_takes_as_state_flags(atlas):
