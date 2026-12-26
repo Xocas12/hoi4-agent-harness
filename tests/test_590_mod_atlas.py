@@ -55,12 +55,13 @@ def test_590_every_window_button_counter_decision_and_mission_once_with_owners_a
     assert mission.verdict == "refused" and "mission" in mission.item.fidelity_reason
     assert e["decision:SWE_gather_witnesses"].verdict == "pressable"
     assert e["decision:SWE_gather_witnesses"].owners == ("SWE",)
-    # counters: variables read by the probe, a getter (unverified), a list-row number refused
+    # counters: variables read by the probe, a getter (unverified), a list-row number read by row
     assert e["window_var:SWE_investigation_gui.SWE_evidence"].readable
     assert e["window_var:SWE_investigation_gui.SWE_suspicion"].verdict == "read_only"
     assert e["window_var:SWE_investigation_gui.SWE_GetChiefSuspect"].item.fidelity == "steered"
     guilt = e["window_var:SWE_investigation_gui.THIS.SWE_guilt"]
-    assert not guilt.readable and guilt.verdict == "refused"
+    # a list-row number: read row by row from the list's array since #662
+    assert guilt.readable and guilt.verdict == "read_only"
     assert e["window_var:category:SWE_tribunal_category.SWE_tribunal_votes"].readable
 
 
@@ -70,7 +71,7 @@ def test_590_the_window_page_names_each_counter_and_button_with_what_it_does_and
     assert "for SWE" in page
     assert "What the screen shows:" in page
     assert "- `SWE_evidence` (variable, in `swe_evidence_text`); read by the probe" in page
-    assert "`THIS.SWE_guilt`" in page and "not read (drawn in a list row" in page
+    assert "`THIS.SWE_guilt`" in page and "row by row from `SWE_suspects`" in page
     q = page[page.index("**Question a witness"):]
     q = q[:q.index("\n- **") if "\n- **" in q else len(q)]
     assert "does: add_political_power -15, SWE_add_evidence" in q
