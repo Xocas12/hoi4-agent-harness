@@ -262,6 +262,8 @@ _RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
 GAME_NEWS = "something happened in the game: "
 #: The environment variable play-ai's ``--plan-gather`` sets for its responders.
 GATHER_ENV = "HOI4_PLAN_GATHER_S"
+#: The gather under a paced hold (``--clock-hold urgent``) when nothing sets one (#647 d).
+PACED_GATHER_S = 30.0
 #: The same for the gather while the country is at war (``--plan-gather-war``, #768), and the
 #: share of the gather it is when nothing sets it.
 GATHER_WAR_ENV = "HOI4_PLAN_GATHER_WAR_S"
