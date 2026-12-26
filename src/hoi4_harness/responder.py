@@ -4551,8 +4551,12 @@ class Responder:
             self.perception.stop()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
-        for name in ("_consumer", "_commit_thread"):
-            thread = getattr(self, name, None)
+        # The commit thread is read under its lock: _queue_commit assigns it and starts it under
+        # that lock, and a thread read in between raised "cannot join thread before it is
+        # started" (a CI flake of test_361_reply_not_blocked_by_slow_tree_pass).
+        with self._commit_lock:
+            commit_thread = self._commit_thread
+        for thread in (getattr(self, "_consumer", None), commit_thread):
             if thread is not None and thread is not threading.current_thread():
                 thread.join(1.0)
         try:
