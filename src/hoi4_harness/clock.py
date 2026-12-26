@@ -203,9 +203,9 @@ class Clock:
             ack = channel.post_wait(recipe, self.timeout, lost=lost)
         except (cmdchannel.NotReady, OSError) as exc:
             raise ClockRefused(f"the command was not sent ({type(exc).__name__}: {exc})") from exc
-        if ack is None:
+        if not ack:                              # cmdchannel.Pending: sent, no ack yet (#681)
             refused = ClockRefused("the game did not acknowledge the command (no frame drawn?)")
-            refused.seq = lost[0] if lost else None
+            refused.seq = lost[0] if lost else getattr(ack, "seq", None)
             raise refused
         if ack.refused:
             raise ClockRefused(f"the DLL refused the command: {ack.refused}")

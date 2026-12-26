@@ -317,6 +317,29 @@ def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
 STATE = Recipe(0, 0x28, (), b"", FLAG_STATE)
 
 
+#: Seconds a command without an ack stays pending (#681): posting the same command again within
+#: them returns its late ack or Pending, never a second copy. A loading screen can hold the DLL's
+#: queue for minutes; past this the command is taken as lost.
+PENDING_S = 300.0
+
+
+@dataclass(frozen=True)
+class Pending:
+    """``post_wait``'s answer when the command was sent and no ack came in time (#681). Falsy,
+    so ``if not ack`` still reads "no ack"; ``seq`` is the command's sequence number (``late``).
+    ``repeat``: the same command was already pending, and nothing was posted this time."""
+    seq: int
+    repeat: bool = False
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def text(self) -> str:
+        return (f"sent (seq {self.seq}) and not acknowledged yet: the game may still run it, so "
+                "it is not posted again")
+
+
 @dataclass(frozen=True)
 class Ack:
     """One ``LLMB|v5|dll|ack|`` or ``|refused|`` line. ``posted``: the session took the command.
@@ -462,6 +485,11 @@ class CommandChannel:
     gate: object = field(default=None, repr=False, compare=False)
     #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
     _late: set[int] = field(default_factory=set)
+    #: #681: a command whose ack did not come in time is still queued in the DLL (it drains its
+    #: queue on the next frame). The same command (its packed bytes, seq 0) -> (seq, when):
+    #: posting it again first asks ``late(seq)``.
+    _pending: dict[bytes, tuple[int, float]] = field(default_factory=dict, repr=False,
+                                                     compare=False)
 
     def adopt(self) -> None:
         """The DLL is already in this game (another process loaded it): post without injecting."""
@@ -527,11 +555,30 @@ class CommandChannel:
         return fresh
 
     def post_wait(self, recipe: Recipe, timeout: float = 5.0, *, sleep=time.sleep,
-                  clock=time.monotonic, lost: list | None = None) -> Ack | None:
-        """Post one command and wait for its own ack line. None when none came within ``timeout``
-        (the game is in a menu or on a loading screen: the DLL drains its queue only while frames
-        are drawn). Raises NotReady as ``post`` does. ``lost``: a list that gets the sequence
-        number of a command whose ack did not come; ``late(seq)`` has the ack once it is in."""
+                  clock=time.monotonic, lost: list | None = None) -> Ack | Pending:
+        """Post one command and wait for its own ack line. ``Pending(seq)`` (falsy) when none came
+        within ``timeout`` (the game is in a menu or on a loading screen: the DLL drains its queue
+        only while frames are drawn): the command was sent and may still run, so it is not "not
+        sent" (#681). Posting the same command again while it is pending asks ``late(seq)``
+        first: its late ack is returned, or ``Pending`` again, and nothing is posted twice. After
+        PENDING_S with no ack it is taken as lost and posted again. Raises NotReady as ``post``
+        does. ``lost``: a list that gets the sequence number of a command whose ack did not come."""
+        key = recipe.pack(0) if not exempt(recipe) else None
+        if key is not None:
+            with self._lock:
+                waiting = self._pending.get(key)
+            if waiting is not None:
+                seq, since = waiting
+                ack = self.late(seq)
+                if ack is not None:
+                    with self._lock:
+                        self._pending.pop(key, None)
+                    return ack
+                if clock() - since < PENDING_S:
+                    return Pending(seq, repeat=True)
+                self.forget(seq)                 # never taken: post it again
+                with self._lock:
+                    self._pending.pop(key, None)
         seq = self.post(recipe)
         deadline = clock() + timeout
         while True:
@@ -540,11 +587,13 @@ class CommandChannel:
             if ack is not None:
                 return ack
             if clock() >= deadline:
+                with self._lock:
+                    self._late.add(seq)
+                    if key is not None:
+                        self._pending[key] = (seq, clock())
                 if lost is not None:
-                    with self._lock:
-                        self._late.add(seq)
                     lost.append(seq)
-                return None
+                return Pending(seq)
             sleep(0.005)
 
     def late(self, seq: int) -> Ack | None:
@@ -564,8 +613,9 @@ class CommandChannel:
             self._seen.pop(seq, None)
 
     def state(self, timeout: float = 5.0, **kw) -> Ack | None:
-        """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""
-        return self.post_wait(STATE, timeout, **kw)
+        """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted. None when
+        no answer came in time."""
+        return self.post_wait(STATE, timeout, **kw) or None
 
     def class_tests_on(self, timeout: float = 5.0, **kw) -> bool:
         """Whether a post made now is validated through the engine's wrapper, so a handle of the

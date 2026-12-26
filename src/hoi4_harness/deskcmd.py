@@ -136,8 +136,11 @@ class _Route:
             ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{name}: {type(exc).__name__}: {exc}") from exc
-        if ack is None:
-            raise self._later(f"{name}: no answer from the command DLL")
+        if not ack:
+            # cmdchannel.Pending (#681): sent and still queued in the DLL. Offered again, the
+            # channel asks for its late ack rather than posting a second copy.
+            raise self._later(f"{name}: {ack.text}" if isinstance(ack, cmdchannel.Pending)
+                              else f"{name}: no answer from the command DLL")
         return ack
 
     def _later(self, why: str) -> NotNow:
