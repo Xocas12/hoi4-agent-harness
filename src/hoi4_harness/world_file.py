@@ -2103,6 +2103,9 @@ class Report:
     index_chars: int = 0
     changes: int = 0
     seconds: dict[str, float] = field(default_factory=dict)
+    #: the date of the save the save sections are built from ("" with no save). ``date`` is the
+    #: newer of it and the log's, so it moves on while the first build is made (#558)
+    save_date: str = ""
 
     @property
     def tokens(self) -> int:
@@ -2554,7 +2557,7 @@ class WorldFile:
         chars = sum(len(text) for text in self._texts.values())
         self.last = Report(generation, src.date, len(self._texts), written, chars,
                            len(self._texts[INDEX]), len(entries),
-                           {k: round(v, 2) for k, v in seconds.items()})
+                           {k: round(v, 2) for k, v in seconds.items()}, src.save_date)
         self.error = "; ".join(src.notes) or None
         return self.last
 
