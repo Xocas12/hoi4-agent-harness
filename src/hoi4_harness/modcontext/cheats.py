@@ -10,8 +10,9 @@ but it is not playing the game, so the surface catalog refuses its items unless 
 * its id, its window or category, or its English name has the word debug as a word of its own,
   or cheat next to menu, tool, mode, panel or button (``esbuff_cheat_menu``, ``debug_spawn_click``;
   not ``debt``, ``debate`` or the base game's ``MTG_cheat_on_treaty``);
-* its guard asks for ``is_debug = yes`` outside a ``NOT``, or a game rule whose name says cheat,
-  debug or tool (Kaiserreich's state transfer tool is drawn under ``is_debug = yes`` or the
+* its guard cannot be true without ``is_debug = yes`` or a game rule whose name says cheat, debug
+  or tool: required, or every branch of an ``OR`` (debug mode as one way in among others is not
+  a cheat, #726) (Kaiserreich's state transfer tool is drawn under ``is_debug = yes`` or the
   ``state_transfer_tool_options`` rule).
 """
 
@@ -31,8 +32,6 @@ _CHEAT_PAIRS = frozenset({"menu", "tool", "tools", "mode", "panel", "button", "b
 _GAME_RULE_WORDS = frozenset({"cheat", "cheats", "debug", "tool", "tools"})
 _SPLIT = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])")
 _TAGS = re.compile(r"(?ms)^\s*tags\s*=\s*\{(.*?)\}")
-_IS_DEBUG = re.compile(r"\bis_debug\s*=\s*yes\b")
-_RULE = re.compile(r"has_game_rule\s*=\s*\{[^{}]*?\brule\s*=\s*([A-Za-z0-9_]+)")
 
 
 def words(text: str) -> set[str]:
@@ -73,22 +72,44 @@ def cheat_mods(playset) -> dict[str, str]:
     return out
 
 
-def _outside_not(script: str, pattern: re.Pattern) -> list[re.Match]:
-    """Matches of ``pattern`` in ``script`` that are not inside a ``NOT = { ... }``."""
-    out = []
-    for found in pattern.finditer(script):
-        depth_not = 0
-        stack: list[bool] = []
-        for m in re.finditer(r"(\bNOT\s*=\s*)?\{|\}", script[:found.start()]):
-            if m.group(0) == "}":
-                if stack:
-                    stack.pop()
-            else:
-                stack.append(bool(m.group(1)))
-        depth_not = sum(stack)
-        if not depth_not:
-            out.append(found)
-    return out
+#: Blocks inside which no trigger is required: negated, counted, or a trigger ``if`` (true when its
+#: limit is false).
+_NEVER_REQUIRED = frozenset({"not", "nor", "nand", "count_triggers", "calc_true_if", "if",
+                             "else_if", "else"})
+
+
+def _debug_leaf(key: str, value) -> str:
+    """Why one trigger is debug mode or a cheat game rule, or empty."""
+    if key.lower() == "is_debug" and value == "yes":
+        return "asks for debug mode (is_debug = yes)"
+    if key.lower() == "has_game_rule" and isinstance(value, list):
+        for k, _o, v in value:
+            if k == "rule" and isinstance(v, str) and words(v) & _GAME_RULE_WORDS:
+                return f"asks for the game rule {v}"
+    return ""
+
+
+def _requires_debug(nodes, any_of: bool = False) -> str:
+    """Why the trigger block ``nodes`` cannot be true outside debug mode or a cheat game rule, or
+    empty. A block's triggers are all required (AND); an ``OR``'s only when every branch is debug
+    mode: ``OR = { has_completed_focus = X is_debug = yes }`` is reachable in a normal game
+    (#726); ``NOT``, ``NOR``, ``NAND``, counted blocks and a trigger ``if`` never require it."""
+    whys = []
+    for key, _op, value in nodes or []:
+        if not isinstance(key, str):
+            continue
+        why = _debug_leaf(key, value)
+        low = key.lower()
+        if not why and isinstance(value, list) and low not in _NEVER_REQUIRED \
+                and low != "has_game_rule":
+            why = _requires_debug(value, any_of=low == "or")
+        if any_of:
+            if not why:
+                return ""
+            whys.append(why)
+        elif why:
+            return why
+    return whys[0] if any_of and whys else ""
 
 
 def cheat_item(item, names: dict[str, str] | None = None, mods: dict[str, str] | None = None) -> str:
@@ -102,12 +123,18 @@ def cheat_item(item, names: dict[str, str] | None = None, mods: dict[str, str] |
         text = names.get(ident, "")
         if text and _cheat_words(text):
             return f"its name '{text}' says cheat or debug"
+    from . import script as S
+
     for clause in item.guard:
-        if _outside_not(clause.script, _IS_DEBUG):
-            return f"its {clause.label} asks for debug mode (is_debug = yes)"
-        for found in _outside_not(clause.script, _RULE):
-            if words(found.group(1)) & _GAME_RULE_WORDS:
-                return f"its {clause.label} asks for the game rule {found.group(1)}"
+        if "is_debug" not in clause.script and "has_game_rule" not in clause.script:
+            continue
+        try:
+            nodes = S.parse(clause.script)
+        except Exception:  # noqa: BLE001 - an unparsable guard is not evidence of a cheat
+            continue
+        why = _requires_debug(nodes)
+        if why:
+            return f"its {clause.label} {why}"
     return ""
 
 
