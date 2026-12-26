@@ -2,6 +2,9 @@
 
 Five choices of an LLM country each have a setting: `llm` (the default) or `game_ai`.
 
+Since #641 these settings are part of the control profile ([control-levels.md](control-levels.md)):
+`--decide` still works and is folded into `--control` (llm = `decide`, game_ai = `steer`).
+
 | kind | what is chosen |
 |---|---|
 | `focus` | the national focus started next |
