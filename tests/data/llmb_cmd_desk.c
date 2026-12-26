@@ -164,14 +164,16 @@ int main(int argc, char **argv) {
           && c.r.arg[3] == 7 && c.r.arg[4] == 0x27a1440 && c.r.arg[5] == 0x27a1470
           && c.r.arg[6] == 0x468);
     /* 6: two stages - the action by its constructor with the actor, the target and the "when"
-     * (the two pointers and today's date), then the command that owns it; posted */
+     * (the two pointers and today's date), then the command that owns it; posted. The action's
+     * arguments are a third block from operator_new, not this stack (#709). */
     news = g_new_n;
     action(argv[1], "action.bin", 10, &c);
     post_command(&c);
     CHECK(g_ac.calls == 1 && g_ac.actor == 5 && g_ac.target == 7 && g_ac.date == 17001234
           && g_ac.first == (void *)&t_when_a && g_ac.second == (void *)&t_when_b
           && g_ac.outer == 1 && g_ac.owned == g_ac.action && g_posts == 2
-          && g_new_n == news + 2 && g_news[(news) & 7] == 120 && g_news[(news + 1) & 7] == 0x30);
+          && g_new_n == news + 3 && g_news[(news) & 7] == 120 && g_news[(news + 1) & 7] == 0x30
+          && g_news[(news + 2) & 7] == 32);        /* #709: the arguments' block, last */
     /* 7: negatives - a country to itself, no target, an action size that is no object's */
     news = g_new_n;
     action(argv[1], "action.bin", 11, &c); c.r.arg[3] = 5;

@@ -396,6 +396,12 @@ def _states(value, what: str, index) -> list[str]:
         text = str(item).strip()
         if not text.isdigit() and known and hasattr(index, "resolve_state"):
             found = index.resolve_state(text)
+            if found is None:
+                from .identifiers import ambiguous_state
+
+                why = ambiguous_state(index, text)
+                if why:
+                    raise hooks.OrderError(f"{what}: {why}")
             text = found.id if found else text
         if not text.isdigit():
             raise hooks.OrderError(f"{what}: {item!r} is not a state id (a number)")

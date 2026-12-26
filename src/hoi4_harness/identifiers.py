@@ -819,22 +819,35 @@ class IdentifierIndex:
             and not self.focus_needs(focus.id)
         ]
 
+    def state_candidates(self, value: str) -> list[StateInfo]:
+        """Every state ``value`` could name, by the first rule that finds any: its id; its key
+        or English name; its English name without regard to diacritics; a country's own name
+        for it. More than one is a name several states share (#659: Kaiserreich has two
+        Georgias), in id order."""
+        text = str(value).strip()
+        if text in self.states:
+            return [self.states[text]]
+        lowered = text.lower()
+        found = [s for s in self.states.values() if lowered in (s.key.lower(), s.name.lower())]
+        if not found:
+            folded = _fold(text)
+            found = [s for s in self.states.values() if _fold(s.name) == folded]
+            if not found:
+                found = [self.states[i] for i in self.state_aliases.get(folded, ())
+                         if i in self.states]
+        return sorted(found, key=_state_order)
+
     def resolve_state(self, value: str) -> StateInfo | None:
         """The state ``value`` names: its id, key or English name; else its English name
         without regard to diacritics; else a country's own name for it. None when nothing or
-        more than one state fits (#609)."""
-        text = str(value).strip()
-        if text in self.states:
-            return self.states[text]
-        lowered = text.lower()
-        for state in self.states.values():
-            if lowered in (state.key.lower(), state.name.lower()):
-                return state
-        folded = _fold(text)
-        found = [state for state in self.states.values() if _fold(state.name) == folded]
-        if not found:
-            found = [self.states[i] for i in self.state_aliases.get(folded, ())]
+        more than one state fits (#609, #659): ``ambiguous_state`` says which ones."""
+        found = self.state_candidates(value)
         return found[0] if len(found) == 1 else None
+
+    def ambiguous_state(self, value: str) -> str | None:
+        """The refusal for a name two or more states share, listing them with ids and owners so
+        the model can retry with an id (#659); None when it names one state or none."""
+        return ambiguous_state(self, value)
 
     # --- validation -----------------------------------------------------------
 
@@ -874,6 +887,10 @@ class IdentifierIndex:
         if call.name == "queue_construction" and self.states:
             state = str(args.get("state", ""))
             if state.lower() not in STATE_ALIASES and self.resolve_state(state) is None:
+                why = ambiguous_state(self, state)
+                if why:
+                    return ActionResult(ok=False, action=call.name, call_id=call.call_id,
+                                        message=why + ".", error_kind="invalid_args")
                 names = [s.name for s in self.states.values()] + list(self.states)
                 return self._reject(call, f"There is no state '{state}' in this playset", state, names)
         if call.name == "take_decision":
@@ -961,6 +978,10 @@ class IdentifierIndex:
         if call.name == "set_front_order" and self.states:
             state = str(args.get("state", ""))
             if self.resolve_state(state) is None:
+                why = ambiguous_state(self, state)
+                if why:
+                    return ActionResult(ok=False, action=call.name, call_id=call.call_id,
+                                        message=why + ".", error_kind="invalid_args")
                 names = [s.name for s in self.states.values()] + list(self.states)
                 return self._reject(call, f"There is no state '{state}' in this playset", state, names)
         argument = TAG_ARGUMENTS.get(call.name)
@@ -1031,6 +1052,27 @@ class IdentifierIndex:
 
 
 # --- helpers -----------------------------------------------------------------
+
+
+def _state_order(state) -> tuple[int, str]:
+    sid = str(state.id)
+    return (int(sid), sid) if sid.isdigit() else (1 << 30, sid)
+
+
+def ambiguous_state(index, value) -> str | None:
+    """``value`` refused because several states answer to it (#659): "'Georgia' is ambiguous: it
+    names more than one state (210 Georgia (SOV), 300 Georgia (USA)); give the state id ...".
+    None when ``index`` finds one state or none, or cannot list candidates (a test double with
+    only ``resolve_state``)."""
+    candidates = getattr(index, "state_candidates", None)
+    if candidates is None:
+        return None
+    found = candidates(value)
+    if len(found) < 2:
+        return None
+    listed = ", ".join(f"{s.id} {s.name} ({s.owner or 'no owner'})" for s in found)
+    return (f"{str(value).strip()!r} is ambiguous: it names more than one state ({listed}); "
+            "give the state id of the one you mean")
 
 
 def _fold(text: str) -> str:

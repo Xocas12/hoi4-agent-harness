@@ -255,7 +255,10 @@ def resolve(
             raise Unresolvable("typing a state name needs the game's localisation: pass --game-dir")
         state = index.resolve_state(str(args["state"]))
         if state is None:
-            raise Unresolvable(f"no state {args['state']!r} in this playset")
+            from ..identifiers import ambiguous_state
+
+            raise Unresolvable(ambiguous_state(index, args["state"])
+                               or f"no state {args['state']!r} in this playset")
         args["state_name"] = search_fragment(state.name)
         args.setdefault("count", 1)
     elif name == "start_research" and wanted & {"tech_folder", "research.tech_point"}:

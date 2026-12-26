@@ -1495,7 +1495,8 @@ def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
     name to its id (the console's resolver, identifiers.resolve_state), a strategic region name
     to its id, a tag in upper case, an equipment id to its family (production_target) or its
     steer category (``infantry``, ``infantry_equipment_1`` -> ``infantry``). Unchanged where
-    nothing fits; the encode then names what is wrong. ``tables``: the installed tables, which
+    nothing fits; the encode then names what is wrong. A state name several states
+    share raises OpError listing them (#659). ``tables``: the installed tables, which
     stand in for ``index`` where it is None (a peace_aims order is turned into the op's cells
     either way: without, the post failed with "missing argument 'head'", rehearsal 8)."""
     from . import steering
@@ -1517,6 +1518,12 @@ def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
             found = resolve(str(args["state"])) if resolve else None
             if found is not None:
                 args["state"] = str(found.id)
+            else:
+                from .identifiers import ambiguous_state
+
+                why = ambiguous_state(index, args["state"])
+                if why:
+                    raise OpError(why)      # a shared name is not "nothing fits" (#659)
         if "region" in args and args["region"] not in (None, "") \
                 and not str(args["region"]).strip().isdigit():
             rid = region_id(index, str(args["region"]))
