@@ -1,2 +1,7 @@
 ﻿l_english:
  SWE_envoy_gui:0 "Envoy"
+ SWE_envoy_gui_desc:0 "Send an envoy to a country you select on the map. Each envoy costs §Y10§! political power and improves their opinion of us."
+ SWE_reach_category:0 "Swedish Reach"
+ SWE_reach_category_desc:0 "Sweden extends its influence over allies and the states it controls."
+ technocracy:0 "Technocracy"
+ technocracy_desc:0 "Rule by engineers and planners."
