@@ -150,6 +150,22 @@ def mark(alerts: Iterable, rules: Iterable[dict], tag: str, fired: Iterable[str]
     return out
 
 
+#: Alert kinds no stop of the game can help (#780): an operative captured is not brought back by
+#: an order given in twenty seconds. Under a paced hold they are news like any other.
+NO_STOP_HELPS = ("spy_",)
+
+
+def calm(alerts: Iterable) -> list:
+    """``alerts`` with the urgent ones of a kind in :data:`NO_STOP_HELPS` lowered to WAKE."""
+    out = []
+    for alert in alerts:
+        if (getattr(alert, "severity", 0) >= alerts_mod.URGENT
+                and str(getattr(alert, "kind", "")).startswith(NO_STOP_HELPS)):
+            alert = dataclasses.replace(alert, severity=alerts_mod.WAKE)
+        out.append(alert)
+    return out
+
+
 def answered(alerts: Iterable) -> list[Answered]:
     return [a for a in alerts or () if isinstance(a, Answered)]
 

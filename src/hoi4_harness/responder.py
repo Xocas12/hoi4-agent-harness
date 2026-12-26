@@ -4090,12 +4090,14 @@ class Responder:
 
     def _reflexed(self, woke: list) -> list:
         """``woke`` with the urgent alerts a rule of the plan answers marked as answered (#760):
-        under a paced hold they hold nothing and get no urgent turn. A plain hold holds for
+        under a paced hold they hold nothing and get no urgent turn; so do the kinds no stop
+        can help (#780), which stay plain news. A plain hold holds for
         every turn anyway: the alerts stay as they are."""
         if not woke or not self._paced():
             return list(woke)
         try:
-            return reflexes.mark(woke, self.plan.get("rules") or [], self.tag, self._fired_rules())
+            return reflexes.mark(reflexes.calm(woke), self.plan.get("rules") or [], self.tag,
+                                 self._fired_rules())
         except Exception as exc:  # noqa: BLE001 - the wake goes on as it came
             self._log(f"responder {self.tag}: reflexes: {type(exc).__name__}: {exc}")
             return list(woke)
