@@ -100,6 +100,35 @@ def test_361_reply_not_blocked_by_slow_tree_pass(tmp_path, monkeypatch):
         loop.close()
 
 
+def test_361_close_while_a_commit_thread_is_starting_does_not_raise(tmp_path, monkeypatch):
+    """The CI flake of the test above (py3.10 and py3.12, runs 51961647599, 51969019115,
+    51969208611, 51975831339): the chat turn queued its commit as the test closed the loop, and
+    close() picked up the commit thread after it was assigned but before start() returned, so
+    join() raised "cannot join thread before it is started". Here start() is held open while
+    close() runs, which is that ordering every time."""
+    w = World(tmp_path, monkeypatch, person="POL", llm=())
+    ger = w.responder("GER", quiet)
+    applied = threading.Event()
+    monkeypatch.setattr(ger, "apply", lambda staged, why: applied.set())
+    starting, release = threading.Event(), threading.Event()
+    real_thread = threading.Thread
+
+    class HeldThread(real_thread):
+        def start(self):
+            starting.set()
+            release.wait(5)
+            super().start()
+
+    monkeypatch.setattr(responder_mod.threading, "Thread", HeldThread)
+    queue = real_thread(target=ger._queue_commit, args=(object(), "test"), daemon=True)
+    queue.start()
+    assert starting.wait(5)                          # the commit thread is assigned, not started
+    threading.Timer(0.2, release.set).start()        # start() returns while close() is running
+    ger.close()                                      # raised RuntimeError before the fix
+    queue.join(5)
+    assert applied.wait(5)                           # the queued commit still ran
+
+
 def test_361_reply_not_blocked_by_plan_commit(tmp_path, monkeypatch):
     """On 12-18 the tick's apply_live_updates waited 58 s on the plan lock a plan job's apply
     held. The reply must not wait for it, the tick must not either, and what the chat turn

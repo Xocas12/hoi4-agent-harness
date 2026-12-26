@@ -457,3 +457,36 @@ says so. With it, the DLL checks the first 24 bytes of both functions at load li
 addresses. `tests/test_542_validity_wrapper.py` compiles the DLL's validation path against a
 stand-in engine: a wrong-class handle is acked `guard=1` through the wrapper, and the same
 program built without the wrapper fails that check.
+
+## The diplomatic action's arguments (#709)
+
+`CDiplomaticActionCommand` is built in two stages (`build_action` in `llmb_cmd.c`, layout in
+`cmd_layouts.json`): the action by its own constructor (`CNonAggressionPactAction` 0x1188110,
+`COfferMilitaryAccessAction` 0x1188290, `COfferJoinFactionAction` 0x16a1620), then the command
+0x1187440 that owns it. The action constructor takes three arguments by reference: the actor's
+country index, the target's, and a "when" (two pointers into the image and today's date read
+from the game state).
+
+**Whether the constructor copies them is unproven.** Nobody has read the three constructors'
+bodies for it, and the one live post on record (the NAP send of rehearsal 10, D1) cannot tell a
+copy from a kept reference that happened to still hold the right bytes when the game read it.
+The stand-in constructor in `tests/data/llmb_cmd_desk.c` copies; that is the test's
+assumption, not evidence about the game.
+
+So the DLL does not depend on it. Until #709 the three were locals on the render thread's stack,
+valid only for the call. Now they are one 32-byte block (`action_args_t`) from the game's own
+`operator_new`, filled before the constructor is called, so a constructor that keeps the
+pointers still reads the right values after `build_action` returns
+(`tests/test_709_dll_hardening.py`, a stand-in constructor that keeps them).
+
+The DLL never frees that block. Freeing it after the constructor returns would be safe only if
+the constructor copies, which is the unproven part, and the DLL has no `operator delete` of the
+game's to free it with. The cost is a bounded leak: 32 bytes per action built (posted, or
+refused by the engine's own check), one per diplomatic send. If the constructors are read and
+found to copy, the block can go back to being a stack local; record the disassembly here when
+that is done.
+
+The other builders pass by reference too and are not changed by #709: `build_event` and
+`build_named` hand the constructor a pointer to a stack `int32_t` tag, and every unit command
+reads its `{type, id}` struct from the recipe's blob, which lives only for the post. CPauseGame
+is the one constructor read to copy its argument (the user name, into +0x28).
