@@ -190,11 +190,11 @@ def resolve(cat, tag: str, kind: str, args: dict) -> tuple[SurfaceItem, str | No
         index = getattr(getattr(cat, "ctx", None), "index", None)
         if kind_of == "state" and not item.targets and not target.isdigit():
             # a state named by its name or key (the selection a person clicks on the map)
+            from .identifiers import ambiguous_state
+
             found = index.resolve_state(target) if hasattr(index, "resolve_state") else None
-            states = getattr(index, "states", None) or {}
-            folded = target.strip().lower()
-            if sum(1 for s in states.values() if folded in (s.name.lower(), s.key.lower())) > 1:
-                found = None        # two states share the name (resolve_state takes the first)
+            if found is None and (why := ambiguous_state(index, target)):
+                raise PressError(f"{item.id} targets a state: {why}")       # #643, #659
             if found is None:
                 raise PressError(f"{item.id} targets a state: give its state id or one state's "
                                  f"name ({target!r} names none, or more than one)")

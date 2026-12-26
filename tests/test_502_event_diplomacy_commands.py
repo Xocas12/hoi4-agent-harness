@@ -6,7 +6,6 @@ each recipe as the DLL would, and the DLL's builders are compiled against a stan
 
 import copy
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -16,6 +15,7 @@ import pytest
 
 from hoi4_harness import cmdchannel, cmdmap, decisions, deskcmd
 from hoi4_harness.baked import Delivered
+from llmb_cc import require_cc
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/common/"
@@ -570,13 +570,6 @@ def test_502_command_route_words_wire_the_two_routes(tmp_path, monkeypatch):
 
 # --- the DLL's builders, compiled --------------------------------------------------------------
 
-def _cc() -> str | None:
-    for cand in (os.environ.get("LLMB_CC"), "clang"):
-        if cand and shutil.which(cand):
-            return shutil.which(cand)
-    return None
-
-
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\nextern char __ImageBase;\n"
     "#define T_RVA(s) ((uintptr_t)&(s) - (uintptr_t)&__ImageBase)\n"
@@ -607,9 +600,7 @@ def test_502_the_dll_builds_both_commands_from_the_messages_cmdchannel_packs(tmp
     record and only for the country asked for; the action in two stages. Negatives, in the same
     program: no record, another country's, the empty id, no scope, a country to itself; each is
     refused by name with nothing built. Skipped without the toolchain (LLMB_CC or clang)."""
-    cc = _cc()
-    if cc is None:
-        pytest.skip("no C compiler (set LLMB_CC to the llvm-mingw clang)")
+    cc = require_cc()
     (tmp_path / "signatures.h").write_text(_SIGNATURES, encoding="utf-8")
     (tmp_path / "event.bin").write_bytes(cmdchannel.recipe_for(
         "CSelectEventOptionCommand", allow_static=True, pending_id=191, country=5, option=1).pack(1))

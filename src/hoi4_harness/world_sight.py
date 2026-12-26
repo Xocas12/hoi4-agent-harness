@@ -34,6 +34,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 from . import city_names
+from .identifiers import ambiguous_state
 from .modlines import _fields
 
 MODULE = "world_sight"
@@ -536,7 +537,11 @@ class LiveSight:
             elif _TAG.match(name.upper()) and not name.isdigit() and self._is_tag(name.upper()):
                 found, into = name.upper(), countries
             else:
-                found = self._state(re.sub(r"^states?\s+", "", name, flags=re.I))
+                bare = re.sub(r"^states?\s+", "", name, flags=re.I)
+                shared = ambiguous_state(self.index, bare)
+                if shared:
+                    return "states", None, shared     # a name two states share (#659)
+                found = self._state(bare)
                 into = states
             if found is None:
                 unknown.append(part)
