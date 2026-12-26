@@ -85,7 +85,8 @@ def test_477_every_kind_is_the_llms_by_default_and_each_can_be_the_game_ai():
         "focus=game_ai")
 
 
-def test_477_play_ai_takes_decide_and_passes_it_to_every_responder(tmp_path, monkeypatch):
+def test_477_play_ai_and_baked_take_decide(tmp_path, monkeypatch):
+    # The hand-off to every responder's argv: test_688_flag_handoff.py (through a fake spawn).
     from hoi4_harness import cli, play_session
 
     parser = cli.build_parser() if hasattr(cli, "build_parser") else None
@@ -95,12 +96,15 @@ def test_477_play_ai_takes_decide_and_passes_it_to_every_responder(tmp_path, mon
         args = parser.parse_args(["baked", "--tag", "GER", "--game-dir", "x", "--decide", "all=llm"])
         assert args.decide == "all=llm"
     assert play_session.decisions_text({"focus": "game_ai"}).startswith("focus=game_ai,events=llm")
+
+
+def test_477_session_json_records_decide_text_guard():
+    # A text guard (#688): prepare_playset writes session.json and needs a playset to run.
     import inspect
 
-    src = inspect.getsource(play_session.Session.start_responders) if hasattr(
-        play_session.Session, "start_responders") else inspect.getsource(play_session)
-    assert '"--decide", decisions_text(self.decide)' in src
-    assert '"decide": self.decide' in inspect.getsource(play_session)
+    from hoi4_harness import play_session
+
+    assert '"decide": self.decide' in inspect.getsource(play_session.Session.prepare_playset)
 
 
 # --- focus: the pick gate -------------------------------------------------------------------------
