@@ -23,6 +23,7 @@ The truth builder's fact guard (chat_facts) stays the backstop; this is the firs
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -32,6 +33,9 @@ from . import city_names
 #: one per country: about a quarter second each on the live channel).
 MAX_STATES = 8
 MAX_COUNTRIES = 3
+#: The longest a turn waits for all its looks together (#614). Live looks take about a second;
+#: what is not answered by then is reported as not looked at, and the turn goes on.
+TURN_LOOKS_CAP_S = 10.0
 #: Lines of the visible chat read for subjects besides the waking ones.
 THREAD_LINES = 6
 #: State names shorter than this are not matched in free text (too many false hits).
@@ -211,6 +215,8 @@ class TurnLooks:
     saved: dict[int, str] = field(default_factory=dict)
     #: City names the conversation used, as written, and their states (#565).
     cities: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    #: Set once the turn stopped waiting: no further look is started (#614).
+    given_up: bool = False
 
     def _look(self, ident: str) -> dict:
         """One look; under the clock hold's peek when the sight has one (#545)."""
@@ -224,7 +230,7 @@ class TurnLooks:
 
     def look_states(self, ids) -> list[int]:
         ids = [i for i in ids if i not in self.states and i not in self.saved][:MAX_STATES]
-        if not ids or self.sight is None:
+        if not ids or self.sight is None or self.given_up:
             return []
         began = time.monotonic()
         out = self._look(", ".join(str(i) for i in ids))
@@ -258,12 +264,14 @@ class TurnLooks:
                                        False, took, why))
             if left or not (lines or rows):
                 self.looks.append(Look(f"states {', '.join(str(i) for i in left or ids)}", [],
+                                       "nothing: no live answer, and the save was not read in time"
+                                       if out.get("save_late") else
                                        "nothing: no live answer and nothing in the newest save",
                                        False, 0.0 if lines else took, why))
         return [int(r["state"]) for r in rows if isinstance(r, dict) and r.get("state") is not None]
 
     def look_country(self, tag: str) -> None:
-        if tag in self.countries or self.sight is None:
+        if tag in self.countries or self.sight is None or self.given_up:
             return
         began = time.monotonic()
         out = self._look(tag)
@@ -277,9 +285,10 @@ class TurnLooks:
         why = str(out.get("why") or out.get("error") or out.get("note") or "no answer")
         self.misses.append(f"{tag}: {why}")
         line = saved_country_line(tag, out.get("screen"))
+        nothing = ("nothing: no live answer, and the save was not read in time" if out.get("save_late")
+                   else "nothing: no live answer and nothing in the newest save")
         self.looks.append(Look(tag, [line] if line else [],
-                               str(out.get("as_of") or "not live") if line else
-                               "nothing: no live answer and nothing in the newest save",
+                               str(out.get("as_of") or "not live") if line else nothing,
                                False, took, why))
 
     def before(self, texts) -> None:
@@ -290,6 +299,52 @@ class TurnLooks:
                 self.cities[city] = sids
         if not states and not tags:
             return
+        if self.sight is None:
+            return
+        self._before_capped(states, tags)
+
+    def _before_capped(self, states, tags) -> None:
+        """The looks in a thread of their own, waited for at most TURN_LOOKS_CAP_S (#614). A look
+        still out then finishes unread; what was answered is kept, the rest is said to be missed."""
+        part = TurnLooks(self.sight, self.me, index=self.index, fallback=self.fallback,
+                         states=dict(self.states), countries=dict(self.countries),
+                         saved=dict(self.saved))
+        done, failed = threading.Event(), []
+
+        def run() -> None:
+            try:
+                part._peeked(states, tags)
+            except Exception as exc:  # noqa: BLE001 - raised again in the turn's thread
+                failed.append(exc)
+            finally:
+                done.set()
+
+        began = time.monotonic()
+        threading.Thread(target=run, name="turn-looks", daemon=True).start()
+        answered = getattr(self.sight, "wait", threading.Event.wait)(done, TURN_LOOKS_CAP_S)
+        part.given_up = not answered
+        self.states.update(part.states)
+        self.countries.update(part.countries)
+        self.saved.update(part.saved)
+        self.looks += list(part.looks)
+        self.misses += list(part.misses)
+        if failed:
+            raise failed[0]
+        if answered:
+            return
+        why = f"the turn's looks are capped at {TURN_LOOKS_CAP_S:.0f} s and this one was not back"
+        left = [i for i in states if i not in self.states and i not in self.saved]
+        missed = [f"states {', '.join(str(i) for i in left)}"] if left else []
+        missed += [tag for tag in tags if tag not in self.countries]
+        # The look that was cut gets what the answered ones left of the batch's time, so the
+        # turn's total is the time it waited, not the answered looks counted twice.
+        cut = max(0.0, time.monotonic() - began - sum(look.seconds for look in part.looks))
+        for n, what in enumerate(missed):
+            self.misses.append(f"{what}: {why}")
+            self.looks.append(Look(what, [], "nothing: not looked at in time", False,
+                                   cut if n == 0 else 0.0, why))
+
+    def _peeked(self, states, tags) -> None:
         peeking = getattr(self.sight, "peeking", None)
         if peeking is None:
             self._before(states, tags)

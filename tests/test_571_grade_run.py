@@ -207,7 +207,7 @@ def test_571_first_tree_build_on_the_start_day_passes_558(r9):
 
 
 def test_571_debrief_notes_with_the_goals_section_pass_510d(r9):
-    with open(r9 / "run" / "ger" / "system_GER_debrief.md", "a", encoding="utf-8") as fh:
+    with open(r9 / "run" / "ger" / "notes_GER_debrief.md", "a", encoding="utf-8") as fh:
         fh.write("\n## How your goals changed: the reviews you scheduled and their outcomes\n- poland_done\n")
     assert verdicts(r9)["#510d"] == RG.PASS
 

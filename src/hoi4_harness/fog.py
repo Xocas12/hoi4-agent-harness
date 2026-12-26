@@ -40,6 +40,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import modlines
+
 #: What a hidden number reads as, the way the game prints it.
 HIDDEN = "???"
 #: Sentinels around a ``show`` result in tagging mode.
@@ -474,7 +476,8 @@ def ledger(save_text_or_world, me: str) -> dict:
 
         def share(key: str, entry=entry) -> float | None:
             try:
-                return min(1.0, float(entry[key]) / 100.0)
+                # The game writes slightly negative levels (army=-0.2, #623).
+                return max(0.0, min(1.0, float(entry[key]) / 100.0))
             except (KeyError, TypeError, ValueError):
                 return None
 
@@ -541,62 +544,65 @@ def intel_for(me: str | None, live: dict | None = None) -> dict:
 
 # --- the mod's bucket line (Track 5: LLMB|v5|intelb) ----------------------------------------------
 
-#: Bucket edges of the intelb line (PLAN Track 5): the thresholds that matter.
+#: Coarse intel buckets (:func:`bucket_of`). The intelb line's own bands are
+#: modlines.INTELB_THRESHOLDS.
 BUCKETS = (0.0, 0.05, 0.1, 0.3, 0.5, 0.7, 0.8, 0.9)
 
 
 def bucket_of(value: float | None) -> int | None:
     if value is None:
         return None
-    return max(i for i, edge in enumerate(BUCKETS) if value + 1e-9 >= edge)
+    return max((i for i, edge in enumerate(BUCKETS) if value + 1e-9 >= edge), default=0)
 
 
-def parse_intelb(line: str) -> tuple[str, str, dict[str, float]] | None:
-    """``LLMB|v5|intelb|tag=GER|of=SOV|civ=0.3|army=0.5|navy=0.1|air=0.05`` -> (me, of, values).
-    Values in percent (``30``) are read as shares too. Anything else: None."""
-    if "|intelb|" not in line:
+def parse_intelb(line: str) -> tuple[str, str, dict[str, int]] | None:
+    """``LLMB|v5|intelb|tag=GER|of=SOV|civ=3|army=2|navy=1|air=0`` -> (me, of, bands by kind).
+    The values are the mod's bands 0..8, not percent (#624): :func:`modlines.parse_intelb`."""
+    got = modlines.parse_intelb(line)
+    if got is None:
         return None
-    fields = dict(part.split("=", 1) for part in line.split("|intelb|", 1)[1].strip().split("|")
-                  if "=" in part)
-    me, of = fields.get("tag", "").upper(), fields.get("of", "").upper()
-    if not me or not of:
-        return None
-    out: dict[str, float] = {}
-    for key, kind in (("civ", "civilian"), ("army", "army"), ("navy", "navy"), ("air", "air")):
-        try:
-            value = float(fields[key])
-        except (KeyError, ValueError):
-            continue
-        out[kind] = value / 100.0 if value > 1.0 else value
-    return me, of, out
+    names = {"civ": "civilian"}
+    return got.tag, got.of, {names.get(k, k): band for k, band in got.bands.items()}
 
 
-def reconcile(base: dict, lines: list[str], me: str) -> tuple[dict, list[str]]:
-    """Fold ``intelb`` lines into a ledger: a bucket that agrees with the ledger within one
-    bucket replaces the value by the bucket's edge (newer, cautious); one that does not is
-    dropped and named in the returned problems (an Alert for the caller)."""
+def _day(text: str) -> tuple[int, ...] | None:
+    m = re.search(r"(\d{4})\D(\d{1,2})\D(\d{1,2})", text or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def reconcile(base: dict, lines: list[str], me: str, asof: str = "") -> tuple[dict, list[str]]:
+    """Fold ``intelb`` lines into a ledger. A band that matches the ledger level keeps the exact
+    value; one band away replaces it by the band's lower end (newer, cautious); further off it is
+    dropped and named in the returned problems (an Alert for the caller). A line dated before
+    ``asof``, the date of the ledger's save, is skipped: the save is newer."""
     Intel = _intel_cls()
     out = dict(base)
     problems: list[str] = []
+    since = _day(asof)
     for line in lines:
         parsed = parse_intelb(line)
         if parsed is None or parsed[0] != me.upper():
             continue
-        _, of, values = parsed
+        dated = modlines.parse_intelb(line).date
+        if since and dated and _day(dated) < since:
+            continue
+        _, of, bands = parsed
         before = base.get(of)
         merged = as_dict(before) if before is not None else {k: None for k in KINDS}
         bad = []
-        for kind, value in values.items():
+        for kind, band in bands.items():
             had = merged.get(kind)
             if had is None:
-                bad.append(f"{kind} {value:.2f} with no ledger value")
+                bad.append(f"{kind} band {band} with no ledger value")
                 continue
-            if abs((bucket_of(value) or 0) - (bucket_of(had) or 0)) > 1:
-                bad.append(f"{kind} {value:.2f} vs ledger {had:.2f}")
+            had_band = modlines.band_of(had)
+            if abs(band - had_band) > 1:
+                bad.append(f"{kind} band {band} vs ledger {had:.2f} (band {had_band})")
                 continue
-            merged[kind] = value
+            merged[kind] = max(0.0, had) if band == had_band else modlines.floor(band)
         if bad:
             problems.append(f"intelb {me}->{of} dropped: " + ", ".join(bad))
             continue
-        out[of] = Intel(**merged)
+        if merged != as_dict(before):
+            out[of] = Intel(**merged)
     return out, problems

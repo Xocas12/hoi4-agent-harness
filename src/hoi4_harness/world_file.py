@@ -2103,6 +2103,9 @@ class Report:
     index_chars: int = 0
     changes: int = 0
     seconds: dict[str, float] = field(default_factory=dict)
+    #: the date of the save the save sections are built from ("" with no save). ``date`` is the
+    #: newer of it and the log's, so it moves on while the first build is made (#558)
+    save_date: str = ""
 
     @property
     def tokens(self) -> int:
@@ -2253,6 +2256,13 @@ class WorldFile:
                     world is None
                     or fog.day(getattr(got, "date", "")) == fog.day(getattr(world, "date", ""))):
                 return got
+        reading = getattr(src, "reading", None)
+        if reading is not None:
+            try:
+                if reading[:2] == (str(path), Path(path).stat().st_mtime):
+                    return STILL_READING    # the watch is parsing this very save (#637)
+            except OSError:
+                pass
         return self._read_public(Path(path), WP.read)
 
     def _read_public(self, path: Path, reader):
@@ -2446,7 +2456,8 @@ class WorldFile:
         from . import fog
 
         base = dict(self._ledger)
-        merged, problems = fog.reconcile(base, list(self._intelb.values()), self.me)
+        merged, problems = fog.reconcile(base, list(self._intelb.values()), self.me,
+                                         asof=iso(getattr(self._public, "date", "")))
         src.ledger = merged
         src.intelb = {tag for tag in merged if merged[tag] is not base.get(tag)}
         src.problems += [("intel", p) for p in problems]
@@ -2554,7 +2565,7 @@ class WorldFile:
         chars = sum(len(text) for text in self._texts.values())
         self.last = Report(generation, src.date, len(self._texts), written, chars,
                            len(self._texts[INDEX]), len(entries),
-                           {k: round(v, 2) for k, v in seconds.items()})
+                           {k: round(v, 2) for k, v in seconds.items()}, src.save_date)
         self.error = "; ".join(src.notes) or None
         return self.last
 
@@ -2895,9 +2906,14 @@ class WorldFile:
     def paths(self) -> list[str]:
         self._admit()
         with self._lock:
-            if self._texts:
-                return sorted(self._texts)
-        return sorted(str(p.relative_to(self.out)).replace("\\", "/") for p in self.out.rglob("*.md"))
+            built = set(self._texts)
+        # Other writers put pages in the tree's folder too (the views/ pages of the production
+        # ledger and the watch, #620): list them beside the tree's own, each once.
+        try:
+            disk = {str(p.relative_to(self.out)).replace("\\", "/") for p in self.out.rglob("*.md")}
+        except OSError:
+            disk = set()
+        return sorted(built | disk)
 
     def _resolve(self, ident: str) -> str | None:
         paths = self.paths()

@@ -40,6 +40,9 @@ _QUOTED = r'"(?:\\.|[^"\\])*(?:"|\\?$)'
 TOKEN = re.compile(rf'{_QUOTED}|\#[^\r\n]*|[{{}}=]|[^\s{{}}="\#]+')
 # Scan structure without allocating a token for every number in the world save.
 _STRUCTURE = re.compile(rf'(?P<key>{_QUOTED}|[^\s{{}}="\#]+)\s*=|{_QUOTED}|\#[^\r\n]*|[{{}}]')
+# Inside a nested block only braces count: keys and values are skipped unmatched, and a block with
+# nothing nested in it (a number array) is one match. A third of the time on a 75 MB save (#637).
+_NESTED = re.compile(rf'\{{[^{{}}"\#]*\}}|[{{}}]|{_QUOTED}|\#[^\r\n]*')
 
 
 def _unquote(token: str) -> str:
@@ -149,20 +152,37 @@ def _entry_spans(text: str, start: int = 0, end: int | None = None, *,
             key, begin = pending
             spans.setdefault(key, []).append((begin, stop))
 
-    for match in _STRUCTURE.finditer(text, start, end):
-        token = match.group()
-        if token == "{":
-            depth += 1
-        elif token == "}":
-            if depth == 0:
+    pos = start
+    while True:
+        if depth:
+            for match in _NESTED.finditer(text, pos, end):
+                token = match.group()
+                if token == "{":
+                    depth += 1
+                elif token == "}":
+                    depth -= 1
+                    if not depth:
+                        break
+            if depth:
+                break             # the text ends inside a block: its entry never closed
+            pos = match.end()
+            continue
+        for match in _STRUCTURE.finditer(text, pos, end):
+            token = match.group()
+            if token == "{":
+                depth = 1
+                pos = match.end()
+                break
+            if token == "}":
                 if root:
                     continue      # a stray closer at the root closes nothing; keep indexing
                 finish(match.start())
                 return spans      # a nested container's own closing brace ends it
-            depth -= 1
-        elif depth == 0 and match.group("key") is not None:
-            finish(match.start())
-            pending = (_unquote(match.group("key")), match.start())
+            if match.group("key") is not None:
+                finish(match.start())
+                pending = (_unquote(match.group("key")), match.start())
+        if not depth:
+            break
     if depth == 0:
         finish(end)
     return spans

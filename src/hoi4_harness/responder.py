@@ -351,11 +351,11 @@ def _campaign_key(run_dir: Path) -> str | None:
 
 class _Staged:
     """What a chat turn staged, cut loose from its ToolHost so the host can take the next turn
-    while ``apply`` runs on the commit thread (#361)."""
+    while ``apply`` runs on the commit thread (#361). ``changes``/``refused``: taken already."""
 
-    def __init__(self, host):
-        self._changes = host.changes()
-        self.refused = list(host.refused)
+    def __init__(self, host, changes: dict | None = None, refused: list[str] | None = None):
+        self._changes = host.changes() if changes is None else changes
+        self.refused = list(host.refused if refused is None else refused)
 
     def changes(self) -> dict:
         return self._changes
@@ -417,6 +417,11 @@ def _early_lookup(folder: Path, view: str, ident, game_lookup) -> dict:
     if rel:
         error += ". Files there now: " + ", ".join(rel)
     return {"error": error}
+
+
+def _answers_person(message) -> bool:
+    """Whether a sent line answers the person: one to them, or a reply to everyone (#627)."""
+    return message.to == "person" or (message.to == "global" and message.reply_to is not None)
 
 
 def _quick_messages(messages, owed: list[str]) -> list[dict]:
@@ -508,6 +513,16 @@ def _turn_measures(reply, prompt: str, rules_text: str, starts, session) -> dict
     if isinstance(starts, int) and isinstance(after, int):
         out["cold"] = after != starts
     return {k: v for k, v in out.items() if v is not None}
+
+
+def _tool_times(timings) -> dict:
+    """The harness tools' reply times for the ``decided`` mark (#631): their sum, the slowest and
+    which it was. The CLI's own Read and Grep are not among them."""
+    if not timings:
+        return {}
+    name, slowest = max(timings, key=lambda t: t[1])
+    return {"tool_s": round(sum(s for _n, s in timings), 3), "tool_max_s": round(slowest, 3),
+            "tool_max": name}
 
 
 def _review_only(job) -> bool:
@@ -783,8 +798,8 @@ class Responder:
                                        "--live-channel): the screens are as of the newest save",
                                 "hint": "look view=state id=<state> or view=country id=<TAG>"}
                     # the model's own look: under a clock hold the game runs for it (#545)
-                    return self.live_sight.look(ident, fallback=self._screen_lookup, facets=facets,
-                                                peek=True)
+                    return self.live_sight.look(ident, fallback=self._bounded_screen_lookup,
+                                                facets=facets, peek=True)
                 return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
@@ -1301,20 +1316,47 @@ class Responder:
 
     def _own_divisions(self) -> list | None:
         """The own divisions of the newest save the sight has read; None before the first, and
-        when that save is more than FRONT_SAVE_HOURS behind the game."""
+        when that save is more than FRONT_SAVE_HOURS behind the game. None too while a save is
+        still being read after ``tools.LOOK_BOUND_S`` (#631: front_intent asks from the tool
+        server); the read goes on and a later call takes it."""
         from . import watch as watch_mod
 
         own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
         observer = getattr(own, "observer", None)
         if observer is None:
             return None
-        pic = observer.picture(own._state())
+        pic = self._picture_bounded(own, observer)
         if pic is None:
             return None
         saved, now = watch_mod.game_hour(pic.date), self._front_now()[1]
         if saved is None or now is None or now - saved > self.FRONT_SAVE_HOURS:
             return None
         return list(pic.own)
+
+    def _picture_bounded(self, own, observer):
+        """``observer.picture``, which reads a new save first, waited for at most
+        ``tools.LOOK_BOUND_S``; None while it runs."""
+        pending = getattr(self, "_pending_picture", None)
+        if pending is None or not pending[0].is_alive():
+            box: dict = {}
+
+            def run() -> None:
+                try:
+                    box["pic"] = observer.picture(own._state())
+                except Exception as exc:  # noqa: BLE001 - raised in the caller's thread
+                    box["error"] = exc
+
+            pending = (threading.Thread(target=run, daemon=True, name=f"picture-{self.tag}"), box)
+            pending[0].start()
+        thread, box = pending
+        thread.join(tools.LOOK_BOUND_S)
+        if thread.is_alive():
+            self._pending_picture = pending
+            return None
+        self._pending_picture = None
+        if "error" in box:
+            raise box["error"]
+        return box.get("pic")
 
     def _map_layer(self):
         own = getattr(self.sight, "own", None) if getattr(self, "sight", None) is not None else None
@@ -2104,7 +2146,7 @@ class Responder:
         unanswered: a line that names a country no sent line names (all of them when nothing was
         sent). [] when nothing is owed."""
         asked = self._questions([m for m in waking or () if m.frm == "person"])
-        texts = [s.message.text for s in sent or () if s.message.to == "person"]
+        texts = [s.message.text for s in sent or () if _answers_person(s.message)]
         if not asked:
             return []
         if not texts:
@@ -2115,8 +2157,12 @@ class Responder:
             named.add("USA")
         # Only a line that names a country can be told apart: "hey" or "you there?" beside a
         # question is answered by the answer to it (PR #411 review).
-        return [m for m in asked if (tags := chat_facts.named_tags(m.text or "", self.tag))
-                and not named & set(tags)]
+        # A line to everyone names the countries it asks, not only its subject (#627).
+        llms = set(getattr(self.policy, "llm_tags", None) or ())
+        return [m for m in asked
+                if (tags := set(chat_facts.named_tags(m.text or "", self.tag))
+                    - (llms if m.to == "global" else set()))
+                and not named & tags]
 
     def _honest(self, line, n: int = 0, unsure: bool = False) -> str:
         """The harness's status line for a line the model could not answer in time (#488: the
@@ -2216,11 +2262,14 @@ class Responder:
 
     @staticmethod
     def _reply_ids(waking) -> dict[str, int]:
-        """Who this turn answers, with the id of the newest line of theirs it answers (#363)."""
+        """Who this turn answers, with the id of the newest line of theirs it answers (#363).
+        ``global``: the person's line to everyone, which may be answered there (#627)."""
         ids: dict[str, int] = {}
         for m in waking or ():
             party = m.to if m.to.startswith(FACTION) else m.frm
             ids[party] = max(ids.get(party, 0), m.id)
+            if m.frm == "person" and m.to == "global":
+                ids["global"] = max(ids.get("global", 0), m.id)
         return ids
 
     # --- speaking first (#323) -------------------------------------------------------------------
@@ -2406,6 +2455,16 @@ class Responder:
         if sight is None or not hasattr(sight, "lookup"):
             return {"error": "no screens yet (the first save has not been read)"}
         return sight.lookup(view, ident)
+
+    def _bounded_screen_lookup(self, view, ident):
+        """``_screen_lookup`` for a live look the model asked for: the live query has its own
+        caps, but the screen it falls back to may read the save, so that wait is bounded (#631)."""
+        done, out = self.plan_host._bounded(("fallback", str(view), str(ident)),
+                                            lambda: self._screen_lookup(view, ident))
+        if done:
+            return out
+        return {"error": f"the save's screen is not ready after {self.plan_host.look_bound_s:g} s "
+                         "(the harness is still reading the save)"}
 
     def _look_first(self, role: str, texts) -> str:
         """Look at what ``texts`` name before the turn (#496): the live answers for the prompt.
@@ -2633,6 +2692,13 @@ class Responder:
         # length). What is checked is truth: the fact guards below.
         from .chat import _norm
 
+        # A line to everyone answers the person's line to everyone (#627): always when a direct
+        # line of theirs is owed too, else unless this batch answers them privately.
+        public = (reply_ids or {}).get("global")
+        if public and (public != reply_ids.get("person") or not any(
+                isinstance(m, dict) and _norm(str(m.get("to") or "")) == "person"
+                for m in messages or [])):
+            replies_to = [*(replies_to or ()), "global"]
         replies = {_norm(str(p)) for p in replies_to or ()}
         clean, voiced = [], []
         # The numbers and map a line's economy and ground claims are checked against (#495).
@@ -2869,7 +2935,7 @@ class Responder:
                                    lambda: min(self.chat_deadline_s, left() - self.quick_deadline_s),
                                    reply_ids=reply_ids, facts=facts)
             owed = [p for p in senders if p == "person"
-                    and not any(s.message.to == "person" for s in result.sent)]
+                    and not any(_answers_person(s.message) for s in result.sent)]
             if answer is None:
                 owed = [p for p in senders if not any(s.message.to == p for s in result.sent)]
             # A late line to the person still gets the quick session, with a short deadline: an
@@ -2902,8 +2968,9 @@ class Responder:
         # them, is not an answer: the line stays unread and the turn tries again (on 12-18 the
         # France question was marked read after both answers were refused).
         refused_person = ("person" in senders
-                          and not any(s.message.to == "person" for s in result.sent)
-                          and any(r.to == "person" for r in result.refused))
+                          and not any(_answers_person(s.message) for s in result.sent)
+                          and any(r.to == "person" or (r.to == "global" and "global" in reply_ids)
+                                  for r in result.refused))
         owed_id = min((m.id for m in waking or () if m.frm == "person"), default=None)
         tries = self._person_tries.get(owed_id, 0) + 1 if owed_id is not None else 0
         if ((answer is None and not result.sent) or refused_person) and owed_id is not None \
@@ -2952,7 +3019,7 @@ class Responder:
         retry answered "what happened to finland?" and never "whats italy up to lately?")."""
         if len(self._questions([m for m in waking or () if m.frm == "person"])) < 2:
             return
-        if not any(s.message.to == "person" for s in result.sent):
+        if not any(_answers_person(s.message) for s in result.sent):
             return
         missed = self._missed(waking, result.sent)
         if not missed:
@@ -3317,6 +3384,7 @@ class Responder:
                              if self.person and "person" not in job.reply_to else
                              "; a line to the person only answers what they asked for this turn."
                              if self.person else "."))
+                self.plan_host.take_timings()          # this turn's calls only (#631)
                 reply = self._session_for(role).ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             self._tier_after(role, None, failed=True)
@@ -3324,17 +3392,32 @@ class Responder:
             raise
         self._tier_after(role, reply)
         self._rules_after(role, rules_sid, reply)
+        # At the deadline, what the answered calls staged stands (#631).
+        kept = None
+        if getattr(reply, "timed_out", False):
+            changes, refused = self.plan_host.settled_changes()
+            if changes["rules"] or changes["drop"] or changes["say"]:
+                kept = _Staged(self.plan_host, changes, refused)
+        partial = {}
+        if kept is not None:
+            partial["kept"] = ([str(r.get("id")) for r in changes["rules"]]
+                               + [f"drop {r}" for r in changes["drop"]]
+                               + [f"say {s.get('id')}" for s in changes["say"]])[:12]
         self.mark("decided", timed_out=bool(getattr(reply, "timed_out", False)),
                   error=bool(getattr(reply, "is_error", False)), seconds=getattr(reply, "elapsed_s", None),
-                  **_turn_measures(reply, prompt, rules_text, starts, self._session_for(role)))
+                  **_turn_measures(reply, prompt, rules_text, starts, self._session_for(role)),
+                  **_tool_times(self.plan_host.take_timings()), **partial)
         self.turns.append({"role": "plan", "prompt": prompt, "reasons": list(job.reasons),
                            "timed_out": getattr(reply, "timed_out", False)})
         if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
             result.timed_out = bool(getattr(reply, "timed_out", False))
             result.error = getattr(reply, "error", "") or ("timed out" if result.timed_out else "error")
-            self.plan_host.reset()
             self._log(f"responder {self.tag}: plan job: {result.error}")
-            self._report(job, ["the planning turn did not finish; nothing changed"])
+            if kept is None:
+                self.plan_host.reset()
+                self._report(job, ["the planning turn did not finish; nothing changed"])
+            else:
+                self._apply_partial(job, kept, result)
             self._review_unanswered(job, result.error)
             return result
         if late and committer is not None:
@@ -3425,6 +3508,27 @@ class Responder:
                 continue
             kept.append(item)
         return kept
+
+    def _apply_partial(self, job: Job, staged: _Staged, result: TurnResult) -> None:
+        """A planning turn that reached its deadline after staging (#631): each staged rule was
+        checked whole and its call answered "staged", so it is applied, not asked for again at
+        the cost of another turn. No answer came: no summary, goals or lines."""
+        if self.clock_hold is not None:
+            self.clock_hold.applying()
+        started = time.monotonic()
+        try:
+            result.applied = self.apply(staged, "plan job (partial)")
+        finally:
+            self.plan_host.reset()
+        self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12],
+                  apply_s=round(time.monotonic() - started, 3), partial=True)
+        facts = ["the planning turn did not finish; what it had staged was applied (partial)",
+                 *result.applied]
+        self.plan_news = facts
+        with self._wake_lock:                # the next planning turn is told it was cut short
+            self.held_back.append("your last planning turn reached its deadline; only what it had "
+                                  "staged by then was applied")
+        self._report(job, facts)
 
     def _report(self, job: Job, facts: list[str]) -> None:
         """What the plan job really did (the tool and delivery results), for the harness log and
@@ -3769,7 +3873,9 @@ class Responder:
         if gen is not None and gen != getattr(self, "_tree_gen_said", None):
             self._tree_gen_said = gen
             took = sum((getattr(last, "seconds", None) or {}).values())
+            save = getattr(last, "save_date", "")
             self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
+                      + (f"(save of {save}) " if save else "") +
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)")
         watch = getattr(self.sight, "watch", None) if self.sight is not None else None
         done = getattr(watch, "last_pass", None)

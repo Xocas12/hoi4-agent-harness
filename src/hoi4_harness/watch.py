@@ -82,6 +82,10 @@ def cost(kind: str, target=None) -> tuple[int, int]:
     if kind == "states":
         n = max(1, len(target or ()))
         return -(-n // 8), 2 + n
+    if kind == "list":         # #618: the states, then one post per country
+        states, countries = target["states"], len(target["countries"])
+        posts, lines = cost("states", states) if states else (0, 0)
+        return posts + countries, lines + countries * LINES["country"]
     if kind == "coast":        # front, country, and up to 40 coastal states (#577)
         return 7, LINES["front"] + LINES["country"] + 12 + 40
     return 1, LINES.get(kind, LINES["map"])
@@ -94,8 +98,9 @@ def _guess(subject: str) -> tuple[str, object]:
         return "map", None
     if s in ("", "front", "fronts", "divisions", "division", "units"):
         return "front", None
-    if s in ("me", "top", "topbar", "top bar", "self", "us") or re.fullmatch(
-            r"(?:country\s+)?[a-z][a-z0-9]{2}", s):
+    from .world_sight import OWN_WORDS
+
+    if s in OWN_WORDS or re.fullmatch(r"(?:country\s+)?[a-z][a-z0-9]{2}", s):
         return "country", None
     return "states", [p for p in re.split(r"[,;]", s) if p.strip()]
 
@@ -215,6 +220,9 @@ class WatchList:
         kind, target = _guess(subject)
         if self.resolve is not None:
             kind, target, error = self.resolve(subject)
+            if not error and kind == "list" and target["unknown"]:
+                # a watch is kept: a typo in it is refused, not reported on every look (#618)
+                error = f"not a state, province or country: {', '.join(target['unknown'])}"
             if error:
                 raise ValueError(error)
             from .world_sight import FACETS
