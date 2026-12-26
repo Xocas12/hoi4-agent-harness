@@ -476,10 +476,14 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
                 return _finish(row, run_dir, f"the game exited at {date}", log)
             if driver.now() - t0 > timing.run_cap_s:
                 return _finish(row, run_dir, f"wall cap reached at {date}", log, kill=(driver, pid))
+            began = driver.now()
             got = _date_of(autosave) if fresh_save(driver, clock, autosave, timing.save_wait_s) else None
             if got:
                 wars.update(autosave)
-                front.update(autosave, got)
+                if not near:
+                    # The pockets read takes seconds on a 1942 save, and the game runs meanwhile:
+                    # none inside the end window, where the end save's own read is forced (#734).
+                    front.update(autosave, got)
             if got and got != date:
                 if date and driver.now() > changed:
                     pace = _days_between(date, got) / (driver.now() - changed)
@@ -499,8 +503,9 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
             if near and pace and pace > 0:
                 # A plain arm at speed 3 still covers days in one 15 s poll: aim at half way to
                 # the end date, so it stops within a day or two of it like the slower arms.
-                left = _days_between(date, scn.end_date)
-                wait = max(timing.min_poll_s, min(wait, 0.5 * left / pace))
+                # The poll's own work (the save, the reads) runs on game time too.
+                left, work = _days_between(date, scn.end_date), driver.now() - began
+                wait = max(timing.min_poll_s, min(wait, 0.5 * left / pace - work))
             driver.sleep(wait)
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"
