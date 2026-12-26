@@ -7,7 +7,11 @@ from a save to an end date. A leg is one game process:
    harness's clock and the way of holding it that was asked for (the default is the speed-5 one:
    ``--clock-hold urgent --plan-gather 30``, docs/speed5.md);
 2. once the game's pid is in the session's pids.json and the DLL gate has passed, the clock is
-   resumed and the speed set through ``hoi4-harness clock`` (the command DLL);
+   resumed and the speed set through ``hoi4-harness clock`` (the command DLL). With a warm-up
+   (``--warm-up``, #762) the game first runs at speed 1 until every LLM country's live channel
+   is ready and its queue of orders has gone out, or the bound has passed: the channel needs a
+   running game to find its cells (two memory scans, 109 s in the first live soak), and at
+   speed 5 that was 35 game days in which every order waited;
 3. the game date is read from the session's ``game_date.json``, which the responders write from
    the game's log. No save is forced to read it: a forced autosave is a 75 MB write, a hitch
    every poll;
@@ -19,7 +23,9 @@ After a leg that did not reach the end date the newest autosave is copied under 
 name and the next leg starts from it, in the same session folder, so the plans, goals and chat
 carry on. Two legs in a row that gain no game day stop the run. ``soak.json`` records every leg;
 ``--resume`` goes on from it. After every leg ``report.md`` is written: the legs, the session's
-``hoi4-harness speed5`` figures and the verdict against the target.
+``hoi4-harness speed5`` figures and the verdict against the target. Every poll also writes a row
+to ``rate.jsonl``: the game date, the game process's CPU seconds and the machine's busy CPU
+seconds, so the report can say whether the game had a core to itself (#762).
 
 What it never does: start while another hoi4.exe runs, or go on when one appears that it did not
 start (the person may be playing: its own game is paused, saved and ended by its pid, and the run
@@ -43,7 +49,7 @@ from . import bench_live as BL
 from . import speed5
 from .play_session import matchup_name
 
-STATE_FILE, REPORT_FILE = "soak.json", "report.md"
+STATE_FILE, REPORT_FILE, RATE_FILE = "soak.json", "report.md", "rate.jsonl"
 DONE, STOPPED = "done", "stopped"
 
 
@@ -72,6 +78,8 @@ class Timing:
     exit_wait_s: float = 240.0      # play-ai's tidy-up after the game ends
     max_legs: int = 20
     no_gain_legs: int = 2
+    warm_s: float = 0.0             # speed 1 until the live channels are ready, at most this long
+    warm_poll_s: float = 5.0
 
 
 def play_ai_argv(plan: Plan, save_name: str, rig: BL.RigPaths, runs: Path, *, first: bool) -> list[str]:
@@ -104,6 +112,84 @@ def read_date(session: Path, since: float | None = None) -> str | None:
         return None
     date = str(row.get("date") or "") if isinstance(row, dict) else ""
     return date if speed5.game_hours(date) is not None else None
+
+
+def channel_state(session: Path, tag: str) -> tuple[int, int]:
+    """``(times the live channel became ready, orders waiting in its queue)`` for one country, from
+    its folder in the session (memchannel.jsonl ``ready`` rows, live_queue.jsonl)."""
+    folder = Path(session) / tag.lower()
+    ready = sum(1 for row in speed5.read_jsonl(folder / "memchannel.jsonl") if row.get("kind") == "ready")
+    return ready, len(speed5.read_jsonl(folder / "live_queue.jsonl"))
+
+
+def cpu_times(pid: int) -> tuple[float | None, float | None, int]:
+    """``(the process's CPU seconds so far, the machine's busy CPU seconds so far, cores)``; None
+    where it cannot be read (not Windows, the process gone). Read only: no handle with more than
+    the right to query."""
+    import os
+
+    cores = os.cpu_count() or 1
+    if sys.platform != "win32":
+        return None, None, cores
+    import ctypes
+    from ctypes import wintypes
+
+    def seconds(*filetimes) -> float:
+        return sum((ft.dwHighDateTime << 32 | ft.dwLowDateTime) for ft in filetimes) / 1e7
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    ft = [wintypes.FILETIME() for _ in range(7)]
+    game = busy = None
+    handle = k32.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if handle:
+        try:
+            if k32.GetProcessTimes(wintypes.HANDLE(handle), *(ctypes.byref(f) for f in ft[:4])):
+                game = seconds(ft[2], ft[3])                   # kernel + user
+        finally:
+            k32.CloseHandle(wintypes.HANDLE(handle))
+    if k32.GetSystemTimes(*(ctypes.byref(f) for f in ft[4:])):
+        busy = seconds(ft[5], ft[6]) - seconds(ft[4])          # kernel (idle included) + user - idle
+    return game, busy, cores
+
+
+def rate_summary(rows: list[dict]) -> dict:
+    """What the rate samples of a run say: game days a wall second, the game's share of one core
+    and the other processes' cores, over the samples where the date moved (the clock was free)."""
+    spans = []
+    for a, b in zip(rows, rows[1:], strict=False):
+        if a.get("leg") != b.get("leg") or a.get("warm") or b.get("warm"):
+            continue
+        wall = b["ts"] - a["ts"]
+        days = _days(a.get("date"), b.get("date"))
+        if wall <= 0 or days <= 0:
+            continue
+        span = {"wall": wall, "days": days}
+        if all(isinstance(r.get(k), (int, float)) for r in (a, b) for k in ("game_cpu_s", "busy_cpu_s")):
+            span["game"] = (b["game_cpu_s"] - a["game_cpu_s"]) / wall
+            span["others"] = (b["busy_cpu_s"] - a["busy_cpu_s"]) / wall - span["game"]
+        spans.append(span)
+    if not spans:
+        return {}
+    wall = sum(s["wall"] for s in spans)
+    out = {"samples": len(spans), "wall_s": round(wall, 1),
+           "days_per_s": round(sum(s["days"] for s in spans) / wall, 3)}
+    timed = [s for s in spans if "game" in s]
+    if timed:
+        w = sum(s["wall"] for s in timed)
+        out["game_cores"] = round(sum(s["game"] * s["wall"] for s in timed) / w, 2)
+        out["other_cores"] = round(sum(s["others"] * s["wall"] for s in timed) / w, 2)
+        out["cores"] = next((int(r["cores"]) for r in rows if r.get("cores")), None)
+        # the same, for the busiest and the quietest third of the samples by the others' load
+        timed.sort(key=lambda s: s["others"])
+        third = max(1, len(timed) // 3)
+        for name, part in (("quiet", timed[:third]), ("busy", timed[-third:])):
+            pw = sum(s["wall"] for s in part)
+            out[name] = {"other_cores": round(sum(s["others"] * s["wall"] for s in part) / pw, 2),
+                         "days_per_s": round(sum(s["days"] for s in part) / pw, 3)}
+    return out
 
 
 def _days(a: str | None, b: str | None) -> int:
@@ -209,6 +295,8 @@ class Soak:
         argv = play_ai_argv(self.plan, save, self.rig, self.runs, first=n == 1 and not self.session.is_dir())
         self.log(f"soak {self.plan.name}: leg {n} from {save} ({leg['start_date']}), to {self.plan.end_date}")
         wall0 = time.time()
+        # how often each country's channel has been ready so far: this leg's is one more
+        before = {tag: channel_state(self.session, tag)[0] for tag in self.plan.ais}
         proc = d.spawn(argv, self.run_dir / f"play-ai-leg{n}.out")
         t0 = d.now()
         pid = None
@@ -239,8 +327,10 @@ class Soak:
             # a save that is still loading refuses the clock (the DLL acks posted=0), and how long
             # a load takes is the machine's business: asked again until it is taken (#729)
             asked = d.now()
+            warm = t.warm_s > 0 and self.plan.speed > 1
+            first_speed = "1" if warm else str(self.plan.speed)
             while not (d.clock(**clock, args=["resume"])
-                       and d.clock(**clock, args=["speed", str(self.plan.speed)])):
+                       and d.clock(**clock, args=["speed", first_speed])):
                 if not d.alive(pid):
                     return done("the game exited before it took the clock")
                 if d.now() - asked > t.load_wait_s:
@@ -248,10 +338,27 @@ class Soak:
                 leg["clock_retries"] = leg.get("clock_retries", 0) + 1
                 d.sleep(t.retry_s)
             took = time.time() - 1.0
+            if warm:
+                # speed 1 until every country's channel is ready and its queue has gone out
+                began = d.now()
+                why = "the bound"
+                while d.alive(pid) and d.now() - began < t.warm_s:
+                    states = [channel_state(self.session, tag) for tag in self.plan.ais]
+                    if all(ready > before.get(tag, 0) and waiting == 0
+                           for tag, (ready, waiting) in zip(self.plan.ais, states, strict=True)):
+                        why = "every live channel ready"
+                        break
+                    self._rate(n, pid, read_date(self.session, took), warm=True)
+                    d.sleep(t.warm_poll_s)
+                d.clock(**clock, args=["speed", str(self.plan.speed)])
+                leg["warm_s"], leg["warm_why"] = round(d.now() - began, 1), why
+                self.log(f"soak {self.plan.name}: leg {n}: speed {self.plan.speed} after "
+                         f"{leg['warm_s']:.0f} s at speed 1 ({why})")
             date, changed, nudged = None, d.now(), False
             while True:
                 if not d.alive(pid):
                     return done(f"the game exited at {date or leg['start_date']}")
+                self._rate(n, pid, date)
                 strangers = [p for p in d.games_since(wall0) if p != pid]
                 if strangers:
                     # a game this run did not start: the person may be playing. Put ours away.
@@ -290,6 +397,19 @@ class Soak:
                 leg["play_ai"] = "terminated: it did not exit after its game ended"
             BL._copy_logs(self.rig, self.run_dir)
 
+    def _rate(self, n: int, pid: int, date: str | None, warm: bool = False) -> None:
+        """One row of rate.jsonl (never raises: a sample is a note)."""
+        try:
+            game, busy, cores = getattr(self.driver, "cpu", cpu_times)(pid)
+            row = {"ts": round(self.driver.now(), 2), "wall": round(time.time(), 2), "leg": n,
+                   "date": date, "game_cpu_s": game, "busy_cpu_s": busy, "cores": cores}
+            if warm:
+                row["warm"] = True
+            with (self.run_dir / RATE_FILE).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"soak: rate sample not written ({type(exc).__name__}: {exc})")
+
     # --- the report ---------------------------------------------------------------------------
 
     def report(self) -> str:
@@ -306,6 +426,22 @@ class Soak:
             lines.append(f"| {leg['n']} | {leg['save']} | {leg.get('start_date')} | {leg.get('end_date')} | "
                          f"{_days(leg.get('start_date'), leg.get('end_date'))} | "
                          f"{(leg.get('wall_s') or 0) / 60:.1f} | {leg.get('nudges', 0)} | {leg['why']} |")
+        warmed = [leg for leg in s["legs"] if leg.get("warm_s") is not None]
+        if warmed:
+            lines += ["", "Speed 1 at the start of a leg, until the live channels were ready: "
+                      + ", ".join(f"leg {leg['n']} {leg['warm_s']:.0f} s ({leg.get('warm_why')})"
+                                  for leg in warmed) + "."]
+        rate = rate_summary(speed5.read_jsonl(self.run_dir / RATE_FILE))
+        if rate:
+            line = (f"Pace by the poll samples ({rate['samples']} samples, {rate['wall_s'] / 60:.1f} "
+                    f"minutes with the date moving): {rate['days_per_s']:g} game days a wall second")
+            if "game_cores" in rate:
+                line += (f"; the game used {rate['game_cores']:g} of a core, every other process "
+                         f"{rate['other_cores']:g} cores of {rate['cores']}. With the others at "
+                         f"{rate['quiet']['other_cores']:g} cores: {rate['quiet']['days_per_s']:g} "
+                         f"days a second; at {rate['busy']['other_cores']:g}: "
+                         f"{rate['busy']['days_per_s']:g}")
+            lines += ["", line + "."]
         rep = speed5.report(self.session) if self.session.is_dir() else {}
         if rep:
             lines += ["", "## Speed 5", "", "```", speed5.text(rep).rstrip(), "```"]
@@ -333,6 +469,9 @@ def main(argv=None) -> int:
     ap.add_argument("--game-dir", type=Path, default=None)
     ap.add_argument("--stall", type=float, default=Timing.stall_s, help="seconds without a date change")
     ap.add_argument("--max-legs", type=int, default=Timing.max_legs)
+    ap.add_argument("--warm-up", dest="warm_up", type=float, default=240.0,
+                    help="seconds a leg may run at speed 1 until every LLM country's live channel "
+                         "is ready and its queued orders are out (0: the plan's speed at once)")
     ap.add_argument("--resume", action="store_true", help="go on from the run folder's soak.json")
     ap.add_argument("extra", nargs="*", help="after --: more play-ai arguments")
     args = ap.parse_args(argv)
@@ -359,7 +498,8 @@ def main(argv=None) -> int:
         ap.error("run needs --dll, a built llmb_cmd.dll")
     if not (rig.save_dir / plan.save).is_file():
         ap.error(f"no save {plan.save} in {rig.save_dir}")
-    soak = Soak(plan, rig, out, timing=Timing(stall_s=args.stall, max_legs=args.max_legs))
+    soak = Soak(plan, rig, out, timing=Timing(stall_s=args.stall, max_legs=args.max_legs,
+                                              warm_s=args.warm_up))
     if args.resume and not soak.load():
         ap.error(f"--resume: no {STATE_FILE} in {out}")
     state = soak.run(resume=args.resume)
