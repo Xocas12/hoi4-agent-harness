@@ -156,9 +156,49 @@ in the plan.
 | The command DLL across saves and relaunches | 12 `CAutosave` posts acked in S1 with no crash; the DLL is loaded 60 s after each game start (#535) and attaches per game process | holds within a process; a relaunch loads it again |
 | Stale pages under a running clock | 5 STALE PAGE answers in S1 while the clock was held 85% of the time | gets worse unheld; #637 is the fix |
 
-## 8. What is being built
+## 8. What is built, and how to run it
 
-Each item is an issue with an Acceptance line and a PR; this list is updated as they merge.
+Each item is an issue with an Acceptance line and a PR.
 
 - #644: this page, `hoi4-harness speed5`, the grader's `#644a` and `#644b` clauses and the
   corrected `clock` clause.
+- #647: `play-ai --clock-hold urgent`. Only a planning turn an urgent alert woke pauses the game,
+  for at most `--hold-cap` seconds (20), within `--hold-share` of the wall time (0.05) plus one
+  minute; desk questions and every other turn are answered with the game running
+  ([pace.py](../src/hoi4_harness/pace.py)). `pause` stays the default until a live run passes the
+  two clauses.
+- #652: `play-ai --plan-gather SECONDS`. News that can wait gathers for that long after a
+  planning turn, so one turn reads a batch; an urgent alert, a person, a due goal review and a
+  turn the model asked for start at once. 30 s is about 12 game days at speed 5.
+- #654: `hoi4-harness soak run`. A game from a save to an end date in as many legs as it takes:
+  play-ai per leg, the date read from the session (no forced saves), the next leg from the
+  autosave when the game exits or its date stands still, `soak.json` and `report.md` per run
+  ([soak.py](../src/hoi4_harness/soak.py)).
+
+A soak in the rehearsal rig (no input; the game is started by play-ai and driven by the command
+DLL; only its own pids are ended):
+
+```
+hoi4-harness soak run --rig C:/dev/hoi4-rehearse --name ger-1939 --save R10_S1_1939.hoi4 \
+    --ai GER --me HAI --start 1939 --end 1941-01-10 \
+    --dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll
+hoi4-harness speed5 C:/dev/hoi4-rehearse/speed5/ger-1939/session
+python scripts/grade_run.py C:/dev/hoi4-rehearse/speed5/ger-1939/session/play-hai-vs-ger --only "#644,clock"
+```
+
+`soak run --resume` goes on from `soak.json`. The run stops by itself when a game it did not
+start appears.
+
+## 9. What is left
+
+- A live run with `urgent` that passes `#644a` and `#644b` (#647 d), then `urgent` as the default
+  for a clock nobody is at.
+- Events nobody answered: all 49 events that fired for Germany in S1 were taken by the game's AI.
+  An event that fired once can be answered for the next time (`answer_events` with `every_time`)
+  by a background turn; this is desk work (`decisions.py`).
+- The world tree's save pages at speed 5 (#637): with the clock running they fall further behind.
+- A relaunch between legs loads the command DLL again after its 60 s gate; a leg therefore costs
+  about three minutes of start-up. Memory was flat on DirectX 11, so legs are for crashes, not
+  for leaks.
+- The planner's cold turns (27 s at the median, 18 in 100) are longer than the hold cap: an
+  urgent turn in a new process finishes with the game running.
