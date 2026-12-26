@@ -532,6 +532,8 @@ class FakeGame:
         self.ideas: set[str] = {"civilian_economy", "export_focus", "volunteer_only"}
         self.war_support = 0.6
         self.faction: str | None = "demo_faction"
+        # the faction's other members: {tag: {"subject": bool, "war_together": bool}}
+        self.faction_members: dict[str, dict] = {}
         self.faction_leader = False
         self.guaranteed: set[str] = set()
         #: Country variables (set_variable and friends: the guarantee's price, #459).
@@ -1690,10 +1692,34 @@ class FakeGame:
         if key == "is_guaranteed_by":
             # only inside every_other_country (the other country's scope): _every_other_country
             raise ScriptError("is_guaranteed_by needs another country's scope")
+        if key == "any_other_country":
+            # Only the faction's other members are modelled (faction_members): enough for the
+            # screen's rules on leaving and dismantling a faction (#669, #670).
+            body = entry.value if isinstance(entry.value, list) else []
+            return any(self._other_member(body, other) for other in self.faction_members.values())
         if key == "any_occupied_country":
             inner = _get(entry.value, "tag")
             return inner is not None and str(inner.value) in self.occupied_countries
         raise ScriptError(f"Unknown trigger: {key}")
+
+    def _other_member(self, entries, other: dict) -> bool:
+        """Triggers in the scope of another member of the played country's faction."""
+        for entry in entries:
+            if entry.key == "NOT":
+                if self._other_member(entry.value, other):
+                    return False
+            elif entry.key == "is_in_faction_with":
+                if str(entry.value) != self.country or self.faction is None:
+                    return False
+            elif entry.key == "is_subject_of":
+                if not (str(entry.value) == self.country and other.get("subject")):
+                    return False
+            elif entry.key == "has_war_together_with":
+                if not (str(entry.value) == self.country and other.get("war_together")):
+                    return False
+            else:
+                raise ScriptError(f"Unknown trigger in any_other_country: {entry.key}")
+        return True
 
     def _flag(self, flag: str) -> bool:
         if flag.startswith("llmb_target_"):
