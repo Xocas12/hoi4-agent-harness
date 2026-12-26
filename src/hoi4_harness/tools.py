@@ -1376,10 +1376,12 @@ def _pythonw() -> str:
 
 
 def make_mcp_config(run_dir: str | Path, tag: str, compile_fn_endpoint, *, toolset: str = "plan",
-                    token: str | None = None, python: str | None = None) -> Path:
+                    token: str | None = None, python: str | None = None,
+                    name: str | None = None) -> Path:
     """Write ``<run_dir>/mcp_<TAG>_<toolset>.json`` for ``claude --mcp-config``: the server ``hoi4``
     (tools appear as ``mcp__hoi4__<name>``), forwarding to ``compile_fn_endpoint`` (a ToolServer,
-    or its ``host:port`` with ``token``)."""
+    or its ``host:port`` with ``token``). ``name``: the file's name part when two servers of one
+    toolset run side by side (the urgent lane's, #761: ``mcp_<TAG>_urgent.json``)."""
     if isinstance(compile_fn_endpoint, ToolServer):
         token = token or compile_fn_endpoint.token
         toolset = compile_fn_endpoint.toolset if toolset == "plan" else toolset
@@ -1399,7 +1401,7 @@ def make_mcp_config(run_dir: str | Path, tag: str, compile_fn_endpoint, *, tools
         "args": ["-m", "hoi4_harness.hoi4_mcp", "--tag", tag.upper(), "--endpoint", endpoint,
                  "--toolset", toolset],
         "env": env}}}
-    path = run_dir / f"mcp_{tag.upper()}_{toolset}.json"
+    path = run_dir / f"mcp_{tag.upper()}_{name or toolset}.json"
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(config, indent=1), encoding="utf-8")
     os.replace(tmp, path)

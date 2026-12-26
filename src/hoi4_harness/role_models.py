@@ -11,12 +11,15 @@ A responder has several model roles, each its own ``claude`` session:
 * ``decide``: the decision desk (decisions.py: focus, events, diplomacy, production, prototypes);
 * ``fact_guard``: the resend of a chat line the fact guard (chat_facts.py) or the say rules held
   back; by default it is asked of the session that wrote the line;
+* ``urgent``: the short turn an urgent alert gets under ``--clock-hold urgent`` (urgent_lane.py,
+  #761): a fast model, because the clock stands for seconds;
 * ``judge``: ``review-run``, the model that reads a finished run and writes what went wrong;
 * ``debrief``: the post-game debrief (debrief.py).
 
 The defaults keep what the harness did before: ``--plan-model`` (sonnet) for planner,
 goal_review, decide and debrief; ``--chat-model`` (haiku) for chat, quick, speak and fact_guard;
-the judge on ``review-run --model``. ``--role-model ROLE=MODEL`` (repeatable, or comma separated)
+urgent on the chat model too; the judge on ``review-run --model``. ``--role-model ROLE=MODEL``
+(repeatable, or comma separated)
 and a JSON file (``--models-config``, ``{"role_models": {"planner": "opus"}}`` or the bare map)
 override them; ``HOI4_ROLE_MODELS`` carries the same text to the responder processes play-ai
 starts. The CLI wins over the file, the file over the environment.
@@ -30,11 +33,12 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-ROLES = ("planner", "goal_review", "chat", "quick", "speak", "decide", "fact_guard", "judge",
-         "debrief")
+ROLES = ("planner", "goal_review", "chat", "quick", "speak", "decide", "fact_guard", "urgent",
+         "judge", "debrief")
 #: The session role names the responder uses, mapped to the role a person configures.
 SESSION_ROLE = {"plan": "planner", "chat": "chat", "quick": "quick", "speak": "speak",
                 "decide": "decide", "goal_review": "goal_review", "fact_guard": "fact_guard",
+                "urgent": "urgent",
                 "debrief": "debrief", "judge": "judge"}
 #: Which of the two base models (--plan-model, --chat-model) a role uses by default.
 PLAN_SIDE = frozenset({"planner", "goal_review", "decide", "debrief", "judge"})
