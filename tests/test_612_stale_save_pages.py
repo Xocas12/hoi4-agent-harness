@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import baked
+from hoi4_harness import baked, fog, world_public
 from hoi4_harness import world as W
 from hoi4_harness import world_file as WF
 from hoi4_harness.responder import Responder
@@ -28,6 +28,14 @@ def state(day):
 
 
 game = world_game  # the fixture, under its own name
+
+
+@pytest.fixture(autouse=True)
+def own_globals(monkeypatch):
+    """The intel ledger and the country names a save read publishes are process-wide: a test's
+    own, so none reaches the tests after it."""
+    monkeypatch.setattr(fog, "_published", {})
+    monkeypatch.setattr(world_public, "SHOWN", {})
 
 
 @pytest.fixture
