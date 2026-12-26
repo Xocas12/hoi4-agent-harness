@@ -474,7 +474,8 @@ def ledger(save_text_or_world, me: str) -> dict:
 
         def share(key: str, entry=entry) -> float | None:
             try:
-                return min(1.0, float(entry[key]) / 100.0)
+                # The game writes slightly negative levels (army=-0.2, #623).
+                return max(0.0, min(1.0, float(entry[key]) / 100.0))
             except (KeyError, TypeError, ValueError):
                 return None
 
@@ -548,7 +549,7 @@ BUCKETS = (0.0, 0.05, 0.1, 0.3, 0.5, 0.7, 0.8, 0.9)
 def bucket_of(value: float | None) -> int | None:
     if value is None:
         return None
-    return max(i for i, edge in enumerate(BUCKETS) if value + 1e-9 >= edge)
+    return max((i for i, edge in enumerate(BUCKETS) if value + 1e-9 >= edge), default=0)
 
 
 def parse_intelb(line: str) -> tuple[str, str, dict[str, float]] | None:
