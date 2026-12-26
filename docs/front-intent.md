@@ -221,6 +221,11 @@ counts the orders back. The responder keeps ticking the desk while an intent is 
 Divisions are named from a save at most 72 game hours behind the game (`own_units.FRESH_HOURS`;
 it was 240). The game is asked for an autosave when none is that fresh.
 
+The hold can be switched off: the control profile option `nohold=micro` (command-route word
+`fronts-nohold`) posts each intent's unit orders once, with no hold pass after them. It exists
+for the benchmark's `micro_free` arm (#798), which tells a tug of war with the game's AI apart
+from unit orders that hurt by themselves.
+
 ### Retreating divisions (#775)
 
 A division that is retreating from a lost battle cannot be given orders, and the save marks it

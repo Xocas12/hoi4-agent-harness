@@ -5,8 +5,9 @@ but it is not playing the game, so the surface catalog refuses its items unless 
 ``allow_cheats``. There is no per-mod list; an item is a cheat item when
 
 * its mod is a cheat mod: the descriptor's ``tags`` include ``Cheats``, or its name says cheat,
-  toolpack, easybuff, debug or god mode ("+++Easybuff - TNO", "tno cheat", "Toolpakt: Toolpack
-  for TNO", "The Fire Rises - cheat decision");
+  toolpack, easybuff, debug, god mode or state transfer ("+++Easybuff - TNO", "tno cheat",
+  "Toolpakt: Toolpack for TNO", "The Fire Rises - cheat decision", "State Transfer Tool": a tool
+  that hands any state to any country is the same thing under a name with no cheat word, #790);
 * its id, its window or category, or its English name has the word debug as a word of its own,
   or cheat next to menu, tool, mode, panel or button (``esbuff_cheat_menu``, ``debug_spawn_click``;
   not ``debt``, ``debate`` or the base game's ``MTG_cheat_on_treaty``);
@@ -22,7 +23,8 @@ import re
 from pathlib import Path
 
 #: Words of a mod's name that make the whole mod a cheat or debug tool.
-_MOD_NAME = re.compile(r"(?i)\b(cheats?|cheat\w*|toolpa(?:ck|kt)s?|easy\s*buff|debug|god\s*mode)\b")
+_MOD_NAME = re.compile(r"(?i)\b(cheats?|cheat\w*|toolpa(?:ck|kt)s?|easy\s*buff|debug|god\s*mode|"
+                       r"state\s*transfer)\b")
 #: Words of an id or a name that make one item a cheat item. "cheat" alone is not one: the
 #: base game's naval treaty has MTG_cheat_on_treaty, a real choice; "cheat" counts next to menu,
 #: tool, mode, panel or button (esbuff_cheat_menu).
