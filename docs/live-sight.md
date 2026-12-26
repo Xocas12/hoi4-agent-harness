@@ -348,6 +348,22 @@ it needs (a peek, at most 3 s, 8 s in any 5 minutes), and one that still cannot 
 from the newest save and says so with its date. The rules and the rig's numbers are in
 [play-ai.md](play-ai.md#the-game-clock) (#545).
 
+### How long a look may wait (#614)
+
+Rehearsal 10: a chat turn's looks took 214 to 716 s. The live post was not the wait (an
+unanswered one is retracted after 2 to 3 s, `PEEK_POST_TIMEOUT_S` / `POST_TIMEOUT_S`): the
+save screen behind a look that could not be live was, because rendering it reads the save or
+waits for a read in progress. Every wait is now bounded:
+
+| constant | seconds | what it bounds |
+|---|---|---|
+| `world_sight.FALLBACK_WAIT_S` | 3 | the save screens of one look. A screen not ready is rendered on for a later look; this one gets the last one rendered, with that save's date, or says the save was not read in time |
+| `world_sight.LOCK_WAIT_S` | 4 | waiting for the channel while another post (an order) holds it |
+| `prelook.TURN_LOOKS_CAP_S` | 10 | all the looks before one chat turn together; what is not back is reported as not looked at |
+
+When a peek is shut (its watchdog, or no game time left), a look no longer waits out
+`PEEK_WAIT_S` for the clock to move: it falls back at once.
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel

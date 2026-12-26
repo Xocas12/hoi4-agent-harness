@@ -71,6 +71,8 @@ into the two variables, with no per-country table. The order `pick_focus {focus}
 start and after a save is loaded, before the first question). `pick_focus {release: true}` posts
 row 0, hold 0, and the game's AI chooses again.
 
+**Refused and bypassed (#615).** A pick the game has not started is not offered again for 60 game days (`FOCUS_COOLING_DAYS`): the next question names it, and naming it again is refused. A focus whose `bypass` holds on the newest save (focus_bypass.py: exists, war with us, faction with us, cosmetic tag, AND/OR/NOT) is left out of the question and marked in the brief's takeable list and the focus screen; a trigger the harness cannot judge leaves the focus as it is.
+
 **Not gated.** A focus steer_patch leaves alone keeps its own weight while the hold is on: a
 single-value `ai_will_do = N`, a row past the table's limit, a file it skips. If the pick cannot
 start (its `available` fails) or the slot waits, the game's AI can take one of those. A live run

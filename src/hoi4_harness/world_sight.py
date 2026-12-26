@@ -30,6 +30,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from . import city_names
@@ -50,6 +51,12 @@ BUSY_WAIT_S = 4.0
 #: next.
 PEEK_WAIT_S = 2.5
 PEEK_POST_TIMEOUT_S = 2.0
+#: How long one look waits for the newest save's screen when it cannot be live (#614). Rendering
+#: it reads the save, or waits for a read in progress: 200 to 700 s under a running game.
+FALLBACK_WAIT_S = 3.0
+#: How long one look waits for the channel while another post holds it (an order waits up to
+#: 30 s for its ack).
+LOCK_WAIT_S = 4.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
 
@@ -57,6 +64,8 @@ _ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
 #: ``look view=now id=`` words for coasts, divisions off the line and thin fronts (#577,
 #: coast_reserve.live_look): no op of its own, it asks front, country and states.
 COAST_WORDS = ("coast", "coasts", "reserve", "reserves", "thin")
+#: Ids that mean the harness country's own page (#618).
+OWN_WORDS = ("top", "topbar", "top bar", "me", "self", "us", "economy", "industry", "production")
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 _STAMP = re.compile(r"^\[[^\]]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\]")
 _LLMB = re.compile(r"LLMB\|v(?P<v>\d+)\|(?P<kind>\w+)\|(?P<rest>.*)$")
@@ -254,6 +263,8 @@ FACETS = {
     "front": ("front_states",),
     "map": ("controller", "occupied"),
 }
+#: A comma list mixing countries and states (#618) takes the facets of both.
+FACETS["list"] = FACETS["states"] + FACETS["country"]
 _STATE_FACET = {"control": ("controller", "owner", "your_core", "contested"),
                 "divisions": ("divisions",), "buildings": ("buildings",),
                 "population": ("population_k",), "occupation": ("resistance", "compliance")}
@@ -304,6 +315,11 @@ def pick(row: dict, facets, table: dict) -> dict:
     return {k: v for k, v in row.items() if k in keep}
 
 
+def _unknown(parts: list[str]) -> str:
+    return (f"no state, province or country {', '.join(map(repr, parts))}: give a state id or "
+            "name, a province (p123), a tag, front or map")
+
+
 # --- the look ---------------------------------------------------------------------------------
 
 
@@ -331,7 +347,8 @@ class LiveSight:
                  intel: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep,
                  monotonic: Callable[[], float] = time.monotonic,
-                 memory: Callable[[], object] | None = None):
+                 memory: Callable[[], object] | None = None,
+                 wait: Callable[[threading.Event, float], bool] = threading.Event.wait):
         self.tag = tag.upper()
         #: The memory route (#574): ``memory()`` gives a memsight.MemSight, or None.
         self.memory = memory
@@ -339,6 +356,12 @@ class LiveSight:
         self.index = index
         self.intel = intel or (lambda: {})
         self.clock, self.sleep, self.monotonic = clock, sleep, monotonic
+        #: ``wait(event, seconds)``: every bounded wait of a look and of a turn's looks (#614).
+        self.wait = wait
+        #: Save screens being rendered, and the last good one of each, by ``(view, ident)``.
+        self._rendering: dict[tuple, tuple[threading.Event, dict]] = {}
+        self._rendered: dict[tuple, dict] = {}
+        self._render_lock = threading.Lock()
         self.asked = 0
         #: clock.ClockPeek (#545), or None: lets a game the harness holds paused run for the
         #: hours a look needs. Only looks that ask for it (``peek=True``) use it: a chat turn's
@@ -390,6 +413,8 @@ class LiveSight:
         while True:
             why = self.why_not()
             if why is not None:
+                if keep is not None and not self._peek_open():
+                    return Answer(None, why)      # no more game time: at once (#614)
                 # Under a peek the channel still says "game paused" until it sees the clock move.
                 # Any other reason (a write breaker, a channel still locating) is not the
                 # pause's: the look fails now and no game time is spent waiting.
@@ -415,15 +440,65 @@ class LiveSight:
                     keep()
                 continue
             if (name == "Timeout" and getattr(got, "retracted", False) and keep is not None
-                    and self.monotonic() < deadline):
+                    and self._peek_open() and self.monotonic() < deadline):
                 continue                    # taken back before the game ran it: ask again
             return Answer(None, getattr(got, "reason", None) or name)
 
+    def _peek_open(self) -> bool:
+        is_open = getattr(self.peek, "is_open", None)
+        return True if is_open is None else bool(is_open())
+
+    # -- the save behind a look (#614) ----------------------------------------------------------
+
+    def _bounded(self, fallback):
+        """``fallback`` for one look: all its screens together wait at most FALLBACK_WAIT_S. A
+        screen not ready by then is rendered on in its thread, for a later look; this one gets
+        the last one rendered before (with that save's date), or says it was not ready."""
+        if fallback is None or getattr(fallback, "bounded", False):
+            return fallback
+        deadline: list[float] = []
+
+        def screen(view, ident):
+            if not deadline:
+                deadline.append(self.monotonic() + FALLBACK_WAIT_S)
+            key = (view, ident)
+            with self._render_lock:
+                running = self._rendering.get(key)
+                if running is None:
+                    running = self._rendering[key] = (threading.Event(), {})
+                    threading.Thread(target=self._render, args=(fallback, key, *running),
+                                     name="look-save-screen", daemon=True).start()
+            done, box = running
+            if done.is_set() or self.wait(done, max(0.0, deadline[0] - self.monotonic())):
+                if "error" in box:
+                    raise box["error"]
+                return box["screen"]
+            if key in self._rendered:
+                return self._rendered[key]
+            return {"error": f"the newest save's screen was not ready within {FALLBACK_WAIT_S:.0f} s "
+                             "(the save is still being read)", "late": True}
+
+        screen.bounded = True
+        return screen
+
+    def _render(self, fallback, key, done, box) -> None:
+        try:
+            got = box["screen"] = fallback(*key)
+            if isinstance(got, dict) and "error" not in got:
+                self._rendered[key] = got
+        except Exception as exc:  # noqa: BLE001 - raised again in the look that waits
+            box["error"] = exc
+        finally:
+            with self._render_lock:
+                self._rendering.pop(key, None)
+            done.set()
+
     # -- what the model asked for ---------------------------------------------------------------
 
-    def resolve(self, ident) -> tuple[str, list[int] | str | Screen | None, str | None]:
-        """``(kind, target, error)``: kind is states, country, front, map, coast (#577), or screen
-        (an area the query does not reach yet: answered from the feed or the save, and said so)."""
+    def resolve(self, ident) -> tuple[str, list[int] | str | dict | Screen | None, str | None]:
+        """``(kind, target, error)``: kind is states, country, front, map, coast (#577), screen
+        (an area the query does not reach yet: answered from the feed or the save, and said so),
+        or list (#618: ``{"states", "countries", "unknown"}``)."""
         text = str(ident or "").strip()
         text = re.sub(r"^(?:the|my|our)\s+", "", text, flags=re.I)
         low = text.lower()
@@ -433,7 +508,7 @@ class LiveSight:
             return "map", None, None
         if low in COAST_WORDS:
             return "coast", None, None
-        if low in ("top", "topbar", "top bar", "me", "self", "us"):
+        if low in OWN_WORDS:
             return "country", self.tag, None
         word, _, rest = text.partition(" ")
         if word.lower() in ("state", "states") and rest:
@@ -452,15 +527,32 @@ class LiveSight:
         if screen is not None and screen.area == 26:
             return "screen", screen, None
         states: list[int] = []
+        countries: list[str] = []
+        unknown: list[str] = []
         for part in [p.strip() for p in re.split(r"[,;]", text) if p.strip()]:
-            got = self._state(part)
-            if got is None:
-                return "states", None, (f"no state, province or country {part!r}: give a state id or "
-                                        "name, a province (p123), a tag, front or map")
-            if got not in states:
-                states.append(got)
+            name = re.sub(r"^(?:(?:the|my|our|country)\s+)+", "", part, flags=re.I)
+            if name.lower() in OWN_WORDS:
+                found, into = self.tag, countries
+            elif _TAG.match(name.upper()) and not name.isdigit() and self._is_tag(name.upper()):
+                found, into = name.upper(), countries
+            else:
+                found = self._state(re.sub(r"^states?\s+", "", name, flags=re.I))
+                into = states
+            if found is None:
+                unknown.append(part)
+            elif found not in into:
+                into.append(found)
+        if unknown and not (states or countries):
+            return "states", None, _unknown(unknown)
         if len(states) > MAX_STATES:
             return "states", None, f"{len(states)} states is more than {MAX_STATES} in one look"
+        if len(countries) > STATES_PER_POST:
+            return "states", None, (f"{len(countries)} countries is more than {STATES_PER_POST} "
+                                    "in one look")
+        if len(countries) == 1 and not (states or unknown):
+            return "country", countries[0], None
+        if countries or unknown:
+            return "list", {"states": states, "countries": countries, "unknown": unknown}, None
         return "states", states, None
 
     def _is_tag(self, tag: str) -> bool:
@@ -501,6 +593,7 @@ class LiveSight:
             ident, _, tail = ident.partition(":")
             facets = [f.strip() for f in tail.split(",") if f.strip()]
         facets = [str(f).strip().lower() for f in (facets or ()) if str(f).strip()]
+        fallback = self._bounded(fallback)
         kind, target, error = self.resolve(ident)
         if error:
             return {"error": error}
@@ -511,6 +604,8 @@ class LiveSight:
                                  f"the live facets: {', '.join(FACETS[kind])} (or none for all)"}
         if kind == "screen":
             return self._screen(target, fallback)
+        if kind == "list":
+            return self._list(str(ident), target, fallback, facets, peek)
         if kind == "coast":
             # #577: composed from the front, country and states ops below, plus the save screen
             from . import coast_reserve
@@ -535,6 +630,9 @@ class LiveSight:
             if not block["countries"]:
                 body = {"view": "now", "id": target, "country": target,
                         "exists": False, "note": f"{target} does not exist in the game now"}
+                last = self._last_word(target, fallback)
+                if last:
+                    body["last_word"] = last
             else:
                 row = self._country_row(block["countries"][0], block["wars"], block["date"])
                 body = {"view": "now", "id": target, "country": pick(row, facets, _COUNTRY_FACET)}
@@ -558,6 +656,46 @@ class LiveSight:
         block = answer.block
         body = self._front(block) if kind == "front" else self._map(block)
         return self._stamped({"view": "now", "id": kind, **body}, block["date"], answer.wall)
+
+    def _list(self, ident: str, target: dict, fallback, facets: list[str], peek: bool) -> dict:
+        """A comma list with countries or unknown parts (#618): each part is looked up on its
+        own, under one peek, and the unknown ones are named."""
+        out: dict = {"view": "now", "id": ident}
+        with self.peeking(f"look {ident}") if peek else nullcontext():
+            if target["states"]:
+                got = self.look(", ".join(map(str, target["states"])), fallback,
+                                [f for f in facets if f in FACETS["states"]], peek)
+                out.update({k: v for k, v in got.items() if k not in ("view", "id")})
+            rows = [self.look("me" if tag == self.tag else tag, fallback,
+                              [f for f in facets if f in FACETS["country"]], peek)
+                    for tag in target["countries"]]
+        if rows:
+            out["countries"] = rows
+            out.setdefault("as_of", rows[0].get("as_of"))
+            out.setdefault("source", rows[0].get("source"))
+            missed = next((r for r in rows if r.get("live") is False), None)
+            if missed is not None:
+                out["live"] = False
+                out.setdefault("why", missed.get("why"))
+        if target["unknown"]:
+            out["not_found"] = _unknown(target["unknown"])
+        return out
+
+    def _last_word(self, tag: str, fallback) -> str | None:
+        """What the newest save says about a country the game no longer has (#618)."""
+        if fallback is None:
+            return None
+        try:
+            got = fallback("country", tag)
+        except Exception:  # noqa: BLE001 - the save is a help, never a crash
+            return None
+        if not isinstance(got, dict) or "error" in got:
+            return None
+        saved = got.get("save_date")
+        when = f"save of {saved}" if saved else "the newest save"
+        if got.get("exists") is False:
+            return f"{when}: {got.get('note')}"
+        return f"{when} still had it (that save is older than this answer)"
 
     def _memory(self, key: str | None) -> dict:
         """The memory view ``key`` for this country: ``{"ok": True, "rows", ...}`` or why not."""
@@ -647,6 +785,9 @@ class LiveSight:
             if len(idents) > 1:
                 out["screens"] = [out["screen"]] + [screen_of(one) for one in idents[1:]]
             saved = out["screen"].get("save_date") if isinstance(out["screen"], dict) else None
+            if isinstance(out["screen"], dict) and out["screen"].get("late"):
+                out["save_late"] = True
+                out["why"] += f"; {out['screen']['error']}"
             # Never without an as-of (#545): the reader must be able to say how old this is.
             out["as_of"] = (f"the save of {saved} (not live)" if saved else
                             "the newest save (not live; its date is not known)")
@@ -796,17 +937,33 @@ class _Peeking:
 def for_responder(tag: str, delivery, index=None) -> LiveSight:
     """A LiveSight over a responder's Delivery (baked.Delivery: ``session``, ``why_not_live``)."""
     from . import fog
+    from .memchannel import NotReady
 
     def post(name, args, timeout_s):
-        return delivery.session.post(tag, name, args, timeout_s=timeout_s)
+        session = delivery.session
+        lock = getattr(session, "lock", None)
+        if lock is None:
+            return session.post(tag, name, args, timeout_s=timeout_s)
+        if not lock.acquire(timeout=LOCK_WAIT_S):          # re-entrant: post takes it again (#614)
+            return NotReady(f"the live channel was busy with another post for {LOCK_WAIT_S:.0f} s",
+                            transient=False)
+        try:
+            return session.post(tag, name, args, timeout_s=timeout_s)
+        finally:
+            lock.release()
 
     def block(seq):
         session = delivery.session
         channel = getattr(session, "channels", {}).get(tag.upper()) if session is not None else None
         if channel is None:
             return None
-        with session.lock:                  # the poll thread's _feed appends to the same deque
+        # the poll thread's _feed appends to the same deque
+        if not session.lock.acquire(timeout=LOCK_WAIT_S):
+            return None
+        try:
             return channel.sight(seq)
+        finally:
+            session.lock.release()
 
     def memory():
         from . import memsight

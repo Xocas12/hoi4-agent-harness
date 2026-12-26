@@ -28,11 +28,11 @@ restart of any process and two responders agree on it without talking.
   sender's previous line to the same recipient is refused.
 * **Wakes.** Global lines wake nobody; direct and faction lines do, except an LLM's bare
   acknowledgement (under ACK_CHARS characters, "Agreed.", "Noted, thanks"). The person's lines
-  always wake. One exception for global: in a session with exactly one LLM country (a 1v1, the
-  session's ``llm_tags``), the person's line to everyone is a line to that country. It wakes it,
-  and its answer to the person is a reply like any other (exempt from credits), but only for
-  lines written after the responder started: the chat file is reused across games of the same
-  matchup. In the 12-18 rehearsal a person line to Everyone got no answer at all.
+  always wake. One exception for global: the person's line to everyone is a line to each of the
+  session's LLM countries (``llm_tags``; #627). It wakes them, and each one's answer, to the
+  person or to everyone, is a reply like any other (exempt from credits), but only for lines
+  written after the responder started: the chat file is reused across games of the same matchup.
+  In the 12-18 rehearsal a person line to Everyone got no answer at all.
 * Every refusal goes to ``<run_dir>/chat_refused.jsonl`` with its reason, so a quiet LLM can be
   told apart from a muted one.
 
@@ -73,22 +73,20 @@ def is_ack(text: str) -> bool:
     return len(text) < ACK_CHARS and bool(_ACK.match(text))
 
 
-def solo(tag: str, llm_tags) -> bool:
-    """Whether ``tag`` is the session's only LLM country (``llm_tags``: every LLM country of the
-    session, None when not known, which is never solo)."""
-    if llm_tags is None:
-        return False
-    return {_norm(t) for t in llm_tags if t} == {_norm(tag)}
+def plays(tag: str, llm_tags) -> bool:
+    """Whether ``tag`` is one of the session's LLM countries (``llm_tags``: every LLM country of
+    the session, None when not known, which counts for none)."""
+    return _norm(tag) in {_norm(t) for t in llm_tags or () if t}
 
 
 def wakes(message: Message, tag: str, llm_tags=None) -> bool:
     """Whether ``message`` should wake country ``tag``. ``llm_tags``: the session's LLM
-    countries; when ``tag`` is the only one, the person's global lines wake it."""
+    countries; the person's global lines wake each of them."""
     tag = _norm(tag)
     if message.frm == tag:
         return False
     if message.to == "global":
-        return message.frm == "person" and solo(tag, llm_tags)
+        return message.frm == "person" and plays(tag, llm_tags)
     if message.to != tag and not (message.to.startswith(FACTION) and tag in message.members):
         return False
     if message.frm == "person":
@@ -98,10 +96,11 @@ def wakes(message: Message, tag: str, llm_tags=None) -> bool:
 
 def asked_by_person(message: Message, sender: str, llm_tags=None) -> bool:
     """Whether ``message`` is the person asking ``sender`` something: a direct line, a faction
-    line ``sender`` is in, or (``sender`` the session's only LLM country) a line to everyone."""
+    line ``sender`` is in, or (``sender`` one of the session's LLM countries) a line to
+    everyone."""
     return message.frm == "person" and (
         message.to == sender or (message.to.startswith(FACTION) and sender in message.members)
-        or (message.to == "global" and solo(sender, llm_tags)))
+        or (message.to == "global" and plays(sender, llm_tags)))
 
 
 def _normal(text: str) -> str:
@@ -140,8 +139,8 @@ class Policy:
         self.window_days = window_days
         self.window_seconds = window_seconds
         self.credit_window_seconds = credit_window_seconds
-        #: Every LLM country of the session (None: not known). With exactly one, the person's
-        #: lines to everyone are addressed to it (``wakes``, ``replies_to_person``).
+        #: Every LLM country of the session (None: not known). The person's lines to everyone
+        #: are addressed to each of them (``wakes``, ``replies_to_person``).
         self.llm_tags = [_norm(t) for t in llm_tags if t] if llm_tags is not None else None
         #: When this policy (this responder) started. A person line to everyone wakes only if it
         #: was written after: the chat file and the seen mark are reused across games of the
@@ -200,15 +199,24 @@ class Policy:
         """``(ids, owes)``: the ids of ``sender``'s lines to the person that answered a line of the
         person's, and whether the person has a line to ``sender`` still unanswered. A line marked
         ``own`` (the sender started it) is never a reply (#363); an unmarked line (an older chat
-        file, a sender that does not mark) is read as before."""
-        sender, replies, owes = _norm(sender), set(), False
+        file, a sender that does not mark) is read as before. A line to everyone is a reply only
+        when its ``reply_to`` is a line the person said to everyone (#627)."""
+        replies, owes, _public = self._owed(sender, history)
+        return replies, owes
+
+    def _owed(self, sender: str, history) -> tuple[set[int], bool, set[int]]:
+        """``replies_to_person``, and the ids of the person's unanswered lines to everyone."""
+        sender, replies, owes, public = _norm(sender), set(), False, set()
         for m in history:
             if self._asked_by_person(m, sender):
                 owes = True
-            elif m.frm == sender and m.to == "person" and owes and not getattr(m, "own", False):
+                if m.to == "global":
+                    public.add(m.id)
+            elif m.frm == sender and owes and not getattr(m, "own", False) and (
+                    m.to == "person" or (m.to == "global" and m.reply_to in public)):
                 replies.add(m.id)
-                owes = False
-        return replies, owes
+                owes, public = False, set()
+        return replies, owes, public
 
     def pair_count(self, a: str, b: str, game_date: str | None, history=None) -> int:
         """LLM-to-LLM lines between ``a`` and ``b`` in the window and since either last acted."""
@@ -248,6 +256,7 @@ class Policy:
                       "say something new or nothing")
         elif not reserved and \
                 not (to == "person" and not own and self.replies_to_person(sender, history)[1]) and \
+                not (to == "global" and not own and self._owed(sender, history)[2]) and \
                 self.day_count(sender, game_date, history) >= self.daily_credits:
             reason = (f"daily limit: {self.daily_credits} lines per {self._window_text(True)} "
                       "(replies to the person do not count); wait")

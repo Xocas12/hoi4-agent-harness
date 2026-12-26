@@ -156,6 +156,8 @@ class World:
     full_error: str | None = None
     #: The observed country's own tank, ship and plane designs (designers.Variant).
     variants: list = field(default_factory=list)
+    #: tag -> cosmetic tag, for the countries that have one (focus_bypass, #615).
+    cosmetic: dict[str, str] | None = None
     #: Civil-war countries (D01, ...) and the country each split from (dynamic_tags).
     dynamic: dict[str, str] = field(default_factory=dict)
     #: The observed country's capital state (the country block's ``capital``), for supply paths.
@@ -738,6 +740,22 @@ def war_opponents(text: str, me: str) -> set[str]:
     return out
 
 
+_COSMETIC = re.compile(r'\n\t(?:([A-Z][A-Z0-9]{2})=\{|\tcosmetic_tag="?([A-Za-z0-9_]+))')
+
+
+def read_cosmetic(text: str) -> dict[str, str]:
+    """``{tag: cosmetic tag}`` from the save's ``countries`` block, by its layout."""
+    start = text.find("\ncountries={")
+    out: dict[str, str] = {}
+    tag = None
+    for found, cosmetic in _COSMETIC.findall(text, start) if start >= 0 else ():
+        if found:
+            tag = found
+        elif tag:
+            out.setdefault(tag, cosmetic)
+    return out
+
+
 def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                division_names=None) -> World:
     """The save at ``path``, read for country ``me``: its own block, and the countries next to it
@@ -774,6 +792,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         found = shared.faction_of(me)
         members = [m for m in (found["members"] if found else []) if m != me]
     world.enemies = set(enemies) | war_opponents(text, me)
+    world.cosmetic = read_cosmetic(text)
     if isinstance(mine, dict):
         world.capital = _int(mine.get("capital"))
     enemies = sorted(world.enemies)
@@ -1483,11 +1502,14 @@ def _path_lines(pic: Picture, index) -> list[str]:
     decisions = getattr(country, "decisions", None)
     if not isinstance(decisions, dict) or "focuses_done" not in decisions:
         return []
+    from . import focus_bypass
     from .pathchoice import path_progress
 
     try:
         lines = path_progress(index, pic.me, decisions["focuses_done"],
-                              decisions.get("focus_current"))
+                              decisions.get("focus_current"),
+                              bypassed=focus_bypass.bypassed(
+                                  index, pic.me, focus_bypass.from_world(pic.world, pic.me)))
     except Exception:  # noqa: BLE001 - an extra line; the brief must not fail on it
         return []
     return ["  " + line for line in lines]
