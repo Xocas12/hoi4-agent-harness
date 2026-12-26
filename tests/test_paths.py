@@ -19,6 +19,7 @@ def test_a_named_folder_that_does_not_exist_is_a_miss_not_the_persons_folder(tmp
     real = tmp_path / "Documents" / "Paradox Interactive" / "Hearts of Iron IV"
     real.mkdir(parents=True)
     monkeypatch.setattr(paths, "documents_roots", lambda: iter([tmp_path / "Documents"]))
+    monkeypatch.delenv("HOI4_USER_DIR")                       # every test starts with one (#683)
     assert paths.find_game_dir() == real                      # discovery without the variable
     monkeypatch.setenv("HOI4_USER_DIR", str(tmp_path / "missing"))
     assert paths.find_game_dir() is None                      # never a fall-back to the real one
