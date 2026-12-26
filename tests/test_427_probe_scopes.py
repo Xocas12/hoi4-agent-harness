@@ -104,7 +104,10 @@ def test_427_vanilla_press_tree_has_no_trigger_in_a_wrong_scope(vanilla, tag):
 def test_427_state_targeted_decisions_are_known_as_such(vanilla):
     europe = vanilla.item("GER", "recruit_in_europe_state")
     assert europe is not None and europe.extra["target_kind"] == "state"
-    assert "state-targeted" in europe.fidelity_reason
+    # #661 made a state target with no list a supported one: the press names a state the
+    # target_trigger accepts, so the reason says that rather than refusing it (#793)
+    assert europe.fidelity != "no"
+    assert "any state the target_trigger accepts" in europe.fidelity_reason
     # a state-targeted decision with a listed target is checked in that state, never with exists
     listed = [it for it in vanilla.items("GER") if it.kind == "targeted_decision"
               and it.targets and all(t.isdigit() for t in it.targets)]
@@ -112,8 +115,11 @@ def test_427_state_targeted_decisions_are_known_as_such(vanilla):
     for it in listed:
         assert "target_exists" not in [c.label for c in it.guard], it.id
         assert it.extra["target_kind"] == "state"
+    # its targets are an array the game fills (GER.african_colonial_states_array) of states
+    # (state_target = yes): "state" since the catalog reads state_target first; the probe treats
+    # "state" and "game" alike, never looping it over countries (#793)
     arm = vanilla.item("GER", "GER_arm_resistance_decision")
-    assert arm.extra["target_kind"] == "game"
+    assert arm.extra["target_kind"] in ("state", "game")
 
 
 @needs_install
