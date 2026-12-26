@@ -88,10 +88,13 @@ def test_699_play_ai_prepare_writes_the_allowed_blocks_at_install(tmp_path, monk
     assert "tag = GER" in text and "tag = SOV" in text and "tag = POL" not in text
 
 
-def test_699_a_responder_install_adds_its_country(tmp_path):
+def test_699_a_responder_install_adds_its_country(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from hoi4_harness import baked
+    from hoi4_harness import baked, production
+
+    # install_live_for marks the country live for the process: keep that out of later tests
+    monkeypatch.setattr(production, "LIVE_TAGS", set())
     from hoi4_harness.adapters.console import ConsoleChannel, ConsoleConfig
     from hoi4_harness.identifiers import IdentifierIndex, Playset
 
