@@ -499,7 +499,9 @@ def test_481_plan_start_and_decided_carry_the_hour_the_game_stands_at(tmp_path, 
     start = next(r for r in rows if r["kind"] == "plan_start")
     decided = next(r for r in rows if r["kind"] == "decided")
     assert start["hour"] == decided["hour"] == "1939.09.09.19"
-    assert start["date"] != decided["date"]                        # the negative: what was compared
+    # #481b: the date comes from the hour too; the stale tick's goes on as ``tick_date``
+    assert start["date"] == decided["date"] == "1939-09-09"
+    assert start["tick_date"] == "1939-09-07" and "tick_date" not in decided
     assert "Planning turn for SOV (1939-09-09)" in sov.plan_session.prompts[0]   # not the tick's 09-07
     sov.mark("looks", role="chat")                                 # other rows are left as they were
     assert "hour" not in json.loads((sov.run_dir / TIMELINE_FILE).read_text().splitlines()[-1])

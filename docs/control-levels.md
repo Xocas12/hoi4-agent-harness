@@ -24,12 +24,12 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | domain | ai | steer | decide | command |
 |---|---|---|---|---|
 | `strategy` | AI picks whom to court, contain, attack | `set_ai_directive`, `clear_ai_directives` | - | - |
-| `focus` | AI picks every focus | `set_focus_path` (weights) | desk picks each focus; the pick gate makes it exact | - (CSetNationalFocusCommand not built) |
+| `focus` | AI picks every focus | `set_focus_path` (weights) | desk picks each focus; the pick gate makes it exact | FocusRoute (DLL, #725): the pick posted as `CSetNationalFocusCommand`, the window's own command; its layout is unconfirmed, so it posts only with `unproven=focus` |
 | `events` | AI answers | `answer_events` ahead in the plan | desk asks each expected window; exact | EventRoute (DLL); its layout is unconfirmed, so it posts only with `unproven=events` |
 | `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk answers requests (steered) | DiplomacyRoute (DLL); unconfirmed, posts only with `unproven=diplomacy` |
 | `politics` | AI runs laws, advisors, decisions | `steer_spending` | laws, advisors, decisions, buttons, occupation law | - |
 | `research` | AI picks every technology | `steer_research` (first when a slot frees) | - (no exact research pick exists) | - |
-| `doctrines` | AI picks grand and subdoctrines | `steer_doctrine`: more, much_more, only, forbid or clear on one doctrine's `ai_will_do` (steer_patch kind `doctrine`) | also `set_doctrine`: the doctrine taken at once, its experience charged (cost reductions not applied) | - (CUnlockGrandDoctrineCommand / CUnlockSubDoctrineCommand exist in 1.20, no route is built) |
+| `doctrines` | AI picks grand and subdoctrines | `steer_doctrine`: more, much_more, only, forbid or clear on one doctrine's `ai_will_do` (steer_patch kind `doctrine`) | also `set_doctrine`: the doctrine taken at once, its experience charged (cost reductions not applied) | DoctrineRoute (DLL, #725): `set_doctrine` posted as `CUnlockGrandDoctrineCommand` / `CUnlockSubDoctrineCommand`, the officer corps screen's commands, at the screen's cost with reductions; unconfirmed, so it posts only with `unproven=doctrines` |
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
@@ -156,6 +156,17 @@ effects are rewards, not a player's choice), so there is nothing to steer or tak
   the strict reader (unbalanced braces), so its six doctrines are not numbered.
 - `set_doctrine {doctrine}` (#416): taken at once by `set_grand_doctrine` / `set_sub_doctrine`,
   the experience its `xp_cost` names charged, with the screen's conditions as the guard.
+- At `command` (#725, needs `--command-dll`), `set_doctrine` goes through DoctrineRoute instead:
+  the DLL posts `NDoctrines::CUnlockGrandDoctrineCommand` (grand) or
+  `NDoctrines::CUnlockSubDoctrineCommand` (subdoctrine, into the first empty track of its grand
+  doctrine that takes it), found by name in the game's own tables, so the engine charges the
+  experience the screen shows, reductions included, and its own validity check is the guard.
+  Before posting, the route reads the last save and refuses, posting nothing, a doctrine the
+  country holds, one whose grand doctrine is not taken, one in a track already filled by its
+  exclusive partner, and one the experience does not cover. The engine refusing a post
+  (`guard=1`) is reported as such and not retried through the mod. With no DLL ack the order is
+  pending; when nothing was sent (no DLL, layout unconfirmed without `unproven=doctrines`) the
+  mod's `set_doctrine` carries it as before.
 - The scope the engine reads a doctrine's `ai_will_do` in is inferred (the country: the vanilla
   modifiers test `is_major`); the rehearsal checks it.
 

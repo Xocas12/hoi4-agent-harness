@@ -57,16 +57,15 @@ def _index(tmp_path: Path):
 
 def test_641_doctrines_domain_levels_and_tools():
     d = CP.DOMAINS["doctrines"]
-    assert d.levels == ("ai", "steer", "decide") and d.patch == ("doctrine",)
+    assert d.levels == ("ai", "steer", "decide", "command") and d.patch == ("doctrine",)
     steer = CP.parse("advisor,doctrines=steer")
     assert steer.refusal("steer_doctrine") is None
     assert "needs doctrines=decide" in steer.refusal("set_doctrine")
     assert CP.parse("advisor").refusal("steer_doctrine").endswith("you give no orders there")
     names = {s.name for s in tools.order_specs("GER", live=True, profile=steer)}
     assert "steer_doctrine" in names and "set_doctrine" not in names
-    # no DLL route is built for the two unlock commands 1.20 has: command is not a level here
-    with pytest.raises(CP.ControlError, match="doctrines can be ai, steer, decide"):
-        CP.parse("doctrines=command")
+    # the two unlock commands are a route now (#725): command is a level, still behind unproven
+    assert CP.parse("doctrines=command").levels["doctrines"] == "command"
     assert live_routes.routes()["steer_doctrine"] == live_routes.Live(sp.OP_NAME)
 
 
