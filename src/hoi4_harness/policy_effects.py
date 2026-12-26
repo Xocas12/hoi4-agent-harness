@@ -433,9 +433,11 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
     if action in DIPLOMACY_REFUSALS:
         return _refuse(f"{action} has no faithful effect: {DIPLOMACY_REFUSALS[action]}")
     if action == "leave_faction":
-        guard = "is_in_faction = yes NOT = { is_faction_leader = yes }"
-        unchecked = ["the faction's own rules on leaving, and any penalty for leaving a war "
-                     "that is under way (no trigger exposes them)"]
+        # The screen's rule (DIPLOMACY_LEAVE_FACTION_FIGHTING_WAR_TOGETHER): not while fighting
+        # a war beside a member (#670).
+        guard = ("is_in_faction = yes NOT = { is_faction_leader = yes } NOT = { any_other_country "
+                 f"= {{ is_in_faction_with = {country} has_war_together_with = {country} }} }}")
+        unchecked = ["the faction's own rules on leaving (no trigger exposes them)"]
         return _finish(country, guard, "leave_faction = yes", 0.0, unchecked,
                        f"{country} left its faction", effect_command, console)
     if action != "guarantee":

@@ -191,8 +191,12 @@ def _backed(tag: str, kind: str, facts_lines: list[str]) -> bool:
     # "ITA annexed ALB" says Albania fell, not Italy: the taker of an annexation did not fall.
     taker = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
                        r"\s+(?:annex|puppet|took|subjugat)", re.I)
+    # "ENG has as a subject RAJ, CAN" says nothing fell, least of all the overlord: the world
+    # lines print it for every country with subjects, and it backed "britain surrendered" (#692).
+    overlord = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
+                          r"\s+(?:has|have|had|holds|keeps)\s+(?:as\s+)?(?:an?\s+)?subjects?\b", re.I)
     return any(back.search(seg) and any(w.search(seg) for w in words)
-               and not (kind == "fall" and taker.search(seg))
+               and not (kind == "fall" and (taker.search(seg) or overlord.search(seg)))
                for line in facts_lines for seg in _segments(line))
 
 

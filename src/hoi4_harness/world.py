@@ -692,6 +692,26 @@ def neighbours_of(tag: str, states: dict[int, StatePicture], controllers: dict[i
     return [t for t, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
+def _rank_wanted(me: str, player: str | None, named, near: list[str], members,
+                 states: dict[int, StatePicture]) -> list[str]:
+    """The countries to read, most needed first, since only MAX_COUNTRIES of them are read. The
+    person's country, then the named ones (enemies and ``also``) that share a border, most border
+    first, then the other named ones by states owned, then other neighbours and faction members.
+    Named countries used to go in the order given, which live is alphabetical: with 24 enemies the
+    cut fell before SOV and the eastern front read as empty (#663)."""
+    named = [t for t in dict.fromkeys(named) if t and t != me]
+    size: dict[str, int] = {}
+    for state in states.values():
+        if state.owner:
+            size[state.owner] = size.get(state.owner, 0) + 1
+    wanted = [me] + ([player] if player and player != me else [])
+    wanted += [t for t in near if t in named and t not in wanted]
+    wanted += [t for t in sorted(named, key=lambda t: (-size.get(t, 0), t)) if t not in wanted]
+    wanted += [t for t in near if t not in wanted]
+    wanted += [t for t in members if t not in wanted]
+    return wanted
+
+
 def _provinces(layer, state: int) -> list[int]:
     found = layer.states.get(state) if layer is not None else None
     return list(getattr(found, "provinces", []) or [])
@@ -822,10 +842,10 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
         world.template_battalions = TP.read_battalions(text)
     except Exception as exc:  # noqa: BLE001 - templates that cannot be read must not cost the army
         world.full_error = world.full_error or f"templates: {type(exc).__name__}: {exc}"
-    wanted = [me] + [t for t in (*also, world.player, *enemies) if t and t != me]
-    wanted += [t for t in neighbours_of(me, world.states, world.controllers, layer) if t not in wanted]
-    wanted += [t for t in members if t not in wanted]
-    skills_by_leader = None
+    wanted = _rank_wanted(me, world.player, (*also, *enemies),
+                          neighbours_of(me, world.states, world.controllers, layer), members,
+                          world.states)
+    skills_by_leader = wars = None
     for tag in wanted[:MAX_COUNTRIES + 1]:
         block = mine if tag == me else sg.country_block(text, tag)
         if block is None:
@@ -851,6 +871,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
                     doctrine_top=shared.doctrine_top if tag == me else None,
                     index=(shared.order.index(tag) + 1 if tag in shared.order else None),
                     province_state=(layer.state_of if layer is not None else None), own=tag == me)
+                if wars is None:
+                    wars = F.read_wars(text)
+                F.add_wars(country.full.relations, wars.get(tag, {}))
             except Exception as exc:  # noqa: BLE001 - a panel that cannot be read must not cost the army
                 world.full_error = f"{tag}: {type(exc).__name__}: {exc}"
     world.full = shared
@@ -2703,9 +2726,12 @@ class WorldObserver:
         text = f"  Fuel trend (between saves): {rate:+,.0f} a day over {days} days"
         if rate < 0 and seen[dates[-1]] > 0:
             text += f", empty in about {seen[dates[-1]] / -rate:.0f} days at this rate"
+        # The 25% of FUEL_PENALTY_START_RATIO is a unit's own tank, not this stockpile (#694):
+        # a low stockpile that is filling costs nothing, and one that is draining is the warning.
         low = fuel["max"] and seen[dates[-1]] / fuel["max"] < 0.25
-        if low:
-            text += "; under 25% of capacity, armies lose performance"
+        if low and rate < 0:
+            text += ("; the stockpile is under 25% of capacity: once it is empty, units run down "
+                     "their own fuel and lose performance below 25% of it")
         return [text]
 
     #: A few words that mark a country's own events beside its tag (germany_mefo_bills.1).
