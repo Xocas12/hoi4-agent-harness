@@ -5,6 +5,8 @@
 - The action constructor's by-reference arguments are a block from the game's operator_new
   that outlives build_action, not stack locals; whether the constructor copies them is recorded
   as unproven in docs/unit-commands.md.
+- build_event and build_named pass the country by reference the same way (a block from
+  operator_new), not as a stack local.
 - llmb_cmd.c compiles with the build's own line plus -Werror (build.WARNINGS are -Wall -Wextra),
   with every optional part of signatures.h in and with none of it.
 
@@ -65,6 +67,18 @@ def test_709_action_arguments_are_not_stack_locals():
     assert "action_args_t *a = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *a)" in body
     assert "&a->actor" in body and "&a->target" in body and "&a->when" in body
     assert "&actor" not in body and "&target" not in body and "&when" not in body
+
+
+@pytest.mark.parametrize("name, held", [("build_event", "held"), ("build_named", "tag")])
+def test_709_the_country_by_reference_is_not_a_stack_local(name, held):
+    """build_event and build_named pass the country by reference too: a 4-byte block from the
+    game's operator_new, null-checked, never a stack local (the hosts in tests/data,
+    llmb_cmd_desk.c and llmb_cmd_named.c, check the constructor got that block)."""
+    body = _function(name)
+    assert f"int32_t *{held} = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *{held})" in body
+    assert f"if (!{held}) {{ *why = \"operator_new null\"; return NULL; }}" in body
+    assert f"(uint64_t)(uintptr_t){held}," in body
+    assert "(uintptr_t)&tag" not in body and "(uintptr_t)&held" not in body
 
 
 def test_709_unit_commands_flags_the_action_constructor_copy_unproven():

@@ -401,10 +401,17 @@ static void *build_event(const cmd_t *c, const char **why) {
     if (tag != (int32_t)r->arg[1]) { *why = "the pending event is another country's"; return NULL; }
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
     if (!obj) { *why = "operator_new null"; return NULL; }
+    /* #709: the constructor takes the country by reference, and whether it copies it is not
+     * proven, so it is not a stack local but 4 bytes from the game's operator_new that the DLL
+     * never frees (as build_action's arguments): one block per event answer built. */
+    int32_t *held = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *held);
+    if (!held) { *why = "operator_new null"; return NULL; }
+    *held = tag;
     memset(obj, 0, r->size);
-    /* rdx the id, r8 the event, r9 &tag, then the scope and the option on the stack */
+    /* rdx the id, r8 the event, r9 the country by reference, then the scope and the option on
+     * the stack */
     ((ctor_t)RVA(r->ctor_rva))(obj, (uint32_t)r->arg[0], (uint64_t)(uintptr_t)event,
-                               (uint64_t)(uintptr_t)&tag, (uint64_t)(uintptr_t)scope,
+                               (uint64_t)(uintptr_t)held, (uint64_t)(uintptr_t)scope,
                                (uint32_t)r->arg[2], 0, 0, 0, 0, 0, 0, 0);
     return obj;
 }
@@ -543,15 +550,20 @@ static void *build_named(const cmd_t *c, const char **why) {
         o2 = find_named(r->arg[6], r->arg[7], r->arg[8], second);
         if (!o2) { *why = "the second name finds nothing in the game"; return NULL; }
     }
-    int32_t tag = (int32_t)r->arg[0];
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
     if (!obj) { *why = "operator_new null"; return NULL; }
+    /* #709: the country goes by reference, as the screens pass the player's tag, and whether
+     * the constructor copies it is not proven: 4 bytes from the game's operator_new that the DLL
+     * never frees (as build_action's arguments), one block per pick built. */
+    int32_t *tag = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *tag);
+    if (!tag) { *why = "operator_new null"; return NULL; }
+    *tag = (int32_t)r->arg[0];
     memset(obj, 0, r->size);
     if (r->arg[1] == 0)
-        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)&tag, (uint64_t)(uintptr_t)o1,
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint64_t)(uintptr_t)o1,
                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     else
-        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)&tag, (uint32_t)r->arg[2],
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint32_t)r->arg[2],
                                    (uint64_t)(uintptr_t)o1, (uint64_t)(uintptr_t)o2,
                                    0, 0, 0, 0, 0, 0, 0, 0);
     return obj;
