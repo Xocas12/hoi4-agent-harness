@@ -1,0 +1,15 @@
+{
+ "mod": "Player-Led Peace Conferences",
+ "workshop_id": "846066944",
+ "match": {"names": ["Player-Led Peace Conferences"], "ids": ["846066944"]},
+ "system": "The peace conference screen, which is not a scripted window. The mod adds one peace AI desire, ai_null_peace, of -50000 for every peace action, active whenever a human player (is_ai = no) sits in the conference on the AI's side or on the other side. That leaves the human to bid while the AI countries pass.",
+ "read": "The generic layer reads ai_peace desires but not their effect on the harness: the country the LLM plays is an AI country to the game, so the desire applies to it too. peace.py's aims add +5000 (WANT) to a desire sum this mod lowers by 50000.",
+ "act": "No press can stand in for the conference screen. With no human in the war the desire is off and peace_aims work as without the mod. With a human in the conference (co-op, or the owner playing a country at war), every peace aim of the LLM country is outvoted: it passes, as the AI allies of a human do under this mod. Unload the mod, or accept that the LLM country passes at conferences a human attends.",
+ "notes": [
+  "with a human player in a peace conference, this mod makes every AI country pass, and the country you play counts as an AI country to the game: your peace aims (peace_aims) do not apply at such a conference; without a human in the war they work as usual."
+ ],
+ "checks": [
+  {"file": "common/peace_conference/ai_peace/000_plpc_peace.txt",
+   "contains": ["ai_null_peace", "is_ai = no", "ai_desire = -50000"]}
+ ]
+}

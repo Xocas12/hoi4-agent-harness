@@ -2375,7 +2375,7 @@ class WorldFile:
         if self._names is None:
             from . import world_public as WP
 
-            self._names = WP.country_names(self.game_dir)
+            self._names = WP.country_names(self.game_dir, getattr(self.index, "playset", None))
         src = Sources(self.me, self.player, names=self._names, index=self.index, person=self.person)
         src.state = self._live()
         src.log_date_any = self._newest_log_date()

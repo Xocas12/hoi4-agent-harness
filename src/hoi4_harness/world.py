@@ -1213,14 +1213,16 @@ _COUNTRY_NAMES: dict[str, dict[str, str]] = {}
 
 def country_names(index) -> dict[str, str]:
     """Tag -> English name from the game's localisation (world_public.country_names), once."""
-    game_dir = getattr(getattr(index, "playset", None), "game_dir", None)
+    playset = getattr(index, "playset", None)
+    game_dir = getattr(playset, "game_dir", None)
     if game_dir is None:
         return {}
-    key = str(game_dir)
+    key = "|".join([str(game_dir)] + [str(m.path) for m in getattr(playset, "mods", ()) or ()])
     if key not in _COUNTRY_NAMES:
         from .world_public import country_names as read_names
 
-        _COUNTRY_NAMES[key] = read_names(Path(game_dir))
+        # the playset's own names too: a total conversion's countries (#656)
+        _COUNTRY_NAMES[key] = read_names(Path(game_dir), playset)
     return _COUNTRY_NAMES[key]
 
 
@@ -1849,8 +1851,9 @@ def _gone(pic: Picture, tag: str, index, view: str) -> dict | None:
         return None             # an exile with divisions still fights; the save reads it
     from . import world_public as WP
 
-    game_dir = getattr(getattr(index, "playset", None), "game_dir", None)
-    start, _labels = WP.start_map(Path(game_dir)) if game_dir else ({}, {})
+    playset = getattr(index, "playset", None)
+    game_dir = getattr(playset, "game_dir", None)
+    start, _labels = WP.start_map(Path(game_dir), playset) if game_dir else ({}, {})
     held: dict[str, list[int]] = {}
     for sid, first in start.items():
         if first == tag and sid in world.states and world.states[sid].owner:

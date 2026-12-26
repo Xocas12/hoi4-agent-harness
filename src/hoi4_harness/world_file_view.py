@@ -170,7 +170,7 @@ class Builder:
 
         wf = self.world
         if wf._names is None:
-            wf._names = WP.country_names(wf.game_dir)
+            wf._names = WP.country_names(wf.game_dir, getattr(wf.index, "playset", None))
         src = WF.Sources(wf.me, wf.player, names=wf._names, index=wf.index)
         src.state = wf._live()
         src.layer = wf.layer
