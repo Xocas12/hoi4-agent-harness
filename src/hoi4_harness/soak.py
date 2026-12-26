@@ -257,8 +257,9 @@ class Soak:
 
     def run(self, resume: bool = False) -> dict:
         legs = self.state["legs"]
-        if resume and self.state.get("status") == DONE:
-            return self.state
+        reached = max([str(leg.get("end_date") or "") for leg in legs] + [""])
+        if resume and self.state.get("status") == DONE and reached >= self.plan.end_date:
+            return self.state          # a later --end goes on from the autosave the last leg left
         self.run_dir.mkdir(parents=True, exist_ok=True)
         # the furthest date any leg reached: a leg that starts from an older autosave and dies
         # before it gets past that has gained nothing
