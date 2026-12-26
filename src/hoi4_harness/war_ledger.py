@@ -31,9 +31,8 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import date as _date
 
-from . import surrender
+from . import game_calendar, surrender
 
 #: Listed first in a list of countries, so ENG never hides among thirteen dominions.
 MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
@@ -122,7 +121,7 @@ def ago(day: str | None, today: str | None) -> str:
     if not day or not today:
         return ""
     try:
-        n = (_date.fromisoformat(str(today)[:10]) - _date.fromisoformat(str(day)[:10])).days
+        n = game_calendar.days_between(str(day)[:10], str(today)[:10])
     except ValueError:
         return ""
     if n < 0:
@@ -203,7 +202,7 @@ def _others_line(others, capitulated: dict[str, str], today: str | None) -> str:
 
 def _neg_day(day: str) -> int:
     try:
-        return -_date.fromisoformat(day).toordinal()
+        return -game_calendar.day_number(day)
     except ValueError:
         return 0
 
@@ -577,7 +576,7 @@ def _progress(value: str | None) -> float | None:
 
 def _days(earlier: str, later: str) -> int:
     try:
-        return (_date.fromisoformat(later) - _date.fromisoformat(earlier)).days
+        return game_calendar.days_between(earlier, later)
     except ValueError:
         return 0
 

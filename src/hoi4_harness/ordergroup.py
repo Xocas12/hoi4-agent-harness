@@ -172,6 +172,9 @@ def post(channel, text: str, tag: str, theatre: int, divisions: list[int], *,
     if not recipe.flags & cmdchannel.FLAG_CLASS_TESTS:
         raise OrderGroupError(f"{COMMAND}'s layout does not ask for the class tests")
     ack = channel.post_wait(recipe, ack_s)
-    if ack is not None and not ack.refused and ack.check != "wrapper":
+    if not ack:
+        # cmdchannel.Pending (#681): sent, no ack yet; the same post again asks for its late ack
+        return ack
+    if not ack.refused and ack.check != "wrapper":
         raise OrderGroupError(f"the post was not checked through the engine's wrapper: {ack.line}")
     return ack

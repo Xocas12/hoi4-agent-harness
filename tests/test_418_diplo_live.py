@@ -174,9 +174,11 @@ def test_418_an_embargo_charges_100_and_needs_30_tension_a_lift_is_free():
     send = diplo_live.in_target(diplo_live.embargo_inner("GER", lift=False))
     guard, rest = _guard_and_effect(send, "send_embargo = PREV")
     assert "NOT = { is_embargoed_by = GER }" in guard
-    assert "NOT = { has_added_tension_amount < 30 }" in guard
-    assert "GER = { has_political_power > 99.99 }" in guard
-    assert "add_political_power = -100 send_embargo" in send
+    # #674: the price and threshold are the sender's, worked out before the guard
+    assert "check_variable = { llmb_em_tn > -0.001 }" in guard
+    assert "GER = { check_variable = { llmb_em_left > -0.01 } }" in guard
+    assert "add_political_power = llmb_em_c send_embargo" in send
+    send = diplo_live.embargo_before("GER") + " " + send
     assert rest.index("log = ") > 0                      # the marker is inside the same guard
     lift = diplo_live.in_target(diplo_live.embargo_inner("GER", lift=True))
     guard, _ = _guard_and_effect(lift, "break_embargo = PREV")
@@ -288,7 +290,7 @@ def test_418_every_diplomacy_button_of_the_install_has_a_route_or_a_reason():
 def test_418_the_model_is_told_what_the_live_route_does():
     from hoi4_harness.tools import LIVE_NOTES
 
-    assert "100 political power" in LIVE_NOTES["trade_embargo"]
+    assert "100 political power before your embargo_cost_factor" in LIVE_NOTES["trade_embargo"]
     assert "licence requests" in LIVE_NOTES["grant_license"]
     assert "180-day" in LIVE_NOTES["recall_volunteers"]
 

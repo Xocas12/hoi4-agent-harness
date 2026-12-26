@@ -89,7 +89,10 @@ def test_a_silent_log_leaves_the_same_resume_instructions(tmp_path):
 
     def tick_then_lose_the_flag():
         tick()
-        if fake.date == "1936-03-05":
+        # a day after a wake, not on it: a log that goes quiet on the wake day itself makes the
+        # next resume's pause probe raise ClockUnobservable before the watchdog speaks (filed
+        # separately; #706 moved the wake onto 03-05 by counting February as the game does)
+        if fake.date == "1936-03-10":
             fake.flags.discard("llmb_harness")
 
     fake.tick_day = tick_then_lose_the_flag

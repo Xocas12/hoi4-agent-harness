@@ -47,6 +47,9 @@ def apply(observed: ModObserved, kind: str, fields: dict[str, str], date: str | 
     elif kind == "equip":
         name = fields.get("a", "").strip()
         got = _fields(fields, {"stock": "stock", "army": "army", "need": "need"})
+        # Counts of equipment: an emptied stockpile prints a float residue (``stock=-1.352`` for
+        # days, live 12-26), which the model must not read as a negative stock (#722).
+        got = {k: max(0.0, v) for k, v in got.items()}
         if name and got:
             observed.equipment[name] = got
     elif kind == "garrison":

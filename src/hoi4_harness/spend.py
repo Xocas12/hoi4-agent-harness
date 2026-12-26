@@ -26,7 +26,8 @@ class SpendCapReached(RuntimeError):
 
 
 class Ledger:
-    """``cap`` in USD (None: from the environment; no variable: uncapped)."""
+    """``cap`` in USD (None: from the environment; no variable: uncapped). A variable that is
+    not a number (``$20``, ``20 usd``) is a ValueError naming it, never "no cap"."""
 
     def __init__(self, cap: float | None = None, path: Path | None = None, clock=time.time):
         if cap is None:
@@ -34,7 +35,12 @@ class Ledger:
             try:
                 cap = float(raw) if raw else None
             except ValueError:
-                cap = None
+                # A person who set a cap must not run uncapped because of a "$" (#710).
+                raise ValueError(f"{SPEND_CAP_ENV}={raw!r} is not a number of US dollars: "
+                                 f"write it like {SPEND_CAP_ENV}=20") from None
+            if cap is not None and not (cap >= 0.0 and cap != float("inf")):
+                raise ValueError(f"{SPEND_CAP_ENV}={raw!r}: the cap must be a finite amount "
+                                 "of zero or more US dollars")
         self.cap = cap
         if path is None:
             from .home import home_dir

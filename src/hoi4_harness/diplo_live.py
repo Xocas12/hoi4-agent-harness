@@ -30,8 +30,10 @@ the 12 MB budget. A number that matches no country leaves the ack at ok=2.
 
 What a click costs is from ``common/defines/00_defines.lua`` (1.20): ``EMBARGO_COST = 100``,
 ``REVOKE_EMBARGO_COST = 0``, ``EMBARGO_THREAT_THRESHOLD = 30`` (the target's generated tension,
-``has_added_tension_amount``), ``REVOKE_GUARANTEE_COST = 15``. Effects and triggers are in
-``documentation/effects_documentation.md`` and ``triggers_documentation.md`` (1.20).
+``has_added_tension_amount``), ``REVOKE_GUARANTEE_COST = 15``. The embargo's two are scaled in
+script by the sender's ``embargo_cost_factor`` and ``embargo_threshold_factor`` (#674).
+Effects and triggers are in ``documentation/effects_documentation.md`` and
+``triggers_documentation.md`` (1.20).
 
 Not live, on purpose: ``release_subject``. The 1.20 diplomacy screen has no button that frees a
 subject (an overlord only reduces autonomy; the subject raises its own), so ``end_puppet`` would do
@@ -136,16 +138,49 @@ def _yes(value) -> bool:
 # plan and the live op are compiled per country; inside ``me = { }`` PREV is the target).
 
 
+#: The variables the embargo's price and threshold are worked out in (#674): on the target, its
+#: generated tension minus the sender's threshold; on the sender, its threshold, its price and
+#: its political power left after paying.
+EMBARGO_VARS = ("llmb_em_tn", "llmb_em_t", "llmb_em_c", "llmb_em_left")
+
+
+def embargo_before(me: str) -> str:
+    """#674: in the target's scope, before the guard. The screen's price is EMBARGO_COST times
+    (1 + the sender's ``embargo_cost_factor``) and its threshold EMBARGO_THREAT_THRESHOLD times
+    (1 + ``embargo_threshold_factor``): ideology (democratic -0.5 and -0.5, fascist cost +1,
+    communist threshold +0.5 in 1.20's 00_ideologies.txt) and spirits (the USA's neutrality
+    acts) change both; ``00_defines.lua`` says the threshold is "affected by modifiers".
+    ``modifier@<name>`` and ``has_added_tension_amount`` are variables in country scope
+    (dynamic_variables_documentation.md; vanilla SWE_scripted_effects.txt:824)."""
+    tn, t, c, left = EMBARGO_VARS
+    return (f"set_variable = {{ {tn} = has_added_tension_amount }} {me} = {{ "
+            f"set_variable = {{ {t} = modifier@embargo_threshold_factor }} "
+            f"add_to_variable = {{ {t} = 1 }} multiply_variable = {{ {t} = {EMBARGO_THREAT_THRESHOLD} }} "
+            f"set_variable = {{ {c} = modifier@embargo_cost_factor }} "
+            f"add_to_variable = {{ {c} = 1 }} multiply_variable = {{ {c} = {EMBARGO_COST} }} "
+            f"set_variable = {{ {left} = political_power }} subtract_from_variable = {{ {left} = {c} }} }} "
+            f"subtract_from_variable = {{ {tn} = {me}.{t} }}")
+
+
 def embargo_inner(me: str, lift: bool) -> tuple[str, str, str]:
-    """Send: 100 political power, only against a country that has generated 30 world tension and
-    that we do not embargo yet. Lift: free, only while we embargo it."""
+    """Send: the screen's price, only against a country that has generated the sender's
+    threshold of world tension and that we do not embargo yet (both worked out first by
+    :func:`embargo_before`, #674). Lift: free, only while we embargo it."""
     mark = marker("trade_embargo", {"me": me, "lift": bool(lift)})
     if lift:
         return f"is_embargoed_by = {me}", f"{me} = {{ break_embargo = PREV }}", mark
-    return (f"NOT = {{ is_embargoed_by = {me} }} "
-            f"NOT = {{ has_added_tension_amount < {EMBARGO_THREAT_THRESHOLD} }} "
-            f"{me} = {{ has_political_power > {EMBARGO_COST - 0.01:g} }}",
-            f"{me} = {{ add_political_power = -{EMBARGO_COST} send_embargo = PREV }}", mark)
+    tn, _t, c, left = EMBARGO_VARS
+    return (f"NOT = {{ is_embargoed_by = {me} }} check_variable = {{ {tn} > -0.001 }} "
+            f"{me} = {{ check_variable = {{ {left} > -0.01 }} }}",
+            f"{me} = {{ multiply_variable = {{ {c} = -1 }} add_political_power = {c} "
+            f"send_embargo = PREV }}", mark)
+
+
+def _before(kind: str, args: dict, me: str) -> str:
+    """Effects in the target's scope before a click's guard (the embargo's price, #674)."""
+    if kind == "trade_embargo" and not _yes(args.get("lift")):
+        return embargo_before(me)
+    return ""
 
 
 def recall_volunteers_inner(me: str) -> tuple[str, str, str]:
@@ -275,8 +310,11 @@ def plan_lines(kind: str, args: dict, tag: str) -> list[str]:
                          "civil-war side D01-D20")
     guard, effect, mark = _inner(kind, args)(tag)
     inner = f"{target} = {{ {guard} }}" if guard else ""
-    return [f"if = {{ limit = {{ country_exists = {target} {inner} }} "
-            f"{target} = {{ {effect} }} {mark} }}"]
+    before = _before(kind, args, tag)
+    lines = [f"if = {{ limit = {{ country_exists = {target} }} {target} = {{ {before} }} }}"] \
+        if before else []
+    return lines + [f"if = {{ limit = {{ country_exists = {target} {inner} }} "
+                    f"{target} = {{ {effect} }} {mark} }}"]
 
 
 def live_body(kind: str, slot: int):
@@ -289,6 +327,8 @@ def live_body(kind: str, slot: int):
             inner = steer_tree(tag)
         else:
             inner = in_target(_inner(kind, args)(tag))
+            before = _before(kind, args, tag)
+            inner = f"{before} {inner}" if before else inner
         return (f"{INDEX_EFFECT} = yes every_other_country = {{ limit = {{ check_variable = {{ "
                 f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {inner} }}")
     return body
@@ -452,9 +492,11 @@ LIVE_OPS = _live_ops()
 #: What the model is told about a kind whose live route differs from its plan text (tools.LIVE_NOTES
 #: is the registry tools.describe reads while the channel is on).
 LIVE_NOTES = {
-    "trade_embargo": f" While the game runs an embargo costs {EMBARGO_COST} political power, as the "
-                     f"screen charges, and needs the target to have generated "
-                     f"{EMBARGO_THREAT_THRESHOLD} world tension; lifting it is free.",
+    "trade_embargo": f" While the game runs an embargo costs what the screen charges ({EMBARGO_COST} "
+                     f"political power before your embargo_cost_factor: half for a democracy, "
+                     f"double for a fascist country) and needs the target to have generated "
+                     f"{EMBARGO_THREAT_THRESHOLD} world tension before your "
+                     f"embargo_threshold_factor; lifting it is free.",
     "grant_license": " While the game runs this is your answer to their licence requests: your AI "
                      "is leaned to say yes when they ask (steered; which equipment they ask for, "
                      "and when, is theirs; equipment is ignored). Unproven in a live game: the "

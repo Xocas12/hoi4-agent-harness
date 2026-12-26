@@ -114,10 +114,10 @@ LEDGER_DAYS = 31
 
 
 def _days(a: str, b: str) -> int | None:
-    from datetime import date
+    from .game_calendar import days_between
 
     try:
-        return (date.fromisoformat(b[:10]) - date.fromisoformat(a[:10])).days
+        return days_between(a[:10], b[:10])
     except (TypeError, ValueError):
         return None
 

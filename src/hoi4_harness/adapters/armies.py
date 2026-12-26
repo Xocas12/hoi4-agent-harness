@@ -56,6 +56,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .. import game_calendar
 from ..armies import EXECUTION, EXECUTION_CODE, group_named, held_plans
 from ..mapcamera import OffScreen, screen_point
 from ..mapdata import MapError, MapLayer
@@ -365,7 +366,7 @@ def _days(a: str | None, b: str | None) -> int | None:
     try:
         ya, ma, da = (int(x) for x in str(a).split(".")[0:3])
         yb, mb, db = (int(x) for x in str(b).split(".")[0:3])
-        return (datetime(yb, mb, db) - datetime(ya, ma, da)).days
+        return game_calendar.ymd_number(yb, mb, db) - game_calendar.ymd_number(ya, ma, da)
     except (TypeError, ValueError):
         return None
 

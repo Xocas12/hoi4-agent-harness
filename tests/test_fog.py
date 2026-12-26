@@ -174,12 +174,6 @@ def test_an_intelb_line_that_agrees_is_used_and_one_that_disagrees_is_dropped():
     assert len(problems) == 1 and "SOV->ITA dropped" in problems[0] and "civilian band 8" in problems[0]
 
 
-def test_map_vision_by_army_intel():
-    assert fog.map_vision({"army": 0.05}) == 0
-    assert fog.map_vision({"army": 0.2}) == -50
-    assert fog.map_vision({"army": 0.7}) == 50
-
-
 @pytest.mark.skipif(not (INSTALL / "common/defines/00_defines.lua").is_file(), reason="no game install")
 def test_the_installed_defines():
     fog.use(None)

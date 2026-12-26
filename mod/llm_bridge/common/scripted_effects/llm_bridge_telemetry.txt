@@ -287,8 +287,9 @@ llm_bridge_emit_war = {
 #                          territory) with specified country")
 #   surrender_progress     dynamic_variables_documentation.md:798 and
 #                          triggers_documentation.md:7718 ("close to surrendering")
-# The variables are set on the ENEMY (the scope every_enemy_country runs in) and
-# are read straight back, so nothing of the player's is touched. VERIFY LIVE: that
+# The counts are temp variables (#700), printed straight back and gone when the
+# effect ends: nothing is left on the enemy (a set_variable here wrote three
+# variables on every enemy country, kept in the save) or on the player. VERIFY LIVE: that
 # `[PREV.GetTag]` inside this `log` is the player, that `surrender_progress` reads
 # as a 0-1 fraction (it is multiplied by 100 here), and that `num_divisions` on a
 # foreign country is its own divisions and not the player's view of them.
@@ -296,14 +297,14 @@ llm_bridge_emit_wars = {
 	if = {
 		limit = { has_war = yes }
 		every_enemy_country = {
-			set_variable = { llmb_war_divs = num_divisions }
-			set_variable = { llmb_war_border = 0 }
+			set_temp_variable = { llmb_war_divs = num_divisions }
+			set_temp_variable = { llmb_war_border = 0 }
 			if = {
 				limit = { is_neighbor_of = PREV }
-				set_variable = { llmb_war_border = 1 }
+				set_temp_variable = { llmb_war_border = 1 }
 			}
-			set_variable = { llmb_war_surr = surrender_progress }
-			multiply_variable = { llmb_war_surr = 100 }
+			set_temp_variable = { llmb_war_surr = surrender_progress }
+			multiply_temp_variable = { llmb_war_surr = 100 }
 			log = "LLMB|v5|war|tag=[PREV.GetTag]|enemy=[THIS.GetTag]|divs=[?llmb_war_divs]|border=[?llmb_war_border]|surr=[?llmb_war_surr]"
 		}
 	}

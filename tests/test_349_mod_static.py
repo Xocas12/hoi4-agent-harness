@@ -60,6 +60,10 @@ def test_349_an_offline_install_is_documented_script(installed):
     # The peace op's leaf calls llmb_GER_peace_live, written by install_live_for with the op
     # files (peace.install_live, #440): checked with the dispatch too.
     scripted = {**scripted, **peace.files(installed.channel.index, "GER")}
+    # The directive leaves call the select/raise effects the same install writes for every tag of
+    # the playset (modgen.write_playset_tags, #703); the repo's copy has DEFAULT_TAGS' only.
+    targets = "common/scripted_effects/llm_bridge_targets.txt"
+    scripted[targets] = (installed.mod / targets).read_text(encoding="utf-8")
     checker = mod_docs.check(MOD, extra=list(installed.files.items()) + list(scripted.items()),
                              also_defined=set(mod_docs.playset_defined(INSTALL))
                              | {surface_ops.press_effect("GER")})

@@ -32,9 +32,10 @@ def _plan(name, args, tag="GER"):
 
 def test_459_plan_embargo_charges_100_pp_and_needs_30_generated_tension():
     line = _plan("trade_embargo", {"target": "FRA"})
-    assert f"has_added_tension_amount < {diplo_live.EMBARGO_THREAT_THRESHOLD}" in line
-    assert "NOT = { has_added_tension_amount < 30 }" in line
-    assert "has_political_power > 99.99" in line and "add_political_power = -100" in line
+    # #674: scaled by the sender's embargo_cost_factor and embargo_threshold_factor
+    assert "set_variable = { llmb_em_tn = has_added_tension_amount }" in line
+    assert "multiply_variable = { llmb_em_t = 30 }" in line
+    assert "multiply_variable = { llmb_em_c = 100 }" in line and "add_political_power = llmb_em_c" in line
     assert "send_embargo = PREV" in line
     # the plan compiles the live op's click (one click, one price)
     assert line == " ".join(diplo_live.plan_lines("trade_embargo", {"target": "FRA"}, "GER"))

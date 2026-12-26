@@ -47,9 +47,9 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date as _date
 from pathlib import Path
 
+from . import game_calendar
 from .alerts import NOTE, URGENT, WAKE, Alert
 from .war_ledger import WAR_SIDES, WarLedger
 from .world_news import CAPITULATED, WorldNews
@@ -102,7 +102,7 @@ def game_hour(stamp: tuple | None) -> int | None:
     if stamp is None:
         return None
     try:
-        return _date(stamp[0], stamp[1], stamp[2]).toordinal() * 24 + stamp[3]
+        return game_calendar.ymd_number(stamp[0], stamp[1], stamp[2]) * 24 + stamp[3]
     except (ValueError, IndexError):
         return None
 
@@ -1129,14 +1129,14 @@ def _iso(stamp: tuple | None) -> str:
     if stamp is None:
         return ""
     try:
-        return _date(stamp[0], stamp[1], stamp[2]).isoformat()
+        return game_calendar.iso(stamp[0], stamp[1], stamp[2])
     except ValueError:
         return ""
 
 
 def _days_between(a: str, b: str) -> int:
     try:
-        return (_date.fromisoformat(b) - _date.fromisoformat(a)).days
+        return game_calendar.days_between(a, b)
     except ValueError:
         return 0
 
