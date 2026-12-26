@@ -2384,6 +2384,11 @@ def cmd_inbox(args: argparse.Namespace) -> int:
     problems = native.installed_mod_problems(mod_dir)
     if args.verb == "status":
         print(f"mod:  {mod_dir}" + ("" if not problems else "  NOT READY: " + "; ".join(problems)))
+        from .inbox import switch_on
+
+        print("switch: " + ("on" if switch_on(mod_dir) else
+                            "off (the daily hook fires nothing; --transport inbox turns it on, "
+                            "read at the next game load; #701)"))
         print(f"log:  {log}")
         if native.game_running():
             print(f"game: {native.check_debug_mode(native.game_command_line()).message}")
