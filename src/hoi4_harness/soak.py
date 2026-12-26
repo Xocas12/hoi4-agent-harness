@@ -162,6 +162,10 @@ class Soak:
         legs = self.state["legs"]
         if resume and self.state.get("status") == DONE:
             return self.state
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        # the furthest date any leg reached: a leg that starts from an older autosave and dies
+        # before it gets past that has gained nothing
+        best = max([str(leg.get("end_date") or "") for leg in legs] + [""])
         no_gain = 0
         while True:
             n = len(legs) + 1
@@ -180,8 +184,10 @@ class Soak:
                 return self._stop(DONE, f"reached {leg['end_date']} in {len(legs)} leg(s)")
             if leg.get("fatal"):
                 return self._stop(STOPPED, leg["why"])
-            gained = _days(leg.get("start_date"), leg.get("end_date"))
-            no_gain = 0 if gained > 0 else no_gain + 1
+            reached = str(leg.get("end_date") or "")
+            gained = reached > (best or str(leg.get("start_date") or ""))
+            best = max(best, reached)
+            no_gain = 0 if gained else no_gain + 1
             if no_gain >= self.timing.no_gain_legs:
                 return self._stop(STOPPED, f"{no_gain} legs in a row gained no game day ({leg['why']})")
 
