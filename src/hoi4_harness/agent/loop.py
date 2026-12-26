@@ -78,6 +78,16 @@ class Transcript:
                 path.write_text("", encoding="utf-8")
             elif not path.exists():
                 path.touch()
+            else:
+                # #678: a crash can leave the last line unterminated; the next record starts on
+                # a line of its own rather than merging into it.
+                size = path.stat().st_size
+                with path.open("rb") as handle:
+                    handle.seek(max(0, size - 1))
+                    unterminated = size > 0 and handle.read(1) != b"\n"
+                if unterminated:
+                    with path.open("a", encoding="utf-8") as handle:
+                        handle.write("\n")
 
     def write(self, kind: str, **payload) -> None:
         if not self.path:
