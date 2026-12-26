@@ -8,9 +8,9 @@ the equipment furthest under its share of the total, with shares from
 changed) is left alone for 60 days, and the leftover goes to the biggest running line.
 
 Equipment ids are the usual vanilla ones. With a playset index, an id the playset does not define
-is left out and the other shares grow to fill its place (#790): Cold War Iron Curtain has no towed anti-air and The Great War
-Redux no ``artillery_equipment_1``, and a line the game can never open would otherwise be retried
-every 60 days while its share sat idle. Over the
+is left out and the other shares grow to fill its place (#790): Cold War Iron Curtain has no towed
+anti-air and The Great War Redux no ``artillery_equipment_1``, and a line the game can never open
+would otherwise be retried every 60 days while its share sat idle. Over the
 console a line can only be OPENED, not changed (docs/headless.md), so on a live headless run the
 top-up of an existing line is refused and reported as such.
 """
