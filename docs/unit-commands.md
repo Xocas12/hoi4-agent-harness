@@ -198,19 +198,29 @@ passed, as G4 shows), not `kind`, and not `replace`: it is the strategic path se
 route. `CMoveCommand`'s check (0x12c9c50) asks only the unit's can-move test of the province, and
 leaves the path to the execution.
 
-What the path search refuses was not read to the predicate. The saves say what the refused
-targets had in common: at 1942-07-19, 6558 bordered provinces SOV controlled, and so did 9496 by
-1942-09-01 (the Soviets had reached Brandenburg); every start province of an i1 or i4 division
-had a land route to 6558 through provinces GER or its allies controlled (on 07-19), so a cut-off
-start does not explain it. 6558 is also owned by POL, at war with GER, though GER controls it;
-9496 is GER's own. The game's text for the mode reads "Armies cannot move to the enemy territory
-in strategic redeployment mode" (`PROVINCE_UNIT_SAFE_STRATEGIC_REDEPLOYMENT`). The redeployments
-that were taken (HAI's in 1945, G4 in S2) are not known to have gone to a province on a front.
-The reading that fits all of it: a strategic redeployment cannot end on the front line. That is a
-hypothesis from the data, not a predicate read from the code; the rig test is one redeployment to
-a rear province and one to a front province of the same country, from the same save.
+**The rule, from a rig probe (#731, 2026-12-26).** The same save (R10_S4e_1942, 1942-07-19), GER
+run by the plain game AI, paused, 15 posts through the engine's wrapper, one division each
+(`C:/dev/hoi4-rehearse/micro/probe/redeploy-probe.txt`):
 
-What the controller does about it (micro/tactical.py, `as_march`): a redeployment the game's
+| destination | land battle in it | posts | taken |
+|---|---|---|---|
+| rear GER provinces 6521, 241 | no | 5 (3 of them from front provinces, 1 from a province in battle) | 5 |
+| enemy-owned, GER-controlled rear provinces 549 (FRA), 417 (POL) | no | 2 | 2 |
+| second line 3434 | no | 1 | 1 |
+| GER provinces next to SOV provinces and SOV divisions, 3414 and 3485 | no | 2 | 2 |
+| 6558, 9570, 11260, 3483 | yes | 5 | 0 |
+
+**A strategic redeployment is refused when its destination province has a land battle in it.**
+The start does not matter (from the front and from a province in battle were both taken), nor
+ownership, nor being next to the enemy. The targets refused in rehearsal 10 were battle provinces:
+the controller sent each division to "where most own divisions stand" in the state, which on a
+front is the province being fought over.
+
+What the controller does about it (micro/tactical.py): `target_of` sends a redeployment to a
+province of the destination state with no land battle in the save the divisions came from (the
+units-only read takes the battles too: 0.15 s on a 78 MB save, against 0.08 s for the units
+alone), and as a `CMoveCommand` when every province has one. A battle can start between the save
+and the post, so `as_march` stays: a redeployment the game's
 check refuses is asked again in a later hour as a `CMoveCommand` to the same province, its own
 `posted` row with `retry: true` and `instead_of`, and once one redeployment of an intent has been
 refused, that intent's other orders go as `CMoveCommand` too, since they share the destination.
