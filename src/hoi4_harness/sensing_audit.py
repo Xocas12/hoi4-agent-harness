@@ -141,9 +141,9 @@ def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
         if not usable:
             continue
         save_date, path = usable[-1]
-        from datetime import date
+        from .game_calendar import days_between
 
-        age = (date.fromisoformat(when) - date.fromisoformat(save_date)).days
+        age = days_between(save_date, when)
         if age > MAX_SAVE_AGE:
             continue
         if path not in cache:

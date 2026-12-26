@@ -82,7 +82,6 @@ from . import (
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date, log_hour
 from .chat_voice import (
     PLAYER_MAX_CHARS,
-    REPEAT_LINES,
     tidy,
 )
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
@@ -262,6 +261,8 @@ _RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
 GAME_NEWS = "something happened in the game: "
 #: The environment variable play-ai's ``--plan-gather`` sets for its responders.
 GATHER_ENV = "HOI4_PLAN_GATHER_S"
+#: The gather under a paced hold (``--clock-hold urgent``) when nothing sets one (#647 d).
+PACED_GATHER_S = 30.0
 #: The same for the gather while the country is at war (``--plan-gather-war``, #768), and the
 #: share of the gather it is when nothing sets it.
 GATHER_WAR_ENV = "HOI4_PLAN_GATHER_WAR_S"
@@ -2549,23 +2550,6 @@ class Responder:
         return ("\nSteps of that plan already under way or done (never speak of them as still to "
                 "come): " + "; ".join(done) + ".")
 
-    def _person_reads(self, to: str) -> bool:
-        """Whether the person can read a line to ``to``: to them, to global, or to a channel or
-        tag that is theirs."""
-        from .chat import _norm
-
-        if not self.person:
-            return False
-        to = _norm(str(to or ""))
-        if to in ("person", "global", "everyone", _norm(self.person)):
-            return True
-        if to.startswith(FACTION):
-            try:
-                return self.person in self.factions.members(to)
-            except (AttributeError, KeyError, TypeError):
-                return False
-        return False
-
     def _plan_talk(self, text: str, today=None) -> tuple[str, list[str]]:
         """``(reason, sentences)`` for a line that calls a war already under way, or a country
         already beaten, still to come (chat_facts.plan_talk, kind "stale"): a factual error.
@@ -2588,15 +2572,6 @@ class Responder:
         return (f'you spoke of "{stale[0][0]}" as still to come, but the State of the war shows '
                 f"it under way or done ({what}): say it as what is happening, or drop it",
                 [s for s, _t in stale])
-
-    def _person_ally(self) -> bool:
-        """Whether the person's country is in a faction with us."""
-        if not self.person:
-            return False
-        try:
-            return any(self.person in self.factions.members(c) for c in self.factions.of(self.tag))
-        except (AttributeError, KeyError, TypeError):
-            return False
 
     def _audience(self) -> str:
         who = []
@@ -2807,11 +2782,6 @@ class Responder:
 
     def _about_person(self, text) -> bool:
         return about_person(text, self.person)
-
-    def _own_recent(self) -> list[str]:
-        """This country's last REPEAT_LINES lines in the chat, to anyone (#350)."""
-        mine = [m.text for m in self.chat.log.messages() if m.frm == self.tag]
-        return mine[-REPEAT_LINES:]
 
     def _send_own(self, messages, replies_to, final: bool = False,
                   reply_ids: dict | None = None, facts: str | None = None,
@@ -3516,11 +3486,6 @@ class Responder:
         job = self._take_job()
         return self.plan_job(job) if job is not None else None
 
-    def wait_jobs(self, timeout: float = 30.0) -> None:
-        thread = self._job_thread
-        if thread is not None:
-            thread.join(timeout)
-
     def plan_job(self, job: Job) -> TurnResult:
         """One planning turn. The game clock is held from here until its orders are applied
         (#481), when this session may hold it (``clock_hold``)."""
@@ -4088,12 +4053,14 @@ class Responder:
 
     def _reflexed(self, woke: list) -> list:
         """``woke`` with the urgent alerts a rule of the plan answers marked as answered (#760):
-        under a paced hold they hold nothing and get no urgent turn. A plain hold holds for
+        under a paced hold they hold nothing and get no urgent turn; so do the kinds no stop
+        can help (#780), which stay plain news. A plain hold holds for
         every turn anyway: the alerts stay as they are."""
         if not woke or not self._paced():
             return list(woke)
         try:
-            return reflexes.mark(woke, self.plan.get("rules") or [], self.tag, self._fired_rules())
+            return reflexes.mark(reflexes.calm(woke), self.plan.get("rules") or [], self.tag,
+                                 self._fired_rules())
         except Exception as exc:  # noqa: BLE001 - the wake goes on as it came
             self._log(f"responder {self.tag}: reflexes: {type(exc).__name__}: {exc}")
             return list(woke)
@@ -4683,6 +4650,7 @@ class LiveLink:
                 _close_session(session)
                 continue
             self.session, self._pid, self._checked = session, pid, time.monotonic()
+            self._gate_save = self._save()
             self.error = None
             self._log(f"live channel {self.tag}: attached to PID {pid}")
             return True
@@ -4708,6 +4676,18 @@ class LiveLink:
             self._checked = time.monotonic()
             if self._pid is not None and self._pid not in memchannel.allowed_pids(self.pid_files):
                 return f"PID {self._pid} is no longer the live game in pids.json"
+            # #680: the ironman gate again once the game has written another save
+            from .cmdchannel import save_changed_refusal
+
+            try:
+                now = self._save()
+            except OSError:
+                now = None
+            refused = save_changed_refusal(getattr(self, "_gate_save", None), now)
+            if refused is not None:
+                return refused
+            if now is not None:
+                self._gate_save = now
         return None
 
     def run(self) -> None:

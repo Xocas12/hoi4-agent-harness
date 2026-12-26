@@ -1,18 +1,15 @@
-"""Tier A (every prompt, about a day old, at most 6,000 characters) and the switch back to the
-whole save picture in chat (PUSH_TIER_B_IN_CHAT)."""
+"""Tier A (every prompt, about a day old, at most 6,000 characters)."""
 
 from __future__ import annotations
 
 import json
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from hoi4_harness import baked, tiers
 from hoi4_harness import world_public as P
-from hoi4_harness.chat import ChatChannel, ChatLog
 from live_front_feed import EnemyLine, FrontState, KeyNumbers
 from live_front_feed import FedReader as LiveFrontReader
 
@@ -163,60 +160,10 @@ def test_neighbours_count_live_control_and_name_wars_and_capitulations(tmp_path)
     assert len(lines) <= tiers.NEIGHBOURS_SHOWN
 
 
-# --- chat_once: tier A by default, the old push behind the switch --------------------------------
-
-
-class Client:
-    def __init__(self, *answers):
-        self.answers, self.asked = list(answers), []
-
-    def complete(self, system, messages, tools=None, max_tokens=None):
-        self.asked.append(messages[-1].text)
-        return SimpleNamespace(text=json.dumps(self.answers.pop(0)))
-
-
-class Channel:
-    config = SimpleNamespace(effect_command="eval_effect")
-    index = SimpleNamespace(tags={"SOV", "GER"})
-
-
-class SlowWatch(Watch):
-    """The save is not read yet; reading it would take minutes."""
-
-    def __init__(self):
-        super().__init__(None)
-        self.save_dir = Path(".")
-        self.checks = 0
-
-    def check(self, settle_seconds=5.0):
-        self.checks += 1
-        time.sleep(30)
-        return True
-
-    def start(self):
-        return self
-
-
-def _chat(tmp_path):
-    chat = ChatChannel(ChatLog(tmp_path / "chat.jsonl"), ME, seen_path=tmp_path / "seen.json")
-    chat.log.post("person", ME, "how is the front?")
-    return chat
-
-
-def test_chat_carries_tier_a_and_never_waits_for_the_save(tmp_path, monkeypatch):
-    monkeypatch.setattr(baked, "PUSH_TIER_B_IN_CHAT", False)
-    reader = big_reader(tmp_path)
-    sight = baked.GameSight(SlowWatch(), front=reader)
-    client = Client({"reply": "Holding."})
-    started = time.time()
-    baked.chat_once(client, Channel(), _chat(tmp_path), ME, "SOV", {"rules": []}, None,
-                    notes=["war: JAP declared war on USA"], sight=sight)
-    assert time.time() - started < 5
-    prompt = client.asked[0]
-    assert "NOW, live from the game (1941-05-13)" in prompt and "still being read" in prompt
-    assert "war: JAP declared war on USA" in prompt
-    assert "Since you last looked" not in prompt          # the news is in tier A, once
-    assert "Everything else" in prompt and sight.cursors["chat"] == reader.snapshot().seq
+# --- tier A in chat ----------------------------------------------------------------------------
+# The chat_once tier A test moved to the responder (#687):
+# test_687_chat_on_the_responder.py::test_687_the_chat_turn_carries_tier_a_and_never_waits_for_the_save.
+# The rollback switch (PUSH_TIER_B_IN_CHAT) was read only by chat_once and went with it.
 
 
 def test_the_live_reader_is_waited_for_at_most_two_seconds(tmp_path, monkeypatch):
@@ -231,19 +178,6 @@ def test_the_live_reader_is_waited_for_at_most_two_seconds(tmp_path, monkeypatch
         reader.release()                # the poll the answer did not wait for ends with the test
         sight._poller.join(5.0)
     assert not sight._poller.is_alive()
-
-
-def test_the_switch_restores_the_whole_save_picture_in_chat(tmp_path, monkeypatch):
-    monkeypatch.setattr(baked, "PUSH_TIER_B_IN_CHAT", True)
-    watch = Watch(public_world())
-    sight = baked.GameSight(watch, front=big_reader(tmp_path))
-    sight.ready.set()
-    client = Client({"reply": "Holding."})
-    baked.chat_once(client, Channel(), _chat(tmp_path), ME, "SOV", {"rules": []}, None,
-                    notes=["war: JAP declared war on USA"], sight=sight)
-    prompt = client.asked[0]
-    assert "the save's text" in prompt and "NOW, live from the game" not in prompt
-    assert "Since you last looked" in prompt
 
 
 def test_the_plan_gets_tier_a_and_tier_b_government_and_own(tmp_path):

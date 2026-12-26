@@ -26,6 +26,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from .game_calendar import MONTH_START as _MONTH_START
+
 RING_VERSION = 1
 RING_FILE = "map_ring.z"
 #: Days kept. A year of diffs is a few hundred KB.
@@ -34,7 +36,6 @@ KEEP_DAYS = 400
 #: the same playthrough (research: GER 1940.5.7 vs 5.20 had 146 owner changes).
 DIFFERENT_GAME_SHARE = 0.05
 
-_MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
 _DATE = re.compile(r"^\s*(\d{1,5})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?\s*$")
 
 

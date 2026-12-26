@@ -64,6 +64,7 @@ from pathlib import Path
 
 from . import hooks, navair_links
 from .adapters import savegame as sg
+from .game_calendar import MONTH_DAYS as _MONTH_DAYS
 
 # --- what the save's numbers mean ----------------------------------------------------------------
 
@@ -322,7 +323,6 @@ CAPITALS = frozenset({"battleship", "battle_cruiser", "battlecruiser", "super_he
 #: The game counts time in hours from year -5000 (save ``time=`` fields: 60806017 on a 1941.5.1 save
 #: is 1941.4.30 at 1h; checked against the newest air combat entries of that save).
 _EPOCH_YEAR = -5000
-_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
 def hours_date(hours: int) -> str:

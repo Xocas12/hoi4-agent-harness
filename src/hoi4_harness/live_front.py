@@ -43,9 +43,10 @@ import threading
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date as _date
 from pathlib import Path
 from types import MappingProxyType
+
+from . import game_calendar
 
 SCHEMA = 5
 
@@ -189,7 +190,7 @@ def _iso(stamp: Stamp | None) -> str | None:
     if stamp is None:
         return None
     try:
-        return _date(stamp[0], stamp[1], stamp[2]).isoformat()
+        return game_calendar.iso(stamp[0], stamp[1], stamp[2])
     except ValueError:
         return None
 

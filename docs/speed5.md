@@ -11,6 +11,11 @@ Sonnet planner, clock held by pausing) and its continuation to 1942 (the playthr
 `C:/dev/hoi4-rehearse/rehearsal10/`; rehearsal 9 for comparison. All runs used the Claude
 subscription, vanilla, one LLM country, on the owner's PC.
 
+Since 12-26 there are live runs of the speed-5 way of playing itself, in
+`C:/dev/hoi4-rehearse/speed5/`: `ger-1939b` (the first, half a year, 10.4% held), `ger-paths`
+(a short one that tested the soak's own paths) and `ger-1939-42` (GER, 1939-08-15 to 1943-12-01,
+62 wall minutes in two legs, main 564b094 plus #772). Section 5 has what they showed.
+
 ## 1. What speed 5 means in wall time
 
 | quantity | value | source |
@@ -121,6 +126,63 @@ Not holding has a price, and the report prints it: the game hours that pass betw
 its orders being applied. Held, that was 2 hours at the median in S1. Unheld it is the model's
 turn length times ten: a median of about 2.5 game days, 18 at the 90th percentile.
 
+### The live runs
+
+| | S1 (`pause`) | ger-1939b (`urgent`, first run) | ger-1939-42 (`urgent`, after #759 to #768) |
+|---|---|---|---|
+| game time | 1939-08 to 1941-01 | 1939-08 to 1940-02 | 1939-08 to 1943-12 |
+| wall minutes, legs | 146, 1 | 13.4, 1 | 62.0, 2 |
+| clock held, share of wall (`#644a`, at most 5%) | 85.5% | 10.4% | **4.0%** (leg 1 4.97%, leg 2 3.4%) |
+| longest hold (`#644b`, at most 20 s) | 684 s | 20 s | **17.4 s** |
+| holds | 212 | 5 | 26 (median 4.3 s, p90 10.5 s) |
+| clock free, game days a wall second | 0.40 | 0.257 | 0.441 (0.43 to 0.66 until mid 1941, 0.27 to 0.41 after) |
+| urgent wake to its orders, game hours (`#759a`, median at most 48) | 5 (n=3) | 1,875 (n=5, longest 2,425) | **3** (n=28, p90 6, longest 7) |
+| other wakes to their orders, game hours | 2 (n=191) | 1,664 (n=42) | 608 (n=248, p90 1,208) |
+| urgent alerts a rule answered with no hold | | | 7 |
+| planning turns a game year | 131 | 13.8 | 14.6 |
+| tokens a game year | 26.9 M | 5.4 M | 6.1 M |
+
+The grader passes `#644a`, `#644b` and `#759a` on both legs of ger-1939-42.
+
+How a wake is counted changed between the second and the third column. The report used to
+pair each planning turn with the first wake before it and printed a median of 181 game hours
+for ger-1939b; a wake that came while a turn was being made was never counted. Counted per wake
+(`speed5.reactions`, #759), each to the orders of the first turn that started at or after it,
+the same run's urgent wakes waited a median of 1,875 game hours. Three causes, each in its
+timeline, and what was built for each:
+
+- One plan job at a time: an urgent wake that came during a background turn waited for it, and
+  two holds were spent with nothing to hold for. Urgent alerts now have a lane of their own
+  (#761): their own thread, model process, tool host and hold. The 29 urgent turns of
+  ger-1939-42 took a median of 2.9 model seconds (p90 9.5) on Haiku, with no extended thinking,
+  no file tools and at most six steps; one was cut at its 16 s deadline. The planner follows in
+  the background with what the urgent turn did.
+- A planning turn does not fit in a 20 s hold (27.7 s for the one that was held, ten model
+  steps). The urgent turn above does.
+- Four of the five holds were for wars Germany declared itself, with a rule of its plan waiting
+  on each. Such an alert is now a reflex (#760): the rule answers it, nothing is held, and the
+  planning turn starts in the background at once. Every planning prompt under a paced hold lists
+  the reflexes in force and the urgent alerts with nothing staged.
+
+Of the 28 urgent turns, 18 were for enemy divisions seen in a state the last front picture did
+not show, 6 for a core state lost or a landing, 1 for a war, and 3 for an operative captured,
+for which a stop can do nothing (#780: they no longer hold). Half of them (14) changed nothing
+in the plan.
+
+What a wake that is not urgent costs is the gather plus the turn: 30 s (10 s at war, #768) and
+a planning turn of 24 s at the median, at 10 game hours a second. A state changing hands is
+read by the planner about 25 game days later. That is the open price of this way of playing
+(section 9).
+
+The pace. ger-1939b ran free at 0.257 game days a second against S1's 0.40; ger-1939-42 ran the
+same save and months at 0.43 to 0.60, so nothing in the harness holds the game back when the
+clock is free. The soak now samples the game's and the machine's CPU every poll (`rate.jsonl`,
+#762): the game used 4.9 cores throughout, every other process 6.9 to 9.0 of the 16, and the
+pace fell with them (0.52 days a second in the third of the samples with the others at 6.5
+cores, 0.41 with them at 9.8; r = -0.35 over 164 samples) as well as with the year. ger-1939b
+has no such samples, so its figure cannot be taken apart after the fact; a busier machine is the
+reading the later runs support. Other sessions run on this PC during every soak.
+
 ## 6. Cost and rate limits over 1936 to 1948
 
 S1 used 37.9 M tokens in 296 model turns (34.3 M cache reads, 3.4 M cache writes, 308 k output):
@@ -151,7 +213,9 @@ in the plan.
 | Run folder growth | 8 MB after 7 hours (memchannel.jsonl 3.2 MB, timeline 1.3 MB, deliver 1.2 MB); game.log 4 MB per session | not a limit for a 21-hour game |
 | A planning turn that never ends | two turns hit the 600 s deadline (#631); staged rules were lost | the staged rules are kept since #632; a hold is let go at 900 s |
 | Thread leaks | tool-server and live-front threads left running by tests (#604, #607) | fixed; the thread guard fails a leak |
-| The game or play-ai dies | play-ai tidies up when the game exits and does not start it again; a responder that exits is restarted three times ([responder_watch.py](../src/hoi4_harness/responder_watch.py)) | no relaunch: `play-ai --continue-save autosave` by hand or by a supervisor |
+| The game or play-ai dies | play-ai tidies up when the game exits and does not start it again; a responder that exits is restarted three times ([responder_watch.py](../src/hoi4_harness/responder_watch.py)) | `soak run` starts the next leg from the autosave: shown live in ger-paths (the game process was ended at 1939-10-21, leg 2 began from the autosave of 1939-10-01 and reached the end date) |
+| The date stands still | a hold nobody ended, a load that came up paused | `soak run` resumes once, then ends the leg: shown live in ger-paths (the game was paused from outside through the command DLL; one nudge, the run went on) |
+| A planning turn that waits before its model call | one turn of ger-1939b wrote `plan_start` and called the model 283 s later | not seen again in 72 turns of the later runs (longest 16.7 s); a turn that waits over 20 s there now writes a `plan_stall` row with its thread's frames (#759) |
 | Resume | plans, goals, chat and the baked plan are kept per matchup folder and reused on the next start; the game's monthly autosave is the only game state | works by hand; one session folder then holds several sessions (the report leaves the gap out) |
 | The command DLL across saves and relaunches | 12 `CAutosave` posts acked in S1 with no crash; the DLL is loaded 60 s after each game start (#535) and attaches per game process | holds within a process; a relaunch loads it again |
 | Stale pages under a running clock | 5 STALE PAGE answers in S1 while the clock was held 85% of the time | gets worse unheld; #637 is the fix |
@@ -165,8 +229,9 @@ Each item is an issue with an Acceptance line and a PR.
 - #647: `play-ai --clock-hold urgent`. Only a planning turn an urgent alert woke pauses the game,
   for at most `--hold-cap` seconds (20), within `--hold-share` of the wall time (0.05) plus one
   minute; desk questions and every other turn are answered with the game running
-  ([pace.py](../src/hoi4_harness/pace.py)). `pause` stays the default until a live run passes the
-  two clauses.
+  ([pace.py](../src/hoi4_harness/pace.py)). It is the default since ger-1939-42 passed the two
+  clauses, with a gather of 30 s unless one is set; `--clock-hold pause` is the old way, and the
+  benchmarks (`bench-live`) ask for it so their arms are compared as before.
 - #652: `play-ai --plan-gather SECONDS`. News that can wait gathers for that long after a
   planning turn, so one turn reads a batch; an urgent alert, a person, a due goal review and a
   turn the model asked for start at once. 30 s is about 12 game days at speed 5.
@@ -175,30 +240,59 @@ Each item is an issue with an Acceptance line and a PR.
   autosave when the game exits or its date stands still, `soak.json` and `report.md` per run
   ([soak.py](../src/hoi4_harness/soak.py)).
 
+- #759: the report counts every wake to the orders of the turn that answered it, urgent wakes
+  apart, and the grader's `#759a` wants the urgent median at or under 48 game hours. `wake` and
+  `plan_start` rows say `urgent`; `decided` rows say how long the turn waited before its model
+  call; `plan_stall` rows say where a long wait was.
+- #760: reflexes ([reflexes.py](../src/hoi4_harness/reflexes.py)). An urgent alert a rule of the
+  plan answers (a war a rule waits on or declared, a capitulation, a landing or contact with a
+  standing guard rule) holds nothing and writes a `reflex` row.
+- #761: the urgent lane ([urgent_lane.py](../src/hoi4_harness/urgent_lane.py)). Role `urgent`
+  in `--role-model` (the chat model unless set); the deadline is the hold cap less 4 s, and what
+  the turn staged by then is applied; a refused rule is said back once while the game stands.
+- #768: the gather is a third as long while the country is at war (`--plan-gather-war` sets it).
+- #762: `soak run --warm-up SECONDS` (240): a leg runs at speed 1 until the live channel is
+  ready (91 s and 28 s in ger-1939-42), not through the first game month at speed 5 with every
+  order queued. `rate.jsonl` has the pace and CPU samples.
+- #776: `soak run --resume` with a later `--end` takes a finished run further from its autosave,
+  in the same session (ger-1939-42's second leg).
+- #780: an alert no stop can help (an operative captured) holds nothing under a paced hold.
+
 A soak in the rehearsal rig (no input; the game is started by play-ai and driven by the command
 DLL; only its own pids are ended):
 
 ```
 hoi4-harness soak run --rig C:/dev/hoi4-rehearse --name ger-1939 --save R10_S1_1939.hoi4 \
-    --ai GER --me HAI --start 1939 --end 1941-01-10 \
+    --ai GER --me HAI --start 1939 --end 1943-12-01 \
     --dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll
 hoi4-harness speed5 C:/dev/hoi4-rehearse/speed5/ger-1939/session
-python scripts/grade_run.py C:/dev/hoi4-rehearse/speed5/ger-1939/session/play-hai-vs-ger --only "#644,clock"
+python scripts/grade_run.py C:/dev/hoi4-rehearse/speed5/ger-1939/session/play-hai-vs-ger --only "#644,#759,clock"
 ```
 
-`soak run --resume` goes on from `soak.json`. The run stops by itself when a game it did not
-start appears.
+`soak run --resume` goes on from `soak.json`. The run does not start while another game runs
+(checked live against a game of another session: the rig's process list named it), and puts its
+own game away when one appears during a leg; that second half has only been run against the
+fake rig of the tests, since showing it live means starting a second game.
 
 ## 9. What is left
 
-- A live run with `urgent` that passes `#644a` and `#644b` (#647 d), then `urgent` as the default
-  for a clock nobody is at.
-- Events nobody answered: all 49 events that fired for Germany in S1 were taken by the game's AI.
-  An event that fired once can be answered for the next time (`answer_events` with `every_time`)
-  by a background turn; this is desk work (`decisions.py`).
+- News that is not urgent reaches the planner about 25 game days after it happened (median 608
+  game hours in ger-1939-42): the gather plus a planning turn of 24 s, at 10 game hours a
+  second. The levers are the planner's turn (19 model steps in a long one; fewer looks, a
+  smaller prompt) and more of the plan as rules that fire with no turn.
+- Eighteen of 28 urgent turns were for enemy divisions seen in a state the last front picture did not
+  show, some of them far from any front of the country (Tlemcen, Macedonia). Which of those
+  are worth a stop is the perception's call (`perception.py`).
+- The urgent turn answers from its prompt and half of them change nothing. Whether its
+  orders are good ones has not been judged; the planner checks them in the turn that follows.
+- 1936 to 1939 and the years after 1943 have not been run this way, nor has a game with more
+  than one LLM country (each has its own lane, and all share one budget).
+- Events nobody answered: all 49 events that fired for Germany in S1 were taken by the game's AI
+  (#667). An event that fired once can be answered for the next time (`answer_events` with
+  `every_time`) by a background turn; this is desk work (`decisions.py`).
 - The world tree's save pages at speed 5 (#637): with the clock running they fall further behind.
-- A relaunch between legs loads the command DLL again after its 60 s gate; a leg therefore costs
-  about three minutes of start-up. Memory was flat on DirectX 11, so legs are for crashes, not
-  for leaks.
-- The planner's cold turns (27 s at the median, 18 in 100) are longer than the hold cap: an
-  urgent turn in a new process finishes with the game running.
+- The orders queued before the live channel is ready go out one a game hour in the order they
+  were queued (64 at the start of a leg in ger-paths), and a condition probe waits behind them.
+- A relaunch between legs loads the command DLL again after its 60 s gate; a leg costs about
+  three minutes of start-up. Memory was flat on DirectX 11, so legs are for crashes, not for
+  leaks.

@@ -45,7 +45,7 @@ def test_poke_reads_new_log_lines_only(tmp_path):
         with (logs / "game.log").open("a", encoding="utf-8") as h:
             h.write("[12:00][1941.06.01] Reloaded interface/llmb_chat_probe.gui\nunrelated\n")
 
-    result = probe.poke(tmp_path / "mod", logs, pokes=2, gap=0, shots=None, sleep=fake_sleep)
+    result = probe.poke(tmp_path / "mod", logs, pokes=2, gap=0, sleep=fake_sleep)
     assert [h["poke"] for h in result["hits"]] == [1, 2]
     assert result["B_gui"] == "reload seen"
     assert 'v2"' in (tmp_path / "mod" / probe.GUI).read_text(encoding="utf-8")
@@ -82,7 +82,7 @@ def test_m3_poke_reports_unattributed_reload_lines(tmp_path):
         with (logs / "game.log").open("a", encoding="utf-8") as h:
             h.write("Reloaded music database\n")
 
-    result = probe.poke(tmp_path / "mod", logs, pokes=1, gap=0, shots=None, sleep=fake_sleep)
+    result = probe.poke(tmp_path / "mod", logs, pokes=1, gap=0, sleep=fake_sleep)
     assert result["B_gui"] == result["C_loc"] == "no reload line"
     assert [h["line"] for h in result["unattributed"]] == ["Reloaded music database"]
 

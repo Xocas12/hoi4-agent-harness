@@ -242,6 +242,8 @@ def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: Rig
     play_arm, control = ARM_CONTROL.get(arm, (arm, None))
     argv = [sys.executable, "-m", "hoi4_harness.cli", "play-ai", "--me", seat, "--ai", scn.llm,
             "--arm", play_arm, "--new", "--start", scn.start, "--clock", "harness",
+            # a benchmark's arms are compared as they always were: every turn holds the clock
+            "--clock-hold", "pause",
             "--command-dll", str(Path(rig.dll).resolve()), "--continue-save", save_name,
             "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
             "--runs", str(Path(runs).resolve()),
@@ -303,9 +305,9 @@ def fresh_save(driver: Rig, clock: dict, autosave: Path, wait_s: float) -> bool:
 
 
 def _days_between(a: str, b: str) -> int:
-    import datetime as dt
+    from .game_calendar import days_between
 
-    return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
+    return days_between(a, b)
 
 
 #: The shared rig's lock (C:/dev/hoi4-rehearse/RIG.lock): one session launches at a time. It is

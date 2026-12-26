@@ -748,22 +748,8 @@ class SettingsModel:
         self.rows = rows
         apply_rows(self.config, rows)
 
-    def add_row(self, tag: str, **fields_) -> CountryRow:
-        row = CountryRow(tag=tag.strip().upper(), **fields_)
-        self.set_rows([*self.rows, row])
-        return row
-
     def remove_row(self, tag: str) -> None:
         self.set_rows([r for r in self.rows if r.tag != tag.strip().upper()])
-
-    def update_row(self, tag: str, **fields_) -> CountryRow:
-        row = next(r for r in self.rows if r.tag == tag.strip().upper())
-        for key, value in fields_.items():
-            if key not in CountryRow.__dataclass_fields__:
-                raise KeyError(key)
-            setattr(row, key, value)
-        self.set_rows(self.rows)
-        return row
 
     def unstored_rows(self) -> list[CountryRow]:
         return [r for r in self.rows if not r.stored]
@@ -865,8 +851,3 @@ class SettingsModel:
         finally:
             log.close()
         return result, plan
-
-
-def default_model_for(provider: str) -> str:
-    return DEFAULT_MODELS.get(provider, "")
-

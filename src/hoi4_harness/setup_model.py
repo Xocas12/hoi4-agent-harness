@@ -243,38 +243,6 @@ class Setup:
                 out[choice.key_env] = self.keys[choice.key]
         return out
 
-    # --- commands -----------------------------------------------------------
-
-    def native_args(self) -> list[str]:
-        """The command line that does what this setup does, with every field as a flag. No key
-        in it: those come from the environment. (``start --setup FILE`` is the short form.)"""
-        args = ["native", "--rival", ",".join(p.tag for p in self.players)]
-        for p in self.players:
-            row = self.players_config()[p.tag]
-            args += ["--player-provider", f"{p.tag}={row['provider']}",
-                     "--player-model", f"{p.tag}={row['model']}"]
-            if row["base_url"]:
-                args += ["--player-base-url", f"{p.tag}={row['base_url']}"]
-            if row.get("api_key_env"):
-                args += ["--player-key-env", f"{p.tag}={row['api_key_env']}"]
-            if p.max_usd is not None and BY_KEY[p.provider].paid:
-                args += ["--player-max-usd", f"{p.tag}={p.max_usd}"]
-            if p.usd_per_m_input is not None or p.usd_per_m_output is not None:
-                args += ["--player-price", f"{p.tag}={p.usd_per_m_input or 0},{p.usd_per_m_output or 0}"]
-            if row["instruction"]:
-                args += ["--player-instruction", f"{p.tag}={row['instruction']}"]
-        if self.launch_game:
-            args.append("--launch")
-        if self.game_dir:
-            args += ["--game-dir", self.game_dir]
-        if self.telemetry_hours is not None:
-            args += ["--telemetry-hours", str(self.telemetry_hours)]
-        if self.keep_running:
-            args.append("--keep-running")
-        if self.until:
-            args += ["--until", self.until]
-        return args
-
 
 # --- files ---------------------------------------------------------------------------------
 

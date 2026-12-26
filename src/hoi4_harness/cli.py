@@ -918,7 +918,13 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
     baked.use_channel(tag, channel)
-    plan = None if args.new else baked.load(run_dir, args.start)
+    try:
+        plan = None if args.new else baked.load(run_dir, args.start)
+    except baked.PlanUnreadable as exc:
+        # not "no plan" (#710): a fresh plan written now would replace the game's plan
+        raise SystemExit(f"baked: the saved plan is there but unreadable, so no new plan is "
+                         f"written over it: {exc}. Close what holds it and run again (--new "
+                         "plans afresh on purpose).") from exc
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
@@ -1106,6 +1112,40 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     return desk.start(decisions.LogTail(game_log))
 
 
+def _live_reset(run_dir, plan, tag, *, restarted: bool, say) -> None:
+    """The live queue, the live-held rules and the focus steer at a responder's start.
+
+    A fresh launch: the plan the game reads carries every queued order and every rule added
+    live, so the queue and the harness's rules start empty (#349). A watchdog restart while the
+    session's game keeps running (``--restarted``, #676): the running game read none of the
+    orders still waiting for the channel nor the rules added mid-game, so both are kept."""
+    from .live_queue import QUEUE_FILE
+    from .live_queue import clear as clear_queue
+    from .live_rules import RULES_FILE, LiveRules
+
+    if restarted:
+        queued = 0
+        try:
+            queued = sum(1 for line in (Path(run_dir) / QUEUE_FILE).read_text(
+                encoding="utf-8").splitlines() if line.strip())
+        except OSError:
+            pass
+        held = 0
+        try:
+            held = len(json.loads((Path(run_dir) / RULES_FILE).read_text(encoding="utf-8"))
+                       .get("rules") or {})
+        except (OSError, ValueError, AttributeError):
+            pass
+        say(f"restarted while the game runs: kept {queued} queued live order(s) and {held} "
+            "live-held rule(s) (#676)")
+        return
+    clear_queue(run_dir)
+    LiveRules.reset_at_install(run_dir, plan, tag)
+    from .focus_steer import reset_at_install as reset_focus_steer
+
+    reset_focus_steer(run_dir, tag)      # the save may not hold the last live focus path
+
+
 def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run_dir, instructions,
                 game_log, user, sight, tree_dir) -> int:
     """``baked --chat``: one Responder (responder.py) until Ctrl+C."""
@@ -1163,16 +1203,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             # name the wrong decision, state or button. Refuse rather than open the chat.
             say(f"cannot start: {why}")
             return 1
-        # A fresh launch: the plan the game reads carries every queued order and every rule
-        # added live, so the queue and the harness's rules start empty (#349).
-        from .live_queue import clear as clear_queue
-        from .live_rules import LiveRules
-
-        clear_queue(run_dir)
-        LiveRules.reset_at_install(run_dir, plan, tag)
-        from .focus_steer import reset_at_install as reset_focus_steer
-
-        reset_focus_steer(run_dir, tag)      # the save may not hold the last live focus path
+        _live_reset(run_dir, plan, tag, restarted=bool(getattr(args, "restarted", False)), say=say)
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
                         mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
@@ -1225,7 +1256,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
-    responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    responder.plan_gather_s = _plan_gather(gather, os.environ, getattr(held.plan, "paced", False))
     war = getattr(args, "plan_gather_war", None)
     responder.plan_gather_war_s = (float(war) if war is not None
                                    else gather_from_env(name=GATHER_WAR_ENV))
@@ -1250,24 +1281,52 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
-        try:
-            while True:
-                try:
-                    responder.tick()
-                except Exception as exc:          # a failed call must not end the chat
-                    say(f"chat: {type(exc).__name__}: {exc}")
-                    time.sleep(10)
-                # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
-                # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
-                responder.kick.wait(TICK_S)
-        except KeyboardInterrupt:
-            return 0
-        finally:
-            if desk is not None:
-                desk.stop()
-            responder.close()
-            if link is not None:
-                link.stop()
+        return _run_responder(responder, Path(run_dir), say, desk=desk, link=link, tick_s=TICK_S)
+
+
+def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:
+    """The responder's tick loop until Ctrl+C or play-ai's quit file (#679), then ``close()``:
+    the clock hold is released, the claude sessions closed, typing cleared. play-ai starts the
+    responders with no console, so Ctrl+C never reaches them; its ``finish()`` writes
+    ``<run_dir>/responder.quit`` and waits before it terminates one."""
+    from .responder_watch import QUIT_FILE
+
+    quit_file = Path(run_dir) / QUIT_FILE
+    quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
+    try:
+        while True:
+            try:
+                responder.tick()
+            except Exception as exc:          # a failed call must not end the chat
+                say(f"chat: {type(exc).__name__}: {exc}")
+                if _wait_or_quit(threading.Event(), quit_file, 10.0):
+                    break
+            # An urgent fast wake (responder.kick) runs the next tick at once (its speak-first
+            # turn); otherwise every TICK_S, which is also how fresh the tree's pages are.
+            if _wait_or_quit(responder.kick, quit_file, tick_s):
+                break
+        say("play-ai asked this responder to stop: closing (#679)")
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if desk is not None:
+            desk.stop()
+        responder.close()
+        if link is not None:
+            link.stop()
+        quit_file.unlink(missing_ok=True)
+
+
+def _wait_or_quit(event, quit_file: Path, seconds: float, step: float = 0.5) -> bool:
+    """Wait up to ``seconds`` for ``event``; True as soon as ``quit_file`` exists."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if quit_file.exists():
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0 or event.wait(min(step, left)):
+            return quit_file.exists()
 
 
 def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | None:
@@ -1292,6 +1351,19 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
+def _plan_gather(flag, environ, paced: bool) -> float:
+    """The planner's gather in seconds: ``--plan-gather``, else HOI4_PLAN_GATHER_S, else under a
+    paced hold the gather the passing soak ran with (#647 d: a paced hold with every wake a turn
+    of its own is a configuration no live run has shown), else none."""
+    from .responder import GATHER_ENV, PACED_GATHER_S, gather_from_env
+
+    if flag is not None:
+        return float(flag)
+    if str(environ.get(GATHER_ENV, "")).strip():
+        return gather_from_env(environ)
+    return PACED_GATHER_S if paced else 0.0
+
+
 def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
     """What a responder holds the game clock with (#481): ``plan`` (the plan job's ClockHold),
     ``desk(mark)`` (the decision desk's), ``tool`` (the model's game_clock) and ``sweep`` (lifts a
@@ -1312,7 +1384,7 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     if game.owner != game_clock.HARNESS:
         say("clock: a person owns it; the harness never pauses the game or changes its speed")
         return none
-    mode = getattr(args, "clock_hold", "pause") or "pause"
+    mode = getattr(args, "clock_hold", None) or pace_mod.URGENT_MODE
     name = tag.lower()
     if mode == "off":
         say("clock: the harness's; not held (--clock-hold off)")
@@ -2436,6 +2508,11 @@ def cmd_inbox(args: argparse.Namespace) -> int:
     problems = native.installed_mod_problems(mod_dir)
     if args.verb == "status":
         print(f"mod:  {mod_dir}" + ("" if not problems else "  NOT READY: " + "; ".join(problems)))
+        from .inbox import switch_on
+
+        print("switch: " + ("on" if switch_on(mod_dir) else
+                            "off (the daily hook fires nothing; --transport inbox turns it on, "
+                            "read at the next game load; #701)"))
         print(f"log:  {log}")
         if native.game_running():
             print(f"game: {native.check_debug_mode(native.game_command_line()).message}")
@@ -2461,6 +2538,14 @@ def cmd_inbox(args: argparse.Namespace) -> int:
         print("inbox probe: game.log shows no human country yet (load a game first)", file=sys.stderr)
         return 2
     tag = humans[-1]
+    from .inbox import switch_on
+
+    if not switch_on(mod_dir):
+        # #701: the daily hook is off until the switch is on, and the game reads the switch at
+        # load: a running game started with it off never fires the inbox.
+        print("inbox probe: the inbox switch was off; posting turns it on, and the game reads it "
+              "at the next load, so restart the game (with -debug_mode) before this can pass",
+              file=sys.stderr)
     started = time.monotonic()
     (batch,) = box.post([f"effect {tag} llm_bridge_emit_state"])
     print(f"posted probe batch {batch.id} for {tag}; unpause the game and wait "
@@ -3635,12 +3720,13 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="pause",
-                     help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1), urgent (for a game at speed 5, "
-                          "docs/speed5.md: only a planning turn an urgent alert woke holds it, "
-                          "for at most --hold-cap seconds and --hold-share of the wall time; "
-                          "everything else is answered with the game running) or off")
+                     default="urgent",
+                     help="how a harness-owned clock is held while a country decides: urgent "
+                          "(the default since the 1939-1943 soak passed, docs/speed5.md: only an "
+                          "urgent alert holds it, for at most --hold-cap seconds and --hold-share "
+                          "of the wall time; everything else is answered with the game running), "
+                          "pause (every planning turn and desk question holds it), slow (the "
+                          "same at speed 1) or off")
     play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
@@ -3817,6 +3903,10 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
                        help="the background plan job's model (sonnet)")
     _role_model_args(baked)
+    baked.add_argument("--restarted", action="store_true",
+                       help="set by play-ai's watchdog when it starts a responder again while the "
+                            "game runs: the queued live orders and the live-held rules are kept "
+                            "(#676)")
     baked.add_argument("--live-channel", dest="live_channel", action="store_true",
                        help="deliver always-rules through the live memory channel once the game "
                             "runs (Track 5); otherwise every order waits for the next launch")
@@ -3827,10 +3917,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="pause",
-                     help="how a harness-owned clock is held while a country decides: pause "
-                          "(the default), slow (speed 1), urgent (only for an urgent wake, capped; "
-                          "docs/speed5.md) or off")
+                     default="urgent",
+                     help="how a harness-owned clock is held while a country decides: urgent "
+                          "(the default: only for an urgent wake, capped; docs/speed5.md), pause, "
+                          "slow (speed 1) or off")
     baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",

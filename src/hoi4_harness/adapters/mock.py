@@ -30,6 +30,7 @@ import datetime as dt
 import random
 from collections.abc import Iterable
 
+from .. import game_calendar
 from ..types import (
     ActionCall,
     ActionResult,
@@ -109,6 +110,12 @@ ATTRITION_BAND = 0.5         # bleed rate of a losing front, x0.5..x1.5 per day
 FOCUS_JITTER_DAYS = 3        # a focus takes its nominal time +-days
 CONSTRUCTION_OVERRUN = (0.90, 1.20)  # a project's cost multiplier, drawn once
 WINTER_MONTHS = (11, 12, 1, 2)
+
+
+def next_game_day(day: dt.date) -> dt.date:
+    """The day after ``day`` on the game's calendar, which has no February 29 (#706)."""
+    day += dt.timedelta(days=1)
+    return day + dt.timedelta(days=1) if (day.month, day.day) == (2, 29) else day
 
 
 class MockAdapter(GameAdapter):
@@ -233,7 +240,7 @@ class MockAdapter(GameAdapter):
         out: dict = {}
         for iso, event in events.items():
             shift = 0 if event[0] == "war" else self._shift_days(f"history/{iso}")
-            moved = (dt.date.fromisoformat(iso) + dt.timedelta(days=shift)).isoformat()
+            moved = game_calendar.add_days(iso, shift)
             out[moved] = event
         return out
 
@@ -295,7 +302,7 @@ class MockAdapter(GameAdapter):
         for change in described.timeline or []:
             moved = copy.deepcopy(change)
             shift = self._shift_days(f"timeline/{change.date}")
-            moved.date = (dt.date.fromisoformat(change.date) + dt.timedelta(days=shift)).isoformat()
+            moved.date = game_calendar.add_days(change.date, shift)
             self._timeline.setdefault(moved.date, []).append(moved)
         # A front's friendly count is derived from where the divisions stand,
         # as every tick does; doing it now means day zero agrees with day one
@@ -350,7 +357,7 @@ class MockAdapter(GameAdapter):
         """
         first_new = len(self._pending)
         for _ in range(max(0, days)):
-            self.date += dt.timedelta(days=1)
+            self.date = next_game_day(self.date)
             self._tick_one_day()
             if any(e.severity == "critical" for e in self._pending[first_new:]):
                 break

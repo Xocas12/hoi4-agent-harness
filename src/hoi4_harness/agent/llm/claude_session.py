@@ -14,8 +14,9 @@ one process in stream-json mode that stays up between messages:
   numbers) stays out of reach and the fog of war holds;
 * the final answer is the CLI's ``structured_output``, checked against ``json_schema`` by the
   CLI itself; ``extract_json`` on the text is only a fallback;
-* the process is started with no console window and with ``ANTHROPIC_API_KEY`` removed, so play
-  stays on the subscription (never ``--bare``, whose auth is the API key only);
+* the process is started with no console window and with ``ANTHROPIC_API_KEY`` and every other
+  variable that bills the API removed (``subscription_env``), so play stays on the subscription
+  (never ``--bare``, whose auth is the API key only);
   ``--setting-sources ""`` and ``--strict-mcp-config`` keep the person's settings, hooks and MCP
   servers out of it;
 * ``ask`` has a deadline: past ``hold_s`` the caller is told once (``on_hold``, to send a holding
@@ -34,7 +35,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
-import os
 import queue
 import subprocess
 import sys
@@ -44,7 +44,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .claude_cli import CREATE_NO_WINDOW, extract_json, find_cli
+from .claude_cli import CREATE_NO_WINDOW, extract_json, find_cli, subscription_env
 
 #: Rebuild the process past this many tokens of context (the last turn's whole input).
 MAX_CONTEXT_TOKENS = 100_000
@@ -114,9 +114,9 @@ def scoped_rules(tools: Sequence[str], mcp: bool = False) -> list[str]:
 
 
 def clean_env(extra: dict | None = None) -> dict:
-    """The environment for a CLI child: the API key removed (subscription play), ``extra`` added."""
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
+    """The environment for a CLI child: every variable that would bill the API instead of the
+    subscription removed (``subscription_env``, #722), ``extra`` added."""
+    env = subscription_env()
     if extra:
         env.update(extra)
     return env
@@ -337,11 +337,6 @@ class ClaudeSession:
             self._log(f"claude session: game month {before} -> {month}{who}; "
                       "the rebuild waits for the running turn")
         return True
-
-    def mcp_status(self) -> dict[str, str]:
-        """``{server: status}`` from the init event (``connected``, ``failed``, ...)."""
-        return {str(s.get("name")): str(s.get("status")) for s in self.init.get("mcp_servers") or []
-                if isinstance(s, dict)}
 
     @contextlib.contextmanager
     def turn(self):
