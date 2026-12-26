@@ -397,10 +397,10 @@ localisation, repacks of measured mods or a superseded version, with no public s
 - **Peace Deals terms:** the LLM cannot write a negotiated peace's terms (a diplomatic action
   window); it can only forbid or allow the offers the mod's AI script composes (the adapter's
   note on you/systems.md).
-- **State Transfer Tool** (`1367081844`, not installed): its name has no cheat word, so the
-  mod-level rule would not refuse it by name; its items are refused only if their ids, names or
-  guards say debug or cheat. KaiserreduX's in-mod state transfer tool is refused (its guard asks
-  for debug mode or the `state_transfer_tool_options` rule).
+- **State Transfer Tool** (`1367081844`): a cheat mod by its name since #791 (the mod-level
+  rule names a state transfer tool), so every item is refused unless the run sets allow_cheats.
+  KaiserreduX's in-mod state transfer tool is refused by its guard (debug mode or the
+  `state_transfer_tool_options` rule).
 - **Mods with no public source and not installed** (23, all cosmetic, localisation, repacks or
   superseded) were not measured: the harness never subscribes to or downloads a Workshop item.
 
