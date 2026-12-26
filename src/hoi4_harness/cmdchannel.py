@@ -1019,6 +1019,9 @@ def process_started(pid: int) -> float | None:
 def newest_first(pids, started=process_started) -> list[int]:
     """``pids`` newest process first, by creation time (#707); a PID whose time cannot be read
     goes after those that have one, and the higher PID first among equals."""
+    pids = list(pids)
+    if len(pids) < 2:
+        return pids                                 # nothing to order: no process is opened
     times = {pid: started(pid) for pid in pids}
     return sorted(times, key=lambda pid: (times[pid] is not None, times[pid] or 0.0, pid),
                   reverse=True)
