@@ -263,20 +263,107 @@ L.register_detector(detect)
 _LINE = re.compile(r"LLMB\|v\d+\|an\|air\|(?P<kind>[a-z_]+)\|(?P<rest>[^\r\n]*)")
 
 
-def alerts_from_line(line: str, me: str, game_date: str = "") -> list:
+#: One hour's loss that wakes the model on its own: this many planes of a type, or this share of
+#: them. Smaller hourly losses are notes, and wake only summed (LossTally).
+HOUR_WAKE_PLANES = 100
+HOUR_WAKE_SHARE = 0.25
+#: Summed hourly losses wake once they reach this many planes, or this share of the most planes
+#: the tally saw, within TALLY_DAYS game days (rehearsal 10: "20 planes lost within the hour"
+#: woke a planning turn every game day or two of a long air war).
+TALLY_PLANES = 150
+TALLY_SHARE = 0.15
+TALLY_DAYS = 7
+
+
+def _hour_loss(line: str, me: str) -> tuple[str, int, int] | None:
+    """``(type, planes before, planes now)`` of a ``LLMB|v5|an|air|lost`` line of ``me``."""
     m = _LINE.search(line)
     if not m or m.group("kind") != "lost":
-        return []
+        return None
     f = dict(part.split("=", 1) for part in m.group("rest").split("|") if "=" in part)
     if f.get("tag", "").upper() != me.upper():
-        return []
+        return None
     try:
         now, was = int(float(f["planes"])), int(float(f["was"]))
     except (KeyError, ValueError):
+        return None
+    return f.get("type", "planes"), was, now
+
+
+def _big(lost: int, was: int) -> bool:
+    return lost >= HOUR_WAKE_PLANES or lost >= HOUR_WAKE_SHARE * max(was, 1)
+
+
+def alerts_from_line(line: str, me: str, game_date: str = "", tally: LossTally | None = None) -> list:
+    """The planes-lost alert of one hourly line. A big hour wakes (severity 2); a small one is a
+    note (1). With ``tally`` a small hour is added to it, and only the sum crossing its line
+    gives an alert (a wake): one per stretch of a long air war, not one per hour."""
+    got = _hour_loss(line, me)
+    if got is None:
         return []
-    what = f.get("type", "planes")
-    return [L.make_alert("planes_lost", 2, me, f"{was - now} {what} lost within the hour "
+    what, was, now = got
+    lost = was - now
+    if lost <= 0:
+        return []
+    big = _big(lost, was)
+    if tally is not None and not big:
+        return tally.add(me, what, lost, was, game_date)
+    return [L.make_alert("planes_lost", 2 if big else 1, me, f"{lost} {what} lost within the hour "
                          f"({was} -> {now})", game_date, f"planes_lost_h:{me}:{what}:{game_date}:{now}")]
+
+
+def _day_number(date: str) -> int | None:
+    try:
+        y, m, d = (int(x) for x in date[:10].split("-"))
+    except ValueError:
+        return None
+    return y * 365 + sum((31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[:m - 1]) + d
+
+
+class LossTally:
+    """Small hourly plane losses summed over a stretch of game days. ``add`` returns one wake
+    alert when the stretch's sum reaches TALLY_PLANES or TALLY_SHARE of the most planes seen in
+    it, then starts a new stretch. The sum wakes at most once in TALLY_DAYS: what is lost in
+    between is carried to the next wake. A stretch older than TALLY_DAYS that did not reach the
+    line starts over."""
+
+    def __init__(self, days: int = TALLY_DAYS, planes: int = TALLY_PLANES,
+                 share: float = TALLY_SHARE) -> None:
+        self.days, self.planes, self.share = days, planes, share
+        self.start: int | None = None
+        self.start_date = ""
+        self.lost: dict[str, int] = {}
+        self.most: dict[str, int] = {}
+        self.last_wake: int | None = None
+
+    def _crossed(self) -> bool:
+        total, most = sum(self.lost.values()), sum(self.most.values())
+        return bool(self.lost) and (total >= self.planes or total >= self.share * max(most, 1))
+
+    def _reset(self, day: int | None, date: str) -> None:
+        self.start, self.start_date, self.lost, self.most = day, date, {}, {}
+
+    def add(self, me: str, what: str, lost: int, was: int, game_date: str) -> list:
+        day = _day_number(game_date or "")
+        if self.start is None:
+            self._reset(day, (game_date or "")[:10])
+        elif day is not None and day - self.start > self.days and not self._crossed():
+            self._reset(day, game_date[:10])
+        self.lost[what] = self.lost.get(what, 0) + lost
+        self.most[what] = max(self.most.get(what, 0), was)
+        if not self._crossed():
+            return []
+        if day is not None and self.last_wake is not None and day - self.last_wake < self.days:
+            return []                   # woke lately: carried to the next wake
+        total = sum(self.lost.values())
+        parts = ", ".join(f"{n} {kind}" for kind, n in sorted(self.lost.items(), key=lambda x: -x[1]))
+        since = self.start_date or game_date
+        alert = L.make_alert("planes_lost", 2, me,
+                             f"{total} planes lost since {since} ({parts}), hour by hour",
+                             game_date, f"planes_lost_sum:{me}:{since}:{game_date}")
+        self.last_wake = day
+        self._reset(day, (game_date or "")[:10])
+        return [alert]
 
 
 # --- the hourly sensor (mod file llm_bridge_air.txt) --------------------------------------------
