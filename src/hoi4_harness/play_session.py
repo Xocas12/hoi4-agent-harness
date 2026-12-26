@@ -605,6 +605,10 @@ class Session:
             # The person's playset (wave 3d): prepare kept their mods, in their order, and put
             # llm_bridge last, and it built the playset files for exactly those mods.
             line = "built by prepare"
+        # #699: the AI mod's static strategies are allowed for this session's LLM countries only
+        from . import ai_allowed
+
+        ai_allowed.restrict(self.mod_dir, self.ais, replace=True)
         entries, folders = enabled_mod_dirs(self.user_dir)
         self.mod_folders = [f for f in folders if f.is_dir()]
         if stale(self.mod_dir, self.user_dir):

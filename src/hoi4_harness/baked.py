@@ -765,6 +765,11 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
+        # #699: the static strategies are allowed for the harness countries only (this one
+        # added to the ones an earlier install of the session named)
+        from . import ai_allowed
+
+        written += ai_allowed.restrict(mod_dir, [tag.upper()])
         if strong is not None:
             # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
             # config every harness country runs (modgen.mailbox_config)
