@@ -20,7 +20,7 @@ Limits (docs/llm-control-design.md), held here and nowhere else:
   fight for it: ``outcomes`` reports it, and the mod-route steering (front_orders ``withdraw``,
   ``thin``, ``reinforce``) is what makes the AI's allocator agree with the move;
 * nothing here pauses the game or changes its speed: the only commands it can build are the two
-  in ``COMMANDS``.
+  in ``COMMANDS``, and the route's ``save_now`` posts ``CAutosave`` (#639).
 
 The caps are kept in ``<run_dir>/micro_budget.json``, so a restart inside an hour does not
 start a second budget, and the hour only moves forward (``HourBudget``). An order over a limit
@@ -49,6 +49,8 @@ NAME = "tactical"
 REDEPLOY, MOVE = "redeploy", "move"
 #: order kind -> the command class it is posted as. The controller builds nothing else.
 COMMANDS = {REDEPLOY: "CStrategicRedeploymentCommand", MOVE: "CMoveCommand"}
+#: The one other command the route posts: an autosave, so a fresh save names the divisions (#639).
+SAVE_COMMAND = "CAutosave"
 #: Intent actions that carry unit orders (the rest are postures the game's AI carries out).
 UNIT_ACTIONS = ("move", "pull_back")
 #: Seconds channel_post waits for the DLL's ack line.
@@ -312,7 +314,8 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
                   layouts: dict | None = None,
                   sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic,
-                  why: Callable[[], str | None] | None = None) -> Callable[[dict], object]:
+                  why: Callable[[], str | None] | None = None,
+                  saves: Path | None = None) -> Callable[[dict], object]:
     """The command route of the ``fronts`` kind: ``route(order) -> baked.Delivered`` over a
     cmdchannel.CommandChannel. ``live`` and ok: the session took the command; ``guard``: the
     command's own validity check refused it; ``plan``: the route cannot carry it (not ready, a
@@ -323,7 +326,13 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
     what a play-ai session has: the DLL is attached when the game has settled, and again after a
     relaunch). ``why()`` says why that callable gave None. ``route.why_not()`` is the reason no
     unit order can go out now (None when one can), asked by the front desk before it promises
-    the model direct orders."""
+    the model direct orders.
+
+    ``route.saves`` is the folder the game writes its saves to (None: not known), and
+    ``route.save_now()`` asks the game for an autosave over the same channel (``CAutosave``,
+    confirmed in the rig: ``autosave.hoi4`` within about 2 s, also while paused). The front desk
+    reads the own divisions from such a save when no fresh one is on disk (#639, own_units.py).
+    It is not a unit order and does not count against the caps; it never pauses the game."""
     from .. import cmdchannel
     from ..baked import Delivered
 
@@ -383,7 +392,16 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
             return "the command DLL in the game is not ready (signatures unmatched or no ready line)"
         return None
 
+    def save_now() -> int:
+        """Post ``CAutosave`` (flag 1) and return its sequence number; NotReady or ValueError
+        when it cannot be sent. The ack is not waited for: the save on disk is the answer."""
+        built = cmdchannel.recipe_for(SAVE_COMMAND, layouts=layouts, allow_static=allow_static,
+                                      flag=1)
+        return resolve().post(built)
+
     route.why_not = why_not
+    route.save_now = save_now
+    route.saves = Path(saves) if saves is not None else None
     return route
 
 
