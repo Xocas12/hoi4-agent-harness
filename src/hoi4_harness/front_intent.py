@@ -130,6 +130,9 @@ class Intent:
     source_inside: bool | None = None
     #: Division key -> how often the game refused its order (given up at tactical.MAX_TRIES).
     tries: dict[str, int] = field(default_factory=dict)
+    #: The divisions whose strategic redeployment the game's own check refused (#660). Once one
+    #: is refused the intent's orders go as ``CMoveCommand`` to the same province: a march.
+    march: list[str] = field(default_factory=list)
     #: The set_front_order posts made for it: ``[{"state", "order", "channel", "text"}]``, and
     #: ``item``, the live queue's id, for a post that was queued.
     posts: list[dict] = field(default_factory=list)
@@ -315,6 +318,8 @@ class FrontDesk:
         self._inbox_lock = threading.Lock()
         #: wall time of the last look in deliver.jsonl for answers the listener missed
         self._log_look: float | None = None
+        #: item id -> the queue's answer, the newest KEEP_ANSWERS (#660)
+        self._answers: dict[str, object] = {}
         #: Why there is no command route when the DLL is not the reason (#549): the session has
         #: the DLL but no unit route was asked for. None: the DLL is missing (NO_DLL is said).
         self.no_route = no_route
@@ -599,6 +604,7 @@ class FrontDesk:
         except OSError:
             return
         from .baked import Delivered
+        from .live_queue import same_as
 
         found = []
         for line in data.splitlines():
@@ -613,6 +619,9 @@ class FrontDesk:
             why = str(row.get("why") or "")
             if row["channel"] == "superseded":
                 out = Delivered("superseded", True, text=why)
+                # the same order queued again (#660): its item's answer is further down the log
+                if same_as(why):
+                    wanted.add(same_as(why))
             elif row.get("ok"):
                 out = Delivered("live", True, text="went live (deliver.jsonl)")
             else:
@@ -623,33 +632,63 @@ class FrontDesk:
             with self._inbox_lock:
                 self._inbox.extend(found)
 
+    #: Answers kept for items no post names yet (#660): the same order's item can settle before
+    #: the drop that hands a post over to it is read. The newest this many are kept.
+    KEEP_ANSWERS = 256
+
     def _settle(self) -> list[Intent]:
-        """Apply the queue's answers to the posts they belong to; the intents touched."""
+        """Apply the queue's answers to the posts they belong to; the intents touched. A post
+        whose item was replaced by the very same order (another intent's identical post, #660)
+        follows the item that carries it on, and takes that item's answer when it comes, or when
+        it came already."""
+
         self._from_log()
         with self._inbox_lock:
             inbox, self._inbox = self._inbox, []
         touched: list[Intent] = []
+        answers = self._answers
         for ident, out in inbox:
-            channel = getattr(out, "channel", None)
-            ok, pending = bool(getattr(out, "ok", False)), bool(getattr(out, "pending", False))
-            text = str(getattr(out, "text", "") or "")
+            answers[ident] = out
+            while len(answers) > self.KEEP_ANSWERS:
+                answers.pop(next(iter(answers)))
+        for ident, out in inbox:
             for intent in self.book.intents:
                 for p in intent.posts:
                     if p.get("item") != ident or p.get("channel") != "queued":
                         continue
-                    if channel == "live" and (ok or pending):
-                        # sent with no ack is kept as in the game (the delivery does the same)
-                        p.update(channel="live", ok=True, text=text)
-                    elif channel == "superseded":
-                        p.update(channel="superseded", ok=False,
-                                 text=f"{p['order']} at state {p['state']} dropped from the live "
-                                      f"queue ({text})")
-                    else:
-                        p.update(channel=channel, ok=False,
-                                 text=f"{p['order']} at state {p['state']} refused ({text})")
+                    self._apply(p, out)
+                    seen: set[str] = {ident}
+                    # handed over to the same order's item: take its answer if it is in already
+                    while p.get("channel") == "queued" and p["item"] not in seen \
+                            and p["item"] in answers:
+                        seen.add(p["item"])
+                        self._apply(p, answers[p["item"]])
                     if intent not in touched:
                         touched.append(intent)
         return touched
+
+    @staticmethod
+    def _apply(p: dict, out) -> None:
+        """One queue answer on the post ``p`` it belongs to."""
+        from .live_queue import same_as
+
+        channel = getattr(out, "channel", None)
+        ok, pending = bool(getattr(out, "ok", False)), bool(getattr(out, "pending", False))
+        text = str(getattr(out, "text", "") or "")
+        if channel == "live" and (ok or pending):
+            # sent with no ack is kept as in the game (the delivery does the same)
+            p.update(channel="live", ok=True, text=text)
+        elif channel == "superseded" and same_as(text):
+            # the very same order at the same state replaced it: it is still in the queue, so
+            # the post waits for that item, and is not lost (#660)
+            p.update(item=same_as(text), text=f"{p['order']} at state {p['state']} queued again "
+                                              f"by the same order (item {same_as(text)})")
+        elif channel == "superseded":
+            p.update(channel="superseded", ok=False,
+                     text=f"{p['order']} at state {p['state']} dropped from the live queue ({text})")
+        else:
+            p.update(channel=channel, ok=False,
+                     text=f"{p['order']} at state {p['state']} refused ({text})")
 
     def _change(self, intent: Intent, before: tuple, hour: int | None) -> None:
         """One ``intent`` row when its route or what it waits for changed since ``before``."""

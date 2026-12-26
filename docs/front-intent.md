@@ -157,6 +157,48 @@ observer game:
   Whether `thin` plus `reinforce` beside the unit orders keeps them there is not measured yet
   (the pairing check below is how), and neither is the controller against the plain AI (#304).
 
+### The same steering from two intents, and the queue's order (#660)
+
+Two moves into one state both post `reinforce` there. The live queue keeps one item per state
+for `set_front_order`, so the second post replaces the first while both are queued. When the two
+are the same order, the queue's drop says so (`... still queued (same_as <item>)`, also in
+`deliver.jsonl`), and the first intent waits for that item instead of going to the mod route: it
+is the same order at the same state, still on its way. A different order at the state (a `clear`,
+a `thin`) still sends the older intent to the mod route.
+
+`set_front_order` goes ahead of every other queued order (`live_queue.PRIORITY_ORDERS`), first
+in first out among front orders, condition probes last as before. After a load in rehearsal 10
+the queue held about 47 items, mostly diplomacy answers, and a front intent's steering waited
+304 s, 3.5 game days, behind them, with its unit orders waiting on that steering. This covers the
+model's own `set_front_order` posts too: they are front steering as well, and nothing else in the
+queue depends on going before a front order.
+
+### Unit orders that do not hold (#660, not changed)
+
+The three divisions i3 marched from state 66 to 86 on 1942-07-24 were in states 65, 68 and 56 on
+1942-09-01, none at 86, with `thin` at 66 and `reinforce` at 86 live the whole time. That save has
+all three on `move_priority=front_order`, in combat in August, and in other armies than on 07-19
+(Army 6 and Army 10 then, Army 15 and Army 7 by September): the game's AI regrouped its armies and
+took them back. A `CMoveCommand` is one player order; the division stays in its army, and the
+army's front order is what the allocator follows. The steering moves the allocator's wish
+between fronts, it does not move a division between armies.
+
+Two leaf changes were weighed and not made:
+
+- Re-ordering a division a later save shows away from the destination. The desk only knows where
+  a division stands when it reads a save, and a fresh one every few game days means asking the
+  game for a 75 MB autosave about once a minute for the whole hold. Telling "left after it
+  arrived" from "still on the way" needs a save while it is there. And a re-order is again one
+  player order against the army's front order, which is what took it back the first time.
+- Putting the moved divisions under the destination front's army. That is the lever the reading
+  points at, and it is `COrderAssignCommand` (an existing army, its handle at +0x40) or
+  `COrderGroupCommand` (a new army in a theatre): both `static`, neither posted, and the second
+  crashed the game once (#537). It needs the rig steps of #537 first.
+
+Whether the marches of #660 hold is the live measurement of #660 clause (d): at least 10 unit
+orders acked `posted=1`, `tactical.outcomes` after 1 and 14 game days, against the mod route alone
+and no intent, from the same save.
+
 ## Limits
 
 - At most 10 unit orders per in-game hour per country.
@@ -168,6 +210,10 @@ observer game:
 - An intent orders only the divisions that stood at its source when it was given, each once. Two
   intents never order the same division. The same intent given again changes nothing.
 - An order over a limit waits for a later hour.
+- A strategic redeployment the game's own check refuses is asked again in a later hour as a
+  `CMoveCommand` to the same province, and the intent's other orders go that way too (#660;
+  [unit-commands.md](unit-commands.md#why-the-redeployment-was-refused-660)). The refusal counts
+  as one of the division's three tries.
 - A refusal by the game's own check is recorded as the game's, is not asked again that hour, goes
   behind the divisions not yet tried, and is given up after three refusals.
 - A post with no ack counts as given: the game may have run it, so it is not sent twice.

@@ -14,8 +14,15 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
   target, for the kinds where a later order replaces an earlier one) replaces the one waiting;
   an order that adds up (construction, a province building, an operative, a diplomatic act, a
   second directive on the same target) never replaces anything.
+  When the newer order is the same order (same name, same arguments), the drop says so and names
+  the item that carries it on (``same_as``): whoever waited for the old item waits for that one
+  (#660, front_intent.FrontDesk).
 * Orders go before condition probes (live_rules), and one op is in flight at a time: the drainer
   posts, waits for the ack (memchannel.Session.post, at most ``timeout_s``), then the next.
+* Front orders (``PRIORITY_ORDERS``: ``set_front_order``) go ahead of the other orders, first in
+  first out among themselves (#660). After a load the queue held about 47 items, mostly
+  diplomacy answers, and a front intent's steering waited 304 s (3.5 game days) behind them,
+  while its unit orders waited for that steering.
 * What happened to each item goes to the ``settle`` callback (baked.Delivery): it logs the row,
   updates the plan and tells the model.
 """
@@ -32,6 +39,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 QUEUE_FILE = "live_queue.jsonl"
+#: Orders that go ahead of the other queued orders (#660): the steering a front intent's unit
+#: orders wait for. A diplomacy or production answer a few game days late costs little; a front
+#: order that late leaves divisions where the model said they should not stand.
+PRIORITY_ORDERS = ("set_front_order",)
+#: The drop reason of an item replaced by the very same order: ``... (same_as <item id>)``.
+SAME_AS = "same_as"
 #: Seconds the drainer sleeps between looks while the channel is not ready or the queue is empty.
 IDLE_S = 0.2
 #: Seconds before a transient failure is retried.
@@ -92,6 +105,22 @@ def supersede_key(order: dict) -> str:
     # Anything else may add up (two identical queue_construction orders are two factories, two
     # recruit_operative orders two agents): it is never replaced, so its key is its own.
     return f"{name}|{uuid.uuid4().hex}"
+
+
+def same_as(why: str) -> str | None:
+    """The item id a drop reason says carries the same order on, or None (a different order
+    replaced it). Read by whoever followed the dropped item, also from deliver.jsonl's ``why``."""
+    text = str(why or "")
+    mark = f"({SAME_AS} "
+    at = text.rfind(mark)
+    if at < 0:
+        return None
+    ident = text[at + len(mark):].split(")", 1)[0].strip()
+    return ident if ident.isalnum() else None
+
+
+def _urgent(item: Item) -> bool:
+    return item.kind == "order" and str((item.order or {}).get("name")) in PRIORITY_ORDERS
 
 
 def clear(run_dir: Path | None) -> None:
@@ -166,12 +195,16 @@ class LiveQueue:
     # --- adding --------------------------------------------------------------------------------
 
     def put(self, item: Item) -> Item:
-        """Queue ``item`` (orders before probes; a waiting item with the same key is replaced)."""
+        """Queue ``item`` (front orders first, then the other orders, then probes; a waiting item
+        with the same key is replaced)."""
         item.t = item.t or self.clock()
         with self._lock:
             replaced = [i for i in self.items if i.key == item.key and i.kind == item.kind]
             self.items = [i for i in self.items if i not in replaced]
-            if item.kind == "order":
+            if _urgent(item):
+                at = next((n for n, i in enumerate(self.items) if not _urgent(i)), len(self.items))
+                self.items.insert(at, item)
+            elif item.kind == "order":
                 at = next((n for n, i in enumerate(self.items) if i.kind != "order"), len(self.items))
                 self.items.insert(at, item)
             else:
@@ -179,7 +212,11 @@ class LiveQueue:
             self.done[item.id] = threading.Event()
             self._save()
         for old in replaced:
-            self.on_drop(old, f"replaced by a later {item.key.split('|')[0]} order")
+            name = item.key.split("|")[0]
+            why = f"replaced by a later {name} order"
+            if old.kind == "order" and old.order == item.order:
+                why = f"replaced by the same {name} order, still queued ({SAME_AS} {item.id})"
+            self.on_drop(old, why)
             event = self.done.get(old.id)
             if event is not None:
                 event.set()
