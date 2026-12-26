@@ -537,9 +537,9 @@ def cannot_do_text() -> str:
     for lever in LEVERS:
         if lever["reach"] == "none":
             lines.append(f"- {lever['lever']}: {lever['why']}.")
-    lines.append("- assign_army_front (drawing an army's front line) is a mouse action, offered only "
-                 "in sovereign mode where the model owns the country; otherwise the game's AI draws "
-                 "the fronts and the postures steer it.")
+    # #690: no click route exists since #568, so the model is not offered one here.
+    lines.append("- assign_army_front (drawing an army's front line): no route reaches it; the "
+                 "game's AI draws the fronts and the postures steer it.")
     return "\n".join(lines) + "\n"
 
 
