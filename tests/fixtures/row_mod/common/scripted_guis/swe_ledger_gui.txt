@@ -1,0 +1,25 @@
+scripted_gui = {
+	SWE_ledger_gui = {
+		context_type = player_context
+		window_name = "SWE_ledger_window"
+		visible = {
+			original_tag = SWE
+		}
+		dynamic_lists = {
+			swe_partner_grid = {
+				array = global.SWE_partners
+				entry_container = SWE_partner_entry
+				change_scope = yes
+			}
+			swe_debt_grid = {
+				array = SWE_debts
+				entry_container = SWE_debt_entry
+				value = debt
+				index = slot
+			}
+			swe_rumour_grid = {
+				entry_container = SWE_rumour_entry
+			}
+		}
+	}
+}

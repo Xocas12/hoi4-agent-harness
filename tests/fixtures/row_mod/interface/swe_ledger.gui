@@ -1,0 +1,39 @@
+guiTypes = {
+	containerWindowType = {
+		name = "SWE_ledger_window"
+		instantTextboxType = {
+			name = "swe_ledger_total_text"
+			text = "Total: [?SWE_ledger_total]"
+		}
+		gridBoxType = {
+			name = "swe_partner_grid"
+		}
+		gridBoxType = {
+			name = "swe_debt_grid"
+		}
+		gridBoxType = {
+			name = "swe_rumour_grid"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_partner_entry"
+		instantTextboxType = {
+			name = "swe_partner_trust_text"
+			text = "[?THIS.SWE_trust]"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_debt_entry"
+		instantTextboxType = {
+			name = "swe_debt_text"
+			text = "SWE_debt_text"
+		}
+	}
+	containerWindowType = {
+		name = "SWE_rumour_entry"
+		instantTextboxType = {
+			name = "swe_rumour_text"
+			text = "[?THIS.SWE_rumour_weight]"
+		}
+	}
+}
