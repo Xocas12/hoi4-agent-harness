@@ -602,11 +602,14 @@ def tag_rows(index, tag: str) -> list[Item]:
 
 
 def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
-                   refused: list[str] | None = None) -> dict[str, str]:
+                   refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
     """``rel path -> text``: the copy of every file that holds a row of ``tags``' tables, with
     every steerable entry of the file gated (the same copy for any set of tags), first line
     :data:`HEADER`; and :data:`DISPATCH_FILE`. ``refused`` collects the files that could not be
-    patched (their weights stay the game's own)."""
+    patched (their weights stay the game's own). Only ``kinds`` get copies (#641: a domain the
+    control profile leaves to the game's AI, or an AI mod, gets none, so that mod's files
+    stand); ``plans`` False leaves the strategy plan copies out (they serve the focus pick only).
+    The row numbering and the dispatch cover every kind whatever is copied."""
     catalog = build(index)
     tags = list(tags)
     wanted = {(i.kind, i.file) for t in tags for i in tag_rows(index, t) if i.kind in kinds}
@@ -627,7 +630,7 @@ def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                                "weights stay the game's own")
             continue
         out[rel] = with_header(patched)
-    if "focus" in kinds:
+    if "focus" in kinds and plans:
         out.update(plan_files(index))      # #477: the LLM's pick outranks a historical focus list
     out[DISPATCH_FILE] = dispatch_text(catalog)
     return out
@@ -774,7 +777,8 @@ def write_rows(mod_dir: Path, index, tags: Iterable[str]) -> Path:
     return path
 
 
-def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None = None) -> list[Path]:
+def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None = None,
+            kinds: Sequence[str] = KINDS, plans: bool = True) -> list[Path]:
     """Write the patched copies, the dispatch effect and the row table into ``mod_dir``, and turn
     the op on for this playset (:func:`bind_index`, :func:`mark_installed`). Call before
     ``mb_ops.install_live``, under the same install lock, and before the game starts (the game
@@ -786,7 +790,7 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     the new install does not produce (another set of tags, a changed playset) is removed."""
     tags = [str(t).upper() for t in tags]
     root = Path(mod_dir)
-    files = generate_files(index, tags, refused=refused)
+    files = generate_files(index, tags, kinds, refused=refused, plans=plans)
     written = []
     for rel, text in files.items():
         path = root / rel
