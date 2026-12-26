@@ -191,12 +191,17 @@ def resolve(cat, tag: str, kind: str, args: dict) -> tuple[SurfaceItem, str | No
         if kind_of == "state" and not item.targets and not target.isdigit():
             # a state named by its name or key (the selection a person clicks on the map)
             found = index.resolve_state(target) if hasattr(index, "resolve_state") else None
+            states = getattr(index, "states", None) or {}
+            folded = target.strip().lower()
+            if sum(1 for s in states.values() if folded in (s.name.lower(), s.key.lower())) > 1:
+                found = None        # two states share the name (resolve_state takes the first)
             if found is None:
                 raise PressError(f"{item.id} targets a state: give its state id or one state's "
                                  f"name ({target!r} names none, or more than one)")
             target = str(found.id)
         target = target.upper() if not target.isdigit() else target
-        if item.targets and target not in item.targets:
+        dynamic = any(c.label == "target_in_list" and "original_tag" in c.script for c in item.guard)
+        if item.targets and target not in item.targets and not (dynamic and _TAG.match(target)):
             raise PressError(f"{target} is not one of {item.id}'s targets ({', '.join(item.targets)})")
         if kind_of == "state" and not item.targets:
             states = getattr(index, "states", None)
@@ -374,8 +379,12 @@ def guarded(item: SurfaceItem, tag: str, *, tgt: str | None = None, in_row: bool
         script = c.script
         if c.label == "target_in_list" and tgt and not tgt.startswith("var:") and item.targets:
             kept = [t for t in item.targets if t.isdigit() == state_tgt]
-            script = "OR = { " + " ".join(f"state = {t}" if t.isdigit() else f"tag = {t}"
+            word = "original_tag" if "original_tag" in c.script else "tag"
+            script = "OR = { " + " ".join(f"state = {t}" if t.isdigit() else f"{word} = {t}"
                                           for t in kept) + " }" if kept else "always = no"
+        if c.label == "target_in_array" and state_tgt:
+            # a state in the array is tested by its id (tag is a country trigger, #648)
+            script = script.replace(f"tag = {TARGET}", f"state = {TARGET}")
         clauses.append((c.label, script, c.scope))
     clauses += takes
     if item.cost.command_power > 0 and not any(lab == "cost.command_power" for lab, _s, _c in clauses) \

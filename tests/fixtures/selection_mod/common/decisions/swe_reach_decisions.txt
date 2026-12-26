@@ -1,0 +1,36 @@
+SWE_reach_category = {
+	SWE_court_ally = {
+		target_array = allies
+		target_trigger = { FROM = { has_government = democratic } }
+		complete_effect = { add_political_power = 5 }
+	}
+	SWE_garrison_controlled = {
+		target_array = controlled_states
+		target_trigger = { FROM = { is_capital = no } }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_rally_exiles = {
+		targets = { GER }
+		targets_dynamic = yes
+		complete_effect = { add_political_power = 5 }
+	}
+	SWE_fortify_owned = {
+		state_target = any_owned_state
+		target_trigger = { FROM = { is_coastal = yes } }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_survey_any = {
+		state_target = yes
+		target_trigger = { FROM = { is_capital = no } }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_capital_of_target = {
+		target_array = allies
+		target_trigger = { FROM.capital = { is_coastal = yes } }
+		complete_effect = { add_stability = 0.01 }
+	}
+	SWE_dynamic_no_list = {
+		targets_dynamic = yes
+		complete_effect = { add_stability = 0.01 }
+	}
+}

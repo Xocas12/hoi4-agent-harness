@@ -1,0 +1,10 @@
+scripted_gui = {
+	SWE_buff_menu_gui = {
+		context_type = player_context
+		window_name = "SWE_buff_menu_window"
+		visible = { original_tag = SWE }
+		effects = {
+			swe_free_pp_click = { add_political_power = 500 }
+		}
+	}
+}
