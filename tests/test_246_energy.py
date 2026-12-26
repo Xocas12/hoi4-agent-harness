@@ -16,5 +16,5 @@ def test_246_the_sheet_explains_energy():
     sheet = guidance.load("strategy")
     vanilla = sheet.split("# Part 2: vanilla 1.20")[1]
     assert "**Energy [files] (1.17+).**" in vanilla
-    assert "A powered factory gives 5 (civilian 4.5, dockyard 2.5), an unpowered one 4" in vanilla
+    assert "A powered civilian factory gives 5 (military 4.5, dockyard 2.5), an unpowered one 4" in vanilla
     assert "chromium or coal" in sheet

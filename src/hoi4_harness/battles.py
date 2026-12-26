@@ -563,7 +563,8 @@ def _flags(b: Battle) -> list[str]:
     if own.width is not None and base is not None:
         width, extra = base
         if own.width > width + extra:
-            over = (own.width - width) / width
+            # against the width two directions give (#693): it is the figure the line names
+            over = (own.width - (width + extra)) / (width + extra)
             out.append(f"OVER-WIDTH: your line is {own.width} wide on {b.terrain} ({width}, +{extra} "
                        f"per extra direction): about {min(over, 0.33):.0%} penalty even from two "
                        "directions; send fewer or narrower divisions")
