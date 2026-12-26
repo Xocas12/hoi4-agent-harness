@@ -3321,7 +3321,8 @@ class Responder:
                 return self._plan_job(job)
             if hold.mark_fn is None:
                 hold.mark_fn = self.mark
-            pace.begin(hold, "; ".join(job.reasons[:2])[:160], urgent=_urgent(job.alerts))
+            pace.begin(hold, "; ".join(job.reasons[:2])[:160],
+                       urgent=_urgent(getattr(job, "alerts", ())))
             try:
                 return self._plan_job(job)
             finally:
