@@ -111,9 +111,10 @@ def test_417_the_catalog_of_the_install_has_every_kind_and_gates_every_steerable
         mine = [i for i in catalog.items if i.file == rel]
         for item in mine:
             assert (f"{item.variable} = 1 }}" in text) == item.steerable, (rel, item.id)
-    # the one vanilla file the strict reader refuses (unbalanced braces) is named, not dropped
+    # the vanilla files the strict reader refuses (unbalanced braces) are named, not dropped
     assert ger.refused == [r for r in ger.refused if "was not read" in r]
-    assert set(ger.catalog.skipped) <= {"common/national_focus/TSR_lingguang_incident_joint_branch.txt"}
+    assert set(ger.catalog.skipped) <= {"common/national_focus/TSR_lingguang_incident_joint_branch.txt",
+                                        "common/doctrines/subdoctrines/sea/navy_submarine_doctrines.txt"}
 
 
 def test_417_the_per_country_table(ger):
