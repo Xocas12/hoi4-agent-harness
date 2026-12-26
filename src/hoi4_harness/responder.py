@@ -3852,9 +3852,11 @@ class Responder:
         try:
             from . import air_page, dlc_page, navy_page, spy_page
 
+            # small hourly plane losses are summed, not a wake each (rehearsal 10)
+            tally = self.__dict__.setdefault("_air_losses", air_page.LossTally())
             for line in lines:
                 out += navy_page.alerts_from_line(line, self.tag, date)
-                out += air_page.alerts_from_line(line, self.tag, date)
+                out += air_page.alerts_from_line(line, self.tag, date, tally=tally)
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
