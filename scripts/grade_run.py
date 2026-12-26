@@ -3,7 +3,7 @@
     python scripts/grade_run.py <session folder> [--game-log PATH] [--error-log PATH]
         [--dll-log PATH] [--start-save PATH] [--saves PATH ...] [--dlc-load PATH]
         [--probe-pytest PATH ...] [--probe-results PATH ...] [--only #544,#481]
-        [--md OUT.md] [--json OUT.json]
+        [--md OUT.md] [--json OUT.json] [--span launch|all]
 
 The session folder is play-ai's ``play-<me>-vs-<ais>`` (``session.json``, ``chat.jsonl``,
 ``<tag>/timeline.jsonl`` ...). game.log, error.log and the DLL's ``llmb_cmd*.log`` are found next
@@ -39,23 +39,34 @@ def main(argv=None) -> int:
     ap.add_argument("--md", type=Path, help="write the markdown table here")
     ap.add_argument("--json", type=Path, help="write the verdicts as JSON here")
     ap.add_argument("--heading", default=None, help="a heading for the markdown table")
+    ap.add_argument("--span", choices=("launch", "all"), default="launch",
+                    help="launch (default): only the rows this launch of play-ai wrote, from "
+                         "session.json's start (a leg continued in an earlier session's folder); "
+                         "all: every row in the folder")
     args = ap.parse_args(argv)
+    try:                        # a Windows console's code page cannot print every place name
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     if not args.run.is_dir():
         print(f"grade_run: {args.run} is not a folder", file=sys.stderr)
         return 2
     run = RG.Run(args.run, game_log=args.game_log, error_log=args.error_log, dll_log=args.dll_log,
                  start_save=args.start_save, saves=args.saves, dlc_load=args.dlc_load,
-                 probe_pytest=args.probe_pytest, probe_results=args.probe_results)
+                 probe_pytest=args.probe_pytest, probe_results=args.probe_results,
+                 span=args.span)
     if run.missing():
         print("grade_run: not a file (a typo would read as a clean log): " + ", ".join(run.missing()),
               file=sys.stderr)
         return 2
     results = RG.grade(run, args.only.split(",") if args.only else None)
     print(f"session {run.folder}\n  game.log {run.game_log}\n  error.log {run.error_log}\n"
-          f"  dll log {run.dll_log}\n  dlc_load {run.dlc_load}\n  start save {run.start_save}\n")
+          f"  dll log {run.dll_log}\n  dlc_load {run.dlc_load}\n  start save {run.start_save}\n"
+          f"  span {run.span_text()}\n")
     print(RG.render_text(results))
     if args.md:
-        args.md.write_text(RG.render_md(results, args.heading), encoding="utf-8")
+        args.md.write_text(RG.render_md(results, args.heading) + f"\nSpan graded: {run.span_text()}.\n",
+                           encoding="utf-8")
         print(f"\nwrote {args.md}")
     if args.json:
         args.json.write_text(json.dumps(RG.as_json(results), indent=2), encoding="utf-8")
