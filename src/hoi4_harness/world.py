@@ -1036,7 +1036,9 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
     for tag, country in world.countries.items():
         if tag == me:
             continue
-        near = [d for d in country.divisions if d.province in seen]
+        # A division in a sea province is on transports: a player sees the convoy's ships, not
+        # the divisions aboard (#704).
+        near = [d for d in country.divisions if d.province in seen and not at_sea(d, layer)]
         if near:
             contact[tag] = near
         foreign[tag] = _foreign(world, country, near, intel.get(tag) or Intel(
@@ -1069,6 +1071,15 @@ def picture(world: World, me: str, intel: dict[str, Intel], layer) -> Picture:
     pic.conditions = C.assess(world, me, layer, fighting)
     pic.fighting = set(fighting)
     return pic
+
+
+def at_sea(division: Division, layer) -> bool:
+    """Whether ``division`` stands in a sea province (map/definition.csv type ``sea``), that is, on
+    transports. Without the map, the save reader's ``ocean`` terrain says the same (#704)."""
+    info = layer.provinces.get(division.province) if layer is not None else None
+    if info is not None:
+        return getattr(info, "kind", "") == "sea"
+    return division.terrain == "ocean"
 
 
 def _foreign(world: World, country: CountryPicture, near: list[Division], intel: Intel) -> dict:
