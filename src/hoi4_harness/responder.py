@@ -4125,6 +4125,12 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
+        # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
+        # finishes before the delivery it sends through closes. Both waits are bounded.
+        for name in ("_consumer", "_commit_thread"):
+            thread = getattr(self, name, None)
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(1.0)
         try:
             self.delivery.close()
         except Exception:  # noqa: BLE001

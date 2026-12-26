@@ -10,10 +10,6 @@ import time
 THREAD_GRACE_S = 1.0
 
 
-class ThreadLeftRunning(UserWarning):
-    """A test ended with a harness thread of its own still running (#604)."""
-
-
 def harness_thread(thread: threading.Thread) -> bool:
     """A thread running harness code: its target (or the object a bound target belongs to, or the
     Thread subclass itself) comes from hoi4_harness."""
@@ -31,3 +27,22 @@ def threads_left(before: set, grace_s: float = THREAD_GRACE_S) -> list:
     for thread in left:
         thread.join(max(0.0, deadline - time.monotonic()))
     return [t for t in left if t.is_alive()]
+
+
+def _names(threads) -> str:
+    return ", ".join(f"{t.name} ({getattr(t, '_target', None)!r})" for t in threads)
+
+
+def complaint(nodeid: str, left: list) -> str | None:
+    """Why the test ``nodeid`` fails for the threads ``left`` running after it, or None. A
+    non-daemon thread would hold the process open at exit; a daemon thread running harness code
+    runs on into the next tests (#604, #607). Other daemon threads (a library's pool) pass."""
+    blocking = [t for t in left if not t.daemon]
+    if blocking:
+        return (f"{nodeid} left non-daemon threads running: {_names(blocking)}; "
+                "stop or join them in the test's teardown")
+    harness = [t for t in left if harness_thread(t)]
+    if harness:
+        return (f"{nodeid} left harness threads running: {_names(harness)}; "
+                "stop them in the test's teardown")
+    return None

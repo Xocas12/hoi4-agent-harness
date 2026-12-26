@@ -271,6 +271,11 @@ class LiveQueue:
             self._thread.start()
         return self
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 1.0) -> None:
+        """Stop the drainer; wait up to ``wait`` seconds for it to end (an item in flight to the
+        game is not cut short: the thread ends once that send returns)."""
         self._stop.set()
         self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(wait)

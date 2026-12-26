@@ -506,8 +506,12 @@ def test_481_negative_the_tool_is_refused_where_it_is_not_offered():
     out = _host().call("game_clock", {"action": "pause"})
     assert out.is_error and "a person owns the game clock" in out.text
     # the server lists it by the same switch
-    assert "game_clock" not in {t["name"] for t in tools.ToolServer(_host()).answer(
-        {"token": "x", "list": True}).get("tools", [])}
+    server = tools.ToolServer(_host())
+    try:
+        listed = server.answer({"token": "x", "list": True}).get("tools", [])
+    finally:
+        server.close()                  # its serving thread ends with the test (#604)
+    assert "game_clock" not in {t["name"] for t in listed}
     # and a Clock that is the person's refuses even if a tool object were made for it
     game = FakeGame()
     tool = ClockTool(Clock(channel(game), clock.PLAYER), "GER", Path("unused"))
