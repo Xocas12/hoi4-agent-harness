@@ -568,23 +568,3 @@ SECTOR_TOOL = {
             "type": "object", "minProperties": 1,
             "additionalProperties": {"type": "string", "enum": list(SECTOR_POSTURES)}}}},
 }
-
-
-def compile_sector_postures(tag: str, model, postures: dict) -> dict:
-    """``{accepted, pp_cost, lines, effect, pairs}`` or ``{refused, reason}``: the shape of Track
-    2's ``compile_fn``. ``effect`` is the inbox / live-channel script; ``pairs`` the (state, order)
-    pairs for front_orders.Standing.record after the game confirms."""
-    if not isinstance(postures, dict) or not postures:
-        return {"refused": True, "reason": "postures must map at least one sector key to a posture"}
-    bad = {k: v for k, v in postures.items() if v not in SECTOR_POSTURES}
-    if bad:
-        return {"refused": True, "reason": f"not a posture: {bad}; one of {', '.join(SECTOR_POSTURES)}"}
-    try:
-        pairs = sector_orders(model, postures)
-    except ValueError as exc:
-        return {"refused": True, "reason": str(exc)}
-    if not pairs:
-        return {"refused": True, "reason": "those sectors have no states to flag"}
-    lines = [f"{key}: {posture}" for key, posture in postures.items()]
-    return {"accepted": True, "pp_cost": 0, "lines": lines, "pairs": pairs,
-            "effect": " ".join(effect(st, order, tag) for st, order in pairs)}

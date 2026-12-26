@@ -343,18 +343,21 @@ def test_554_the_view_reads_a_copy_as_its_reward():
     assert projects_raids.base_reward(HULL) == HULL
 
 
-def test_554_the_desk_and_the_tool_say_what_happens():
+def test_554_the_desk_says_what_happens_text_guard():
     source = inspect.getsource(decisions.Desk._ask_prototypes)
     assert "recorded, not enforced" not in source
     assert "can only come with the" in source and "already rolled is not changed" in source
     assert "not yet verified in a game" in source
+    generator = inspect.getsource(projects_raids)
+    assert "the split (#554)" in generator and "prototype_reward_option" in generator
+
+
+def test_554_the_tool_says_what_happens():
     description = hooks.ORDERS["prefer_prototype_option"].description
     assert "NOT STEERED" not in description and "can only come with this option" in description
     assert "Not yet verified in a game" in description
     assert "not yet verified" in projects_raids.PROJECT_ORDERS["prefer_prototype_option"]
     assert "complete_prototype_reward_option grants" in projects_raids.REFUSED["choose_prototype_reward"]
-    generator = inspect.getsource(projects_raids)
-    assert "the split (#554)" in generator and "prototype_reward_option" in generator
 
 
 @pytest.mark.skipif(not SP.exists(), reason="HOI4 1.20 install not present")

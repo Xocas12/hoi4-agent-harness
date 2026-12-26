@@ -289,10 +289,6 @@ def read_provinces(text: str, forts: dict[int, int] | None = None, ports: dict[i
     return controllers, points, logistics
 
 
-def read_controllers(text: str) -> dict[int, str]:
-    return read_provinces(text)[0]
-
-
 def read_templates(text: str) -> dict[str, dict[str, str]]:
     """country -> template id -> name."""
     return {tag: {k: v[0] for k, v in by_id.items()} for tag, by_id in _read_templates(text).items()}
@@ -2203,11 +2199,6 @@ def begin_campaign(log_path: Path | None, started: float | None = None) -> Campa
     global CAMPAIGN
     CAMPAIGN = Campaign(log_path, started)
     return CAMPAIGN
-
-
-def end_campaign() -> None:
-    global CAMPAIGN
-    CAMPAIGN = None
 
 
 def started_from(saved: str | None, loaded: str | None, slack: int = RELOAD_SLACK_DAYS) -> bool:

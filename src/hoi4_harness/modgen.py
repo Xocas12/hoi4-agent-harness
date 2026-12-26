@@ -1148,13 +1148,3 @@ def stubs() -> list[GeneratedFile]:
         GeneratedFile(MAILBOX_DISPATCH_TAGS_PATH, mailbox_dispatch_stub()),
         GeneratedFile(PC_PATH, pc_stub()),
     ]
-
-
-def write_stubs(mod_dir: Path) -> list[Path]:
-    written = []
-    for item in stubs():
-        target = Path(mod_dir) / item.path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(item.text, encoding="utf-8", newline="\n")
-        written.append(target)
-    return written

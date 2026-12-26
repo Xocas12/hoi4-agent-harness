@@ -338,11 +338,6 @@ class ClaudeSession:
                       "the rebuild waits for the running turn")
         return True
 
-    def mcp_status(self) -> dict[str, str]:
-        """``{server: status}`` from the init event (``connected``, ``failed``, ...)."""
-        return {str(s.get("name")): str(s.get("status")) for s in self.init.get("mcp_servers") or []
-                if isinstance(s, dict)}
-
     @contextlib.contextmanager
     def turn(self):
         """Hold the session for one turn whose prompt the caller builds for this very process (a

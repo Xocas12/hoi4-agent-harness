@@ -101,7 +101,7 @@ Wiki: https://hoi4.paradoxwikis.com/User_interface , https://hoi4.paradoxwikis.c
 ## 2. Map and map modes
 Wiki: https://hoi4.paradoxwikis.com/Map , https://hoi4.paradoxwikis.com/State , https://hoi4.paradoxwikis.com/Terrain , https://hoi4.paradoxwikis.com/Weather
 
-- [ ] Owner and controller of any state on the world map. SEE, political map. `world.read_states`/`read_controllers` hold them for every state, but no view answers for an arbitrary state (`view=state` gives `held_by` only for border states). Add owner/controller to `view=state`.
+- [ ] Owner and controller of any state on the world map. SEE, political map. `world.read_states`/`read_provinces` hold them for every state, but no view answers for an arbitrary state (`view=state` gives `held_by` only for border states). Add owner/controller to `view=state`.
 - [x] Border states facing own land: holder and terrain. SEE, map. `world.query view=borders`.
 - [ ] Terrain of any province (terrain map mode). SEE, terrain map mode. `mapdata.MapLayer.provinces[p].terrain` is loaded; show it in `view=state`.
 - [ ] Rivers, straits, crossings. SEE, map. `WorldObserver.crossings` exists for the live mode and is not in `OwnView`. Wire `rivers.py`/`crossings` into `OwnView.query`.

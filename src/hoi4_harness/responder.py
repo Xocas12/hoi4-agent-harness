@@ -82,7 +82,6 @@ from . import (
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date, log_hour
 from .chat_voice import (
     PLAYER_MAX_CHARS,
-    REPEAT_LINES,
     tidy,
 )
 from .frontreport import HISTORY_FILE as FRONT_HISTORY_FILE
@@ -2549,23 +2548,6 @@ class Responder:
         return ("\nSteps of that plan already under way or done (never speak of them as still to "
                 "come): " + "; ".join(done) + ".")
 
-    def _person_reads(self, to: str) -> bool:
-        """Whether the person can read a line to ``to``: to them, to global, or to a channel or
-        tag that is theirs."""
-        from .chat import _norm
-
-        if not self.person:
-            return False
-        to = _norm(str(to or ""))
-        if to in ("person", "global", "everyone", _norm(self.person)):
-            return True
-        if to.startswith(FACTION):
-            try:
-                return self.person in self.factions.members(to)
-            except (AttributeError, KeyError, TypeError):
-                return False
-        return False
-
     def _plan_talk(self, text: str, today=None) -> tuple[str, list[str]]:
         """``(reason, sentences)`` for a line that calls a war already under way, or a country
         already beaten, still to come (chat_facts.plan_talk, kind "stale"): a factual error.
@@ -2588,15 +2570,6 @@ class Responder:
         return (f'you spoke of "{stale[0][0]}" as still to come, but the State of the war shows '
                 f"it under way or done ({what}): say it as what is happening, or drop it",
                 [s for s, _t in stale])
-
-    def _person_ally(self) -> bool:
-        """Whether the person's country is in a faction with us."""
-        if not self.person:
-            return False
-        try:
-            return any(self.person in self.factions.members(c) for c in self.factions.of(self.tag))
-        except (AttributeError, KeyError, TypeError):
-            return False
 
     def _audience(self) -> str:
         who = []
@@ -2807,11 +2780,6 @@ class Responder:
 
     def _about_person(self, text) -> bool:
         return about_person(text, self.person)
-
-    def _own_recent(self) -> list[str]:
-        """This country's last REPEAT_LINES lines in the chat, to anyone (#350)."""
-        mine = [m.text for m in self.chat.log.messages() if m.frm == self.tag]
-        return mine[-REPEAT_LINES:]
 
     def _send_own(self, messages, replies_to, final: bool = False,
                   reply_ids: dict | None = None, facts: str | None = None,
@@ -3515,11 +3483,6 @@ class Responder:
         """Run the queued plan job in this thread (threaded=False, the tests)."""
         job = self._take_job()
         return self.plan_job(job) if job is not None else None
-
-    def wait_jobs(self, timeout: float = 30.0) -> None:
-        thread = self._job_thread
-        if thread is not None:
-            thread.join(timeout)
 
     def plan_job(self, job: Job) -> TurnResult:
         """One planning turn. The game clock is held from here until its orders are applied

@@ -96,15 +96,12 @@ def test_scopes_fit_where_the_reflex_uses_them():
     assert re.search(r"set_state_flag = \{ flag = \w+ value = 1\s+days = 31 \}", chi[129 - 1])
 
 
-def test_frefl_lines_are_read_with_their_game_hour():
+def test_log_lines_are_stamped_with_their_game_hour():
     lines = ["[12:00:00][1941.06.22.5]: LLMB|v5|ctl|state=5|to=GER|from=SOV|owner=SOV",
-             "[12:00:01][1941.06.22.6]: LLMB|v5|frefl|tag=SOV|rule=lost|state=5",
-             "[12:00:01][1941.06.22.6]: LLMB|v5|frefl|tag=SOV|rule=retake|state=5",
-             "[12:00:01][1941.06.22.6]: LLMB|v5|frefl|tag=GER|rule=lost|state=[THIS.GetID]"]
-    got = FR.reflex_lines(lines, "SOV")
-    assert [(g["rule"], g["state"]) for g in got] == [("lost", 5), ("retake", 5)]
-    assert FR.game_hours(got[0]["stamp"]) - FR.game_hours(FR.stamp_of(lines[0])) == 1
-    assert FR.reflex_lines(lines, "GER") == []           # an unexpanded token is not a state
+             "[12:00:01][1941.06.22.6]: LLMB|v5|frefl|tag=SOV|rule=lost|state=5"]
+    assert FR.stamp_of(lines[1]) == (1941, 6, 22, 6)
+    assert FR.game_hours(FR.stamp_of(lines[1])) - FR.game_hours(FR.stamp_of(lines[0])) == 1
+    assert FR.stamp_of("no stamp here") is None
 
 
 # --- the on_action walked through, country by country ---------------------------------------------

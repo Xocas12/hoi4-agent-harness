@@ -222,7 +222,7 @@ def test_361_no_rebuild_while_person_waiting(tmp_path, monkeypatch):
     assert len(ger.chat_session.months) == 1
 
 
-def test_361_baked_chat_starts_the_chat_thread():
+def test_361_baked_chat_starts_the_chat_thread_text_guard():
     assert "responder.start_chat()" in inspect.getsource(cli._baked_chat)
 
 

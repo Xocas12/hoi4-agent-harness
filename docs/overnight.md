@@ -262,7 +262,7 @@ The result goes to `launch-options.json` under `P<n>[-<args>]`:
 | p4 | `-continuelastsave -start_speed=5` (variant `auto_run`: `-auto_run=1`) | the stamped date advances at least 24 game hours. The run continues for up to a week of game time to measure game hours per second. |
 | p5 | `-start_tag=SOV` (variant `hands_off`) | a boot line for SOV at 1936.1.1 |
 | p6 | `-continuelastsave -nosound`, plus `nosound=yes` in the rig's settings (variants `setting`, `arg`) | the game booted and holds no Windows audio session. An unreadable audio API is INCONCLUSIVE. |
-| p7 | `-continuelastsave` | `probe_gui_reload.py prepare --mod-dir <rig mod>` before the launch, `poke --mod-dir ... --log-dir <rig>/hoi4user/logs --out <evidence>/p7.json --shots <evidence>/p7` after the boot, `clean` after the kill. PASS: a reload line for the GUI or the loc route; INCONCLUSIVE: no reload line (judge the screenshots); FAIL: errors on both. Not in the default `--probes`. |
+| p7 | `-continuelastsave` | `probe_gui_reload.py prepare --mod-dir <rig mod>` before the launch, `poke --mod-dir ... --log-dir <rig>/hoi4user/logs --out <evidence>/p7.json` after the boot, `clean` after the kill. PASS: a reload line for the GUI or the loc route; INCONCLUSIVE: no reload line (look at the game); FAIL: errors on both. Not in the default `--probes`. |
 
 The save's player tag is read to check P3, but it is never printed or written.
 

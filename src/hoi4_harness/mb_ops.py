@@ -1616,14 +1616,6 @@ def _stamp_tables(mod_dir: Path, tags: Sequence[str], index, written: Sequence[P
         stamp_json(path, stamp)
 
 
-def uninstall_live(mod_dir: Path) -> list[Path]:
-    from .modgen import write_live_config
-
-    removed = uninstall(mod_dir)
-    write_live_config(mod_dir, False)
-    return removed
-
-
 def load_installed(mod_dir: Path, tag: str | None = None) -> tuple[Tables, dict[str, dict]]:
     """The tables and op table an install wrote (``llmb_mb_tables_<TAG>.json`` when ``tag`` has
     one, else llmb_mb_tables.json)."""

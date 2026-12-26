@@ -402,19 +402,6 @@ def day(text) -> str:
     return str(text or "")
 
 
-def map_vision(intel) -> float:
-    """Map intel gained over a country at this army intel (MAP_INTEL_VISIBILITY_CUTOFFS): -50
-    below 10%, +50 from 60%; 0 when the table is not read."""
-    value = level(intel, "army")
-    gained = 0.0
-    if value is None:
-        return gained
-    for threshold, amount in load().map_cutoffs:
-        if value >= threshold:
-            gained = amount
-    return gained
-
-
 @contextmanager
 def tagging():
     """Wrap every ``show`` result in sentinels while the block runs (this thread)."""
