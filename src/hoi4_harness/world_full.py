@@ -898,10 +898,6 @@ def _note(intel: dict, tag: str, kind: str) -> str:
     return "no reading (???)" if value is None else f"{kind} intel {round(value * 100)}%"
 
 
-def _round5(value: float) -> int:
-    return int(round(value / 5.0) * 5)
-
-
 def view_faction(full: FullWorld, me: str, tag: str | None) -> dict:
     tag = (tag or me).upper()
     faction = full.faction_of(tag)

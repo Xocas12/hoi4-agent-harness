@@ -272,11 +272,6 @@ class Inbox:
                 return False
             self.sleep(poll_seconds)
 
-    def oldest_pending_age(self) -> float | None:
-        if not self.pending:
-            return None
-        return self.clock() - min(b.posted for b in self.pending)
-
 
 def default_mod_dir(user_dir: Path | None) -> Path | None:
     """The installed mod's folder under the game's user directory."""

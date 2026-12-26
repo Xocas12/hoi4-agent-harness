@@ -581,22 +581,6 @@ def _thread_priority(level: int, thread_id: int | None = None) -> bool:
         return False
 
 
-def _get_thread_priority() -> int | None:
-    """The calling thread's priority (Windows), or None."""
-    if os.name != "nt":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.GetCurrentThread.restype = wintypes.HANDLE
-    k.GetCurrentThread.argtypes = ()
-    k.GetThreadPriority.argtypes = (wintypes.HANDLE,)
-    k.GetThreadPriority.restype = ctypes.c_int
-    got = k.GetThreadPriority(k.GetCurrentThread())
-    return None if got == 0x7FFFFFFF else got
-
-
 class _Promoting:
     """The process memory as the locate worker reads it: counts the bytes, and once the locate
     has run PROMOTE_AFTER_S, raises the worker to normal priority when the rate so far projects
@@ -2001,10 +1985,6 @@ class Session:
 
 
 # --- the night's stages (overnight S8): python -m hoi4_harness.memchannel ---------------------------
-
-
-def _percentile(values: list[float], q: float) -> float | None:
-    return _pct(values, q)
 
 
 def _wait_ready(session: Session, ch: MemChannel, discover_s: float, step_s: float, clock, sleep) -> None:

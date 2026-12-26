@@ -182,29 +182,6 @@ def drift(mod_dir) -> list[str]:
 # --- reading the reflex back from game.log --------------------------------------------------------
 
 
-def reflex_lines(lines, tag: str | None = None) -> list[dict]:
-    """``frefl`` lines as {date, hour, tag, rule, state}, in log order."""
-    from .live_front import parse_line
-
-    out = []
-    for raw in lines:
-        if "|frefl|" not in raw:
-            continue
-        parsed = parse_line(raw)
-        if parsed is None or parsed[0] != "frefl":
-            continue
-        _kind, day, fields = parsed
-        if tag and fields.get("tag") != tag:
-            continue
-        try:
-            state = int(fields.get("state", ""))
-        except ValueError:
-            continue
-        out.append({"date": day, "stamp": stamp_of(raw), "tag": fields.get("tag"),
-                    "rule": fields.get("rule"), "state": state})
-    return out
-
-
 def stamp_of(raw: str) -> tuple | None:
     """The engine's ``[YYYY.MM.DD.HH]`` prefix as a tuple, or None."""
     import re
