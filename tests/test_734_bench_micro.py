@@ -294,3 +294,21 @@ def test_734_a_casualty_ratio_is_reported_with_two_decimals():
     lines = [x for x in text.splitlines() if x.startswith("| casualty_ratio |")]
     assert lines and "+0.92, sd 0.03, [+0.9..+0.9], n=2" in lines[0], lines
     assert "+0.09 [" in lines[-1] and "(n=2, 2/0/0)" in lines[-1], lines
+
+
+def test_734_a_fast_arm_stops_within_a_few_days_of_the_end_date(tmp_path):
+    # The plain arm runs fastest (no model). Here it keeps 30 game days a minute near the end, so
+    # a fixed 15 s poll is 7 days; the polls are shortened from the pace measured.
+    def overshoot(sub, **kw):
+        timing = BL.Timing(**{**FAST.__dict__, "near_speed": 5, "near_days": 45, **kw})
+        paths = rig_paths(tmp_path / sub)
+        rig = FakeRig(paths.user_dir, days_per_min=30)
+        rig.user = paths.user_dir
+        row = BL.run_one(SCN, "plain", 1, rig=paths, runs_root=tmp_path / sub / "runs", driver=rig,
+                         timing=timing, scorer=fake_score, log=lambda s: None)
+        assert row["status"] == "ok"
+        return row["overshoot_days"]
+
+    paced = overshoot("paced")
+    fixed = overshoot("fixed", min_poll_s=15.0)     # no shortening: the old 15 s polls
+    assert 0 <= paced <= 5 and fixed > paced, (paced, fixed)

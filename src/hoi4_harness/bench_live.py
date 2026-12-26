@@ -219,6 +219,8 @@ class Timing:
     near_days: int = 45           # this close to the end date: speed 3 and short polls
     near_speed: int = 3
     near_poll_s: float = 15.0
+    min_poll_s: float = 5.0       # near the end, a poll is shortened to half the time the measured
+                                  # pace needs to reach the end date, but never below this (#734)
     save_wait_s: float = 30.0     # the autosave is written after the ack: wait for the new file
     stall_s: float = 900.0        # no date change this long: one resume is posted (logged)
     run_cap_s: float = 12 * 3600.0
@@ -468,6 +470,7 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
         if not ok:
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
         date, changed, near = None, driver.now(), False
+        pace = None   # game days per wall second, from the last two dates seen (#734)
         while True:
             if not driver.alive(pid):
                 return _finish(row, run_dir, f"the game exited at {date}", log)
@@ -478,6 +481,8 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
                 wars.update(autosave)
                 front.update(autosave, got)
             if got and got != date:
+                if date and driver.now() > changed:
+                    pace = _days_between(date, got) / (driver.now() - changed)
                 date, changed = got, driver.now()
             elif driver.now() - changed > timing.stall_s:
                 # A hold the model forgot, or a load that came up paused: one resume, counted.
@@ -490,7 +495,13 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
                 # Close to the end: slower, polled often, so every run stops within a few days of
                 # it. Posted on every poll: the llm arm's model may set its own speed meanwhile.
                 near = driver.clock(**clock, args=["speed", str(timing.near_speed)]) or near
-            driver.sleep(timing.near_poll_s if near else timing.poll_s)
+            wait = timing.near_poll_s if near else timing.poll_s
+            if near and pace and pace > 0:
+                # A plain arm at speed 3 still covers days in one 15 s poll: aim at half way to
+                # the end date, so it stops within a day or two of it like the slower arms.
+                left = _days_between(date, scn.end_date)
+                wait = max(timing.min_poll_s, min(wait, 0.5 * left / pace))
+            driver.sleep(wait)
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"
         if fresh_save(driver, clock, autosave, timing.save_wait_s):
