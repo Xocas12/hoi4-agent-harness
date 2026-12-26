@@ -2700,9 +2700,12 @@ class WorldObserver:
         text = f"  Fuel trend (between saves): {rate:+,.0f} a day over {days} days"
         if rate < 0 and seen[dates[-1]] > 0:
             text += f", empty in about {seen[dates[-1]] / -rate:.0f} days at this rate"
+        # The 25% of FUEL_PENALTY_START_RATIO is a unit's own tank, not this stockpile (#694):
+        # a low stockpile that is filling costs nothing, and one that is draining is the warning.
         low = fuel["max"] and seen[dates[-1]] / fuel["max"] < 0.25
-        if low:
-            text += "; under 25% of capacity, armies lose performance"
+        if low and rate < 0:
+            text += ("; the stockpile is under 25% of capacity: once it is empty, units run down "
+                     "their own fuel and lose performance below 25% of it")
         return [text]
 
     #: A few words that mark a country's own events beside its tag (germany_mefo_bills.1).

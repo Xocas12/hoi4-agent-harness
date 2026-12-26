@@ -5,7 +5,7 @@ switch_to_military: 1938-01-01
 
 **Plan.** The strongest industry in Europe on a two-front map. Win the short wars in order and never fight France, Britain and the Soviet Union at once.
 
-**Economy.** Civilian factories through 1936 and 1937 (the Four Year Plan and autobahn focuses), military factories from early 1938; partial mobilisation as soon as political power allows, war economy before the first war. Synthetic refineries for oil and rubber: Germany has neither.
+**Economy.** Civilian factories through 1936 and 1937 (the Four Year Plan and autobahn focuses), military factories from early 1938; war economy as soon as its conditions and political power allow (Germany starts on partial mobilisation), and before the first war. Synthetic refineries for oil and rubber: Germany has neither.
 
 **Templates.** One line infantry (7 infantry and 2 artillery, engineers, recon, support artillery) and one armoured division (medium tanks with motorised infantry, about 30 width) once medium tanks are researched. Keep to two.
 
