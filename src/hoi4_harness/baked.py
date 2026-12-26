@@ -558,6 +558,12 @@ class Delivery:
                 return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
+            args = (order or {}).get("arguments") or {}
+            if result.ok == 2 and name == "diplomacy_act" and args.get("action") == "guarantee":
+                from .policy_effects import GUARANTEE_RULES
+
+                # #673: which rules the guard checks, so the model can tell which one failed
+                why = "the game's guard said no; a guarantee needs " + "; ".join(GUARANTEE_RULES)
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
