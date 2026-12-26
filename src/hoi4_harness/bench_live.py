@@ -242,6 +242,8 @@ def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: Rig
     play_arm, control = ARM_CONTROL.get(arm, (arm, None))
     argv = [sys.executable, "-m", "hoi4_harness.cli", "play-ai", "--me", seat, "--ai", scn.llm,
             "--arm", play_arm, "--new", "--start", scn.start, "--clock", "harness",
+            # a benchmark's arms are compared as they always were: every turn holds the clock
+            "--clock-hold", "pause",
             "--command-dll", str(Path(rig.dll).resolve()), "--continue-save", save_name,
             "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
             "--runs", str(Path(runs).resolve()),

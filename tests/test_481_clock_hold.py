@@ -678,7 +678,7 @@ def test_481_play_ai_and_baked_take_the_clock_flags():
 
     parser = cli.build_parser()
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER"])
-    assert (args.clock, args.clock_hold, args.command_dll) == (None, "pause", None)
+    assert (args.clock, args.clock_hold, args.command_dll) == (None, "urgent", None)   # #647 d
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock", "harness",
                               "--command-dll", "--clock-hold", "slow"])
     assert (args.clock, args.clock_hold, args.command_dll) == ("harness", "slow", "build")
