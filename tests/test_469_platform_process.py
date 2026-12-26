@@ -99,7 +99,7 @@ def test_469_session_and_pid_file_use_the_platform_list(monkeypatch, tmp_path, p
     monkeypatch.setattr(process, "macos_games", lambda image: list(games))
     assert play_session.game_running() is True
     assert session_pids.list_processes() == games
-    pids = session_pids.GamePids(tmp_path / "pids.json", since=now - 1)
+    pids = session_pids.GamePids(tmp_path / "pids.json", since=now - 1, owns=lambda pid: True)
     assert pids.refresh() == [812]
     assert pids.rows()[0]["image"] == "hoi4" and pids.rows()[0]["role"] == "game"
     games.clear()

@@ -4462,6 +4462,7 @@ class LiveLink:
                 _close_session(session)
                 continue
             self.session, self._pid, self._checked = session, pid, time.monotonic()
+            self._gate_save = self._save()
             self.error = None
             self._log(f"live channel {self.tag}: attached to PID {pid}")
             return True
@@ -4487,6 +4488,18 @@ class LiveLink:
             self._checked = time.monotonic()
             if self._pid is not None and self._pid not in memchannel.allowed_pids(self.pid_files):
                 return f"PID {self._pid} is no longer the live game in pids.json"
+            # #680: the ironman gate again once the game has written another save
+            from .cmdchannel import save_changed_refusal
+
+            try:
+                now = self._save()
+            except OSError:
+                now = None
+            refused = save_changed_refusal(getattr(self, "_gate_save", None), now)
+            if refused is not None:
+                return refused
+            if now is not None:
+                self._gate_save = now
         return None
 
     def run(self) -> None:

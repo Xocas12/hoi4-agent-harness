@@ -996,6 +996,20 @@ class FileLock:
             pass
 
 
+def save_changed_refusal(gated: Path | None, now: Path | None) -> str | None:
+    """Why a channel attached through the ironman gate with save ``gated`` must stop now that
+    the newest save is ``now`` (#680): another save that is ironman, binary or unreadable. None
+    while it is the same save or another text, non-ironman one."""
+    from . import memchannel
+
+    if now is None or gated is None or Path(now) == Path(gated):
+        return None
+    if memchannel.save_is_ironman(Path(now)):
+        return (f"the game's save changed to {Path(now).name}, which is ironman, binary or "
+                "unreadable")
+    return None
+
+
 class Link:
     """The command channel into a session's game, made when it is first asked for and made again
     after a relaunch (another PID in the pid files).
@@ -1023,11 +1037,23 @@ class Link:
         self._pid: int | None = None
         self._next_try = 0.0
         self.error: str | None = None
+        #: The save the ironman gate passed at attach (#680): a newer one is checked again.
+        self._gate_save: Path | None = None
 
     @property
     def pid(self) -> int | None:
         """The game process the channel is in, or was last tried for."""
         return self._pid
+
+    def _save_refused(self) -> str | None:
+        try:
+            now = self._save()
+        except Exception:  # noqa: BLE001 - unreadable folder: keep what was checked
+            return None
+        refused = save_changed_refusal(self._gate_save, now)
+        if refused is None and now is not None:
+            self._gate_save = Path(now)
+        return refused
 
     def _live_pids(self) -> list[int]:
         if self._pids is not None:
@@ -1048,7 +1074,15 @@ class Link:
                 return None
             pid = pids[-1]                                   # the newest, as the live channel picks
             if self._channel is not None and self._pid == pid:
-                return self._channel
+                refused = self._save_refused()
+                if refused is None:
+                    return self._channel
+                # #680: the game loaded another save since attach, and it is ironman, binary
+                # or gone: the cached channel posts nothing more into it.
+                self._channel, self.error = None, refused
+                self._next_try = self._clock() + self.retry_s
+                self._log(f"command channel: let go of PID {pid}: {refused}")
+                return None
             if self._pid != pid:
                 self._channel, self._pid, self._next_try = None, pid, 0.0
             now = self._clock()
@@ -1057,9 +1091,11 @@ class Link:
             self._next_try = now + self.retry_s
             folder = self.pid_files[0].parent if self.pid_files else self.dll.parent
             try:
+                save = self._save()
                 with FileLock(folder / "cmd-connect.lock", stale_s=60.0, wait_s=20.0):
-                    self._channel = self._connect(pid, pid_files=self.pid_files, save=self._save(),
+                    self._channel = self._connect(pid, pid_files=self.pid_files, save=save,
                                                   dll=self.dll)
+                self._gate_save = Path(save) if save is not None else None
             except Exception as exc:  # noqa: BLE001 - refused, not ready, no pipe: the mod route stays
                 self.error = f"{type(exc).__name__}: {exc}"
                 self._log(f"command channel: not attached to PID {pid}: {self.error}")
