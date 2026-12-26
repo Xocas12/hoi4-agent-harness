@@ -1007,12 +1007,16 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     live channel (then the game's AI makes those choices, under the plan's steering)."""
     from . import decisions
 
-    try:
-        settings = (decisions.parse(args.decide) if getattr(args, "decide", None) is not None
-                    else decisions.from_env())
-    except decisions.DecisionError as exc:
-        say(f"decisions: {exc}; every kind stays with the game's AI")
-        settings = decisions.parse("all=game_ai")
+    profile = getattr(args, "_profile", None)
+    if profile is not None:
+        settings = profile.decide()          # #641: llm where the profile says decide or command
+    else:
+        try:
+            settings = (decisions.parse(args.decide) if getattr(args, "decide", None) is not None
+                        else decisions.from_env())
+        except decisions.DecisionError as exc:
+            say(f"decisions: {exc}; every kind stays with the game's AI")
+            settings = decisions.parse("all=game_ai")
     decisions.save(run_dir, settings)
     say(f"decisions: {decisions.text(settings)}")
     if not args.live_channel:
@@ -1160,6 +1164,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
 
         # Control alerts name the state, not only its id (#495: "785" for Picardy).
         perception.state_name = lambda sid, index=state_index: _state_name(index, sid)
+    from . import control_profile as CP
+
+    profile = _control_profile(args, say)
+    CP.save(run_dir, profile)
+    for line in CP.describe(profile):
+        say(line)
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
@@ -1175,7 +1185,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
-                                                                              tag, say))
+                                                                              tag, say),
+                          profile=profile)
     responder.clock_sweep = held.sweep
     from .responder import gather_from_env
 
@@ -1353,9 +1364,39 @@ FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False}
 
 
 def _asked_routes(args) -> list[str]:
-    """The words of ``--command-route``, in the order given."""
+    """The command-route words: the control profile's (#641) when the session has one, which
+    folds ``--command-route`` in; else the words of ``--command-route``, in the order given."""
+    profile = getattr(args, "_profile", None)
+    if profile is not None:
+        return [*profile.route_words(), *profile.unknown_routes]
     return [k.strip().lower() for k in (getattr(args, "command_route", None) or "").split(",")
             if k.strip()]
+
+
+def _control_profile(args, say=None):
+    """The session's control profile (control_profile.resolve, #641) from ``--control``,
+    ``--control-file``, ``--decide`` and ``--command-route``, kept on ``args``. Raises
+    ControlError when ``say`` is None; otherwise says why and keeps the old flags alone."""
+    from . import control_profile as CP
+
+    cached = getattr(args, "_profile", None)
+    if cached is not None:
+        return cached
+    try:
+        profile = CP.resolve(getattr(args, "control", None), getattr(args, "control_file", None),
+                             getattr(args, "decide", None), getattr(args, "command_route", None))
+    except CP.ControlError as exc:
+        if say is None:
+            raise
+        say(f"control profile: {exc}; the old flags alone decide (--decide, --command-route)")
+        route = getattr(args, "command_route", None)
+        try:
+            profile = CP.resolve(None, None, getattr(args, "decide", None), route, environ={})
+        except CP.ControlError:
+            say("decisions: every kind stays with the game's AI")
+            profile = CP.resolve(None, None, "all=game_ai", route, environ={})
+    args._profile = profile
+    return profile
 
 
 def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
@@ -1547,14 +1588,16 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         runs = runs.resolve()
         play_session.use_runs_root(runs)
     print(f"Sessions are kept in {runs} (the LLM's world view in {os.environ.get('HOI4_TREE_ROOT')}).")
-    from . import decisions
+    from . import control_profile as CP
 
     try:
-        decide = (decisions.parse(args.decide) if getattr(args, "decide", None) is not None
-                  else decisions.from_env())
-    except decisions.DecisionError as exc:
-        print(f"Cannot start: --decide: {exc}", file=sys.stderr)
+        profile = _control_profile(args)
+    except CP.ControlError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
         return 1
+    for line in CP.describe(profile):
+        print(line)
+    decide = profile.decide()
     told = {}
     for item in args.tell or []:
         tag, _, text = item.partition(":")
@@ -1604,7 +1647,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    vanilla=bool(getattr(args, "vanilla", False)),
                                    decide=decide, clock_owner=owner, command_dll=command_dll,
                                    clock_hold=args.clock_hold,
-                                   command_route=getattr(args, "command_route", None),
+                                   command_route=",".join(profile.route_words()) or None,
+                                   control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm")
@@ -3477,6 +3521,15 @@ def build_parser() -> argparse.ArgumentParser:
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
+    play_ai.add_argument("--control", default=None, metavar="PRESET,DOMAIN=LEVEL,...",
+                     help="how much the LLM takes over from the game's AI (or an AI mod), per "
+                          "domain (#641, docs/control-levels.md): a preset (advisor, general, "
+                          "standard, commander) and/or domain=level pairs, levels ai, steer, "
+                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
+                          "--command-route still work and are folded in")
+    play_ai.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
+                     help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
+                          "--control applies over it")
     play_ai.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
@@ -3631,6 +3684,15 @@ def build_parser() -> argparse.ArgumentParser:
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
                           "to build it for the installed game (needs clang). Default: "
                           "$HOI4_COMMAND_DLL, else off")
+    baked.add_argument("--control", default=None, metavar="PRESET,DOMAIN=LEVEL,...",
+                     help="how much the LLM takes over from the game's AI (or an AI mod), per "
+                          "domain (#641, docs/control-levels.md): a preset (advisor, general, "
+                          "standard, commander) and/or domain=level pairs, levels ai, steer, "
+                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
+                          "--command-route still work and are folded in")
+    baked.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
+                     help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
+                          "--control applies over it")
     baked.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "

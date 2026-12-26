@@ -157,6 +157,28 @@ Fixed on the way (each with a test on the fixture and a negative control):
   three minutes.
 
 Not covered: what a button does is shown as its script, read; a scripted effect it calls is named,
-not expanded. A window drawn for a selected state or country is listed and counted but cannot be
-read or pressed. Total-conversion maps and their state-targeted map minigames need a target the
+not expanded. A window drawn for a selected state or country is not read (the probe has no
+selection), but its buttons are pressed with the selection as the target (#643, below). Total-conversion maps and their state-targeted map minigames need a target the
 game computes, and are refused with that reason.
+
+## Windows drawn for a selection (#643)
+
+`selected_state_context`, `selected_country_context`, `state_mapicon`, `country_mapicon` and
+`diplomacy_target_context` windows are drawn for what the player selects: THIS is the selected
+state or country and ROOT stays the player. Their buttons are targeted items (`args = ("target",)`,
+`extra["target_kind"]` state or country). The press opens the target's scope from the country's,
+which gives the same THIS and ROOT, and runs the window's `visible`, the button's `_visible` and
+`_click_enabled` there before the click effect:
+
+```
+if = { limit = { NOT = { 2 = { <window visible> } } } log = "...fail=window.visible" }
+else_if = { limit = { NOT = { 2 = { <click_enabled> } } } log = "...fail=click_enabled" }
+else = { 2 = { <click effect> } log = "...ok=1" }
+```
+
+A state is named by its id or its name (`IdentifierIndex.resolve_state`); a country by its tag.
+Country targets run live through the tags table; state targets go through the plan path. Still
+refused: buttons that read FROM or PREV outside a scope change, list rows inside such a window,
+map icons with `mapicon_targets` (the game computes which icons are drawn), and the
+`national_focus_context` and `diplomatic_action` contexts. `you/surfaces.md` lists these buttons
+under "Windows drawn for a selected state or country" with how to name the target.
