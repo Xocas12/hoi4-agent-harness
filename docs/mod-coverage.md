@@ -223,70 +223,157 @@ name in play is a live check (docs/rehearsal10.md).
 | Thousand Week Reich `2204739234` | mod | 13753 | 1308 | 0 | 1308 | 0 | 492 | 219 / 417 | 9 (9 / 0) |
 
 
+## The rest of the top 50, measured from public source (#790)
+
+Of the top 50, 36 are not installed here. The harness never downloads a Workshop item, so these
+were measured from each project's own public repository instead: a shallow clone (scripts, maps
+and localisation; no graphics or sound) in a scratch folder outside the repo, read only, deleted
+after the run. `scripts/mod_coverage.py --workshop <scratch>` and `scripts/tc_map_check.py
+--workshop <scratch>` ran over each, layered on the installed game files. A repository is a
+development snapshot, so its counts can differ from the Workshop release. Nothing of any mod is
+committed: only the counts below. 13 of the 36 have public source; the other 23 are cosmetic,
+localisation, repacks or a superseded version, and none of them publishes its source.
+
+| Workshop id | Source | Mod folder | Commit |
+|---|---|---|---|
+| 1137372539 | gitlab.com/BlackIce-HOI4/blackice_v4.0 (branch MERGE) | root | `0f49245` |
+| 1458561226 | github.com/Cold-War-Iron-Curtain-Dev-Team/ColdWarIronCurtain | Cold War Iron Curtain | `858c5f8` |
+| 1532883122 | github.com/blacklikemilk/endsieg | root | `2a41a69` |
+| 1826643372 | github.com/EaW-Team/equestria_dev | root | `acdea6d` |
+| 699709023 | github.com/Wolferos/Hearts-of-Iron-IV-The-Great-War | mod/thegreatwar | `fc10525` |
+| 1314446921 | github.com/HoI4-LOTRMod-Team/HoI4-LotrMod | root | `b4eb0b2` |
+| 2197593000 | github.com/NWDevTeam/NW_public_git | new_ways_alpha | `8d75e5b` |
+| 1827273767 | github.com/WolfxeS6/NovumVexillum | root | `105e469` |
+| 2792132018 | github.com/NewGrestin/PaxBritannicaRedux | root | `c1667ab` |
+| 2412445347 | github.com/MrCorncrake/peace_deals | root | `fa31892` |
+| 2026448968 | github.com/Rise-of-Nations-Team/Rise-of-Nations (branch steam) | root | `4c8d492` |
+| 1367081844 | github.com/MrCorncrake/state-transfer-tool | root | `433e433` |
+| 3365515312 | github.com/Xaelor/the-great-war-redux | root | `be0d4a1` |
+
+Harness findings (scope errors our generated scripts add): none in any of the 13, in the
+pressed scripts or in the probes. Mod's own: 3 (a country trigger in a state scope, in a clause
+copied verbatim from the mod, where the mod's own use is just as wrong).
+
+| Mod | Screens (GUI / categories) | GUI buttons | Counters | Decisions | Missions | Presses checked | Harness findings | Mod's own | Probes | Time |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Blackice HOI IV DEV `1137372539` | 148 / 114 | 1375 / 1308 / 571 / 804 | 2559 / 2249 / - / 223 | 1014 / 980 / 913 / 101 | 95 / 95 / 0 / 95 | 1510 | 0 | 0 | HUN 0h/0m; SOV 0h/0m | 13.7 s |
+| Cold War Iron Curtain Dev Build `1458561226` | 249 / 249 | 1058 / 1033 / 569 / 489 | 2922 / 2737 / - / 12 | 4026 / 4026 / 3257 / 769 | 449 / 449 / 0 / 449 | 3880 | 0 | 0 | COL 0h/0m; SOV 0h/0m | 39.3 s |
+| Endsieg: Ultimate Victory `1532883122` | 16 / 583 | 32 / 32 / 31 / 1 | 353 / 353 / - / 0 | 3294 / 3274 / 2700 / 594 | 455 / 449 / 0 / 455 | 3338 | 0 | 0 | SOV 0h/0m; GER 0h/0m | 14.5 s |
+| Equestria at War `1826643372` | 220 / 696 | 449 / 356 / 286 / 163 | 2896 / 2392 / - / 93 | 4640 / 4622 / 4174 / 466 | 364 / 363 / 0 / 364 | 5312 | 0 | 0 | BAR 0h/0m; SLC 0h/0m | 17.7 s |
+| Hearts of Iron IV: The Great War `699709023` | 0 / 24 | - | 1 / 1 / - / 0 | 198 / 198 / 172 / 26 | 6 / 6 / 0 / 6 | 199 | 0 | 0 | GER 0h/0m; ROM 0h/0m | 2.6 s |
+| Lord of the Rings Mod DEV `1314446921` | 22 / 50 | 83 / 80 / 31 / 52 | 327 / 318 / - / 1 | 235 / 235 / 183 / 52 | 51 / 51 / 0 / 51 | 248 | 0 | 0 | MOR 0h/0m; LTH 0h/0m | 2.1 s |
+| New Ways Alpha `2197593000` | 89 / 705 | 132 / 117 / 90 / 42 | 664 / 646 / - / 2 | 2976 / 2965 / 2807 / 169 | 317 / 317 / 0 / 317 | 3350 | 0 | 2 | JAP 0h/0m; POR 0h/0m | 21.5 s |
+| Novum Vexillum `1827273767` | 76 / 275 | 72 / 61 / 31 / 41 | 367 / 337 / - / 0 | 1715 / 1700 / 1539 / 176 | 93 / 93 / 0 / 93 | 1675 | 0 | 0 | POL 0h/0m; KOR 0h/0m | 7.8 s |
+| PaxBritannicaRedux Dev Build `2792132018` | 40 / 69 | 40 / 30 / 34 / 6 | 225 / 206 / - / 0 | 756 / 756 / 620 / 136 | 95 / 95 / 0 / 95 | 767 | 0 | 0 | RUS 0h/0m; SCA 0h/0m | 3.5 s |
+| Peace Deals `2412445347` | 3 / 1 | 15 / 0 / 0 / 15 | 12 / 0 / - / 0 | - | 1 / 1 / 0 / 1 | 0 | 0 | 0 | - | 6.4 s |
+| Rise of Nations [Beta] `2026448968` | 48 / 359 | 178 / 154 / 154 / 24 | 598 / 571 / - / 2 | 3169 / 3156 / 2887 / 282 | 310 / 309 / 0 / 310 | 3200 | 0 | 1 | USA 0h/0m; HUN 0h/0m | 13.0 s |
+| State Transfer Tool `1367081844` | 4 / 0 | 9 / 2 / 0 / 9 | 4 / 2 / - / 2 | - | - | 0 | 0 | 0 | - | 4.6 s |
+| The Great War Redux - 1.19.* `3365515312` | 24 / 233 | 42 / 42 / 40 / 2 | 3552 / 3546 / - / 4 | 1609 / 1608 / 1360 / 249 | 373 / 373 / 0 / 373 | 2043 | 0 | 0 | TUR 0h/0m; ITA 0h/0m | 7.3 s |
+
+The main refusals, by mod (the reasons are the classes of "What cannot be done, and why"):
+
+- **Blackice HOI IV DEV** `1137372539`: 1522 pressable or steered, 1225 refused; gui_button: changes other countries (needs allow_global) (703); window_var: number drawn in a list row (223); mission: mission (the game activates it) (95).
+- **Cold War Iron Curtain Dev Build** `1458561226`: 3885 pressable or steered, 1726 refused; decision: tests is_ai (547); mission: mission (the game activates it) (449); gui_button: changes other countries (needs allow_global) (445).
+- **Endsieg: Ultimate Victory** `1532883122`: 3338 pressable or steered, 1095 refused; mission: mission (the game activates it) (455); decision: tests is_ai (200); decision: a cheat or debug tool (refused by default) (195).
+- **Equestria at War** `1826643372`: 5329 pressable or steered, 1170 refused; mission: mission (the game activates it) (364); decision: tests is_ai (176); decision: effect takes a resource with no cost trigger (131).
+- **Hearts of Iron IV: The Great War** `699709023`: 207 pressable or steered, 38 refused; decision: inert (no effect) (16); targeted_decision: inert (no effect) (6); mission: mission (the game activates it) (6).
+- **Lord of the Rings Mod DEV** `1314446921`: 259 pressable or steered, 169 refused; mission: mission (the game activates it) (51); gui_button: changes other countries (needs allow_global) (27); decision: tests is_ai (26).
+- **New Ways Alpha** `2197593000`: 3368 pressable or steered, 569 refused; mission: mission (the game activates it) (317); decision: effect takes a resource with no cost trigger (68); decision: a cheat or debug tool (refused by default) (51).
+- **Novum Vexillum** `1827273767`: 1683 pressable or steered, 314 refused; mission: mission (the game activates it) (93); decision: inert (no effect) (47); decision: a cheat or debug tool (refused by default) (43).
+- **PaxBritannicaRedux Dev Build** `2792132018`: 776 pressable or steered, 237 refused; decision: effect takes a resource with no cost trigger (96); mission: mission (the game activates it) (95); decision: inert (no effect) (19).
+- **Peace Deals** `2412445347`: 1 pressable or steered, 16 refused; gui_button: window context is not the player (a selected state, country or icon) (14); mission: mission (the game activates it) (1); gui_button: reads FROM or PREV outside its screen (1).
+- **Rise of Nations [Beta]** `2026448968`: 3215 pressable or steered, 639 refused; mission: mission (the game activates it) (310); decision: inert (no effect) (110); decision: tests is_ai (67).
+- **State Transfer Tool** `1367081844`: 0 pressable or steered, 11 refused; gui_button: tests is_ai (5); window_var: number drawn in a list row (2); gui_button: reads FROM or PREV outside its screen (2).
+- **The Great War Redux - 1.19.*** `3365515312`: 2051 pressable or steered, 676 refused; mission: mission (the game activates it) (373); decision: tests is_ai (106); decision: inert (no effect) (73).
+
+Maps (`tc_map_check.py`): every map is the mod's own and every state is on it.
+
+| Mod | Map from | Provinces | States | Off the map | Named | Names shared | Tags | Tags named base game / playset | New ideologies (named / described) |
+|---|---|---|---|---|---|---|---|---|---|
+| Blackice HOI IV DEV `1137372539` | mod | 13269 | 947 | 0 | 943 | 2 | 133 | 97 / 114 | 5 (5 / 5) |
+| Cold War Iron Curtain Dev Build `1458561226` | mod | 18045 | 2113 | 0 | 2106 | 7 | 551 | 225 / 525 | 15 (15 / 15) |
+| Endsieg: Ultimate Victory `1532883122` | mod | 13413 | 1084 | 0 | 1084 | 8 | 502 | 365 / 424 | 0 (0 / 0) |
+| Equestria at War `1826643372` | mod | 20310 | 1209 | 0 | 1208 | 0 | 273 | 22 / 198 | 0 (0 / 0) |
+| Hearts of Iron IV: The Great War `699709023` | mod | 13295 | 830 | 0 | 830 | 3 | 444 | 352 / 364 | 0 (0 / 0) |
+| Lord of the Rings Mod DEV `1314446921` | mod | 9536 | 305 | 0 | 304 | 10 | 97 | 8 / 47 | 4 (4 / 4) |
+| New Ways Alpha `2197593000` | mod | 14774 | 1217 | 0 | 1217 | 3 | 379 | 213 / 303 | 4 (4 / 4) |
+| Novum Vexillum `1827273767` | mod | 16870 | 1376 | 0 | 1376 | 2 | 438 | 225 / 352 | 12 (12 / 12) |
+| PaxBritannicaRedux Dev Build `2792132018` | mod | 13340 | 969 | 0 | 965 | 3 | 533 | 231 / 422 | 8 (8 / 8) |
+| Rise of Nations [Beta] `2026448968` | mod | 13484 | 1154 | 0 | 1154 | 7 | 622 | 348 / 491 | 1 (1 / 1) |
+| The Great War Redux - 1.19.* `3365515312` | mod | 13489 | 1233 | 0 | 1233 | 2 | 401 | 228 / 326 | 0 (0 / 0) |
+
+Unnamed tags are dynamic tags (`D01` to `D50`) and placeholders the game names in play, as in the
+installed total conversions. Production: Cold War Iron Curtain defines no
+`anti_air_equipment_1` and The Great War Redux no `artillery_equipment_1`; the production
+script leaves an id the playset does not define out of its shares (#792). The other eleven,
+BlackICE included, keep all four default ids.
+
 ## The top 50 Workshop mods (#657)
 
 The 50 most-subscribed HOI4 Workshop items (Steam's public listing, read 2026-12-26), what kind
 each is, whether it is installed here, and whether it needs an adapter. "Generic" means the
 mod's systems are scripted windows, decision categories, decisions, missions, ideologies and
 localisation, which the surface catalog, the atlas, the probe and the press route read the same
-way for every mod; the numbers for the installed ones are in the tables above. A mod that is not
-installed was not measured (Workshop items are never downloaded by the harness).
+way for every mod; the numbers are in the tables above. "Installed": yes (installed here),
+source (measured from its public repository, #790) or no (neither).
 
 | # | Mod | Workshop id | Kind | Installed | Adapter | Why |
 |---|---|---|---|---|---|---|
 | 1 | The Road to 56 | 820260968 | overhaul | yes | no | generic: vanilla-style decisions and focuses on a modded map (map check below) |
 | 2 | Kaiserreich | 1521695605 | total conversion | yes | no | generic: custom windows, decision categories, selected-state windows (#643) |
 | 3 | Millennium Dawn | 2777392649 | total conversion | yes | no | generic: variable costs (#649) and computed targets (#648) were the gaps |
-| 4 | The Great War | 699709023 | total conversion | no | no | not measured; decisions and focuses, nothing the generic layer lacks is known |
+| 4 | The Great War | 699709023 | total conversion | source | no | measured from source (#790): decisions on a modded map; generic |
 | 5 | Player-Led Peace Conferences | 846066944 | peace-conference AI | yes | **yes** | its peace AI makes every AI country pass while a human attends, and the LLM country counts as AI: no press can stand in for that, so the adapter says so on you/systems.md |
 | 6 | The New Order | 2438003901 | total conversion | yes | no | generic: power-struggle categories, balance of power, custom windows |
 | 7 | Old World Blues | 2265420196 | total conversion | yes | no | generic; country names from the playset (#656) |
 | 8 | FPS Map | 2404689961 | performance / map graphics | yes | no | no game systems (map graphics only) |
-| 9 | 52 Chinese Localisation | 698748356 | localisation | no | no | localisation only; the harness reads English |
+| 9 | 52 Chinese Localisation | 698748356 | localisation | no | no | localisation only; the harness reads English; no public source |
 | 10 | The Fire Rises | 3350890356 | total conversion | yes | no | generic |
 | 11 | KaiserreduX | 2076426030 | total conversion | yes | no | generic; its in-mod state transfer tool is refused as a debug tool (#650) |
-| 12 | Cold War Iron Curtain | 1458561226 | total conversion | no | no | not measured |
-| 13 | Great War Redux [OUTDATED] | 1946557392 | total conversion | no | no | not measured; superseded by #19 |
+| 12 | Cold War Iron Curtain | 1458561226 | total conversion | source | no | measured from source (#790): custom windows and decisions, generic; no towed anti-air, so production leaves that share out (#792) |
+| 13 | Great War Redux [OUTDATED] | 1946557392 | total conversion | no | no | superseded by #19; not measured separately (the public repository is the current version) |
 | 14 | TFR Music | 3350892196 | music | yes | no | cosmetic |
-| 15 | Kaiserreich Music | 1360299796 | music | no | no | cosmetic |
-| 16 | Coloured Buttons | 699235856 | interface skin | no | no | cosmetic (graphics of existing buttons) |
-| 17 | KR Music Kaisercat | 1721597650 | music | no | no | cosmetic |
-| 18 | KR Music Internationales | 1721585687 | music | no | no | cosmetic |
-| 19 | Great War Redux | 3365515312 | total conversion | no | no | not measured |
-| 20 | BlackICE | 1137372539 | overhaul | no | no | not measured; equipment and technology overhaul: the offline auto-production defaults name vanilla equipment (see "What is still out of reach") |
-| 21 | Equestria at War | 1826643372 | total conversion | no | no | not measured |
-| 22 | Novum Vexillum | 1827273767 | total conversion | no | no | not measured |
-| 23 | Endsieg | 1532883122 | overhaul | no | no | not measured |
+| 15 | Kaiserreich Music | 1360299796 | music | no | no | cosmetic; no public source |
+| 16 | Coloured Buttons | 699235856 | interface skin | no | no | cosmetic (graphics of existing buttons); no public source |
+| 17 | KR Music Kaisercat | 1721597650 | music | no | no | cosmetic; no public source |
+| 18 | KR Music Internationales | 1721585687 | music | no | no | cosmetic; no public source |
+| 19 | Great War Redux | 3365515312 | total conversion | source | no | measured from source (#790): generic; field guns instead of artillery_equipment_1, so production leaves that share out (#792) |
+| 20 | BlackICE | 1137372539 | overhaul | source | no | measured from source (#790): generic; keeps the vanilla equipment ids, so production needs nothing |
+| 21 | Equestria at War | 1826643372 | total conversion | source | no | measured from source (#790): generic; its own map and tags |
+| 22 | Novum Vexillum | 1827273767 | total conversion | source | no | measured from source (#790): generic |
+| 23 | Endsieg | 1532883122 | overhaul | source | no | measured from source (#790): generic |
 | 24 | Thousand Week Reich | 2204739234 | total conversion | yes | no | generic; read since #656 (its only descriptor is `twr.mod`) |
-| 25 | OWB Radio | 2051348857 | music | no | no | cosmetic |
-| 26 | State Transfer Tool | 1367081844 | cheat tool | no | no | refused by default (#790): the mod-level rule now names a state transfer tool a cheat mod |
+| 25 | OWB Radio | 2051348857 | music | no | no | cosmetic; no public source |
+| 26 | State Transfer Tool | 1367081844 | cheat tool | source | no | measured from source (#790): 9 buttons, none pressable (each tests is_ai or changes other countries); the mod-level rule now names a state transfer tool a cheat mod, so a run with allow_global still refuses them (#791) |
 | 27 | Expert AI 5.0 | 741805475 | AI mod | yes | no | AI behaviour; layered under the control profile by #641 (other work) |
-| 28 | BlackICE Event-GFX | 842834893 | graphics submod | no | no | cosmetic |
-| 29 | Rise of Nations | 2026448968 | total conversion | no | no | not measured |
-| 30 | Road to 56 (CN) | 2129897125 | overhaul repack | no | no | as #1 |
-| 31 | TNO (CN) | 2243912940 | total conversion repack | no | no | as #6 |
-| 32 | More Division Icons | 699735138 | graphics | no | no | cosmetic |
-| 33 | No Division Limit | 1324280145 | defines | no | no | changes a limit; nothing to read or press |
-| 34 | KaiserreduX (CN) | 2142407679 | total conversion repack | no | no | as #11 |
-| 35 | Colored Puppets | 1085252317 | map colours | no | no | cosmetic |
-| 36 | Pax Britannica | 2792132018 | total conversion | no | no | not measured |
-| 37 | CWIC Music | 1364520259 | music | no | no | cosmetic |
-| 38 | Modifier Icons | 2668048070 | graphics | no | no | cosmetic |
-| 39 | KR Models Base | 2364431052 | 3D models | no | no | cosmetic |
-| 40 | OWB Music | 1303360855 | music | no | no | cosmetic |
-| 41 | Peace Deals | 2412445347 | content | no | no | not measured |
+| 28 | BlackICE Event-GFX | 842834893 | graphics submod | no | no | cosmetic; no public source |
+| 29 | Rise of Nations | 2026448968 | total conversion | source | no | measured from source (#790): generic; it bundles a player-led peace option (a global flag, peace AI desire -1000) that the harness's peace aims (+5000) outweigh, so no note is needed |
+| 30 | Road to 56 (CN) | 2129897125 | overhaul repack | no | no | as #1; a repack with no public source |
+| 31 | TNO (CN) | 2243912940 | total conversion repack | no | no | as #6; a repack with no public source |
+| 32 | More Division Icons | 699735138 | graphics | no | no | cosmetic; no public source |
+| 33 | No Division Limit | 1324280145 | defines | no | no | changes a limit; nothing to read or press; no public source |
+| 34 | KaiserreduX (CN) | 2142407679 | total conversion repack | no | no | as #11; a repack with no public source |
+| 35 | Colored Puppets | 1085252317 | map colours | no | no | cosmetic; no public source |
+| 36 | Pax Britannica | 2792132018 | total conversion | source | no | measured from the developer's repository (its descriptor carries no Workshop id): generic |
+| 37 | CWIC Music | 1364520259 | music | no | no | cosmetic; no public source |
+| 38 | Modifier Icons | 2668048070 | graphics | no | no | cosmetic; no public source |
+| 39 | KR Models Base | 2364431052 | 3D models | no | no | cosmetic; no public source |
+| 40 | OWB Music | 1303360855 | music | no | no | cosmetic; no public source |
+| 41 | Peace Deals | 2412445347 | content | source | **yes** | measured from source (#790): its negotiated peace is a scripted diplomatic action whose terms are set in a diplomatic action window, and its own weekly AI script offers peace in the name of every AI country, the LLM's included; the adapter says so on you/systems.md and points at the steer (forbid or allow offer_peace_deal) |
 | 42 | Toolpack without the Errors | 2913150560 | cheat tool | yes | no | refused by default (#650): every button is a cheat or debug tool unless the run sets allow_cheats |
-| 43 | KR Models (DLC pack) | 2364382040 | 3D models | no | no | cosmetic |
-| 44 | KR Models (DLC pack) | 2364383431 | 3D models | no | no | cosmetic |
-| 45 | KR Models (DLC pack) | 2364383134 | 3D models | no | no | cosmetic |
-| 46 | KR Models (DLC pack) | 2364428411 | 3D models | no | no | cosmetic |
-| 47 | The Lord of the Rings | 1314446921 | total conversion | no | no | not measured |
-| 48 | New Ways (alpha) | 2197593000 | overhaul | no | no | not measured |
-| 49 | Strategic View Adjustments | 704963980 | camera / defines | no | no | cosmetic |
+| 43 | KR Models (DLC pack) | 2364382040 | 3D models | no | no | cosmetic; no public source |
+| 44 | KR Models (DLC pack) | 2364383431 | 3D models | no | no | cosmetic; no public source |
+| 45 | KR Models (DLC pack) | 2364383134 | 3D models | no | no | cosmetic; no public source |
+| 46 | KR Models (DLC pack) | 2364428411 | 3D models | no | no | cosmetic; no public source |
+| 47 | The Lord of the Rings | 1314446921 | total conversion | source | no | measured from source (#790): generic; its own map |
+| 48 | New Ways (alpha) | 2197593000 | overhaul | source | no | measured from source (#790): generic |
+| 49 | Strategic View Adjustments | 704963980 | camera / defines | no | no | cosmetic; no public source |
 | 50 | Red Flood | 2815832636 | total conversion | yes | no | generic |
 
-One adapter out of fifty. Every other gameplay mod's systems are things the generic layer reads;
-the rest change only sound, graphics or defines.
+Two adapters out of fifty (Player-Led Peace Conferences and Peace Deals). Every other gameplay
+mod's systems are things the generic layer reads; the rest change only sound, graphics or
+defines. 27 are measured (14 installed, 13 from public source); the other 23 are cosmetic,
+localisation, repacks of measured mods or a superseded version, with no public source.
 
 ## What is still out of reach, and why
 
@@ -304,15 +391,18 @@ the rest change only sound, graphics or defines.
 - **Missions** (8,986): the game activates them; there is nothing to press.
 - **Player-Led Peace Conferences with a human attending:** the LLM country passes (the adapter's
   note on you/systems.md). No press can stand in for the conference screen.
-- **Equipment-renaming overhauls** (BlackICE, not installed): the offline auto-production
-  defaults in `auto/production.py` name vanilla equipment; the live production path reads the
-  save's own equipment. Not measured here.
-- **State Transfer Tool** (`1367081844`): a cheat mod by its name since #790 (the mod-level
+- **Equipment a mod does not define** (Cold War Iron Curtain: no towed anti-air; The Great War
+  Redux: no `artillery_equipment_1`): the production script leaves those ids out when it has a
+  playset index (#792). BlackICE keeps the vanilla ids.
+- **Peace Deals terms:** the LLM cannot write a negotiated peace's terms (a diplomatic action
+  window); it can only forbid or allow the offers the mod's AI script composes (the adapter's
+  note on you/systems.md).
+- **State Transfer Tool** (`1367081844`): a cheat mod by its name since #791 (the mod-level
   rule names a state transfer tool), so every item is refused unless the run sets allow_cheats.
   KaiserreduX's in-mod state transfer tool is refused by its guard (debug mode or the
   `state_transfer_tool_options` rule).
-- **Mods not installed** were not measured: the harness never subscribes to or downloads a
-  Workshop item.
+- **Mods with no public source and not installed** (23, all cosmetic, localisation, repacks or
+  superseded) were not measured: the harness never subscribes to or downloads a Workshop item.
 
 ## A page per mod (the first custom window with a button the LLM can press)
 
