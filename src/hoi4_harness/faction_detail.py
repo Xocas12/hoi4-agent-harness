@@ -213,7 +213,8 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                                        "initiative on: " + ", ".join(INITIATIVE_IDS),
         "add_faction_goal": "as leader, adds a goal to a free slot of its term (live)",
         "kick_from_faction": "as leader, removes a member the dismissal rules let go (live)",
-        "dismantle_faction": "as leader, dismantles the faction (live; confirm: true)",
+        "dismantle_faction": ("as leader, dismantles a faction that holds nobody but you "
+                              "and your subjects (live; confirm: true)"),
         "set_faction_rule": "as leader, makes the game's AI change a rule, at its price of "
                             f"{RULE_COST:g} faction initiative (steered, live)",
         **{k: f"refused: {v}" for k, v in REFUSED.items()}}
