@@ -50,7 +50,7 @@ def _real_user_folders() -> tuple[str, ...]:
 
 REAL_USER_FOLDERS = _real_user_folders()
 #: True while a test of tests/live runs: those are opt-in and exist to read a real game.
-_LIVE_TEST = [False]
+_LIVE_TEST = {"on": False}
 _GUARDED_EVENTS = frozenset({"open", "os.listdir", "os.scandir"})
 
 
@@ -68,7 +68,7 @@ def _refuse_the_real_user_folder(event, args):
     """No test opens or lists the person's real HOI4 user folder (#683): the game may be running
     there, and a fake-game test's result must not depend on what it and the launcher write. An
     audit hook, since a read can start anywhere (a log tail, the DLC list, the playset)."""
-    if (event in _GUARDED_EVENTS and not _LIVE_TEST[0] and args and args[0] is not None
+    if (event in _GUARDED_EVENTS and not _LIVE_TEST["on"] and args and args[0] is not None
             and _under_real_user_folder(args[0])):
         raise RealUserFolderInTest(f"a test reached into the real HOI4 user folder: {args[0]} "
                                    "(point the code at a temp folder, or HOI4_USER_DIR)")
@@ -117,7 +117,7 @@ def _no_real_user_folder(monkeypatch, request):
                 monkeypatch.delenv(name, raising=False)
             else:
                 monkeypatch.setenv(name, value)
-        monkeypatch.setitem(_LIVE_TEST, 0, True)
+        monkeypatch.setitem(_LIVE_TEST, "on", True)
         return
     monkeypatch.setenv("HOI4_USER_DIR", NO_USER_FOLDER)
     monkeypatch.setenv("HOI4_MAP_CACHE", MAP_CACHE)
@@ -136,7 +136,8 @@ def isolation():
     return SimpleNamespace(
         NO_USER_FOLDER=NO_USER_FOLDER, MAP_CACHE=MAP_CACHE, REAL_USER_FOLDERS=REAL_USER_FOLDERS,
         RealUserFolderInTest=RealUserFolderInTest, under_real_user_folder=_under_real_user_folder,
-        is_live_test=_is_live_test, live_test=_LIVE_TEST)
+        is_live_test=_is_live_test, live_test=_LIVE_TEST,
+        refuse=_refuse_the_real_user_folder)
 
 
 @pytest.fixture(autouse=True)

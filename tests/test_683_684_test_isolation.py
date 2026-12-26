@@ -68,4 +68,15 @@ def test_683_the_opt_in_live_tests_are_left_to_read_a_real_game(isolation):
     here = Path(__file__).resolve().parent
     assert isolation.is_live_test(here / "live" / "test_front_real.py")
     assert not isolation.is_live_test(here / "test_paths.py")
-    assert isolation.live_test == [False]                      # and this one is not one of them
+    assert isolation.live_test == {"on": False}                      # and this one is not one of them
+
+
+def test_683_the_switch_for_live_tests_can_be_flipped_and_comes_back(isolation, monkeypatch):
+    # what the autouse fixture does for a test under tests/live: the guard then lets the read by
+    # (the hook is called here, not the file system: this test does not touch the real folder)
+    real = str(Path(isolation.REAL_USER_FOLDERS[0]) / "logs" / "game.log")
+    with monkeypatch.context() as patch:
+        patch.setitem(isolation.live_test, "on", True)
+        assert isolation.refuse("open", (real, "r", 0)) is None
+    with pytest.raises(isolation.RealUserFolderInTest):
+        isolation.refuse("open", (real, "r", 0))
