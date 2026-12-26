@@ -69,7 +69,8 @@ def test_354_the_hooked_game_pid_is_recorded(tmp_path, monkeypatch):
 
 def test_354_a_game_started_another_way_is_the_newest_one_after_the_session_start(tmp_path):
     games = Games(p25704=1000.0)                   # the person's game, running before the session
-    book = GamePids(tmp_path / "pids.json", since=2000.0, find=games)
+    # its command line names the session's folder (#680)
+    book = GamePids(tmp_path / "pids.json", since=2000.0, find=games, owns=lambda pid: True)
     book.reset()
     assert book.refresh() == []                    # never a game that was already running
     games.running[31] = 2005.0
@@ -80,7 +81,7 @@ def test_354_a_game_started_another_way_is_the_newest_one_after_the_session_star
 
 def test_354_an_exited_game_is_dead_and_a_relaunch_is_a_new_live_row(tmp_path):
     games = Games()
-    book = GamePids(tmp_path / "pids.json", since=2000.0, find=games)
+    book = GamePids(tmp_path / "pids.json", since=2000.0, find=games, owns=lambda pid: True)
     book.reset()
     games.running[50] = 2001.0
     book.record(50)

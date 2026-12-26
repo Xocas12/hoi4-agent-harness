@@ -2,9 +2,9 @@
 
 The Python side of the command route (docs/llm-control-design.md). A small native DLL loaded into a
 **running** hoi4.exe from a folder **outside** the game install. It builds a `CCommand` from a baked
-recipe and hands it to the game's own generic post function — the same object and path the UI and the
-game's AI use — so the order is charged and validated by the engine, with no console, click or
-keypress. The person is playing another country; single-player only.
+recipe and hands it to the game's session post function, the one the UI posts through (step 3; the
+generic AI wrapper is not used). It is the same command object the UI and the game's AI build, so
+the order is charged and validated by the engine, with no console, click or keypress. The person is playing another country; single-player only.
 
 ## Build (offline, no MSVC)
 
@@ -39,7 +39,7 @@ The UI's way, read off the executable and confirmed in the rig (P2, 1.20.2.1):
    recipe marks each argument: an immediate, `USER` (the local user's name, an MSVC `std::string`
    that game-level commands such as `CPauseGame` take as their sender; the DLL reads it the way the
    UI does, `local_user(*game) + 0x40`), or `Blob(offset)` (a pointer into the recipe's 64-byte blob,
-   for a struct the constructor reads by reference, e.g. a production line whose `{id, type}` sits
+   for a struct the constructor reads by reference, e.g. a production line whose `{type, id}` sits
    at +8). **Factory mode** (`Recipe.from_factory`): the command's zero-argument factory, the one the
    network layer uses, then up to eight field writes past the CCommand base, for commands whose
    constructor takes more than four arguments or live objects.

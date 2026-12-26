@@ -187,7 +187,9 @@ def test_537_the_layout_must_ask_for_the_class_tests_and_the_ack_must_show_them(
     game = _Game(post="|check=raw|lax=1")
     with pytest.raises(ordergroup.OrderGroupError, match="not checked through the engine's wrapper"):
         ordergroup.post(_channel(game), _save(), "HAI", 1, [276], unproven=True)
-    assert ordergroup.post(_channel(_Game(post=None)), _save(), "HAI", 1, [276], unproven=True) is None
+    # no ack in time: cmdchannel.Pending, falsy, with the post's sequence number (#681)
+    late = ordergroup.post(_channel(_Game(post=None)), _save(), "HAI", 1, [276], unproven=True)
+    assert isinstance(late, cmdchannel.Pending) and not late
 
 
 def test_537_a_need_this_harness_does_not_know_is_refused():

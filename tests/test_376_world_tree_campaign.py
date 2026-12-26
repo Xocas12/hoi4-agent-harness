@@ -210,7 +210,7 @@ def test_376_new_starts_a_fresh_tree_even_for_a_matching_date(tmp_path):
     assert WF.WorldFile(out, "GER", "HAI").text() is None
 
 
-def test_376_play_ai_new_and_baked_claim_the_tree_before_the_sight_is_built():
+def test_376_play_ai_new_and_baked_claim_the_tree_before_the_sight_is_built_text_guard():
     src = Path(WF.__file__).parent
     cli = (src / "cli.py").read_text(encoding="utf-8")
     body = cli[cli.index("def cmd_baked"):cli.index("def _baked_chat")]

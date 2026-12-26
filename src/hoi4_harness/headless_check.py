@@ -27,8 +27,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
 
+from . import game_calendar
 from .adapters.clock import wait_for_days
 from .adapters.headless import EXACT_MARGIN_HOURS, HeadlessClock, HeadlessComposite
 
@@ -41,7 +41,7 @@ class Check:
 
 
 def _days(a: str, b: str) -> int:
-    return (date.fromisoformat(b) - date.fromisoformat(a)).days
+    return game_calendar.days_between(a, b)
 
 
 def run_checks(adapter: HeadlessComposite, days: int = 7,

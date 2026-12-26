@@ -22,8 +22,9 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date
 from pathlib import Path
+
+from .. import game_calendar
 
 DAYS_PER_MONTH = 30.4375
 #: The targets in docs/cost-and-timing.md. Minutes of wall clock per game month.
@@ -82,7 +83,7 @@ class Budget:
 
 def _days(a: str, b: str) -> float | None:
     try:
-        return float((date.fromisoformat(b) - date.fromisoformat(a)).days)
+        return float(game_calendar.days_between(a, b))
     except ValueError:
         return None
 

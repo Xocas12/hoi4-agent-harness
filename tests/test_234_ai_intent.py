@@ -69,12 +69,27 @@ def test_234_a_table_round_trips_per_version(tmp_path):
     assert AI.load_types("1.19", path) == {5: "protect"}
 
 
-def test_234_the_brief_reads_only_the_players_own_ai():
+def test_234_the_brief_reads_only_the_players_own_ai(tmp_path, monkeypatch):
     # Fair play: another country's plans are hidden from a human player without debug mode.
-    import inspect
+    # #688: was a substring of intent_lines' source; now the lines intent_lines returns.
+    from types import SimpleNamespace
 
     from hoi4_harness.world import WorldObserver
 
-    source = inspect.getsource(WorldObserver.intent_lines)
-    assert "AI.plans(text, self.me," in source
-    assert source.count("AI.plans(") == 1
+    path = tmp_path / "autosave.hoi4"
+    path.write_text(save("\t\t\tai_strategy={ type=27 id=3 value=800 }\n",
+                         "\t\t\tai_strategy={ type=27 id=5 value=5000 }\n"
+                         "\t\t\tai_strategy={ type=33 id=1 value=4000 }\n"), encoding="utf-8")
+    monkeypatch.setattr(AI, "load_types", lambda version, *a: {27: "declare_war", 33: "protect"})
+
+    def lines_for(me):
+        observer = WorldObserver.__new__(WorldObserver)
+        observer.me = me
+        observer.refresh = lambda state: SimpleNamespace(path=path, enemies=set())
+        return observer.intent_lines(None)
+
+    ger = lines_for("GER")
+    assert any("declare_war SOV 800" in line for line in ger)
+    assert not any("BHU" in line or "protect" in line for line in ger)      # TIB's plans stay out
+    tib = lines_for("TIB")
+    assert any("declare_war BHU 5000" in line for line in tib) and not any("SOV" in x for x in tib)

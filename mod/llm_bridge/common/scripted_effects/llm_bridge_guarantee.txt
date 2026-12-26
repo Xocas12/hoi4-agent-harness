@@ -3,9 +3,9 @@
 # plus this one (common/defines/00_defines.lua:169; GUARANTEEE_COST2, diplomacy_l_english.yml:708).
 
 llm_bridge_guarantee_price = {
-	set_variable = { llmb_gq_n = 1 } every_other_country = { limit = { is_guaranteed_by = PREV } PREV = { add_to_variable = { llmb_gq_n = 1 } } } multiply_variable = { llmb_gq_n = 15 } set_variable = { llmb_gq_left = political_power } subtract_from_variable = { llmb_gq_left = llmb_gq_n }
+	set_variable = { llmb_gq_n = 1 } every_other_country = { limit = { is_guaranteed_by = PREV } PREV = { add_to_variable = { llmb_gq_n = 1 } } } multiply_variable = { llmb_gq_n = 15 } set_variable = { llmb_gq_left = political_power } subtract_from_variable = { llmb_gq_left = llmb_gq_n } set_variable = { llmb_gq_tn = global.threat } subtract_from_variable = { llmb_gq_tn = modifier@guarantee_tension } set_variable = { llmb_gq_oi = modifier@can_guarantee_other_ideologies }
 }
 
 llm_bridge_guarantee_pay = {
-	multiply_variable = { llmb_gq_n = -1 } add_political_power = llmb_gq_n clear_variable = llmb_gq_n clear_variable = llmb_gq_left
+	multiply_variable = { llmb_gq_n = -1 } add_political_power = llmb_gq_n clear_variable = llmb_gq_n clear_variable = llmb_gq_left clear_variable = llmb_gq_tn clear_variable = llmb_gq_oi
 }

@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import date
 from pathlib import Path
 
+from .. import game_calendar
 from ..paths import find_in_game_dir
 from ..types import (
     ActionCall,
@@ -201,7 +201,7 @@ def parse_date(raw: str) -> str | None:
     match = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.\d{1,2})?", raw)
     if match:
         year, month, day = (int(part) for part in match.groups())
-        return date(year, month, day).isoformat()
+        return _iso(year, month, day)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
         return raw
     # The game's date text: "12:00, 1 January, 1936" (hour prefix, commas).
@@ -211,8 +211,17 @@ def parse_date(raw: str) -> str | None:
                   "august", "september", "october", "november", "december"]
         name = match.group(2).lower()
         if name in months:
-            return date(int(match.group(3)), months.index(name) + 1, int(match.group(1))).isoformat()
+            return _iso(int(match.group(3)), months.index(name) + 1, int(match.group(1)))
     return None
+
+
+def _iso(year: int, month: int, day: int) -> str | None:
+    """The ISO date, or None for an impossible one ("1936.2.30"; a mod with another calendar), as
+    the docstring of parse_date promises rather than a ValueError (#722)."""
+    try:
+        return game_calendar.iso(year, month, day)        # the game's calendar (#706)
+    except ValueError:
+        return None
 
 
 def _manpower(state: GameState, fields: dict[str, str]) -> None:
@@ -727,10 +736,9 @@ class LogTailAdapter(GameAdapter):
         dates = sorted(self._pp_seen)[-(PP_TREND_DAYS + 1):]
         self._pp_seen = {d: self._pp_seen[d] for d in dates}
         try:
-            first, last = date.fromisoformat(dates[0]), date.fromisoformat(dates[-1])
+            days = game_calendar.days_between(dates[0], dates[-1])
         except ValueError:
             return
-        days = (last - first).days
         if days >= 3:
             state.pp_per_day = (self._pp_seen[dates[-1]] - self._pp_seen[dates[0]]) / days
             state.pp_trend_days = days
@@ -749,20 +757,20 @@ class LogTailAdapter(GameAdapter):
             seen[state.date] = float(value)
             dates = sorted(seen)
             try:
-                newest = date.fromisoformat(dates[-1])
-                kept = [d for d in dates if (newest - date.fromisoformat(d)).days <= TREND_DAYS]
+                newest = game_calendar.day_number(dates[-1])
+                kept = [d for d in dates if newest - game_calendar.day_number(d) <= TREND_DAYS]
             except ValueError:
                 continue
             self._trend_seen[name] = {d: seen[d] for d in kept}
-            days = (newest - date.fromisoformat(kept[0])).days
+            days = newest - game_calendar.day_number(kept[0])
             if days >= 14:
                 state.trends[name] = (seen[kept[-1]] - seen[kept[0]]) / days * 30
                 longest = max(longest, days)
             else:
                 state.trends.pop(name, None)      # too short again after a load (#705)
             if name == "manpower":
-                recent = [d for d in kept if (newest - date.fromisoformat(d)).days <= RECENT_TREND_DAYS]
-                span = (newest - date.fromisoformat(recent[0])).days
+                recent = [d for d in kept if newest - game_calendar.day_number(d) <= RECENT_TREND_DAYS]
+                span = newest - game_calendar.day_number(recent[0])
                 if span >= 14 and span < days:
                     state.trends["manpower_recent"] = (seen[recent[-1]] - seen[recent[0]]) / span * 30
                     state.trends["manpower_recent_days"] = span
@@ -1072,6 +1080,6 @@ class LogTailAdapter(GameAdapter):
 def _days(earlier: str, later: str) -> int:
     """Days from ``earlier`` to ``later`` (ISO dates); 0 when either does not parse."""
     try:
-        return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
+        return game_calendar.days_between(earlier[:10], later[:10])
     except ValueError:
         return 0

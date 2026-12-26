@@ -18,7 +18,8 @@ def test_7_protect_with_no_guarantee_says_so_instead_of_not_observable():
     tracker = DirectiveTracker(guarantees=lambda state: set())
     tracker.raised("protect", "FIN", 150, _state("1936-01-01"))
     line = tracker.render(_state("1936-04-30"))[1].strip()
-    assert line == "protect FIN, raised 120d ago: no guarantee of FIN yet (the newest save)"
+    # 119 game days: the game has no 1936-02-29 (#706)
+    assert line == "protect FIN, raised 119d ago: no guarantee of FIN yet (the newest save)"
 
 
 def test_7_a_guarantee_given_after_the_directive_is_reported_as_its_effect():

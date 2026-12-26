@@ -8,6 +8,8 @@ HAI; C:/dev/hoi4-rehearse/user/logs/game.log). The ``diplo`` lines are #390's fo
 
 from __future__ import annotations
 
+from datetime import date
+
 from hoi4_harness import chat_facts, event_steer, initiative, war_ledger, world_news
 from hoi4_harness import perception as P
 
@@ -191,7 +193,7 @@ def test_391_review_repeated_diplo_lines_are_one_item_in_their_latest_state():
     feed.line(HUN_FACTION)
     feed.line(ENG_TUR)
     for week in range(20):
-        d = world_news._date.fromordinal(world_news._date(1942, 6, 11).toordinal() + 7 * week)
+        d = date.fromordinal(date(1942, 6, 11).toordinal() + 7 * week)
         feed.line(f"[15:13:00][{d.year}.{d.month:02d}.{d.day:02d}.01]: "
                   "LLMB|v5|diplo|k=supply_low|tag=GER|on=1")
     text = feed.text()

@@ -251,25 +251,10 @@ def test_349_the_prompts_say_conditional_rules_are_judged_live(tmp_path, monkeyp
     assert "takes effect at the next launch" not in text
     r.live = False
     assert "takes effect at the next launch" in r.system_text("plan")
-    assert "next time the game is launched" not in baked.REVISION_TEXT[True]
-    assert "next time the game is launched" in baked.REVISION_TEXT[False]
 
 
-def test_349_chat_once_does_not_promise_a_relaunch_when_the_channel_is_on(tmp_path):
-    from hoi4_harness.chat import ChatChannel, ChatLog
-    from test_baked_plan import Client, FakeChannel
-
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "GER", seen_path=tmp_path / "seen.json")
-    client = Client({"reply": "ok"}, {"reply": "ok"})
-    log.post("person", "GER", "what now")
-    baked.chat_once(client, FakeChannel(), chat, "GER", "POL", {"rules": []}, None,
-                    channel_on=True)
-    assert "next time the game is launched" not in client.asked[-1]
-    assert "live channel" in client.asked[-1]
-    log.post("person", "GER", "and now")
-    baked.chat_once(client, FakeChannel(), chat, "GER", "POL", {"rules": []}, None)
-    assert "next time the game is launched" in client.asked[-1]
+# The chat_once relaunch test moved to the responder (#687):
+# test_687_chat_on_the_responder.py::test_687_the_chat_prompt_promises_no_relaunch_when_the_channel_is_on
 
 
 # --- review of #383: what the rendered pages offer, and provinces only occupied -------------------

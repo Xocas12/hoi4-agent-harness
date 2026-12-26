@@ -64,8 +64,10 @@ TITLE = ("- Conditional Surrender (the diplomacy screen's offer to end a war; th
 #: model has no lever on it while the held directives are off.
 SYSTEM_TEXT = (
     "How a war ends: a country that capitulates is out of the fighting, but its war goes on while "
-    "its allies fight, and nothing is split until one whole side is out; then a peace conference "
-    "splits what the winners hold (your peace aims count only then). The one shortcut is a "
+    "its allies fight (a faction leader's capitulation included), and nothing is split until one "
+    "whole side is out; then a peace conference splits what the winners hold (your peace aims count "
+    "only then). Some event chains end a particular war early with a white peace or a limited peace "
+    "conference (Italy's war on Ethiopia can). The one shortcut open to any war is a "
     "Conditional Surrender: the losing side's war leader offers it to the strongest opponent on "
     "the diplomacy screen, and if accepted the war ends in a peace conference where the winner "
     "gets a share of the conference points. The game allows the offer only when the one offering "

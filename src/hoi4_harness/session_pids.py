@@ -4,8 +4,9 @@ The live channel (memchannel.open_game) attaches only to a PID listed as a live 
 pid file: ``{"pid": N, "role": "game", "image": "hoi4.exe", "status": "live"}``, the format of the
 overnight rig's PidBook (scripts/overnight.py). play-ai starts its responders before the game, so
 it keeps such a file for them: the game it launched (the hooked game's PID, or the process it
-spawned), and otherwise the newest ``hoi4.exe`` created after the session started. A game that was
-already running when the session started is never listed. A game that exits is marked ``dead``;
+spawned), and otherwise the newest ``hoi4.exe`` created after the session started whose command
+line names the session's user folder (#680). A game that was already running when the session
+started is never listed, nor one the person started on their own folder. A game that exits is marked ``dead``;
 a relaunched one gets a new ``live`` row, which is how a responder's LiveLink notices a relaunch.
 """
 
@@ -15,6 +16,7 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -95,12 +97,85 @@ def list_processes(image: str = GAME_IMAGE) -> list[tuple[int, float]]:
     return out
 
 
+def command_line(pid: int) -> str | None:
+    """The command line of process ``pid``, or None when it cannot be read. Windows:
+    NtQueryInformationProcess(ProcessCommandLineInformation) with query-only access (Windows 8.1
+    and later; nothing else is read from the process). Linux: /proc/<pid>/cmdline. macOS: ps."""
+    import sys
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            nt = ctypes.WinDLL("ntdll")
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            nt.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                     wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+            handle = k.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                size = wintypes.ULONG(0)
+                buf = ctypes.create_string_buffer(65536)
+                status = nt.NtQueryInformationProcess(handle, 60, buf, len(buf), ctypes.byref(size))
+                if status != 0:
+                    return None
+
+                class Unicode(ctypes.Structure):
+                    _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort),
+                                ("Buffer", ctypes.c_void_p)]
+
+                text = Unicode.from_buffer(buf)
+                return ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ""
+            finally:
+                k.CloseHandle(handle)
+        except (OSError, AttributeError, ValueError):
+            return None
+    if sys.platform.startswith("linux"):
+        try:
+            with open(f"/proc/{int(pid)}/cmdline", "rb") as fh:
+                return fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            return None
+    try:
+        import subprocess
+
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True,
+                             text=True, timeout=5)
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def names_folder(text: str | None, folder: Path) -> bool:
+    """Whether a command line names ``folder`` (case and slashes ignored)."""
+    if not text:
+        return False
+    norm = lambda value: str(value).replace("\\", "/").rstrip("/").lower()  # noqa: E731
+    return norm(Path(folder)) in norm(text)
+
+
 class GamePids:
     """``path``: the session's pids.json, game rows only. ``since``: when the session started
-    (epoch seconds); ``find``: the running games (list_processes)."""
+    (epoch seconds); ``find``: the running games (list_processes).
 
-    def __init__(self, path: Path, *, since: float, find: Finder = list_processes):
+    #680: a process the session did not launch (``record``) is adopted only when ``owns(pid)``
+    says it is this session's game: by default, when its command line names ``user_dir`` (the
+    session's user folder; ``-userdir=<folder>`` on a game started by hand does that). Without
+    ``user_dir`` or ``owns`` nothing is adopted: another HOI4 the person starts from Steam, on
+    their own folder and perhaps ironman, is never the session's game."""
+
+    def __init__(self, path: Path, *, since: float, find: Finder = list_processes,
+                 user_dir: Path | None = None, owns: Callable[[int], bool] | None = None,
+                 cmdline: Callable[[int], str | None] = command_line):
         self.path, self.since, self.find = Path(path), float(since), find
+        if owns is None and user_dir is not None:
+            owns = lambda pid: names_folder(cmdline(pid), Path(user_dir))  # noqa: E731
+        self.owns = owns
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -116,6 +191,12 @@ class GamePids:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:           # Windows: a reader has it open this instant (#710)
+                time.sleep(0.01 * (attempt + 1))
         os.replace(tmp, self.path)
 
     def reset(self) -> None:
@@ -162,19 +243,27 @@ class GamePids:
                     row["created"], changed = now, True
             live = {int(r["pid"]) for r in rows if r.get("status") == "live"}
             if not live:
-                fresh = [(created, pid) for pid, created in running.items()
-                         if created >= self.since - SLACK_S]
-                if fresh:
-                    created, pid = max(fresh)
+                fresh = sorted(((created, pid) for pid, created in running.items()
+                                if created >= self.since - SLACK_S), reverse=True)
+                for created, pid in fresh:
                     same = [r for r in rows if r.get("pid") == pid and r.get("created") == created]
                     if same:                       # back after a look that missed it
                         same[-1]["status"] = "live"
-                    else:
+                    elif self.owns is not None and self._owns(pid):
                         rows.append(self._row(pid, created))
+                    else:
+                        continue                   # not this session's game (#680)
                     changed = True
+                    break
             if changed:
                 self._save(rows)
             return [int(r["pid"]) for r in rows if r.get("status") == "live"]
+
+    def _owns(self, pid: int) -> bool:
+        try:
+            return bool(self.owns(pid))
+        except Exception:  # noqa: BLE001 - unreadable: not this session's game
+            return False
 
     # --- a thread that keeps the file current while the session runs -------------------------
 

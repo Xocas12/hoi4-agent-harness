@@ -80,3 +80,26 @@ def test_683_the_switch_for_live_tests_can_be_flipped_and_comes_back(isolation, 
         assert isolation.refuse("open", (real, "r", 0)) is None
     with pytest.raises(isolation.RealUserFolderInTest):
         isolation.refuse("open", (real, "r", 0))
+
+
+def test_684_the_map_cache_keeps_the_newest_layers_and_drops_old_ones(tmp_path):
+    import os
+
+    from hoi4_harness import mapdata
+
+    now = 1_000_000_000.0
+    for n in range(30):
+        path = tmp_path / f"map-{n:04d}.json"
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, (now - n * 60, now - n * 60))            # map-0000 is the newest
+    old = tmp_path / "map-old.json"
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (now - 400 * 86400, now - 400 * 86400))
+    other = tmp_path / "notes.txt"
+    other.write_text("x", encoding="utf-8")
+    keep = tmp_path / "map-0029.json"                            # the one just written stays
+    gone = mapdata.prune_cache(tmp_path, keep=keep, keep_n=5, now=now)
+    left = sorted(p.name for p in tmp_path.glob("map-*.json"))
+    assert left == ["map-0000.json", "map-0001.json", "map-0002.json", "map-0003.json",
+                    "map-0004.json", "map-0029.json"]
+    assert gone == 25 and other.exists()

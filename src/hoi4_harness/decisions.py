@@ -43,8 +43,9 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
 from pathlib import Path
+
+from . import game_calendar
 
 KINDS: tuple[str, ...] = ("focus", "events", "diplomacy", "production", "prototypes")
 LLM, GAME_AI = "llm", "game_ai"
@@ -255,12 +256,10 @@ def log_date(line: str) -> str | None:
 
 def days_between(a: str, b: str) -> int:
     """b - a in days (0 when either is not a date)."""
-    from datetime import date
-
     try:
         ya, ma, da = (int(x) for x in a.split("-"))
         yb, mb, db = (int(x) for x in b.split("-"))
-        return (date(yb, mb, db) - date(ya, ma, da)).days
+        return game_calendar.ymd_number(yb, mb, db) - game_calendar.ymd_number(ya, ma, da)
     except (ValueError, AttributeError):
         return 0
 
@@ -850,8 +849,7 @@ class Desk:
             return
         left = math.ceil(cost * 7 - progress)
         if left > 0:
-            end = date.fromisoformat(saved) + timedelta(days=left)
-            self.running = (self.current, end.isoformat())
+            self.running = (self.current, game_calendar.add_days(saved, left))
 
     def _done(self) -> list[str]:
         got = self._picture()

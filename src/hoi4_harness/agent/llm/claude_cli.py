@@ -56,6 +56,27 @@ ANSWER_INSTRUCTION = (
 
 CREATE_NO_WINDOW = 0x08000000
 
+# Variables the claude CLI reads that take a call off the claude.ai subscription: an API key or
+# bearer token (billed per token), a gateway or proxy endpoint, a profile or workload identity
+# federation login, and the third-party providers (Bedrock, Vertex, Foundry, Claude Platform on
+# AWS or Google Cloud, Mantle), each switched on by a CLAUDE_CODE_USE_* flag (code.claude.com
+# /docs/en/env-vars, read 12-26, #722). CLAUDE_CODE_OAUTH_TOKEN stays: it is the subscription.
+BILLING_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+               "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
+               "ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY",
+               "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK")
+BILLING_ENV_PREFIX = "CLAUDE_CODE_USE_"
+
+
+def subscription_env(base: dict | None = None) -> dict:
+    """A copy of ``base`` (the process environment by default) without any variable that would move
+    a ``claude`` child off the subscription onto API or cloud billing. Values are never read out."""
+    env = dict(os.environ if base is None else base)
+    for name in list(env):
+        if name.upper() in BILLING_ENV or name.upper().startswith(BILLING_ENV_PREFIX):
+            del env[name]
+    return env
+
 
 class ClaudeCliError(RuntimeError):
     """The CLI could not be run or returned nothing usable."""
@@ -170,10 +191,9 @@ class ClaudeCliClient(LLMClient):
                       timeout=self.timeout_seconds, cwd=str(self.workdir))
         if sys.platform == "win32":
             kwargs["creationflags"] = CREATE_NO_WINDOW
-        env = dict(os.environ)
-        # Never let a key in the environment turn subscription play into API billing.
-        env.pop("ANTHROPIC_API_KEY", None)
-        kwargs["env"] = env
+        # Never let a key, token, gateway or provider switch in the environment turn subscription
+        # play into API billing (#722).
+        kwargs["env"] = subscription_env()
         try:
             proc = self._run(self._command(system_file), **kwargs)
         except subprocess.TimeoutExpired as exc:

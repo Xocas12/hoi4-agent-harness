@@ -43,10 +43,10 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable
-from datetime import date as _date
 from pathlib import Path
 
 from . import alerts as alerts_mod
+from . import game_calendar
 from .actions.registry import ToolSpec
 
 LEDGER_FILE = "production_ledger.json"
@@ -137,7 +137,7 @@ def iso(day: str) -> str:
 def days(a: str, b: str) -> int | None:
     """Days from ISO ``a`` to ISO ``b``."""
     try:
-        return (_date.fromisoformat(b[:10]) - _date.fromisoformat(a[:10])).days
+        return game_calendar.days_between(a[:10], b[:10])
     except (TypeError, ValueError):
         return None
 
