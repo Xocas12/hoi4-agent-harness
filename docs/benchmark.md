@@ -153,3 +153,15 @@ difference, a 95% t interval over the seeds, and how many seeds came out above, 
 save folder (it moves `autosave.hoi4` aside) while a hoi4.exe it did not start is running. It
 waits up to `RIG_WAIT_S` (3 hours) for that game to close, checks again right before the launch,
 and otherwise writes a row saying the rig was busy.
+
+`run` also takes `RIG.lock` next to the rig's user folder (created with O_CREAT | O_EXCL, holding
+the role, the time and play-ai's pid) for one arm at a time, waits while another session holds it,
+and leaves it free for `rig_gap_s` (5 minutes) between arms, so a session waiting on it gets a
+turn. A play-ai that did not tidy up keeps the lock: the playset is not back.
+
+**The end date.** The arms run at different paces: the plain arm has no model and covers a month of
+1942 in about a minute at speed 5, a model arm a few days. Inside the end window (`near_days`) a
+poll waits half the time the measured pace needs to reach the end date, less the poll's own work
+(the save and the reads), and the pockets read (13 s on a 1942 save) is left to the end save. Each
+row's `overshoot_days` says how far past the end date its end save is; before this the plain arm
+overshot by 27-28 days, the model arms by 2-4.
