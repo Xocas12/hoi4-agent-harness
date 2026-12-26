@@ -517,6 +517,12 @@ class NotReady(RuntimeError):
     """The channel cannot post yet (not injected, signatures unmatched, or the DLL not ready)."""
 
 
+class DllRefused(NotReady):
+    """The DLL cannot be used in this game at all (#707): it said its signatures did not match,
+    or it could not install its hook, or this is not Windows. Loading it again into the same
+    process changes nothing, so ``Link`` remembers the verdict for that PID."""
+
+
 @dataclass
 class CommandChannel:
     transport: Transport
@@ -793,46 +799,79 @@ class WindowsTransport:
         self.log = Path(log_dir) / "llmb_cmd.log"   # the DLL writes it beside itself
         self._log = DllLog(self.log, pid)
 
-    def inject(self, dll: Path) -> None:
+    def inject(self, dll: Path, *, kernel32=None, last_error=None) -> None:
+        """LoadLibraryW(dll) in the game by a remote thread. ``kernel32`` and ``last_error`` are
+        for tests (fakes of the Win32 calls); by default the real kernel32."""
         import ctypes
-        from ctypes import wintypes
 
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        # restype must be a pointer type on 64-bit: the default (c_int) truncates handles/addresses.
-        k.OpenProcess.restype = wintypes.HANDLE
-        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-        k.GetModuleHandleW.restype = wintypes.HMODULE
-        k.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
-        k.GetProcAddress.restype = ctypes.c_void_p
-        k.GetProcAddress.argtypes = (wintypes.HMODULE, ctypes.c_char_p)
-        k.VirtualAllocEx.restype = ctypes.c_void_p
-        k.VirtualAllocEx.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
-                                     wintypes.DWORD, wintypes.DWORD)
-        k.WriteProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_char_p,
-                                         ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
-        k.CreateRemoteThread.restype = wintypes.HANDLE
-        k.CreateRemoteThread.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
-                                         ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
-                                         ctypes.c_void_p)
+        if kernel32 is None:
+            if not on_windows():
+                raise DllRefused("the command DLL is a Windows build: it is injected only into "
+                                 "hoi4.exe on Windows (--command-dll does nothing here)")
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            last_error = ctypes.get_last_error
+        last_error = last_error or (lambda: 0)
+        k = kernel32
+        # ctypes' own types, not wintypes (which does not import everywhere): HANDLE and every
+        # address are pointer-sized, DWORD 32 bits. Without these, ctypes passes and returns C ints
+        # and a 64-bit handle or address is truncated.
+        handle, dword, size_t, void_p = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_void_p
+        k.OpenProcess.restype = handle
+        k.OpenProcess.argtypes = (dword, ctypes.c_int, dword)
+        k.GetModuleHandleW.restype = handle
+        k.GetModuleHandleW.argtypes = (ctypes.c_wchar_p,)
+        k.GetProcAddress.restype = void_p
+        k.GetProcAddress.argtypes = (handle, ctypes.c_char_p)
+        k.VirtualAllocEx.restype = void_p
+        k.VirtualAllocEx.argtypes = (handle, void_p, size_t, dword, dword)
+        k.VirtualFreeEx.restype = ctypes.c_int
+        k.VirtualFreeEx.argtypes = (handle, void_p, size_t, dword)
+        k.WriteProcessMemory.restype = ctypes.c_int
+        k.WriteProcessMemory.argtypes = (handle, void_p, ctypes.c_char_p, size_t,
+                                         ctypes.POINTER(size_t))
+        k.CreateRemoteThread.restype = handle
+        k.CreateRemoteThread.argtypes = (handle, void_p, size_t, void_p, void_p, dword, void_p)
+        k.WaitForSingleObject.restype = dword
+        k.WaitForSingleObject.argtypes = (handle, dword)
+        k.GetExitCodeThread.restype = ctypes.c_int
+        k.GetExitCodeThread.argtypes = (handle, ctypes.POINTER(dword))
+        k.CloseHandle.restype = ctypes.c_int
+        k.CloseHandle.argtypes = (handle,)
         proc = k.OpenProcess(0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0400, False, self.pid)
         if not proc:
-            raise NotReady(f"OpenProcess({self.pid}) failed: {ctypes.get_last_error()}")
+            raise NotReady(f"OpenProcess({self.pid}) failed: {last_error()}")
+        remote = None
         try:
             path = str(dll).encode("utf-16-le") + b"\0\0"
             remote = k.VirtualAllocEx(proc, None, len(path), 0x3000, 0x04)
             if not remote:
-                raise NotReady(f"VirtualAllocEx failed: {ctypes.get_last_error()}")
-            written = ctypes.c_size_t(0)
-            k.WriteProcessMemory(proc, ctypes.c_void_p(remote), path, len(path),
-                                 ctypes.byref(written))
+                raise NotReady(f"VirtualAllocEx failed: {last_error()}")
+            written = size_t(0)
+            if (not k.WriteProcessMemory(proc, remote, path, len(path), ctypes.byref(written))
+                    or written.value != len(path)):
+                raise NotReady(f"WriteProcessMemory wrote {written.value} of {len(path)} bytes: "
+                               f"{last_error()}")
             load = k.GetProcAddress(k.GetModuleHandleW("kernel32"), b"LoadLibraryW")
-            thread = k.CreateRemoteThread(proc, None, 0, ctypes.c_void_p(load),
-                                          ctypes.c_void_p(remote), 0, None)
+            if not load:
+                raise NotReady(f"LoadLibraryW not found: {last_error()}")
+            thread = k.CreateRemoteThread(proc, None, 0, load, remote, 0, None)
             if not thread:
-                raise NotReady(f"CreateRemoteThread failed: {ctypes.get_last_error()}")
-            k.WaitForSingleObject(thread, 10000)
-            k.CloseHandle(thread)
+                raise NotReady(f"CreateRemoteThread failed: {last_error()}")
+            try:
+                if k.WaitForSingleObject(thread, 10000) != 0:          # not WAIT_OBJECT_0
+                    # LoadLibraryW may still be reading the path: the block stays (one per game)
+                    remote = None
+                    raise NotReady(f"LoadLibraryW in PID {self.pid} did not finish within 10 s")
+                code = dword(0)
+                if not k.GetExitCodeThread(thread, ctypes.byref(code)):
+                    raise NotReady(f"GetExitCodeThread failed: {last_error()}")
+                if code.value == 0:      # the thread's exit code is LoadLibraryW's module, cut to 32 bits
+                    raise NotReady(f"LoadLibraryW({dll}) failed in PID {self.pid}")
+            finally:
+                k.CloseHandle(thread)
         finally:
+            if remote:
+                k.VirtualFreeEx(proc, remote, 0, 0x8000)              # MEM_RELEASE
             k.CloseHandle(proc)
 
     def attach(self) -> None:
@@ -942,6 +981,49 @@ SETTLE_S = 60.0
 _GAME_WINDOW = (640, 480)
 
 
+def on_windows() -> bool:
+    return os.name == "nt"
+
+
+def process_started(pid: int) -> float | None:
+    """When process ``pid`` was created, in epoch seconds; None when it cannot be read (gone,
+    no access, a platform with no answer)."""
+    if not on_windows():
+        try:
+            from .plat import process
+
+            return dict(process.list_games()).get(int(pid))
+        except Exception:  # noqa: BLE001 - no process list here: unknown
+            return None
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.GetProcessTimes.argtypes = (wintypes.HANDLE, *(ctypes.POINTER(wintypes.FILETIME),) * 4)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = k.OpenProcess(0x1000, False, int(pid))            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        made, a, b, c = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(handle, ctypes.byref(made), ctypes.byref(a), ctypes.byref(b),
+                                 ctypes.byref(c)):
+            return None
+    finally:
+        k.CloseHandle(handle)
+    return ((made.dwHighDateTime << 32) | made.dwLowDateTime) / 1e7 - 11644473600.0
+
+
+def newest_first(pids, started=process_started) -> list[int]:
+    """``pids`` newest process first, by creation time (#707); a PID whose time cannot be read
+    goes after those that have one, and the higher PID first among equals."""
+    times = {pid: started(pid) for pid in pids}
+    return sorted(times, key=lambda pid: (times[pid] is not None, times[pid] or 0.0, pid),
+                  reverse=True)
+
+
 def starting(pid: int, settle_s: float = SETTLE_S) -> str | None:
     """Why the DLL must not be loaded into game ``pid`` yet, or None when it may be.
 
@@ -1002,6 +1084,7 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
     t = transport or WindowsTransport(pid, pid_files=pid_files, save=save, log_dir=dll.parent)
     channel = CommandChannel(t, dll, _seq=seq_base())
     channel.adopt()                                   # judge from the whole log first
+    prior = t.signatures_matched()
     load = not channel.ready()
     if not load:
         # A ready line for this pid may be an earlier process's (pids are reused): the DLL is
@@ -1029,14 +1112,23 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
         why = starting_fn(pid)
         if why:
             raise NotReady(f"llmb_cmd.dll is not loaded into PID {pid} yet: {why}")
+        fresh = getattr(t, "fresh", None)
+        if fresh is not None:
+            fresh()                 # the verdict of this load, not an earlier line for this pid
         channel.open()
         deadline = clock() + wait_s
         while t.signatures_matched() is None and clock() < deadline:
             sleep(0.1)
     if not channel.ready():
-        why = ("its signatures did not match this game" if t.signatures_matched() is False
-               else "it did not report ready")
-        raise NotReady(f"llmb_cmd.dll is not usable in PID {pid}: {why}")
+        verdict = t.signatures_matched()
+        if verdict is False or (verdict is None and prior is False):
+            # the DLL's own verdict for this process (signatures, the pipe, the present hook):
+            # loading it again changes nothing (#707). Silent after a load while the log already
+            # had a refusal for this pid: the DLL was in this process already (a second
+            # LoadLibraryW does not run it again) and had refused.
+            raise DllRefused(f"llmb_cmd.dll is not usable in PID {pid}: it refused this game "
+                             "(signatures did not match, or it could not hook; see llmb_cmd.log)")
+        raise NotReady(f"llmb_cmd.dll is not usable in PID {pid}: it did not report ready")
     return channel
 
 
@@ -1121,12 +1213,18 @@ class Link:
 
     ``channel()`` returns a ready CommandChannel or None, and never raises: None means "not now"
     (no game yet, the DLL refused this image, the gate refused the save), and the caller stays on
-    the route it had. A failed attempt is not repeated for ``retry_s`` seconds. The DLL is loaded
-    once per game: the processes of a session take ``cmd-connect.lock`` next to the pid file in
-    turn, and the second one finds the first one's DLL ready and only attaches."""
+    the route it had. Every live PID is tried, the newest process first (#707): a stale row whose
+    process has exited does not keep the route off while another game runs. A failed attempt is
+    not repeated for that PID for ``retry_s`` seconds, and a PID whose DLL refused the game (its
+    signatures, its hook) is not loaded into again while it lives. The DLL is loaded once per
+    game: the processes of a session take ``cmd-connect.lock`` next to the pid file in turn, and
+    the second one finds the first one's DLL ready and only attaches.
+
+    ``started_fn(pid)`` is a process's creation time (``process_started``); with ``pids_fn`` and
+    no ``started_fn`` the PIDs are taken highest first."""
 
     def __init__(self, pid_files, save, dll: Path, *, log=None, retry_s: float = 15.0,
-                 connect_fn=None, pids_fn=None, clock=time.monotonic, gate=None):
+                 connect_fn=None, pids_fn=None, clock=time.monotonic, gate=None, started_fn=None):
         self.pid_files = [Path(p) for p in pid_files]
         self._save = save if callable(save) else (lambda: save)
         self.dll = Path(dll)
@@ -1134,13 +1232,20 @@ class Link:
         self.retry_s = retry_s
         self._connect = connect_fn or connect
         self._pids = pids_fn
+        if started_fn is None:
+            started_fn = process_started if pids_fn is None else (lambda pid: None)
+        self._started = started_fn
         self._clock = clock
         #: multi_llm.CommandGate: put on every channel this link makes (#576).
         self.gate = gate
         self._lock = threading.Lock()
         self._channel: CommandChannel | None = None
+        self._attached: int | None = None              # the PID self._channel is in
         self._pid: int | None = None
-        self._next_try = 0.0
+        #: per PID: no attempt before this time (#707: one PID's failures do not hold up another)
+        self._next_try: dict[int, float] = {}
+        #: per PID: the DLL's refusal, kept while the process lives (#707: never loaded again)
+        self.refused: dict[int, str] = {}
         self.error: str | None = None
         #: The save the ironman gate passed at attach (#680): a newer one is checked again.
         self._gate_save: Path | None = None
@@ -1161,11 +1266,14 @@ class Link:
         return refused
 
     def _live_pids(self) -> list[int]:
+        """The live PIDs, newest process first."""
         if self._pids is not None:
-            return sorted(self._pids())
-        from . import memchannel
+            pids = set(self._pids())
+        else:
+            from . import memchannel
 
-        return sorted(memchannel.allowed_pids(self.pid_files))
+            pids = memchannel.allowed_pids(self.pid_files)
+        return newest_first(pids, self._started)
 
     def channel(self) -> CommandChannel | None:
         with self._lock:
@@ -1174,39 +1282,60 @@ class Link:
             except Exception as exc:  # noqa: BLE001
                 self.error = f"{type(exc).__name__}: {exc}"
                 return None
+            live = set(pids)
+            for pid in [p for p in self._next_try if p not in live]:
+                del self._next_try[pid]
+            for pid in [p for p in self.refused if p not in live]:
+                del self.refused[pid]                   # gone: a new process may reuse the PID
+            if self._attached not in live:
+                self._channel, self._attached = None, None
             if not pids:
-                self._channel, self._pid, self.error = None, None, "no live game in the pid files"
+                self._pid, self.error = None, "no live game in the pid files"
                 return None
-            pid = pids[-1]                                   # the newest, as the live channel picks
-            if self._channel is not None and self._pid == pid:
-                refused = self._save_refused()
-                if refused is None:
-                    return self._channel
-                # #680: the game loaded another save since attach, and it is ironman, binary
-                # or gone: the cached channel posts nothing more into it.
-                self._channel, self.error = None, refused
-                self._next_try = self._clock() + self.retry_s
-                self._log(f"command channel: let go of PID {pid}: {refused}")
-                return None
-            if self._pid != pid:
-                self._channel, self._pid, self._next_try = None, pid, 0.0
-            now = self._clock()
-            if now < self._next_try:
-                return None
-            self._next_try = now + self.retry_s
-            folder = self.pid_files[0].parent if self.pid_files else self.dll.parent
-            try:
-                save = self._save()
-                with FileLock(folder / "cmd-connect.lock", stale_s=60.0, wait_s=20.0):
-                    self._channel = self._connect(pid, pid_files=self.pid_files, save=save,
-                                                  dll=self.dll)
-                self._gate_save = Path(save) if save is not None else None
-            except Exception as exc:  # noqa: BLE001 - refused, not ready, no pipe: the mod route stays
-                self.error = f"{type(exc).__name__}: {exc}"
-                self._log(f"command channel: not attached to PID {pid}: {self.error}")
-                return None
-            self.error = None
-            if self.gate is not None and hasattr(self._channel, "gate"):
-                self._channel.gate = self.gate
-            self._log(f"command channel: attached to PID {pid} ({self.dll})")
-            return self._channel
+            for pid in pids:
+                if self._channel is not None and pid == self._attached:
+                    self._pid = pid
+                    refused = self._save_refused()
+                    if refused is None:
+                        return self._channel
+                    # #680: the game loaded another save since attach, and it is ironman, binary
+                    # or gone: the cached channel posts nothing more into it.
+                    self._channel, self._attached, self.error = None, None, refused
+                    self._next_try[pid] = self._clock() + self.retry_s
+                    self._log(f"command channel: let go of PID {pid}: {refused}")
+                    return None
+                if pid in self.refused:
+                    continue
+                now = self._clock()
+                if now < self._next_try.get(pid, 0.0):
+                    continue
+                self._next_try[pid] = now + self.retry_s
+                self._pid = pid
+                made = self._attach(pid)
+                if made is not None:
+                    return made
+            if self._pid in self.refused:
+                self.error = self.refused[self._pid]
+            return None
+
+    def _attach(self, pid: int) -> CommandChannel | None:
+        folder = self.pid_files[0].parent if self.pid_files else self.dll.parent
+        try:
+            save = self._save()
+            with FileLock(folder / "cmd-connect.lock", stale_s=60.0, wait_s=20.0):
+                channel = self._connect(pid, pid_files=self.pid_files, save=save, dll=self.dll)
+        except DllRefused as exc:
+            self.error = self.refused[pid] = f"{type(exc).__name__}: {exc}"
+            self._log(f"command channel: PID {pid} refused the DLL; not loaded into it again: "
+                      f"{exc}")
+            return None
+        except Exception as exc:  # noqa: BLE001 - refused, not ready, no pipe: the mod route stays
+            self.error = f"{type(exc).__name__}: {exc}"
+            self._log(f"command channel: not attached to PID {pid}: {self.error}")
+            return None
+        self._gate_save = Path(save) if save is not None else None
+        self._channel, self._attached, self.error = channel, pid, None
+        if self.gate is not None and hasattr(channel, "gate"):
+            channel.gate = self.gate
+        self._log(f"command channel: attached to PID {pid} ({self.dll})")
+        return channel
