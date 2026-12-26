@@ -234,3 +234,44 @@ def test_761_the_cli_gives_the_lane_its_hold_only_in_urgent_mode(tmp_path):
         other = cli._clock_setup(_baked_args(tmp_path, clock_hold=how), "GER", None, tmp_path, tmp_path,
                                  said.append)
         assert getattr(other, "urgent", None) is None
+
+
+def test_761_a_refused_rule_is_said_back_once_while_the_game_stands(tmp_path, monkeypatch):
+    bad = {"id": "hold_west", "when": {"always": True},
+           "do": [{"name": "set_ai_posture", "arguments": {"posture": "defensive", "theater": "GER"}}]}
+    asked: list[str] = []
+
+    def script(text, session, **_):
+        if session.role != "urgent":
+            return {"rules": [], "summary": ""}
+        asked.append(text)
+        return {"rules": [bad if len(asked) == 1 else RULE], "summary": "held the west"}
+
+    game = FakeGame()
+    sov = responder(tmp_path, monkeypatch, game, script)
+    sov.fast_wake([WAR])
+    result = sov.urgent.run_pending()
+    assert len(asked) == 2 and asked[1].startswith("Not staged") and "set_ai_posture" in asked[1]
+    assert [r["id"] for r in sov.plan["rules"]] == ["hold_west"]
+    assert any("hold_west" in line and "refused" not in line for line in result.applied)
+    retry = [r for r in rows_of(sov) if r["kind"] == "decided" and r.get("retry")]
+    assert len(retry) == 1 and retry[0]["refused"] == 1 and not game.paused
+    sov.close()
+
+
+def test_761_negative_a_refused_rule_is_not_said_back_with_no_time_left(tmp_path, monkeypatch):
+    bad = {"id": "hold_west", "when": {"always": True},
+           "do": [{"name": "set_ai_posture", "arguments": {"posture": "defensive", "theater": "GER"}}]}
+    asked: list[str] = []
+
+    def script(text, session, **_):
+        if session.role == "urgent":
+            asked.append(text)
+        return {"rules": [bad] if session.role == "urgent" else [], "summary": ""}
+
+    monkeypatch.setattr(urgent_lane, "RETRY_MIN_S", 1000.0)
+    sov = responder(tmp_path, monkeypatch, FakeGame(), script)
+    sov.fast_wake([WAR])
+    sov.urgent.run_pending()
+    assert len(asked) == 1 and sov.plan["rules"] == []
+    sov.close()

@@ -44,6 +44,8 @@ MIN_DEADLINE_S = 6.0
 #: How a planning turn's reason starts when it follows an urgent turn. It does not start as game
 #: news does (responder.GAME_NEWS), so it is not gathered (#652): the world just changed.
 FOLLOW_UP = "after an urgent turn: "
+#: A refused rule is said back once if the turn's deadline still has this long.
+RETRY_MIN_S = 5.0
 
 SYSTEM = (
     "\n\nThis is an urgent turn. Something just happened that your rules do not answer, and the "
@@ -119,6 +121,13 @@ class Lane:
         cap = getattr(getattr(self.hold, "pace", None), "cap_s", pace.CAP_S)
         return max(MIN_DEADLINE_S, cap - APPLY_MARGIN_S)
 
+    @staticmethod
+    def retry_prompt(wrong: list[str], left_s: float) -> str:
+        return ("Not staged, nothing of it is in force:\n- " + "\n- ".join(w[:400] for w in wrong[:4])
+                + f"\nThe game stands for {left_s:.0f} more seconds. Send the corrected rule once "
+                  "more in the answer's rules (only what was refused), or leave rules empty if "
+                  "it can wait for the planning turn.")
+
     def turn(self, job: UrgentJob):
         hold = self.hold
         if hold is not None:
@@ -187,7 +196,19 @@ class Lane:
             changes, refused = host.settled_changes()
             staged = _Staged(host, changes, refused)
         else:
-            host.stage(_parse_answer(reply) or {"rules": []})
+            outcomes = host.stage(_parse_answer(reply) or {"rules": []})
+            wrong = [o.text for o in outcomes if o.is_error]
+            left = self.deadline_s() - (time.monotonic() - began)
+            if wrong and left >= RETRY_MIN_S:
+                # a rule written from memory with the wrong arguments: said back once, while the
+                # game still stands, so the stop is not spent on nothing
+                again = self.session.ask(self.retry_prompt(wrong, left), (), deadline_s=left)
+                r._tier_after(ROLE, again)
+                bad = bool(getattr(again, "timed_out", False) or getattr(again, "is_error", False))
+                r.mark("decided", lane=ROLE, retry=True, timed_out=bad, refused=len(wrong),
+                       seconds=getattr(again, "elapsed_s", None))
+                if not bad:
+                    host.stage(_parse_answer(again) or {"rules": []})
         if self.hold is not None:
             self.hold.applying()           # the mod reads its orders on the game's hourly tick
         started = time.monotonic()
