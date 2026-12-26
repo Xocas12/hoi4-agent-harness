@@ -40,16 +40,39 @@ from typing import Protocol
 from . import save_prep
 
 ARMS = ("llm", "plain", "reflex")
+#: The front micro arms (#734): the model plays the country with only the fronts in its hands
+#: (``--control general,strategy=ai``), its front intents carried by steering alone (``steer``) or
+#: by unit orders beside the steering (``micro``, ``micro=command``). Both are play-ai's ``llm``
+#: arm with a control profile; ``plain`` is the game's AI with no model.
+MICRO_ARMS = ("micro", "steer")
+ALL_ARMS = ARMS + MICRO_ARMS
+#: arm -> (play-ai --arm, --control)
+ARM_CONTROL = {"micro": ("llm", "general,strategy=ai,micro=command"),
+               "steer": ("llm", "general,strategy=ai")}
 BASE_ARM = "plain"
+#: Wall seconds a run waits for a game it did not start to close before it is skipped (the rig is
+#: shared: another session's game must never be touched, and only one game runs on the PC).
+RIG_WAIT_S = 3 * 3600.0
 REPO = Path(__file__).resolve().parents[2]
 SCENARIOS_FILE = Path(__file__).resolve().parent / "data" / "bench_live.json"
 AUTOSAVE = "autosave.hoi4"
 
 #: Metrics the report shows: the change from the start save for the counts, the end value for
 #: the rest (casualties and capitulations are counted from the start of the run).
-DELTA_METRICS = ("owned_states", "controlled_states", "divisions", "mil", "civ")
+DELTA_METRICS = ("owned_states", "controlled_states", "controlled_provinces", "divisions", "mil",
+                 "civ")
 END_METRICS = ("own_casualties", "enemy_casualties", "enemy_capitulations", "own_capitulated",
-               "wars_won")   # over the run (outcome())
+               "wars_won",   # over the run (outcome())
+               "casualty_ratio", "own_cut_off", "enemy_cut_off", "own_cut_off_max",
+               "enemy_cut_off_max")   # the front's own measures (#734, FrontTracker)
+#: Metrics whose values are fractions, shown with two decimals (#734): a casualty ratio of 0.94
+#: is not "+1".
+FINE_METRICS = ("casualty_ratio",)
+
+
+def _p(metric_name: str) -> int:
+    """Decimals for a metric's mean, interval and sd in the report."""
+    return 2 if metric_name in FINE_METRICS else 1
 
 
 @dataclass
@@ -62,6 +85,8 @@ class Scenario:
     historical: bool | None = None   # None: the save's own setting
     speed: int = 5
     note: str = ""
+    #: What the model is told before the game (play-ai ``--tell``), the same in every model arm.
+    tell: str = ""
 
 
 @dataclass
@@ -75,9 +100,9 @@ def load_plan(path: Path = SCENARIOS_FILE) -> Plan:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     scns = [Scenario(**row) for row in data["scenarios"]]
     arms = tuple(data.get("arms") or ARMS)
-    bad = [a for a in arms if a not in ARMS]
+    bad = [a for a in arms if a not in ALL_ARMS]
     if bad:
-        raise ValueError(f"unknown arm(s) {bad}: one of {', '.join(ARMS)}")
+        raise ValueError(f"unknown arm(s) {bad}: one of {', '.join(ALL_ARMS)}")
     return Plan(scns, arms, tuple(int(s) for s in data.get("seeds") or (1, 2, 3, 4, 5)))
 
 
@@ -162,6 +187,15 @@ class RealRig:
         except Exception:  # noqa: BLE001
             return []
 
+    def games(self) -> list[int]:
+        """Every hoi4.exe running on the PC (the rig gate)."""
+        from .session_pids import list_processes
+
+        try:
+            return [p for p, _created in list_processes()]
+        except Exception:  # noqa: BLE001 - unknown is not busy: the pid wait still guards the run
+            return []
+
     def kill(self, pid: int) -> None:
         from .play_session import kill_pid
 
@@ -185,10 +219,18 @@ class Timing:
     near_days: int = 45           # this close to the end date: speed 3 and short polls
     near_speed: int = 3
     near_poll_s: float = 15.0
+    min_poll_s: float = 5.0       # near the end, a poll is shortened to half the time the measured
+                                  # pace needs to reach the end date, but never below this (#734)
     save_wait_s: float = 30.0     # the autosave is written after the ack: wait for the new file
     stall_s: float = 900.0        # no date change this long: one resume is posted (logged)
     run_cap_s: float = 12 * 3600.0
     exit_wait_s: float = 180.0    # play-ai's tidy-up after the game ends
+    rig_wait_s: float = RIG_WAIT_S  # a game this run did not start: wait this long for it to close
+    rig_poll_s: float = 60.0
+    rig_gap_s: float = 300.0      # between two locked runs: the lock stays free this long (#734)
+    clock_wait_s: float = 420.0   # the first resume is asked again this long while the save loads
+    clock_retry_s: float = 15.0
+    front_every_days: int = 15    # the front tracker's pockets read, every this many game days
 
 
 def run_name(scn: Scenario, arm: str, seed: int) -> str:
@@ -197,12 +239,17 @@ def run_name(scn: Scenario, arm: str, seed: int) -> str:
 
 def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: RigPaths,
                  runs: Path) -> list[str]:
+    play_arm, control = ARM_CONTROL.get(arm, (arm, None))
     argv = [sys.executable, "-m", "hoi4_harness.cli", "play-ai", "--me", seat, "--ai", scn.llm,
-            "--arm", arm, "--new", "--start", scn.start, "--clock", "harness",
+            "--arm", play_arm, "--new", "--start", scn.start, "--clock", "harness",
             "--command-dll", str(Path(rig.dll).resolve()), "--continue-save", save_name,
             "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
             "--runs", str(Path(runs).resolve()),
             "--talk", "quiet", "--no-debrief"]
+    if control:
+        argv += ["--control", control]
+    if scn.tell and play_arm == "llm":
+        argv += ["--tell", f"{scn.llm}:{scn.tell}"]
     if rig.game_dir:
         argv += ["--game-dir", str(Path(rig.game_dir).resolve())]
     return argv
@@ -261,9 +308,85 @@ def _days_between(a: str, b: str) -> int:
     return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
 
 
-def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
+#: The shared rig's lock (C:/dev/hoi4-rehearse/RIG.lock): one session launches at a time. It is
+#: created atomically before anything in the rig is touched and removed once play-ai has tidied up.
+LOCK_NAME = "RIG.lock"
+LOCK_ROLE = "micro"
+
+
+def lock_path(rig: RigPaths) -> Path:
+    return Path(rig.user_dir).parent / LOCK_NAME
+
+
+def take_lock(path: Path, driver, timing: Timing, log: Callable[[str], None], name: str) -> bool:
+    """Create ``path`` atomically (O_CREAT | O_EXCL), waiting up to ``timing.rig_wait_s`` while
+    another session holds it. False when it never came free."""
+    import os
+
+    waited, told = 0.0, False
+    while True:
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if waited >= timing.rig_wait_s:
+                return False
+            if not told:
+                try:
+                    held = path.read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    held = "?"
+                log(f"bench-live {name}: the rig is locked ({held}); waiting")
+                told = True
+            driver.sleep(timing.rig_poll_s)
+            waited += timing.rig_poll_s
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"{LOCK_ROLE} {time.strftime('%Y-%m-%dT%H:%M:%S')} bench-live {name} runner "
+                     f"{os.getpid()}\n")
+        return True
+
+
+def note_lock(path: Path, pid: int) -> None:
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"play-ai {pid}\n")
+    except OSError:
+        pass
+
+
+def drop_lock(path: Path) -> None:
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def rig_free(driver, timing: Timing, log: Callable[[str], None], name: str) -> bool:
+    """True when no hoi4.exe runs on the PC (``driver.games()``), waiting up to
+    ``timing.rig_wait_s`` for one to close. The rig is shared: a game this runner did not start is
+    another session's, never touched, and only one game can run at a time. A driver without
+    ``games`` (the old fakes) has no gate."""
+    games = getattr(driver, "games", None)
+    if games is None:
+        return True
+    waited, told = 0.0, False
+    while True:
+        busy = games()
+        if not busy:
+            return True
+        if waited >= timing.rig_wait_s:
+            return False
+        if not told:
+            log(f"bench-live {name}: a game this runner did not start is running (pid "
+                f"{', '.join(map(str, busy))}); waiting for it to close")
+            told = True
+        driver.sleep(timing.rig_poll_s)
+        waited += timing.rig_poll_s
+
+
+def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
             timing: Timing | None = None, scorer: Callable[..., dict] | None = None,
-            log: Callable[[str], None] = print) -> dict:
+            log: Callable[[str], None] = print, on_spawn=None) -> dict:
     """One scenario, one arm, one seed. Returns the result row, also appended to results.jsonl.
     A run that does not reach its end date is a row with ``status`` saying why and no score.
     Raises Unfinished when play-ai had to be terminated (its tidy-up did not run)."""
@@ -275,6 +398,9 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
     run_dir.mkdir(parents=True, exist_ok=True)
     row: dict = {"key": scn.key, "arm": arm, "seed": seed, "country": scn.llm, "end_date": scn.end_date,
                  "run": name, "started": time.strftime("%Y-%m-%d %H:%M"), "commit": _commit(), "nudges": 0}
+    if not rig_free(driver, timing, log, name):
+        return _finish(row, run_dir, "the rig was busy: a game this runner did not start was running",
+                       log)
     source = rig.source(scn)
     try:
         head = save_prep.header(save_prep.read_text_save(source)[:save_prep.HEAD_SCAN])
@@ -287,22 +413,35 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
         start_save = rig.save_dir / save_name
         save_prep.prepare(source, start_save, historical=scn.historical, seed=seed)
         shutil.copyfile(start_save, run_dir / "start.hoi4")
+        wars_base = run_dir / "start.hoi4"
     except (OSError, save_prep.SaveRefused) as exc:
         return _finish(row, run_dir, f"start save: {exc}", log)
     row["seat"] = seat
     argv = play_ai_argv(scn, arm, seat=seat, save_name=save_name, rig=rig, runs=run_dir / "session")
     (run_dir / "argv.json").write_text(json.dumps(argv, indent=1), encoding="utf-8")
     session = run_dir / "session" / f"play-{seat.lower()}-vs-{scn.llm.lower()}"
+    stale = session / "pids.json"
+    if stale.is_file():
+        # a run tried before in this folder: its dead game's pid must not be read as this one's
+        shutil.move(str(stale), str(run_dir / f"pids.before-{int(time.time())}.json"))
     autosave = rig.save_dir / AUTOSAVE
     if autosave.is_file():
         # The last game's autosave would read as this run's date: kept aside in the run folder.
         shutil.move(str(autosave), str(run_dir / "autosave.before.hoi4"))
     log(f"bench-live {name}: starting play-ai ({save_name}, to {scn.end_date})")
+    if not rig_free(driver, Timing(**{**timing.__dict__, "rig_wait_s": 0.0}), log, name):
+        # checked again right before the launch: a game started since the first look
+        return _finish(row, run_dir, "the rig was busy at launch: a game this runner did not start",
+                       log)
     wall0 = time.time()
     proc = driver.spawn(argv, run_dir / "play-ai.out")
+    if on_spawn is not None:
+        on_spawn(proc.pid)
     t0 = driver.now()
     pid = None
     wars = WarTracker(scn.llm)
+    wars.baseline(wars_base)
+    front = FrontTracker(scn.llm, rig.game_dir, every_days=timing.front_every_days)
     try:
         while pid is None:
             pid = _pid_from(session / "pids.json")
@@ -317,19 +456,37 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
         row["game_pid"] = pid
         driver.sleep(timing.gate_s)
         clock = dict(session=session, dll=Path(rig.dll).resolve(), user_dir=Path(rig.user_dir).resolve())
-        started = driver.clock(**clock, args=["resume"])
-        if not (started and driver.clock(**clock, args=["speed", str(scn.speed)])):
+        # A 1942 save takes minutes to load after the pid appears: the DLL is not in the game yet
+        # (the clock is refused), so the first resume is asked again until clock_wait_s (#734).
+        waited, ok = 0.0, False
+        while True:
+            ok = driver.clock(**clock, args=["resume"]) and driver.clock(
+                **clock, args=["speed", str(scn.speed)])
+            if ok or waited >= timing.clock_wait_s or not driver.alive(pid):
+                break
+            row["clock_retries"] = row.get("clock_retries", 0) + 1
+            driver.sleep(timing.clock_retry_s)
+            waited += timing.clock_retry_s
+        if not ok:
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
         date, changed, near = None, driver.now(), False
+        pace = None   # game days per wall second, from the last two dates seen (#734)
         while True:
             if not driver.alive(pid):
                 return _finish(row, run_dir, f"the game exited at {date}", log)
             if driver.now() - t0 > timing.run_cap_s:
                 return _finish(row, run_dir, f"wall cap reached at {date}", log, kill=(driver, pid))
+            began = driver.now()
             got = _date_of(autosave) if fresh_save(driver, clock, autosave, timing.save_wait_s) else None
             if got:
                 wars.update(autosave)
+                if not near:
+                    # The pockets read takes seconds on a 1942 save, and the game runs meanwhile:
+                    # none inside the end window, where the end save's own read is forced (#734).
+                    front.update(autosave, got)
             if got and got != date:
+                if date and driver.now() > changed:
+                    pace = _days_between(date, got) / (driver.now() - changed)
                 date, changed = got, driver.now()
             elif driver.now() - changed > timing.stall_s:
                 # A hold the model forgot, or a load that came up paused: one resume, counted.
@@ -342,7 +499,14 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 # Close to the end: slower, polled often, so every run stops within a few days of
                 # it. Posted on every poll: the llm arm's model may set its own speed meanwhile.
                 near = driver.clock(**clock, args=["speed", str(timing.near_speed)]) or near
-            driver.sleep(timing.near_poll_s if near else timing.poll_s)
+            wait = timing.near_poll_s if near else timing.poll_s
+            if near and pace and pace > 0:
+                # A plain arm at speed 3 still covers days in one 15 s poll: aim at half way to
+                # the end date, so it stops within a day or two of it like the slower arms.
+                # The poll's own work (the save, the reads) runs on game time too.
+                left, work = _days_between(date, scn.end_date), driver.now() - began
+                wait = max(timing.min_poll_s, min(wait, 0.5 * left / pace - work))
+            driver.sleep(wait)
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"
         if fresh_save(driver, clock, autosave, timing.save_wait_s):
@@ -357,9 +521,12 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
         _copy_logs(rig, run_dir)
         try:
             wars.update(end)
-            row["start"] = scorer(run_dir / "start.hoi4", scn.llm)
-            row["end"] = scorer(end, scn.llm, also=tuple(sorted(wars.ever)))
+            front.update(end, row["end_save_date"] or "", force=True)
+            kw = {"layer": front.layer()} if scorer is score_save else {}
+            row["start"] = scorer(run_dir / "start.hoi4", scn.llm, **kw)
+            row["end"] = scorer(end, scn.llm, also=tuple(sorted(wars.ever)), **kw)
             row.update(outcome(scn.llm, row["start"], row["end"], wars))
+            row.update(front.result())
         except Exception as exc:  # noqa: BLE001 - an unreadable save costs this run, not the night
             return _finish(row, run_dir, f"scoring failed: {type(exc).__name__}: {exc}", log)
         row["status"] = "ok"
@@ -377,6 +544,36 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
                 raise                          # the run's own error first; the night stops on it
             raise Unfinished(f"{name}: play-ai did not exit within {timing.exit_wait_s:.0f} s of its "
                              "game ending and was terminated, so the playset was not put back")
+
+
+def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Path, driver: Rig,
+            timing: Timing | None = None, scorer: Callable[..., dict] | None = None,
+            log: Callable[[str], None] = print, lock: bool = False) -> dict:
+    """One scenario, one arm, one seed (``_run_one``). With ``lock`` the shared rig's lock is taken
+    first (waiting while another session holds it) and dropped once play-ai has tidied up, so the
+    rig is held for one arm at a time. A play-ai that did not tidy up (Unfinished) keeps the lock:
+    the playset is not back, and nobody else should launch on it."""
+    timing = timing or Timing()
+    if not lock:
+        return _run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver, timing=timing,
+                        scorer=scorer, log=log)
+    path, name = lock_path(rig), run_name(scn, arm, seed)
+    if not take_lock(path, driver, timing, log, name):
+        run_dir = Path(runs_root).resolve() / name
+        run_dir.mkdir(parents=True, exist_ok=True)
+        row = {"key": scn.key, "arm": arm, "seed": seed, "run": name, "nudges": 0}
+        return _finish(row, run_dir, "the rig lock was held by another session", log)
+    try:
+        row = _run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver, timing=timing,
+                       scorer=scorer, log=log, on_spawn=lambda pid: note_lock(path, pid))
+    except Unfinished:
+        log(f"bench-live {name}: the rig lock {path} is kept: play-ai did not tidy up")
+        raise
+    except BaseException:
+        drop_lock(path)
+        raise
+    drop_lock(path)
+    return row
 
 
 def _finish(row: dict, run_dir: Path, why: str, log, *, kill=None) -> dict:
@@ -412,7 +609,7 @@ def _commit() -> str | None:
 
 def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = None,
             only: Iterable[str] = (), timing: Timing | None = None, scorer=None,
-            log: Callable[[str], None] = print) -> list[dict]:
+            log: Callable[[str], None] = print, lock: bool = False) -> list[dict]:
     """Every scenario x arm x seed not yet in results.jsonl with status ok, seeds outermost so
     a night cut short still has every arm of the first seeds."""
     driver = driver or RealRig()
@@ -420,6 +617,7 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
     # A run that raises anything else (a bug) is not caught: it is not a result to record.
     keys = set(only)
     rows = []
+    ran = False
     for seed in plan.seeds:
         for scn in plan.scenarios:
             if keys and scn.key not in keys:
@@ -427,9 +625,14 @@ def run_all(plan: Plan, *, rig: RigPaths, runs_root: Path, driver: Rig | None = 
             for arm in plan.arms:
                 if (scn.key, arm, seed) in done:
                     continue
+                if lock and ran:
+                    # The lock was dropped a moment ago: leave it free a while, so a session
+                    # waiting on it (another agent's soak) gets a turn between arms.
+                    driver.sleep(timing.rig_gap_s if timing else Timing().rig_gap_s)
+                ran = True
                 try:
                     rows.append(run_one(scn, arm, seed, rig=rig, runs_root=runs_root, driver=driver,
-                                        timing=timing, scorer=scorer, log=log))
+                                        timing=timing, scorer=scorer, log=log, lock=lock))
                 except Unfinished as exc:
                     # The playset was not put back: the next run would refuse to start or start
                     # on a modded playset. Stop the night and say so.
@@ -457,6 +660,26 @@ class WarTracker:
         self.ever: set[str] = set()
         self.casualties: dict[str, tuple[float, float]] = {}
         self.last: set[str] = set()
+        #: each war's casualties in the start save (#734): a run that starts at war counts only
+        #: what fell during the run. A war that began during the run starts at 0.
+        self.base: dict[str, tuple[float, float]] = {}
+
+    def baseline(self, save: Path) -> None:
+        from .front_eval import war_casualties
+
+        try:
+            text = Path(save).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        self.base = {k: (float(a), float(b)) for k, (a, b) in war_casualties(text, self.tag).items()}
+
+    def during(self) -> dict[str, tuple[float, float]]:
+        """Each war's casualties over the run: its highest reading less the start save's."""
+        out = {}
+        for enemy, (own, theirs) in self.casualties.items():
+            b = self.base.get(enemy, (0.0, 0.0))
+            out[enemy] = (max(0.0, own - b[0]), max(0.0, theirs - b[1]))
+        return out
 
     def update(self, save: Path) -> None:
         from .front_eval import war_casualties
@@ -471,6 +694,88 @@ class WarTracker:
         for enemy, (own, theirs) in now.items():
             old = self.casualties.get(enemy, (0.0, 0.0))
             self.casualties[enemy] = (max(old[0], own), max(old[1], theirs))
+
+
+def _layer_for(game_dir):
+    """The map of the install, or None (no install named, or it cannot be read)."""
+    if not game_dir:
+        return None
+    try:
+        from .mapdata import MapLayer, Playset
+
+        return MapLayer.load(Playset(Path(game_dir)))
+    except Exception:  # noqa: BLE001 - the front measures are extra: a run is scored without them
+        return None
+
+
+def cut_off(path: Path, tag: str, layer) -> tuple[int, int]:
+    """``(own, enemy)`` divisions standing in a pocket in the save: land a side controls that no
+    path over its own (and its allies') land reaches a capital or a port from (pockets.py, the
+    same reading the brief gives the model)."""
+    from . import pockets
+    from .world import allies_of, read_world
+
+    world = read_world(Path(path), tag, layer=layer)
+    me = world.countries.get(tag)
+    if me is None:
+        return 0, 0
+    friends = {tag} | set(allies_of(world, tag))
+    enemies = set(world.enemies) - {t for t, c in world.countries.items()
+                                    if getattr(c, "capitulated", False)}
+    caps = {t: getattr(c, "capital", None) for t, c in world.countries.items()}
+    own_divs = list(me.divisions)
+    foe_divs = [d for t in enemies if t in world.countries for d in world.countries[t].divisions]
+    mine = pockets.theatre_for(world, layer, friends, own_divs,
+                               {caps[t] for t in friends if caps.get(t)})
+    foe = pockets.theatre_for(world, layer, enemies, foe_divs,
+                              {caps[t] for t in enemies if caps.get(t)})
+    return (sum(p.divisions for p in pockets.find_pockets(mine, layer)),
+            sum(p.divisions for p in pockets.find_pockets(foe, layer)))
+
+
+class FrontTracker:
+    """The front's measures over a run (#734): divisions in pockets, own and enemy, read from an
+    autosave every ``every_days`` game days and at the end, and the most seen at any read."""
+
+    def __init__(self, tag: str, game_dir=None, *, every_days: int = 15, read=cut_off, layer=None):
+        self.tag, self.game_dir, self.every_days, self.read = tag.upper(), game_dir, every_days, read
+        self._layer = layer
+        self._loaded = layer is not None
+        self.last_date: str | None = None
+        self.reads: list[tuple[str, int, int]] = []
+        self.error = ""
+
+    def layer(self):
+        if not self._loaded:
+            self._layer, self._loaded = _layer_for(self.game_dir), True
+        return self._layer
+
+    def update(self, save: Path, date: str, *, force: bool = False) -> None:
+        if not date or (not force and self.last_date
+                        and _days_between(self.last_date[:10], date[:10]) < self.every_days):
+            return
+        layer = self.layer()
+        if layer is None:
+            self.error = "no map: the install was not named or could not be read"
+            return
+        try:
+            own, enemy = self.read(Path(save), self.tag, layer)
+        except Exception as exc:  # noqa: BLE001 - a bad read costs this measure, not the run
+            self.error = f"{type(exc).__name__}: {exc}"
+            return
+        self.last_date = date
+        self.reads.append((date, int(own), int(enemy)))
+
+    def result(self) -> dict:
+        if not self.reads:
+            return {"front_note": self.error or "no pockets read"} if self.error else {}
+        _d, own, enemy = self.reads[-1]
+        out = {"own_cut_off": own, "enemy_cut_off": enemy,
+               "own_cut_off_max": max(r[1] for r in self.reads),
+               "enemy_cut_off_max": max(r[2] for r in self.reads), "front_reads": len(self.reads)}
+        if self.error:
+            out["front_note"] = self.error
+        return out
 
 
 def fought_status(text: str, owned: dict[str, int], tags: Iterable[str]) -> dict[str, str]:
@@ -491,7 +796,7 @@ def fought_status(text: str, owned: dict[str, int], tags: Iterable[str]) -> dict
     return out
 
 
-def score_save(path: Path, tag: str, also: tuple[str, ...] = ()) -> dict:
+def score_save(path: Path, tag: str, also: tuple[str, ...] = (), layer=None) -> dict:
     """What decides a war, from one text save: states owned and controlled, divisions, factories,
     the enemies at war, own capitulation, and how each of ``also`` (the countries it fought)
     stands (fought_status)."""
@@ -501,7 +806,7 @@ def score_save(path: Path, tag: str, also: tuple[str, ...] = ()) -> dict:
     from .world import read_world
 
     tag = tag.upper()
-    world = read_world(Path(path), tag)
+    world = read_world(Path(path), tag, layer=layer) if layer is not None else read_world(Path(path), tag)
     own = world.countries.get(tag)
     factories = world.factories(tag)
     owned = Counter(st.owner for st in world.states.values())
@@ -510,6 +815,10 @@ def score_save(path: Path, tag: str, also: tuple[str, ...] = ()) -> dict:
         "owned_states": owned.get(tag, 0),
         "controlled_states": sum(1 for st in world.states.values() if (st.controller or st.owner) == tag),
         "divisions": len(own.divisions) if own is not None else 0,
+        # ground at province grain: a front that moves inside its states shows here (#734)
+        **({"controlled_provinces": sum(1 for p, prov in layer.provinces.items()
+                                        if prov.kind == "land" and world.controller_of(p, layer) == tag)}
+           if layer is not None else {}),
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": sorted(world.enemies),
@@ -525,6 +834,9 @@ def outcome(tag: str, start: dict, end: dict, wars: WarTracker) -> dict:
     * ``wars_won``: those of them it is no longer at war with, while it stands itself;
     * ``own_capitulated``; ``own_casualties`` / ``enemy_casualties``: each war's highest reading
       over the run, summed."""
+    during = wars.during() if hasattr(wars, "during") else wars.casualties
+    own_dead = sum(a for a, _b in during.values())
+    enemy_dead = sum(b for _a, b in during.values())
     fought = end.get("fought") or {}
     beaten = sorted(t for t, how in fought.items() if how in ("capitulated", "gone"))
     standing = not end.get("capitulated")
@@ -535,8 +847,10 @@ def outcome(tag: str, start: dict, end: dict, wars: WarTracker) -> dict:
         "enemy_capitulations": len(beaten),
         "wars_won": len([t for t in beaten if t not in at_war]) if standing else 0,
         "own_capitulated": int(not standing),
-        "own_casualties": round(sum(a for a, _b in wars.casualties.values())),
-        "enemy_casualties": round(sum(b for _a, b in wars.casualties.values())),
+        "own_casualties": round(own_dead),
+        "enemy_casualties": round(enemy_dead),
+        # enemy losses per own loss over the run's wars (#734); None with no own loss
+        "casualty_ratio": round(enemy_dead / own_dead, 3) if own_dead else None,
     }
 
 
@@ -619,7 +933,7 @@ def report(rows: list[dict]) -> str:
     metrics = DELTA_METRICS + END_METRICS
     for key in sorted({r["key"] for r in ok}):
         mine = [r for r in ok if r["key"] == key]
-        arms = [a for a in ARMS if any(r["arm"] == a for r in mine)]
+        arms = [a for a in ALL_ARMS if any(r["arm"] == a for r in mine)]
         commits = sorted({str(r.get("commit")) for r in mine})
         out += [f"## {key}", "", f"commits: {', '.join(commits)}"
                 + (" (MIXED: compare with care)" if len(commits) > 1 else ""), "",
@@ -631,8 +945,10 @@ def report(rows: list[dict]) -> str:
             for arm in arms:
                 st = stats([v for r in mine if r["arm"] == arm and (v := metric(r, m)) is not None])
                 table[(m, arm)] = st
+                k, e = _p(m), _p(m) - 1
                 cells.append("-" if st is None else
-                             f"{st.mean:+.1f}, sd {st.sd:.1f}, [{st.lo:+.0f}..{st.hi:+.0f}], n={st.n}")
+                             f"{st.mean:+.{k}f}, sd {st.sd:.{k}f}, [{st.lo:+.{e}f}..{st.hi:+.{e}f}], "
+                             f"n={st.n}")
             out.append(f"| {m} | " + " | ".join(cells) + " |")
         out += ["", f"Difference from {BASE_ARM} (mean, Welch 95% interval; '-' with under 2 runs a side "
                 "or no spread on either):",
@@ -645,10 +961,62 @@ def report(rows: list[dict]) -> str:
                     continue
                 a, b = table.get((m, arm)), table.get((m, BASE_ARM))
                 d = difference(a, b) if a and b else None
-                cells.append("-" if d is None else f"{d[0]:+.1f} [{d[1]:+.1f}, {d[2]:+.1f}]")
+                k = _p(m)
+                cells.append("-" if d is None else f"{d[0]:+.{k}f} [{d[1]:+.{k}f}, {d[2]:+.{k}f}]")
             out.append(f"| {m} | " + " | ".join(cells) + " |")
         out.append("")
+        out += paired_lines(mine, metrics)
     return "\n".join(out)
+
+
+#: The comparisons made seed by seed: each seed's arms start from the same save (#734).
+PAIRS = (("micro", "steer"), ("micro", "plain"), ("steer", "plain"), ("llm", "plain"),
+         ("reflex", "plain"))
+
+
+def paired(rows: list[dict], arm: str, other: str, name: str) -> tuple[list[float], Stats | None]:
+    """Per seed with both arms scored, ``metric(arm) - metric(other)``, and their statistics."""
+    by = {(r["arm"], r["seed"]): r for r in rows if r.get("status") == "ok"}
+    diffs = []
+    for (a, seed), row in sorted(by.items(), key=lambda kv: str(kv[0])):
+        if a != arm or (other, seed) not in by:
+            continue
+        x, y = metric(row, name), metric(by[(other, seed)], name)
+        if x is not None and y is not None:
+            diffs.append(x - y)
+    return diffs, stats(diffs)
+
+
+def paired_lines(rows: list[dict], metrics) -> list[str]:
+    """The seed-paired table: mean difference, a 95% t interval over the seeds, and how many
+    seeds came out above, equal and below. '-' with under 2 pairs or no spread."""
+    present = {r["arm"] for r in rows if r.get("status") == "ok"}
+    pairs = [(a, b) for a, b in PAIRS if a in present and b in present]
+    if not pairs:
+        return []
+    out = ["Paired by seed (each seed's arms start from the same save): mean difference, 95% t "
+           "interval over the seeds, seeds above/equal/below.", "",
+           "| metric | " + " | ".join(f"{a} - {b}" for a, b in pairs) + " |",
+           "|---|" + "---|" * len(pairs)]
+    for m in metrics:
+        cells = []
+        for a, b in pairs:
+            diffs, st = paired(rows, a, b, m)
+            if st is None:
+                cells.append("-")
+                continue
+            tally = (f"{sum(d > 0 for d in diffs)}/{sum(d == 0 for d in diffs)}/"
+                     f"{sum(d < 0 for d in diffs)}")
+            k = _p(m)
+            if st.n < 2 or st.sd == 0:
+                cells.append(f"{st.mean:+.{k}f} (n={st.n}, {tally})")
+                continue
+            h = t95(st.n - 1) * st.sd / math.sqrt(st.n)
+            cells.append(f"{st.mean:+.{k}f} [{st.mean - h:+.{k}f}, {st.mean + h:+.{k}f}] "
+                         f"(n={st.n}, {tally})")
+        out.append(f"| {m} | " + " | ".join(cells) + " |")
+    out.append("")
+    return out
 
 
 # --- the command line --------------------------------------------------------------------------------
@@ -710,6 +1078,6 @@ def main(argv=None) -> int:
         return 0
     if args.dll is None or not args.dll.is_file():
         ap.error("run needs --dll, a built llmb_cmd.dll")
-    rows = run_all(plan, rig=rig, runs_root=runs, only=args.only)
+    rows = run_all(plan, rig=rig, runs_root=runs, only=args.only, lock=True)
     print(report(read_results(runs)))
     return 0 if all(r.get("status") == "ok" for r in rows) else 1

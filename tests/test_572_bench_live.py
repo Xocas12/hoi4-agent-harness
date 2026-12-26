@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -80,7 +81,13 @@ class FakeRig:
         d = self.date()
         wars = [("GER", "POL", 900, 4000)] if (1939, 9) <= (d.year, d.month) < (1939, 10) else []
         wars += [("GER", "FRA", 300, 200)] if (d.year, d.month) >= (1940, 1) else []
-        make_save(self.user / "save games" / BL.AUTOSAVE, date=f"{d.year}.{d.month}.{d.day}.12", wars=wars)
+        path = make_save(self.user / "save games" / BL.AUTOSAVE, date=f"{d.year}.{d.month}.{d.day}.12",
+                         wars=wars)
+        # Stamped with the fake clock: real writes a few ms apart can share a file time on
+        # Windows, which fresh_save reads as no new save (#734).
+        self.writes = getattr(self, "writes", 0) + 1
+        ns = 1_800_000_000_000_000_000 + self.writes * 1_000_000_000
+        os.utime(path, ns=(ns, ns))
 
     def clock(self, *, session, dll, user_dir, args):
         self.posts.append(list(args))
