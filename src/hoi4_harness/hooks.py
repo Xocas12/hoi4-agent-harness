@@ -53,6 +53,7 @@ PLUGINS: tuple[str, ...] = (
     "surface_probe",
     "surface_page",
     "surface_ops",
+    "mod_systems",         # you/systems.md: what the loaded mods add, in their own words (#655)
     "world_extras_view",
     "armies_view",
     "training_view",
