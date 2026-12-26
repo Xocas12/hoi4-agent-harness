@@ -32,10 +32,10 @@ not observable with this reader.
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .. import game_calendar
 from ..types import GameState
 
 
@@ -205,14 +205,14 @@ class DirectiveTracker:
 
 def _days(start: str, end: str) -> int | None:
     try:
-        return (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days
+        return game_calendar.days_between(start, end)
     except (TypeError, ValueError):
         return None
 
 
 def _days_between(start: str, end: str) -> str:
     try:
-        days = (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days
+        days = game_calendar.days_between(start, end)
     except ValueError:
         return f"on {start}"
     return "today" if days <= 0 else f"{days}d ago"

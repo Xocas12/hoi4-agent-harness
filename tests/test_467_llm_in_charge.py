@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 from hoi4_harness import baked, focus_tree, situation
 from hoi4_harness import perception as P
-from hoi4_harness.chat import ChatChannel, ChatLog
 from hoi4_harness.fakegame import write_demo_playset
 from hoi4_harness.identifiers import IdentifierIndex, Playset
 from test_371_chat_fact_guard import FACTS
@@ -167,20 +166,9 @@ def test_467_a_every_responder_role_is_the_country_in_full_control(tmp_path, mon
         assert words not in speak, words
 
 
-def test_467_a_chat_once_and_speak_up_drop_the_player_framing(tmp_path):
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    log.post("person", "SOV", "what are you going for?")
-    client = Client({"reply": "Finland."}, {"message": ""})
-    plan = {"rules": [], "summary": "hold", "goals": ["Take Finland"]}
-    baked.chat_once(client, FakeChannel(), chat, "SOV", "GER", plan, None)
-    baked.speak_up(client, chat, "SOV", "GER", plan, [], None, "1936-02-01")
-    for text in client.asked:
-        assert "You are SOV" in text and "Take Finland" in text
-        for words in PERSONA + ("talking to another player", "another player"):
-            assert words not in text, words
-    assert "never tell the other player" not in client.asked[0]
-    assert "change your focus path" in client.asked[0]
+# The chat_once/speak_up framing test moved to the responder (#687):
+# test_687_chat_on_the_responder.py::test_687_a_chat_turn_carries_the_goals_and_no_player_framing;
+# the speak turn: test_467_a_every_responder_role_is_the_country_in_full_control above.
 
 
 # --- (b) its own words go out; the fact guards stay ------------------------------------------------
@@ -365,18 +353,9 @@ def test_467_e_mid_game_prompts_say_the_path_can_change_and_new_goals_are_kept(t
     assert "Take the Baltic" in ger.speak_prompt(["x"])
 
 
-def test_467_e_chat_once_keeps_goals_an_empty_list_does_not_wipe(tmp_path):
-    log = ChatLog(tmp_path / "chat.jsonl")
-    chat = ChatChannel(log, "SOV", seen_path=tmp_path / "seen.json")
-    log.post("person", "SOV", "change of plan?")
-    rule = {"id": "b", "do": [{"name": "set_ai_directive",
-                               "arguments": {"directive": "ally", "target": "FIN"}}]}
-    client = Client({"reply": "maybe", "rules": [rule], "goals": []})
-    plan, _ = baked.chat_once(client, FakeChannel(), chat, "SOV", "GER",
-                              {"rules": [], "summary": "hold", "goals": ["Hold Leningrad"]}, None,
-                              run_dir=tmp_path / "run")
-    assert plan["goals"] == ["Hold Leningrad"] and plan["rules"][-1]["id"] == "b"
-    assert '"analysis"' not in client.asked[0]
+# An empty goals list does not wipe the goals, on the responder (#687):
+# test_510_goal_review.py::
+#   test_510_c_an_empty_goals_list_in_a_planning_turn_does_not_wipe_and_change_without_goals_is_keep
 
 
 def test_467_c_a_path_with_nothing_left_to_take_puts_no_rule_and_says_so(tmp_path):

@@ -18,8 +18,10 @@ HOI4Env 174, ActionResult 168) plus docs/architecture.md. Paths are under `src/h
 | `agent/llm/` | Provider-neutral Msg/ToolCall dialect; every model call goes through it. |
 | `agent/memory.py`, `agent/resume.py` | Journal and crash-resume reconstruction from transcripts. |
 | `observation/` | State to prompt text, full or delta; brief size drives cost. |
+| `play_session.py`, `responder.py`, `baked.py`, `tools.py` | The play-ai session, the in-game responder, the baked plan's install and the model's tool host: every live game runs through them (#690). |
+| `cmdchannel.py`, `world_file.py` | The command DLL's link into the running game and the world file every page reads: a mistake here posts a wrong order or misreads the game (#690). |
 
-Count: 10 core groups.
+Count: 12 core groups.
 
 ## Leaf
 
@@ -38,6 +40,6 @@ Count: 10 core groups.
 | `*_gui.py`, `setup_*.py`, `settings_*.py`, `cli.py`, `home.py` | UI and entry points. |
 | `scripts/`, `bench/`, `examples/`, `tests/` | One-off scripts, benches, tests. |
 
-Leaf groups: 12 listed rows (all remaining modules).
+Leaf groups: 12 listed rows (all remaining modules, except those named under Core: `world_file.py` is core although `world*` matches it).
 
 Caveat: `cli.py` (main, build_parser, build_env) is a high-degree hub in the graph but is an entry point, so treated as leaf; revisit if build_env gains callers.

@@ -1,9 +1,12 @@
 # The DLL channel: the fallback if the memory mailbox fails
 
-Status: design only. No DLL has been written, built or injected. This is the plan for channel
-(c) of the live-actions plan, to be used if `memchannel.py` fails the night's read test
-(S8.1). Typical failures would be: discovery never narrows to one cell per register, the cells
-move faster than a re-search can follow, or no encoding matches.
+Status: superseded. This was the design-time plan for channel (c) of the live-actions plan. The
+DLL that was built from it is `mod/command_dll/llmb_cmd.c`, driven from Python by
+`src/hoi4_harness/cmdchannel.py` (there is no `dllchannel.py`), and it posts the game's own command
+objects rather than console lines ([llm-control-design.md](llm-control-design.md),
+[unit-commands.md](unit-commands.md), `src/hoi4_harness/data/cmd_layouts.json`). The rest of this
+page is kept as the record of the design and of what the binary showed on 2026-12-17; where it
+names `dllchannel.py`, read `cmdchannel.py`.
 
 ## What it is
 
@@ -24,7 +27,7 @@ the standard library and writes nothing.
 
 | fact | value |
 |---|---|
-| image | hoi4.exe, 56,600,184 bytes, PE timestamp 1796837088; .text RVA 0x1000 (size 0x278e228), .rdata 0x2790000, .pdata 141,021 functions |
+| image | hoi4.exe, 56,600,184 bytes, PE timestamp 1796837088 (the build read on 12-17; the installed exe of the same size now reads 1797266916, the timestamp `unit-commands.md` uses); .text RVA 0x1000 (size 0x278e228), .rdata 0x2790000, .pdata 141,021 functions |
 | command table builder | function 0x3760-0x13d7a (one static initialiser fills a descriptor per command: name, help string, flags, handler) |
 | `run` handler | RVA 0x296310 (pointer stored at 0xc8c3), prologue `48 89 5c 24 18 48 89 4c 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8d ac` |
 | `eval_effect` handler | RVA 0x27b180 (stored at 0xd298), prologue `48 89 5c 24 10 48 89 4c 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8d ac` |

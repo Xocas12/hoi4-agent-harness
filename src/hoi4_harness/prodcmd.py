@@ -199,8 +199,11 @@ class ProductionRoute:
     def _post(self, channel, name: str, **values):
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, **values)
         ack = channel.post_wait(recipe, self.ack_s)
-        if ack is None:
-            raise NotNow(f"{name}: no answer from the command DLL", later=True)
+        if not ack:
+            # cmdchannel.Pending (#681): sent and still queued; posting the same command again
+            # asks for its late ack first, so it never runs twice
+            raise NotNow(f"{name}: {ack.text}" if isinstance(ack, cmdchannel.Pending)
+                         else f"{name}: no answer from the command DLL", later=True)
         if ack.refused:                                 # "no game yet": the menu or a loading screen
             raise NotNow(f"{name}: the command DLL refused it ({ack.refused})", later=True)
         return ack

@@ -200,7 +200,7 @@ are confounded. This is enough to test the pipeline and nowhere near enough to l
 ## The ML model class (optional `ml` extra)
 
 ```
-pip install 'hoi4-agent-harness[ml]'          # numpy + scikit-learn, to train
+pip install -e '.[ml]'                        # in the clone: numpy + scikit-learn, to train
 python -m hoi4_harness.micro train data/micro.jsonl --model-type boosted -o data/micro-model.json
 python -m hoi4_harness.micro report runs/* --model-type boosted --mode dr
 ```

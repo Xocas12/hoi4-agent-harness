@@ -101,7 +101,8 @@ def test_473_an_exited_responder_is_reported_and_restarted_with_the_same_command
         t.clock.now += 1
         session.check_responders()
         first, again = _responders(t.spawned)
-        assert again[0] == first[0] and again[1] == first[1]      # same argv, same env
+        # same argv (plus the restart flag, #676), same env
+        assert again[0] == first[0] + ["--restarted"] and again[1] == first[1]
         assert "GER's chat responder restarted (restart 1 of 3)" in t.said[-1]
         assert session.responders["GER"][0] is t.procs[-1] and t.procs[-1].poll() is None
         assert not (session.dir / "alerts.jsonl").exists()          # restarted: the panel is not told

@@ -168,12 +168,15 @@ def test_482_no_session_is_rebuilt_every_game_month(tmp_path, monkeypatch):
     assert len(ger.plan_session.months) == 1                 # by real time, once
 
 
-def test_482_chat_sessions_survive_a_slow_interrupt_and_are_warmed_from_the_chat_thread():
+def test_482_chat_sessions_survive_a_slow_interrupt():
     made = R.default_session_factory("haiku", "sonnet", tag="GER")
     quick = made("quick", Path("s.md"), Path("."), {}, None)
     plan = made("plan", Path("s.md"), Path("."), {}, None)
     assert quick.interrupt_grace_s == R.CHAT_INTERRUPT_GRACE_S >= 10.0
     assert plan.interrupt_grace_s == 3.0
+
+
+def test_482_chat_sessions_are_warmed_from_the_chat_thread_text_guard():
     assert "self.warm()" in inspect.getsource(R.Responder._chat_loop)
 
 
@@ -466,8 +469,27 @@ def test_482_the_stale_tree_banner_opens_the_tree_text_past_30_days(tmp_path, mo
     news.set("1943-01-05")
     ger.tick()
     assert ger._tree_lag(tree) == ""
-    src = inspect.getsource(R.Responder._tree_text)
-    assert "parts.insert(0, lag)" in src
+
+
+def test_482_the_stale_tree_banner_is_the_first_thing_in_the_tree_text(tmp_path, monkeypatch):
+    # #688: was a substring of _tree_text's source; now the text _tree_text builds
+    w, clock, news, ger = _ger(tmp_path, monkeypatch, _answers("ok"), start=1_798_169_414.0)
+    news.set("1943-01-20")
+    ger.tick()
+    tree = SimpleNamespace(read_point=lambda: {"date": "1942-12-11"},
+                           index_text=lambda role: "# INDEX\nthe pages", changes_since=lambda role: "")
+    ger.sight = SimpleNamespace(tree=tree, tree_error=None)
+    # a situation block comes before the tree's: the banner still opens the text
+    ger.perception = SimpleNamespace(situation_text=lambda role: "SITUATION", war_text=lambda: "",
+                                     tier=SimpleNamespace(push=lambda role, text, sid: text))
+    text = ger._tree_text("chat")
+    assert text.startswith("STALE WORLD TREE: its files were last built for 1942-12-11, 40"), text[:200]
+    assert "SITUATION" in text and "the pages" in text
+    news.set("1943-01-05")
+    ger.sight = ger.perception = None
+    ger.tick()
+    ger.sight = SimpleNamespace(tree=tree, tree_error=None)
+    assert "STALE WORLD TREE" not in ger._tree_text("chat")
 
 
 def test_482_each_build_is_logged_with_its_time(tmp_path, monkeypatch):

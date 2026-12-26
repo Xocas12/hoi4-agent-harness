@@ -448,11 +448,22 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
     if tag == country:
         return _refuse("a country cannot guarantee itself")
     before, guard_price, charge, after = guarantee_price(country)
+    tension, other = GUARANTEE_RULE_VARS
+    # #673: the screen's two rules on who may guarantee whom. World tension at least the
+    # guarantor's guarantee_tension (its ideology's, e.g. 0.25 democratic and 0.4 neutral in
+    # 00_ideologies.txt, plus its spirits'), and a target of its own ruling ideology unless it has
+    # can_guarantee_other_ideologies (democratic only in vanilla). has_government = <TAG>: the
+    # same ruling ideology group (vanilla uses ``has_government = ROOT``/``FROM`` that way).
     guard = (f"country_exists = {tag} NOT = {{ has_war_with = {tag} }} "
-             f"NOT = {{ has_guaranteed = {tag} }} {guard_price}")
+             f"NOT = {{ has_guaranteed = {tag} }} check_variable = {{ {tension} > -0.001 }} "
+             f"OR = {{ check_variable = {{ {other} > 0 }} has_government = {tag} }} {guard_price}")
     unchecked = ["the engine's own limits on who may be guaranteed (\"they are too powerful compared "
                  "to us\", GU_NOT_THEY_ARE_TOO_POWERFUL: no trigger exposes them), and the world "
                  "tension a guarantee changes",
+                 "the guard refuses below the guarantor's guarantee_tension "
+                 "(GUARANTEE_TENSION_DESC) and a target of another ruling ideology unless the "
+                 "guarantor can_guarantee_other_ideologies; its script form (global.threat and "
+                 "modifier@ read into variables) awaits a live probe",
                  f"the price is {GUARANTEE_COST} political power for each guarantee held plus this "
                  "one (GUARANTEE_COST, \"each guarantee increases the cost\"); the exact scaling is "
                  "the engine's and unverified in a live game; cost modifiers are not applied"]
@@ -468,6 +479,16 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
 GUARANTEE_COST = 15
 #: The country variables the price is worked out in.
 GUARANTEE_VARS = ("llmb_gq_n", "llmb_gq_left")
+#: The country variables the screen's rules are read into (#673): world tension minus the
+#: guarantor's ``guarantee_tension`` modifier, and its ``can_guarantee_other_ideologies``.
+GUARANTEE_RULE_VARS = ("llmb_gq_tn", "llmb_gq_oi")
+#: What a guarantee's guard checks, for the text of a refusal (#673).
+GUARANTEE_RULES = ("world tension at least the guarantor's guarantee_tension (its ideology's limit, "
+                   "e.g. 25% for a democracy and 40% for a neutral country, plus its spirits')",
+                   "a target of the guarantor's own ruling ideology, unless the guarantor "
+                   "can_guarantee_other_ideologies (democracies in vanilla)",
+                   f"the political power price ({GUARANTEE_COST} for each guarantee held plus this "
+                   "one)", "not at war with the target and not guaranteeing it already")
 #: The committed mod file with the two shared effects (guarantee_text): every guarantee leaf of
 #: the live op calls them, so the price costs each per-country op file a few bytes a target, not
 #: the whole count (the op files have a 12 MB budget, test_349_mod_static).
@@ -486,14 +507,22 @@ def guarantee_effects() -> dict[str, str]:
     add_to_variable, multiply_variable, subtract_from_variable, clear_variable:
     effects_documentation.md; is_guaranteed_by: triggers_documentation.md."""
     n, left = GUARANTEE_VARS
+    tension, other = GUARANTEE_RULE_VARS
+    # #673: global.threat is world tension 0..1 (dynamic_variables_documentation.md, scope
+    # global; vanilla reads global.countries and global.majors the same way), and
+    # modifier@<name> a country's modifier total (vanilla SWE_scripted_effects.txt:824).
     return {
         GUARANTEE_PRICE: (f"set_variable = {{ {n} = 1 }} every_other_country = {{ limit = {{ "
                           f"is_guaranteed_by = PREV }} PREV = {{ add_to_variable = {{ {n} = 1 }} }} }} "
                           f"multiply_variable = {{ {n} = {GUARANTEE_COST} }} "
                           f"set_variable = {{ {left} = political_power }} "
-                          f"subtract_from_variable = {{ {left} = {n} }}"),
+                          f"subtract_from_variable = {{ {left} = {n} }} "
+                          f"set_variable = {{ {tension} = global.threat }} "
+                          f"subtract_from_variable = {{ {tension} = modifier@guarantee_tension }} "
+                          f"set_variable = {{ {other} = modifier@can_guarantee_other_ideologies }}"),
         GUARANTEE_PAY: (f"multiply_variable = {{ {n} = -1 }} add_political_power = {n} "
-                        f"clear_variable = {n} clear_variable = {left}"),
+                        f"clear_variable = {n} clear_variable = {left} "
+                        f"clear_variable = {tension} clear_variable = {other}"),
     }
 
 

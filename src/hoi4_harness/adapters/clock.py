@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import date
 
+from .. import game_calendar
 from ..types import GameState
 
 #: Seconds of wall clock allowed per in-game day before giving up on a turn.
@@ -24,7 +24,7 @@ MIN_DEADLINE_SECONDS = 30.0
 def days_between(start_iso: str, end_iso: str) -> int:
     """In-game days from one ISO date to another. 0 if either is unparseable."""
     try:
-        return (date.fromisoformat(end_iso) - date.fromisoformat(start_iso)).days
+        return game_calendar.days_between(start_iso, end_iso)
     except (ValueError, TypeError):
         return 0
 

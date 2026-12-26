@@ -367,6 +367,29 @@ def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
 STATE = Recipe(0, 0x28, (), b"", FLAG_STATE)
 
 
+#: Seconds a command without an ack stays pending (#681): posting the same command again within
+#: them returns its late ack or Pending, never a second copy. A loading screen can hold the DLL's
+#: queue for minutes; past this the command is taken as lost.
+PENDING_S = 300.0
+
+
+@dataclass(frozen=True)
+class Pending:
+    """``post_wait``'s answer when the command was sent and no ack came in time (#681). Falsy,
+    so ``if not ack`` still reads "no ack"; ``seq`` is the command's sequence number (``late``).
+    ``repeat``: the same command was already pending, and nothing was posted this time."""
+    seq: int
+    repeat: bool = False
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def text(self) -> str:
+        return (f"sent (seq {self.seq}) and not acknowledged yet: the game may still run it, so "
+                "it is not posted again")
+
+
 @dataclass(frozen=True)
 class Ack:
     """One ``LLMB|v5|dll|ack|`` or ``|refused|`` line. ``posted``: the session took the command.
@@ -512,6 +535,11 @@ class CommandChannel:
     gate: object = field(default=None, repr=False, compare=False)
     #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
     _late: set[int] = field(default_factory=set)
+    #: #681: a command whose ack did not come in time is still queued in the DLL (it drains its
+    #: queue on the next frame). The same command (its packed bytes, seq 0) -> (seq, when):
+    #: posting it again first asks ``late(seq)``.
+    _pending: dict[bytes, tuple[int, float]] = field(default_factory=dict, repr=False,
+                                                     compare=False)
 
     def adopt(self) -> None:
         """The DLL is already in this game (another process loaded it): post without injecting."""
@@ -577,11 +605,30 @@ class CommandChannel:
         return fresh
 
     def post_wait(self, recipe: Recipe, timeout: float = 5.0, *, sleep=time.sleep,
-                  clock=time.monotonic, lost: list | None = None) -> Ack | None:
-        """Post one command and wait for its own ack line. None when none came within ``timeout``
-        (the game is in a menu or on a loading screen: the DLL drains its queue only while frames
-        are drawn). Raises NotReady as ``post`` does. ``lost``: a list that gets the sequence
-        number of a command whose ack did not come; ``late(seq)`` has the ack once it is in."""
+                  clock=time.monotonic, lost: list | None = None) -> Ack | Pending:
+        """Post one command and wait for its own ack line. ``Pending(seq)`` (falsy) when none came
+        within ``timeout`` (the game is in a menu or on a loading screen: the DLL drains its queue
+        only while frames are drawn): the command was sent and may still run, so it is not "not
+        sent" (#681). Posting the same command again while it is pending asks ``late(seq)``
+        first: its late ack is returned, or ``Pending`` again, and nothing is posted twice. After
+        PENDING_S with no ack it is taken as lost and posted again. Raises NotReady as ``post``
+        does. ``lost``: a list that gets the sequence number of a command whose ack did not come."""
+        key = recipe.pack(0) if not exempt(recipe) else None
+        if key is not None:
+            with self._lock:
+                waiting = self._pending.get(key)
+            if waiting is not None:
+                seq, since = waiting
+                ack = self.late(seq)
+                if ack is not None:
+                    with self._lock:
+                        self._pending.pop(key, None)
+                    return ack
+                if clock() - since < PENDING_S:
+                    return Pending(seq, repeat=True)
+                self.forget(seq)                 # never taken: post it again
+                with self._lock:
+                    self._pending.pop(key, None)
         seq = self.post(recipe)
         deadline = clock() + timeout
         while True:
@@ -590,11 +637,13 @@ class CommandChannel:
             if ack is not None:
                 return ack
             if clock() >= deadline:
+                with self._lock:
+                    self._late.add(seq)
+                    if key is not None:
+                        self._pending[key] = (seq, clock())
                 if lost is not None:
-                    with self._lock:
-                        self._late.add(seq)
                     lost.append(seq)
-                return None
+                return Pending(seq)
             sleep(0.005)
 
     def late(self, seq: int) -> Ack | None:
@@ -614,8 +663,9 @@ class CommandChannel:
             self._seen.pop(seq, None)
 
     def state(self, timeout: float = 5.0, **kw) -> Ack | None:
-        """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted."""
-        return self.post_wait(STATE, timeout, **kw)
+        """The clock as the DLL reads it now (``paused``, ``speed``); nothing is posted. None when
+        no answer came in time."""
+        return self.post_wait(STATE, timeout, **kw) or None
 
     def class_tests_on(self, timeout: float = 5.0, **kw) -> bool:
         """Whether a post made now is validated through the engine's wrapper, so a handle of the
@@ -1001,20 +1051,23 @@ class FileLock:
         self._alive = alive
         self._mine = ""
 
-    def _owner_gone(self) -> bool:
+    def _owner_gone(self):
+        """The lock file as judged (lockfile.Judged) when it is stale and its owner gone, else
+        None. The takeover removes only that file (#708)."""
+        from . import lockfile
+
+        judged = lockfile.judge(self.path, self.stale_s)
+        if judged is None:
+            return None                     # young, or being removed this instant: look again
         try:
-            if time.time() - self.path.stat().st_mtime <= self.stale_s:
-                return False
-            pid = int(self.path.read_text(encoding="utf-8").split()[0])
-        except OSError:
-            return False                    # being removed this instant: look again
+            pid = int(judged.text.split()[0])
         except (ValueError, IndexError):
-            return True                     # old and never filled in: its maker died in between
+            return judged                   # old and never filled in: its maker died in between
         if self._alive is not None:
-            return not self._alive(pid)
+            return judged if not self._alive(pid) else None
         from .clock import _pid_alive
 
-        return not _pid_alive(pid)
+        return judged if not _pid_alive(pid) else None
 
     def __enter__(self):
         deadline = time.monotonic() + self.wait_s
@@ -1028,12 +1081,14 @@ class FileLock:
                     os.close(fd)
                 return self
             except (FileExistsError, PermissionError):
-                if self._owner_gone():
-                    try:
-                        self.path.unlink()
-                    except OSError:
-                        pass
-                    continue
+                judged = self._owner_gone()
+                if judged is not None:
+                    from . import lockfile
+
+                    # one atomic step: a second waiter that judged the same dead lock cannot
+                    # remove the lock the first one has just made (#708)
+                    if lockfile.take_over(self.path, judged):
+                        continue
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"{self.path.name} is held by another process")
             time.sleep(0.02)
@@ -1044,6 +1099,20 @@ class FileLock:
                 self.path.unlink()
         except OSError:
             pass
+
+
+def save_changed_refusal(gated: Path | None, now: Path | None) -> str | None:
+    """Why a channel attached through the ironman gate with save ``gated`` must stop now that
+    the newest save is ``now`` (#680): another save that is ironman, binary or unreadable. None
+    while it is the same save or another text, non-ironman one."""
+    from . import memchannel
+
+    if now is None or gated is None or Path(now) == Path(gated):
+        return None
+    if memchannel.save_is_ironman(Path(now)):
+        return (f"the game's save changed to {Path(now).name}, which is ironman, binary or "
+                "unreadable")
+    return None
 
 
 class Link:
@@ -1073,11 +1142,23 @@ class Link:
         self._pid: int | None = None
         self._next_try = 0.0
         self.error: str | None = None
+        #: The save the ironman gate passed at attach (#680): a newer one is checked again.
+        self._gate_save: Path | None = None
 
     @property
     def pid(self) -> int | None:
         """The game process the channel is in, or was last tried for."""
         return self._pid
+
+    def _save_refused(self) -> str | None:
+        try:
+            now = self._save()
+        except Exception:  # noqa: BLE001 - unreadable folder: keep what was checked
+            return None
+        refused = save_changed_refusal(self._gate_save, now)
+        if refused is None and now is not None:
+            self._gate_save = Path(now)
+        return refused
 
     def _live_pids(self) -> list[int]:
         if self._pids is not None:
@@ -1098,7 +1179,15 @@ class Link:
                 return None
             pid = pids[-1]                                   # the newest, as the live channel picks
             if self._channel is not None and self._pid == pid:
-                return self._channel
+                refused = self._save_refused()
+                if refused is None:
+                    return self._channel
+                # #680: the game loaded another save since attach, and it is ironman, binary
+                # or gone: the cached channel posts nothing more into it.
+                self._channel, self.error = None, refused
+                self._next_try = self._clock() + self.retry_s
+                self._log(f"command channel: let go of PID {pid}: {refused}")
+                return None
             if self._pid != pid:
                 self._channel, self._pid, self._next_try = None, pid, 0.0
             now = self._clock()
@@ -1107,9 +1196,11 @@ class Link:
             self._next_try = now + self.retry_s
             folder = self.pid_files[0].parent if self.pid_files else self.dll.parent
             try:
+                save = self._save()
                 with FileLock(folder / "cmd-connect.lock", stale_s=60.0, wait_s=20.0):
-                    self._channel = self._connect(pid, pid_files=self.pid_files, save=self._save(),
+                    self._channel = self._connect(pid, pid_files=self.pid_files, save=save,
                                                   dll=self.dll)
+                self._gate_save = Path(save) if save is not None else None
             except Exception as exc:  # noqa: BLE001 - refused, not ready, no pipe: the mod route stays
                 self.error = f"{type(exc).__name__}: {exc}"
                 self._log(f"command channel: not attached to PID {pid}: {self.error}")
