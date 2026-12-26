@@ -31,6 +31,7 @@ import difflib
 import hashlib
 import os
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +56,9 @@ TAG_ARGUMENTS = {
 #: Words the harness accepts in place of a real state, because its own reflexes
 #: and the mock use them. A real adapter resolves them itself.
 STATE_ALIASES = {"capital"}
+
+#: A country's own name for a state in the localisation: ``GER_STATE_86`` -> state 86.
+_COSMETIC_STATE = re.compile(r"[A-Z][A-Z0-9]{2}_STATE_(\d+)")
 
 
 # --- the playset -------------------------------------------------------------
@@ -336,6 +340,8 @@ class IdentifierIndex:
     technologies: set[str] = field(default_factory=set)
     states: dict[str, StateInfo] = field(default_factory=dict)
     tech_places: dict[str, TechPlace] = field(default_factory=dict)
+    #: folded country-specific state name (``POL_STATE_10: "Warszawa"``) -> the state ids it names (#609).
+    state_aliases: dict[str, set[str]] = field(default_factory=dict)
     #: ``(folder, "<root>_tree")`` -> the sub-tree's box in countrytechtreeview.gui.
     tech_gridboxes: dict[tuple[str, str], Gridbox] = field(default_factory=dict)
     #: technology -> the technologies its ``path = { leads_to_tech }`` blocks name.
@@ -426,6 +432,10 @@ class IdentifierIndex:
                     owner=str(owner) if isinstance(owner, str) else None,
                     provinces=provinces, owner_changes=tuple(sorted(changes)),
                 )
+        for key, value in names.items():
+            cosmetic = _COSMETIC_STATE.fullmatch(key)
+            if cosmetic and cosmetic[1] in index.states:
+                index.state_aliases.setdefault(_fold(value), set()).add(cosmetic[1])
         return index
 
     def research_layout(self):
@@ -472,7 +482,9 @@ class IdentifierIndex:
         for path in files:
             replacing = "replace" in path.parent.parts
             text = path.read_text(encoding="utf-8-sig", errors="replace")
-            for key, value in re.findall(r'^\s*(STATE_\w+):\d*\s*"([^"]*)"', text, flags=re.M):
+            # STATE_86, and a country's own GER_STATE_86.
+            keyed = r'^\s*((?:[A-Z][A-Z0-9]{2}_)?STATE_\w+):\d*\s*"([^"]*)"'
+            for key, value in re.findall(keyed, text, flags=re.M):
                 if replacing or key not in names:
                     names[key] = value
         return names
@@ -808,6 +820,9 @@ class IdentifierIndex:
         ]
 
     def resolve_state(self, value: str) -> StateInfo | None:
+        """The state ``value`` names: its id, key or English name; else its English name
+        without regard to diacritics; else a country's own name for it. None when nothing or
+        more than one state fits (#609)."""
         text = str(value).strip()
         if text in self.states:
             return self.states[text]
@@ -815,7 +830,11 @@ class IdentifierIndex:
         for state in self.states.values():
             if lowered in (state.key.lower(), state.name.lower()):
                 return state
-        return None
+        folded = _fold(text)
+        found = [state for state in self.states.values() if _fold(state.name) == folded]
+        if not found:
+            found = [self.states[i] for i in self.state_aliases.get(folded, ())]
+        return found[0] if len(found) == 1 else None
 
     # --- validation -----------------------------------------------------------
 
@@ -1012,6 +1031,12 @@ class IdentifierIndex:
 
 
 # --- helpers -----------------------------------------------------------------
+
+
+def _fold(text: str) -> str:
+    """``text`` casefolded, its diacritics dropped ("Poznań" -> "poznan")."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 
 def _uncommented(path: Path) -> str:
