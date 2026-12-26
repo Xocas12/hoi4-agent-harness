@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from . import focus_info
 
-_TOKEN = re.compile(r'"[^"]*"|[{}]|[<>=]|[^\s{}<>="]+')
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|[<>=]|[^\s{}<>="]+')
 _TAG = re.compile(r"[A-Z][A-Z0-9]{2}\Z")
 _WORDS = ("AND", "NOT")  # three capitals that are not a country
 

@@ -38,7 +38,7 @@ PULSE_DAYS = 7
 ENDED_AFTER_DAYS = 10
 MAX_LIST = 40
 
-_TOKEN = re.compile(r'"[^"]*"|[{}=]|[^\s{}="]+')
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}=]|[^\s{}="]+')
 _COUNTRY = re.compile(r"\n\t([A-Z][A-Z0-9]{2})=\{")
 _TOP_END = re.compile(r"\n\}\r?\n[a-z_]+=")
 _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{1,2})\.(?P<d>\d{1,2})")

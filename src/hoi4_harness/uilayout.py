@@ -171,7 +171,7 @@ def geometry_for(
 
 # --- reading a .gui file ------------------------------------------------------
 
-_TOKEN = re.compile(r'"[^"]*"|[{}=]|[^\s{}="]+')
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}=]|[^\s{}="]+')
 
 
 @dataclass
