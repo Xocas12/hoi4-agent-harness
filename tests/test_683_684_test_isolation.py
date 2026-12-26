@@ -1,0 +1,69 @@
+"""#683, #684: tests never read the person's real HOI4 user folder or fill the real map cache.
+
+On a PC with the game, 32 tests in 11 files read the real Documents/Paradox folder (game.log,
+dlc_load.json, system.log, the playset), and every map-building test wrote into
+%LOCALAPPDATA%/hoi4-harness/map (11,500 files, 51 MB).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+import conftest
+from hoi4_harness import mapdata, paths
+
+
+def test_683_the_user_folder_lookup_finds_nothing_of_this_machine():
+    named = Path(os.environ["HOI4_USER_DIR"])
+    assert named == Path(conftest.NO_USER_FOLDER) and not named.exists()
+    assert not conftest._under_real_user_folder(named)
+    assert list(paths.game_dirs()) == [named]
+    assert paths.find_game_dir() is None
+
+
+def test_683_opening_or_listing_the_real_user_folder_fails_the_test():
+    real = Path(conftest.REAL_USER_FOLDERS[0])
+    assert real == Path(os.path.normcase(os.path.abspath(str(next(iter(paths.default_game_dirs()))))))
+    with pytest.raises(conftest.RealUserFolderInTest, match="real HOI4 user folder"):
+        open(real / "logs" / "game.log", encoding="utf-8")
+    with pytest.raises(conftest.RealUserFolderInTest):
+        (real / "dlc_load.json").read_text(encoding="utf-8")
+    with pytest.raises(conftest.RealUserFolderInTest):
+        os.listdir(real)
+    with pytest.raises(conftest.RealUserFolderInTest):
+        list(os.scandir(str(real).upper()))            # whatever the case, where the OS folds it
+
+
+def test_683_other_folders_are_not_refused(tmp_path):
+    (tmp_path / "game.log").write_text("x", encoding="utf-8")
+    assert (tmp_path / "game.log").read_text(encoding="utf-8") == "x"
+    assert os.listdir(tmp_path) == ["game.log"]
+    sibling = Path(conftest.REAL_USER_FOLDERS[0] + " (copy)") / "game.log"
+    with pytest.raises(FileNotFoundError):             # not ours to refuse: only its name starts alike
+        sibling.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def _seen_by_a_module_fixture():
+    return os.environ.get("HOI4_USER_DIR"), os.environ.get("HOI4_MAP_CACHE")
+
+
+def test_683_module_scoped_fixtures_see_the_same_folders(_seen_by_a_module_fixture):
+    # they run before any function-scoped fixture: the folders are in the environment from import
+    assert _seen_by_a_module_fixture == (conftest.NO_USER_FOLDER, conftest.MAP_CACHE)
+
+
+def test_684_the_map_cache_is_the_test_runs_own():
+    cache = mapdata.default_cache_dir()
+    assert cache == Path(conftest.MAP_CACHE)
+    assert cache.parts[-2:] != ("hoi4-harness", "map")          # not the cache live play uses
+
+
+def test_683_the_opt_in_live_tests_are_left_to_read_a_real_game():
+    here = Path(__file__).resolve().parent
+    assert conftest._is_live_test(here / "live" / "test_front_real.py")
+    assert not conftest._is_live_test(here / "test_paths.py")
+    assert conftest._LIVE_TEST is False                      # and this one is not one of them

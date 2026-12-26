@@ -27,6 +27,106 @@ class RealInputInTest(AssertionError):
     pass
 
 
+class RealUserFolderInTest(AssertionError):
+    pass
+
+
+def _real_user_folders() -> tuple[str, ...]:
+    """The person's own HOI4 user folders on this machine (Documents/Paradox Interactive/...),
+    as the harness finds them with no override: read once, before any test changes the
+    environment."""
+    import os
+
+    from hoi4_harness import paths
+
+    out = []
+    for folder in paths.default_game_dirs():
+        try:
+            out.append(os.path.normcase(os.path.abspath(str(folder))))
+        except (OSError, ValueError):
+            continue
+    return tuple(dict.fromkeys(out))
+
+
+REAL_USER_FOLDERS = _real_user_folders()
+#: True while a test of tests/live runs: those are opt-in and exist to read a real game.
+_LIVE_TEST = False
+_GUARDED_EVENTS = frozenset({"open", "os.listdir", "os.scandir"})
+
+
+def _under_real_user_folder(path) -> bool:
+    import os
+
+    try:
+        text = os.path.normcase(os.path.abspath(os.fsdecode(path)))
+    except (TypeError, ValueError, OSError):       # a file descriptor, or not a path
+        return False
+    return any(text == real or text.startswith(real + os.sep) for real in REAL_USER_FOLDERS)
+
+
+def _refuse_the_real_user_folder(event, args):
+    """No test opens or lists the person's real HOI4 user folder (#683): the game may be running
+    there, and a fake-game test's result must not depend on what it and the launcher write. An
+    audit hook, since a read can start anywhere (a log tail, the DLC list, the playset)."""
+    if (event in _GUARDED_EVENTS and not _LIVE_TEST and args and args[0] is not None
+            and _under_real_user_folder(args[0])):
+        raise RealUserFolderInTest(f"a test reached into the real HOI4 user folder: {args[0]} "
+                                   "(point the code at a temp folder, or HOI4_USER_DIR)")
+
+
+sys.addaudithook(_refuse_the_real_user_folder)
+
+
+#: What the two variables were when the run started, for tests/live.
+_AS_STARTED: dict[str, str | None] = {}
+
+
+def _own_folders() -> tuple[str, str]:
+    """A user folder that does not exist and a map cache, for the whole run. Set in the
+    environment here, at import, so that module- and session-scoped fixtures, which run before
+    any function-scoped one, find them too (test_435's and test_437's module fixtures read the
+    real logs/system.log before this)."""
+    import atexit
+    import os
+    import shutil
+
+    for name in ("HOI4_USER_DIR", "HOI4_MAP_CACHE"):
+        _AS_STARTED[name] = os.environ.get(name)
+    base = tempfile.mkdtemp(prefix="hoi4-harness-tests-")
+    atexit.register(shutil.rmtree, base, ignore_errors=True)
+    user, cache = os.path.join(base, "no-user-folder"), os.path.join(base, "map-cache")
+    os.environ["HOI4_USER_DIR"], os.environ["HOI4_MAP_CACHE"] = user, cache
+    return user, cache
+
+
+NO_USER_FOLDER, MAP_CACHE = _own_folders()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_user_folder(monkeypatch, request):
+    """Every lookup of the user folder finds a folder that does not exist, as on a machine
+    without the game, instead of the person's Documents (#683); the map cache is the test
+    run's own, not %LOCALAPPDATA%/hoi4-harness/map, which tests had filled with 11,500 files
+    (#684). Set again for each test in case the one before changed them. A test that wants a
+    user folder names its own, as before; one that clears the environment and then looks the
+    folder up is stopped by the guard above."""
+    if _is_live_test(request.node.fspath):
+        # tests/live is opt-in (a game or a key) and reads what the person points it at
+        for name, value in _AS_STARTED.items():
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        monkeypatch.setattr(sys.modules[__name__], "_LIVE_TEST", True)
+        return
+    monkeypatch.setenv("HOI4_USER_DIR", NO_USER_FOLDER)
+    monkeypatch.setenv("HOI4_MAP_CACHE", MAP_CACHE)
+
+
+def _is_live_test(path) -> bool:
+    return Path(__file__).resolve().parent / "live" in Path(str(path)).resolve().parents
+
+
 @pytest.fixture(autouse=True)
 def _a_no_thread_left_running(request):
     """A thread a test starts ends with the test (#604). One that outlives it runs on into the

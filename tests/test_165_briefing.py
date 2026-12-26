@@ -435,12 +435,12 @@ def test_165_web_search_is_off_unless_asked_for():
     assert B.enable_web(Briefer(), True) == (True, "web search is on")
 
 
-def test_165_web_search_is_off_for_scripted_and_mailbox_providers():
+def test_165_web_search_is_off_for_scripted_and_mailbox_providers(tmp_path):
     from hoi4_harness.agent.llm.mailbox import MailboxClient
 
     on, why = B.enable_web(ScriptedClient(script=[]), True)
     assert on is False and "not available for the" in why
-    assert B.enable_web(MailboxClient("x"), True)[0] is False
+    assert B.enable_web(MailboxClient(tmp_path / "x"), True)[0] is False   # not ./x in the cwd
 
 
 def test_165_a_campaign_with_web_on_and_a_scripted_model_fetches_nothing(tmp_path):
