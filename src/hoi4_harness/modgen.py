@@ -24,10 +24,12 @@ writes ``tag = KHM``), so each (posture, tag) gets a block gated on
 ``llmb_posture_<posture>_<TAG>``. The selected target is reused: ``Target: GER``
 then ``Theater posture: offensive``. Balanced is the absence of both flags.
 
-The tag list defaults to the countries a 1936 campaign most plausibly names;
-regenerate with ``hoi4-harness mod-directives --tags ...`` for a playset with
-others (a total conversion, for one). Output is deterministic, and a test fails
-when the committed files drift from what this module would write.
+The committed files carry the countries a 1936 campaign most plausibly names
+(DEFAULT_TAGS); a test fails when they drift from what this module would write.
+The installed copy is written for every country tag of the playset at install
+(``write_playset_tags``, #703): a released or formed nation, any other vanilla
+tag and every tag of a total conversion gets its blocks and a mailbox slot.
+``hoi4-harness mod-directives --tags ...`` still writes a chosen list.
 """
 
 from __future__ import annotations
@@ -687,6 +689,8 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         out = mod_dir / item.path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(item.text, encoding="utf-8", newline="\n")
+    if index.tags:
+        write_playset_tags(mod_dir, index.tags)      # the slot table and directive targets (#703)
     return target
 
 
@@ -739,13 +743,119 @@ MB_REDISCOVER = 7
 MB_DONE = 9
 #: Discovery gives up (goes to run mode, logs timeout=1) after this many hours.
 MB_DISC_MAX_HOURS = 24 * 30
-#: The tags a mailbox slot is generated for (slot = position + 1; 0 = not in the list).
+#: The committed slot table: slot = position + 1; 0 = not in the table. An install writes the
+#: playset's table (``slot_tags``), which keeps these first, so their slots never move.
 MB_SLOT_TAGS = DEFAULT_TAGS
+#: The most slots a table holds: a discovery value (DISC_BASE + DISC_SLOT*slot + up to
+#: DISC_STRIDE*13) must stay below BEACON_BASE, or a register could read as a beacon.
+MB_MAX_SLOTS = (BEACON_BASE - DISC_BASE) // DISC_SLOT - 1
+#: The installed slot effect (the playset's table) and the table as the harness reads it back.
+MAILBOX_SLOTS_PATH = "common/scripted_effects/llm_bridge_mb_slots.txt"
+SLOTS_FILE = "llmb_mb_slots.json"
+_TAG_RE = re.compile(r"[A-Z0-9]{3}")
+#: The slot table this process uses: the committed one until ``use_slot_tags`` (an install, or a
+#: session reading the installed mod's SLOTS_FILE) sets the playset's.
+_SLOT_TABLE: list[tuple[str, ...]] = [MB_SLOT_TAGS]
+
+
+def _playset_extra(tags) -> list[str]:
+    """The playset's valid country tags that DEFAULT_TAGS does not hold, sorted."""
+    have = {str(t).strip().upper() for t in (tags or ())}
+    return sorted(t for t in have if _TAG_RE.fullmatch(t) and t not in DEFAULT_TAGS)
+
+
+def slot_tags(tags) -> tuple[str, ...]:
+    """The mailbox slot table for a playset's country tags (#703): DEFAULT_TAGS in their committed
+    positions, then every other tag of the playset, sorted, up to MB_MAX_SLOTS."""
+    return (*MB_SLOT_TAGS, *_playset_extra(tags))[:MB_MAX_SLOTS]
+
+
+def target_tags(tags) -> tuple[str, ...]:
+    """The countries a directive, a posture or a live op can name in this playset (#703), in the
+    order of the live table ``ai.targets``: DEFAULT_TAGS the playset has, sorted (the rows an
+    install had before #703, so a row never moves), then every other tag of the playset, sorted.
+    No tags known: DEFAULT_TAGS, sorted."""
+    have = {str(t).strip().upper() for t in (tags or ())}
+    if not have:
+        return tuple(sorted(DEFAULT_TAGS))
+    return (*sorted(t for t in DEFAULT_TAGS if t in have), *_playset_extra(have))
+
+
+def use_slot_tags(tags) -> None:
+    """Make ``tags`` (a whole table, as ``slot_tags`` builds it) the table ``mb_slot`` reads."""
+    _SLOT_TABLE[0] = tuple(str(t).upper() for t in tags)
+
+
+def slot_table() -> tuple[str, ...]:
+    return _SLOT_TABLE[0]
+
+
+def load_slot_tags(mod_dir: Path) -> bool:
+    """Use the slot table an install wrote into ``mod_dir`` (SLOTS_FILE); False when none is
+    there (the committed table stays)."""
+    import json
+
+    try:
+        data = json.loads((Path(mod_dir) / SLOTS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    tags = data.get("slots") if isinstance(data, dict) else None
+    if not isinstance(tags, list) or not tags:
+        return False
+    use_slot_tags(tags)
+    return True
 
 
 def mb_slot(tag: str) -> int:
     tag = tag.upper()
-    return MB_SLOT_TAGS.index(tag) + 1 if tag in MB_SLOT_TAGS else 0
+    table = _SLOT_TABLE[0]
+    return table.index(tag) + 1 if tag in table else 0
+
+
+def mailbox_slots(tags=MB_SLOT_TAGS) -> str:
+    """``llm_bridge_mb_slot``: sets ``llmb_mb_slot`` to the country's slot (position in ``tags``
+    + 1, 0 when absent). The repo ships it for MB_SLOT_TAGS; ``write_playset_tags`` writes the
+    playset's at install. Run once per harness country at startup, so its length costs nothing
+    an hour."""
+    out = [
+        HEADER,
+        "# Which slot this country's mailbox values use (memchannel.py): its position in the",
+        "# install's slot table (modgen.slot_tags, written for the playset's country tags), +1.",
+        "llm_bridge_mb_slot = {",
+        "\tset_variable = { llmb_mb_slot = 0 }",
+    ]
+    for i, tag in enumerate(tags):
+        word = "if" if i == 0 else "else_if"
+        out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} set_variable = {{ llmb_mb_slot = {i + 1} }} }}")
+    return "\n".join(out + ["}", ""])
+
+
+def write_playset_tags(mod_dir: Path, tags) -> list[Path]:
+    """Write the playset's slot table and directive targets into the installed mod (#703): the
+    slot effect and SLOTS_FILE (slot_tags), and the four directive files (target_tags). The
+    committed copies are DEFAULT_TAGS' (``drift``); this runs on the installed copy only. Makes
+    the table this process's too."""
+    import json
+
+    mod_dir = Path(mod_dir)
+    slots = slot_tags(tags)
+    targets = target_tags(tags)
+    files = [GeneratedFile(MAILBOX_SLOTS_PATH, mailbox_slots(slots)),
+             GeneratedFile(SLOTS_FILE, json.dumps({"slots": list(slots), "targets": list(targets)},
+                                                  indent=0) + "\n"),
+             GeneratedFile("common/ai_strategy/llm_bridge_targets.txt", _strategies(targets)),
+             GeneratedFile("common/scripted_effects/llm_bridge_targets.txt", _effects(targets)),
+             GeneratedFile("common/decisions/llm_bridge_target_decisions.txt", _decisions(targets)),
+             GeneratedFile("localisation/english/llm_bridge_targets_l_english.yml",
+                           _localisation(targets), bom=True)]
+    written = []
+    for item in files:
+        target = mod_dir / item.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(item.text, encoding="utf-8-sig" if item.bom else "utf-8", newline="\n")
+        written.append(target)
+    use_slot_tags(slots)
+    return written
 
 
 def defined_hooks(mod_root: Path | None = None) -> tuple[str, ...]:
@@ -952,16 +1062,11 @@ def _mailbox() -> str:
         "# Lines: mb|disc (each discovery hour), mb|run (the switch to run mode), mb|b (each run",
         "# hour), mb|ack (an op ran), mb|redisc.",
         "",
-        "# Which slot this country's values use (its position in modgen.MB_SLOT_TAGS, +1).",
-        "llm_bridge_mb_slot = {",
-        "\tset_variable = { llmb_mb_slot = 0 }",
-    ]
-    for i, tag in enumerate(MB_SLOT_TAGS):
-        word = "if" if i == 0 else "else_if"
-        out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} set_variable = {{ llmb_mb_slot = {i + 1} }} }}")
-    out += [
-        "}",
+        "# llm_bridge_mb_slot (the country's slot) is in llm_bridge_mb_slots.txt: an install writes",
+        "# it for the playset's country tags (modgen.write_playset_tags, #703).",
         "",
+    ]
+    out += [
         "# on_startup (every load) for each harness country: create the registers and start a",
         "# discovery. Values pending from before the save are dropped (seq = ack), never replayed.",
         "llm_bridge_mb_startup = {",
@@ -1147,4 +1252,5 @@ def stubs() -> list[GeneratedFile]:
         GeneratedFile(MAILBOX_CONFIG_PATH, mailbox_config(False)),
         GeneratedFile(MAILBOX_DISPATCH_TAGS_PATH, mailbox_dispatch_stub()),
         GeneratedFile(PC_PATH, pc_stub()),
+        GeneratedFile(MAILBOX_SLOTS_PATH, mailbox_slots()),
     ]

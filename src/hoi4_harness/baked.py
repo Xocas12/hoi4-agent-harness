@@ -2080,8 +2080,14 @@ def offline_channel(game_dir: Path, tag: str, mod_dirs=()):
 
     # No driver sends anything; a few planners ask whether this is a dry run (it is).
     driver = SimpleNamespace(dry_run=True, _sleep=lambda seconds: None)
-    return ConsoleChannel(driver, ConsoleConfig(country=tag), index=config.build_index(),
-                          sleep=lambda seconds: None)
+    index = config.build_index()
+    from .modgen import target_tags
+
+    # #703: the install writes the directive blocks for every country tag of this playset
+    # (modgen.write_playset_tags), so the plan and the live leaves may name any of them
+    return ConsoleChannel(driver, ConsoleConfig(country=tag, target_tags=target_tags(
+                              getattr(index, "tags", None) or ())),
+                          index=index, sleep=lambda seconds: None)
 
 
 # --- the chat --------------------------------------------------------------------------

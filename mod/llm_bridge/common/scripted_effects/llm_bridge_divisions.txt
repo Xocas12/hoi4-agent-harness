@@ -88,12 +88,12 @@ llm_bridge_emit_front = {
 						check_variable = { llmb_foe > 0 }
 					}
 				}
-				# log reads variables of the scope it runs in, so copy the counts
-				# into this state's own variables first.
-				set_variable = { llmb_f_own = llmb_own }
-				set_variable = { llmb_f_own_weak = llmb_own_weak }
-				set_variable = { llmb_f_foe = llmb_foe }
-				set_variable = { llmb_f_foe_weak = llmb_foe_weak }
+				# The counts as temp variables the log prints (#700): a set_variable here left six
+				# variables on every front state, in the save for good. Nothing else reads them.
+				set_temp_variable = { llmb_f_own = llmb_own }
+				set_temp_variable = { llmb_f_own_weak = llmb_own_weak }
+				set_temp_variable = { llmb_f_foe = llmb_foe }
+				set_temp_variable = { llmb_f_foe_weak = llmb_foe_weak }
 				add_to_temp_variable = { llmb_front_n = 1 }
 				# Live front tier (src/hoi4_harness/live_front.py FrontState): who owns the state,
 				# whether it is one of the player's cores, and whether the line runs through it.
@@ -113,15 +113,15 @@ llm_bridge_emit_front = {
 				# cont=1: part of the state is held by someone other than its controller.
 				# VERIFY LIVE: div lines print owner= a tag, core= and cont= 0 or 1 (not "[?"), and a
 				# state the front cuts through shows cont=1.
-				set_variable = { llmb_f_core = 0 }
+				set_temp_variable = { llmb_f_core = 0 }
 				if = {
 					limit = { is_core_of = ROOT }
-					set_variable = { llmb_f_core = 1 }
+					set_temp_variable = { llmb_f_core = 1 }
 				}
-				set_variable = { llmb_f_cont = 0 }
+				set_temp_variable = { llmb_f_cont = 0 }
 				if = {
 					limit = { NOT = { is_fully_controlled_by = CONTROLLER } }
-					set_variable = { llmb_f_cont = 1 }
+					set_temp_variable = { llmb_f_cont = 1 }
 				}
 				log = "LLMB|v5|div|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|own=[?llmb_f_own]|own_weak=[?llmb_f_own_weak]|foe=[?llmb_f_foe]|foe_weak=[?llmb_f_foe_weak]|owner=[THIS.Owner.GetTag]|core=[?llmb_f_core]|cont=[?llmb_f_cont]"
 			}
