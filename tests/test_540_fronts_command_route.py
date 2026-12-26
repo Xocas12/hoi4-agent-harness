@@ -146,7 +146,8 @@ def test_540_the_dll_not_in_the_game_is_the_mod_route_with_the_same_steering(tmp
     desk2 = desk_for(tmp_path / "b", None, tape2)
     desk2.call(MOVE)
     assert tape2.steering() == [(1, "thin"), (3, "reinforce")] and tape2.units() == []
-    assert "no fresh save" in desk2.book.at(1).route_why
+    desk2.tick(1000 + front_intent.WAIT_HOURS + 1)       # #639: after the wait for a save
+    assert tape2.units() == [] and "for a save" in desk2.book.at(1).route_why
 
 
 def test_540_a_link_that_attaches_later_serves_the_next_intent(tmp_path):
@@ -487,7 +488,8 @@ def test_540_steering_that_is_only_queued_holds_the_unit_orders_back(tmp_path):
     tape.deliver = lambda order: Delivered("queued", True, text="waiting for the live channel")
     desk = desk_for(tmp_path, six(), tape)
     ok, text = desk.call(MOVE)
-    assert ok and "No direct unit orders" in text and "only queued" in text
+    # #639: it waits for the queued steering to go live instead of going to the mod route
+    assert ok and "wait for its steering to go live" in text and "queued" in text
     assert desk.tick() == [] and tape.units() == []
 
 

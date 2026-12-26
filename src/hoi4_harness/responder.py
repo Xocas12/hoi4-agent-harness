@@ -824,6 +824,10 @@ class Responder:
                 divisions=self._own_divisions, layer=self._map_layer,
                 standing=self._front_standing, now=self._front_now, log=self._log,
                 pair=front_pair, no_route=front_no_route)
+            # #639: an intent whose steering is only queued waits for the queue's answer
+            listeners = getattr(self.delivery, "listeners", None)
+            if isinstance(listeners, list):
+                listeners.append(self.fronts.on_settled)
         if look is not None or self.live_sight is not None:
             screens = look
 
