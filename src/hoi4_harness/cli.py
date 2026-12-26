@@ -1193,17 +1193,26 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           instructions=instructions, send_map=args.send_map,
                           live=bool(args.live_channel), log=say, perception=perception, talk=talk,
                           clock_hold=held.plan, clock_tool=held.tool, clock_peek=held.peek,
+                          urgent_hold=getattr(held, "urgent", None),
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods))
     responder.clock_sweep = held.sweep
-    from .responder import gather_from_env
+    from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
     responder.plan_gather_s = float(gather) if gather is not None else gather_from_env()
+    war = getattr(args, "plan_gather_war", None)
+    responder.plan_gather_war_s = (float(war) if war is not None
+                                   else gather_from_env(name=GATHER_WAR_ENV))
     if responder.plan_gather_s > 0:
-        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn")
+        from .responder import GATHER_WAR_SHARE
+
+        at_war = (responder.plan_gather_war_s if responder.plan_gather_war_s is not None
+                  else responder.plan_gather_s * GATHER_WAR_SHARE)
+        say(f"planning: news that can wait gathers for {responder.plan_gather_s:g} s after a turn "
+            f"({at_war:g} s while {tag} is at war)")
     if held.tool is not None:
         held.tool._mark = responder.mark
     if talk != "normal":
@@ -1298,8 +1307,12 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         say(f"clock: the harness's; {pace.text()} while {tag} decides")
         game_clock.quick_threads()
         plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, log=say)
+        # The urgent lane's own hold (#761), on the same budget: an urgent alert no rule answers
+        # gets a short turn of its own, beside whatever the plan job is doing.
+        urgent = pace_mod.PacedHold(game, f"{name}-urgent", folder, pace=pace, log=say)
         return SimpleNamespace(
-            plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep,
+            plan=plan, urgent=urgent, tool=game_clock.ClockTool(game, tag, folder, log=say),
+            sweep=plan.sweep,
             game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
             desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
@@ -1657,10 +1670,10 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
     command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
     from . import pace as pace_mod
-    from .responder import GATHER_ENV
+    from .responder import GATHER_ENV, GATHER_WAR_ENV
 
     for flag, env_name in (("hold_cap", pace_mod.CAP_ENV), ("hold_share", pace_mod.SHARE_ENV),
-                           ("plan_gather", GATHER_ENV)):
+                           ("plan_gather", GATHER_ENV), ("plan_gather_war", GATHER_WAR_ENV)):
         if getattr(args, flag, None) is not None:
             os.environ[env_name] = str(getattr(args, flag))        # the responders read it
     if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
@@ -3222,7 +3235,7 @@ def _role_model_args(parser) -> None:
     parser.add_argument("--role-model", dest="role_model", action="append", default=None,
                         metavar="ROLE=MODEL",
                         help="the model of one role: planner, goal_review, chat, quick, speak, "
-                             "decide, fact_guard, judge, debrief = haiku, sonnet, opus or a "
+                             "decide, fact_guard, urgent, judge, debrief = haiku, sonnet, opus or a "
                              "claude-... id; repeat it or separate with commas (default: "
                              "--plan-model / --chat-model as before; HOI4_ROLE_MODELS)")
     parser.add_argument("--models-config", dest="models_config", metavar="FILE",
@@ -3587,6 +3600,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "wall seconds after a planning turn before it gets one of its own, so a "
                           "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
                           "30 s is about 12 game days")
+    play_ai.add_argument("--plan-gather-war", dest="plan_gather_war", type=float, default=None,
+                     metavar="SECONDS",
+                     help="the same while the country is at war, when that news is about its own "
+                          "fronts (#768; default: a third of --plan-gather)")
     play_ai.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
@@ -3770,6 +3787,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "wall seconds after a planning turn before it gets one of its own, so a "
                           "turn reads a batch (#652; default 0: every wake is a turn). At speed 5 "
                           "30 s is about 12 game days")
+    baked.add_argument("--plan-gather-war", dest="plan_gather_war", type=float, default=None,
+                     metavar="SECONDS",
+                     help="the same while the country is at war, when that news is about its own "
+                          "fronts (#768; default: a third of --plan-gather)")
     baked.add_argument("--command-dll", dest="command_dll", nargs="?", const="build", default=None,
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "

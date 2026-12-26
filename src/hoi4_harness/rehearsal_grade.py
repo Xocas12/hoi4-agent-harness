@@ -675,6 +675,30 @@ def _speed5_longest(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, FAIL if bad else PASS, ev)
 
 
+@clause("#759a", "speed 5: an urgent wake's orders are applied within a median of "
+                 f"{speed5.TARGET_URGENT_MEDIAN_H:g} game hours")
+def _speed5_urgent(r: Run, ident: str, title: str) -> Result:
+    runs = _speed5(r)
+    if not runs:
+        return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl"])
+    ev, bad, any_urgent = [], False, False
+    for tag, m in runs:
+        u, o = m["react_urgent_hours"], m["react_other_hours"]
+        if u["n"]:
+            any_urgent = True
+            bad = bad or u["median"] > speed5.TARGET_URGENT_MEDIAN_H
+            ev.append(f"{tag}: {u['n']} urgent wakes, median {u['median']:g} game hours to their orders "
+                      f"(p90 {u['p90']:g}, longest {u['max']:g})")
+        else:
+            ev.append(f"{tag}: no urgent wake")
+        ev.append(f"{tag}: other wakes: {o['n']}, median {o['median']:g} game hours; "
+                  f"{m['reflex_wakes']} urgent alerts answered by a rule; {m['wakes_unanswered']} "
+                  "wakes with no orders after")
+    if not any_urgent:
+        return Result(ident, title, PASS, ev)
+    return Result(ident, title, FAIL if bad else PASS, ev)
+
+
 # --- chat -------------------------------------------------------------------------------------------
 
 
