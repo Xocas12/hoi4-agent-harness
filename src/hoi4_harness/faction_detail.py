@@ -440,6 +440,25 @@ def term_trigger(term: str) -> str:
 
 
 DISMISS_TRIGGER = "llm_bridge_faction_may_dismiss"
+#: Set (cleared first, so its date is the join's) by the daily faction poll on a country it sees
+#: join a faction (llm_bridge_wd_faction_change, common/scripted_effects/llm_bridge_world.txt),
+#: for every country, whichever way it joined (#782).
+JOINED_FLAG = "llmb_wd_joined"
+#: NDiplomacy.NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION, common/defines/00_defines.lua:45
+#: (1.20); read from the install when it has the define (kick_days).
+KICK_DAYS_120 = 90
+_KICK_DEFINE = re.compile(r"\bNUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION\s*=\s*(\d+)")
+
+
+def kick_days(game_dir: Path) -> int:
+    """How long a new member is safe from a kick: the install's define, else the 1.20 value."""
+    path = Path(game_dir) / "common" / "defines" / "00_defines.lua"
+    if not path.exists():
+        return KICK_DAYS_120
+    m = _KICK_DEFINE.search(path.read_text(encoding="utf-8-sig", errors="replace"))
+    if not m:
+        raise ValueError(f"{path}: no NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION")
+    return int(m.group(1))
 GOAL_EFFECT = "llm_bridge_add_"
 KICK_EFFECT = "llm_bridge_kick_"
 
@@ -542,10 +561,15 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 "leader, is ROOT).")
     trig.append("# Also refused on the diplomacy screen: a subject (DIPLOMACY_KICK_FROM_FACTION_IS_A_SUBJECT)"
                 " and the game rule")
-    trig.append("# allow_kick_faction = BLOCKED. Not checkable: a member of less than 90 days "
-                "(NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION).")
+    days = kick_days(game_dir)
+    trig.append("# allow_kick_faction = BLOCKED, and a member of fewer than "
+                f"{days} days (NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION,")
+    trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
+                "(#782; a member since the")
+    trig.append("# game start has none, and the poll may see a join up to a day late).")
     trig += [f"{DISMISS_TRIGGER} = {{", "\tis_subject = no",
              "\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }",
+             f"\tNOT = {{ has_country_flag = {{ flag = {JOINED_FLAG} days < {days} }} }}",
              "\tOR = {", "\t\tAND = {"]
     trig += [f"\t\t\tNOT = {{ has_active_rule = {r} }}" for r in dismissal]
     trig.append("\t\t}")

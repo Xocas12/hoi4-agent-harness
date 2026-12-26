@@ -151,6 +151,9 @@ llm_bridge_wd_faction_change = {
 		else_if = {
 			limit = { NOT = { has_country_flag = llmb_wd_fac } }
 			set_country_flag = llmb_wd_fac
+			# #782: the join's date, for the 90-day kick rule (llm_bridge_faction_may_dismiss)
+			clr_country_flag = llmb_wd_joined
+			set_country_flag = llmb_wd_joined
 			set_variable = { llmb_wd_lead = THIS.faction_leader }
 			var:llmb_wd_lead = {
 				log = "LLMB|v5|diplo|k=faction_join|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=1"
@@ -165,6 +168,8 @@ llm_bridge_wd_faction_change = {
 					log = "LLMB|v5|diplo|k=faction_leave|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=0"
 				}
 				set_variable = { llmb_wd_lead = THIS.faction_leader }
+				clr_country_flag = llmb_wd_joined
+				set_country_flag = llmb_wd_joined
 				var:llmb_wd_lead = {
 					log = "LLMB|v5|diplo|k=faction_join|tag=[PREV.GetTag]|other=[THIS.GetTag]|on=1"
 				}
