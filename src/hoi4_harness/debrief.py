@@ -334,6 +334,10 @@ def _ask_one(factory, run: Path, notes: dict, person: str | None, deadline_s: fl
     folder.mkdir(parents=True, exist_ok=True)
     system_file = folder / f"system_{notes['tag']}_debrief.md"
     system_file.write_text(system_prompt(notes["tag"], person), encoding="utf-8")
+    asked = prompt(notes, person)
+    # The notes the model is asked with, beside its system prompt: a reader (and the grader's
+    # #510d) can see what the debrief was told (#633).
+    (folder / f"notes_{notes['tag']}_debrief.md").write_text(asked, encoding="utf-8")
     session = factory("debrief", system_file, folder, None, None)
     with holder["lock"]:
         holder["session"] = session
@@ -342,7 +346,7 @@ def _ask_one(factory, run: Path, notes: dict, person: str | None, deadline_s: fl
         _kill_session(session)
         raise RuntimeError("the debrief was cancelled")
     try:
-        reply = session.ask(prompt(notes, person), deadline_s=deadline_s)
+        reply = session.ask(asked, deadline_s=deadline_s)
     finally:
         try:
             session.close()

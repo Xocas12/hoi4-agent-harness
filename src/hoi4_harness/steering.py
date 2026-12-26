@@ -320,6 +320,31 @@ def normalise(area: str, kind: str, ident: str | None) -> str | None:
     return ident
 
 
+#: What lowers a thing when the steer for it has no ``less`` (#635): in rehearsal 10 the model
+#: asked 21 times for a level these steers do not have, and came back to it turn after turn.
+#: No new level values are sent: each hint names a steer and level that already exist.
+LESS_HINTS = {
+    ("army", "build"): "to build fewer divisions use steer_army divisions less (the AI's wanted "
+                       "division count); build only pushes harder",
+    ("production", "building"): "no steer lowers a building: raise the one you want instead "
+                                "(building more on its id), or clear an earlier raise",
+    ("navy", "raiding"): "no steer lowers the AI's own raiding: clear takes back a raise you sent "
+                         "earlier",
+}
+
+#: Ship names a model writes that are not a units id, and the ids they fall under (#635).
+UNIT_HINTS = {
+    "cruiser": "light cruisers are screen_ship and heavy cruisers capital_ship",
+    "cruisers": "light cruisers are screen_ship and heavy cruisers capital_ship",
+    "light_cruiser": "light cruisers are screen_ship",
+    "heavy_cruiser": "heavy cruisers are capital_ship",
+    "destroyer": "destroyers are screen_ship",
+    "destroyers": "destroyers are screen_ship",
+    "battleship": "battleships and battlecruisers are capital_ship",
+    "battleships": "battleships and battlecruisers are capital_ship",
+}
+
+
 def refusal(area: str, kind: str, ident: str | None, level: str,
             known: dict[str, set[str]] | None = None) -> str | None:
     """Why this steer cannot be sent, or None. ``known`` maps a source (``region``,
@@ -348,11 +373,15 @@ def refusal(area: str, kind: str, ident: str | None, level: str,
         if not ident:
             return f"{kind} needs an id: one of {', '.join(spec.ids)}"
         if ident not in spec.ids:
-            return f"{ident!r} is not a {kind} id: one of {', '.join(spec.ids)}"
+            hint = UNIT_HINTS.get(str(ident).lower()) if kind == "units" else None
+            return (f"{ident!r} is not a {kind} id: " + (f"{hint}; " if hint else "")
+                    + f"one of {', '.join(spec.ids)}")
     elif ident:
         return f"{kind} takes no id"
     if level != CLEAR and level not in spec.levels:
-        return f"{kind} has no level {level!r}: one of {', '.join([*spec.levels, CLEAR])}"
+        hint = LESS_HINTS.get((area, kind)) if level == "less" else None
+        return (f"{kind} has no level {level!r}: one of {', '.join([*spec.levels, CLEAR])}"
+                + (f"; {hint}" if hint else ""))
     return None
 
 

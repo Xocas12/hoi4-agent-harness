@@ -46,6 +46,9 @@ restored. To continue, run the same command again and click Continue in
 the game (or add `--continue-save` and the game loads your last save by itself); add `--new` for
 a fresh game. play-ai tells you what to click and clicks nothing itself.
 
+How much of the country the LLM runs, from steering its general path down to unit micro, is
+`--control` ([docs/control-levels.md](docs/control-levels.md)).
+
 `hoi4-harness play --turns 20` runs the agent loop against a mock game with a scripted
 model. It needs no game and no account.
 
@@ -58,6 +61,7 @@ See [docs/roadmap.md](docs/roadmap.md).
 ## Docs
 
 - [docs/play-ai.md](docs/play-ai.md): options for `play-ai`
+- [docs/control-levels.md](docs/control-levels.md): how much the LLM takes over from the game's AI, per domain (`--control advisor`, `general`, `standard`, `commander`)
 - [docs/no-input.md](docs/no-input.md): the no-input rule, and how a rehearsal starts
 - [docs/play-vs-llm.md](docs/play-vs-llm.md): runbook for one evening, and what to do when it breaks
 - [docs/setup.md](docs/setup.md): other model providers (API keys, local models) through the setup window

@@ -2,6 +2,9 @@
 
 Five choices of an LLM country each have a setting: `llm` (the default) or `game_ai`.
 
+Since #641 these settings are part of the control profile ([control-levels.md](control-levels.md)):
+`--decide` still works and is folded into `--control` (llm = `decide`, game_ai = `steer`).
+
 | kind | what is chosen |
 |---|---|
 | `focus` | the national focus started next |
@@ -70,6 +73,8 @@ into the two variables, with no per-country table. The order `pick_focus {focus}
 `pick_focus {wait: true}` posts row 0, hold 1: no focus starts until one is picked (posted at
 start and after a save is loaded, before the first question). `pick_focus {release: true}` posts
 row 0, hold 0, and the game's AI chooses again.
+
+**Refused and bypassed (#615).** A pick the game has not started is not offered again for 60 game days (`FOCUS_COOLING_DAYS`): the next question names it, and naming it again is refused. A focus whose `bypass` holds on the newest save (focus_bypass.py: exists, war with us, faction with us, cosmetic tag, AND/OR/NOT) is left out of the question and marked in the brief's takeable list and the focus screen; a trigger the harness cannot judge leaves the focus as it is.
 
 **Not gated.** A focus steer_patch leaves alone keeps its own weight while the hold is on: a
 single-value `ai_will_do = N`, a row past the table's limit, a file it skips. If the pick cannot

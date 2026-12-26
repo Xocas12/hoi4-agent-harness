@@ -1,0 +1,31 @@
+scripted_gui = {
+	SWE_envoy_gui = {
+		context_type = selected_country_context
+		window_name = "SWE_envoy_window"
+		visible = {
+			NOT = { tag = ROOT }
+			ROOT = { original_tag = SWE }
+		}
+		triggers = {
+			swe_send_envoy_click_enabled = { ROOT = { has_political_power > 10 } }
+		}
+		effects = {
+			swe_send_envoy_click = {
+				add_opinion_modifier = { target = ROOT modifier = SWE_envoy }
+				ROOT = { add_political_power = -10 }
+			}
+			swe_recall_click = {
+				FROM = { add_political_power = 5 }
+			}
+		}
+	}
+	SWE_depot_icons = {
+		context_type = state_mapicon
+		window_name = "SWE_depot_icon"
+		mapicon_targets = { target_trigger = { is_owned_by = ROOT } }
+		visible = { ROOT = { original_tag = SWE } }
+		effects = {
+			swe_depot_click = { set_state_flag = SWE_depot }
+		}
+	}
+}

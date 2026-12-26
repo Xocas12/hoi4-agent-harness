@@ -186,10 +186,25 @@ def resolve(cat, tag: str, kind: str, args: dict) -> tuple[SurfaceItem, str | No
         if target is None:
             listed = f": one of {', '.join(item.targets)}" if item.targets else ""
             raise PressError(f"{item.id} is targeted: name a target{listed}")
+        kind_of = (item.extra or {}).get("target_kind")
+        index = getattr(getattr(cat, "ctx", None), "index", None)
+        if kind_of == "state" and not item.targets and not target.isdigit():
+            # a state named by its name or key (the selection a person clicks on the map)
+            found = index.resolve_state(target) if hasattr(index, "resolve_state") else None
+            if found is None:
+                raise PressError(f"{item.id} targets a state: give its state id or one state's "
+                                 f"name ({target!r} names none, or more than one)")
+            target = str(found.id)
         target = target.upper() if not target.isdigit() else target
         if item.targets and target not in item.targets:
             raise PressError(f"{target} is not one of {item.id}'s targets ({', '.join(item.targets)})")
-        if not (_TAG.match(target) or (target.isdigit() and item.targets)):
+        if kind_of == "state" and not item.targets:
+            states = getattr(index, "states", None)
+            if states and target not in states:
+                raise PressError(f"there is no state {target} in this playset")
+        elif kind_of == "country" and target.isdigit():
+            raise PressError(f"{item.id} targets a country: give its tag, not a state id")
+        elif not (_TAG.match(target) or (target.isdigit() and item.targets)):
             raise PressError(f"target {target!r} is not a country tag")
     elif target is not None and item.kind not in AI_STEERED:
         raise PressError(f"{item.id} takes no target")
@@ -536,7 +551,9 @@ def _live_leaf(cat, item: SurfaceItem, tag: str, tags: list[str]) -> str | None:
             return _in_row(cat, item, tag, "llmb_sf_row", inner, where, True)
         return inner(False)
 
-    if item.kind == "targeted_decision":
+    if "target" in item.args:
+        if (item.extra or {}).get("target_kind") == "state" and not item.targets:
+            return None
         if item.targets:
             if any(t not in numbers for t in item.targets):
                 return None
@@ -600,7 +617,8 @@ def _dispatch(cat, tag: str, tags: list[str]) -> tuple[str, dict[str, str]]:
         *refused,
         "",
     ]
-    any_target = [it for it in rows if it.kind == "targeted_decision" and not it.targets]
+    any_target = [it for it in rows if "target" in it.args and not it.targets
+                  and it.kind not in AI_STEERED]
     body = []
     if any_target:
         resolve_leaves = [(i + 1, f"set_variable = {{ llmb_sf_target = {t} }} "
