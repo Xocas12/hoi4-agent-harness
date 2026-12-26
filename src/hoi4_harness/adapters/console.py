@@ -47,7 +47,7 @@ from pathlib import Path
 
 from .. import modgen, paths
 from ..actions.catalog import AI_DIRECTIVES
-from ..identifiers import IdentifierIndex
+from ..identifiers import IdentifierIndex, ambiguous_state
 from ..observation.builder import snapshot
 from ..types import ActionCall, ActionResult, GameState
 from .input_driver import InputInterrupted, NotFocused
@@ -441,7 +441,7 @@ class ConsoleChannel:
         else:
             info = index.resolve_state(where)
             if info is None:
-                raise Refused(f"no state {where!r} in this playset")
+                raise Refused(ambiguous_state(index, where) or f"no state {where!r} in this playset")
             scope = info.id
         count = int(args.get("count", 1))
         # One level per block, not one block of ``level = count``: the UI queues
@@ -885,7 +885,8 @@ class ConsoleChannel:
         index = self._need_index("finding the state")
         found = index.resolve_state(str(args["state"]))
         if found is None or not str(found.id).isdigit():
-            raise Refused(f"there is no state {args['state']!r} in this playset")
+            raise Refused(ambiguous_state(index, args["state"])
+                          or f"there is no state {args['state']!r} in this playset")
         nonce = "f" + secrets.token_hex(5)
         self.click_markers[id(call)] = nonce
         self.front_pending[id(call)] = (int(found.id), order)
@@ -951,7 +952,8 @@ class ConsoleChannel:
             if state_arg is not None and self.index is not None and self.index.states:
                 found = self.index.resolve_state(str(state_arg))
                 if found is None:
-                    raise Refused(f"no state {state_arg!r} in this playset")
+                    raise Refused(ambiguous_state(self.index, state_arg)
+                                  or f"no state {state_arg!r} in this playset")
                 state_arg = found.id
             plan = ctx.plan_occupation_law(law, country, args.get("occupied"), command, console,
                                            state=state_arg)
