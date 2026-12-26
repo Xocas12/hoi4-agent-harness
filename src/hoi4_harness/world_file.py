@@ -2256,6 +2256,13 @@ class WorldFile:
                     world is None
                     or fog.day(getattr(got, "date", "")) == fog.day(getattr(world, "date", ""))):
                 return got
+        reading = getattr(src, "reading", None)
+        if reading is not None:
+            try:
+                if reading[:2] == (str(path), Path(path).stat().st_mtime):
+                    return STILL_READING    # the watch is parsing this very save (#637)
+            except OSError:
+                pass
         return self._read_public(Path(path), WP.read)
 
     def _read_public(self, path: Path, reader):
