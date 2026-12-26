@@ -217,6 +217,8 @@ class Timing:
     exit_wait_s: float = 180.0    # play-ai's tidy-up after the game ends
     rig_wait_s: float = RIG_WAIT_S  # a game this run did not start: wait this long for it to close
     rig_poll_s: float = 60.0
+    clock_wait_s: float = 420.0   # the first resume is asked again this long while the save loads
+    clock_retry_s: float = 15.0
     front_every_days: int = 15    # the front tracker's pockets read, every this many game days
 
 
@@ -384,8 +386,18 @@ def run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pat
         row["game_pid"] = pid
         driver.sleep(timing.gate_s)
         clock = dict(session=session, dll=Path(rig.dll).resolve(), user_dir=Path(rig.user_dir).resolve())
-        started = driver.clock(**clock, args=["resume"])
-        if not (started and driver.clock(**clock, args=["speed", str(scn.speed)])):
+        # A 1942 save takes minutes to load after the pid appears: the DLL is not in the game yet
+        # (the clock is refused), so the first resume is asked again until clock_wait_s (#734).
+        waited, ok = 0.0, False
+        while True:
+            ok = driver.clock(**clock, args=["resume"]) and driver.clock(
+                **clock, args=["speed", str(scn.speed)])
+            if ok or waited >= timing.clock_wait_s or not driver.alive(pid):
+                break
+            row["clock_retries"] = row.get("clock_retries", 0) + 1
+            driver.sleep(timing.clock_retry_s)
+            waited += timing.clock_retry_s
+        if not ok:
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
         date, changed, near = None, driver.now(), False
         while True:

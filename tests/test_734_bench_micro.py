@@ -182,3 +182,29 @@ def test_734_the_old_arms_are_unchanged(tmp_path):
     row, rig, _, _ = run(tmp_path, "llm", scn=SCN)
     a = rig.argv
     assert row["status"] == "ok" and a[a.index("--arm") + 1] == "llm" and "--control" not in a
+
+
+def test_734_the_first_resume_is_asked_again_while_the_save_loads(tmp_path):
+    paths = rig_paths(tmp_path)
+
+    class Loading(FakeRig):
+        """The DLL refuses the clock for the first three asks (the 1942 save still loading)."""
+
+        def __init__(self, user):
+            super().__init__(user)
+            self.refusals = 3
+
+        def clock(self, *, session, dll, user_dir, args):
+            if args[0] == "resume" and self.refusals:
+                self.refusals -= 1
+                self.posts.append(list(args))
+                return False
+            return super().clock(session=session, dll=dll, user_dir=user_dir, args=args)
+
+    row, rig, _, _ = run(tmp_path, "micro", rig=Loading(paths.user_dir))
+    assert row["status"] == "ok" and row["clock_retries"] == 3 and rig.killed == [4242]
+    never = BL.Timing(**{**FAST.__dict__, "clock_wait_s": 60})
+    paths2 = rig_paths(tmp_path / "b")
+    row2, rig2, _, _ = run(tmp_path / "b", "micro", rig=FakeRig(paths2.user_dir, clock_ok=False),
+                           timing=never)
+    assert row2["status"].startswith("the command DLL did not take") and rig2.killed == [4242]
