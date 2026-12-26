@@ -4,7 +4,7 @@ live_front.py landed: what these tests see now goes through the real parser."""
 
 from __future__ import annotations
 
-import time
+import threading
 from pathlib import Path
 
 from hoi4_harness.live_front import (  # noqa: F401 - re-exported for the tests
@@ -35,12 +35,14 @@ def _num(value) -> str:
 
 class FedReader(LiveFrontReader):
     """LiveFrontReader plus ``add`` / ``tick``, which append real-format lines to its log, a
-    record of the seeds it was given, and an optional ``delay`` before each poll."""
+    record of the seeds it was given, and an optional ``delay`` before each poll, which
+    ``release`` cuts short (a test ends its poll thread with it, #604)."""
 
     def __init__(self, log_path: Path, tag: str) -> None:
         super().__init__(log_path, tag)
         self.seeds: list[tuple] = []
         self.delay = 0.0
+        self._released = threading.Event()
 
     def seed(self, controllers, owners, date) -> None:
         self.seeds.append((dict(controllers), dict(owners), date))
@@ -48,8 +50,12 @@ class FedReader(LiveFrontReader):
 
     def poll(self) -> LiveFront:
         if self.delay:
-            time.sleep(self.delay)
+            self._released.wait(self.delay)
         return super().poll()
+
+    def release(self) -> None:
+        """End a delayed poll now, and every one after it."""
+        self._released.set()
 
     def write(self, date: str, *bodies: str) -> None:
         with self.path.open("a", encoding="utf-8", newline="\n") as handle:

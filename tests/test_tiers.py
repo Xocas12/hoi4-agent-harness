@@ -223,9 +223,14 @@ def test_the_live_reader_is_waited_for_at_most_two_seconds(tmp_path, monkeypatch
     reader = big_reader(tmp_path)
     reader.delay = 5.0
     sight = baked.GameSight(Watch(public_world()), front=reader)
-    started = time.time()
-    sight.tier_a("chat")
-    assert time.time() - started < baked.LIVE_WAIT_SECONDS + 1.0
+    try:
+        started = time.time()
+        sight.tier_a("chat")
+        assert time.time() - started < baked.LIVE_WAIT_SECONDS + 1.0
+    finally:
+        reader.release()                # the poll the answer did not wait for ends with the test
+        sight._poller.join(5.0)
+    assert not sight._poller.is_alive()
 
 
 def test_the_switch_restores_the_whole_save_picture_in_chat(tmp_path, monkeypatch):
