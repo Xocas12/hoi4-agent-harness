@@ -756,3 +756,34 @@ clicking for the agent. "The tree" is the world-tree folder the responder reads 
    id=coast` lists that state in `your_states_with_enemy_divisions_in_them`
    (the `div` run covers a held state with an enemy in it). Fail: the state is missing there while
    that game day's `div` line shows it held with `foe=` above 0.
+
+### Control profile and AI mods underneath (#641)
+
+Session: S3 (the mods game), with Expert AI (Workshop 741805475) enabled in the playset and
+llm_bridge last. Launch: add `--control general` to the S3 line (one LLM country is enough). By
+hand: enable Expert AI in the launcher's playset before the launch, as the person does for S3; no
+other step. Clauses: #641 (d, e, f live halves), with the evidence below. Grade: pass when all five
+checks pass; a failure leaves #641 open with the file, line and game date in a comment.
+
+1. **The start says who runs what.** Pass: each responder's `chat.out` starts with `control
+   profile: general` and 17 domain lines, then `AI mod: Expert AI 5.0 (Workshop 741805475)` with
+   one line per domain it touches, `strong directive weights on`, and no `LOAD ORDER` line;
+   `<run>/control.json` has `"preset": "general"`. Fail: any of them missing.
+2. **No copy where the AI decides.** Pass: the installed llm_bridge folder has no file under
+   `common/national_focus`, `events`, `common/decisions`, `common/continuous_focus`,
+   `common/scripted_diplomatic_actions` or `common/ai_strategy_plans` with the steer_patch header,
+   and `common/abilities` has copies (fronts is steered); the game's `error.log` has no line naming
+   an llm_bridge file. Fail: a copy in one of those folders, or such an error line.
+3. **The planner offers and gives only what it owns.** Pass: every order in the run's
+   `deliver.jsonl` and every staged rule in `timeline.jsonl` is one of `set_ai_directive`,
+   `clear_ai_directives`, `set_front_order`, `set_ai_posture` or a `front_intent`; any other kind
+   appears only as a refusal naming `=ai`. The system prompt file `system_<TAG>_plan.md` has the
+   "Who runs what (the general control profile)" block naming Expert AI 5.0. Fail: an order of
+   another domain delivered.
+4. **The strong weights hold after a load.** Pass: one game day after the start and again one day
+   after loading a save, the newest autosave's global flags (`hoi4-harness save-inspect`) list
+   `llmb_strong_directives`. Fail: missing on either.
+5. **Expert AI keeps its own domains.** Pass: the LLM country's focuses in game.log follow Expert
+   AI's picks with no `followed` line from the desk in `decisions.jsonl` (focus is the AI's at
+   `general`), and the desk asks nothing (`decisions.jsonl` has no `answered` row). Fail: a desk
+   question or a focus pick by the LLM.
