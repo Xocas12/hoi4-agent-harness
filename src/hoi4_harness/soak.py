@@ -9,9 +9,11 @@ from a save to an end date. A leg is one game process:
 2. once the game's pid is in the session's pids.json and the DLL gate has passed, the clock is
    resumed and the speed set through ``hoi4-harness clock`` (the command DLL). With a warm-up
    (``--warm-up``, #762) the game first runs at speed 1 until every LLM country's live channel
-   is ready and its queue of orders has gone out, or the bound has passed: the channel needs a
-   running game to find its cells (two memory scans, 109 s in the first live soak), and at
-   speed 5 that was 35 game days in which every order waited;
+   is ready, or the bound has passed: the channel needs a running game to find its cells (two
+   memory scans, 109 s in the first live soak), and at speed 5 that was 35 game days in which
+   every order waited. The orders queued by then are not waited for: one goes out per game
+   hour at any speed, so speed 1 would only make the same game hours take longer (the second
+   live soak sat out its whole bound with 64 orders left);
 3. the game date is read from the session's ``game_date.json``, which the responders write from
    the game's log. No save is forced to read it: a forced autosave is a 75 MB write, a hitch
    every poll;
@@ -339,13 +341,14 @@ class Soak:
                 d.sleep(t.retry_s)
             took = time.time() - 1.0
             if warm:
-                # speed 1 until every country's channel is ready and its queue has gone out
+                # speed 1 until every country's channel is ready (its queue costs game hours, not wall)
                 began = d.now()
                 why = "the bound"
                 while d.alive(pid) and d.now() - began < t.warm_s:
                     states = [channel_state(self.session, tag) for tag in self.plan.ais]
-                    if all(ready > before.get(tag, 0) and waiting == 0
-                           for tag, (ready, waiting) in zip(self.plan.ais, states, strict=True)):
+                    leg["warm_queue"] = sum(waiting for _ready, waiting in states)
+                    if all(ready > before.get(tag, 0)
+                           for tag, (ready, _w) in zip(self.plan.ais, states, strict=True)):
                         why = "every live channel ready"
                         break
                     self._rate(n, pid, read_date(self.session, took), warm=True)
@@ -471,7 +474,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-legs", type=int, default=Timing.max_legs)
     ap.add_argument("--warm-up", dest="warm_up", type=float, default=240.0,
                     help="seconds a leg may run at speed 1 until every LLM country's live channel "
-                         "is ready and its queued orders are out (0: the plan's speed at once)")
+                         "is ready (0: the plan's speed at once)")
     ap.add_argument("--resume", action="store_true", help="go on from the run folder's soak.json")
     ap.add_argument("extra", nargs="*", help="after --: more play-ai arguments")
     args = ap.parse_args(argv)

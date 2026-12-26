@@ -99,10 +99,12 @@ def test_762_negative_without_a_warm_up_the_leg_is_at_speed_5_at_once(tmp_path):
     assert "warm_s" not in state["legs"][0] and [s for s, _d in game.speeds] == ["5"]
 
 
-def test_762_orders_still_queued_keep_it_at_speed_1_and_the_bound_ends_the_wait(tmp_path):
+def test_762_orders_still_queued_do_not_keep_it_at_speed_1_and_the_bound_ends_the_wait(tmp_path):
+    # an order goes out per game hour at any speed: waiting for the queue at speed 1 buys nothing
     soak, game, _said = warm_soak(tmp_path, ready_after=20.0, queued=40, queue_out=90.0)
     leg = soak.run()["legs"][0]
-    assert 90 <= leg["warm_s"] <= 100 and leg["warm_why"] == "every live channel ready"
+    assert 20 <= leg["warm_s"] <= 30 and leg["warm_why"] == "every live channel ready"
+    assert leg["warm_queue"] == 40
     # a channel that never comes: the bound, and the run goes on at the plan's speed
     soak, game, _said = warm_soak(tmp_path / "never", ready_after=None)
     state = soak.run()
