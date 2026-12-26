@@ -81,18 +81,24 @@ class Server:
                 stdout.flush()
 
 
-def forwarding(endpoint: str, token: str) -> Server:
+def forwarding(endpoint: str, token: str, timeout: float = 120.0) -> Server:
     """A server whose tools are the ToolServer's at ``endpoint``."""
     from . import tools
 
     def list_tools() -> list[dict]:
-        return tools.call_endpoint(endpoint, token, {"list": True})["tools"]
+        return tools.call_endpoint(endpoint, token, {"list": True}, timeout=timeout)["tools"]
 
     def call(name: str, args: dict) -> tuple[str, bool]:
         try:
-            reply = tools.call_endpoint(endpoint, token, {"name": name, "arguments": args})
-        except OSError as exc:
+            reply = tools.call_endpoint(endpoint, token, {"name": name, "arguments": args},
+                                        timeout=timeout)
+        except ConnectionRefusedError as exc:
             return f"the harness did not answer ({exc}); nothing was staged", True
+        except OSError as exc:
+            # The request reached the harness (#675): it may have been staged before the reply
+            # was lost, or (past its deadline) not run at all. Say so, not "nothing was staged".
+            return (f"the harness did not answer ({exc or type(exc).__name__}); it is unknown "
+                    f"whether {name} was staged. Check with plan before sending it again"), True
         return str(reply.get("text") or ""), bool(reply.get("is_error"))
 
     return Server(list_tools, call)
