@@ -222,6 +222,14 @@ TIMELINE_FILE = "timeline.jsonl"
 #: (#481). ``date`` is the last tick's, which at speed 5 is days behind: in rehearsal 9 it made
 #: plan_start and decided differ in 12 of 19 cycles of a game that stood still between them.
 HOUR_MARKS = frozenset({"wake", "clock_hold", "plan_start", "decided", "applied"})
+
+
+def _hour_day(hour) -> str | None:
+    """"1939.09.09.19" as the date "1939-09-09"; None for anything else."""
+    parts = str(hour or "").split(".")
+    if len(parts) < 3 or not all(p.isdigit() for p in parts[:3]):
+        return None
+    return f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
 #: How long a held plan job waits for game.log to stand still before it reads the hold's hour.
 HOLD_HOUR_WAIT_S, HOLD_HOUR_STILL_S = 0.6, 0.15
 #: ``<run_dir>/probe-ops.jsonl``: harmless ops (``echo``) the rig asks this responder to post
@@ -1721,6 +1729,12 @@ class Responder:
         row = {"ts": round(time.time(), 3), "tag": self.tag, "kind": kind, "date": self._date(), **fields}
         if kind in HOUR_MARKS and "hour" not in row:
             row["hour"] = self._log_hour()
+        if kind in HOUR_MARKS and "date" not in fields:
+            # The row's date is the game's date now, from the hour stamp, not the last tick's,
+            # which stands days behind at speed 5 (#481b); the tick's goes on as ``tick_date``.
+            day = _hour_day(row.get("hour"))
+            if day and day != row["date"]:
+                row["tick_date"], row["date"] = row["date"], day
         try:
             with self._probe_lock, (self.run_dir / TIMELINE_FILE).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, default=str) + "\n")

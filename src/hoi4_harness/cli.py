@@ -1541,7 +1541,10 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
     Three decision kinds are built (#502): production (prodcmd.ProductionRoute), events and
-    diplomacy (deskcmd.EventRoute, DiplomacyRoute). Each delivers the mod's order as well and
+    diplomacy (deskcmd.EventRoute, DiplomacyRoute); and focus (deskcmd.FocusRoute) and
+    ``set_doctrine`` (deskcmd.DoctrineRoute, put in ``delivery.command_routes``: doctrines are
+    not a desk kind), #725, posted only as ``focus-unproven`` / ``doctrines-unproven`` until
+    their layouts are confirmed. Each delivers the mod's order as well and
     stays on it alone, with the reason logged, whenever the DLL is not in the game or a layout
     is not confirmed. The event and diplomacy layouts are read from the executable and not yet
     posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
@@ -1555,7 +1558,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     #: word -> (kind, post a layout that is only read from the executable)
     words = {"production": ("production", False), "events": ("events", False),
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
-             "diplomacy-unproven": ("diplomacy", True)}
+             "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
+             "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
+             "doctrines-unproven": ("doctrines", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1563,7 +1568,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy") if k in unproven]
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines") if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
         say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
@@ -1605,6 +1610,28 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             "posted as the diplomacy screen's command"
             + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+    if "focus" in built:
+        routes["focus"] = deskcmd.FocusRoute(tag, delivery.deliver, link.channel, autosave, indexes,
+                                             index=index, unproven=unproven["focus"], log=say)
+        say("decisions: a focus pick goes through the command route as well as the mod's pick gate "
+            "(started by the focus window's own command when the slot is free"
+            + ("" if unproven["focus"] else "; its layout is not confirmed, so nothing is posted "
+               "until it is, or until --command-route names focus-unproven") + ")")
+    if "doctrines" in built:
+        from .baked_effects import doctrines
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            command_routes[deskcmd.DOCTRINE_ORDER] = deskcmd.DoctrineRoute(
+                tag, delivery.deliver_mod, link.channel, autosave, indexes,
+                lambda: doctrines(index) if index is not None else {},
+                unproven=unproven["doctrines"], log=say)
+            say("decisions: set_doctrine goes through the command route instead of the mod (the "
+                "officer corps screen's own command; the mod's order only when it cannot be posted"
+                + ("" if unproven["doctrines"] else "; its layouts are not confirmed, so nothing "
+                   "is posted until they are, or until --command-route names doctrines-unproven")
+                + ")")
+        built = [k for k in built if k != "doctrines"]     # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
@@ -3646,7 +3673,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
                           "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), fronts "
+                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
+                          "post their layouts as read; set_doctrine goes by command instead of "
+                          "the mod), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -3833,7 +3863,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
                           "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), fronts "
+                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
+                          "post their layouts as read; set_doctrine goes by command instead of "
+                          "the mod), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")

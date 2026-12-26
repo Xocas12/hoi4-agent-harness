@@ -106,14 +106,17 @@ class DecisionError(ValueError):
 #   ``--command-route production``), for events and diplomacy (deskcmd.EventRoute and
 #   DiplomacyRoute, #502: ``--command-route events,diplomacy``; their layouts are read from the
 #   executable and not yet posted, so they post only as ``events-unproven`` /
-#   ``diplomacy-unproven``) and for the front intents (``--command-route fronts``, below);
+#   ``diplomacy-unproven``), for focus (deskcmd.FocusRoute, #725: ``--command-route focus``,
+#   ``focus-unproven`` until its layout is confirmed) and for the front intents
+#   (``--command-route fronts``, below);
 #   COMMAND_CLASSES says which class each other kind would post, from the 1.20.2.1 command map
 #   (scripts/hoi4_command_map.py). A command route delivers the mod's order as well, first, and
 #   falls back to it alone, with the reason logged, whenever the command cannot be posted.
 MOD_ROUTE, COMMAND_ROUTE = "mod", "command"
 ROUTES = (MOD_ROUTE, COMMAND_ROUTE)
 COMMAND_CLASSES: dict[str, tuple[str, ...]] = {
-    # posted_by is empty for both in the map: the AI starts a focus without a command
+    # posted_by is empty for both in the map: the AI starts a focus without a command; the
+    # first is built (deskcmd.FocusRoute, #725)
     "focus": ("CSetNationalFocusCommand", "CDropCurrentNationalFocusCommand"),
     "events": ("CSelectEventOptionCommand",),                       # session (the UI's button)
     # a send is CDiplomaticActionCommand (built: deskcmd.DiplomacyRoute); the AI's answer to a
