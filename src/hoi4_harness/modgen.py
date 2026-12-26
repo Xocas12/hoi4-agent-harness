@@ -872,15 +872,21 @@ def hourly_plan_stub() -> str:
     ])
 
 
-def mailbox_config(enabled: bool = False) -> str:
+def mailbox_config(enabled: bool = False, strong: bool | None = None) -> str:
     """``llm_bridge_mb_config``: whether the mailbox runs. Off in the repo; the harness writes
-    the installed copy with ``write_live_config`` when ``--live-channel`` is given."""
+    the installed copy with ``write_live_config`` when ``--live-channel`` is given. ``strong``
+    (#641): True sets the strong directive weights' global flag (an AI mod is underneath and the
+    LLM steers), False clears it, None leaves it. The watchdog runs this every day in every
+    harness country, so it holds after a load too (on_startup is not seen to fire on one)."""
+    lines = [f"\tset_variable = {{ llmb_mb_on = {1 if enabled else 0} }}"]
+    if strong is not None:
+        lines.append(f"\t{'set' if strong else 'clr'}_global_flag = {STRONG_FLAG}")
     return "\n".join([
         HEADER,
         "# The live mailbox's switch (memchannel.py, --live-channel). 0 = off: no register churn,",
         "# no mb lines. Rewritten in the installed mod by modgen.write_live_config.",
         "llm_bridge_mb_config = {",
-        f"\tset_variable = {{ llmb_mb_on = {1 if enabled else 0} }}",
+        *lines,
         "}",
         "",
     ])
@@ -910,10 +916,21 @@ def mailbox_dispatch_stub() -> str:
     ])
 
 
-def write_live_config(mod_dir: Path, enabled: bool) -> Path:
+def write_live_config(mod_dir: Path, enabled: bool, strong: bool | None = None) -> Path:
+    """Write the installed mailbox switch. ``strong`` None keeps what the file already says about
+    the strong directive weights (another country's install must not drop it, #641)."""
     target = Path(mod_dir) / MAILBOX_CONFIG_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(mailbox_config(enabled), encoding="utf-8", newline="\n")
+    if strong is None:
+        try:
+            old = target.read_text(encoding="utf-8")
+        except OSError:
+            old = ""
+        if f"set_global_flag = {STRONG_FLAG}" in old:
+            strong = True
+        elif f"clr_global_flag = {STRONG_FLAG}" in old:
+            strong = False
+    target.write_text(mailbox_config(enabled, strong), encoding="utf-8", newline="\n")
     return target
 
 

@@ -71,6 +71,18 @@ _GETTER = re.compile(r"\[(?!\?)([A-Za-z_][\w.@:]*)\]")
 _NAMING = re.compile(r"(^|\.)(Get(Name|NameDef|NameDefCap|NameWithFlag|Adjective|AdjectiveCap|Flag|"
                      r"Leader|RulingParty|PartyName|Tag|Id))$", re.I)
 _IDENT = re.compile(r"^[A-Za-z_][\w.@:^]*$")
+#: ``@NAME = 25`` at the top of a decisions file.
+_CONST = re.compile(r"(?m)^\s*@(\w+)\s*=\s*(-?\d+(?:\.\d+)?)\b")
+#: A cost the game reads from a variable: ``SOV_cost``, ``var:x``, ``x?50``, ``ROOT.x``,
+#: ``constant:x`` (dynamic_variables and script_concept documentation).
+_VAR_COST = re.compile(r"^(?:var:)?(?P<ref>(?:constant:)?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+                       r"(?:\?-?\d+(?:\.\d+)?)?)$")
+#: An array (or continent) name the harness writes into a guard: ``controlled_states``,
+#: ``ROOT.allies``, ``global.majors``, ``CHI.core_states``.
+_ARRAY = re.compile(r"^[A-Za-z_][\w]*(\.[A-Za-z_]\w*)*$")
+#: ``state_target`` values that narrow the states offered (decisions documentation), as a test
+#: in the state's scope (ROOT stays the deciding country there).
+_STATE_TARGET = {"any_owned_state": "is_owned_by = ROOT", "any_controlled_state": "is_controlled_by = ROOT"}
 #: ``.gui`` keys are case-insensitive (vanilla writes both instantTextboxType and instantTextBoxType).
 _GUI_TEXT_KEYS = frozenset({"text", "buttontext", "pdx_tooltip", "pdx_tooltip_delayed", "tooltip",
                             "tooltiptext"})
@@ -429,10 +441,15 @@ class SurfaceCatalog:
     stable for a given playset hash (kind order, then group, then id): 3b numbers rows from it.
     """
 
-    def __init__(self, ctx, *, allow_global: bool = False):
+    def __init__(self, ctx, *, allow_global: bool = False, allow_cheats: bool | None = None):
         self.ctx = ctx
         self.playset = ctx.playset
         self.allow_global = allow_global
+        #: Cheat and debug tools (cheats.py, #650) are refused unless this is set.
+        #: None: the environment decides (``HOI4_ALLOW_CHEATS=1``), so every catalog the
+        #: harness builds follows one switch.
+        self.allow_cheats = (os.environ.get("HOI4_ALLOW_CHEATS", "") in ("1", "yes", "true")
+                             if allow_cheats is None else allow_cheats)
         self._per_tag: dict[str, list[SurfaceItem]] = {}
         self._hash: str | None = None
         self._roots = [(str(self.playset.game_dir), "vanilla")] + [
@@ -587,6 +604,48 @@ class SurfaceCatalog:
 
         return self._memo("decision_specs", build)
 
+    def file_constants(self) -> dict[str, dict[str, float]]:
+        """decision file -> its ``@NAME = number`` constants (file-local, the script macro the
+        decisions documentation allows in ``cost``; #649)."""
+        def build() -> dict:
+            found: dict[str, dict[str, float]] = {}
+            for path in self.ctx._files("common/decisions"):
+                raw = path.read_text(encoding="utf-8-sig", errors="replace")
+                if "@" not in raw:
+                    continue
+                consts = {m.group(1): float(m.group(2)) for m in _CONST.finditer(raw)}
+                if consts:
+                    found[self._rel(path)] = consts
+            return found
+
+        return self._memo("file_constants", build)
+
+    def cheat_mods(self) -> dict[str, str]:
+        """mod name -> why the mod is a cheat or debug tool (#650)."""
+        from . import cheats
+
+        return self._memo("cheat_mods", lambda: cheats.cheat_mods(self.playset))
+
+    def _no_cheats(self, items: list[SurfaceItem]) -> list[SurfaceItem]:
+        """``items`` with each cheat or debug tool refused, unless ``allow_cheats`` (#650)."""
+        from . import cheats
+
+        if self.allow_cheats:
+            return items
+        live = [it for it in items if it.fidelity != "no"]
+        if not live:
+            return items
+        mods = self.cheat_mods()
+        names = self.ctx.names({k for it in live for k in (it.id, it.group, it.window) if k})
+        out = []
+        for it in items:
+            why = cheats.cheat_item(it, names, mods) if it.fidelity != "no" else ""
+            if why:
+                it = _replace(it, fidelity="no", fidelity_reason=cheats.refusal(why), action="",
+                              extra={**(it.extra or {}), "cheat": why})
+            out.append(it)
+        return out
+
     def _gui_files(self) -> dict[str, str]:
         def build() -> dict:
             out: dict[str, str] = {}
@@ -713,6 +772,19 @@ class SurfaceCatalog:
                     rewritable = rewritable and ok
                 guard.append(_clause(label, nodes))
             cost_pp = d.cost or 0.0
+            cost_raw, cost_var = d.cost_raw, None
+            if cost_raw is not None and cost_raw.startswith("@"):
+                # a file constant: the number it stands for (#649)
+                value = self.file_constants().get(rel, {}).get(cost_raw[1:])
+                if value is not None:
+                    cost_pp, cost_raw = value, None
+            if cost_raw is not None and (held := _VAR_COST.match(cost_raw)):
+                # a variable cost: the screen greys the decision out below what the variable holds;
+                # political_power is a country dynamic variable, so the same test runs live (#649)
+                cost_var = held.group("ref")
+                guard.append(Clause("cost", "check_variable = { var = political_power value = "
+                                    f"{cost_var} compare = greater_than_or_equals }}",
+                                    f"political power at least the value of {cost_var}"))
             if cost_pp > 0:
                 guard.append(Clause("cost", f"has_political_power > {cost_pp - 0.01:g}",
                                     f"political power at least {cost_pp:g}"))
@@ -726,11 +798,31 @@ class SurfaceCatalog:
             state_trigger = S.text(spec, "state_target") or S.text(spec, "state_trigger")
             if targeted and d.targets and all(t.isdigit() for t in d.targets):
                 state_trigger = state_trigger or "yes"
+            target_array = S.text(spec, "target_array") if targeted else None
+            dynamic_list = targeted and S.text(spec, "targets_dynamic") == "yes" and bool(d.targets)
             if targeted:
                 if d.targets:
-                    test = " ".join(f"state = {t}" if t.isdigit() else f"tag = {t}" for t in d.targets)
+                    # targets_dynamic: the listed tags and the dynamic countries made from them
+                    # (civil-war copies), so the test is original_tag (#648)
+                    word = "original_tag" if dynamic_list else "tag"
+                    test = " ".join(f"state = {t}" if t.isdigit() else f"{word} = {t}" for t in d.targets)
                     guard.append(Clause("target_in_list", f"OR = {{ {test} }}",
-                                        "the target is one of " + ", ".join(d.targets), "target"))
+                                        "the target is one of " + ", ".join(d.targets)
+                                        + (" or a country made from one" if dynamic_list else ""),
+                                        "target"))
+                if target_array and _ARRAY.match(target_array):
+                    # the game offers the array's members, read in the deciding country's scope;
+                    # the press writes state = N for a state target (surface_ops.guarded)
+                    guard.append(Clause("target_in_array",
+                                        f"any_of_scopes = {{ array = {target_array} tag = {TARGET} }}",
+                                        f"the target is in {target_array}"))
+                state_test = _STATE_TARGET.get(state_trigger or "")
+                if state_test is None and state_trigger and state_trigger not in ("yes", "any", "no") \
+                        and _ARRAY.match(state_trigger):
+                    state_test = f"is_on_continent = {state_trigger}"
+                if state_test:
+                    guard.append(Clause("state_target", state_test,
+                                        f"state_target = {state_trigger}", "target"))
                 # exists is a country trigger: a state target has no such test (195 = { exists =
                 # yes } is "Invalid scope type for trigger exists" at load, #427)
                 if S.text(spec, "target_non_existing") != "yes" and state_trigger in (None, "no"):
@@ -745,7 +837,7 @@ class SurfaceCatalog:
                 unchecked.append("fire_only_once: no trigger says it was taken before")
             if d.days_re_enable:
                 unchecked.append(f"the {d.days_re_enable}-day cooldown after a take")
-            cost = Cost(political_power=max(cost_pp, 0.0), paid_by_effect=d.pays, raw=d.cost_raw,
+            cost = Cost(political_power=max(cost_pp, 0.0), paid_by_effect=d.pays, raw=cost_raw,
                         text=d.custom_cost_text, unchecked=tuple(unchecked))
             fidelity, why = "yes", ""
             every = [n for c in (d.allowed, d.visible, d.available, d.custom_cost_trigger) for n in c]
@@ -761,8 +853,8 @@ class SurfaceCatalog:
                                        "spacer in a custom window): taking it changes nothing")
             elif d.blocked:
                 fidelity, why = "no", ("its available block is `always = no`: drawn, never takeable")
-            elif d.cost_raw is not None:
-                fidelity, why = "no", (f"its cost is the script value '{d.cost_raw}', which the "
+            elif cost_raw is not None and cost_var is None:
+                fidelity, why = "no", (f"its cost is the script value '{cost_raw}', which the "
                                        "harness cannot evaluate, so it cannot be charged")
             elif cost_pp < 0:
                 fidelity, why = "no", "a negative cost"
@@ -778,18 +870,25 @@ class SurfaceCatalog:
             elif targeted and not rewritable:
                 fidelity, why = "no", ("its conditions read FROM.<something> (FROM is the target): "
                                        "the harness only writes a plain FROM as the target")
-            elif targeted and (d.targets_dynamic or S.get(spec, "target_array") is not None):
-                fidelity, why = "no", ("its targets are computed by the game (target_array or "
-                                       "targets_dynamic), so the harness cannot list or check them")
-            elif targeted and state_trigger not in (None, "no") and not d.targets:
-                fidelity, why = "no", (f"a state-targeted decision (state_target = {state_trigger}): "
-                                       "the states the game offers are not translated into a guard yet")
+            elif targeted and S.get(spec, "target_array") is not None and not (
+                    target_array and _ARRAY.match(target_array)):
+                fidelity, why = "no", ("its targets are computed by the game (target_array is not "
+                                       "a plain array name), so the harness cannot check them")
+            elif targeted and S.text(spec, "targets_dynamic") == "yes" and not d.targets \
+                    and not target_array:
+                fidelity, why = "no", ("its targets are computed by the game (targets_dynamic with "
+                                       "no list), so the harness cannot list or check them")
             elif _mentions_is_ai(every):
                 fidelity, why = "no", ("its conditions test is_ai, and the country the harness drives "
                                        "is an AI country to the game")
             if targeted and fidelity == "yes":
+                offer = ("; a target in " + target_array if target_array else
+                         "; a listed target or a country made from one" if dynamic_list else
+                         "" if d.targets else
+                         "; any state the target_trigger accepts" if state_trigger not in (None, "no") else
+                         "; any target the target_trigger accepts")
                 why = (f"the target is supplied as {TARGET}: FROM in the conditions is written as the "
-                       "target" + ("" if d.targets else "; any target the target_trigger accepts"))
+                       "target" + offer)
             if fidelity == "yes" and (d.fire_only_once or d.days_re_enable):
                 # activate_(targeted_)decision ignores fire_only_once and the cooldown (effects
                 # documentation), and no trigger can stand in for either.
@@ -802,8 +901,10 @@ class SurfaceCatalog:
                     "must track its own takes")
             # what FROM is, whatever the fidelity verdict says first: the probe must never loop a
             # state target (or one the game computes) over countries (#427)
-            target_kind = ("game" if d.targets_dynamic or S.get(spec, "target_array") is not None
-                           else "state" if state_trigger not in (None, "no") else "country")
+            target_kind = ("state" if state_trigger not in (None, "no")
+                           or (target_array and "state" in target_array.lower())
+                           else "game" if S.text(spec, "targets_dynamic") == "yes" and not d.targets
+                           and not target_array else "country")
             if targeted:
                 action = f"activate_targeted_decision = {{ target = {TARGET} decision = {d.id} }}"
             else:
@@ -819,7 +920,7 @@ class SurfaceCatalog:
                 extra={"fire_only_once": d.fire_only_once, "days_remove": d.days_remove,
                        "days_re_enable": d.days_re_enable, "priority": d.priority,
                        **({"target_kind": target_kind} if targeted else {})}))
-        return out
+        return self._no_cheats(out)
 
     def _window_of(self, gui_id: str | None) -> str | None:
         gui = self.ctx.guis().get(gui_id or "")
@@ -887,7 +988,7 @@ class SurfaceCatalog:
                 out.append(self._gui_button(tag, gui, button, category, window_visible, gone_win,
                                             lists, boxes, ai_disabled, scripted, tags,
                                             files.get(gui.id, ""), needs_message))
-        return out
+        return self._no_cheats(out)
 
     def _gui_button(self, tag, gui, button: GuiButton, category, window_visible, gone_win, lists,
                     boxes, ai_disabled, scripted, tags, rel, needs_message) -> SurfaceItem:
@@ -1084,7 +1185,7 @@ class SurfaceCatalog:
                     reach=reach_class, reach_detail=detail, fidelity=fidelity, fidelity_reason=why,
                     needs_allow_global=needs_global, window=window.window, element=button.name,
                     gui_file=box.file if box else None, extra=extra))
-        return out
+        return self._no_cheats(out)
 
     # scripted diplomatic actions
 
@@ -1120,7 +1221,7 @@ class SurfaceCatalog:
                        "ai_acceptance": action.ai_acceptance is not None,
                        "send_scripted_gui": action.send_scripted_gui,
                        "receive_scripted_gui": action.receive_scripted_gui}))
-        return out
+        return self._no_cheats(out)
 
     # continuous focuses
 
@@ -1157,7 +1258,7 @@ class SurfaceCatalog:
                 ai_hook="ai_will_do",
                 extra={"enable": S.inline(enable), "modifier": modifier,
                        "palette_default": info["palette_default"]}))
-        return out
+        return self._no_cheats(out)
 
     # balance of power
 

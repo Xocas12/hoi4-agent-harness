@@ -746,7 +746,7 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
                      plan: dict | None = None, person: str | None = None,
-                     first=()) -> list[Path]:
+                     first=(), profile=None, strong: bool | None = None) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
@@ -758,13 +758,19 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         index = index if index is not None else getattr(channel, "index", None)
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
-        steer = _install_steer(mod_dir, tag, index)
+        steer = _install_steer(mod_dir, tag, index, profile)
         written = steer + mb_ops.install_live(mod_dir, [tag.upper()], channel, states=states,
                                               plan=plan, person=person, first=first)
         folder = mod_dir / "common" / "scripted_effects"
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
+        if strong is not None:
+            # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
+            # config every harness country runs (modgen.mailbox_config)
+            from . import modgen
+
+            written.append(modgen.write_live_config(mod_dir, True, strong=strong))
         written += _install_surface(mod_dir, tag, index)
         written += _write_live_files(mod_dir, tag, index, plan)
         # The production and construction targets as range bands (production.LIVE_TAGS), so ops
@@ -790,13 +796,14 @@ def _live_tags(mod_dir: Path) -> set[str]:
     return {s for s in stems if _TAG.match(s)}
 
 
-def _install_steer(mod_dir: Path, tag: str, index) -> list[Path]:
+def _install_steer(mod_dir: Path, tag: str, index, profile=None) -> list[Path]:
     """steer_patch's copies, dispatch and row table for every LLM country whose live install is in
     the mod plus ``tag`` (one install serves all: the copies are the same for any set of tags,
     and an install drops the copies the new set does not need), bound to ``index``'s playset (the
     session's merged playset, wave 3d) and stamped with its hash. A focus file a plan already
     copied (focus_steer's header) is left to that copy, which gets the gates in place, so one
-    copy carries both. Nothing when the index has no playset (a test's fake)."""
+    copy carries both. Nothing when the index has no playset (a test's fake). ``profile``
+    (control_profile.Profile, #641): only the kinds of the domains the LLM owns are copied."""
     if index is None or getattr(index, "playset", None) is None:
         return []
     from . import focus_steer, steer_patch
@@ -804,7 +811,11 @@ def _install_steer(mod_dir: Path, tag: str, index) -> list[Path]:
     tags = sorted(_live_tags(mod_dir) | {tag.upper()})
     refused: list[str] = []
     try:
-        written = steer_patch.install(mod_dir, index, tags, refused)
+        if profile is None:
+            written = steer_patch.install(mod_dir, index, tags, refused)
+        else:
+            written = steer_patch.install(mod_dir, index, tags, refused,
+                                          kinds=profile.patch_kinds(), plans=profile.plan_copies())
     except Exception as exc:  # noqa: BLE001 - without it the weighed orders fall back to the plan
         _logger.warning("steer_patch install failed: %s: %s", type(exc).__name__, exc)
         print(f"steer patch: not installed ({type(exc).__name__}: {exc}); the focus path and the "

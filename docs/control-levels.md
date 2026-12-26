@@ -29,7 +29,7 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk answers requests (steered) | DiplomacyRoute (DLL); unconfirmed, posts only with `unproven=diplomacy` |
 | `politics` | AI runs laws, advisors, decisions | `steer_spending` | laws, advisors, decisions, buttons, occupation law | - |
 | `research` | AI picks every technology | `steer_research` (first when a slot frees) | - (no exact research pick exists) | - |
-| `doctrines` | AI picks grand and subdoctrines | - (no per-doctrine weight is offered yet) | `set_doctrine`: the doctrine taken, its experience charged | - (CUnlockGrandDoctrineCommand / CUnlockSubDoctrineCommand exist in 1.20, no route is built) |
+| `doctrines` | AI picks grand and subdoctrines | `steer_doctrine`: more, much_more, only, forbid or clear on one doctrine's `ai_will_do` (steer_patch kind `doctrine`) | also `set_doctrine`: the doctrine taken at once, its experience charged (cost reductions not applied) | - (CUnlockGrandDoctrineCommand / CUnlockSubDoctrineCommand exist in 1.20, no route is built) |
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
@@ -86,6 +86,78 @@ kinds the LLM owns, and an order in a domain it does not own is refused by the t
 level it would need. `front_intent` follows `fronts`, `game_clock` follows `timing`. The system
 prompt carries a "Who runs what" block: each domain the LLM owns with what its level does, and the
 list the AI runs alone.
+
+## AI mods underneath (Expert AI and others)
+
+The AI underneath is whatever the playset loads. An AI mod runs the LLM country too, since it is
+`is_ai = yes`. At the start of a session each responder reads `dlc_load.json`, finds the AI mods
+(Expert AI, Better AI, Smarter AI by Workshop id; any other whose descriptor name or tags say
+"Expert/Better/Smarter/Enhanced AI" or "AI overhaul") and prints, per domain the mod touches, how
+it meets the profile (`src/hoi4_harness/ai_mods.py`). `hoi4-harness control --control <spec>
+[--user-dir PATH]` prints the same report without starting anything.
+
+The mod reaches a domain in two ways, and they meet the LLM differently:
+
+| mod works by | level `ai` | `steer` | `decide` / `command` |
+|---|---|---|---|
+| weights (`ai_strategy`, plans, `ai_focuses`, `ai_templates`, `ai_equipment`, `ai_will_do`) | the mod decides; llm_bridge writes no copy there | llm_bridge's `ai_strategy` blocks (scoped to LLM countries by their flags) add to the mod's; directives and postures get the strong weights | the exact route bypasses its weights (pick gate, event gate, effects, DLL) |
+| scripts (scripted effects from on_actions, gated on `is_ai = yes`) | the mod decides | its scripts act beside the LLM's weights | **contested**: its scripts still act for the LLM country and may double or undo the LLM's orders; reported as `CONTESTED` |
+
+What llm_bridge does to coexist:
+
+- **No copy where the AI decides.** steer_patch writes patched copies of focus, event, decision,
+  continuous focus, ability and scripted diplomatic action files, and strategy plan files. Each
+  kind belongs to a domain (focus and continuous: focus; event: events; decision: politics;
+  ability: fronts; diplo: diplomacy; doctrine: doctrines; strategy plans: focus at `decide`). A domain at `ai` gets no
+  copy, and an install drops a copy written earlier, so the AI mod's own files stand.
+- **Layered copies where the LLM steers or decides.** A copy is made from the playset as the game
+  loads it, so with the AI mod enabled it is the mod's file plus the gates.
+- **Load order.** llm_bridge must load after the AI mod (play-ai puts it last). A report line
+  `LOAD ORDER` names an AI mod that loads after it: that mod's files then win over the copies and
+  the gates in them do nothing.
+- **Strong weights.** With an AI mod underneath and `strategy` or `fronts` steered, the mailbox
+  config (`llm_bridge_mb_config`, run daily by every harness country) sets
+  `llmb_strong_directives`, so the directive and posture blocks add 10,000
+  (`modgen.STRONG_BOOST`) next to the mod's 500 to 50,000. Without an AI mod it is left alone.
+
+Expert AI 5.0 as installed (Workshop 741805475, read only): `supported_version` 1.20.1.0, a
+dependency on "Enough On Our Hands 2.0", no `replace_path`. It ships files in 15 of the 17 domains;
+its scripts act in focus, diplomacy, politics, research, production, construction, templates,
+intelligence, navy and fronts.
+
+### Conflicts that cannot be resolved here
+
+- **Expert AI's scripts have no per-country switch.** Its modules (construction, laws, political
+  power and XP spending, attaches, volunteers, lend-lease, research slots, MIO design teams,
+  military operations) run for every `is_ai = yes` country from its on_actions
+  (`EAI_UPDATE_effects.txt`). The only flags that skip anything are its configuration screen's
+  (`EAI_player_is_configuring_this_country` skips its focus setup at start). Turning a module off
+  for the LLM country would mean overriding its scripted effect files, which llm_bridge does not do.
+  So in a domain where it acts by script, `decide` and `command` are contested: the report says
+  so, and the choice is the person's (leave the domain at `steer`, or accept the clash).
+- **A whole-file copy shadows the mod's file for every country.** The gates only answer to
+  variables an LLM country sets, so other countries weigh as before, but a later update of the mod
+  is not seen until the next install rebuilds the copy.
+- **Two AI mods** overwrite each other's AI files; the report warns, nothing chooses for you.
+- **Its difficulty bonuses** stay off unless someone opens its configuration screen
+  ([expert-ai.md](expert-ai.md)).
+
+## Doctrines
+
+1.20 doctrines are a folder (land, sea, air), a grand doctrine per folder, and subdoctrines in
+tracks; mastery is earned by the units and no screen spends anything on it (the `add_mastery`
+effects are rewards, not a player's choice), so there is nothing to steer or take there.
+
+- `steer_doctrine {doctrine, level}`: the doctrine's `ai_will_do` in llm_bridge's copy of its file
+  gets the five steer_patch gates on `llmb_w_doctrine_<row>`. The AI still decides when to spend
+  the experience and pays what the screen asks. Live through the `steer_patch.want` op; in a plan
+  it sets the same variable. 94 of 101 doctrines in 1.20 carry an `ai_will_do`; the rest (some
+  naval subdoctrines) cannot be weighed and say so. `navy_submarine_doctrines.txt` is refused by
+  the strict reader (unbalanced braces), so its six doctrines are not numbered.
+- `set_doctrine {doctrine}` (#416): taken at once by `set_grand_doctrine` / `set_sub_doctrine`,
+  the experience its `xp_cost` names charged, with the screen's conditions as the guard.
+- The scope the engine reads a doctrine's `ai_will_do` in is inferred (the country: the vanilla
+  modifiers test `is_major`); the rehearsal checks it.
 
 ## Not covered
 
