@@ -1688,6 +1688,13 @@ def cmd_cost(args: argparse.Namespace) -> int:
     return 0 if rep.lines else 1
 
 
+def cmd_speed5(args: argparse.Namespace) -> int:
+    """``speed5 <run>``: how close a run is to a seamless game at speed 5 (speed5.py, #644)."""
+    from . import speed5
+
+    return speed5.main([str(args.run)] + (["--json"] if args.json else []))
+
+
 def cmd_production_ledger(args: argparse.Namespace) -> int:
     """``production-ledger``: the production ledger of a session after the fact (#570): what each
     production order did, from the session's rows, its game.log and any saves."""
@@ -3554,6 +3561,13 @@ def build_parser() -> argparse.ArgumentParser:
     cost_p.add_argument("--markdown", action="store_true", help="a Markdown table (as in the debrief)")
     cost_p.add_argument("--json", action="store_true", help="the figures as JSON")
     cost_p.set_defaults(func=cmd_cost)
+    speed5_p = sub.add_parser(
+        "speed5", help="how close a run is to a seamless game at speed 5: game days per wall "
+                       "second, the share of wall time the clock was held, holds by reason, the "
+                       "model's seconds per role (docs/speed5.md); exit 1 when the target is missed")
+    speed5_p.add_argument("run", help="a play-ai session folder, or one country's folder")
+    speed5_p.add_argument("--json", action="store_true", help="the figures as JSON")
+    speed5_p.set_defaults(func=cmd_speed5)
 
     ledger_p = sub.add_parser(
         "production-ledger", help="after a game: each production order, whether the lines took it, "
