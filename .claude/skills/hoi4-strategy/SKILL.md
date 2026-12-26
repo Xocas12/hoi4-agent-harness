@@ -104,7 +104,7 @@ Write the answers in a `note`, one line each. Leaving a lever to the game's AI i
 
 - **Political power** pays for laws, advisors, decisions and war goals. It is the scarcest currency early, and a decision that compounds (a factory, a construction bonus, a research bonus) is worth more taken now than later.
 - **Stability** above the middle raises factory output, cuts consumer goods and adds political power; below it costs output and political power (numbers in the vanilla part below).
-- **War support** gates mobilisation laws and war declarations. Low war support slows mobilisation, cuts command power and lowers the surrender limit: a low-war-support country capitulates sooner (numbers in the vanilla part below).
+- **War support** gates the mobilisation (economy) laws. In vanilla it does not gate declaring war: ideology, world tension and political power do. Low war support slows mobilisation, cuts command power and lowers the surrender limit: a low-war-support country capitulates sooner (numbers in the vanilla part below).
 - Both move with focuses, decisions, events, ideology and war. A democracy at peace usually cannot mobilise or declare war freely.
 - **Ideology.** Governments differ in what they can do: justify war goals, join factions, use some laws, puppet and annex. Mods often add their own ideologies and coups. A country's government constrains its plan before anything else does.
 
@@ -136,7 +136,7 @@ What control gates:
 - mines, positioning and recovery all improve for the controlling side;
 - the air above the sea and the ships below it feed each other, since bombers punish ships and ships carry or cover aircraft.
 
-**Convoys and supply by sea.** Convoys are built at dockyards and are needed for overseas resources, trade, lend-lease, and supply to units across water. A longer route needs more convoys. A route through enemy-held water is blocked. Sinking convoys lowers the efficiency of every convoy that country has, and efficiency returns only after a quiet spell, so a raiding campaign is a drain that builds on itself. The loser feels it as missing resources and war support, not as lost ships.
+**Convoys and supply by sea.** Convoys are built at dockyards and are needed for overseas resources, trade, lend-lease, and supply to units across water. A longer route needs more convoys. A route through enemy-held water is not closed: the convoys still sail it and are hunted there (only sea regions you set to avoid or block are routed around). Sinking convoys lowers the efficiency of every convoy that country has, and efficiency returns only after a quiet spell, so a raiding campaign is a drain that builds on itself. The loser feels it as missing resources and war support, not as lost ships.
 
 **Naval bases, repair, range and fuel.** Ships must return to a port with enough base level to repair. Range is limited by fuel and by how far the nearest friendly port is, so forward bases extend where a navy can fight. Ships out of fuel are nearly useless. Naval bases also carry supply to overseas armies, so a landing without a port is a landing on short rations.
 
@@ -250,7 +250,7 @@ What control gates:
 
 - **Generals** command corps, **field marshals** command armies, and **admirals** command fleets. Each has a skill level and traits that give modifiers: attack, defence, planning, logistics, terrain, speed, and many more.
 - **Experience** raises skill and unlocks traits. Leaders with matching traits suit particular tasks: a terrain specialist in mountains, an armour commander at a breakthrough.
-- **Command power** is spent to recruit and to assign leaders, and to use some abilities. Spend it on the front that matters.
+- **Command power** is spent to recruit leaders, promote them, give them traits, change their preferred tactic and use their abilities (and on attaches and air supply missions). Spend it on the front that matters.
 - A good leader on the main front is worth more than a bad one with more men. A bad one on a quiet front costs little.
 - **Theatre and faction commanders.** In a faction, some leaders can direct allies' fronts and bring supply and mastery benefits.
 
@@ -301,7 +301,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 ## Battle plans and the front AI
 
 - **Fronts.** The game draws fronts between you and each enemy. You order a front with a battle plan, and the game's AI assigns divisions and moves them.
-- **Plans** are made of arrows and areas: attack a province, defend a line, hold an area. A plan builds a planning bonus while it is drawn, and loses it when changed.
+- **Plans** are made of arrows and areas: attack a province, defend a line, hold an area. Divisions waiting at the start of an offensive plan build a planning bonus each day; they lose it slowly while they move or fight, and faster under manual orders.
 - **Execution types.** **Careful** attacks only when the odds are good and supply is full, and avoids strong forts. **Balanced** attacks on fair odds and accepts some risk. **Rush** attacks everywhere it can, with no care for supply or odds, and burns organisation and strength fast. Use careful where you hold, balanced by default, rush for a short, decisive thrust.
 - **Cohesion.** Lets you decide how much units stay together or are drawn in from far away.
 - **Reserves and coverage.** The AI spreads divisions across the front by what it thinks the threat is. It can leave a weak point beside a strong one. Check where the fight is.
@@ -312,7 +312,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Popularity** of each ideology moves with focuses, events, laws, propaganda, foreign operatives and war. The ruling party changes when it falls, in a country that has elections, at the next vote, or by coup or civil war.
 - **Elections** in democracies come on a timetable and can change the government. Keep popularity high before a vote.
 - **Coups.** A foreign agency can attempt a coup in a country with low stability and a rival party in the right place.
-- **Civil wars** split the country between the old government and a revolter, with their own divisions. Win or lose them by taking the capital's states.
+- **Civil wars** split the country between the old government and a revolter, with their own divisions. They are wars like any other: they end when one side capitulates, which comes from losing its victory points.
 - **Drift.** Neighbouring powers, faction leaders and propaganda pull ideologies. A country far from the great powers drifts slowly. A minor beside a dominant ideology often drifts.
 - **Government as a constraint.** The ideology that rules decides which factions, wars, laws and focuses are open. A change of government closes some doors and opens others.
 
@@ -320,7 +320,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 
 - **Surrender progress** comes from the victory points the country has lost, measured against its surrender limit. It is a score for the whole country, not a measure of land. The war ends in capitulation when it reaches the country's limit, and the limit is lower for a country with no cores.
 - **Capitulation.** The country stops fighting, its states pass to its occupiers' control, and part of its stockpiles pass to the winners. It may live on as an exile government if allies host it.
-- **Peace.** After capitulation the winners hold a peace conference, and the one who took the capital has a strong claim. A war can also end by white peace if nobody wants more.
+- **Peace.** The war ends, and the winners hold a peace conference, when one whole side has capitulated or a conditional surrender is accepted; a country that capitulates while its allies fight on stays in the war. A state costs a winner far more if it does not control it, so the winners who hold the ground take it. There is no white-peace button: only events and decisions end a war that way.
 - **Winning the scenario.** A game has an end date and victory conditions. Many mods set their own (hold a number of points, own the world). Check the brief for what the playset calls victory.
 - **A war is won by taking the right places.** Capital, big cities and the ports that feed the enemy. Do not chase the map.
 
