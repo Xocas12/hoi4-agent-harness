@@ -707,6 +707,9 @@ LIVE_VIEWS = ("now", "live")
 
 #: How long the turn engine waits for a call still running when a turn reached its deadline.
 SETTLE_S = LOOK_BOUND_S + 10.0
+#: Tools that stage nothing and run outside ToolHost's lock (#675): a look reading a save for
+#: minutes must not queue the next add_rule behind it.
+UNLOCKED_TOOLS = ("look",)
 
 
 class ToolHost:
@@ -761,9 +764,13 @@ class ToolHost:
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
+        #: Counts reset(): a call that began in an earlier turn is not staged in this one (#675).
+        self.turn = 0
         self.look_bound_s = LOOK_BOUND_S
         #: Looks still running past the bound: key -> (thread, result box).
         self._looking: dict[tuple, tuple[threading.Thread, dict]] = {}
+        #: Guards ``_looking``: looks run outside ``_lock`` and may overlap (#675).
+        self._look_lock = threading.Lock()
         #: (tool, seconds until its reply was ready) since the last ``take_timings`` (#631).
         self._timings: list[tuple[str, float]] = []
         self.reset()
@@ -786,6 +793,7 @@ class ToolHost:
 
     def reset(self) -> None:
         """Forget what this turn staged (after the turn engine took ``changes()``)."""
+        self.turn = getattr(self, "turn", 0) + 1
         self.staged: dict[str, dict] = {}
         self.dropped: list[str] = []
         self.says: dict[str, dict] = {}
@@ -801,24 +809,47 @@ class ToolHost:
         return {"rules": list(self.staged.values()), "drop": list(self.dropped),
                 "say": list(self.says.values())}
 
-    def call(self, name: str, args, *, sent: float | None = None) -> Outcome:
+    def call(self, name: str, args, *, sent: float | None = None,
+             deadline: float | None = None) -> Outcome:
         """One tool call. ``sent`` (``time.time()`` of the caller, same machine): the reply time
         then counts from the request leaving the MCP process, so a harness too busy to pick the
-        request up shows too (#631)."""
+        request up shows too (#631). ``deadline`` (``time.time()``): when the caller gives up on
+        the reply; a call that reaches the lock after it, or after the turn it was sent in ended
+        (``reset``), is not run, so nothing is staged behind the model's back (#675). A ``look``
+        stages nothing and does not take the lock: a slow save read never holds up a staging
+        call."""
         queued = max(0.0, time.time() - sent) if sent is not None else 0.0
         started = time.monotonic()
+        turn = self.turn
+        if strip_tool_prefix(name) in UNLOCKED_TOOLS:
+            outcome = self._run(name, args)
+            with self._lock:
+                return self._record(name, args, outcome, queued + time.monotonic() - started)
         with self._lock:
-            try:
-                outcome = self._call(name, args if args is not None else {})
-            except Exception as exc:  # noqa: BLE001 - a tool must answer, never kill the loop
-                outcome = Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
+            if self.turn != turn:
+                outcome = Outcome(f"{name} not run: the turn it was sent in has ended; nothing "
+                                  "was staged", True)
+            elif deadline is not None and time.time() > deadline:
+                outcome = Outcome(f"{name} not run: its caller stopped waiting for the reply; "
                                   "nothing was staged", True)
-            self.calls.append((name, args, outcome))
-            took = queued + time.monotonic() - started
-            self._timings.append((strip_tool_prefix(name), took))
-            self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'} in {took:.2f} s: "
-                      f"{outcome.text[:160]}")
-            return outcome
+            else:
+                outcome = self._run(name, args)
+            return self._record(name, args, outcome, queued + time.monotonic() - started)
+
+    def _run(self, name: str, args) -> Outcome:
+        try:
+            return self._call(name, args if args is not None else {})
+        except Exception as exc:  # noqa: BLE001 - a tool must answer, never kill the loop
+            return Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
+                           "nothing was staged", True)
+
+    def _record(self, name: str, args, outcome: Outcome, took: float) -> Outcome:
+        """Under ``_lock``: the call's row, its reply time and its log line."""
+        self.calls.append((name, args, outcome))
+        self._timings.append((strip_tool_prefix(name), took))
+        self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'} in {took:.2f} s: "
+                  f"{outcome.text[:160]}")
+        return outcome
 
     def _call(self, name: str, args) -> Outcome:
         if not isinstance(args, dict):
@@ -1109,25 +1140,28 @@ class ToolHost:
     def _bounded(self, key: tuple, read: Callable[[], object]) -> tuple[bool, object]:
         """``(True, read())`` within ``look_bound_s``, else ``(False, None)`` while ``read`` goes
         on in its thread; the same look then waits on that thread, not a second read (#631)."""
-        pending = self._looking.get(key)
-        if pending is None:
-            box: dict = {}
+        with self._look_lock:
+            pending = self._looking.get(key)
+            if pending is None:
+                box: dict = {}
 
-            def run() -> None:
-                try:
-                    box["result"] = read()
-                except BaseException as exc:  # noqa: BLE001 - raised in the caller's thread
-                    box["error"] = exc
+                def run() -> None:
+                    try:
+                        box["result"] = read()
+                    except BaseException as exc:  # noqa: BLE001 - raised in the caller's thread
+                        box["error"] = exc
 
-            thread = threading.Thread(target=run, daemon=True, name=f"look-{self.tag}")
-            pending = (thread, box)
-            thread.start()
+                thread = threading.Thread(target=run, daemon=True, name=f"look-{self.tag}")
+                pending = (thread, box)
+                self._looking[key] = pending       # a look overlapping this one waits on it
+                thread.start()
         thread, box = pending
         thread.join(self.look_bound_s)
         if thread.is_alive():
-            self._looking[key] = pending
             return False, None
-        self._looking.pop(key, None)
+        with self._look_lock:
+            if self._looking.get(key) is pending:
+                self._looking.pop(key, None)
         if "error" in box:
             raise box["error"]
         return True, box.get("result")
@@ -1301,9 +1335,10 @@ class ToolServer:
             specs = (order_specs(self.host.tag, on, clock, profile) if self.toolset == "plan"
                      else chat_specs(self.host.tag, on, clock, profile))
             return {"tools": to_mcp(specs)}
-        sent = request.get("sent")
+        sent, deadline = request.get("sent"), request.get("deadline")
         outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"),
-                                 sent=sent if isinstance(sent, (int, float)) else None)
+                                 sent=sent if isinstance(sent, (int, float)) else None,
+                                 deadline=deadline if isinstance(deadline, (int, float)) else None)
         return {"text": outcome.text, "is_error": outcome.is_error}
 
     def close(self) -> None:
@@ -1312,11 +1347,14 @@ class ToolServer:
 
 
 def call_endpoint(endpoint: str, token: str, request: dict, timeout: float = 120.0) -> dict:
-    """One request to a ToolServer (used by the MCP process)."""
+    """One request to a ToolServer (used by the MCP process). The request carries when it was
+    sent and when this side stops waiting (``deadline``): the harness does not run a call that
+    reaches it later (#675)."""
     host, _, port = endpoint.rpartition(":")
     with socket.create_connection((host or "127.0.0.1", int(port)), timeout=timeout) as conn:
-        conn.sendall((json.dumps({**request, "token": token, "sent": time.time()}) + "\n")
-                     .encode("utf-8"))
+        now = time.time()
+        conn.sendall((json.dumps({**request, "token": token, "sent": now,
+                                  "deadline": now + timeout}) + "\n").encode("utf-8"))
         data = b""
         while not data.endswith(b"\n"):
             chunk = conn.recv(65536)
