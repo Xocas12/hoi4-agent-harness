@@ -31,6 +31,10 @@ cd hoi4-agent-harness
 pip install -e .
 ```
 
+Only this editable install from a clone is supported: play-ai and the mod tools need the
+clone's `mod/` and `scripts/` folders, which a wheel does not carry, and play-ai refuses to start
+without them.
+
 ## Play one game
 
 Close the game and the Paradox launcher, then run:

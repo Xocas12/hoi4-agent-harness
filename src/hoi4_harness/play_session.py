@@ -50,6 +50,18 @@ from pathlib import Path
 from .responder_watch import MAX_RESTARTS
 
 REPO = Path(__file__).resolve().parents[2]
+#: What play-ai needs from the clone besides the package (#713): only an editable install from a
+#: clone is supported, as the README says.
+CLONE_PARTS = ("scripts/live_setup.py", "mod/llm_bridge", "src/hoi4_harness")
+NOT_A_CLONE = ("play-ai runs only from a clone of the repository, installed with `pip install -e .` "
+               "in its folder: this install has no {missing} beside the package ({repo}).")
+
+
+def clone_problem(repo: Path | None = None) -> str | None:
+    """The sentence that refuses a non-clone install, or None when the clone's parts are there."""
+    repo = REPO if repo is None else Path(repo)
+    missing = [part for part in CLONE_PARTS if not (repo / part).exists()]
+    return NOT_A_CLONE.format(missing=", ".join(missing), repo=repo) if missing else None
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
 READY_CAP_S = 300.0
@@ -553,6 +565,9 @@ class Session:
         from .multi_llm import check_countries
 
         problems = check_countries(self.me, self.ais) + self.check_disk()
+        clone = clone_problem()
+        if clone:
+            problems.append(clone)
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
