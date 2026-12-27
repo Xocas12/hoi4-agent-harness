@@ -430,7 +430,8 @@ def test_530_outcomes_count_arrived_on_the_way_and_sent_back():
                                  source=["1:51", "2:51", "3:51", "4:51"])
     later = [div(1, 31), div(2, 21), div(3, 11), div(9, 10)]          # 4 is gone
     assert tactical.outcomes(intent, later, layer) == {
-        "ordered": 4, "arrived": 1, "on_the_way": 1, "sent_back": 1, "gone": 1}
+        "ordered": 4, "arrived": 1, "on_the_way": 1, "sent_back": 1, "gone": 1,
+        "within_2": 2}                      # #923: the arrived one and one within 2 provinces
     desk_text = front_intent.FrontDesk("GER", None, deliver=lambda o: None)
     desk_text.book.intents = [intent]
     intent.route = "command"
