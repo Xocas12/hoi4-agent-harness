@@ -1,0 +1,79 @@
+# LLM Bridge -- our generals wounded, ill or captured, and the enemy generals we hold (B31). What a
+# player reads in the notification centre (NOTIFICATION_OUR_GENERAL_WOUNDED / _SICK / _CAPTURED /
+# _RELEASED, NOTIFICATION_WE_CAPTURED_GENERAL, localisation/english/army_l_english.yml:252-262) and
+# in the captured generals window (interface/unitleaderwindow.gui capturedarmyleaderwindow). Temp
+# variables and log lines only: nothing here changes the game.
+#
+#   LLMB|v5|gn|tag=GER|name=Erwin Rommel|wounded=1|sick=0|captured=0   (one of our army leaders)
+#   LLMB|v5|gnby|tag=GER|by=ENG             (ENG holds at least one of our generals)
+#   LLMB|v5|gncap|tag=GER|of=ENG|name=Bernard Montgomery   (an ENG general we hold)
+#   LLMB|v5|gncap|tag=GER|of=FRA|name=|shared=1   (we hold FRA generals, but so does another country)
+#   LLMB|v5|gnend|tag=GER|n=3
+#
+# One gn line per army leader of ours who is wounded, ill or captured, a gnby line per country that
+# holds one of them, the gncap lines, then gnend with how many gn lines the run printed. The harness
+# (generals_watch.py) compares one day's run with the day before: a general newly wounded, ill or
+# captured, a general released, an enemy general newly held.
+#
+# Tokens (documentation/, 1.20):
+#   every_army_leader      effects_documentation.md:3726 (COUNTRY scope, children run on each army
+#                          leader; [THIS.GetName] in a unit leader, loc_objects_documentation.md
+#                          "UnitLeader", as llm_bridge_armies_live.txt logs it)
+#   has_trait              triggers_documentation.md:4987: the timed status traits `wounded` and
+#                          `sick` (common/unit_leader/00_traits.txt:3325, :3335) that vanilla's
+#                          on_army_leader_daily / _won_combat / _lost_combat give
+#                          (common/on_actions/00_on_actions.txt:5686-5745): what the notifications
+#                          announce, -50% skill and no abilities until they expire
+#   is_general_captured    triggers_documentation.md:5681 (CHARACTER: captured by any country)
+#   has_any_general_captured_by   triggers_documentation.md:3177 (COUNTRY, target a country)
+#   every_other_country    effects_documentation.md:4057
+# Who captured a general of ours: the game names the captor on the notification. Script cannot ask
+# a captured general who holds him, only whether a country holds any of ours, so the gnby lines
+# name every captor and the harness names the captor only when that settles it.
+# Enemy generals we hold: a general of theirs is named only when no other country holds any of
+# their generals (then every captured general of theirs is in our hands, as our captured generals
+# window lists them); otherwise the line says only that we hold some, never a general another
+# country holds.
+# VERIFY LIVE: a captured general is still one of its owner's army leaders for every_army_leader;
+# [THIS.GetName] expands; the wounded and sick traits read as on the leader's panel.
+
+llm_bridge_emit_generals = {
+	set_temp_variable = { llmb_gn_n = 0 }
+	every_army_leader = {
+		limit = { OR = { has_trait = wounded has_trait = sick is_general_captured = yes } }
+		set_temp_variable = { llmb_gn_w = 0 }
+		if = { limit = { has_trait = wounded } set_temp_variable = { llmb_gn_w = 1 } }
+		set_temp_variable = { llmb_gn_s = 0 }
+		if = { limit = { has_trait = sick } set_temp_variable = { llmb_gn_s = 1 } }
+		set_temp_variable = { llmb_gn_c = 0 }
+		if = { limit = { is_general_captured = yes } set_temp_variable = { llmb_gn_c = 1 } }
+		log = "LLMB|v5|gn|tag=[ROOT.GetTag]|name=[THIS.GetName]|wounded=[?llmb_gn_w]|sick=[?llmb_gn_s]|captured=[?llmb_gn_c]"
+		add_to_temp_variable = { llmb_gn_n = 1 }
+	}
+	if = {
+		limit = { has_any_captured_general = yes }
+		every_other_country = {
+			limit = { ROOT = { has_any_general_captured_by = PREV } }
+			log = "LLMB|v5|gnby|tag=[ROOT.GetTag]|by=[THIS.GetTag]"
+		}
+	}
+	every_other_country = {
+		limit = { has_any_general_captured_by = ROOT }
+		set_temp_variable = { llmb_gn_shared = 0 }
+		every_other_country = {
+			limit = { NOT = { tag = ROOT } PREV = { has_any_general_captured_by = PREV } }
+			set_temp_variable = { llmb_gn_shared = 1 }
+		}
+		if = {
+			limit = { check_variable = { llmb_gn_shared = 0 } }
+			every_army_leader = {
+				limit = { is_general_captured = yes }
+				log = "LLMB|v5|gncap|tag=[ROOT.GetTag]|of=[PREV.GetTag]|name=[THIS.GetName]"
+			}
+		}
+		else = {
+			log = "LLMB|v5|gncap|tag=[ROOT.GetTag]|of=[THIS.GetTag]|name=|shared=1"
+		}
+	}
+	log = "LLMB|v5|gnend|tag=[THIS.GetTag]|n=[?llmb_gn_n]"
+}

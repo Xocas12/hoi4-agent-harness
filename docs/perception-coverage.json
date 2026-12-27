@@ -1088,11 +1088,16 @@
   {
    "id": "B31",
    "item": "Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: no reader of a leader's wounded, ill or captured state (`NOTIFICATION_OUR_GENERAL_*`, `NOTIFICATION_WE_CAPTURED_GENERAL`, `unitleaderwindow.gui capturedarmyleaderwindow`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`generals_watch.py`: mod `llm_bridge_generals.txt` daily (`gn` per army leader with the `wounded` or `sick` trait or `is_general_captured`, `gnby` per captor from `has_any_general_captured_by`, `gncap` for enemy generals we hold) -> `responder.line_alerts` wakes: wounded, fallen ill, captured (captor named when it settles), released, an enemy general captured (named only when no other country holds that country's generals); recovery as a note; the captured generals window as view `captured_generals`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b31_generals_watch.py::test_b31_a_general_wounded_or_ill_wakes_with_the_name_and_what_it_costs",
+    "tests/test_b31_generals_watch.py::test_b31_a_general_captured_names_the_captor_and_the_release_wakes",
+    "tests/test_b31_generals_watch.py::test_b31_an_enemy_general_we_capture_is_named_only_when_we_alone_hold_their_generals",
+    "tests/test_b31_generals_watch.py::test_b31_the_captured_generals_window_lists_ours_held_by_whom_and_theirs_we_hold"
+   ]
   },
   {
    "id": "B32",
