@@ -142,7 +142,7 @@ def test_1161_the_save_says_who_is_a_major(tmp_path):
 def test_1161_the_diplomacy_question_starts_with_the_playsets_majors(conversion, monkeypatch):
     from hoi4_harness import diplo_live
 
-    monkeypatch.setattr(diplo_live, "targets", lambda: ("ALB", "TEU", "GAU", "MUS"))
+    monkeypatch.setattr(diplo_live, "steer_targets", lambda index=None: ("ALB", "TEU", "GAU", "MUS"))
     desk = SimpleNamespace(tag="ALB", others=["TEU"])
     assert decisions.Desk._diplo_countries(desk) == ["TEU", "MUS", "GAU"]
 

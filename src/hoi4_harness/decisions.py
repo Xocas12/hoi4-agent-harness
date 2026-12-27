@@ -1690,10 +1690,10 @@ class Desk:
             return {"error": f"{name} could not be read: {exc}"}
 
     def _diplo_countries(self) -> list[str]:
-        from .diplo_live import targets
+        from .diplo_live import steer_targets
         from .playset_countries import majors as first
 
-        known = [t for t in targets() if t != self.tag]
+        known = [t for t in steer_targets(getattr(self, "index", None)) if t != self.tag]
         majors = [t for t in first(("GER", "ENG", "FRA", "ITA", "SOV", "USA", "JAP")) if t in known]
         out: list[str] = []
         for t in [*[o for o in self.others if o in known], *majors, *known]:

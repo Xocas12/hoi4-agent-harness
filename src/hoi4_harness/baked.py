@@ -610,6 +610,10 @@ class Delivery:
                 return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
+            if result.ok == 3:                  # mb_ops.OK_TABLE (#1184)
+                from .diplo_live import OTHER_TABLE
+
+                why = OTHER_TABLE.format(where="running game")
             args = (order or {}).get("arguments") or {}
             if result.ok == 2 and name == "diplomacy_act" and args.get("action") == "guarantee":
                 from .policy_effects import guarantee_refused

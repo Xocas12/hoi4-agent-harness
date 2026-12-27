@@ -367,6 +367,28 @@ the next launch, and one the game's guard refused (ok=2: political power, the or
 condition) re-arms the rule, which fires again once its condition holds, at most every 24 game
 hours.
 
+## Country numbers in the diplomacy ops (#1184)
+
+A diplomacy order (`trade_embargo`, `revoke_guarantee`, `recall_volunteers`, `recall_attache`,
+`grant_license`, `diplomacy_steer`) carries its country as a number. `diplo_live.table_for(index)`
+is the numbering, `llm_bridge_diplo.txt` is the one effect that applies it in the game, and it runs
+only when such an order is posted.
+
+- Vanilla: `modgen.DEFAULT_TAGS`, the same numbers, files and ops as before.
+- With mods: the same countries at the same numbers, then every other country tag of the playset,
+  sorted. Steers need strategy blocks (53 a country), so those are written for the added countries
+  that hold land at the start or in a later bookmark; the other orders can name any of them.
+- With mods, a post's last cell is a check number made from the whole list in its order, and the
+  installed index file sets the same number (`llmb_dl_check`) each time it runs. The op clears it,
+  runs the index, and compares. When they differ no country is touched, the ack is `ok=3` and
+  game.log says `LLMB|v5|dtable|tag=GER|refused|table=..|posted=..`. This covers a running game
+  that loaded an earlier install, and a save with a post still waiting in it. The numbers a save
+  holds are never used: the loaded index file sets them again before each order.
+- Before posting, a session also compares its op tables with the installed index file, and refuses
+  with the reason when they differ.
+
+Rig check: `scripts/diplo_tag_probe.py` (two posts that change nothing visible in the game).
+
 ## Time to attach
 
 Bound: **attach <= game.log's lag (the first line opens the gate) + locate + 2 game hours

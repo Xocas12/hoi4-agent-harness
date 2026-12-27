@@ -1393,64 +1393,32 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
 
 
 class FileLock:
-    """A lock file made with O_EXCL, for the few things every process of a session must do one at
-    a time (load the DLL, count the clock holds). The file names its owner (pid and a nonce): it
-    is taken over only when older than ``stale_s`` and its process is gone, and released only by
-    the one that wrote it. ``TimeoutError`` when it cannot be had within ``wait_s``."""
+    """A cross-process lock for the few things every process of a session must do one at a time
+    (load the DLL, count the posts against the rate limit, count the clock holds, install into
+    the mod). Held by the operating system (lockfile.acquire): the system lets it go when its
+    holder's process ends, so a dead holder never blocks it and a live one never loses it
+    (#1189). ``TimeoutError`` when it cannot be had within ``wait_s``.
+
+    ``stale_s`` and ``alive`` are kept for callers written for the lock files of #708; nothing
+    is judged stale any more, so neither is used."""
 
     def __init__(self, path: Path, stale_s: float = 30.0, wait_s: float = 10.0, alive=None):
         self.path, self.stale_s, self.wait_s = Path(path), stale_s, wait_s
         self._alive = alive
-        self._mine = ""
-
-    def _owner_gone(self):
-        """The lock file as judged (lockfile.Judged) when it is stale and its owner gone, else
-        None. The takeover removes only that file (#708)."""
-        from . import lockfile
-
-        judged = lockfile.judge(self.path, self.stale_s)
-        if judged is None:
-            return None                     # young, or being removed this instant: look again
-        try:
-            pid = int(judged.text.split()[0])
-        except (ValueError, IndexError):
-            return judged                   # old and never filled in: its maker died in between
-        if self._alive is not None:
-            return judged if not self._alive(pid) else None
-        from .clock import _pid_alive
-
-        return judged if not _pid_alive(pid) else None
+        self._held = None
 
     def __enter__(self):
-        deadline = time.monotonic() + self.wait_s
-        self._mine = f"{os.getpid()} {os.urandom(8).hex()}"
-        while True:
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                try:
-                    os.write(fd, self._mine.encode())
-                finally:
-                    os.close(fd)
-                return self
-            except (FileExistsError, PermissionError):
-                judged = self._owner_gone()
-                if judged is not None:
-                    from . import lockfile
+        from . import lockfile
 
-                    # one atomic step: a second waiter that judged the same dead lock cannot
-                    # remove the lock the first one has just made (#708)
-                    if lockfile.take_over(self.path, judged):
-                        continue
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"{self.path.name} is held by another process")
-            time.sleep(0.02)
+        self._held = lockfile.acquire(self.path, self.wait_s, poll=lambda _delay: 0.02)
+        if self._held is None:
+            raise TimeoutError(f"{self.path.name} is held by another process")
+        return self
 
     def __exit__(self, *exc):
-        try:
-            if self.path.read_text(encoding="utf-8") == self._mine:
-                self.path.unlink()
-        except OSError:
-            pass
+        if self._held is not None:
+            self._held.release()
+            self._held = None
 
 
 def save_changed_refusal(gated: Path | None, now: Path | None) -> str | None:
