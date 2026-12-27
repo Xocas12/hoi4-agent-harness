@@ -178,6 +178,9 @@ def main(argv: list[str]) -> int:
                 pane.toggle_more()
             settle()
             faults = layout_faults(root)
+            button = pane.play_button
+            if button.winfo_rooty() + button.winfo_height() > root.winfo_rooty() + root.winfo_height():
+                faults.append("the Play button is outside the window")
             for fault in faults:
                 print(f"{scale:g} {name}: {fault}")
             found += len(faults)

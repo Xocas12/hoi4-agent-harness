@@ -583,6 +583,10 @@ class PlayPane:                                                 # pragma: no cov
         self.canvas = tk.Canvas(self.frame, highlightthickness=0, borderwidth=0)
         bar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=bar.set)
+        # Play and what the session says stay at the bottom, in sight at any size and scaling
+        self.dock = ttk.Frame(self.frame, padding=(14, 4, 14, 10))
+        self.dock.pack(side="bottom", fill="x")
+        self.dock.columnconfigure(0, weight=1)
         bar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
         self.page = ttk.Frame(self.canvas, padding=14)
@@ -670,8 +674,9 @@ class PlayPane:                                                 # pragma: no cov
         ttk.Radiobutton(self.again, text="Start a new game (the old one is kept aside)",
                         variable=self.v_new, value=True).pack(anchor="w")
 
-        row = ttk.Frame(page)
-        row.grid(sticky="we", pady=(10, 4))
+        dock = self.dock
+        row = ttk.Frame(dock)
+        row.grid(sticky="we", pady=(4, 4))
         style = ttk.Style(self.root)
         style.configure("Play.TButton", font=self.title_font, padding=(28, 6))
         self.play_button = ttk.Button(row, text="Play", style="Play.TButton", command=self.press_play)
@@ -684,9 +689,9 @@ class PlayPane:                                                 # pragma: no cov
         self.details_button = ttk.Button(toggles, text="Show details", command=self.toggle_details)
         self.details_button.pack(side="left", padx=8)
 
-        self.status = self._wrap(page)
+        self.status = self._wrap(dock)
         self.status.grid(sticky="w", pady=2)
-        self.bar = ttk.Progressbar(page, mode="indeterminate")
+        self.bar = ttk.Progressbar(dock, mode="indeterminate")
         self.bar.grid(sticky="we")
         self.bar.grid_remove()
 
@@ -782,9 +787,17 @@ class PlayPane:                                                 # pragma: no cov
         """A first size that holds the page without scrolling where the screen allows."""
         self.root.update_idletasks()
         width = max(self.page.winfo_reqwidth() + 40, int(self.root.winfo_fpixels("7.5i")))
-        height = self.page.winfo_reqheight() + 40
+        # room for the checks' lines, which arrive after the window is up
+        height = self.page.winfo_reqheight() + self.dock.winfo_reqheight() + int(
+            self.root.winfo_fpixels("1.3i"))
         self.root.geometry(f"{min(width, int(self.root.winfo_screenwidth() * 0.9))}x"
                            f"{min(height, int(self.root.winfo_screenheight() * 0.86))}")
+
+    def _scroll_to(self, widget) -> None:
+        """What was just opened, brought into sight (it opens below the fold)."""
+        self.root.update_idletasks()
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        self.canvas.yview_moveto(max(widget.winfo_y() - 40, 0) / max(self.page.winfo_height(), 1))
 
     def toggle_more(self) -> None:
         if self.more.winfo_manager():
@@ -793,6 +806,7 @@ class PlayPane:                                                 # pragma: no cov
         else:
             self.more.grid(row=50, column=0, sticky="we")
             self.more_button.configure(text="Fewer options")
+            self._scroll_to(self.more)
 
     def toggle_details(self) -> None:
         if self.details.winfo_manager():
@@ -801,6 +815,7 @@ class PlayPane:                                                 # pragma: no cov
         else:
             self.details.grid(row=49, column=0, sticky="we", pady=(6, 0))
             self.details_button.configure(text="Hide details")
+            self._scroll_to(self.details)
             if self.run or self.run_log:
                 self._write_details(self.run or self.run_log)
 
@@ -930,6 +945,7 @@ class PlayPane:                                                 # pragma: no cov
         try:
             for side, listbox in self.lists.items():
                 hits = setup_model.filter_countries(self.countries, self.search[side].get(), limit=2000)
+                hits = sorted(hits, key=lambda kv: kv[0] == kv[1])      # unnamed tags last
                 listbox.delete(0, "end")
                 picked = [self.choices.me] if side == "me" else self.choices.ais
                 for index, (tag, name) in enumerate(hits):
