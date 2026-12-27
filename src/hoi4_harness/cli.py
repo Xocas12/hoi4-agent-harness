@@ -1355,6 +1355,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     news.read()                                   # start from now: old lines are not news
     if sight is not None:
         news.events = sight.own.events
+        _save_turn(args, tag, sight, say)
         sight.start()
     elif getattr(channel, "index", None) is not None:
         # No sight (no Documents folder): the event titles still come from the game files, so a
@@ -1441,6 +1442,19 @@ def _cache_stats() -> dict:
     from . import gencache
 
     return gencache.stats()
+
+
+def _save_turn(args, tag: str, sight, say) -> None:
+    """#1173: one save pass at a time among the session's responders (save_turn.py). The
+    turn's file sits in the session's folder, beside the pid file every responder of a play-ai
+    session is given; a responder started without one has nobody to take turns with."""
+    from . import save_turn
+
+    pid_files = [Path(p) for p in getattr(args, "pid_files", None) or ()]
+    watch = getattr(sight, "watch", None)
+    if not pid_files or watch is None:
+        return
+    watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
 
 
 def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:

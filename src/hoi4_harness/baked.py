@@ -2892,6 +2892,9 @@ class GameSight:
         self.tree_error: str | None = None
         #: The own-country read the log pass started because the watch is behind (#612).
         self._catching: threading.Thread | None = None
+        #: Seconds of the parts of the last ``_after_save`` (#1173): the tree's rebuild, the
+        #: views as files, the factions and names, the responder's own listeners.
+        self.save_parts: dict[str, float] = {}
 
     @classmethod
     def build(cls, user_dir: Path, game_dir: Path, index, tag: str, player: str,
@@ -3006,6 +3009,8 @@ class GameSight:
     def _after_save(self, path: Path) -> None:
         """WorldWatch read a new save (its thread): the tree from that read, the factions file,
         the views as files, the maps; then the responder's listeners."""
+        took: dict[str, float] = {}
+        at = time.perf_counter()
         tree = self._make_tree()
         if tree is not None:
             try:
@@ -3014,6 +3019,7 @@ class GameSight:
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
                 self.tree_error = f"{_where(exc)}"
+            took["tree"], at = time.perf_counter() - at, time.perf_counter()
             try:
                 from . import tools
 
@@ -3022,13 +3028,18 @@ class GameSight:
                                   asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {_where(exc)}"
+            took["views"], at = time.perf_counter() - at, time.perf_counter()
         self._write_factions()
         self._write_names()
+        took["names"], at = time.perf_counter() - at, time.perf_counter()
         for listener in list(self.save_listeners):
             try:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.tree_error = f"listener: {_where(exc)}"
+        took["others"] = time.perf_counter() - at
+        # #1173: what this share of the watch's pass took, part by part (the save line)
+        self.save_parts = {name: round(seconds, 2) for name, seconds in took.items()}
         if getattr(self, "_warm", False):
             self._settle()              # there was no save when the sight started: after this one
 

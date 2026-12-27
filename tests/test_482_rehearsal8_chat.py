@@ -501,4 +501,5 @@ def test_482_each_build_is_logged_with_its_time(tmp_path, monkeypatch):
     ger._tree_health()
     ger._tree_health()
     assert [m for m in logged if "build 26" in m] == [
-        "responder GER: world tree: build 26 for 1942-12-11 in 25.5 s (140 files written)"]
+        "responder GER: world tree: build 26 for 1942-12-11 in 25.5 s (140 files written)"
+        ": log 0.5 s, render 2.0 s, write 23.0 s"]         # its parts, since #1173

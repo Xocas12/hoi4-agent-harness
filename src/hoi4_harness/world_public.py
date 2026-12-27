@@ -1403,6 +1403,16 @@ class WorldWatch:
         #: Whether the watch thread is polling the save folder (start): while it does, a new
         #: save is its to read, and a look answers from the picture held (#949).
         self.polling = False
+        #: save_turn.Turn of the session, or None (#1173). With one, the watch's thread reads a
+        #: new save in this process's turn among the session's responders: it waits here, in
+        #: its own thread, and what it holds serves every look meanwhile. ``check`` called by
+        #: anything else (the first read, a one-off reader) takes no turn.
+        self.turn = None
+        #: save_turn.Taken of the last new save the watch thread asked the turn for.
+        self.last_turn = None
+        #: Seconds of the parts of the last finished pass, in their order (#1173): the public
+        #: parse, the sections, the own picture, the header, publishing it, the listeners.
+        self.last_parts: dict[str, float] = {}
 
     def start(self) -> WorldWatch:
         threading.Thread(target=self._run, name="world-watch", daemon=True).start()
@@ -1691,6 +1701,26 @@ class WorldWatch:
         finally:
             self.reading = None
 
+    def _due(self, settle_seconds: float = 5.0) -> tuple | None:
+        """``(path, mark)`` of the save ``check`` would read now, else None. It reads nothing
+        and changes nothing: the watch's thread asks it before it waits for its turn (#1173)."""
+        try:
+            date = _game_date(self.state() if self.state is not None else None)
+        except Exception:  # noqa: BLE001 - as in check
+            date = None
+        path = newest_save(self.save_dir, date)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        mark = (str(path), stat.st_mtime, stat.st_size)
+        if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
+                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
+            return None
+        return path, mark
+
     def _superseding(self, mark: tuple, settle_seconds: float) -> tuple | None:
         """``(path, mark)`` of a finished save written after ``mark``, else None."""
         try:
@@ -1711,10 +1741,20 @@ class WorldWatch:
         return path, newer
 
     def _pass(self, path: Path, mark: tuple, settle_seconds: float,
-              superseded: bool = False, began: float | None = None) -> bool:
+              superseded: bool = False, began: float | None = None,
+              took: dict[str, float] | None = None) -> bool:
         """Read the save ``mark`` names and publish it (check)."""
         self.reading = mark
         began = began or time.time()
+        took = {} if took is None else took
+        at = [time.perf_counter()]
+
+        def lap(name: str) -> None:
+            # #1173: what each part of the pass took, for the responder's save line
+            now_ = time.perf_counter()
+            took[name] = took.get(name, 0.0) + now_ - at[0]
+            at[0] = now_
+
         try:
             from . import save_worker
 
@@ -1736,7 +1776,9 @@ class WorldWatch:
         # one tree would differ. Once a pass: saves that keep coming must not starve it.
         newer = None if superseded else self._superseding(mark, settle_seconds)
         if newer is not None:
-            return self._pass(*newer, settle_seconds, superseded=True, began=began)
+            lap("a save not built")
+            return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
+        lap("public")
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)
@@ -1747,6 +1789,7 @@ class WorldWatch:
         parts = brief_sections(world, self.names, self.other, self.start_owners, self.labels,
                                me=self.me)
         text = "\n".join(parts[k] for k in SECTIONS if parts[k])
+        lap("sections")
         own = ""
         if self.own is not None:
             try:
@@ -1755,6 +1798,7 @@ class WorldWatch:
                 own = f"(your own country's picture could not be read: {type(exc).__name__})"
             if own:
                 text = own + "\n\n" + text
+        lap("own")
         head = ""
         if self.me:
             politics = None
@@ -1779,6 +1823,7 @@ class WorldWatch:
                     continue
             text = head + "\n\n" + text
         sections = {"government": head, "own": own or "", **parts}
+        lap("header")
         with self._lock:
             if self._facts is not None:
                 renamed = {self._shown[t]: shown[t] for t in shown.keys() & self._shown.keys()}
@@ -1803,11 +1848,15 @@ class WorldWatch:
         from . import hooks as _hooks
 
         _hooks.settle(mark)
+        lap("publish")
         for listener in list(self.listeners):
             try:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
+        lap("listeners")
+        # before last_pass: whoever sees the new pass finds its parts
+        self.last_parts = {name: round(seconds, 2) for name, seconds in took.items()}
         self.last_pass = (str(world.date or "?"), time.time() - began)
         return True
 
@@ -1842,14 +1891,42 @@ class WorldWatch:
         self.polling = True
         try:
             while not self._stop.is_set():
+                taken = None
                 try:
+                    taken = self._take_turn()
                     if self.check():
                         self.prewarm()
                 except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
                     self.error = f"{type(exc).__name__}: {exc}"
+                finally:
+                    self._give_turn(taken)
                 self._stop.wait(self.poll)
         finally:
             self.polling = False
+
+    def _take_turn(self):
+        """#1173: before the watch's thread reads a new save, its turn among the session's
+        responders (save_turn.Turn), waited for here: this thread holds nothing meanwhile, so
+        the tick, the chat and the looks go on with the picture held. None when there is no
+        new save to read, or no turn to take. Which save is read is decided after the wait
+        (check): the newest one then."""
+        turn = self.turn
+        if turn is None or self._due() is None:
+            return None
+        try:
+            taken = turn.take(self._stop)
+        except Exception:  # noqa: BLE001 - a courtesy: without it the save is read as before
+            return None
+        self.last_turn = taken
+        return taken
+
+    def _give_turn(self, taken) -> None:
+        if taken is None or self.turn is None:
+            return
+        try:
+            self.turn.give(taken)
+        except Exception:  # noqa: BLE001 - a holder too long is not waited for (HOLD_S)
+            pass
 
 
 # --- parity 4e: opinions with their reasons, the tension rules, the weather ---------------------------
