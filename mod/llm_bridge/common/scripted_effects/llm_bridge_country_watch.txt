@@ -1,0 +1,132 @@
+# LLM Bridge -- what the alert strip, the logistics and naval map modes and the statistics show the
+# player that no other line carried (perception round 2, #935). Own country only: every number here
+# is one a player of that country reads on its own screens. Temp variables and log lines only:
+# nothing here changes the game.
+#
+#   LLMB|v5|cw|tag=GER|energy=87.5|coal=-3|coalp=12|cthr=14.2|mthr=3.0|ndiv=121|nships=88|trains=410|coup=0
+#   LLMB|v5|cwinv|tag=GER|by=ENG|state=29|name=Normandie   (an enemy invasion landing under way)
+#   LLMB|v5|cwmine|tag=GER|on=ENG|n=500     (our mines on ENG's coast: at least n)
+#   LLMB|v5|cwmine|tag=GER|by=ENG|n=100     (ENG's mines on our coast: at least n)
+#   LLMB|v5|cwexp|tag=GER|from=ITA|n=5      (ITA's expeditionary forces with us: at least n)
+#   LLMB|v5|cwend|tag=GER
+#   LLMB|v5|cwstat|tag=GER|infantry=123456|armor=2345|...   (weekly: equipment produced so far)
+#
+# Tokens (documentation/, 1.20):
+#   energy_ratio          dynamic_variables_documentation.md:304, 0..1 (x100 here): the energy
+#                         demand fulfilled, the alert "Insufficient Energy" (lack_of_power)
+#   resource@coal, resource_produced@coal   :777, :789: the resource bar's coal (ENERGY_RESOURCE)
+#   convoy_threat, mine_threat              :217, :499, 0..1 (x100): the logistics screen's danger
+#   num_divisions, num_ships                :560, :684: a rise is a division deployed, a ship launched
+#   num_equipment@train_equipment           :564 (the archetype, as vanilla ITA.txt:963 reads
+#                         num_equipment@small_plane_airframe): trains, "Losing Trains" when it drops
+#   is_target_of_coup     triggers_documentation.md:6372: "External political influences"
+#   has_naval_invasion_against_state = { state activated = yes }   triggers :4444, vanilla
+#                         common/raids/paratrooper_raids.txt:339 (state = var:...): the alert
+#                         "Dangerous Naval Invasion" lists the states invaded now. The planned
+#                         invasion ("Naval Invasion") is not read: the game shows those its intel
+#                         detects, and the trigger sees every plan.
+#   has_mined = { target value }   triggers :4268, vanilla achievements.txt:2216: the mines map mode
+#   received_expeditionary_forces = { sender value }   triggers :7407, achievements.txt:1889
+#   total_equipment_produced_<archetype>    dynamic_variables_documentation.md:862: statistics
+# VERIFY LIVE: energy matches the energy tooltip, trains the logistics screen, cthr/mthr the
+# convoy and mine danger, cwinv appears the day an enemy invasion is launched at one of our states.
+
+llm_bridge_emit_country_watch = {
+	set_temp_variable = { llmb_cw_energy = energy_ratio }
+	multiply_temp_variable = { llmb_cw_energy = 100 }
+	set_temp_variable = { llmb_cw_coal = resource@coal }
+	set_temp_variable = { llmb_cw_coalp = resource_produced@coal }
+	set_temp_variable = { llmb_cw_cthr = convoy_threat }
+	multiply_temp_variable = { llmb_cw_cthr = 100 }
+	set_temp_variable = { llmb_cw_mthr = mine_threat }
+	multiply_temp_variable = { llmb_cw_mthr = 100 }
+	set_temp_variable = { llmb_cw_ndiv = num_divisions }
+	set_temp_variable = { llmb_cw_nships = num_ships }
+	set_temp_variable = { llmb_cw_trains = num_equipment@train_equipment }
+	set_temp_variable = { llmb_cw_coup = 0 }
+	if = { limit = { is_target_of_coup = yes } set_temp_variable = { llmb_cw_coup = 1 } }
+	log = "LLMB|v5|cw|tag=[THIS.GetTag]|energy=[?llmb_cw_energy]|coal=[?llmb_cw_coal]|coalp=[?llmb_cw_coalp]|cthr=[?llmb_cw_cthr]|mthr=[?llmb_cw_mthr]|ndiv=[?llmb_cw_ndiv]|nships=[?llmb_cw_nships]|trains=[?llmb_cw_trains]|coup=[?llmb_cw_coup]"
+
+	every_enemy_country = {
+		every_state = {
+			limit = { is_controlled_by = ROOT is_coastal = yes }
+			set_temp_variable = { llmb_cw_st = THIS }
+			if = {
+				limit = { PREV = { has_naval_invasion_against_state = { state = var:llmb_cw_st activated = yes } } }
+				log = "LLMB|v5|cwinv|tag=[ROOT.GetTag]|by=[PREV.GetTag]|state=[THIS.GetID]|name=[THIS.GetName]"
+			}
+		}
+		set_temp_variable = { llmb_cw_n = 0 }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 0 } } } set_temp_variable = { llmb_cw_n = 1 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 99 } } } set_temp_variable = { llmb_cw_n = 100 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 499 } } } set_temp_variable = { llmb_cw_n = 500 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 999 } } } set_temp_variable = { llmb_cw_n = 1000 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 2499 } } } set_temp_variable = { llmb_cw_n = 2500 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 4999 } } } set_temp_variable = { llmb_cw_n = 5000 } }
+		if = { limit = { ROOT = { has_mined = { target = PREV value > 9999 } } } set_temp_variable = { llmb_cw_n = 10000 } }
+		if = { limit = { check_variable = { llmb_cw_n > 0 } } log = "LLMB|v5|cwmine|tag=[ROOT.GetTag]|on=[THIS.GetTag]|n=[?llmb_cw_n]" }
+		set_temp_variable = { llmb_cw_n = 0 }
+		if = { limit = { has_mined = { target = ROOT value > 0 } } set_temp_variable = { llmb_cw_n = 1 } }
+		if = { limit = { has_mined = { target = ROOT value > 99 } } set_temp_variable = { llmb_cw_n = 100 } }
+		if = { limit = { has_mined = { target = ROOT value > 499 } } set_temp_variable = { llmb_cw_n = 500 } }
+		if = { limit = { has_mined = { target = ROOT value > 999 } } set_temp_variable = { llmb_cw_n = 1000 } }
+		if = { limit = { has_mined = { target = ROOT value > 2499 } } set_temp_variable = { llmb_cw_n = 2500 } }
+		if = { limit = { has_mined = { target = ROOT value > 4999 } } set_temp_variable = { llmb_cw_n = 5000 } }
+		if = { limit = { has_mined = { target = ROOT value > 9999 } } set_temp_variable = { llmb_cw_n = 10000 } }
+		if = { limit = { check_variable = { llmb_cw_n > 0 } } log = "LLMB|v5|cwmine|tag=[ROOT.GetTag]|by=[THIS.GetTag]|n=[?llmb_cw_n]" }
+	}
+
+	every_other_country = {
+		limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 0 } } }
+		set_temp_variable = { llmb_cw_n = 1 }
+		if = { limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 4 } } } set_temp_variable = { llmb_cw_n = 5 } }
+		if = { limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 9 } } } set_temp_variable = { llmb_cw_n = 10 } }
+		if = { limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 24 } } } set_temp_variable = { llmb_cw_n = 25 } }
+		if = { limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 49 } } } set_temp_variable = { llmb_cw_n = 50 } }
+		if = { limit = { ROOT = { received_expeditionary_forces = { sender = PREV value > 99 } } } set_temp_variable = { llmb_cw_n = 100 } }
+		log = "LLMB|v5|cwexp|tag=[ROOT.GetTag]|from=[THIS.GetTag]|n=[?llmb_cw_n]"
+	}
+	log = "LLMB|v5|cwend|tag=[THIS.GetTag]"
+}
+
+llm_bridge_emit_country_stats = {
+	set_temp_variable = { llmb_cs0 = total_equipment_produced_air_transport }
+	set_temp_variable = { llmb_cs1 = total_equipment_produced_amphibious }
+	set_temp_variable = { llmb_cs2 = total_equipment_produced_anti_air }
+	set_temp_variable = { llmb_cs3 = total_equipment_produced_anti_tank }
+	set_temp_variable = { llmb_cs4 = total_equipment_produced_armor }
+	set_temp_variable = { llmb_cs5 = total_equipment_produced_artillery }
+	set_temp_variable = { llmb_cs6 = total_equipment_produced_ballistic_missile }
+	set_temp_variable = { llmb_cs7 = total_equipment_produced_capital_ship }
+	set_temp_variable = { llmb_cs8 = total_equipment_produced_carrier }
+	set_temp_variable = { llmb_cs9 = total_equipment_produced_cas }
+	set_temp_variable = { llmb_cs10 = total_equipment_produced_convoy }
+	set_temp_variable = { llmb_cs11 = total_equipment_produced_emplacement_gun_ammo }
+	set_temp_variable = { llmb_cs12 = total_equipment_produced_fighter }
+	set_temp_variable = { llmb_cs13 = total_equipment_produced_flame }
+	set_temp_variable = { llmb_cs14 = total_equipment_produced_floating_harbor }
+	set_temp_variable = { llmb_cs15 = total_equipment_produced_heavy_fighter }
+	set_temp_variable = { llmb_cs16 = total_equipment_produced_infantry }
+	set_temp_variable = { llmb_cs17 = total_equipment_produced_interceptor }
+	set_temp_variable = { llmb_cs18 = total_equipment_produced_land_cruiser }
+	set_temp_variable = { llmb_cs19 = total_equipment_produced_maritime_patrol_plane }
+	set_temp_variable = { llmb_cs20 = total_equipment_produced_mechanized }
+	set_temp_variable = { llmb_cs21 = total_equipment_produced_missile }
+	set_temp_variable = { llmb_cs22 = total_equipment_produced_missile_launcher }
+	set_temp_variable = { llmb_cs23 = total_equipment_produced_motorized }
+	set_temp_variable = { llmb_cs24 = total_equipment_produced_naval_bomber }
+	set_temp_variable = { llmb_cs25 = total_equipment_produced_nuclear_missile }
+	set_temp_variable = { llmb_cs26 = total_equipment_produced_railway_gun }
+	set_temp_variable = { llmb_cs27 = total_equipment_produced_rocket }
+	set_temp_variable = { llmb_cs28 = total_equipment_produced_sam_missile }
+	set_temp_variable = { llmb_cs29 = total_equipment_produced_scout_plane }
+	set_temp_variable = { llmb_cs30 = total_equipment_produced_screen_ship }
+	set_temp_variable = { llmb_cs31 = total_equipment_produced_strategic_bomber }
+	set_temp_variable = { llmb_cs32 = total_equipment_produced_submarine }
+	set_temp_variable = { llmb_cs33 = total_equipment_produced_suicide }
+	set_temp_variable = { llmb_cs34 = total_equipment_produced_support }
+	set_temp_variable = { llmb_cs35 = total_equipment_produced_support_ship }
+	set_temp_variable = { llmb_cs36 = total_equipment_produced_tactical_bomber }
+	set_temp_variable = { llmb_cs37 = total_equipment_produced_train }
+	log = "LLMB|v5|cwstat|tag=[THIS.GetTag]|air_transport=[?llmb_cs0]|amphibious=[?llmb_cs1]|anti_air=[?llmb_cs2]|anti_tank=[?llmb_cs3]|armor=[?llmb_cs4]|artillery=[?llmb_cs5]|ballistic_missile=[?llmb_cs6]|capital_ship=[?llmb_cs7]|carrier=[?llmb_cs8]|cas=[?llmb_cs9]|convoy=[?llmb_cs10]|emplacement_gun_ammo=[?llmb_cs11]|fighter=[?llmb_cs12]|flame=[?llmb_cs13]|floating_harbor=[?llmb_cs14]|heavy_fighter=[?llmb_cs15]|infantry=[?llmb_cs16]|interceptor=[?llmb_cs17]|land_cruiser=[?llmb_cs18]|maritime_patrol_plane=[?llmb_cs19]|mechanized=[?llmb_cs20]|missile=[?llmb_cs21]|missile_launcher=[?llmb_cs22]|motorized=[?llmb_cs23]|naval_bomber=[?llmb_cs24]|nuclear_missile=[?llmb_cs25]|railway_gun=[?llmb_cs26]|rocket=[?llmb_cs27]|sam_missile=[?llmb_cs28]|scout_plane=[?llmb_cs29]|screen_ship=[?llmb_cs30]|strategic_bomber=[?llmb_cs31]|submarine=[?llmb_cs32]|suicide=[?llmb_cs33]|support=[?llmb_cs34]|support_ship=[?llmb_cs35]|tactical_bomber=[?llmb_cs36]|train=[?llmb_cs37]"
+}

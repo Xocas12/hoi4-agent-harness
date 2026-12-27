@@ -213,6 +213,9 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
     from .. import topbar_alerts
 
     bar = topbar_alerts.bits(state.raw.get("topbar") if isinstance(state.raw, dict) else None)
+    from .. import country_watch
+
+    bar += country_watch.bits(state.raw.get("country_watch") if isinstance(state.raw, dict) else None)
     has = {b.split(" ", 1)[0] for b in bar}
     extra = "".join(
         f" | {label} {_val(state, field, fmt)}" for field, label, fmt in (

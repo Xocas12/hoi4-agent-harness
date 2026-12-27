@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from .. import game_calendar, topbar_alerts
+from .. import country_watch, game_calendar, topbar_alerts
 from ..paths import find_in_game_dir
 from ..types import (
     ActionCall,
@@ -593,6 +593,10 @@ class LogTailAdapter(GameAdapter):
                 self._split_trade(fields)
                 self._derive_completions(fields)
                 self._open_tick(fields)
+        elif kind in country_watch.KINDS:
+            # Energy, convoy and mine danger, trains, invasions landing (#935): the brief's readings.
+            country_watch.feed_state(state.raw, kind, fields, self.country or state.country or "",
+                                     state.date or "")
         elif kind in {"focus", "research"}:
             self._probe(kind, fields)
         elif kind == "bop":
