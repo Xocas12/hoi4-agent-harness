@@ -22,7 +22,11 @@ Issue #568 removed the code; `src/hoi4_harness/no_input.py` is the short form of
 
 The chat panel reads the keyboard (your own Ctrl+Enter opens it) and never writes to it. It puts
 its own window in front when you press Ctrl+Enter or click it, and gives the game the keyboard
-back when you press Enter or Escape. Nothing else in the repository brings a window to the front.
+back when you press Enter or Escape or click elsewhere on the panel. Both are one plain
+`SetForegroundWindow`, which Windows grants only to the process you are using; the panel never
+joins its input queue to the game's (`AttachThreadInput`, removed in #1010). Ctrl+Enter is a
+hotkey the panel registers while the game is in front, so the game does not see that one key.
+Nothing else in the repository brings a window to the front.
 
 ## Starting a rehearsal
 
