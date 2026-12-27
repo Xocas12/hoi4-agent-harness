@@ -592,6 +592,16 @@ class WorldNews:
     """The feed of one harness country. ``line`` (the perception thread, and the backfill) and
     ``note`` (the tick's news notes from the plugins) add to it; ``text`` renders the section."""
 
+    def reset(self) -> None:
+        """Another game's log (#908): forget the news; the event titles and hooks stay."""
+        lock, events, events_fn = self._lock, self.events, self.events_fn
+        at_war_with = self.__dict__.get("at_war_with")
+        with lock:
+            self.__init__(self.tag, events)
+            self._lock, self.events_fn = lock, events_fn
+            if at_war_with is not None:
+                self.at_war_with = at_war_with
+
     def __init__(self, tag: str, events=None):
         self.tag = tag.upper()
         #: event_steer.Events (titles); or ``events_fn`` returns it (the responder's news has it).

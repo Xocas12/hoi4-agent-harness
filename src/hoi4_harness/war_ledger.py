@@ -273,6 +273,13 @@ class WarLedger:
     ``state``) is complete, and its war lines are every war. A declaration (evt 1) or an entry
     (evt 21) naming us puts the enemy on the list at once, a day before its war line."""
 
+    def reset(self) -> None:
+        """Another game's log (#908): forget everything; the person's tag stays."""
+        lock, person = self._lock, self.person
+        with lock:
+            self.__init__(self.tag)
+            self._lock, self.person = lock, person
+
     def __init__(self, tag: str):
         self.tag = tag.upper()
         #: The last complete tick's enemies (tag -> front), None before the first one.

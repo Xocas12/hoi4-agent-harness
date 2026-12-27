@@ -575,7 +575,21 @@ class Perception:
         """Read what game.log gained and classify it; the alerts filed (every lane)."""
         if self.tail is None:
             return []
-        return self.feed(self.tail.read())
+        restarts = self.tail.restarts
+        lines = self.tail.read()
+        if self.tail.restarts != restarts:
+            self.new_log()
+        return self.feed(lines)
+
+    def new_log(self) -> None:
+        """game.log was replaced (a new game started): what the old log said is another game's
+        (#908: a 1942 game's wars shown in a 1939 game's first chat answer). The war ledger, the
+        world news, the map control and the situation start empty; nothing is backfilled."""
+        self._backfill_to = 0
+        self.ledger.reset()
+        self.world.reset()
+        self._control.clear()
+        self.situation = Situation(self.tag)
 
     def feed(self, lines: Iterable[bytes | str]) -> list[Alert]:
         """Classify one batch: coalesce, file into the lanes, update the situation."""
