@@ -77,13 +77,12 @@ def test_control_changed_stays_one_log():
 
 def test_sweep_flag_set_where_ownership_is_redrawn():
     source = code(ON_ACTIONS)
-    for action in ("on_startup", "on_peaceconference_ended", "on_annex", "on_civil_war_end",
+    for action in ("on_peaceconference_ended", "on_annex", "on_civil_war_end",
                    "on_release_as_free", "on_release_as_puppet"):
         assert "set_global_flag = llmb_owner_sweep" in block(source, action), action
         assert len(re.findall(rf"(?m)^\s*{action}\s*=", source)) == 1, f"{action} defined twice"
-    startup = block(source, "on_startup")
-    assert startup.index("set_global_flag") < startup.index("llm_bridge_emit_state"), \
-        "the flag must be set before the startup state line runs the sweep"
+    # #1169: a new game is swept when the harness asks (owner_sweep), not here as well
+    assert "llmb_owner_sweep" not in block(source, "on_startup")
 
 
 def test_sweep_effect_and_its_lines():
@@ -123,13 +122,13 @@ def test_verify_live_notes_never_use_the_console():
 
 def test_sweep_does_not_rest_on_on_startup_alone():
     """Review of f2831ab: no log shows on_startup firing on a load (0 boot lines in the real
-    game.log), so the docs claim is gone and a save never swept is swept on the first tick."""
+    game.log), so the docs claim is gone. #1169: the sweep after a load is the harness's request
+    (owner_sweep), so the one-off llmb_owner_swept path, which never swept a save swept before
+    and swept a new game twice, is gone."""
     assert "on every load" not in text(ON_ACTIONS)
     flagged = block(code(LIVE), "llm_bridge_emit_owner_sweep")
-    assert re.search(r"OR = \{\s*has_global_flag = llmb_owner_sweep\s*"
-                     r"NOT = \{ has_global_flag = llmb_owner_swept \}\s*\}", flagged), flagged
-    assert flagged.index("set_global_flag = llmb_owner_swept") < flagged.index(
-        "llm_bridge_emit_owner_sweep_now = yes")
+    assert "llmb_owner_swept" not in flagged
+    assert re.search(r"limit = \{ has_global_flag = llmb_owner_sweep \}", flagged), flagged
     # the live check names the load case
     assert "dated after the load" in text(LIVE) and "dated after the load" in text(ON_ACTIONS)
 
