@@ -598,10 +598,11 @@ GAME_CLOCK = ToolSpec(
     "running, and the speed), action=pause seconds=<1-600> (the game runs again by itself after "
     "that, or on resume), action=resume, action=set_speed speed=<1 slowest .. 5>. It acts at once, "
     "not through a rule. Measured speeds: 1 = 0.5, 2 = 1.6, 3 = 3.2, 4 = 5.4, 5 = 9.0 game hours a "
-    "second. The harness pauses the game from the start of each planning turn and each decision "
-    "until its orders are applied, and runs it at speed 1 while they are delivered; resume is "
-    "refused while any country decides. While the game is paused no order reaches it: a pause you "
-    "ask for also holds your own orders until it ends.",
+    "second. Whether the harness holds the game while a country decides, and whether pause is "
+    "yours at all, is this game's pause setting: a pause it does not allow is refused with the "
+    "reason, and status and set_speed still work. Resume is refused while any country decides. "
+    "While the game is paused no order reaches it: a pause you ask for also holds your own orders "
+    "until it ends.",
     {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["status", "pause", "resume", "set_speed"]},
         "speed": {"type": "integer", "minimum": 1, "maximum": 5},

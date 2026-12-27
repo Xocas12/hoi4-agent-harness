@@ -232,6 +232,13 @@ Each item is an issue with an Acceptance line and a PR.
   ([pace.py](../src/hoi4_harness/pace.py)). It is the default since ger-1939-42 passed the two
   clauses, with a gather of 30 s unless one is set; `--clock-hold pause` is the old way, and the
   benchmarks (`bench-live`) ask for it so their arms are compared as before.
+- #854: pausing is one setting, `--pause` / `pause=` in the control profile
+  ([control-levels.md](control-levels.md#pausing-one-setting-854)): `auto`, `off`, `urgent`, `own`,
+  `all`. `auto` is `urgent` in an unattended run, so the speed-5 default above is unchanged, and
+  holds nothing when a person plays in the game (a person tag, even with `--clock harness`): in
+  the owner's game of 12-27 each nuke paused the person's game once per LLM country. `own` holds
+  only for an urgent alert about the country itself. A rehearsal with `--me` that wants the
+  holds passes `--pause urgent`. The LLM's own `game_clock` follows the same setting and `timing`.
 - #652: `play-ai --plan-gather SECONDS`. News that can wait gathers for that long after a
   planning turn, so one turn reads a batch; an urgent alert, a person, a due goal review and a
   turn the model asked for start at once. 30 s is about 12 game days at speed 5.
