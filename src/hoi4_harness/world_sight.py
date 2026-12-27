@@ -624,6 +624,7 @@ class LiveSight:
                 if answer.block is None:
                     return self._not_live(answer.why, "state", chunk[0], fallback, partial=rows,
                                           date=date, wall=wall, idents=target[i:])
+                self._reading = self._reading_for(answer.block["date"])
                 rows += [pick(self._state_row(r), facets, _STATE_FACET) for r in answer.block["states"]]
                 date, wall = answer.block["date"] or date, answer.wall
             return self._stamped({"view": "now", "id": str(ident), "states": rows}, date, wall)
@@ -659,6 +660,7 @@ class LiveSight:
         if answer.block is None:
             return self._not_live(answer.why, "fronts" if kind == "front" else "map", None, fallback)
         block = answer.block
+        self._reading = self._reading_for(block["date"])
         body = self._front(block) if kind == "front" else self._map(block)
         return self._stamped({"view": "now", "id": kind, **body}, block["date"], answer.wall)
 
@@ -801,6 +803,36 @@ class LiveSight:
             out["as_of"] = "nothing: no live answer and no save to fall back on"
         return out
 
+    def _reading_for(self, date):
+        """#840: the fog-of-war reading of the newest save read, when fresh for ``date``."""
+        from .micro import foe_sight
+        from .watch import game_hour
+
+        try:
+            hour = game_hour(date) if date else None
+        except Exception:  # noqa: BLE001 - an odd stamp means no gate, said in the answer
+            hour = None
+        return foe_sight.current(self.tag, hour)
+
+    def _foe(self, f: dict, sid, out: dict, key: str = "enemy") -> None:
+        """``out[key]``: the enemy count a player sees in the state (#840), with a note when it was
+        capped, or when no reading could gate it."""
+        from .micro import foe_sight
+
+        foe = _num(f.get("foe"))
+        if foe is None or sid is None:
+            out[key] = foe
+            return
+        count, gated = foe_sight.gate(sid, f.get("ctl"), _num(f.get("own")) or 0,
+                                      _num(f.get("ally")) or 0, foe, getattr(self, "_reading", None))
+        out[key] = count
+        if not gated:
+            out[f"{key}_note"] = ("the whole state's count: not narrowed to the provinces you can "
+                                  "see (no save read in the last 3 game days)")
+        elif count < foe:
+            out[f"{key}_note"] = ("only the divisions in provinces you can see: next to provinces "
+                                  "you hold or stand in, as of the last save read")
+
     def _state_row(self, f: dict) -> dict:
         sid = _num(f.get("state"))
         row: dict = {"state": sid}
@@ -820,7 +852,7 @@ class LiveSight:
             divs["yours_low_org"] = org
         seen = _num(f.get("vis")) == 1
         if seen:
-            divs["enemy"] = _num(f.get("foe"))
+            self._foe(f, sid, divs)
             foe_weak = _num(f.get("foe_weak"))
             divs["enemy_weak"] = foe_weak if foe_weak is not None and foe_weak >= 0 else \
                 "unknown (no contact: no division of yours or an ally's in the state)"
@@ -875,8 +907,8 @@ class LiveSight:
         for f in block["front"]:
             sid = _num(f.get("state"))
             row = {"state": sid, "controller": f.get("ctl"), "owner": f.get("owner"),
-                   "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak")),
-                   "enemy": _num(f.get("foe"))}
+                   "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak"))}
+            self._foe(f, sid, row)
             name = self._name(sid)
             if name:
                 row["name"] = name
