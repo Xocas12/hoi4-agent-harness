@@ -33,6 +33,10 @@ from . import clock as game_clock
 
 #: The ``--clock-hold`` value that asks for a PacedHold.
 URGENT_MODE = "urgent"
+#: The one that asks for a PacedHold holding only for the country's own emergencies (#854).
+OWN_MODE = "own"
+#: The hold words that make a PacedHold.
+PACED_MODES = (URGENT_MODE, OWN_MODE)
 #: Seconds one hold may last, and the share of wall time all holds together may take.
 CAP_S, SHARE = 20.0, 0.05
 #: What the budget starts with and never grows past: three holds of the cap.
@@ -117,9 +121,12 @@ class PacedHold(game_clock.ClockHold):
     #: What a caller checks before it passes ``urgent`` (a plain ClockHold takes no such word).
     paced = True
 
-    def __init__(self, clock, name: str, folder: Path, *, pace: Pace | None = None, **kw):
+    def __init__(self, clock, name: str, folder: Path, *, pace: Pace | None = None,
+                 scope: str = URGENT_MODE, **kw):
         kw.setdefault("mode", game_clock.PAUSE)
         self.pace = pace or Pace()
+        #: ``urgent``: any urgent alert holds; ``own``: only one about the country itself (#854)
+        self.scope = scope
         super().__init__(clock, name, folder, max_s=self.pace.cap_s, **kw)
         self.budget = HoldBudget(self.folder, self.pace, now=self._now)
         self._paced_began = 0.0
@@ -227,6 +234,18 @@ class PacedHold(game_clock.ClockHold):
                 super().drop_early()
             finally:
                 self._loose = loose
+
+
+def urgent_for(hold, alerts) -> bool:
+    """Do these alerts hold this hold (#854)? Any urgent alert (severity 3), or under
+    ``pause=own`` (a PacedHold of scope ``own``) only one about the country itself
+    (``Alert.own``): an ally's nuke still wakes its urgent turn, with the game running."""
+    from . import alerts as alerts_mod
+
+    urgent = [a for a in alerts or () if getattr(a, "severity", 0) >= alerts_mod.URGENT]
+    if getattr(hold, "scope", URGENT_MODE) == OWN_MODE:
+        urgent = [a for a in urgent if getattr(a, "own", True)]
+    return bool(urgent)
 
 
 def begin(hold, why: str, *, early: bool = False, urgent: bool = False) -> bool:
