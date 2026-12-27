@@ -366,6 +366,9 @@ class FrontDesk:
         # #798: a command route with ``hold = False`` (nohold=micro) has no hold pass
         if command is not None and getattr(command, "hold", True) is False:
             self.controller.hold_hours = 0
+        # #923: conc=micro, the hold pass keeps force in the sector (within SECTOR_STEPS)
+        if command is not None and getattr(command, "sector", False) is True:
+            self.controller.sector_steps = tactical.SECTOR_STEPS
         self.book = Book(run_dir)
         self._lock = threading.RLock()
 

@@ -1085,21 +1085,20 @@ class Picture:
     date: str = ""
 
 
-#: (save path, mtime, size) -> {tag: Picture}: one save's pictures, for every country asked.
-_CACHE: dict[tuple, dict[str, Picture]] = {}
+#: (save path, mtime, size) -> {tag: Picture}: a save's pictures, for every country asked
+#: (hooks.SAVES_KEPT saves).
+_CACHE: dict[tuple, dict[str, Picture]] = hooks.per_save({})
 
 
 def picture(ctx) -> Picture | None:
     """The country's espionage from the save (None without a save), cached per save file."""
     if ctx.save_path is None:
         return None
-    try:
-        stat = Path(ctx.save_path).stat()
-        key = (str(ctx.save_path), stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        key = (str(ctx.save_path),)
-    if ctx.tag in _CACHE.get(key, {}):
-        return _CACHE[key][ctx.tag]
+    # the save the context's text is, not the file's stat (#905)
+    key = hooks.save_stamp(ctx) or (str(ctx.save_path),)
+    held = _CACHE.get(key, {}).get(ctx.tag)
+    if held is not None:
+        return held
     from . import world_full as F
     from .adapters import savegame as sg
 
@@ -1120,7 +1119,7 @@ def picture(ctx) -> Picture | None:
     pic = Picture(read_agency(block), running, finished, networks,
                   read_ledger(block, order, ctx.tag), date)
     if key not in _CACHE:
-        _CACHE.clear()
+        hooks.make_room(_CACHE, key)
     _CACHE.setdefault(key, {})[ctx.tag] = pic
     return pic
 

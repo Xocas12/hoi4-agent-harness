@@ -214,9 +214,9 @@ The rig probe of 2026-12-26 settled the army question. GER was run by the plain 
 and Army 10 on `front_order`, and Army 14 was gone. Nine other divisions with a redeployment or a
 march were all back on the AI's orders by day 3.5. On a country the game's AI runs, a new army is
 regrouped as fast as a lone order, so army assignment is not what keeps a division there. An
-existing army is the case not yet tested: `COrderAssignCommand` (#869) moves divisions into one
-as the army card drop does, read offline and not posted; its rig test compares them with marched
-divisions after 1, 3.5 and 7 days.
+existing army does no better: `COrderAssignCommand` (#869) put two divisions into the army
+fronting the destination, the AI took one out within 1.5 days, and neither moved toward that
+front in 7 days, while two divisions only marched there arrived (docs/unit-commands.md).
 
 What a player does instead is order the division back. For `tactical.HOLD_HOURS` (30 game days)
 after a move or pull back with a destination, the controller looks at the divisions it ordered,
@@ -235,6 +235,17 @@ The hold can be switched off: the control profile option `nohold=micro` (command
 `fronts-nohold`) posts each intent's unit orders once, with no hold pass after them. It exists
 for the benchmark's `micro_free` arm (#798), which tells a tug of war with the game's AI apart
 from unit orders that hurt by themselves.
+
+**Concentration (#923).** The rig probes of #869 found that the game's AI fights a division
+that arrives near its front where it stands: of 10 divisions marched to one province, 7 were 1 to
+3 provinces from it after 21 game days, 1 in it, whatever kind of province they came from. So the
+lever is how much force reaches a sector, not the province it stands on. The control option
+`conc=micro` (command-route word `fronts-conc`) makes the hold pass leave alone a division
+standing, or marching to a province, within `tactical.SECTOR_STEPS` (2) provinces of the
+destination state, and order back only one that left that sector. `tactical.outcomes` counts
+`within_2` beside `arrived`. `nohold=micro` and `conc=micro` both change the hold pass and are
+not taken together. The benchmark's `micro_conc` arm runs it and scores `sector_provinces`
+(docs/benchmark.md).
 
 ### Retreating divisions (#775)
 

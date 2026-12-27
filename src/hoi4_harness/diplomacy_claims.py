@@ -40,6 +40,7 @@ MAX_LIST = 40
 
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}=]|[^\s{}="]+')
 _COUNTRY = re.compile(r"\n\t([A-Z][A-Z0-9]{2})=\{")
+_COUNTRY_BODY = re.compile(r"\t([A-Z][A-Z0-9]{2})=\{")       # _COUNTRY from the line's tab on
 _TOP_END = re.compile(r"\n\}\r?\n[a-z_]+=")
 _STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{1,2})\.(?P<d>\d{1,2})")
 _JUSTIFY = re.compile(r"LLMB\|v\d+\|justify\|for=(?P<me>[A-Z0-9]{3})\|tag=(?P<a>[A-Z0-9]{3})"
@@ -166,7 +167,13 @@ def _country_spans(text: str) -> list[tuple[str, int, int]]:
     # "}" at column 0 too).
     end_match = _TOP_END.search(text, start + 12)
     end = end_match.start() if end_match else len(text)
-    heads = [(m.group(1), m.start()) for m in _COUNTRY.finditer(text, start, end)]
+    from .adapters import savegame as sg
+
+    found = sg.line_matches(text, _COUNTRY_BODY, "\t", start, end, lead=1)      # #637
+    if found is not None:
+        heads = [(m.group(1), m.start() - 1) for m in found]
+    else:
+        heads = [(m.group(1), m.start()) for m in _COUNTRY.finditer(text, start, end)]
     return [(tag, a, heads[i + 1][1] if i + 1 < len(heads) else end)
             for i, (tag, a) in enumerate(heads)]
 
@@ -236,7 +243,8 @@ def parse(text: str) -> Diplomacy:
     return out
 
 
-_CACHE: dict[str, tuple[tuple, Diplomacy]] = {}
+#: save (hooks.save_stamp) -> its diplomacy, for hooks.SAVES_KEPT saves.
+_CACHE: dict[tuple, Diplomacy] = hooks.per_save({})
 _CACHE_LOCK = threading.Lock()
 
 
@@ -245,19 +253,16 @@ def read(ctx: hooks.ViewContext) -> Diplomacy | None:
     if ctx.save_path is None:
         return None
     path = Path(ctx.save_path)
-    try:
-        stat = path.stat()
-        mark = (str(path), stat.st_mtime, stat.st_size)
-    except OSError:
-        mark = (str(path), 0, 0)
+    # the save the context's text is, not the file's stat (#905)
+    mark = hooks.save_stamp(ctx) or (str(path), 0, 0)
     with _CACHE_LOCK:
-        cached = _CACHE.get(str(path))
-        if cached and cached[0] == mark:
-            return cached[1]
+        cached = _CACHE.get(mark)
+        if cached is not None:
+            return cached
     found = parse(ctx.text())
     with _CACHE_LOCK:
-        _CACHE.clear()
-        _CACHE[str(path)] = (mark, found)
+        hooks.make_room(_CACHE, mark)
+        _CACHE[mark] = found
     return found
 
 

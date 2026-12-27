@@ -79,15 +79,23 @@ class Event:
 _LEX = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*"|[{}]')
 
 
+#: ``_Doc(text, strict=EDGES)``: the end-of-file imbalances the game is seen to read (#914).
+EDGES = "edges"
+
+
 class _Doc:
     """One script file's brace structure, found in a single regex pass (comments and strings
     skipped), so blocks and values are looked up by depth instead of scanned character by
     character: the game's 127 event files took 45 s with focus_steer's scanner."""
 
-    def __init__(self, text: str, strict: bool = True):
+    def __init__(self, text: str, strict: bool | str = True):
         """``strict``: unbalanced braces raise (a file we write back must be understood whole);
-        otherwise, as the game reads, a stray ``}`` is skipped and an unclosed block ends at the
-        end of the file (vanilla common/ideas/SOV.txt has one ``{`` too many)."""
+        False: as the game reads, a stray ``}`` is skipped and an unclosed block ends at the
+        end of the file (vanilla common/ideas/SOV.txt has one ``{`` too many). :data:`EDGES`:
+        only the two cases where that reading is not a guess (#914), raising on any other: a
+        stray ``}`` with nothing after it but more of them and comments (vanilla
+        TSR_lingguang_incident_joint_branch.txt), and one top-level block left open at the end
+        of the file (vanilla navy_submarine_doctrines.txt), which the game closes there."""
         self.text = text
         self.close: dict[int, int] = {}
         self.depth_at: dict[int, int] = {}          # open brace -> depth inside it
@@ -95,6 +103,7 @@ class _Doc:
         self.after: list[int] = []                   # depth just after that brace
         self.comments: list[tuple[int, int]] = []
         stack: list[int] = []
+        edges = strict == EDGES
         for m in _LEX.finditer(text):
             tok = m.group()
             if tok == "{":
@@ -102,6 +111,8 @@ class _Doc:
                 self.depth_at[m.start()] = len(stack)
             elif tok == "}":
                 if not stack:
+                    if edges and _COMMENT.sub("", text[m.end():]).strip(" \t\r\n}\ufeff") == "":
+                        continue                     # a stray } at the very end: skipped
                     if strict:
                         raise ValueError("unbalanced braces")
                     continue
@@ -112,7 +123,7 @@ class _Doc:
                 continue
             self.marks.append(m.start())
             self.after.append(len(stack))
-        if stack and strict:
+        if stack and strict and not (edges and len(stack) == 1):
             raise ValueError("unbalanced braces")
         for left in stack:
             self.close[left] = len(text)
@@ -206,9 +217,21 @@ def _read(path: Path) -> tuple[str, list[Event]]:
     if hit and hit[0] == key:
         return hit[1], hit[2]
     text = path.read_text(encoding="utf-8-sig", errors="replace")
-    events = scan(text, path.name)
+    events = _events_of(path, text)
     _CACHE[str(path)] = (key, text, events)
     return text, events
+
+
+def _events_of(path: Path, text: str | None = None) -> list[Event]:
+    """:func:`scan` of the file at ``path``, from the disk cache when the file is unchanged
+    (#823: every start scanned every event file of the playset)."""
+    from . import gencache
+
+    def run():
+        body = text if text is not None else path.read_text(encoding="utf-8-sig", errors="replace")
+        return scan(body, path.name)
+
+    return gencache.of_file("event_scan", path, run, path.name)
 
 
 def _events(doc: _Doc):
@@ -247,10 +270,13 @@ def catalog(index) -> dict[str, Event]:
     out: dict[str, Event] = {}
     for path in files(index):
         try:
-            for event in _read(path)[1]:
+            for event in _events_of(path):
                 out[event.id] = event
         except (OSError, ValueError):
             continue
+    from . import gencache
+
+    gencache.flush()
     return out
 
 
@@ -371,6 +397,16 @@ def compose(text: str, answered, rows: dict[str, int]) -> tuple[str, int]:
     return patched, count
 
 
+def _compose_cached(path: Path, answered, rows: dict[str, int]) -> tuple[str, int]:
+    """:func:`compose` of the file at ``path`` through the disk cache (#823): a file nobody
+    answers composes alike for every country and every start, so only the files whose answers
+    changed are composed again."""
+    from . import gencache
+
+    return gencache.of_file("event_compose", path, lambda: compose(_read(path)[0], answered, rows),
+                            {k: sorted(v) for k, v in answered.items()}, rows)
+
+
 def header(tags) -> str:
     """The first line of a patched file: the AI countries whose answers are in it."""
     return f"{HEADER} tags={','.join(sorted(tags)) or '-'}\n"
@@ -396,15 +432,18 @@ def mod_files(index, answered, refused: list[str], tags=()) -> dict[str, str]:
     rows = gate_rows(index, refused)
     for path in files(index):
         try:
-            text, events = _read(path)
+            events = _events_of(path)
             mine = {e.id: answered[e.id] for e in events if e.id in answered}
-            patched, count = compose(text, mine, rows.get(f"events/{path.name}", {}))
+            patched, count = _compose_cached(path, mine, rows.get(f"events/{path.name}", {}))
         except (OSError, ValueError) as exc:
             refused.append(f"events: {path.name} could not be patched ({exc}); its events are "
                            "answered by the game's AI and not reported")
             continue
         if count:
             out[f"events/{path.name}"] = header(tags) + patched
+    from . import gencache
+
+    gencache.flush()
     return out
 
 

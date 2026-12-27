@@ -56,7 +56,13 @@ def whole(text: str) -> bool:
     if text.count("{") != text.count("}"):
         return False
     end = text.rstrip()
-    return end.endswith("}") or _CHECKSUM.search(end) is not None
+    if end.endswith("}"):
+        return True
+    # The checksum line is the save's last line, so it starts at the last line break (or the
+    # text is that line alone). Looked for from there: from the text's first character the
+    # pattern was tried at each of a 75 MB save's four million lines, 2 to 2.8 s for every
+    # save read by the production ledger, the production route and the desk (#637).
+    return _CHECKSUM.search(end, max(end.rfind("\n"), 0)) is not None
 
 
 class NotNow(RuntimeError):
