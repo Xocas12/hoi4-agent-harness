@@ -687,9 +687,12 @@ def cmd_run_check(args: argparse.Namespace) -> int:
     from . import runcheck as RC
 
     run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        print(f"run-check: {run_dir} is not a folder", file=sys.stderr)     # #895
+        return 1
     results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
     found = RC.check_run(run_dir, results)
-    text = RC.render(run_dir, found)
+    text = RC.render(run_dir, found, RC.not_run(run_dir, results))
     (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
@@ -2984,6 +2987,11 @@ def cmd_paths(args: argparse.Namespace) -> int:
         index = config.build_index()
     except FileNotFoundError as exc:
         print(f"paths: {exc}", file=sys.stderr)
+        return 1
+    tag = args.country.upper()
+    if getattr(index, "tags", None) and tag not in index.tags:
+        # #897: as mod-actions; a generic tree for a country nobody defines is no menu
+        print(f"paths: there is no country '{tag}' in this playset", file=sys.stderr)
         return 1
     menu = pathchoice.build_menu(index, args.country)
     print(pathchoice.menu_json(menu) if args.json else pathchoice.render_menu(menu))
