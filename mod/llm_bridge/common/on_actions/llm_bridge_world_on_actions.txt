@@ -109,6 +109,34 @@ on_actions = {
 		}
 	}
 
+	# A war goal justified against a member of a harness country's faction (perception A23, the
+	# alert "$COUNTRY is justifying against $TARGET", alerts_l_english.yml:75, that a human in the
+	# faction gets). llm_bridge_on_actions.txt logs evt kind 22 when either side is a harness
+	# country; this logs the complement, the same kind with detail=faction, so each pair prints
+	# once. ROOT the justifier, FROM the target (vanilla 00_on_actions.txt:351). A pulse, daily
+	# while the justification runs: the harness tells each pair once. Cheapest test first: a target
+	# in no faction never reaches the any_country pass; `any_neighbor_country = {
+	# is_in_faction_with = FROM }` from inside a scope is vanilla's own form
+	# (common/factions/rules/joining_rules.txt:315-316).
+	on_justifying_wargoal_pulse = {
+		effect = {
+			if = {
+				limit = {
+					NOT = { llm_bridge_is_harness = yes }
+					FROM = {
+						is_in_faction = yes
+						NOT = { llm_bridge_is_harness = yes }
+					}
+					any_country = {
+						llm_bridge_is_harness = yes
+						is_in_faction_with = FROM
+					}
+				}
+				log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.GetTag]|kind=22|detail=faction"
+			}
+		}
+	}
+
 	# A government change anywhere, naming the new party (parity P9). llm_bridge_on_actions.txt's
 	# evt kind 38 stays for the alerts (the harness country, its neighbours and enemies) and names
 	# no party. A human sees every country's ruling party on the political map and in its
