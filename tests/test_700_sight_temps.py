@@ -50,13 +50,16 @@ def test_700_the_copies_use_set_temp_variable():
 
 EXPECTED_STATE = ("LLMB|v5|sights|tag=GER|state=206|ctl=SOV|owner=SOV|core=0|cont=1|vis=1|own=2"
                   "|own_weak=1|own_org=1|ally=1|foe=3|foe_weak=1|other=0|infra=3|civ=0|mil=0|dock=0"
-                  "|fort=2|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=1102|res=-1|comp=-1")
+                  "|fort=2|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=1102|res=40|comp=5"
+                  "|civ_d=0|mil_d=0|dock_d=0|infra_d=0|air_d=0|aa_d=0|radar_d=0|r_oil=0|r_steel=0|r_alu=0|r_rub=0|r_tung=0|r_chrom=0")
 EXPECTED_DEEP = ("LLMB|v5|sights|tag=GER|state=300|ctl=SOV|owner=SOV|core=0|cont=0|vis=0|own=0"
                  "|own_weak=0|own_org=0|ally=0|foe=-1|foe_weak=-1|other=-1|infra=0|civ=9|mil=12|dock=0"
-                 "|fort=0|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=0|res=-1|comp=-1")
+                 "|fort=0|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=0|res=0|comp=0"
+                 "|civ_d=0|mil_d=0|dock_d=0|infra_d=0|air_d=0|aa_d=0|radar_d=0|r_oil=0|r_steel=0|r_alu=0|r_rub=0|r_tung=0|r_chrom=0")
 EXPECTED_OURS = ("LLMB|v5|sights|tag=GER|state=207|ctl=GER|owner=SOV|core=0|cont=0|vis=1|own=1"
                  "|own_weak=0|own_org=0|ally=0|foe=0|foe_weak=0|other=0|infra=2|civ=0|mil=0|dock=0"
-                 "|fort=0|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=0|res=22.5|comp=12")
+                 "|fort=0|cfort=0|air=0|aa=0|radar=0|hub=0|rail=0|port=0|pop_k=0|res=22.5|comp=12"
+                 "|civ_d=0|mil_d=0|dock_d=0|infra_d=0|air_d=0|aa_d=0|radar_d=0|r_oil=0|r_steel=0|r_alu=0|r_rub=0|r_tung=0|r_chrom=0")
 EXPECTED_COUNTRY = ("LLMB|v5|sightc|tag=GER|of=SOV|stab=70|ws=90|mp_k=3200|divs=412|civ=60|mil=140"
                     "|dock=5|owned=90|ctl=75|surr=31|war=1|foe=1|ally=0|capit=0")
 
