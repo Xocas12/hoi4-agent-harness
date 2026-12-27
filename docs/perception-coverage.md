@@ -196,9 +196,9 @@ run yet.
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
 | C1 | Political power and daily gain | live | push | state line `pp`, `ppg`; `observation/render._pp_detail` | covered (no gain breakdown) |
-| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line | partial: totals by modifier, not the tooltip's list of sources |
+| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line; the list of sources (laws, spirits, dynamic modifiers, advisor and leader traits) rebuilt from the save and the playset's files, shown only when it adds up to the live total within 0.002, otherwise the total marked incomplete with the unexplained part (`pp_sources.py`, #1135) | partial: save age (the sources are the save's holdings); live check open: does `modifier@political_power_gain` add up to them |
 | C3 | Stability, war support | live | push | state line | covered |
-| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`) | partial: totals by modifier, not the tooltip's list of sources |
+| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`); the list of sources rebuilt and gated as for C2 (`pp_sources.py`, #1135) | partial: save age (the sources are the save's holdings); live check open: does `modifier@stability_factor` add up to them |
 | C5 | War support breakdown | live | push | `wsb`, `wsc`, `wsv` (`render._ws_detail`) | partial: maluses only (text tested, #1110) |
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |

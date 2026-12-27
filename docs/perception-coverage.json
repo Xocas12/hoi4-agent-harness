@@ -1178,11 +1178,14 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line",
+   "where": "the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line; the list of sources rebuilt from the save and the playset's files, shown only when it adds up to the live total within 0.002 (`pp_sources.py`, #1135)",
    "tests": [
-    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live",
+    "tests/test_1135_pp_stability_sources.py::test_1135_sources_that_add_up_are_listed_with_the_mods_values",
+    "tests/test_1135_pp_stability_sources.py::test_1135_a_total_the_sources_do_not_explain_stands_alone_marked_incomplete",
+    "tests/test_1135_pp_stability_sources.py::test_1135_a_value_the_files_do_not_fix_is_never_summed"
    ],
-   "untested": "no script variable names the sources (ideas, advisors, laws) of each part"
+   "untested": "the sources are the save's holdings (save age); not checked in a live game that modifier@political_power_gain sums to them"
   },
   {
    "id": "C3",
@@ -1201,11 +1204,13 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`)",
+   "where": "the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`); the list of sources rebuilt and gated as for C2 (`pp_sources.py`, #1135)",
    "tests": [
-    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live",
+    "tests/test_1135_pp_stability_sources.py::test_1135_sources_that_add_up_are_listed_with_the_mods_values",
+    "tests/test_1135_pp_stability_sources.py::test_1135_dynamic_modifiers_add_their_current_values"
    ],
-   "untested": "no script variable names the sources of each part (1.20 has has_stability only)"
+   "untested": "the sources are the save's holdings (save age); not checked in a live game that modifier@stability_factor sums to them"
   },
   {
    "id": "C5",
