@@ -67,12 +67,28 @@ Value meanings:
   `repair_mode=`; which number is which choice is not confirmed.
 - naval_base is the base's province, the save's fleet `home_base=`.
 
+## Slice 2 (#1094)
+
+| Command | Fields | What it does |
+| --- | --- | --- |
+| `CMergeNaviesCommand` | task forces (+0x28), merge_to_first +0x40 | merges task forces into the first |
+| `CNavyDetachShipsAndMergeCommand` | ships (+0x28, type 51), task force +0x40 | moves ships into another task force |
+| `CSetFleetLeaderCommand` | leader +0x28, fleet +0x30 | the fleet's commander |
+| `CAssignAdmiralToNavyHeadquarter` | naval headquarters +0x28 (type 4713), leader +0x30 | a task force's admiral |
+| `CSetTaskForceAutoReinforcementCommand` | task forces (+0x28), auto_reinforcement +0x40 | automatic reinforcement on or off |
+| `CStratAirConsolidateCommand` | wings (+0x28) | merges wings at a base into fuller ones |
+| `CSetWingReinforcementPriorityCommand` | wing +0x28, priority +0x30 | reinforcement priority |
+| `CSetWingReinforcementPreferenceCommand` | wings (+0x28), setting +0x40 | which planes reinforce the wings |
+
+Not confirmed: the unit leader handle's type (no save read shows it yet, so the layouts take it
+as a value with no default), and what the priority and reinforcement setting numbers mean (the
+saves show 1 for both). Splitting a task force (`CReorganizeShipsCommand`) writes a list of
+ship groups through its own writer and is left out until its Read slot is mapped.
+
 ## Not in this slice
 
-Merging, creating and splitting task forces (`CMergeNaviesCommand`, `CCreateFleetCommand`,
-`CReorganizeShipsCommand`), admirals (`CSetFleetLeaderCommand`,
-`CAssignAdmiralToNavyHeadquarter`), naval invasions and escorts, refits, merging air wings
-(`CStratAirConsolidateCommand`), reinforcement and equipment choice for wings.
+Creating and splitting task forces (`CCreateFleetCommand`, `CReorganizeShipsCommand`), naval
+invasions and escorts, refits, and the equipment a wing flies.
 
 ## Will the game's AI undo these orders?
 
