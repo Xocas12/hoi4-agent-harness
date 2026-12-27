@@ -3,7 +3,8 @@
 Finding the end of a block, or the entries of a container, was a regex scan of the text from the
 block's start: 56 MB for the ``countries`` container of a 1941 save, and again for each reader.
 One pass over the save's bytes with numpy finds every brace that is not inside a string and pairs
-it with its mate, so those questions become lookups (about 0.3 s for 75 MB, once per save).
+it with its mate, so those questions become lookups. The pass takes 1.5 to 2 s of CPU for a
+75 MB save (measured beside a running game), once per save and process.
 
 numpy is optional (the ``maps`` extra). Without it, or for a text this reading cannot be sure of
 (a backslash, a comment outside a string, a string or a block that never closes), there is no
