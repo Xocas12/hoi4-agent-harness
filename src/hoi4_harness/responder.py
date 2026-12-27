@@ -860,7 +860,9 @@ class Responder:
 
         self.production = prod_ledger.Ledger(
             self.tag, self.run_dir, tree_dir=self.tree_dir, log=self._log,
-            save_fn=lambda: prod_ledger.newest_save(self.sight, self._date()))
+            save_fn=lambda: prod_ledger.newest_save(self.sight, self._date()),
+            # the save the sight's watch has read is not read a second time here (#973)
+            held_fn=lambda: prod_ledger.watched(self.sight, self.tag))
         self.production.launch(self.plan)
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
