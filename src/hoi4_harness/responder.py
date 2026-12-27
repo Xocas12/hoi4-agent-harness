@@ -57,7 +57,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -4847,8 +4847,12 @@ class LiveLink:
     def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
                  run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
                  starter=None, log: Callable[[str], None] | None = None,
-                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic):
+                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic,
+                 peers: Sequence[str] = ()):
         self.tag = tag.upper()
+        #: The session's other LLM countries (#1145): the locate looks for their slots too, so
+        #: one pass per game serves every responder through the shared cache.
+        self.peers = [p.upper() for p in peers if p and p.upper() != self.tag]
         self.pid_files = [Path(p) for p in pid_files]
         self.save_dir, self.game_log = Path(save_dir), Path(game_log)
         self.mod_dir, self.run_dir = Path(mod_dir), Path(run_dir)
@@ -4917,6 +4921,8 @@ class LiveLink:
         self._waiting_since, self._said_waiting = None, False
         starter = self._starter or memchannel.Session.start
         extra = {} if self._starter else {"cache_dir": self.cache_dir()}
+        if self.peers:
+            extra["peers"] = list(self.peers)
         # newest PID first; a row still marked live for a game that has exited is skipped
         for pid in reversed(pids):
             try:
