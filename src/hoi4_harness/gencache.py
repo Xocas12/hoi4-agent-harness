@@ -63,9 +63,21 @@ def cache_dir() -> Path:
     return Path(base) / "hoi4-harness" / "gencache"
 
 
-def stats() -> dict[str, int]:
+def stats() -> dict:
+    """Hits and misses of this process; ``missed``: the kinds that were computed, with counts."""
     with _STATS_LOCK:
-        return dict(_STATS)
+        out: dict = dict(_STATS)
+        if _MISSED:
+            out["missed"] = dict(sorted(_MISSED.items()))
+        return out
+
+
+_MISSED: dict[str, int] = {}
+
+
+def _missed(kind: str) -> None:
+    with _STATS_LOCK:
+        _MISSED[kind] = _MISSED.get(kind, 0) + 1
 
 
 def _count(name: str) -> None:
@@ -289,6 +301,7 @@ def memo(kind: str, key: str | None, compute):
             _count("waited")
             return got
     _count("misses")
+    _missed(kind)
     try:
         value = compute()
         _store(path, value)
@@ -356,16 +369,20 @@ class _Bundle:
 
     def get(self, key, compute):
         with self.lock:
-            data = self._ensure()
-            if key in data:
+            held = self._ensure().get(key)
+            if held is not None:
                 self.used.add(key)
-                _count("hits")
-                return data[key]
+        if held is not None:
+            _count("hits")
+            # each caller gets its own copy: a parse a caller edits must not edit the next one's
+            return pickle.loads(held)
         _count("misses")
+        _missed(self.kind)
         value = compute()
+        raw = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
         with self.lock:
             data = self._ensure()
-            data[key] = self.new[key] = value
+            data[key] = self.new[key] = raw
             self.used.add(key)
             due = len(self.new) >= 400
         if due:

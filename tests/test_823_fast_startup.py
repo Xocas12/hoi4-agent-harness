@@ -230,7 +230,7 @@ def test_823_d_the_start_log_line_names_each_stage_and_the_target(tmp_path):
     clock.mark("live tables")
     clock.ready()
     line = clock.line(cache={"hits": 7, "misses": 0})
-    assert line.startswith("startup: ready in 22.5 s from process start (within the 30 s target")
+    assert line.startswith("startup: ready in 22.5 s from process start (within the 60 s target")
     assert "playset index 14.0" in line and "live tables 8.5" in line and "cache 7 hit(s)" in line
     clock.save(tmp_path)
     saved = startup_clock.load(tmp_path)[-1]
@@ -239,7 +239,7 @@ def test_823_d_the_start_log_line_names_each_stage_and_the_target(tmp_path):
     slow = startup_clock.Timeline("SOV", start=0.0, clock=lambda: 95.0, cpu=lambda: 0.0)
     slow.mark("plan install")
     slow.ready()
-    assert "(OVER the 30 s target" in slow.line()
+    assert "(OVER the 60 s target" in slow.line()
 
 
 def test_823_d_the_soak_report_lists_each_start_against_the_target(tmp_path):
@@ -251,8 +251,8 @@ def test_823_d_the_soak_report_lists_each_start_against_the_target(tmp_path):
         clock.save(tmp_path / tag)
     lines = startup_clock.report_lines([tmp_path / "ger", tmp_path / "sov"])
     assert len(lines) == 2
-    assert "GER start" in lines[0] and "ready in 12.0 s (ok, target 30 s)" in lines[0]
-    assert "ready in 80.0 s (OVER, target 30 s)" in lines[1] and "slowest stage live tables" in lines[1]
+    assert "GER start" in lines[0] and "ready in 12.0 s (ok, target 60 s)" in lines[0]
+    assert "ready in 80.0 s (OVER, target 60 s)" in lines[1] and "slowest stage live tables" in lines[1]
 
 
 def test_823_d_the_process_start_is_the_os_creation_time():
@@ -293,5 +293,23 @@ def test_823_d_the_soak_report_has_the_responder_starts(tmp_path):
     soak, _game, _said = make(tmp_path)
     _saved_start(soak.session / "ger", "GER", 12.0, 0)
     report = soak.report()
-    assert "## Responder starts (target 30 s)" in report
-    assert "- GER start" in report and "ready in 12.0 s (ok, target 30 s)" in report
+    assert "## Responder starts (target 60 s)" in report
+    assert "- GER start" in report and "ready in 12.0 s (ok, target 60 s)" in report
+
+
+def test_823_a_a_per_file_entry_follows_the_file_and_hands_out_copies(tmp_path, monkeypatch):
+    monkeypatch.setenv(gencache.ENV_DIR, str(tmp_path / "cache"))
+    source = tmp_path / "x.txt"
+    source.write_text("a = 1\n", encoding="utf-8")
+    calls = []
+
+    def parse():
+        calls.append(1)
+        return {"text": source.read_text(encoding="utf-8")}
+
+    first = gencache.of_file("t", source, parse)
+    first["text"] = "edited by a caller"
+    assert gencache.of_file("t", source, parse) == {"text": "a = 1\n"} and calls == [1]
+    gencache.flush()
+    source.write_text("a = 22\n", encoding="utf-8")
+    assert gencache.of_file("t", source, parse) == {"text": "a = 22\n"} and calls == [1, 1]

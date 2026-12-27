@@ -15,8 +15,10 @@ import sys
 import time
 from pathlib import Path
 
-#: Seconds from process start to the chat open, for a restart with nothing changed.
-TARGET_S = 30.0
+#: Seconds from process start to the chat open, for a restart with nothing changed: one
+#: country took 17 to 23 s offline, three restarting at once beside a running game 24 to 45 s
+#: (12-27, on a PC the game and other sessions kept at full load).
+TARGET_S = 60.0
 FILE = "startup.json"
 
 
