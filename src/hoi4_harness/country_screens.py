@@ -11,7 +11,8 @@ tooltips break down, the days left on each research slot, the officer corps, and
   ``points_factor`` (the daily research points at the save's speed: measured on two autosaves 30
   days apart, 12-27, the points grew by 30 x the factor within a few percent) and the
   technology's ``research_points`` so far; its cost is ``research_cost`` x ``BASE_TECH_COST``
-  (110, ``common/defines/00_defines.lua``; a researched technology holds exactly that many points).
+  (110, ``common/defines/00_defines.lua``; a researched technology holds exactly that many points),
+  more while it is ahead of its time (tech_view.points_needed).
   So the days left are an estimate at the save's speed, as the screen's are at today's.
 * ``officer_corps``: the army, navy and air experience (live from the mod's ``xp`` line, the daily
   gain from the save's ``experience_status``), the grand doctrines with each sub-doctrine track's
@@ -28,7 +29,6 @@ experience pools.
 
 from __future__ import annotations
 
-import math
 import re
 import threading
 
@@ -58,8 +58,6 @@ MODIFIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                   "naval_damage_factor", "navy_org_factor", "naval_speed_factor", "experience_gain_navy")),
     ("occupation", ("resistance_growth", "compliance_growth")),
 )
-#: ``common/defines/00_defines.lua`` NTechnology BASE_TECH_COST (1.20).
-BASE_TECH_COST = 110
 #: The idea_tags types of the officer corps' spirits (common/idea_tags/00_idea.txt).
 SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
 XP = ("army", "navy", "air")
@@ -273,36 +271,35 @@ def _save_date(text: str) -> str | None:
 
 
 def research_slots(scan: S.SaveScan, index, tag: str) -> list[dict]:
-    """Each research slot as the screen shows it: the technology, its progress and the days left at
-    the save's speed; an empty slot as such."""
-    from .tech_view import tree
+    """Each research slot as the screen shows it, in its order, from 1: the technology, its progress
+    and the days left at the save's speed, the ahead-of-time penalty counted; an empty slot as such."""
+    from . import tech_view
+    from .deskcmd import _country
 
     block = scan.country(tag, "technology") or {}
-    slots = block.get("slots") if isinstance(block.get("slots"), dict) else {}
     entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
-    techs = S.cached(index, "tech_tree", tree) if index is not None else {}
+    techs = S.cached(index, "tech_tree", tech_view.tree) if index is not None else {}
+    date = _save_date(scan.text)
     out = []
-    for tech, raw in slots.items():
-        for one in S.items(raw) if not isinstance(raw, dict) or "_items" in raw else [raw]:
-            if not isinstance(one, dict):
-                continue
-            if tech == "empty":
-                out.append({"slot": "empty", "saved_points": round(S.num(one.get("points")), 1)})
-                continue
-            row: dict = {"technology": tech,
-                         "name": S.clean(S.name_of(index, tech, tech)) if index is not None else tech}
-            factor = S.num(one.get("points_factor"))
-            done = S.num((entries.get(tech) or {}).get("research_points")) if isinstance(
-                entries.get(tech), dict) else 0.0
-            cost = (techs.get(tech) or {}).get("cost")
+    for one in tech_view.slots(block, scan.text, _country(scan.text, tag)):
+        if one.get("empty"):
+            out.append({"slot": one["slot"], "empty": True, "saved_points": one["saved_points"]})
+            continue
+        tech, factor, done = one["technology"], one["points_per_day"], one["points"]
+        row: dict = {"slot": one["slot"], "technology": tech,
+                     "name": S.clean(S.name_of(index, tech, tech)) if index is not None else tech}
+        if factor > 0:
+            row["points_per_day"] = round(factor, 2)
+        spec = techs.get(tech) or {}
+        if spec.get("cost"):
+            entry = entries.get(tech) if isinstance(entries.get(tech), dict) else {}
+            ahead = (tech_view.days_ahead(spec.get("year"), date)
+                     - 365 * S.num(entry.get("ahead_reduction")))
+            need = tech_view.points_needed(spec["cost"], ahead)
+            row["progress_pct"] = round(100 * min(1.0, done / need))
             if factor > 0:
-                row["points_per_day"] = round(factor, 2)
-            if cost:
-                total = float(cost) * BASE_TECH_COST
-                row["progress_pct"] = round(100 * min(1.0, done / total)) if total else None
-                if factor > 0:
-                    row["days_left"] = max(0, math.ceil((total - done) / factor))
-            out.append({k: v for k, v in row.items() if v is not None})
+                row["days_left"] = tech_view.days_left(spec["cost"], ahead, done, factor)
+        out.append(row)
     return out
 
 
@@ -428,7 +425,8 @@ def research_slots_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     return {"view": "research_slots", "country": me, "save_date": _save_date(scan.text),
             "slots": research_slots(scan, ctx.index, me),
             "note": "days_left: (cost - points so far) / points a day at the save's research speed; a "
-                    "bonus applied since changes it"}
+                    "bonus applied since changes it, and one ahead of its time needs less each day. slot: "
+                    "the number set_research takes, where your game carries it"}
 
 
 @hooks.view("officer_corps", "your officer corps: army, navy and air experience (live) with the daily "

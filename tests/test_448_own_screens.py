@@ -493,11 +493,11 @@ def test_448_tech_one_technology_and_one_folder(ctx):
     assert {k: two[k] for k in ("year", "cost", "folder", "prerequisites", "leads_to", "state",
                                 "years_ahead")} == {
         "year": 1939, "cost": 1.5, "folder": "infantry_folder", "prerequisites": ["infantry_weapons1"],
-        "leads_to": ["improved_infantry_weapons"], "state": "researching", "years_ahead": 2}
+        "leads_to": ["improved_infantry_weapons"], "state": "researching", "years_ahead": 1.69}
     assert [(b["from"], b["percent"]) for b in two["bonuses_that_apply"]] == [
         ("Arms Programme", 50), ("Rifle Trials", 30)]        # its own claim applies to it
     improved = ask(ctx, "tech", "improved_infantry_weapons")
-    assert improved["state"].startswith("locked") and improved["years_ahead"] == 3
+    assert improved["state"].startswith("locked") and improved["years_ahead"] == 2.69
     assert [(b["from"], b["percent"]) for b in improved["bonuses_that_apply"]] == [
         ("Arms Programme", 50), ("Rifle Trials", 25)]        # not the one taken by infantry_weapons2
     assert ask(ctx, "tech", "infantry_weapons")["year"] == 1918          # @1918 resolved

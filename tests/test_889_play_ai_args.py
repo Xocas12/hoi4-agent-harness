@@ -18,7 +18,7 @@ def play_ai(tmp_path, monkeypatch):
     game = tmp_path / "game"
     game.mkdir()
     monkeypatch.setattr("hoi4_harness.setup_model.find_install", lambda: game)
-    monkeypatch.setattr("hoi4_harness.setup_model.load_countries", lambda game_dir: [])
+    monkeypatch.setattr("hoi4_harness.setup_model.load_countries", lambda game_dir, *_a, **_k: [])
     user = tmp_path / "user"
     user.mkdir()
     monkeypatch.setattr(paths, "find_game_dir", lambda explicit=None: user)

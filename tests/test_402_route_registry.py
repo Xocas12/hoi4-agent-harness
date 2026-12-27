@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import live_routes, mb_ops, tools
+from hoi4_harness import live_routes, mb_ops, spycmd, tools
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "live_routes_6f63bb5.json"
 
@@ -51,12 +51,15 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     expected["steer_doctrine"] = ["Live", "steer_patch.want"]
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
-                     for k in ("plan_raid", "launch_raid", "cancel_raid")})
+                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request",
+                               "set_research")})
     # #1020: carried only by the command DLL's project route, never by a mailbox op
     expected["start_special_project"] = ["Hidden", live_routes.HIDDEN["start_special_project"].reason]
     # #1084: so do the air and navy orders (the command DLL's air and navy route)
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("wing_order", "fleet_order")})
+    # #1075: carried only by the command DLL's intelligence route
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in spycmd.ORDERS})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

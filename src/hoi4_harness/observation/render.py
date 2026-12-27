@@ -238,8 +238,13 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
 
     if state.national_focus:
         left = state.focus_days_remaining
-        # The log reader sees which focus runs, not how long is left.
-        lines.append(f"Focus: {state.national_focus}" + (f" ({left}d left)" if left is not None else ""))
+        bits = []
+        live = (getattr(state, "raw", None) or {}).get("focus_progress") or {}
+        if live.get("id") == state.national_focus and live.get("percent") is not None:
+            bits.append(f"about {live['percent']}% done")       # the daily fprog line (G10)
+        if left is not None:
+            bits.append(f"{left}d left")
+        lines.append(f"Focus: {state.national_focus}" + (f" ({', '.join(bits)})" if bits else ""))
     elif state.known("national_focus"):
         lines.append("Focus: NONE SELECTED")
     else:

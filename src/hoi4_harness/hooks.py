@@ -50,6 +50,7 @@ PLUGINS: tuple[str, ...] = (
     "leader_info",
     "projects_raids",
     "diplo_live",
+    "person_requests",     # answer_request: a person's requests, by the DLL (#1028, #1042)
     "world_file_view",
     "surface_probe",
     "surface_page",
@@ -60,6 +61,7 @@ PLUGINS: tuple[str, ...] = (
     "training_view",
     "officer_view",
     "tech_view",
+    "researchcmd",         # set_research: a technology in a research slot, by the DLL (#1089)
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
@@ -67,6 +69,10 @@ PLUGINS: tuple[str, ...] = (
     "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
     "division_honours",    # the unit medals each division holds, from the save (F29)
     "party_watch",         # other countries' party popularity and elections, live (G1)
+    "fleet_details",       # task force orders, refits, pride of the fleet (F33, F37, F34)
+    "trade_treaty",        # Automatic Importing, the naval treaty's members (G54, G56)
+    "hq_admiral_alert",    # a naval headquarters without an admiral, the alert (A59)
+    "outdated_alert",      # a production line on an outdated design, the alert (A44)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
     "strategic_locations", # the map's strategic locations (D23)
@@ -75,6 +81,8 @@ PLUGINS: tuple[str, ...] = (
     "guide_view",          # the play guide, by level and section (#1032)
     "focus_stall",         # a focus that stops progressing, live (#964)
     "steer_make",          # every steer variable made at once, so posts do not move the mailbox (#929)
+    "autonomy_watch",      # the autonomy on_action from the playset's autonomy states (A47, #1052)
+    "wing_watch",          # planes delivered, a daily on_action line (B16)
 )
 
 

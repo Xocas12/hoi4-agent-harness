@@ -378,7 +378,11 @@ def test_639_a_save_that_names_no_division_at_the_source_is_the_mod_route(tmp_pa
     assert intent.route == "mod" and "the save of 1941.6.22.0" in intent.route_why
 
 
-def test_639_save_now_posts_the_autosave_and_nothing_else(tmp_path):
+def test_639_save_now_posts_the_autosave_and_nothing_else(tmp_path, monkeypatch):
+    from hoi4_harness import save_guard
+
+    # what is posted, nobody playing (the put-back of a person's autosave: test_1090)
+    monkeypatch.setitem(save_guard._CONFIG, "person", False)
     sent = []
 
     class Live:
