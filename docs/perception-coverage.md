@@ -143,7 +143,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
-| B22 | We are strategically bombed | save | wake | `air_page` `enemy_air_mission` (save `combat_history`); live war-support malus `wsb` pushed | partial: no damage, monthly |
+| B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
 | B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | save | wake | as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`) | partial |
@@ -187,7 +187,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | D6 | Cores and claims | save | pull | `diplomacy_claims.py` | partial |
 | D7 | Demilitarised zone | none | none | - | gap |
 | D8 | Victory points | save | pull | `world_full.view_occupation` | partial |
-| D9 | Resources per state (own) | save | pull | construction view | partial |
+| D9 | Resources per state (own) | live | pull | sights `r_*` (`resource@`), `world_sight._state_row`; save construction view | covered (#829) |
 | D10 | Population / manpower per state | live | pull | sights `pop_k` | covered |
 | D11 | Infrastructure, railways, hubs | live | pull | sights `infra`, `rail`, `hub` | covered |
 | D12 | Supply map: supply per province, hub flow | none | none | `supply.py` is a rail estimate | gap |
@@ -198,7 +198,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | D17 | Sea danger, mines, convoy routes | none | none | - | gap |
 | D18 | Radar coverage, AA | live | pull | building levels only | partial |
 | D19 | Enemy divisions spotted by recon, radar, allies | none | none | - | gap (sees less) |
-| D20 | Strategic bombing damage on our states | none | none | `damaged_building_level@`, `days_since_last_strategic_bombing` exist (state scope) | gap |
+| D20 | Strategic bombing damage on our states | live | wake | daily `bomb` lines (`mod/.../llm_bridge_bombing.txt`), `bomb_alerts.BombWatch` via `responder.line_alerts`; sights `*_d` | covered (#829): wakes when a state's damage rises, names the state and the damaged buildings |
 | D21 | Resistance and compliance of our occupied states | live | pull | sights `res`, `comp` (controller only) | covered |
 | D22 | Operative networks per state | save | pull | `world_full.read_networks` | partial |
 
@@ -208,11 +208,11 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 |---|---|---|---|---|---|
 | E1 | Owner, controller, cores | live | pull | sights | covered |
 | E2 | Building levels: factories, dockyards, infra, air base, AA, radar, hub, rail, port, forts | live | pull | sights `civ` ... `port` | covered |
-| E3 | Bombing damage to those buildings (damaged levels, days since last bombing) | none | none | - | gap |
+| E3 | Bombing damage to those buildings (damaged levels) | live | pull | sights `civ_d` ... `radar_d` (`damaged_building_level@`), `world_sight._state_row` `damaged` | covered (#829) |
 | E4 | Fallout and nuke damage | none | none | - | elsewhere (nukes) |
 | E5 | State modifiers | none | none | - | elsewhere (state modifiers) |
-| E6 | Resistance and compliance of states others occupy | none | none | sights log `res=-1` unless we control it | gap |
-| E7 | Resources a foreign state produces | none | none | `resource@` exists | gap |
+| E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
+| E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
 | E8 | State category and building slots of a foreign state | none | none | - | gap |
 | E9 | Divisions in a foreign state | live | pull | sights `foe`, `other` | covered; fog: whole-state count (F1) |
 | E10 | Supply in a foreign state | none | none | - | gap |
@@ -323,22 +323,26 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 ## Counts
 
 225 items (A 67 alerts, B 30 notifications, C 17 top bar, D 22 map, E 15 foreign states, F 25
-units, G 49 screens). Before this work (origin/main 4ac871bf):
+units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 67 | 9 | 32 | 26 | 0 |
-| B Notifications | 30 | 18 | 7 | 4 | 1 |
+| B Notifications | 30 | 19 | 6 | 4 | 1 |
 | C Top bar | 17 | 5 | 8 | 4 | 0 |
-| D Map, own | 22 | 6 | 10 | 5 | 1 |
-| E Foreign states | 15 | 6 | 2 | 5 | 2 |
+| D Map, own | 22 | 8 | 9 | 4 | 1 |
+| E Foreign states | 15 | 9 | 2 | 2 | 2 |
 | F Units, air, navy, logistics | 25 | 3 | 16 | 6 | 0 |
 | G Screens | 49 | 14 | 26 | 9 | 0 |
-| **All** | **225** | **61** | **101** | **59** | **4** |
+| **All** | **225** | **67** | **99** | **55** | **4** |
 
-Sensed at all: 174 of 225. Reaching the model at all: 167. Pushed or waking: 68. Most partials
-are save-only (up to a month old) where the human sees the thing live, or a pull where the human
-gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
+Sensed at all: 178 of 225. Reaching the model at all: 171. Pushed or waking: 69.
+Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
+the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
+
+History: 2026-12-27 audit at 4ac871bf: 61 covered, 101 partial, 59 gap, 4 elsewhere (sensed 174,
+reaching 167, pushed or waking 68). #829 (bombing damage, resources, occupation): D9, D20, E3, E6,
+E7, B22 to covered.
 
 ## Gaps ranked by how much a player leans on them in war
 
@@ -346,17 +350,17 @@ Alerts and interruptions first, then the map and tooltip information a player re
 
 | Rank | Gap (rows) | Route | Package |
 |---|---|---|---|
-| 1 | Bombing damage to buildings in our states and foreign states; a wake when ours are bombed (D20, E3, B22) | state scope `damaged_building_level@<b>`, `days_since_last_strategic_bombing` | P2 |
+| 1 | Bombing damage to buildings in our states and foreign states; a wake when ours are bombed (D20, E3, B22) | state scope `damaged_building_level@<b>`, `days_since_last_strategic_bombing` | P2, done in #829 |
 | 2 | Out of fuel; idle civilian, military and naval factories (A58, A17, A18, A19, C8) | `fuel_ratio`, `num_of_available_*_factories` on the state line | P1 |
 | 3 | Battle won or lost by our generals and admirals; results (B18, F10) | unhooked `on_army_leader_won_combat` / `_lost_combat`, `on_navy_leader_*` | P3 |
 | 4 | Planning bonus, entrenchment, combat progress, acclimatisation per army (F5, F6) | unit-leader scope `avg_unit_planning_ratio`, `avg_unit_entrenchment_ratio`, `avg_combat_status` | P4 |
 | 5 | Live fuel, command power, convoys, casualties, tension pushed every prompt (C9, C10, C12, C14, C17, A41, A51) | already logged; the responder path drops them | P1 |
 | 6 | A faction member is being justified against (A23) | evt 22 already logged; perception only wakes when we are a side | P5 |
 | 7 | Incoming requests live: faction invites, call to arms (B25, A67) | `on_offer_join_faction` logs nothing; `on_call_allies` unhooked | P5 |
-| 8 | Resistance and compliance of states others occupy (E6) | sights log them only for our states | P2 |
+| 8 | Resistance and compliance of states others occupy (E6) | sights log them only for our states | P2, done in #829 |
 | 9 | Election held, civil war, border war lost, war goal expired (B26, B12, A48, G33) | unhooked `on_new_term_election`, `on_border_war_lost`, `on_wargoal_expire` | P3 |
 | 10 | MIO size up, project done, leader level-up, aces, pride of the fleet sunk, live (A16, B27, B19) | unhooked `on_mio_size_increased`, `on_project_completion`, `on_unit_leader_level_up`, `on_ace_*`, `on_pride_of_the_fleet_sunk` | P3 |
-| 11 | Resources and building slots of a foreign state (E7, E8) | `resource@<r>` in state scope | P2 |
+| 11 | Resources and building slots of a foreign state (E7, E8) | `resource@<r>` in state scope | P2: resources done in #829; slots open (no script variable found) |
 | 12 | Raids against us detected / got raided as wakes (A55, A57) | save raids view exists; no detector | P6 |
 | 13 | Naval invasion spotted before it lands (A2, A3) | no trigger or on_action found; needs research | open |
 | 14 | Laws and advisors that can be taken, with costs (A20, G3, G5) | files + save PP | P7 |
