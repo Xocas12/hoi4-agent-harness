@@ -1204,6 +1204,11 @@ def save_changed_refusal(gated: Path | None, now: Path | None) -> str | None:
 
     if now is None or gated is None or Path(now) == Path(gated):
         return None
+    # #812: the game writes each autosave to autosave_temp.hoi4 first and then moves it over
+    # autosave.hoi4, so for a moment the newest save is a half-written file, or one gone a
+    # moment later. Neither is a save the game was switched to: keep the channel.
+    if Path(now).stem.lower().endswith("_temp") or not Path(now).exists():
+        return None
     if memchannel.save_is_ironman(Path(now)):
         return (f"the game's save changed to {Path(now).name}, which is ironman, binary or "
                 "unreadable")
