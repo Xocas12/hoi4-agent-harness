@@ -127,17 +127,23 @@ def text(d: Drop, me: str, *, short: bool = False) -> str:
     return out
 
 
-def lane(d: Drop, me: str, interest=(), on_our_side=None) -> str:
-    """``urgent`` for a bomb on us or an ally (owner or controller), or one a harness country
-    dropped; ``wake`` for one anywhere else: a bomb is never only a note."""
+def lane(d: Drop, me: str, interest=(), on_our_side=None, at_war=None) -> str:
+    """``urgent`` for a bomb on us or an ally (owner or controller), or one we dropped; ``wake``
+    for one an ally dropped or one in a war of ours (dropper, owner or controller at war with us);
+    ``note`` for a bomb between others (#937). A player hears of a bomb far from its wars as the
+    world hears it, once; it is not a reason to stop the game (perception coverage F4). ``interest``
+    is kept for callers and no longer read: another harness country's bomb is not ours."""
     me = (me or "").upper()
-    if d.hits(me) or d.dropper in interest:
+    if d.hits(me) or d.dropper == me:
         return "urgent"
     side = on_our_side or (lambda t: t == me)
     for tag in (d.owner, d.controller):
         if tag and tag != d.dropper and side(tag):
             return "urgent"
-    return "wake"
+    war = at_war or (lambda t: False)
+    if side(d.dropper) or any(tag and war(tag) for tag in (d.dropper, d.owner, d.controller)):
+        return "wake"
+    return "note"
 
 
 # --- the page ---------------------------------------------------------------------------------

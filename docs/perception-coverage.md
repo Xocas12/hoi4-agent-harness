@@ -331,10 +331,15 @@ run yet.
 - **F2 (fog).** The daily `div` lines give an exact `foe` count for every enemy-held state that
   borders ours (`llm_bridge_divisions.txt:43-48`); they feed the front pages, `look view=now
   id=front` and `war_ledger.with_fronts`.
-- **F3.** `view_politics` for another country lists its advisors at any intel level
-  (`world_full.py:961-968`, `INTEL_TO_SHOW_IDEAS = 0.0`); `leader_info.py` says advisors show only at
-  full civilian intel. One of the two is wrong; a live check settles it.
-- **F4.** Every nuke anywhere wakes the model (`perception.py:938`), where a human hears of it once.
+- **F3 (settled, not over-sight, #937).** `view_politics` for another country lists its ideas,
+  advisors among them, at any intel level (`world_full.py`), as the game does:
+  `INTEL_TO_SHOW_IDEAS = { 0.0, 0.0, 0.0, 0.0 }` (`common/defines/00_defines.lua`). `leader_info.py`
+  said otherwise; its docstring is corrected (`tests/test_937_nuke_oversight.py`). Owner check
+  left: open another country's politics screen at low intel and see its advisors.
+- **F4 (fixed, #937).** Every nuke anywhere woke every LLM country (`nuclear.lane` never returned
+  less than wake, and urgent for any harness country's bomb). Now a bomb on us or an ally, or our
+  own, is urgent; one an ally dropped or one in a war of ours wakes; one between others is a note
+  and a World news line, heard once as a player hears it (`tests/test_937_nuke_oversight.py`).
 
 ## Counts
 

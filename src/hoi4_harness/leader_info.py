@@ -3,8 +3,9 @@
 A player reads this on the politics screen: the leader's portrait with ideology and traits, and
 the advisor slots (political advisors, theorists, the three chiefs and the high command), each
 hired character's traits on hover. Another country's leader, ideology and traits are on its
-diplomacy screen; its advisors are not (``world_full`` gives those only at exact civilian intel),
-so ``id=TAG`` shows the leader alone.
+diplomacy screen, and its ideas, advisors among them, show at any intel (``INTEL_TO_SHOW_IDEAS =
+{ 0.0, 0.0, 0.0, 0.0 }``, common/defines/00_defines.lua; #937): ``view politics id=TAG`` lists
+them (world_full). ``id=TAG`` here shows the leader alone.
 
 Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 install):
 
