@@ -34,6 +34,7 @@ as every live order is.
 
 from __future__ import annotations
 
+import collections
 import json
 import math
 import os
@@ -717,6 +718,8 @@ class Desk:
         #: in the plan channel, :meth:`settled` takes it back out of what stands (#578)
         self._waiting: dict[str, tuple[str, object]] = {}
         self._early: dict[str, object] = {}
+        #: results the live queue's thread could not hand over while the desk was busy (#929)
+        self._settle_later: collections.deque = collections.deque()
         self.prototype_answered: set[str] = set()
         #: the game date the restored event answers were last kept at (#827): a first line earlier
         #: than this means a save was loaded while no responder ran, and they do not hold
@@ -817,6 +820,7 @@ class Desk:
 
     def feed(self, lines: list[str]) -> None:
         with self._lock:
+            self._drain_settled()
             for line in lines:
                 if "LLMB|" not in line:
                     continue
@@ -1813,7 +1817,29 @@ class Desk:
     def settled(self, item, out) -> None:
         """Delivery's listener: a queued order settled. One that ended in the plan channel did
         not reach the game: it leaves what stands, and the next question says so (#578). A focus
-        pick that reached it is judged "not started" from this day on (#629)."""
+        pick that reached it is judged "not started" from this day on (#629).
+
+        Called on the live queue's thread, which posts nothing until it returns. The desk holds
+        its lock while it reads lines and puts questions, which can read a save for seconds, so a
+        busy lock defers the result to the desk's own thread instead of waiting (#929)."""
+        if not self._lock.acquire(blocking=False):
+            self._settle_later.append((item, out))
+            return
+        try:
+            self._drain_settled()               # ones deferred earlier go first, in order
+            self._settled_now(item, out)
+        finally:
+            self._lock.release()
+
+    def _drain_settled(self) -> None:
+        while self._settle_later:
+            try:
+                item, out = self._settle_later.popleft()
+            except IndexError:
+                return
+            self._settled_now(item, out)
+
+    def _settled_now(self, item, out) -> None:
         key = getattr(item, "id", item)
         with self._lock:
             waited = self._waiting.pop(key, None)
@@ -1923,6 +1949,9 @@ class Desk:
 
     def step(self) -> bool:
         """Ask one question. False when none waits, or the hourly budget is spent."""
+        if self._settle_later:
+            with self._lock:
+                self._drain_settled()
         if not self._budget_ok():
             if self.clock_hold is not None:
                 self._early_hold(None)
