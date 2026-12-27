@@ -13,14 +13,13 @@ sample conversation the stand-in overlay shows.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import sys
 from pathlib import Path
 
 TITLE = "Hearts of Iron IV (stand-in)"
 SIZE = (1280, 720)
-START = dt.date(1936, 1, 1)
+START = "1936-01-01"
 
 LONG = ("We have watched the Rhineland closely. Our divisions are not ready for a war in the "
         "west this year, and our factories are still being converted. If you guarantee Austria "
@@ -44,9 +43,11 @@ def seed(folder: Path) -> Path:
 
 
 def date_after(seconds: int) -> str:
-    """The stand-in clock's date ``seconds`` after it started: one game day a second."""
-    day = START + dt.timedelta(days=max(0, seconds))
-    return f"{day.year}.{day.month}.{day.day}"
+    """The stand-in clock's date ``seconds`` after it started: one game day a second (the game's
+    calendar, game_calendar.py: no leap days)."""
+    from .game_calendar import add_days
+
+    return add_days(START, max(0, seconds))
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - needs a display

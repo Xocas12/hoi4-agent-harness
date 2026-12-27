@@ -696,7 +696,7 @@ class Overlay:  # pragma: no cover - needs a display
 
         # The grip at the lower right resizes the panel (#1011).
         grip = tk.Label(frame, text="◢", bg=BG, fg=BORDER, font=(FONT[0], FONT[1] - 2),
-                        cursor="size_nw_se")
+                        cursor="bottom_right_corner")   # a cursor every Tk has (size_nw_se is Windows-only)
         grip.place(relx=1.0, rely=1.0, anchor="se")
         grip.bind("<ButtonPress-1>", lambda e: self.press(e, "size"))
         grip.bind("<B1-Motion>", self.motion)
