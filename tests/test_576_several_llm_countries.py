@@ -415,14 +415,16 @@ def test_576_a_live_install_held_past_ten_seconds_is_not_taken_over(tmp_path, mo
     mod = tmp_path / "mod"
     mod.mkdir()
     held = mod / ".llmb_install.lock"
-    held.write_text(f"{os.getpid()} other")           # another install, its process alive
-    old = time.time() - 60
-    os.utime(held, (old, old))                         # a minute into a ~100 s install
-    monkeypatch.setattr(baked, "INSTALL_WAIT_S", 0.3)
-    with pytest.raises(TimeoutError):
-        with baked.install_lock(mod):
-            pass
-    assert held.read_text() == f"{os.getpid()} other"
+    from hoi4_harness import cmdchannel, lockfile
+
+    with cmdchannel.FileLock(held, wait_s=1):          # another install, its holder alive
+        old = time.time() - 60
+        os.utime(held, (old, old))                     # a minute into a ~100 s install
+        monkeypatch.setattr(baked, "INSTALL_WAIT_S", 0.3)
+        with pytest.raises(TimeoutError):
+            with baked.install_lock(mod):
+                pass
+        assert lockfile.held(held)
 
 
 def test_576_an_install_left_by_a_dead_process_is_taken_over(tmp_path, monkeypatch):
@@ -433,10 +435,11 @@ def test_576_an_install_left_by_a_dead_process_is_taken_over(tmp_path, monkeypat
     old = time.time() - 60
     os.utime(held, (old, old))
     monkeypatch.setattr(baked, "INSTALL_WAIT_S", 2.0)
-    monkeypatch.setattr("hoi4_harness.clock._pid_alive", lambda pid: pid != 999999)
-    with baked.install_lock(mod):
-        assert held.read_text().split()[0] == str(os.getpid())
-    assert not held.exists()
+    from hoi4_harness import lockfile
+
+    with baked.install_lock(mod):                      # the file is left; nothing holds it (#1189)
+        assert lockfile.held(held)
+    assert not lockfile.held(held)
 
 
 def test_576_play_ai_waits_longer_for_more_countries():

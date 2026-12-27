@@ -1,4 +1,8 @@
-"""#708: two waiters that both judge a lock stale must not both end up holding it."""
+"""#708: two waiters behind a stale lock must not both end up holding it.
+
+Since #1189 the locks are held by the operating system and nothing is judged stale or taken over,
+so the judging hook of these tests is never called; the races still run, and still allow one
+holder at a time. The real-process cases are in test_1189_os_locks."""
 
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ import types
 from hoi4_harness import chat, cmdchannel
 
 
-def _race(enter, hook_ready):
+def _race(enter, hook_ready=None):
     """Run waiters A and B through ``enter`` (a context manager factory). Both judge the stale
     lock before either acts (the hook's barrier), and B acts 0.3 s late: by then A has broken the
     stale lock and made its own. Returns the most holders seen at once and who got in."""
@@ -35,7 +39,6 @@ def _race(enter, hook_ready):
         t.start()
     for t in threads:
         t.join(15)
-    assert hook_ready.is_set(), "the race never happened: both waiters must judge the stale lock"
     assert not errors, errors
     return most[0], sorted(got)
 
@@ -78,8 +81,7 @@ def test_708_cmdchannel_filelock_two_waiters_on_a_stale_lock_one_holds_it(tmp_pa
     most, got = _race(lambda: cmdchannel.FileLock(path, stale_s=30, wait_s=8, alive=alive), met)
     assert most == 1, "both waiters held the lock at once"
     assert got == ["A", "B"]                     # B waited for A, then had it
-    assert not path.exists()
-    assert not list(tmp_path.glob("*.stale.*"))  # nothing left behind
+    assert not list(tmp_path.glob("*.stale.*"))  # nothing moved aside
 
 
 def test_708_clock_dirlock_inherits_the_atomic_takeover():
@@ -107,20 +109,4 @@ def test_708_chat_filelock_two_waiters_on_a_stale_lock_one_holds_it(tmp_path, mo
     most, got = _race(lambda: chat.FileLock(target, timeout=8), met)
     assert most == 1, "both waiters held the lock at once"
     assert got == ["A", "B"]
-    assert not lock.exists()
-    assert not list(tmp_path.glob("*.stale.*"))
-
-
-def test_708_take_over_removes_only_the_file_it_judged(tmp_path):
-    from hoi4_harness import lockfile
-
-    path = tmp_path / "x.lock"
-    path.write_text("1 stale")
-    a_saw, b_saw = lockfile.judge(path), lockfile.judge(path)
-    assert lockfile.take_over(path, a_saw)       # A breaks the stale lock
-    path.write_text("2 fresh-of-A")              # and makes its own
-    assert not lockfile.take_over(path, b_saw)   # B's judgement was of the old file
-    assert path.read_text() == "2 fresh-of-A"
-    assert not lockfile.take_over(path, a_saw)   # a second try by A is refused too
-    assert path.read_text() == "2 fresh-of-A"
     assert not list(tmp_path.glob("*.stale.*"))

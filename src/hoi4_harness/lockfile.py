@@ -1,74 +1,87 @@
-"""Taking over a stale lock file in one atomic step (#708).
+"""Waiting for a cross-process lock that the operating system holds (#1189).
 
-Two waiters that both judge a lock file stale must not both end up holding the lock. Breaking it
-with ``unlink`` and retrying ``O_CREAT | O_EXCL`` lets the slower waiter unlink the fresh lock the
-faster one just made. Here a waiter first notes which file it judged (:func:`judge`), then moves
-whatever is at the path to a name of its own (a rename: of two waiters only one gets a given
-file) and looks at what it moved: the file it judged is removed, and anything else (a fresh lock
-made in between) is put back.
+The lock itself is oslock's (#1173): ``msvcrt.locking`` on Windows, ``fcntl.flock`` elsewhere, on
+a file that is never removed. The system lets it go when its holder closes the file or its
+process ends, however it ends, so there is no stale lock to judge and nothing to take over.
+
+This replaces the lock files of #708, made with ``O_CREAT | O_EXCL`` and taken over by a rename
+once judged stale. With three or more waiters behind one stale lock, a waiter that had moved a
+fresh lock and was putting it back left the path empty for a moment, and a third waiter got in
+beside the fresh lock's holder: two holders (#1189).
+
+A lock file left by an older version (a pid and a nonce in it) is simply opened and locked. An
+older responder beside a newer one in the same session is not a supported case: the two kinds
+of lock do not exclude each other.
 """
 
 from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
+
+from . import oslock
 
 
-class Judged(NamedTuple):
-    """What a waiter saw of the lock file it judged stale."""
-    ino: int
-    dev: int
-    mtime_ns: int
-    size: int
-    text: str
+class Held:
+    """A lock this process holds; ``release()`` lets it go (closing the handle)."""
+
+    def __init__(self, fd: int):
+        self._fd: int | None = fd
+
+    def release(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is None:
+            return
+        try:
+            oslock.unlock(fd)
+        except OSError:
+            pass                          # closing the handle lets go of it anyway
+        finally:
+            os.close(fd)
 
 
-def judge(path: Path, older_than: float | None = None, now: float | None = None) -> Judged | None:
-    """The lock file as it is now, or None when it cannot be read (gone or going this instant)
-    or, with ``older_than``, is not that many seconds old at ``now``. A young lock is only
-    stat'ed, never opened: on Windows a reader holding it open would stop its holder's unlink."""
+def _try(path: Path) -> Held | None:
     try:
-        st = os.stat(path)
-        if older_than is not None and (now if now is not None else time.time()) \
-                - st.st_mtime_ns / 1e9 <= older_than:
-            return None
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    return Judged(st.st_ino, st.st_dev, st.st_mtime_ns, st.st_size, text)
+        fd = oslock.open_file(path)
+    except PermissionError:
+        return None                       # Windows: the file is being replaced this instant
+    try:
+        if oslock.try_lock(fd):
+            return Held(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    os.close(fd)
+    return None
 
 
-def take_over(path: Path, judged: Judged) -> bool:
-    """Remove the lock file at ``path`` if it is still the one ``judged`` saw. True when it was
-    removed; False when it was gone, held open, or another file (which is left in place)."""
+def acquire(path: Path, wait_s: float, *, poll: Callable[[float], float] | None = None,
+            sleep: Callable[[float], None] = time.sleep,
+            clock: Callable[[], float] = time.monotonic) -> Held | None:
+    """Hold the lock on ``path``, waiting up to ``wait_s`` seconds; None when it stayed held.
+    ``poll(delay)`` gives the next pause between tries (default: 1 ms, doubling up to 50 ms)."""
     path = Path(path)
-    grave = path.with_name(f"{path.name}.stale.{os.getpid()}.{os.urandom(6).hex()}")
-    try:
-        os.rename(path, grave)
-    except OSError:
-        return False                 # another waiter moved it first, or its holder has it open
-    now = judge(grave)
-    if now is not None and now == judged:
-        try:
-            os.unlink(grave)
-        except OSError:
-            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = clock() + wait_s
+    delay = 0.001
+    while True:
+        got = _try(path)
+        if got is not None:
+            return got
+        if clock() >= deadline:
+            return None
+        sleep(delay)
+        delay = poll(delay) if poll is not None else min(delay * 2, 0.05)
+
+
+def held(path: Path) -> bool:
+    """Whether some handle holds the lock on ``path`` now, this process's own included."""
+    if not Path(path).exists():
+        return False
+    got = _try(Path(path))
+    if got is None:
         return True
-    # A fresh lock made after the judging: put it back, never over a newer one.
-    try:
-        os.link(grave, path)
-    except FileExistsError:
-        pass
-    except OSError:
-        try:
-            os.rename(grave, path)
-            return False
-        except OSError:
-            pass
-    try:
-        os.unlink(grave)
-    except OSError:
-        pass
+    got.release()
     return False
