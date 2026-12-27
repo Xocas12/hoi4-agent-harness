@@ -333,7 +333,7 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         if name == "trade_embargo":
             kind_args["lift"] = args.get("lift")
         try:
-            return diplo_live.plan_lines(name, kind_args, tag)
+            return diplo_live.plan_lines(name, kind_args, tag, index)
         except diplo_live.DiploError as exc:
             raise OrderError(str(exc)) from None
     if name == "recall_volunteers":

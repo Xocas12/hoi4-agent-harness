@@ -51,7 +51,8 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
     playset = index.playset
     game_dir = Path(game_dir) if game_dir is not None else Path(playset.game_dir)
     tags = sorted(index.tags or playset_vocab.tags(playset))
-    out: dict[str, str] = {diplo_live.INDEX_PATH: diplo_live.index_text(tags)}
+    out: dict[str, str] = {
+        diplo_live.INDEX_PATH: diplo_live.index_text(tags, diplo_live.table_for(index))}
     raids = projects_raids.mod_texts(tags)
     out[projects_raids.RAID_LADDER_FILE] = raids[projects_raids.RAID_LADDER_FILE]
     out.update(politics_live.mod_texts(game_dir, index))
@@ -67,11 +68,12 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
 
 def write(mod_dir: Path, index, game_dir: Path | None = None) -> list[Path]:
     """Write :func:`texts` into the installed mod, and point the live leaves at it."""
-    from . import faction_detail, politics_live
+    from . import diplo_live, faction_detail, politics_live
     from .modgen import use_playset_tags
 
     use_playset_tags(index.tags or None)
     written = []
+    diplo_live.install(mod_dir, index)      # its number table, beside the index file below (#1184)
     for rel, text in texts(index, game_dir).items():
         path = Path(mod_dir) / rel
         path.parent.mkdir(parents=True, exist_ok=True)

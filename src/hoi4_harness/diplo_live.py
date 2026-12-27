@@ -45,6 +45,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 from . import hooks, mb_ops
 from .mb_ops import LiveOp
@@ -154,16 +156,149 @@ INDEX_EFFECT = "llm_bridge_diplo_index"
 INDEX_VAR = "llmb_dl_n"
 
 
-def targets() -> tuple[str, ...]:
-    """The countries a live diplomacy op can name, in their number order: the directives'
-    (modgen.DEFAULT_TAGS), so a steer here reaches the countries set_ai_directive reaches."""
-    from .modgen import DEFAULT_TAGS
-
-    return tuple(DEFAULT_TAGS)
+#: What :data:`INDEX_EFFECT` sets on the acting country, and a post carries: the table's check
+#: number (:func:`check_number`). Vanilla's file sets none, so it reads 0 there.
+CHECK_VAR = "llmb_dl_check"
+#: The table an install wrote, for a session that only reads the installed mod.
+TABLE_FILE = "llmb_diplo_table.json"
 
 
 class DiploError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Table:
+    """The countries the live diplomacy ops can name (#1184). ``tags``: in number order (1-based).
+    ``steer``: those with steer blocks (:func:`strategy_text`). ``check``: 0 for vanilla's table,
+    else the number every post and the installed index file share. ``absent``: vanilla's countries
+    this playset does not define; their numbers stay unused, and an order naming one is refused."""
+
+    tags: tuple[str, ...]
+    steer: frozenset[str]
+    check: int = 0
+    absent: frozenset[str] = frozenset()
+
+    def refusal(self, tag: str, steer: bool) -> str | None:
+        """Why an order cannot name ``tag`` (a steer: ``steer``), or None."""
+        if tag in self.absent:
+            return NO_COUNTRY
+        return NO_STEER if steer and tag not in self.steer else None
+
+
+def check_number(tags) -> int:
+    """A number for this exact list in this exact order, 1..2,000,000 (a mailbox cell's range)."""
+    digest = hashlib.sha256(" ".join(tags).encode("utf-8")).hexdigest()
+    return int(digest[:15], 16) % mb_ops.MAX_VALUE + 1
+
+
+def base_table() -> Table:
+    """Vanilla's: modgen.DEFAULT_TAGS (every country with land in 1936, and the civil-war tags)."""
+    from .modgen import DEFAULT_TAGS
+
+    return Table(tuple(DEFAULT_TAGS), frozenset(DEFAULT_TAGS))
+
+
+def table_for(index) -> Table:
+    """The table of ``index``'s playset (#1184). Vanilla, or no playset: :func:`base_table`. With
+    mods: the same countries at the same numbers, then every other country the playset defines,
+    sorted. The steer blocks are 53 a country, so those go to the added countries that hold land
+    at the start or in a later bookmark: what DEFAULT_TAGS is in vanilla."""
+    playset = getattr(index, "playset", None)
+    base = base_table()
+    if playset is None or playset.is_vanilla:
+        return base
+    have = {t for t in (str(t).upper() for t in getattr(index, "tags", None) or ()) if _TAG.match(t)}
+    extra = sorted(have - base.steer)
+    if not extra:
+        return base
+    states = (getattr(index, "states", None) or {}).values()
+    land = {who for s in states for who in (s.owner, *(o for _when, o in s.owner_changes))}
+    tags = (*base.tags, *extra)
+    return Table(tags, (base.steer & have) | (land & set(extra)), check_number(tags),
+                 base.steer - have)
+
+
+#: The table this process's live ops are built from: vanilla's until an install or a session's
+#: installed mod names another (:func:`bind`).
+_BOUND: list[Table | None] = [None]
+
+
+def bound() -> Table:
+    return _BOUND[0] or base_table()
+
+
+def bind(table: Table) -> None:
+    """Build the live ops from ``table``."""
+    global LIVE_OPS
+    _BOUND[0] = table
+    LIVE_OPS = _live_ops()
+
+
+def install(mod_dir, index) -> list[Path]:
+    """Bind ``index``'s table and write it into the installed mod: the index file, and
+    :data:`TABLE_FILE` for a later session. Vanilla's index file is the committed one, so only
+    another playset's leftovers are cleared there."""
+    table = table_for(index)
+    bind(table)
+    side, path = Path(mod_dir) / TABLE_FILE, Path(mod_dir) / INDEX_PATH
+    if not table.check:
+        if side.exists():
+            side.unlink()
+            path.write_text(index_text(getattr(index, "tags", None)), encoding="utf-8", newline="\n")
+            return [path]
+        return []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    side.write_text(json.dumps({"tags": list(table.tags), "steer": sorted(table.steer),
+                                "check": table.check, "absent": sorted(table.absent)}) + "\n",
+                    encoding="utf-8", newline="\n")
+    path.write_text(index_text(index.tags, table), encoding="utf-8", newline="\n")
+    return [side, path]
+
+
+def load(mod_dir) -> None:
+    """Bind the table an install wrote into ``mod_dir``; vanilla's when it wrote none."""
+    try:
+        raw = json.loads((Path(mod_dir) / TABLE_FILE).read_text(encoding="utf-8"))
+        table = Table(tuple(raw["tags"]), frozenset(raw["steer"]), int(raw["check"]),
+                      frozenset(raw["absent"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        table = base_table()
+    bind(table)
+
+
+_CHECK_LINE = re.compile(rf"\b{CHECK_VAR} = (\d+)")
+#: What the model and the log are told when the numbers do not agree (#1184).
+OTHER_TABLE = ("this session and the {where} number the countries differently (the mod or the "
+               "playset changed since), so the order was refused rather than given to the wrong "
+               "country")
+
+
+def mismatch(mod_dir, tables) -> str | None:
+    """Why no diplomacy op may be posted: the op tables a session posts from (``tables``) and the
+    installed index file do not carry the same check number. None when they do."""
+    try:
+        text = (Path(mod_dir) / INDEX_PATH).read_text(encoding="utf-8")
+    except OSError:
+        return None             # no index file: the game finds no country and answers ok=2
+    found = _CHECK_LINE.search(text)
+    checks = {int(v[0]) for k, v in tables.extra.items()
+              if k.startswith("diplo_live.") and k.endswith(f".{mb_ops.CHECK_ARG}")} or {0}
+    if checks == {int(found.group(1)) if found else 0}:
+        return None
+    return OTHER_TABLE.format(where="installed mod")
+
+
+def targets() -> tuple[str, ...]:
+    """The countries a live diplomacy op can name, in their number order (:func:`table_for`)."""
+    return bound().tags
+
+
+def steer_targets(index=None) -> tuple[str, ...]:
+    """The countries diplomacy_steer can name, in number order: ``index``'s, else the bound
+    table's."""
+    table = table_for(index) if getattr(index, "playset", None) is not None else bound()
+    return tuple(t for t in table.tags if t in table.steer)
 
 
 def _nonce(name: str, args: dict) -> str:
@@ -341,7 +476,7 @@ def in_target(click: tuple[str, str, str]) -> str:
     return f"if = {{ limit = {{ {guard} }} {effect} {mark} }}"
 
 
-#: Steer kinds: their blocks exist only for targets() (strategy_text).
+#: Steer kinds: their blocks exist only for steer_targets() (strategy_text).
 _STEERED = frozenset({"diplomacy_steer", "grant_license"})
 
 
@@ -365,15 +500,25 @@ def _inner(kind: str, args: dict):
     raise DiploError(f"{kind} is not a diplomacy order of this module")
 
 
-def plan_lines(kind: str, args: dict, tag: str) -> list[str]:
+#: Why an order, or a steer, cannot name a country in a mod's playset.
+NO_COUNTRY = "is not a country of this playset"
+NO_STEER = ("holds no land at the start of this playset, so it has no steer blocks; "
+            "trade_embargo and the recalls can still name it")
+
+
+def plan_lines(kind: str, args: dict, tag: str, index=None) -> list[str]:
     """The plan's lines for one order. The guard is tested in the named country's scope and the
     effect runs there, but the marker is logged in the acting country's own scope: the plan's
     done-flag is set where the marker is (baked._done_flag), and the rule checks it here."""
     tag = tag.upper()
     target = _target(args, tag)
-    if kind in _STEERED and target not in targets():
+    steerable = steer_targets(index) if kind in _STEERED else ()
+    if kind in _STEERED and target not in steerable:
+        if steerable != base_table().tags:
+            table = table_for(index) if getattr(index, "playset", None) is not None else bound()
+            raise DiploError(f"{target} {table.refusal(target, True) or NO_COUNTRY}")
         raise DiploError(f"{target} has no steer blocks: a steer names one of "
-                         f"{', '.join(t for t in targets() if not t.startswith('D'))} or a "
+                         f"{', '.join(t for t in steerable if not t.startswith('D'))} or a "
                          "civil-war side D01-D20")
     guard, effect, mark = _inner(kind, args)(tag)
     inner = f"{target} = {{ {guard} }}" if guard else ""
@@ -387,7 +532,13 @@ def plan_lines(kind: str, args: dict, tag: str) -> list[str]:
 def live_body(kind: str, slot: int):
     """``effect_body(tag, args)`` of one live op: number the countries, then the click inside the
     one whose number is in the post's cell ``slot`` (the target is carried, not branched). The
-    marker is inside the target's guard; mb_ops.ran_body sets the acting country's ack there."""
+    marker is inside the target's guard; mb_ops.ran_body sets the acting country's ack there.
+
+    A mod's table (#1184): the post's last cell is the check number of the table it was numbered
+    from. The game compares it with the one its own loaded index file sets, and touches no country
+    when they differ: the running game, a loaded save and the session cannot disagree silently."""
+    check = bound().check
+    cell = len(_live_props(kind))
     def body(tag: str, args: dict) -> str:
         tag = tag.upper()
         if kind == "diplomacy_steer":
@@ -396,8 +547,19 @@ def live_body(kind: str, slot: int):
             inner = in_target(_inner(kind, args)(tag))
             before = _before(kind, args, tag)
             inner = f"{before} {inner}" if before else inner
-        return (f"{INDEX_EFFECT} = yes every_other_country = {{ limit = {{ check_variable = {{ "
-                f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {inner} }}")
+        # a mod's table also logs which country the number was: the click's own line has no name
+        said = f'log = "LLMB|v5|dtable|tag={tag}|{kind}|target=[THIS.GetTag]" ' if check else ""
+        click = (f"every_other_country = {{ limit = {{ check_variable = {{ "
+                 f"{INDEX_VAR} = {tag}.llmb_mb_a{slot} }} }} {said}{inner} }}")
+        if not check:
+            return f"{INDEX_EFFECT} = yes {click}"
+        # cleared first: the variable is saved, and vanilla's index file sets none
+        return (f"set_variable = {{ {CHECK_VAR} = 0 }} {INDEX_EFFECT} = yes "
+                f"if = {{ limit = {{ check_variable = {{ {CHECK_VAR} = llmb_mb_a{cell} }} }} "
+                f"{click} }} "
+                f"else = {{ set_variable = {{ llmb_mb_ok = {mb_ops.OK_TABLE} }} "
+                f'log = "LLMB|v5|dtable|tag={tag}|refused|table=[?{CHECK_VAR}]'
+                f'|posted=[?llmb_mb_a{cell}]" }}')
     return body
 
 
@@ -428,22 +590,27 @@ def steer_tree(tag: str) -> str:
     return _chain(branches)
 
 
-def index_text(tags=None) -> str:
+def index_text(tags=None, table: Table | None = None) -> str:
     """The static ``llm_bridge_diplo_index`` effect: country i of :func:`targets` gets
     ``llmb_dl_n = i`` (1-based: the number a live post carries, mb_ops.Tables.number). A country
     the playset does not define (``tags``, else modgen.default_tags) is left out and keeps its
-    number unused (#1099): naming it is a script error in a conversion mod."""
-    from .modgen import DEFAULT_TAGS, default_tags
+    number unused (#1099): naming it is a script error in a conversion mod. ``table``: a mod's
+    (:func:`table_for`), which also sets its check number (#1184); vanilla's when not given."""
+    from .modgen import default_tags
 
     # no tags given: the committed (vanilla) file, whatever playset this process installed last
-    present = set(DEFAULT_TAGS if tags is None else default_tags(tags))
+    table = table or base_table()
+    present = set(table.tags if tags is None else default_tags(tags)) | (
+        set(table.tags) - base_table().steer)
     out = ["# GENERATED by hoi4-harness diplo_live.index_text(): do not edit (a test checks it).",
            "# Numbers the countries a live diplomacy op can name, in the order of the op's table,",
            "# so the op can act in the one whose number the post carries.",
            "",
            f"{INDEX_EFFECT} = {{",
            f"\tevery_country = {{ set_variable = {{ {INDEX_VAR} = 0 }} }}"]
-    for number, tag in enumerate(targets(), start=1):
+    if table.check:
+        out.append(f"\tset_variable = {{ {CHECK_VAR} = {table.check} }}")
+    for number, tag in enumerate(table.tags, start=1):
         if tag not in present:
             continue
         out.append(f"\tif = {{ limit = {{ country_exists = {tag} }} {tag} = {{ set_variable = "
@@ -452,7 +619,7 @@ def index_text(tags=None) -> str:
     return "\n".join(out)
 
 
-def strategy_text(tag: str, tags=None, playset_tags=None) -> str:
+def strategy_text(tag: str, tags=None, playset_tags=None, table: Table | None = None) -> str:
     """``common/ai_strategy/llmb_<TAG>_diplo.txt``: one block per (answer, action, country), on
     while its variable on that country holds the answer's code, for ``tag`` only (``original_tag``)."""
     tag = tag.upper()
@@ -463,9 +630,11 @@ def strategy_text(tag: str, tags=None, playset_tags=None) -> str:
 
     # the playset's countries (#1099): the plan's index when given; a plan can be written before
     # the install sets them for the process (P9: the files loaded at start named YUG in KX)
-    present = set(default_tags(playset_tags))
+    table = table or bound()
+    steer = [t for t in table.tags if t in table.steer]
+    present = set(default_tags(playset_tags)) | (set(steer) - base_table().steer)
     for action in ANSWERABLE:
-        for target in tags or targets():
+        for target in tags or steer:
             if target == tag or (tags is None and target not in present):
                 continue
             for answer, (kind, value) in ((a, v) for a, v in ANSWERS.items() if v):
@@ -500,7 +669,9 @@ def files(index, tag: str, plan, refused) -> dict[str, str]:
     """The steer blocks, written with every plan: the live op sets the variables they read."""
     if not _TAG.match(str(tag).upper()):
         return {}
-    return {strategy_file(tag): strategy_text(tag, playset_tags=getattr(index, "tags", None) or None)}
+    return {strategy_file(tag): strategy_text(tag, playset_tags=getattr(index, "tags", None) or None,
+                                              table=table_for(index) if getattr(index, "playset", None)
+                                              is not None else None)}
 
 
 # --- the plan orders this module adds (the same clicks the live ops run) -------------------------
@@ -520,7 +691,7 @@ def _unproven() -> str:
 def _plan_order(kind: str):
     def compile_(args: dict, tag: str, index) -> list[str]:
         try:
-            return plan_lines(kind, args, tag)
+            return plan_lines(kind, args, tag, index)
         except DiploError as exc:
             raise hooks.OrderError(str(exc)) from None
     compile_.__name__ = f"compile_{kind}"
@@ -562,9 +733,9 @@ hooks.order("revoke_guarantee",
 # --- the live channel ---------------------------------------------------------------------------
 
 
-def _live_ops() -> list[LiveOp]:
-    target = {"type": "string", "enum": list(targets())}
-    specs = [
+def _live_specs(target: dict) -> list[tuple[str, dict]]:
+    """``(kind, argument schema)`` of each live op; ``target``: the country argument's."""
+    return [
         ("trade_embargo", {"type": "object", "required": ["target"],
                            "properties": {"target": target, "lift": {"type": "boolean"}}}),
         ("recall_volunteers", {"target": target}),
@@ -574,8 +745,17 @@ def _live_ops() -> list[LiveOp]:
         ("diplomacy_steer", {"type": "object", "required": ["action", "target", "answer"],
                              "properties": {**STEER_SCHEMA["properties"], "target": target}}),
     ]
+
+
+def _live_props(kind: str) -> dict:
+    schema = dict(_live_specs({}))[kind]
+    return schema.get("properties", schema)
+
+
+def _live_ops() -> list[LiveOp]:
+    table = bound()
     ops = []
-    for kind, schema in specs:
+    for kind, schema in _live_specs({"type": "string", "enum": list(table.tags)}):
         props = schema.get("properties", schema)
         slot = list(props).index("target")
         # the country is carried in its cell, not branched on (mb_ops.CARRIED is the registry
@@ -583,7 +763,16 @@ def _live_ops() -> list[LiveOp]:
         # (diplomacy_steer carries action and answer too: steer_tree branches on them)
         carried = ("action", "target", "answer") if kind == "diplomacy_steer" else ("target",)
         mb_ops.CARRIED[f"{__name__.rsplit('.', 1)[-1]}.{kind}"] = carried
-        ops.append(LiveOp(kind, schema, live_body(kind, slot), order=kind))
+        tables: tuple = ()
+        if table.check:
+            # the last cell: the check number, which encode fills in (mb_ops.CHECK_ARG, #1184)
+            schema = {**schema, "properties": {**props, mb_ops.CHECK_ARG: {"type": "integer"}}} \
+                if "properties" in schema else {**schema, mb_ops.CHECK_ARG: {"type": "integer"}}
+            refused = ((t, table.refusal(t, kind in _STEERED)) for t in table.tags)
+            tables = ((f"diplo_live.{kind}.{mb_ops.CHECK_ARG}", (str(table.check),)),
+                      (mb_ops.not_live_table(f"diplo_live.{kind}.target"),
+                       tuple(f"{t}\t{t} {why}" for t, why in refused if why)))
+        ops.append(LiveOp(kind, schema, live_body(kind, slot), order=kind, tables=tables))
     return ops
 
 
