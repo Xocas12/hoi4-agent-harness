@@ -3744,6 +3744,7 @@ class Responder:
             + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(self._now_date())
             + self._late_refused_text(late)
+            + plan_readback.held_text(self.plan.get("rules") or [])
             + self._reflex_text())
         self._fresh(demand=True)                                       # #1082
         images = self._images()

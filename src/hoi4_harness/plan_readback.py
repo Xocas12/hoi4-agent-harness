@@ -257,3 +257,21 @@ def clear_refused(rule: dict, order: dict) -> None:
     else:
         rule.pop("refused", None)
 
+
+def held_text(rules: list) -> str:
+    """The planning prompt's line for the orders held after the game refused them (#1172): an
+    all-LLM game has no chat turn, so the planner must hear it itself. '' for none."""
+    held = []
+    for rule in rules or []:
+        if not isinstance(rule, dict):
+            continue
+        for entry in rule.get("refused") or []:
+            if isinstance(entry, dict) and entry.get("held"):
+                held.append(f"rule {rule.get('id')}: {order_text(entry)} (refused "
+                            f"{entry.get('times', REFUSALS_HELD)}x, last {entry.get('at', '?')}: "
+                            f"{entry.get('why', '')})")
+    if not held:
+        return ""
+    return ("\nHeld, not sent again, because the game refused them twice in a row for the same "
+            "reason (give the order again in a rule to try it once the reason no longer holds): "
+            + "; ".join(held[:REFUSED_KEPT]))

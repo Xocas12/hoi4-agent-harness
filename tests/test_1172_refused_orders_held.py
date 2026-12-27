@@ -133,3 +133,23 @@ def test_1172_a_one_shot_order_the_game_takes_clears_its_refusal(tmp_path, monke
     _fire(r, rule, [LIVE])                              # (d) re-armed, fired, the game took it
     assert "refused" not in _rule(r, "once")
     assert _rule(r, "once")["delivered"] == "live"
+
+
+def test_1172_the_next_planning_turn_hears_of_the_hold_without_any_chat(tmp_path, monkeypatch):
+    """All-LLM games have no chat turn: the planner's own prompt must say what is held."""
+    from hoi4_harness.responder import Job
+
+    rule = {"id": "conscript", "when": {"at_war": False}, "every_weeks": 2,
+            "do": [CONSCRIPT, LAW], "live": True}
+    r = _setup(tmp_path, monkeypatch, rule)
+    _fire(r, rule, [REFUSED, LIVE])
+    r._plan_job(Job(reasons=["a test turn"]))
+    prompt = r.plan_session.prompts[-1]
+    assert "Held, not sent again" not in prompt               # one refusal: not held yet
+    _fire(r, rule, [REFUSED, LIVE])
+    r._plan_job(Job(reasons=["a test turn"]))
+    prompt = r.plan_session.prompts[-1]
+    assert prompt.startswith("Planning turn for GER")
+    line = next(x for x in prompt.splitlines() if x.startswith("Held, not sent again"))
+    assert "rule conscript: change_law law=limited_conscription (refused 2x, last 1943.7.23" in line
+    assert WHY in line and "give the order again" in line
