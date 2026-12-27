@@ -139,7 +139,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B15 | Construction completed | live | push | state-line counters `built_*` | covered |
 | B16 | Division deployed / ship or wing delivered | none | none | - | gap |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
-| B18 | Land battle won / lost, casualties | none | none | `combat.history` unread | gap |
+| B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
 | B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
@@ -235,7 +235,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: monthly |
 | F8 | Battles in progress | save | pull | `battles.py` | partial: monthly |
 | F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial |
-| F10 | Battle results and casualties per battle | none | none | - | gap |
+| F10 | Battle results and casualties per battle | live | push | `event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither) | partial |
 | F11 | Retreat, overrun | none | none | - | gap |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
 | F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` | partial (no efficiency) |
@@ -328,15 +328,15 @@ units, G 49 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 67 | 9 | 32 | 26 | 0 |
-| B Notifications | 30 | 19 | 6 | 4 | 1 |
+| B Notifications | 30 | 19 | 7 | 3 | 1 |
 | C Top bar | 17 | 5 | 8 | 4 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
-| F Units, air, navy, logistics | 25 | 3 | 16 | 6 | 0 |
+| F Units, air, navy, logistics | 25 | 3 | 17 | 5 | 0 |
 | G Screens | 49 | 14 | 26 | 9 | 0 |
-| **All** | **225** | **67** | **99** | **55** | **4** |
+| **All** | **225** | **67** | **101** | **53** | **4** |
 
-Sensed at all: 178 of 225. Reaching the model at all: 171. Pushed or waking: 69.
+Sensed at all: 180 of 225. Reaching the model at all: 173. Pushed or waking: 71.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
