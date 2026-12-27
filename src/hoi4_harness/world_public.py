@@ -411,29 +411,115 @@ def _day(text: str) -> str:
     return ".".join(text.split(".")[:3])
 
 
-def parse(data: bytes) -> PublicWorld:
-    """The public world in the text of a save."""
+def _shallow(depth: int) -> bytes:
+    """A balanced block at most ``depth`` deep, strings inside it included, as a pattern."""
+    run = rb'[^{}"]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^{}"]*)*'
+    pattern = rb'\{' + run + rb'\}'
+    for _ in range(depth - 1):
+        pattern = rb'\{' + run + rb'(?:' + pattern + run + rb')*\}'
+    return pattern
+
+
+#: Braces and strings only, a block up to four deep in one match: how a block nothing reads
+#: is stepped over (the strings as _TOKEN reads them, so a brace inside one is not counted).
+_SKIP = re.compile(_shallow(4) + rb'|"(?:[^"\\]|\\.)*"|[{}]')
+
+#: The blocks under ``countries/<tag>`` that _Reader reads anything inside of.
+_COUNTRY_PARTS = frozenset({"diplomacy", "volunteers_transfer", "units", "volunteers_sent",
+                            "politics", "focus", "flags", "dynamic_modifier", "theatres"})
+
+
+def _inside_read(path: list[str]) -> bool:
+    """Whether _Reader reads anything inside the block just opened at ``path`` (#637).
+
+    The parse is a token walk of the whole save, about 75 MB by 1941, and most of it (the
+    map's provinces, every division's insides, the AI's plans) is never looked at. A block
+    this says no to is stepped over by its braces alone: its own opened/closed still run, its
+    insides make no calls. It must say yes to every path _Reader.opened, value or closed acts
+    on below it; test_637_public_parse_skip compares the result with the full walk."""
+    depth = len(path)
+    top = path[0]
+    if depth == 1:
+        return top in ("countries", "states", "faction", "threat", "weather")
+    if top == "states":
+        return depth == 2                              # states/<id>: owner, controller
+    if top == "weather":
+        return depth <= 3 and path[1] in ("regions", "provinces")
+    if top == "threat":
+        return depth == 2 and path[1] == "threat"
+    if top == "faction":
+        return depth == 2 and path[1] == "members"
+    # countries
+    if depth == 2:
+        return True
+    part = path[2]
+    if depth == 3:
+        return part in _COUNTRY_PARTS
+    if depth == 4:
+        if part == "diplomacy":
+            return path[3] in ("active_relations", "wargoals")
+        if part == "politics":
+            return path[3] in ("ideas", "timed_idea")
+        return part in ("units", "flags", "dynamic_modifier", "theatres")
+    if depth == 5:
+        if part == "diplomacy":
+            return True                                # a relation, a war goal
+        return part == "dynamic_modifier" and path[4] == "value"
+    if depth == 6 and part == "diplomacy":
+        if path[3] == "active_relations":
+            return path[5] in RELATIONS or path[5] == "opinion"
+        return path[3] == "wargoals" and path[5] == "states"
+    return False
+
+
+def _block_end(data: bytes, start: int) -> int | None:
+    """The offset just past the brace that closes the block opened before ``start``; None when
+    the text ends inside it."""
+    depth = 1
+    for match in _SKIP.finditer(data, start):
+        token = match.group()
+        if token == b"{":
+            depth += 1
+        elif token == b"}":
+            depth -= 1
+            if not depth:
+                return match.end()
+    return None
+
+
+def parse(data: bytes, *, skip: bool = True) -> PublicWorld:
+    """The public world in the text of a save. ``skip`` steps over the blocks nothing reads
+    (_inside_read); ``skip=False`` is the full token walk, kept to check the skip against."""
     reader = _Reader()
     path: list[str] = []
     pending: str | None = None
-    for match in _TOKEN.finditer(data):
-        token = match.group()
-        if token == b"=":
-            continue
-        if token == b"{":
-            path.append(pending if pending is not None else "")
-            pending = None
-            reader.opened(path)
-        elif token == b"}":
-            if path:
-                reader.closed(path)
-                path.pop()
-            pending = None
-        elif data[match.end():match.end() + 8].lstrip()[:1] == b"=":
-            pending = _text(token)
-        else:
-            reader.value(path, pending, token)
-            pending = None
+    pos = 0
+    while pos is not None:
+        resume, pos = pos, None
+        for match in _TOKEN.finditer(data, resume):
+            token = match.group()
+            if token == b"=":
+                continue
+            if token == b"{":
+                path.append(pending if pending is not None else "")
+                pending = None
+                reader.opened(path)
+                if skip and not _inside_read(path):
+                    pos = _block_end(data, match.end())
+                    if pos is not None:            # else the save ends inside it: nothing more
+                        reader.closed(path)
+                        path.pop()
+                    break
+            elif token == b"}":
+                if path:
+                    reader.closed(path)
+                    path.pop()
+                pending = None
+            elif data[match.end():match.end() + 8].lstrip()[:1] == b"=":
+                pending = _text(token)
+            else:
+                reader.value(path, pending, token)
+                pending = None
     return reader.world
 
 
