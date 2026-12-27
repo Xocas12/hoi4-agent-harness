@@ -487,9 +487,71 @@ def _block_end(data: bytes, start: int) -> int | None:
     return None
 
 
+#: What stands between two braces: a key with its ``=`` (within the 8 bytes parse looks ahead),
+#: a value, or a lone ``=``. Only for a save with no backslash in it (saveindex).
+_ENTRY = re.compile(rb'("[^"]*"|[^\s{}="]+)(\s{0,7}=)?|=')
+
+
+def _walk(data: bytes, index) -> PublicWorld:
+    """parse(skip=True) by the save's brace index (#637): the same calls to _Reader, in the
+    same order, but a block is known by its braces before any of it is read. Its children are
+    stepped to one by one, a child nothing reads is passed over without a scan, and only the
+    text between the children (the block's own keys and values) is cut into tokens."""
+    reader = _Reader()
+    opened, value, closed = reader.opened, reader.value, reader.closed
+    raw, mate, count = index.raw, index.mate, index.count
+    entries = _ENTRY.findall
+    names: dict[bytes, str] = {}  # a key's text, decoded once: a save has few different keys
+    path: list[str] = []
+    pending: str | None = None
+    stack: list[int] = []         # the closing brace of each block being read, outermost first
+    stop = count                  # the number of the brace that closes the block being read
+    at, k = 0, 0                  # where its unread text starts, and the next brace in it
+    while True:
+        brace = int(raw[k]) if k < count else len(data)
+        for token, key in entries(data, at, brace):
+            if key:
+                pending = names.get(token)
+                if pending is None:
+                    pending = names[token] = _text(token)
+            elif token:
+                value(path, pending, token)
+                pending = None
+        if k >= stop:                                 # the block's own closing brace
+            if not stack:
+                return reader.world
+            closed(path)
+            path.pop()
+            pending = None
+            stop = stack.pop()
+            at, k = brace + 1, k + 1
+            continue
+        path.append(pending if pending is not None else "")
+        pending = None
+        opened(path)
+        close = int(mate[k])
+        if _inside_read(path):
+            stack.append(stop)
+            stop = close
+            at, k = brace + 1, k + 1
+        else:
+            closed(path)
+            path.pop()
+            at, k = int(raw[close]) + 1, close + 1
+
+
 def parse(data: bytes, *, skip: bool = True) -> PublicWorld:
     """The public world in the text of a save. ``skip`` steps over the blocks nothing reads
-    (_inside_read); ``skip=False`` is the full token walk, kept to check the skip against."""
+    (_inside_read); ``skip=False`` is the full token walk, kept to check the skip against.
+
+    #637: with the save's brace index the walk is _walk; without one (no numpy, a text the
+    index cannot be sure of) every token is matched and a skipped block's braces are counted,
+    as before."""
+    from .adapters import saveindex
+
+    index = saveindex.of_bytes(data) if skip else None
+    if index is not None:
+        return _walk(data, index)
     reader = _Reader()
     path: list[str] = []
     pending: str | None = None

@@ -365,6 +365,29 @@ def line_matches(text: str, body: re.Pattern, indent: str, start: int = 0, end: 
     return out
 
 
+def line_search(text: str, body: re.Pattern, pattern: re.Pattern, start: int = 0,
+                end: int | None = None, indent: str = "") -> re.Match | None:
+    """``pattern.search(text, start, end)`` for a ``pattern`` that is ``^`` + ``body`` in
+    multiline mode, where ``body`` begins with ``indent`` and then a character that is neither
+    tab nor space: looked up among the lines with that indentation when the text has an index
+    (line_matches), searched for by the pattern otherwise."""
+    found = line_matches(text, body, indent, start, end, limit=1)
+    if found is None:
+        return pattern.search(text, start, len(text) if end is None else end)
+    return found[0] if found else None
+
+
+def brace_close(text: str, open_at: int) -> int | None:
+    """Where the ``}`` is that closes the ``{`` at ``open_at``, when the save's brace index
+    knows that brace; None when it does not (no index, a brace inside a string) and the caller
+    counts braces itself."""
+    index = saveindex.of(text)
+    if index is None or text[open_at:open_at + 1] != "{":
+        return None
+    end = index.closing(text, open_at)
+    return end - 1 if isinstance(end, int) else None
+
+
 _ASSIGNS_BLOCK = re.compile(r"[ \t]*=[ \t]*\{")
 
 

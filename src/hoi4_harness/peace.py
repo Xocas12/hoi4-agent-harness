@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import hooks, surrender
+from .adapters import savegame as sg
 from .event_steer import _Doc, _flat
 from .spirits import _children
 
@@ -141,11 +142,23 @@ class SaveFacts:
 def _section(text: str, key: str) -> str:
     """A top-level block's body: from ``key={`` at the start of a line to the next top-level key
     (a ``}`` at the start of a line is not enough: some nested lines start a column early)."""
-    m = re.search(rf"(?m)^{re.escape(key)}=\{{", text)
+    opener = re.escape(key) + r"=\{"
+    m = sg.line_search(text, re.compile(opener), re.compile("(?m)^" + opener))
     if not m:
         return ""
-    end = re.compile(r"(?m)^[a-z_]+=").search(text, m.end())
+    end = sg.line_search(text, _KEY_BODY, _KEY_LINE, m.end())
     return text[m.end():end.start() if end else len(text)]
+
+
+#: A line that starts a top-level entry, as a multiline pattern and from its first character
+#: (sg.line_search: with the save's line index only the lines at column 0 are tried, where the
+#: ``^`` pattern tries every line up to its match, #637).
+_KEY_LINE = re.compile(r"(?m)^[a-z_]+=")
+_KEY_BODY = re.compile(r"[a-z_]+=")
+_COUNTRIES_LINE = re.compile(r"(?m)^countries=\{")
+_COUNTRIES_BODY = re.compile(r"countries=\{")
+_CONFERENCE_LINE = re.compile(r"(?m)^peace_conference=\{")
+_CONFERENCE_BODY = re.compile(r"peace_conference=\{")
 
 
 def _block(text: str, start: int) -> str:
@@ -205,6 +218,32 @@ def _war(body: str) -> War | None:
 
 _STATE_LINE = re.compile(r'\n\t(?:(\d+)=\{|\t(owner|controller)="([A-Z0-9]{3})")')
 _COUNTRY_LINE = re.compile(r"\n\t(?:([A-Z][A-Z0-9]{2})=\{|\t(cores|claims)=\{([^}]*)\})")
+#: _COUNTRY_LINE's three kinds of line, each with all three groups so a match reads the same.
+_COUNTRY_HEAD = re.compile(r"\t([A-Z][A-Z0-9]{2})=\{()()")
+_COUNTRY_SETS = tuple(re.compile(rf"\n\t\t()({kind})=\{{([^}}]*)\}}") for kind in ("cores", "claims"))
+
+
+def _country_lines(text: str, start: int):
+    """``_COUNTRY_LINE.finditer(text, start)``. With the save's line index each kind of line
+    is found on its own (a country's first line among the lines one tab in, ``cores`` and
+    ``claims`` by their literal start) and they are put back in the order of the text, a match
+    that begins inside the one before it dropped as the single pattern would never see it:
+    that pattern is tried at every one of the three million lines one or more tabs in (#637)."""
+    heads = sg.line_matches(text, _COUNTRY_HEAD, "\t", start, lead=1)
+    if heads is None:
+        return _COUNTRY_LINE.finditer(text, start)
+    found = [(m.start() - 1, m) for m in heads]
+    for pattern in _COUNTRY_SETS:
+        found.extend((m.start(), m) for m in pattern.finditer(text, start))
+    found.sort(key=lambda pair: pair[0])
+    out, resume = [], start
+    for begin, m in found:
+        if begin >= resume:
+            out.append(m)
+            resume = m.end()
+    return out
+
+
 _WARGOAL = re.compile(r'wargoaldata_actor="([A-Z0-9]{3})"\s+wargoaldata_recipient="([A-Z0-9]{3})"'
                       r'(?:\s+states=\{([^}]*)\})?\s+type=([A-Za-z0-9_]+)')
 
@@ -216,7 +255,7 @@ def read_save(text: str) -> SaveFacts:
     facts = SaveFacts()
     m = re.search(r'(?m)^date="?([0-9.]+)', text)
     facts.date = m.group(1) if m else ""
-    m = re.search(r"(?m)^peace_conference=\{", text)
+    m = sg.line_search(text, _CONFERENCE_BODY, _CONFERENCE_LINE)
     facts.conference = _block(text, m.end() - 1).strip() if m else ""
     seen = set()
     for m in re.finditer(r"war_relation=\{", text):
@@ -239,8 +278,8 @@ def read_save(text: str) -> SaveFacts:
     # Not _section: a country block holds lines that start a column early (`}` at the start of
     # a line inside GER, 1.20 autosave of 1939), so the walk runs from ``countries={`` on; only
     # country blocks have ``cores``/``claims`` two tabs in.
-    start = re.search(r"(?m)^countries=\{", text)
-    for m in _COUNTRY_LINE.finditer(text, start.end() if start else 0):
+    start = sg.line_search(text, _COUNTRIES_BODY, _COUNTRIES_LINE)
+    for m in _country_lines(text, start.end() if start else 0):
         if m.group(1):
             tag = m.group(1)
         elif tag:
@@ -272,11 +311,11 @@ def saved_aims(text: str, tag: str) -> dict:
             state = m.group(1)
         elif state:
             out["states"][state] = float(m.group(2))
-    start = re.search(r"(?m)^countries=\{", text)
+    start = sg.line_search(text, _COUNTRIES_BODY, _COUNTRIES_LINE)
     country = re.compile(rf"\n\t(?:([A-Z][A-Z0-9]{{2}})=\{{|\t\t{re.escape(var)}_([a-z]+)=(-?[\d.]+)"
                          r"[ \t\r]*(?=\r?\n))", re.I)
     owner = None
-    end = re.compile(r"(?m)^[a-z_]+=").search(text, start.end()) if start else None
+    end = sg.line_search(text, _KEY_BODY, _KEY_LINE, start.end()) if start else None
     for m in country.finditer(text, start.end() if start else 0, end.start() if end else len(text)):
         if m.group(1):
             owner = m.group(1).upper()

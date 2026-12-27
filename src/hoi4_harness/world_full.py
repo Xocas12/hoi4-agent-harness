@@ -112,14 +112,6 @@ _AFTER_CHARACTERS_BODY = re.compile(_AFTER_CHARACTERS_LINE)
 _CHARACTER_ID = re.compile(r"\tid=\{ id=(\d+) type=73 \}[ \t]*$", re.M)
 
 
-def _first_line(text: str, body, pattern, start: int):
-    """The first line from ``start`` on that ``pattern`` (``^`` + ``body``, multiline) matches:
-    by the save's line index when it has one, else by the pattern's own search."""
-    found = sg.line_matches(text, body, "", start, limit=1)
-    if found is None:
-        return pattern.search(text, start)
-    return found[0] if found else None
-
 
 class Characters:
     """``character_manager`` of the save, indexed lazily: 370,000 lines in a 1936 save, of which a
@@ -139,7 +131,7 @@ class Characters:
         start, opened = found[0][0], found[0][1] + 1
         # the block ends where the next known top-level key starts (see _AFTER_COUNTRIES for why the
         # layout scan's own spans are not trusted); brace matching is the fallback
-        after = _first_line(text, _AFTER_CHARACTERS_BODY, _AFTER_CHARACTERS, opened)
+        after = sg.line_search(text, _AFTER_CHARACTERS_BODY, _AFTER_CHARACTERS, opened)
         end = after.start() if after else sg.matching_brace(text, opened - 1)
         self._start, self._end = start, end
         # ``^\t+id={ id=N type=73 }``: the id line of a character, with nothing but tabs before it
@@ -784,7 +776,7 @@ def _country_order(text: str) -> list[str]:
     if not containers:
         return []
     begin = containers[0][1] + 1
-    after = _first_line(text, _AFTER_COUNTRIES_BODY, _AFTER_COUNTRIES, begin)
+    after = sg.line_search(text, _AFTER_COUNTRIES_BODY, _AFTER_COUNTRIES, begin)
     end = after.start() if after else sg.matching_brace(text, begin - 1)
     first = re.compile(r"^([ \t]*)[A-Za-z0-9_\-]+[ \t]*=", re.M).search(text, begin)
     if not first:

@@ -106,6 +106,11 @@ def numbers(node) -> dict[str, float]:
 
 def close(text: str, open_at: int) -> int:
     """The index of the brace closing the one at ``open_at`` (the end of the text if none)."""
+    from .adapters import savegame as sg
+
+    known = sg.brace_close(text, open_at)        # #637: the save's brace index, when it has one
+    if known is not None:
+        return known
     depth = 0
     for m in _BRACE.finditer(text, open_at):
         tok = m.group()
@@ -120,8 +125,15 @@ def close(text: str, open_at: int) -> int:
 
 def find(text: str, key: str, indent: int, start: int = 0, end: int | None = None) -> tuple[int, int] | None:
     """``key={`` at the start of a line with ``indent`` tabs, in ``[start, end)``: (open, close)."""
-    pattern = re.compile(rf"(?m)^\t{{{indent}}}{re.escape(key)}=\{{")
-    m = pattern.search(text, start, len(text) if end is None else end)
+    from .adapters import savegame as sg
+
+    opener = rf"\t{{{indent}}}{re.escape(key)}=\{{"
+    pattern = re.compile("(?m)^" + opener)
+    if key and key[0] not in " \t":
+        # #637: only the lines with this indentation are tried, when the save has a line index
+        m = sg.line_search(text, re.compile(opener), pattern, start, end, indent="\t" * indent)
+    else:
+        m = pattern.search(text, start, len(text) if end is None else end)
     if m is None:
         return None
     brace = m.end() - 1
@@ -159,6 +171,8 @@ class Industry:
 
 _CACHE: dict[tuple, Industry] = {}
 _DATE = re.compile(r'(?m)^date="?([0-9.]+)')
+_COUNTRIES_LINE = re.compile(r"(?m)^countries=\{")
+_COUNTRIES_BODY = re.compile(r"countries=\{")
 
 
 def read(text: str, tag: str, key: tuple | None = None) -> Industry:
@@ -171,7 +185,9 @@ def read(text: str, tag: str, key: tuple | None = None) -> Industry:
         out.date = m.group(1)
     # The countries block is most of the save: its end is never looked for (7 s to match its
     # braces), only the country's own block after its start.
-    countries = re.search(r"(?m)^countries=\{", text)
+    from .adapters import savegame as sg
+
+    countries = sg.line_search(text, _COUNTRIES_BODY, _COUNTRIES_LINE)
     if countries is not None:
         own = find(text, tag, 1, countries.end())
         if own is not None:

@@ -33,9 +33,38 @@ class Idea:
     keys: tuple[str, ...] = ()
 
 
+#: The last catalogue read: (which files, as of when) -> ideas. The files are the game's and
+#: the mods'; reading them took 3.5 s of every tree build, log-only ones included (#637).
+_IDEAS_HELD: tuple | None = None
+
+
+def _signature(paths) -> tuple:
+    """Which versions of these files: path, modification time and size of each."""
+    out = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            out.append((str(path), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            out.append((str(path), None, None))
+    return tuple(out)
+
+
 def _ideas(index) -> dict[str, Idea]:
+    """Every idea and dynamic modifier of the playset, read once per version of its files."""
+    global _IDEAS_HELD
+    ideas = list(index.playset.layered("common/ideas"))
+    modifiers = list(index.playset.layered("common/dynamic_modifiers"))
+    key = (_signature(ideas), _signature(modifiers))
+    held = _IDEAS_HELD
+    if held is None or held[0] != key:
+        held = _IDEAS_HELD = (key, _read_ideas(ideas, modifiers))
+    return dict(held[1])
+
+
+def _read_ideas(ideas, modifiers) -> dict[str, Idea]:
     out: dict[str, Idea] = {}
-    for path in index.playset.layered("common/ideas"):
+    for path in ideas:
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
             doc = _Doc(text, strict=False)
@@ -52,7 +81,7 @@ def _ideas(index) -> dict[str, Idea]:
                             if body:
                                 parts.append(f"{key}: {body}")
                     out[ident] = Idea(ident, category, law, " | ".join(parts))
-    for path in index.playset.layered("common/dynamic_modifiers"):
+    for path in modifiers:
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
             doc = _Doc(text, strict=False)
