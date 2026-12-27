@@ -135,7 +135,7 @@ run yet.
 | A56 | Our raid completed (`raid_completed`) | save | wake | `projects_raids.detect_raids` (#855): type, target, outcome | partial: save, up to a month old |
 | A57 | We got raided (`got_raided`) | save | wake | `projects_raids.detect_raids` (#855): target, type, outcome; raider only when detected | partial: save, up to a month old |
 | A58 | Out of fuel: army, air, navy (`out_of_fuel`) | live | wake | daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer) | covered (the country's stock stands in for each army's) |
-| A59 | Admiral missing at a naval HQ (`headquarter_admiral`) | none | none | no route: 1.20 documentation has no trigger or variable for a naval headquarters or its admiral slot (`is_deployed` is a general's HQ) | gap (no route, round 2) |
+| A59 | Admiral missing at a naval HQ (`headquarter_admiral`) | save | wake | `hq_admiral_alert.detect` (a tree detector, `alerts.run`): a naval headquarters of ours without an admiral (`naval_headquarter_status.buildings` with no `navy_leader_building_module.character`) that the previous save did not have wakes "Alert strip: An admiral can be assigned to the naval headquarters: <province (state)>" (`alert_headquarter_admiral_instant`); view `naval_headquarters` (F31) lists them; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month late where the strip is live (live check open: no rig save has a headquarters without an admiral) |
 | A60 | Lack of power, energy (`lack_of_power`, Gotterdammerung) | live | wake | `country_watch.py`: `energy_ratio` daily -> wake under 100% and when it clears; energy on the Factories line | covered (rig drill 2026-12-27: the `cw` line expands live and the brief's Factories line read `energy 100% of demand (coal balance +181, 382 produced)`, then convoy danger 7%, mine danger 0%, trains 456; energy stayed at 100%, so the wake itself is test-only; owner to compare with the energy tooltip, #935) |
 | A61 | Faction can pick a goal (`faction_can_select_goal`) | save | pull | `faction_detail.py` | partial |
 | A62 | Imports not fulfilled (`TRADE_IMPORT_UNFULFILLED`) | save | pull | trade routes `world_file.py:545` | partial |
@@ -385,16 +385,16 @@ units, G 56 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere | Not applicable |
 |---|---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 39 | 8 | 0 | 0 |
+| A Alert strip | 68 | 21 | 40 | 7 | 0 | 0 |
 | B Notifications | 34 | 23 | 11 | 0 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 26 | 5 | 0 | 2 |
 | G Screens | 56 | 17 | 34 | 5 | 0 | 0 |
-| **All** | **251** | **95** | **133** | **21** | **0** | **2** |
+| **All** | **251** | **95** | **134** | **20** | **0** | **2** |
 
-Sensed at all: 228 of 251. Reaching the model at all: 228. Pushed or waking: 115.
+Sensed at all: 229 of 251. Reaching the model at all: 229. Pushed or waking: 116.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

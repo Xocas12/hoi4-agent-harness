@@ -637,11 +637,15 @@
   {
    "id": "A59",
    "item": "Admiral missing at a naval HQ (`headquarter_admiral`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no route: 1.20 documentation has no trigger or variable for a naval headquarters or its admiral slot (`is_deployed` is a general's HQ)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`hq_admiral_alert.detect` (a tree detector, `alerts.run`): a naval headquarters of ours without an admiral (`naval_headquarter_status.buildings` with no `navy_leader_building_module.character`) that the previous save did not have wakes \"Alert strip: An admiral can be assigned to the naval headquarters: <province (state)>\" (`alert_headquarter_admiral_instant`); view `naval_headquarters` (F31) lists them; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a59_hq_admiral_alert.py::test_a59_a_headquarters_without_an_admiral_wakes_with_the_alert_text",
+    "tests/test_a59_hq_admiral_alert.py::test_a59_a_new_headquarters_with_an_admiral_says_nothing",
+    "tests/test_a59_hq_admiral_alert.py::test_a59_another_countrys_headquarters_say_nothing"
+   ]
   },
   {
    "id": "A60",
