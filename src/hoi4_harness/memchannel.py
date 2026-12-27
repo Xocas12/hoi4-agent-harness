@@ -454,6 +454,14 @@ def rejected_beacon(report, slot: int) -> int | None:
     return None
 
 
+#: How long a locate waits for another process's locate of the same game (the lock) before it
+#: scans on its own. P9's full passes took 200-354 s, past the old 180 s, so three responders
+#: scanned 40 GB each at once. A holder that exits, crashes or fails releases the lock at once
+#: (the OS drops a dead process's file lock; a failed locate releases it in ``finally``), so a
+#: longer wait never outlasts the holder (#1145).
+LOCK_WAIT_S = 900.0
+
+
 class CellCache:
     """``<dir>/memcells-<pid>-<create_time>.json``: the cells a locate found, by slot, so every
     LiveLink and every restarted harness on the same game loads them (about 1 ms, then the
@@ -474,15 +482,34 @@ class CellCache:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 
-    def save(self, found: dict[int, Cells], drop: Iterable[int] = (), t: float = 0.0) -> None:
+    def load_rejected(self) -> dict[int, tuple[float, str, int | None]]:
+        """The slots the last locate of this game rejected: (time, why, beacon or None) (#1145).
+        A responder that waited for that locate takes its answer instead of scanning again."""
+        if self.path is None:
+            return {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return {int(s): (float(r["t"]), str(r["why"]), None if r.get("at") is None else int(r["at"]))
+                    for s, r in (data.get("rejected") or {}).items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    def save(self, found: dict[int, Cells], drop: Iterable[int] = (), t: float = 0.0,
+             rejected: dict[int, tuple[str, int | None]] | None = None) -> None:
         if self.path is None:
             return
         have = self.load()
+        refused = {s: {"t": r[0], "why": r[1], "at": r[2]} for s, r in self.load_rejected().items()}
         for slot in drop:
             have.pop(slot, None)
         have.update(found)
+        for slot in found:
+            refused.pop(slot, None)
+        for slot, (why, at) in (rejected or {}).items():
+            refused[slot] = {"t": t, "why": why, "at": at}
         body = {"slots": {str(s): c.to_json() for s, c in sorted(have.items())},
-                "scale": next((c.scale for c in have.values()), None), "t": t}
+                "scale": next((c.scale for c in have.values()), None), "t": t,
+                "rejected": {str(s): r for s, r in sorted(refused.items())}}
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(body, indent=1), encoding="utf-8")
@@ -661,7 +688,7 @@ class Locator:
     def __init__(self, mem: ProcessMemory, *, cache_dir: Path | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  threaded: bool = False, note: Callable[..., None] | None = None,
-                 lock_wait_s: float = 180.0, move_wait_s: float = 6.0,
+                 lock_wait_s: float = LOCK_WAIT_S, move_wait_s: float = 6.0,
                  set_priority: Callable[[int], None] | None = None, slots: Iterable[int] | None = None,
                  isolated: bool | None = None):
         self.mem = mem
@@ -883,6 +910,20 @@ class Locator:
                     self.cache_loads += 1
                     self.done_t = self.clock()
                 return
+            # #1145: or it rejected the slot that asked: the same pass again would read the same
+            # memory and reject it the same way; take that answer (its retry goes near the beacon)
+            refused = self.cache.load_rejected().get(need) if need is not None and near is None else None
+            if refused is not None and refused[0] > floor:
+                with self._mutex:
+                    self.found.update(fresh)
+                    self.found.pop(need, None)
+                    self.rejected[need] = (self.clock(), refused[1])
+                    if refused[2] is not None:
+                        self.rejected_at[need] = refused[2]
+                    self.cache_loads += 1
+                    self.done_t = self.clock()
+                self.note("locate_shared_reject", slot=need, why=refused[1])
+                return
             report = varnodes.locate_mailboxes(
                 mem, slots, near=near, clock=self.clock, sleep=self.sleep,
                 move_wait_s=self.move_wait_s, note=self.note, stop_for=stop_for)
@@ -918,7 +959,9 @@ class Locator:
             self.note("locate", near=hex(near) if near else None, **summary)
             if lock is not None:
                 try:
-                    self.cache.save(report.cells, drop=report.rejected, t=now)
+                    self.cache.save(report.cells, drop=report.rejected, t=now,
+                                    rejected={s: (why, rejected_beacon(report, s))
+                                              for s, why in report.rejected.items()})
                 except OSError as exc:
                     self.note("cache_save_failed", why=f"{type(exc).__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 - a failed locate is a backoff, never a crash
@@ -1879,7 +1922,8 @@ class Session:
     def __init__(self, mem: ProcessMemory, tags: Sequence[str], log: Callable[[], list[str]],
                  mod_dir: Path | None, run_dir: Path | None, *, clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, cache_dir: Path | None = None,
-                 threaded: bool = False, rng: random.Random | None = None, index=None, **kw):
+                 threaded: bool = False, rng: random.Random | None = None, index=None,
+                 peers: Sequence[str] = (), **kw):
         self.mem = mem
         #: The playset index: names in an order (a state, a region) are resolved with it before
         #: encoding (mb_ops.normalise_order, #349). Delivery sets it when it has one.
@@ -1912,7 +1956,10 @@ class Session:
             modgen.load_slot_tags(Path(mod_dir))
         self.locator = Locator(mem, cache_dir=cache_dir if cache_dir is not None else run_dir,
                                clock=clock, sleep=sleep, threaded=threaded, note=note,
-                               slots=[s for t in tags if (s := modgen.mb_slot(t))])
+                               # #1145: the session's other LLM countries too (``peers``), so the
+                               # first pass confirms every slot of the game and the other
+                               # responders attach from its cache instead of scanning again
+                               slots=[s for t in [*tags, *peers] if (s := modgen.mb_slot(t))])
         self.channels = {t.upper(): MemChannel(mem, t, self.fanout.reader(t), run_dir, clock=clock,
                                                sleep=sleep, locator=self.locator, rng=rng, **kw)
                          for t in tags}

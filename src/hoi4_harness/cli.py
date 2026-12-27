@@ -1345,8 +1345,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 clock.save(run_dir, cache=_cache_stats())
             say(line)
 
+        from .debrief import session_tags
+
+        # #1145: the session's other LLM countries, so one locate per game finds every slot
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
-                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=link_say).start()
+                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=link_say,
+                        peers=session_tags(Path(run_dir).parent)).start()
         clock.mark("live link")
     delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
                               enabled=bool(args.live_channel), run_dir=run_dir, log=say,
