@@ -1,0 +1,14 @@
+# LLM Bridge -- the daily bombing sweep (#829, scripted_effects/llm_bridge_bombing.txt).
+# on_daily: common/on_actions/_documentation.md:9, ROOT the ticking country, once per country a
+# day. Several files may define the same on_action; the game runs every block.
+#   llm_bridge_is_harness: scripted_triggers/llm_bridge_triggers.txt
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_bomb_sweep = yes
+			}
+		}
+	}
+}
