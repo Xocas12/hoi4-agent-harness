@@ -829,6 +829,8 @@ class Responder:
         #: quick and speak turn looks first at what the conversation names (prelook.py).
         self.live_sight = None
         self._turn_looks = threading.local()
+        #: Live answers kept while the game stands at their hour (#816), for the next turn's looks.
+        self._look_memo = prelook.LookMemo(self._log_hour)
         if live:
             from . import world_sight
 
@@ -885,8 +887,12 @@ class Responder:
                                        "--live-channel): the screens are as of the newest save",
                                 "hint": "look view=state id=<state> or view=country id=<TAG>"}
                     # the model's own look: under a clock hold the game runs for it (#545)
-                    return self.live_sight.look(ident, fallback=self._bounded_screen_lookup,
-                                                facets=facets, peek=True)
+                    out = self.live_sight.look(ident, fallback=self._bounded_screen_lookup,
+                                               facets=facets, peek=True)
+                    if not facets:
+                        self._look_memo.take(out)      # whole rows only (#816)
+                    self._mark_tool_look(ident, out)
+                    return out
                 return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
         self.chat_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan, look_fn=look,
@@ -2257,8 +2263,23 @@ class Responder:
         today = self._now_date()
         lines = [f"- {f'[{m.date}] ' if m.date else ''}{self._label(m.frm)} wrote to "
                  f"{'you' if m.to == self.tag else self._label(m.to)}: {m.text}" for m in waking]
+        looks_began = time.time()
         looked = self._look_first("chat", [m.text for m in visible[-prelook.THREAD_LINES:]]
                                   + [m.text for m in waking])
+        looks_s = time.time() - looks_began
+        if "person" not in senders and self._person_came():
+            # #816: a turn answering only other LLM countries gives way, before its model call, to
+            # a line from the person that came in during its looks: those lines stay unread and
+            # the next turn (a poll later) answers the person and them together.
+            self._turn_looks.now = None
+            self._log(f"responder {self.tag}: a line from the person came in; the turn for "
+                      f"{', '.join(senders)} waits for the next one")
+            self.mark("chat_yield", to=senders, looks_s=round(looks_s, 2))
+            return None
+        stamps = [m.ts for m in waking if getattr(m, "ts", 0)]
+        self._turn_looks.stages = {
+            "pickup_s": round(max(0.0, looks_began - min(stamps)), 2) if stamps else None,
+            "looks_s": round(looks_s, 2)}
         head = (
             f"New messages for {self.tag}. {_today_line(today)}\n" + "\n".join(lines)
             + (f"\n\n{looked}" if looked else "")
@@ -2276,6 +2297,35 @@ class Responder:
         finally:
             self._in_chat, self._chat_senders = False, ()
             self._turn_looks.now = None        # a later plan job's lines are not this turn's
+            self._turn_looks.stages = None
+
+    def _mark_tool_look(self, ident, out) -> None:
+        """A ``tool_look`` timeline row for the model's own ``look view=now`` (#816): which
+        states and country it asked for, whether the answer was live, and its as-of. The
+        grader counts these with the turn's own looks (#565); chat.out is not always the log
+        (a restarted responder's console goes elsewhere)."""
+        try:
+            kind, target, _error = self.live_sight.resolve(ident)
+        except Exception:  # noqa: BLE001 - a mark is a note
+            kind, target = None, None
+        states = [int(x) for x in target] if kind == "states" and isinstance(target, list) else []
+        if kind == "list" and isinstance(target, dict):
+            states = [int(x) for x in target.get("states") or ()]
+        country = target if kind == "country" and isinstance(target, str) else None
+        out = out if isinstance(out, dict) else {}
+        try:
+            self.mark("tool_look", ident=str(ident)[:120], states=states[:40], country=country,
+                      live=out.get("live") is not False and "error" not in out,
+                      as_of=str(out.get("as_of") or out.get("error") or "")[:120])
+        except Exception:  # noqa: BLE001 - a mark is a note
+            pass
+
+    def _person_came(self) -> bool:
+        """A line from the person waits unread now (#816)."""
+        try:
+            return any(m.frm == "person" for m in self.chat.wakes(policy=self.policy))
+        except (AttributeError, OSError, TypeError):
+            return False
 
     def _answer_first(self, waking) -> str:
         """The end of a chat or quick prompt (#363): the line to answer, quoted last, so the
@@ -2624,7 +2674,8 @@ class Responder:
         thread keeps them until its next turn. Logged with the seconds it added."""
         looks = prelook.TurnLooks(self.live_sight, self.tag,
                                   index=getattr(self.live_sight, "index", None),
-                                  fallback=self._screen_lookup)
+                                  fallback=self._screen_lookup,
+                                  memo=getattr(self, "_look_memo", None))
         self._turn_looks.now = looks
         if self.live_sight is None:
             return ""
@@ -3024,6 +3075,12 @@ class Responder:
             return PATIENT_CAP_S - 2.0 - (waited if waited is not None else time.monotonic() - began)
 
         late = "person" in senders and left() < self.quick_deadline_s + 5.0
+        stages = getattr(self._turn_looks, "stages", None)
+
+        def stage(name: str, seconds) -> None:
+            # #816: where the turn's time went, for the chat_reply row
+            if stages is not None and isinstance(seconds, (int, float)):
+                stages[name] = round(stages.get(name, 0.0) + float(seconds), 2)
 
         to = senders[0] if senders else "global"
         if senders:
@@ -3041,9 +3098,11 @@ class Responder:
                 with self._turn_lock("chat"):
                     tree = self._tree_text("chat")
                     prompt = head + ("\n\n" + tree if tree else "") + tail
+                    stage("prompt_s", time.monotonic() - began)
                     reply = self.chat_session.ask(
                         prompt, images, deadline_s=min(self.chat_deadline_s,
                                                        max(5.0, left() - self.quick_deadline_s)))
+                    stage("model_s", getattr(reply, "elapsed_s", None))
                 self._tier_after("chat", reply)
             except _Late:
                 reply = None
@@ -3073,6 +3132,9 @@ class Responder:
                 # first, and goes through the initiative's budget like a speak turn's (#323).
                 # No time to send a line back to the model: a repeat is cut down instead (#350).
                 can_fix = left() > self.quick_deadline_s + 5.0
+                if can_fix and "person" not in senders and self._person_came():
+                    # #816: no second model round for another LLM country while the person waits
+                    can_fix = False
                 facts = self._facts.get("chat")
                 result.sent, result.refused = self._send_own(answer.get("messages"), senders,
                                                              final=not can_fix, reply_ids=reply_ids,
@@ -3091,8 +3153,10 @@ class Responder:
                 # Past the bound a quick turn still gets its whole deadline while the person's
                 # wait is under PATIENT_CAP_S (#423): 10 s on a loaded PC timed out every time.
                 quick_s = max(QUICK_MIN_S, min(self.quick_deadline_s, max(left(), patience())))
+                quick_began = time.monotonic()
                 sent, refused = self._quick_turn(head, owed, quick_s, focus=focus,
                                                  reply_ids=reply_ids)
+                stage("quick_s", time.monotonic() - quick_began)
                 result.sent += sent
                 result.refused += refused
             self._answer_missed(head, waking, result, reply_ids, left)
@@ -3155,10 +3219,29 @@ class Responder:
         for sent in result.sent:
             self._log(f"{self.tag} -> {sent.message.to}: {sent.message.text}")
         self.mark("chat_reply", to=senders, path="quick" if result.timed_out or answer is None else "chat",
-                  waited_s=waited, turn_s=turn_s, sent=len(result.sent))
+                  waited_s=waited, turn_s=turn_s, sent=len(result.sent),
+                  **({"stages": self._stages_row(stages, turn_s, waking, result)}
+                     if stages is not None else {}))
         if answer is not None:
             self._after_reply(answer, senders, kind, result)
         return result
+
+    @staticmethod
+    def _stages_row(stages: dict, turn_s: float, waking, result: TurnResult) -> dict:
+        """The chat_reply row's ``stages`` (#816): pickup (the oldest waking line to the looks'
+        start), looks, prompt (the turn's start to the chat model's call), model (the chat
+        model's call), quick (a quick turn, its model included), checks (the rest of the turn:
+        the line checks and send-backs, the post) and first_line_s (the oldest waking line to
+        the turn's first line out)."""
+        row = dict(stages)
+        spent = sum(row.get(k) or 0.0 for k in ("prompt_s", "model_s", "quick_s"))
+        row["checks_s"] = round(max(0.0, turn_s - spent), 2)
+        stamps = [m.ts for m in waking or () if getattr(m, "ts", 0)]
+        posted = [getattr(s.message, "ts", None) for s in result.sent]
+        posted = [t for t in posted if isinstance(t, (int, float))]
+        if stamps and posted:
+            row["first_line_s"] = round(min(posted) - min(stamps), 2)
+        return row
 
     def _answer_missed(self, head: str, waking, result: TurnResult, reply_ids, left) -> None:
         """With two or more of the person's lines owed, the ones the turn's lines left unanswered

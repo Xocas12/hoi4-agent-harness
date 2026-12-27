@@ -47,6 +47,11 @@ DLL_ACK = re.compile(r"LLMB\|v5\|dll\|ack\|(?P<body>.*)")
 HOLD_SLACK_HOURS = 24
 #: #564: an apply phase with this many orders or more must take under APPLY_MAX_S of wall time.
 APPLY_MIN_ORDERS, APPLY_MAX_S = 20, 15.0
+#: #816: seconds from a person's chat line to the first reply to it (``reply_to``), the median
+#: and the longest. The longest is the responder's stated bound (responder.REPLY_BOUND_S).
+CHAT_MEDIAN_TARGET_S, CHAT_MAX_TARGET_S = 15.0, 60.0
+#: The stages a chat turn's timeline row records (responder._stages_row), in the order they run.
+CHAT_STAGES = ("pickup_s", "looks_s", "prompt_s", "model_s", "quick_s", "checks_s")
 #: Words of a person's line that asks for quiet (#482, #388, #397).
 QUIET = re.compile(r"\b(hold off|quiet|stop (messag|writ|talk)|don'?t (message|write)|leave me alone|"
                    r"no more messages|shush|shut up)\b", re.I)
@@ -791,6 +796,59 @@ def _fallbacks(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, PASS, ev)
 
 
+def chat_latency(chat: list[dict]) -> tuple[list[float], int]:
+    """``(seconds, unanswered)``: for each person line, the seconds to the first line any LLM
+    country sent marked as the reply to it (``reply_to``), and how many lines got none."""
+    asked = {m.get("id"): m for m in chat if m.get("from") == "person" and m.get("id") is not None}
+    first: dict = {}
+    for m in chat:
+        rid = m.get("reply_to")
+        if m.get("from") == "person" or rid not in asked:
+            continue
+        took = float(m.get("ts") or 0) - float(asked[rid].get("ts") or 0)
+        if took >= 0 and (rid not in first or took < first[rid]):
+            first[rid] = took
+    return sorted(first.values()), len(asked) - len(first)
+
+
+def _median(xs: list[float]) -> float:
+    xs = sorted(xs)
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+
+
+def _p90(xs: list[float]) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))]
+
+
+@clause("#816", f"a person's chat line gets its first reply within a median of "
+                f"{CHAT_MEDIAN_TARGET_S:.0f} s and at most {CHAT_MAX_TARGET_S:.0f} s")
+def _chat_latency(r: Run, ident: str, title: str) -> Result:
+    took, unanswered = chat_latency(r.chat())
+    if not took:
+        return Result(ident, title, NOT_EXERCISED, ["no person line with a reply in chat.jsonl"])
+    med, worst = _median(took), max(took)
+    ev = [f"{len(took)} person lines answered ({unanswered} not): first reply median {med:.1f} s, "
+          f"p90 {_p90(took):.1f} s, max {worst:.1f} s (targets: median {CHAT_MEDIAN_TARGET_S:.0f} s, "
+          f"max {CHAT_MAX_TARGET_S:.0f} s)"]
+    # Where the time went, from the chat turns' timeline rows (#816; older runs have no stages).
+    rows = [row.get("stages") for t in r.tags() for row in r.rows(t, "timeline.jsonl")
+            if row.get("kind") == "chat_reply" and "person" in (row.get("to") or ())
+            and isinstance(row.get("stages"), dict)]
+    if rows:
+        parts = []
+        for name in CHAT_STAGES:
+            xs = [float(x[name]) for x in rows if isinstance(x.get(name), (int, float))]
+            if xs:
+                parts.append(f"{name[:-2]} {_median(xs):.1f}/{_p90(xs):.1f}")
+        ev.append(f"stages over {len(rows)} turns, median/p90 s: " + ", ".join(parts))
+    slow = [f"{s:.1f} s" for s in took if s > CHAT_MAX_TARGET_S]
+    ok = med <= CHAT_MEDIAN_TARGET_S and not slow
+    return Result(ident, title, PASS if ok else FAIL, ev + (_cap(["over the max: " + ", ".join(slow)])
+                                                           if slow else []))
+
+
 @clause("#482c", "a person's request for quiet holds for the real minutes asked")
 def _quiet(r: Run, ident: str, title: str) -> Result:
     asks = [m for m in _person_lines(r) if QUIET.search(m.get("text", ""))]
@@ -818,14 +876,21 @@ def _looks(r: Run) -> list[tuple[str, int, str]]:
     return [(t, i, s) for t in r.tags() for i, s in enumerate(r.chat_out(t)) if "chat looks (" in s]
 
 
-@clause("#545", "a chat look during a clock hold is answered (newest save with its as-of, or live)")
-def _hold_looks(r: Run, ident: str, title: str) -> Result:
+def _look_rows(r: Run, kinds=("looks",)) -> list[tuple[str, dict]]:
+    """``(tag, row)`` of the turns' look rows in timeline.jsonl (``looks``: a chat, quick or speak
+    turn's looks; ``tool_look``: the model's own ``look view=now``, #816)."""
+    return [(t, row) for t in r.tags() for row in r.rows(t, "timeline.jsonl")
+            if row.get("kind") in kinds]
+
+
+def _hold_looks_chat_out(r: Run, ident: str, title: str) -> Result:
+    """#545 for a run whose timeline has no looks rows (before #496 wrote them): chat.out's lines,
+    which carry no time, so any look with a part left unanswered fails."""
     looks = _looks(r)
     if not looks:
-        return Result(ident, title, NOT_EXERCISED, ["no chat looks line in chat.out"])
+        return Result(ident, title, NOT_EXERCISED, ["no looks row in timeline.jsonl and no chat looks "
+                                                    "line in chat.out"])
     paused = [s for _t, _i, s in looks if "game paused" in s and "not live" in s]
-    # chat.out lines carry no time, so a look is not tied to a hold here: any look with a part
-    # left unanswered ("missed: ... could not run") fails, whatever the reason given.
     missed = [s for _t, _i, s in looks if "missed:" in s and s not in paused]
     ev = [f"{len(looks)} chat looks lines, {len(paused)} refused with 'game paused', "
           f"{len(missed)} with another part missed",
@@ -835,15 +900,68 @@ def _hold_looks(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, PASS, ev)
 
 
+def _in_hold(holds: list[tuple[float, float]], ts: float) -> bool:
+    return any(begin <= ts <= end for begin, end in holds)
+
+
+@clause("#545", "a chat look during a clock hold is answered (newest save with its as-of, or live)")
+def _hold_looks(r: Run, ident: str, title: str) -> Result:
+    """A look made while a harness clock hold has the game paused may let the game run (a peek):
+    it must come back live, or with the newest save and its date. A look made while the PERSON
+    has the game paused is not the harness's to unpause (the person's game, #816): it is answered
+    from the newest save with that save's date, which is right; one with nothing at all is listed
+    for a person to read. The holds come from every LLM country's clock_hold rows."""
+    rows = [(t, row) for t, row in _look_rows(r) if row.get("role") in ("chat", "quick", "speak")]
+    if not rows:
+        return _hold_looks_chat_out(r, ident, title)
+    holds = [(h["begin"], h.get("end") or h.get("apply") or h["begin"])
+             for t in r.tags() for h in _holds_of(r, t)]
+    held_bad, paused_save, paused_none, held_n = [], 0, [], 0
+    for tag, row in rows:
+        looks = row.get("looks") or []
+        if not looks:
+            continue
+        held = _in_hold(holds, float(row.get("ts") or 0))
+        held_n += held
+        for look in looks:
+            if look.get("live"):
+                continue
+            as_of = str(look.get("as_of") or "")
+            answered = not as_of.startswith("nothing")
+            line = f"{tag} {row.get('date')} {look.get('what')}: {as_of[:70]}"
+            if held and not answered:
+                held_bad.append(line)
+            elif not held and answered:
+                paused_save += 1
+            elif not held:
+                paused_none.append(line)
+    ev = [f"{len(rows)} turns with looks, {held_n} during a clock hold; outside the holds "
+          f"(the person's pause, a channel not ready) {paused_save} looks answered from the newest "
+          f"save with its date, {len(paused_none)} with nothing"]
+    if held_bad:
+        return Result(ident, title, FAIL, ev + ["during a hold, no answer:"] + _cap(held_bad, 4))
+    if paused_none:
+        return Result(ident, title, MANUAL, ev + ["outside the holds, nothing shown (a person reads "
+                                                  "whether the save had it):"] + _cap(paused_none, 4))
+    return Result(ident, title, PASS, ev)
+
+
 @clause("#565", "'who holds Paris now?' looks at state 16 and names its controller")
 def _paris(r: Run, ident: str, title: str) -> Result:
     asks = [m for m in _person_lines(r) if re.search(r"\bparis\b", m.get("text", ""), re.I)]
     if not asks:
         return Result(ident, title, NOT_EXERCISED, ["no person line about Paris"])
     looked = [s for _t, _i, s in _looks(r) if re.search(r"states [\d, ]*\b16\b", s)]
+    # #816: the turns' looks and the model's own look tool calls from timeline.jsonl too: a
+    # restarted responder's console is not chat.out, and the model's own looks were never counted
+    turns = [row for _t, row in _look_rows(r) if any(
+        re.search(r"states [\d, ]*\b16\b", str(look.get("what"))) for look in row.get("looks") or [])]
+    tools = [row for _t, row in _look_rows(r, ("tool_look",)) if 16 in (row.get("states") or [])]
     replies = {m.get("reply_to"): m for m in r.chat() if m.get("from") != "person"}
     named = [replies[a["id"]].get("text", "")[:120] for a in asks if a.get("id") in replies]
-    ev = [f"{len(asks)} Paris question(s); {len(looked)} chat look(s) including state 16"] + _cap(named, 2)
+    ev = [f"{len(asks)} Paris question(s); {len(looked)} chat.out look line(s), {len(turns)} turn "
+          f"look row(s) and {len(tools)} look tool call(s) including state 16"] + _cap(named, 2)
+    looked = looked or turns or tools
     if not (looked and named):
         return Result(ident, title, FAIL, ev)
     # The reply's controller is read against the game by the person: the run's files do not say
