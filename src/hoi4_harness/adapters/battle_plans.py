@@ -195,7 +195,10 @@ def plan_offensive(layer: MapLayer, call: ActionCall, state: GameState, coordina
     for sid in via:
         _state_provinces(layer, sid)
     there = forces.get(dst)
-    if there is None or not (there.foe > 0 or there.controller not in (None, own_tag)):
+    from ..micro.foe_sight import present
+
+    # #1150: an enemy count no one can see (None) still means enemies are there
+    if there is None or not (present(there) or there.controller not in (None, own_tag)):
         raise OrderRefused(f"nothing hostile is shown in state {dst} (no enemy division, not "
                            "enemy-controlled): an offensive goes against the enemy")
     chain = [src, *via, dst]

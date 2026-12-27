@@ -123,7 +123,19 @@ llm_bridge_emit_front = {
 					limit = { NOT = { is_fully_controlled_by = CONTROLLER } }
 					set_temp_variable = { llmb_f_cont = 1 }
 				}
-				log = "LLMB|v5|div|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|own=[?llmb_f_own]|own_weak=[?llmb_f_own_weak]|foe=[?llmb_f_foe]|foe_weak=[?llmb_f_foe_weak]|owner=[THIS.Owner.GetTag]|core=[?llmb_f_core]|cont=[?llmb_f_cont]"
+				# #1150: the enemy divisions a player sees, on the border with our states
+				# (llm_bridge_border_count.txt); -1 where it is not counted.
+				set_temp_variable = { llmb_f_bmax = -1 }
+				set_temp_variable = { llmb_f_bsum = -1 }
+				set_temp_variable = { llmb_f_bcap = 0 }
+				if = {
+					limit = {
+						CONTROLLER = { has_war_with = ROOT }
+						check_variable = { llmb_f_foe > 0 }
+					}
+					llm_bridge_border_count = yes
+				}
+				log = "LLMB|v5|div|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|own=[?llmb_f_own]|own_weak=[?llmb_f_own_weak]|foe=[?llmb_f_foe]|foe_weak=[?llmb_f_foe_weak]|owner=[THIS.Owner.GetTag]|core=[?llmb_f_core]|cont=[?llmb_f_cont]|bfoe=[?llmb_f_bmax]|bsum=[?llmb_f_bsum]|bcap=[?llmb_f_bcap]"
 			}
 		}
 	}
