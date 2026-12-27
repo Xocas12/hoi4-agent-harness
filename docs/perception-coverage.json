@@ -1562,11 +1562,14 @@
   {
    "id": "D23",
    "item": "Strategic locations: the province icon and the building limits they raise",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "files",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`strategic_locations.py` view `strategic_locations`: each location (natural harbour, defensive chokepoint, defensible coastline, favourable approach) with its province, state and the max building levels it raises, from `common/strategic_locations` and the states' `strategic_province_location` in `history/states` (24 in 15 states in 1.20; no vanilla event or focus adds one later, so the files are the map); the icon is on every province, so no fog applies; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_d23_strategic_locations.py::test_d23_the_view_names_each_location_its_province_state_and_the_limits_it_raises",
+    "tests/test_d23_strategic_locations.py::test_d23_one_state_and_a_state_without_any"
+   ]
   },
   {
    "id": "D24",
@@ -2059,20 +2062,25 @@
   {
    "id": "F31",
    "item": "Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`naval_hq.py` view `naval_headquarters`: our headquarters from `naval_headquarter_status` (province, state, region), the admiral (`air_navy.read_admirals`), the task forces whose `naval_headquarter` names it, and the reach (its region and two rings, NAVAL_HEADQUARTER_ADJACENCY = 2); another country's roster refused; A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f31_the_roster_names_where_the_headquarters_stands_its_admiral_and_its_task_forces",
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f31_another_country_is_refused"
+   ]
   },
   {
    "id": "F32",
    "item": "Ship repair queue and repair priority",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`naval_hq.py` view `ship_repairs`: each naval base's dockyard repair priority (NAVY_DOCKYARD_REPAIR_POLICY_0..3; a base the save writes without one is on the default, which the save does not name) and the ships repairing there with class, task force and strength (`strategic_navy.naval_base.<province>.ships_in_repair`); ship names are not read; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f32_the_repair_queue_lists_each_bases_priority_and_the_ships_repairing"
+   ]
   },
   {
    "id": "G1",
