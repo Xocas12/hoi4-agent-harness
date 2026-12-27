@@ -138,7 +138,7 @@ run yet.
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
 | A66 | Losing trains (`ALERT_LOSING_TRAINS`) | live | wake | `country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops | covered (rig drill 2026-12-27: `trains=454` then `456` read live for GER; owner to compare with the logistics screen's train count, #935) |
 | A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a refused request, docking, air access and licence requests fire no hook |
-| A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | none | none | not built: the save's battle plans against the armies assigned to them would show it (`armies_view.py` reads the theatres and their orders); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | save | wake | `armies_view.detect_empty_plans` (a tree detector, `alerts.run`): a front or offensive of one of our armies with no division scheduled on it (`order_instance` without `scheduled_member`) wakes "Alert strip: Battle plans without divisions: <army>: <order> ..."; view `armies` lists them under `plans_without_divisions`. Fallback lines are left out (they hold no divisions until used: 18 of 18 on the 1944-12 rig save). No script trigger reads a battle plan, so the save is the only route; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month late where the icon is live |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
 
@@ -174,7 +174,7 @@ run yet.
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
-| B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | none | none | not read: no reader of a leader's wounded, ill or captured state (`NOTIFICATION_OUR_GENERAL_*`, `NOTIFICATION_WE_CAPTURED_GENERAL`, `unitleaderwindow.gui capturedarmyleaderwindow`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | live | wake | `generals_watch.py`: mod `llm_bridge_generals.txt` daily (`gn` per army leader with the `wounded` or `sick` trait or `is_general_captured`, `gnby` per captor from `has_any_general_captured_by`, `gncap` for enemy generals we hold) -> `responder.line_alerts` wakes: wounded, fallen ill, captured (captor named when it settles), released, an enemy general captured (named only when no other country holds that country's generals); recovery as a note; the captured generals window as view `captured_generals`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; whether a captured general is still in its owner's `every_army_leader` and `[THIS.GetName]` expands there is unseen) |
 | B32 | Doctrine milestone or mastery reward unlocked (notification) | none | none | the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | B33 | A focus completed for us by another country (`notifications/externally_completed_focus.gui`) | none | none | not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | none | none | not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
@@ -228,7 +228,7 @@ run yet.
 | D21 | Resistance and compliance of our occupied states | live | pull | sights `res`, `comp` (controller only) | covered |
 | D22 | Operative networks per state | save | pull | `world_full.read_networks` | partial |
 | D23 | Strategic locations: the province icon and the building limits they raise | none | none | not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| D24 | Allied battle plans on the map (the allied plans toggle) | none | none | not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| D24 | Allied battle plans on the map (the allied plans toggle) | save | pull | `armies_view.py` view `allied_plans`: each faction partner's front lines, offensive arrows and fallback lines from its `theatres` in the save, whom they face and the states they run between; no army names, commanders or division counts (the toggle draws lines), a country outside the faction refused; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old where the toggle is live |
 
 ## E. Other countries' states, as the map and intel views show them (owner priority)
 
@@ -291,7 +291,7 @@ run yet.
 
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
-| G1 | Ruling party, popularities, elections | save | pull | `world_full.read_politics` | partial |
+| G1 | Ruling party, popularities, elections | live | wake | `party_watch.py`: mod `llm_bridge_party_watch.txt` `pw` (party_popularity_100 per ideology, has_government, days_until_next_election) daily on change for majors, neighbours, enemies and faction members -> view `parties` with next election date; wake (major) or note on a government change, a non-ruling party past 50%, an election; other countries from the save via `world_full.read_politics` (view `politics`). Fog: none, the pie and ruling party show at any intel (INTEL_TO_SHOW_IDEAS 0) | partial: four vanilla ideologies only; countries outside the watch list are monthly from the save; the `pw` line is not yet seen live |
 | G2 | Laws in force | save | pull | `read_politics` | partial |
 | G3 | Laws that can be taken, with costs | live | pull | `picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs | covered (rig drill 2026-12-27: the `pick` law lines and `pickend` expand live; owner to compare with the politics screen, #851; costs are base costs, no cost_factor) |
 | G4 | Advisors hired, with traits | save | pull | `leader_info.py` | partial |
@@ -371,16 +371,16 @@ units, G 53 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 38 | 9 | 0 |
-| B Notifications | 34 | 21 | 9 | 4 | 0 |
+| A Alert strip | 68 | 21 | 39 | 8 | 0 |
+| B Notifications | 34 | 22 | 9 | 3 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
-| D Map, own | 24 | 8 | 12 | 4 | 0 |
+| D Map, own | 24 | 8 | 13 | 3 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **92** | **121** | **30** | **0** |
+| **All** | **243** | **93** | **123** | **27** | **0** |
 
-Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 109.
+Sensed at all: 216 of 243. Reaching the model at all: 216. Pushed or waking: 112.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

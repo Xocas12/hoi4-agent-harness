@@ -1,0 +1,68 @@
+# LLM Bridge -- the party watch (G1): the political pie chart of the countries a human player of the
+# harness country keeps an eye on, once a game day, logged only when it changed.
+#
+# The diplomacy screen draws any country's party popularity pie, ruling party and elections at every
+# intel level (interface/countrydiplomacyview.gui: political_pie_chart and ruling_party_info sit in
+# diplomacy_tab_top, outside the intel ledger tab; INTEL_TO_SHOW_IDEAS = { 0.0 ... }, 00_defines.lua).
+# The save shows the same once a month; this line keeps it current for the countries that matter:
+# the majors, the neighbours, the enemies and the faction members of the harness country.
+#
+#   LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=1|d=52|c=8|f=11|n=29|el=412
+#
+#   rul: the ruling party's ideology, 1 democratic, 2 communism, 3 fascism, 4 neutrality, 0 other
+#   d c f n: party_popularity_100@<ideology>, rounded to whole points (the pie's labels)
+#   el: days_until_next_election (-1: no elections)
+#
+# A line is written for a country when a rounded share or the ruling party differs from the last
+# line written for it (the llmb_pw_* variables kept on that country), so a quiet country costs
+# nothing. Tokens (documentation/, 1.20): party_popularity_100, days_until_next_election
+# (dynamic_variables_documentation.md:732, :259), has_government, is_major, is_neighbor_of,
+# has_war_with, is_in_faction_with (triggers_documentation.md), round_temp_variable
+# (effects_documentation.md:6477). The four vanilla ideologies only: a mod's own ideology reads 0.
+
+llm_bridge_emit_party_watch = {
+	every_other_country = {
+		limit = {
+			OR = {
+				is_major = yes
+				is_neighbor_of = ROOT
+				has_war_with = ROOT
+				is_in_faction_with = ROOT
+			}
+		}
+		set_temp_variable = { llmb_pw_d = party_popularity_100@democratic }
+		round_temp_variable = llmb_pw_d
+		set_temp_variable = { llmb_pw_c = party_popularity_100@communism }
+		round_temp_variable = llmb_pw_c
+		set_temp_variable = { llmb_pw_f = party_popularity_100@fascism }
+		round_temp_variable = llmb_pw_f
+		set_temp_variable = { llmb_pw_n = party_popularity_100@neutrality }
+		round_temp_variable = llmb_pw_n
+		set_temp_variable = { llmb_pw_r = 0 }
+		if = { limit = { has_government = democratic } set_temp_variable = { llmb_pw_r = 1 } }
+		if = { limit = { has_government = communism } set_temp_variable = { llmb_pw_r = 2 } }
+		if = { limit = { has_government = fascism } set_temp_variable = { llmb_pw_r = 3 } }
+		if = { limit = { has_government = neutrality } set_temp_variable = { llmb_pw_r = 4 } }
+		set_temp_variable = { llmb_pw_maj = 0 }
+		if = { limit = { is_major = yes } set_temp_variable = { llmb_pw_maj = 1 } }
+		set_temp_variable = { llmb_pw_el = days_until_next_election }
+		if = {
+			limit = {
+				OR = {
+					NOT = { has_variable = llmb_pw_last_r }
+					NOT = { check_variable = { llmb_pw_d = llmb_pw_last_d } }
+					NOT = { check_variable = { llmb_pw_c = llmb_pw_last_c } }
+					NOT = { check_variable = { llmb_pw_f = llmb_pw_last_f } }
+					NOT = { check_variable = { llmb_pw_n = llmb_pw_last_n } }
+					NOT = { check_variable = { llmb_pw_r = llmb_pw_last_r } }
+				}
+			}
+			set_variable = { llmb_pw_last_d = llmb_pw_d }
+			set_variable = { llmb_pw_last_c = llmb_pw_c }
+			set_variable = { llmb_pw_last_f = llmb_pw_f }
+			set_variable = { llmb_pw_last_n = llmb_pw_n }
+			set_variable = { llmb_pw_last_r = llmb_pw_r }
+			log = "LLMB|v5|pw|tag=[ROOT.GetTag]|of=[THIS.GetTag]|maj=[?llmb_pw_maj]|rul=[?llmb_pw_r]|d=[?llmb_pw_d]|c=[?llmb_pw_c]|f=[?llmb_pw_f]|n=[?llmb_pw_n]|el=[?llmb_pw_el]"
+		}
+	}
+}
