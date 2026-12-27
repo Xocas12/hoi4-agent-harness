@@ -12,7 +12,6 @@ import json
 
 from hoi4_harness import world as W
 from hoi4_harness.types import GameState
-
 from test_824_state_modifiers import _index, _loc, _observer, _pic, save
 
 
