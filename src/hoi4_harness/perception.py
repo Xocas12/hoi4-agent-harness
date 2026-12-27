@@ -49,7 +49,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import game_calendar
+from . import game_calendar, nuclear
 from .alerts import NOTE, URGENT, WAKE, Alert
 from .war_ledger import WAR_SIDES, WarLedger
 from .world_news import CAPITULATED, WorldNews
@@ -94,7 +94,10 @@ TRACKED = (("pp", "political power", "{:.0f}"), ("stab", "stability", "{:.0f}%")
            ("ws", "war support", "{:.0f}%"),
            # #517: the top bar's figure (mpf_k, has_manpower) and the pool it is taken from (mp_k)
            ("mpf_k", "manpower (free, as on the top bar)", "{:,.0f}k"),
-           ("mp_k", "manpower pool", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"))
+           ("mp_k", "manpower pool", "{:,.0f}k"), ("cstates", "states controlled", "{:.0f}"),
+           # #818: the top bar's nuclear bombs, followed once the country has had one (a 0 in
+           # every 1936 situation is noise).
+           ("nukes", "nuclear bombs", "{:.0f}"))
 
 
 def game_hour(stamp: tuple | None) -> int | None:
@@ -703,9 +706,12 @@ class Perception:
                             self.situation.numbers.pop("mpf_k", None)
                         for key, _label, _fmt in TRACKED:
                             try:
-                                self.situation.numbers[key] = float(f[key])
+                                value = float(f[key])
                             except (KeyError, ValueError):
-                                pass
+                                continue
+                            if key == "nukes" and not value and key not in self.situation.numbers:
+                                continue
+                            self.situation.numbers[key] = value
                         if "mp_k" not in f and "mp" in f:
                             try:
                                 self.situation.numbers["mp_k"] = float(f["mp"]) / 1000
@@ -936,9 +942,21 @@ class Perception:
             return ("urgent", Alert("landing", URGENT, me, f"{a} {what} in your state {detail}", iso,
                                     f"evt|{kind}|{a}|{detail}"))
         if kind == NUKE:
-            lane = "urgent" if a in interest else "wake"
-            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me,
-                                f"{a} dropped a nuclear bomb", iso, f"evt|36|{a}|{stamp}"))
+            # #818: who dropped it on which state, whose it is and what it does; a bomb on us or
+            # an ally is urgent, one anywhere else still wakes the model.
+            drop = nuclear.from_fields(f)
+            if drop is None:
+                return None
+            lane = nuclear.lane(drop, me, interest, self._on_our_side)
+            words = nuclear.text(drop, me)
+            if not drop.targeted():
+                # A game started before the new mod line (on_actions load at game start): only
+                # the dropper. An enemy's bomb may be on us: urgent; the save names the state.
+                enemy = drop.dropper != me and self.ledger.at_war_with(drop.dropper) is True
+                lane = "urgent" if enemy or drop.dropper in interest else "wake"
+                words = nuclear.untargeted_text(drop.dropper, me, enemy)
+            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me, words, iso,
+                                f"evt|36|{a}|{drop.state if drop.state is not None else ''}|{stamp}"))
         if kind in RELATION_KINDS and (a in interest or b in interest):
             text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",
                     "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
