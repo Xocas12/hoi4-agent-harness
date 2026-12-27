@@ -183,3 +183,14 @@ divisions had moved, started or left a battle, or started a retreat. `HOI4_MICRO
 10 s. Every order row in `micro_decisions.jsonl` carries `save_age_h`, the age in game hours of
 the save it was decided on. `CAutosave` overwrites one file (`autosave.hoi4`), so asking more
 often adds no files.
+
+**The end date itself (exact end).** In the ger_1942 round, runs still stopped 0-9 days past
+1942-10-19 (plain overshot micro by 4-6 days on seeds 5 and 6). The sector loses about 0.4
+provinces a game day, so that gap is noise in the score. With `Timing.exact_end` (on by default),
+the waits inside the end window watch game.log's newest stamped hour (`watch.log_hour`, about 70
+lines a game day) instead of sleeping blind. Two days (`exact_slow_days`) before the end, the game
+goes to speed 1, posted again every 5 s since a model arm may set its own speed. It is paused on
+the first log line of the end date. Each row's `end_rule` says which rule ended it: `exact`, or
+`poll` (the rule off, or no stamped line in the log). Rows from before this change carry neither,
+so a round that mixes them compares by `sector_provinces` divided by game days, not by the raw
+count.
