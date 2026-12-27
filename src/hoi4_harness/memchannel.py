@@ -474,15 +474,31 @@ class CellCache:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 
+    def load_confirmed(self) -> dict[int, dict[str, int]]:
+        """Every slot's cells as last confirmed in this game process, rejected ones included
+        (#1148): a re-find prefers its own and leaves out the others'."""
+        if self.path is None:
+            return {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return {int(s): {n: int(a, 16) for n, a in addrs.items()}
+                    for s, addrs in (data.get("confirmed") or {}).items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
     def save(self, found: dict[int, Cells], drop: Iterable[int] = (), t: float = 0.0) -> None:
         if self.path is None:
             return
         have = self.load()
+        confirmed = {**{s: c.addrs for s, c in have.items()}, **self.load_confirmed()}
         for slot in drop:
             have.pop(slot, None)
         have.update(found)
+        confirmed.update({s: c.addrs for s, c in found.items()})
         body = {"slots": {str(s): c.to_json() for s, c in sorted(have.items())},
-                "scale": next((c.scale for c in have.values()), None), "t": t}
+                "scale": next((c.scale for c in have.values()), None), "t": t,
+                "confirmed": {str(s): {n: hex(a) for n, a in addrs.items()}
+                              for s, addrs in sorted(confirmed.items())}}
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(body, indent=1), encoding="utf-8")
@@ -696,6 +712,9 @@ class Locator:
         #: The beacon address a slot was last rejected at (#1136): its retry looks there first
         #: (a 64 MB pass) instead of reading all memory for beacons again (40 GB live in P9).
         self.rejected_at: dict[int, int] = {}
+        #: Every slot's cells as last confirmed in this game process (#1148), kept when a slot
+        #: is rejected: a re-find prefers its own nodes and leaves out the other slots'.
+        self.confirmed: dict[int, dict[str, int]] = {}
         self.done_t: float | None = None
         self.error: str | None = None
         self.locates = 0
@@ -883,9 +902,15 @@ class Locator:
                     self.cache_loads += 1
                     self.done_t = self.clock()
                 return
+            known = {**self.cache.load_confirmed(),
+                     **{s: c.addrs for s, c in self.cache.load().items()}}
+            with self._mutex:
+                known.update(self.confirmed)
+                known.update({s: c.addrs for s, c in self.found.items()})
             report = varnodes.locate_mailboxes(
                 mem, slots, near=near, clock=self.clock, sleep=self.sleep,
-                move_wait_s=self.move_wait_s, note=self.note, stop_for=stop_for)
+                move_wait_s=self.move_wait_s, note=self.note, stop_for=stop_for,
+                known_cells=known)
             now = self.clock()
             for cells in report.cells.values():
                 cells.t = now
@@ -906,6 +931,7 @@ class Locator:
             with self._mutex:
                 self.locates += 1
                 self.found.update(report.cells)
+                self.confirmed.update({s: dict(c.addrs) for s, c in report.cells.items()})
                 for s, why in report.rejected.items():
                     self.found.pop(s, None)
                     self.rejected[s] = (now, why)
