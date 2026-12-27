@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1937-06-01
 ---
-# Playbook: Italy (vanilla 1.20)
+# Playbook: Italy (vanilla 1.20.2.1 only)
 
 **Plan.** Finish Ethiopia, build the industry Italy lacks, then pick wars it can win: the Balkans and Africa, not France's mountains.
 

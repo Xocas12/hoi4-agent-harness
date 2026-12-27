@@ -49,8 +49,9 @@ def test_checks_fire_on_clear_misses_only():
 
 
 def test_the_sheet_and_skill_teach_the_habits_and_the_pass():
-    text = guidance.skill_text()
-    for words in ("# Playing to win: five habits and the economy pass", "One or two good templates",
+    assert "five habits" in guidance.load("strategy").lower()        # the index says where they are
+    text = guidance.skill_files()["basic.md"]
+    for words in ("## Five habits and the economy pass", "One or two good templates",
                   "Production on a few lines", "Fighters for air superiority",
                   "Concentrated pushes and encirclements",
                   "civilian factories early, military factories later",

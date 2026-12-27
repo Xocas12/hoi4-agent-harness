@@ -55,7 +55,8 @@ GROUP_EXACT: dict[str, str] = {
     "calibration_path": "Run", "enforce_window_focus": "Run", "input_quiet_seconds": "Run",
     "input_wait_seconds": "Run", "clock_owner": "Run",
     "clock_probe_seconds": "Run", "seed": "Run", "telemetry_hours": "Run",
-    "guidance": "Prompt and guidance", "system_prompt_extra": "Prompt and guidance",
+    "guidance": "Prompt and guidance", "guide_level": "Prompt and guidance",
+    "system_prompt_extra": "Prompt and guidance",
     "instruction": "Prompt and guidance", "objective": "Prompt and guidance",
     "enabled_actions": "Actions", "disabled_actions": "Actions", "require_confirmation": "Actions",
     "action_channels": "Console channel",
@@ -118,6 +119,7 @@ HIDDEN: dict[str, str] = {
 _CHOICE_TABLE: dict[str, tuple[str, ...]] = {
     "planner.effort": ("low", "medium", "high"),
     "clock_owner": ("harness", "player"),
+    "guide_level": ("basic", "intermediate", "advanced", "expert"),
     "steer": ("auto", "llm", "off"),
     "console_hybrid_via": ("scripted", "decision"),
     "console_transport": ("keys", "inbox"),

@@ -259,8 +259,8 @@ RIVAL_WINDOWS = {
 
 def playset_note(name: str) -> str:
     """Said once, in the stable prefix, when the game is not the one the model
-    remembers. Guidance packs that assert historical dates stay as written; this
-    tells the model which of its own knowledge to distrust."""
+    remembers. The guidance packs drop what is vanilla's
+    (guidance/scope.py); this tells the model which of its own knowledge to distrust."""
     return (
         f"This campaign runs on the playset '{name}', not the base game. Countries, "
         "states, focus trees, technologies and the calendar of events may differ "
@@ -307,7 +307,7 @@ CONTESTED_FOCUS = (
 #: #246 item 26: mechanics of HOI4 1.20 that exist in the game and that no tool reaches (checked
 #: against the action catalog 11-29: no raid, nuke, missile, project, MIO, commander or peace-bid
 #: action). Said once, so the model does not plan a move it cannot make.
-OUT_OF_REACH = ("raids (the By Blood Alone raid mechanic; convoy raiding is reachable), "
+OUT_OF_REACH = ("raids (the Gotterdammerung raid mechanic; convoy raiding is reachable), "
                 "nuclear bombs, missiles and rocket sites' launches, "
                 "special projects (facility and scientist choices), military-industrial "
                 "organisation (MIO) assignment and traits, generals', marshals' and admirals' "
@@ -345,6 +345,9 @@ def build_system(
     contested: bool = False,
     country: str = "",
     contested_focus: bool = False,
+    guide_level: str = "intermediate",
+    dlcs=None,
+    scope=None,
 ) -> str:
     """Assemble the system prompt.
 
@@ -354,7 +357,12 @@ def build_system(
     if system_prompt_path:
         return Path(system_prompt_path).read_text(encoding="utf-8").strip()
 
+    from ..guidance.scope import VANILLA, Scope
     from .hybrid import describe, describe_map
+
+    if scope is None:
+        # a mod's name and no files to judge it by: nothing of vanilla's is safe to state
+        scope = VANILLA if playset in (None, "", "vanilla") else Scope("conversion", (str(playset),))
 
     independent = bool(campaign) and campaign_control == "llm" and not rival
     hands = (campaign_hands or {}).get("offered") if independent else None
@@ -383,7 +391,7 @@ def build_system(
         parts.append(out_of_reach(independent))
         from ..playbook import section as playbook_section
 
-        book = playbook_section(country, playset)
+        book = playbook_section(country, scope)
         if book:
             parts.append(book)
     elif headless:
@@ -395,7 +403,7 @@ def build_system(
     if playset_context:
         # Deterministic text (modcontext.prompt), so it stays in the cached prefix.
         parts.append(playset_context)
-    text = load_guidance(guidance)
+    text = load_guidance(guidance, guide_level, dlcs, scope)
     if text:
         parts.append(text)
     if skills_text:
@@ -457,11 +465,15 @@ def system_for(config, index=None) -> str:
             index, config.country, max_tokens=config.mod_context_tokens,
             cache_dir=config.mod_context_cache_dir, offline=not config.mod_context_fetch,
             tools="list_decisions" not in set(config.disabled_actions))
+    from ..guidance.scope import of as scope_of
     from ..skills import skills_section
 
     return build_system(
         skills_text=skills_section(config, index),
         guidance=config.guidance,
+        guide_level=getattr(config, "guide_level", "intermediate"),
+        dlcs=index.playset.dlcs if index is not None else None,
+        scope=scope_of(index.playset) if index is not None else None,
         extra=config.system_prompt_extra,
         system_prompt_path=config.system_prompt_path,
         operational_control=config.operational_control,

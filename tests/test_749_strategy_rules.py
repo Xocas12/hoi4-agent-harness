@@ -21,7 +21,7 @@ needs_game = pytest.mark.skipif(not DEFINES.is_file(), reason="needs the 1.20 in
 
 
 def _sheet() -> str:
-    return guidance.load("strategy")
+    return guidance.full_guide()
 
 
 def _line(start: str) -> str:

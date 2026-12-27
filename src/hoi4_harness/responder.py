@@ -1076,6 +1076,8 @@ class Responder:
             body = (
                 "\n\nThis is a planning turn: read what you need, check orders, and stage the rules "
                 "you want (add_rule) or put them in the answer's rules; drop what no longer serves. "
+                "A play guide (levels, checked numbers, players' opinions) is at look view=guide, "
+                "yours to use or ignore. "
                 "Reply with the JSON object the schema asks for: rules (added or changed only), "
                 "drop, summary (your whole plan in a few sentences), goals (only when you change "
                 "them) and messages: whatever you want to write to anyone alongside the plan, or [].")

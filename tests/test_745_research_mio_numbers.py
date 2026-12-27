@@ -21,7 +21,7 @@ needs_game = pytest.mark.skipif(not DEFINES.is_file(), reason="needs the 1.20 in
 
 
 def _sheet() -> str:
-    return guidance.load("strategy")
+    return guidance.full_guide()
 
 
 def _define(text: str, name: str) -> float:
@@ -36,13 +36,14 @@ def test_745_the_sheet_offers_no_discount_for_a_late_tech():
     assert "no discount" in text
 
 
-def test_745_the_sheet_gives_800_for_the_first_size_up_and_names_the_three_defines():
+def test_745_the_sheet_gives_the_size_up_formula_from_the_three_defines():
     text = _sheet()
     assert "The first size-up needs 700 funds" not in text
-    line = next(row for row in text.splitlines() if row.startswith("- **MIOs.**"))
-    assert "800 for the first" in line
-    for name in ("FUNDS_FOR_SIZE_UP", "FUNDS_FOR_SIZE_UP_LEVEL_FACTOR", "FUNDS_FOR_SIZE_UP_LEVEL_POW"):
-        assert f"`{name}`" in line
+    line = next(row for row in text.splitlines() if row.startswith("- **Growth.**"))
+    assert "700 funds plus 100 times (size + one) to the power 1.8" in line
+    marked = dict((fact, shown) for shown, fact in guidance.marked_numbers("advanced"))
+    assert (marked["FUNDS_FOR_SIZE_UP"], marked["FUNDS_FOR_SIZE_UP_LEVEL_FACTOR"],
+            marked["FUNDS_FOR_SIZE_UP_LEVEL_POW"]) == ("700", "100", "1.8")
 
 
 @needs_game
