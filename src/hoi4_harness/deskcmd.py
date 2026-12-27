@@ -857,3 +857,156 @@ class RaidRoute(_Route):
             return f"raid {raid.id} is gone from the next save"
         return (f"the next save shows raid {raid.id} {now.phase.lower()}"
                 + (f", {now.outcome.lower()}" if now.outcome else ""))
+
+
+AIRNAVY_ORDERS = ("wing_order", "fleet_order")
+
+
+class AirNavyRoute(_Route):
+    """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
+    air and navy screens' own commands (#1058). The order reads a save asked for now and is
+    refused there when the screen would not offer it (airnavy_cmd.plan_wing, plan_fleet); the
+    engine's own check, with its class tests on, decides the rest. After a post the route sends
+    the agreeing steering order through the mod, claims the unit in its standing book and reads
+    the next save back. ``domains``: the domains at command (``air``, ``navy``);
+    ``unproven``: those whose static layouts may be posted as read."""
+
+    kind = "airnavy"
+    needed = (SAVE,)
+
+    def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
+                 indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
+                 unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0, **kw):
+        super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
+        from .airnavy_cmd import Standing
+
+        self.autosave, self.index, self.save_wait_s = Path(autosave), index, save_wait_s
+        self.domains, self.unproven_domains = set(domains), set(unproven)
+        self.book = Standing()
+        self.keep_every_s, self._kept = keep_every_s, float("-inf")
+
+    _stamp = EventRoute._stamp
+    _save = EventRoute._save
+
+    def _layout(self, name: str) -> dict:
+        lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
+        return lay["commands"].get(name) or {}
+
+    def _allowed(self, name: str) -> bool:
+        lay = self._layout(name)
+        return lay.get("status") == "confirmed" or (
+            lay.get("status") == "static" and lay.get("domain") in self.unproven_domains)
+
+    def _send(self, channel, plan) -> object:
+        """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
+        if not self._allowed(plan.command):
+            raise NotNow(f"{plan.command}'s layout is not confirmed for this game build")
+        if not channel.class_tests_on():
+            raise NotNow("the command DLL's class tests are not on, and these commands are "
+                         "posted only with them (#537)")
+        recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
+                                       class_tests=True, **plan.values)
+        try:
+            return channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            raise self._later(f"{plan.command}: {type(exc).__name__}: {exc}") from exc
+
+    def __call__(self, order: dict, rule: str | None = None):
+        from . import airnavy_cmd as anc
+        from .baked import Delivered
+
+        name = str(order.get("name") or "")
+        if name not in AIRNAVY_ORDERS:
+            return self.mod(order, rule)
+        domain = "air" if name == "wing_order" else "navy"
+        args = dict(order.get("arguments") or {})
+        if domain not in self.domains:
+            return Delivered("live", False, text=f"{name} refused: {domain} is not at command in "
+                                                 "this game")
+        try:
+            channel = self._ready()
+            world = anc.world(self._save(channel), self.tag)
+            plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
+            if plan.release:
+                self.book.claim(plan, world.hour)
+                return Delivered("live", True, text=f"{name}: {plan.what}")
+            ack = self._send(channel, plan)
+        except anc.Refused as exc:
+            self._log(f"airnavy {self.tag}: {name} refused: {exc}; nothing posted")
+            return Delivered("live", False, text=f"{name} refused: {exc}")
+        except NotNow as exc:
+            if exc.later:
+                self._log(f"airnavy {self.tag}: {name} not posted: {exc}")
+            else:
+                self._once(str(exc))
+            return Delivered("live", False, guard=exc.later, text=f"{name} not posted: {exc}")
+        except Exception as exc:  # noqa: BLE001 - nothing was sent
+            self._log(f"airnavy {self.tag}: {name} failed: {type(exc).__name__}: {exc}")
+            return Delivered("live", False, text=f"{name} not posted: {type(exc).__name__}: {exc}")
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return Delivered("live", False, pending=True,
+                             text=f"{name} {plan.what}: sent by command, not answered yet")
+        if ack.refused:
+            return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
+        if not ack.posted:
+            return Delivered("live", False, guard=True,
+                             text=f"{name} {plan.what} refused by the game's own check")
+        steered = ""
+        if plan.steer is not None:
+            try:
+                got = self.mod(plan.steer, rule)
+                steered = ("; the AI is steered the same way (" + plan.steer["name"] + ")"
+                           if getattr(got, "ok", False) else
+                           f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
+            except Exception as exc:  # noqa: BLE001 - the order stands without it
+                steered = f"; the agreeing steering failed ({type(exc).__name__})"
+        self.book.claim(plan, world.hour)
+        after = self._after(channel, plan)
+        self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
+        return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
+                                            f"own command{steered}; {after}")
+
+    def _after(self, channel, plan) -> str:
+        """What the next save shows of the claimed field."""
+        from . import airnavy_cmd as anc
+
+        if plan.check is None or not plan.ids:
+            return "the next save is not read for this one"
+        try:
+            world = anc.world(self._save(channel), self.tag)
+        except Exception as exc:  # noqa: BLE001 - posted all the same
+            return f"the save after it could not be read ({exc})"
+        got = [anc.shows(world, plan.kind, i, plan.check) for i in plan.ids]
+        if all(got):
+            return "the next save shows it"
+        if plan.check[0] == "base":
+            return "the next save shows the transfer under way, not arrived yet"
+        return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
+                f"{len(got)} (it may take effect within the hour)")
+
+    def keep(self) -> list[str]:
+        """The standing orders' pass (the responder's tick): at most every ``keep_every_s``
+        seconds and only with claims, ask a save, post again what the AI undid (once per AI
+        cycle each, airnavy_cmd.Standing.review), and say what was done."""
+        from . import airnavy_cmd as anc
+
+        if not self.book.claims or self._clock() - self._kept < self.keep_every_s:
+            return []
+        self._kept = self._clock()
+        out: list[str] = []
+        try:
+            channel = self._ready()
+            world = anc.world(self._save(channel), self.tag)
+            for claim in self.book.review(world):
+                plan = anc.Plan(claim.command, claim.values, claim.what)
+                ack = self._send(channel, plan)
+                ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
+                out.append(f"{claim.what}: undone by the AI ({claim.undone} of {anc.MAX_UNDONE}), "
+                           + ("posted again" if ok else "could not be posted again"))
+        except NotNow as exc:
+            out.append(f"standing orders not checked: {exc}")
+        except Exception as exc:  # noqa: BLE001 - a pass must never stop the tick
+            out.append(f"standing orders: {type(exc).__name__}: {exc}")
+        for line in out:
+            self._log(f"airnavy {self.tag}: {line}")
+        return out

@@ -1863,7 +1863,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
              "doctrines-unproven": ("doctrines", True), "raids": ("raids", False),
-             "raids-unproven": ("raids", True)}
+             "raids-unproven": ("raids", True), "air": ("air", False), "air-unproven": ("air", True),
+             "navy": ("navy", False), "navy-unproven": ("navy", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1871,8 +1872,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "raids")
-             if k in unproven]
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "raids",
+                         "air", "navy") if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
         say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
@@ -1953,6 +1954,28 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 + ("" if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
                    "posted until they are, or until --command-route names raids-unproven") + ")")
         built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
+    domains = [k for k in ("air", "navy") if k in built]
+    if domains:
+        from . import airnavy_cmd, live_routes
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            route = deskcmd.AirNavyRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
+                                         index, domains=domains,
+                                         unproven=[k for k in domains if unproven[k]], log=say)
+            for name in deskcmd.AIRNAVY_ORDERS:
+                command_routes[name] = route
+            airnavy_cmd.ROUTED.add(tag.upper())
+            airnavy_cmd.BOOKS[tag.upper()] = route
+            live_routes.carry_by_command(deskcmd.AIRNAVY_ORDERS)
+            closed = [k for k in domains if not unproven[k]]
+            say(f"decisions: {' and '.join(domains)} orders (wing_order, fleet_order) go through the "
+                "command route (the air and navy screens' own commands, with agreeing steering and "
+                "standing orders against the AI's undo)"
+                + (f"; the {' and '.join(closed)} layouts are not confirmed, so nothing is posted "
+                   "until they are, or until --command-route names air-unproven / navy-unproven"
+                   if closed else "") + ")")
+        built = [k for k in built if k not in ("air", "navy")]   # not desk kinds
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
@@ -4080,7 +4103,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
                           "and cancel_raid by command only; raids-unproven posts their layouts "
-                          "as read), fronts "
+                          "as read), air and navy (#1084, docs/air-navy-commands.md: wing_order and "
+                          "fleet_order by command only; air-unproven and navy-unproven post "
+                          "their layouts as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -4278,7 +4303,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
                           "and cancel_raid by command only; raids-unproven posts their layouts "
-                          "as read), fronts "
+                          "as read), air and navy (#1084, docs/air-navy-commands.md: wing_order and "
+                          "fleet_order by command only; air-unproven and navy-unproven post "
+                          "their layouts as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")

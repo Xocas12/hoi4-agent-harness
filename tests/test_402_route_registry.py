@@ -52,6 +52,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("plan_raid", "launch_raid", "cancel_raid")})
+    # #1084: so do the air and navy orders (the command DLL's air and navy route)
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
+                     for k in ("wing_order", "fleet_order")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

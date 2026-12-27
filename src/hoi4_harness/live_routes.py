@@ -75,6 +75,11 @@ HIDDEN: dict[str, Hidden] = {
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},
+    # #1084: the air and navy screens' own commands; only the command DLL carries them
+    **{k: Hidden("only the command DLL carries it (the air and navy screens' own commands: "
+                 "air=command or navy=command with --command-dll), and this game has no air and "
+                 "navy route")
+       for k in ("wing_order", "fleet_order")},
 }
 
 #: The op name of a kind a command route carries in this process (:func:`carry_by_command`).

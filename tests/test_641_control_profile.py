@@ -119,8 +119,10 @@ def test_641b_standard_is_what_play_ai_did_before():
     p = CP.resolve("standard", environ={})
     assert p.decide() == decisions.default()
     assert p.route_words() == []
-    # the raid commands (#1023) are new and need raids=command: standard keeps raid_priority only
-    assert p.offered_kinds() == (set(tools.kinds()) - {"plan_raid", "launch_raid", "cancel_raid"}) \
+    # the raid commands (#1023) and the air and navy orders (#1084) need command: standard
+    # keeps the steering kinds only
+    assert p.offered_kinds() == (set(tools.kinds()) - {"plan_raid", "launch_raid", "cancel_raid",
+                                                     "wing_order", "fleet_order"}) \
         | {"front_intent", "game_clock"}
 
 
