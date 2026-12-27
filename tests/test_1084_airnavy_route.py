@@ -216,6 +216,10 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     off = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: Channel(), Path("x"),
                                lambda: {}, None, unproven=())
     off._save = lambda channel: save()            # noqa: SLF001
+    got = off({"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
+                                                     "region": 8}})
+    assert not got.ok and "not confirmed" in got.text
+    # A confirmed layout still waits while its domain is in control_profile.UNPROVEN.
     got = off({"name": "fleet_order", "arguments": {"action": "mission", "task_force": 7156,
                                                      "mission": "patrol"}})
     assert not got.ok and "not confirmed" in got.text

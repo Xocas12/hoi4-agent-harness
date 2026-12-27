@@ -893,9 +893,14 @@ class AirNavyRoute(_Route):
         return lay["commands"].get(name) or {}
 
     def _allowed(self, name: str) -> bool:
+        """A layout is posted when its domain is opted in as unproven, or when the layout is
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same)."""
+        from .control_profile import UNPROVEN
         lay = self._layout(name)
-        return lay.get("status") == "confirmed" or (
-            lay.get("status") == "static" and lay.get("domain") in self.unproven_domains)
+        domain = lay.get("domain")
+        if domain in self.unproven_domains:
+            return lay.get("status") in ("confirmed", "static")
+        return lay.get("status") == "confirmed" and domain not in UNPROVEN
 
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
