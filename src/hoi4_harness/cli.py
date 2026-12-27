@@ -4112,7 +4112,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="load llmb_cmd.dll into the game this session starts (the command "
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
                           "to use the ready-made one, or build one for another build of the game "
-                          "(that needs clang: $LLMB_CC, PATH, or a common llvm-mingw install). Default: $HOI4_COMMAND_DLL, else on: built "
+                          "(that needs clang: $LLMB_CC, PATH, or a common llvm-mingw install). "
+                          "Default: $HOI4_COMMAND_DLL, else on: built "
                           "once while the countries plan and reused; on Windows when the session "
                           "launches the game only. Without a compiler the game starts on the mod "
                           "route and one line says what is lost")
