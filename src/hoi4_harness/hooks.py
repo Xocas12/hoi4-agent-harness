@@ -49,6 +49,7 @@ PLUGINS: tuple[str, ...] = (
     "leader_info",
     "projects_raids",
     "diplo_live",
+    "person_requests",     # answer_request: a person's requests, by the DLL (#1028, #1042)
     "world_file_view",
     "surface_probe",
     "surface_page",

@@ -167,7 +167,8 @@ def test_502_an_event_recipe_names_the_pending_record_and_never_the_empty_id():
 
 
 def test_502_an_action_recipe_is_two_stages_for_the_actions_the_layout_knows():
-    assert cmdchannel.actions() == ("non_aggression_pact", "offer_military_access", "offer_join_faction")
+    assert cmdchannel.actions()[:3] == ("non_aggression_pact", "offer_military_access",
+                                         "offer_join_faction")       # #1028 adds more
     want = {"non_aggression_pact": (0x1188110, 120), "offer_military_access": (0x1188290, 120),
             "offer_join_faction": (0x16A1620, 136)}
     for action, (ctor, size) in want.items():
@@ -210,7 +211,8 @@ def test_502_the_layouts_match_the_installed_executable():
         assert want in said, want
     bad = copy.deepcopy(LAY)
     bad["commands"]["CDiplomaticActionCommand"]["date_offset"] = "0x46c"
-    assert len(cmdmap.check_layouts(data, bad)) == 3            # no site reads the date there
+    actions = LAY["commands"]["CDiplomaticActionCommand"]["actions"]
+    assert len(cmdmap.check_layouts(data, bad)) == len(actions)  # no site reads the date there
 
 
 # --- the save ---------------------------------------------------------------------------------
@@ -334,7 +336,7 @@ def test_502_the_country_must_be_in_the_install_tags(tmp_path):
 def test_502_a_send_is_posted_as_the_screens_command(tmp_path):
     game = Game(tmp_path)
     r = diplomacy(game)
-    assert r.sendable == ("non_aggression_pact", "offer_military_access", "offer_join_faction")
+    assert r.sendable[:3] == ("non_aggression_pact", "offer_military_access", "offer_join_faction")
     got = r(steer("POL", "non_aggression_pact", "send"))
     assert r.sent == [steer("POL", "non_aggression_pact", "send")]
     assert game.posted == [("action", 0x1188110, 120, GER, POL)]

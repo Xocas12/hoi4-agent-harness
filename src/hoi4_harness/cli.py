@@ -1231,7 +1231,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
-                                                 run_dir, user, say))
+                                                 run_dir, user, say, person=person))
     listeners = getattr(delivery, "listeners", None)
     if isinstance(listeners, list):
         listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
@@ -1952,7 +1952,8 @@ def _front_no_route(args) -> str | None:
             f"({flag} would enable it)")
 
 
-def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
+def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say,
+                    person: str | None = None) -> dict:
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
     Three decision kinds are built (#502): production (prodcmd.ProductionRoute), events and
@@ -2029,6 +2030,21 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             "posted as the diplomacy screen's command"
             + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            from . import live_routes, person_requests
+
+            requests = deskcmd.RequestRoute(tag, link.channel, indexes, run_dir,
+                                            unproven=unproven["diplomacy"], log=say)
+            if all(requests._usable(name) for name in requests.needed):
+                routes["diplomacy"].requests = requests
+                command_routes[person_requests.ORDER] = requests
+                person_requests.ROUTED.add(tag.upper())
+                if person:
+                    person_requests.PERSON[tag.upper()] = person.upper()
+                live_routes.carry_by_command([person_requests.ORDER])
+                say("decisions: answer_request goes through the command route (a person's requests: "
+                    "the matching proposal, or the country's automatic response)")
     if "focus" in built:
         routes["focus"] = deskcmd.FocusRoute(tag, delivery.deliver, link.channel, autosave, indexes,
                                              index=index, unproven=unproven["focus"], log=say)
