@@ -4068,6 +4068,9 @@ class Responder:
             from . import country_watch
 
             out += country_watch.detect(self, lines, date)     # energy, invasions, trains (#935)
+            from . import party_watch
+
+            out += party_watch.detect(self, lines)             # other countries' pies (G1)
             from . import idle_research
 
             out += idle_research.detect(self, lines)           # an idle research slot, live (#946)
