@@ -55,6 +55,9 @@ ARM_CONTROL = {"micro": ("llm", "general,strategy=ai,micro=command"),
                # #923: the hold pass keeps force in the destination's sector, not on the state
                "micro_conc": ("llm", "general,strategy=ai,micro=command,conc=micro")}
 BASE_ARM = "plain"
+#: The control an arm without its own profile is run with: ``commander``, play-ai's default
+#: before it became commander,micro=ai, so runs before and after compare.
+PINNED_CONTROL = "commander"
 #: Wall seconds a run waits for a game it did not start to close before it is skipped (the rig is
 #: shared: another session's game must never be touched, and only one game runs on the PC).
 RIG_WAIT_S = 3 * 3600.0
@@ -255,7 +258,9 @@ def run_name(scn: Scenario, arm: str, seed: int) -> str:
 
 def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: RigPaths,
                  runs: Path) -> list[str]:
-    play_arm, control = ARM_CONTROL.get(arm, (arm, None))
+    # an arm with no profile of its own runs the old play-ai default, named: play-ai's default
+    # moved to commander,micro=ai, and a benchmark's arms must not move with it
+    play_arm, control = ARM_CONTROL.get(arm, (arm, PINNED_CONTROL))
     argv = [sys.executable, "-m", "hoi4_harness.cli", "play-ai", "--me", seat, "--ai", scn.llm,
             "--arm", play_arm, "--new", "--start", scn.start, "--clock", "harness",
             # a benchmark's arms are compared as they always were: every turn holds the clock
@@ -264,8 +269,7 @@ def play_ai_argv(scn: Scenario, arm: str, *, seat: str, save_name: str, rig: Rig
             "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
             "--runs", str(Path(runs).resolve()),
             "--talk", "quiet", "--no-debrief"]
-    if control:
-        argv += ["--control", control]
+    argv += ["--control", control]
     if scn.tell and play_arm == "llm":
         argv += ["--tell", f"{scn.llm}:{scn.tell}"]
     if rig.game_dir:

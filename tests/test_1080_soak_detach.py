@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from hoi4_harness import soak as SK
 from test_654_soak import FAST
@@ -99,10 +100,12 @@ def test_1080_cli_detach_passes_the_run_on_without_itself(tmp_path, monkeypatch,
             raise SK.subprocess.TimeoutExpired("soak", timeout)
 
     monkeypatch.setattr(SK, "detach", lambda argv, out: (sent.append(argv), (Child(), True))[1])
+    # Python 3.10's argparse refuses extra arguments after "--" here, --detach or not
+    tail = ["--", "--detach"] if sys.version_info >= (3, 12) else []
     argv = ["run", "--rig", str(tmp_path), "--save", "S.hoi4", "--ai", "GER", "--no-person", "--end",
-            "1949-01-01", "--dll", str(tmp_path / "d.dll"), "--detach", "--", "--detach"]
+            "1949-01-01", "--dll", str(tmp_path / "d.dll"), "--detach", *tail]
     assert SK.main(argv) == 0
-    assert sent == [[a for a in argv[:-2] if a != "--detach"] + ["--", "--detach"]]
+    assert sent == [[a for a in argv[:len(argv) - len(tail)] if a != "--detach"] + tail]
     out = capsys.readouterr().out
     assert "pid 42" in out and "HAI STANDS IDLE" in out
 
@@ -113,3 +116,10 @@ def test_1080_the_pc_is_asked_not_to_sleep(tmp_path, monkeypatch):
     soak, _game, _ = _make(tmp_path, plan=SK.Plan(**NOBODY))
     soak.run()
     assert asked == [True, False]
+
+
+def test_1080_the_v1_proof_runs_play_ais_default_control(tmp_path):
+    rig = SK.BL.RigPaths(user_dir=tmp_path / "u", dll=tmp_path / "x.dll")
+    strict = SK.play_ai_argv(SK.Plan(**NOBODY), "S.hoi4", rig, tmp_path / "r", first=True)
+    soak = SK.play_ai_argv(SK.Plan(**{**NOBODY, "strict": False}), "S.hoi4", rig, tmp_path / "r", first=True)
+    assert "--control" not in strict and soak[soak.index("--control") + 1] == SK.BL.PINNED_CONTROL

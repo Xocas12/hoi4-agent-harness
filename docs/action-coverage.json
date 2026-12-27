@@ -136,7 +136,7 @@
   },
   {
    "id": "PR10",
-   "action": "Design an equipment variant (tank, plane designer; the upgrade designer)",
+   "action": "Design an equipment variant (tank, ship, plane designer; the upgrade designer)",
    "classes": [
     "CCreateEquipmentVariantCommand",
     "CUpdateEquipmentVariantCommand"
@@ -181,14 +181,14 @@
   },
   {
    "id": "PR13",
-   "action": "Ship refit lines and the ship designer",
+   "action": "Ship refit lines (refit ships to a newer design, their deployment target)",
    "classes": [
     "CRemoveShipRefitProductionLineCommand",
     "CSetShipRefitDeploymentTargetCommand"
    ],
-   "grade": "excluded",
+   "grade": "none",
    "proof": "none",
-   "note": "Man the Guns, not owned"
+   "note": "Man the Guns is active here: the game ships it to everybody in integrated_dlc/ (dlc023_man_the_guns, with Together for Victory, Death or Dishonor and Waking the Tiger). No route today: no script effect refits a ship and the harness offers no order (tools.NOT_FAITHFUL 'Refit, repair'); the way in is the command DLL posting the refit line's command. The ship designer itself is PR10"
   },
   {
    "id": "C1",
@@ -894,8 +894,7 @@
    "id": "D24",
    "action": "Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace)",
    "classes": [
-    "CIncomingDiplomaticActionActingCommand",
-    "CSetAutoDiplomaticResponseCommand"
+    "CIncomingDiplomaticActionActingCommand"
    ],
    "grade": "steer",
    "proof": "offline",
@@ -1033,6 +1032,16 @@
    "grade": "none",
    "proof": "none",
    "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+  },
+  {
+   "id": "D34",
+   "action": "Set automatic responses: always accept or decline one kind of foreign request, or all of them",
+   "classes": [
+    "CSetAutoDiplomaticResponseCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "the diplomacy screen's Auto Responses (DIPLOMACY_CLICK_TO_AUTO_ACCEPT / _DECLINE / _ALL, countrydiplomacyview.gui). The command's Execute (0x11917a0) writes the country's map of responses by action type (diplomacy data +0x360 via 0xdaf520; saved under token 0x4bc7); where the answer reads it, and whether it applies to a country the AI runs, is not yet found. No route today; it is the human's own standing answer, per kind and not per sender, and a candidate for answering a person's requests (#1028, #1042)"
   },
   {
    "id": "T1",
@@ -2018,15 +2027,15 @@
    "classes": [
     "CStartProjectCommand"
    ],
-   "grade": "steer",
-   "proof": "offline",
-   "route": "prefer_special_project: the AI starts it in the next free facility of its kind",
-   "where": "projects_raids.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
+   "where": "projectcmd.py, projects_raids.py",
    "tests": [
-    "tests/test_419_projects_raids_live.py"
+    "tests/test_1020_start_special_project.py"
    ],
-   "key": "prefer_special_project",
-   "note": "owner priority 1"
+   "key": "CStartProjectCommand",
+   "note": "owner priority 1; rig run pending"
   },
   {
    "id": "X2",
@@ -3629,7 +3638,7 @@
    ]
   },
   "CSetAutoDiplomaticResponseCommand": {
-   "row_or_kind": "D24",
+   "row_or_kind": "D34",
    "posted_by": []
   },
   "CSetAutoImportAcceptedShortageCommand": {

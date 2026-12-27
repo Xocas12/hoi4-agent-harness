@@ -74,6 +74,14 @@ MAX_DIVISIONS = 200
 WAIT_HOURS = 240
 WAIT_S = 900.0
 
+#: The tool's last sentence when unit micro is the LLM's (micro=command, control_profile).
+UNIT_ORDERS = ("Unit orders go out at most 10 per game hour, so a large move takes some hours; where "
+               "the harness cannot order divisions directly the game's AI is steered instead and "
+               "the count is approximate. The answer says which.")
+#: ... and when the game's AI moves single divisions (micro=ai, the play-ai default).
+AI_MOVES = ("No division is ordered one by one: the game's AI moves the divisions, steered by "
+            "the intent, so a count is approximate.")
+
 TOOL = {
     "name": "front_intent",
     "description": (
@@ -84,9 +92,7 @@ TOOL = {
         "reserve there); action=move state=<from> to_state=<to> divisions=<n> (shift n divisions "
         "from one front to another); action=clear state=<id>; action=list. state is where your "
         "divisions stand now (a state you hold on that front), by id. One intent stands per "
-        "state and stays until you change it. Unit orders go out at most 10 per game hour, so a "
-        "large move takes some hours; where the harness cannot order divisions directly the "
-        "game's AI is steered instead and the count is approximate. The answer says which."),
+        "state and stays until you change it. " + UNIT_ORDERS),
     "parameters": {
         "type": "object", "required": ["action"], "additionalProperties": False,
         "properties": {
@@ -290,6 +296,14 @@ class Book:
         if found is not None:
             self.intents.remove(found)
         return found
+
+
+def tool_for(micro_command: bool) -> dict:
+    """TOOL as the LLM is offered it: with ``micro_command`` False (micro=ai) the description does
+    not promise unit orders, as none are given."""
+    if micro_command:
+        return TOOL
+    return {**TOOL, "description": TOOL["description"].replace(UNIT_ORDERS, AI_MOVES)}
 
 
 #: Why an intent has no direct unit orders when the session has no command DLL in the game.
