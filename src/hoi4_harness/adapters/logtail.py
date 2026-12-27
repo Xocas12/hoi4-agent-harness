@@ -10,6 +10,7 @@ Pair it with a writer (``--adapter logtail+input``). It observes; it does not ac
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -142,6 +143,9 @@ FIELDS = {
 #: How much of the log's start identifies it: a session's first line carries
 #: its own timestamp, so a new game.log differs here even on a reused inode.
 HEAD_BYTES = 256
+#: How much of the log one read takes. A reader's first poll is the whole log (18.7 MB after one
+#: live session), and a block bounds what is held of it at once (#991).
+BLOCK_BYTES = 4 * 1024 * 1024
 
 # Fields the mod does not emit yet. Reported as unknown rather than defaulted.
 #: The net political power trend spans up to this many days of state lines.
@@ -333,6 +337,31 @@ def engine_hour(line: str) -> int | None:
     return int(match.group("hour")) if match else None
 
 
+@functools.lru_cache(maxsize=8192)
+def _stamp_date(raw: str) -> str | None:
+    """:func:`parse_date` of a stamp's date, once per text: a day's lines all carry the same one,
+    and a session's log has two hundred thousand lines (#991)."""
+    return parse_date(raw)
+
+
+def _stamp(line: str) -> tuple[str | None, str | None]:
+    """A line's own date and hour, as :func:`engine_date` and ``str(engine_hour(line))`` give
+    them, from one match of its prefix (#991)."""
+    match = ENGINE_DATE.match(line.strip())
+    if not match:
+        return None, None
+    return _stamp_date(match.group("date")), str(int(match.group("hour")))
+
+
+def _lines(data: bytes) -> list[str]:
+    r"""The lines of ``data`` (whole lines: it ends with a line break), each without its break, as
+    a text file opened with ``errors="replace"`` and universal newlines reads them: ``\r\n`` and
+    a lone ``\r`` end a line as ``\n`` does, and nothing else does (#991)."""
+    lines = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines.pop()                  # after the last line break: nothing
+    return lines
+
+
 def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
     """One ``LLMB|`` line -> (kind, fields). ``None`` if it is not ours."""
     match = LINE.search(line)
@@ -467,6 +496,12 @@ class LogTailAdapter(GameAdapter):
         reported carries over. A last line
         the game has not finished writing is left for the next poll: read early,
         ``mp=214000`` is ``mp=21`` and ``kind=12`` is ``kind=1``, a war.
+
+        The appended bytes are read in blocks and cut into lines here (#991): a text file's
+        ``tell()`` before every ``readline()`` decoded its chunk again for each line, and with
+        the stamp matched twice and its date parsed for every line a reader's first poll of a
+        session's log (18.7 MB, 200,000 lines) took 7 to 10 s of CPU where it takes 2 to 3 s
+        now. The lines, the order and the offset (a byte count, as before) are the same.
         """
         if not self.log_path or not self.log_path.exists():
             raise FileNotFoundError(
@@ -496,28 +531,40 @@ class LogTailAdapter(GameAdapter):
         self._identity = identity
         self._head = head
         applied = 0
-        with self.log_path.open("r", encoding="utf-8", errors="replace") as handle:
+        taken = 0                # bytes of whole lines read in this poll
+        with self.log_path.open("rb") as handle:
             handle.seek(self._offset)
+            rest = b""
             while True:
-                start = handle.tell()
-                line = handle.readline()
-                if not line:
+                block = handle.read(BLOCK_BYTES)
+                data = rest + block if rest else block
+                if block:
+                    # More may follow: cut after the last \n, so no \r\n is cut in two.
+                    cut = data.rfind(b"\n") + 1
+                else:
+                    # The end of the file: what follows the last line break is a line the game
+                    # has not finished, and stays unread. A \r ends a line too, as it did with
+                    # universal newlines, also as the file's last byte.
+                    cut = max(data.rfind(b"\n"), data.rfind(b"\r")) + 1
+                for line in _lines(data[:cut]):
+                    if PREFIX not in line:
+                        continue
+                    parsed = parse_line(line)
+                    if parsed:
+                        kind, fields = parsed
+                        stamped, hour = _stamp(line)
+                        if stamped:
+                            fields.setdefault("_engine_date", stamped)
+                            fields.setdefault("_engine_hour", hour)
+                        self._apply(kind, fields)
+                        applied += 1
+                taken += cut
+                rest = data[cut:]
+                if not block:
                     break
-                if not line.endswith("\n"):
-                    handle.seek(start)
-                    break
-                if PREFIX not in line:
-                    continue
-                parsed = parse_line(line)
-                if parsed:
-                    kind, fields = parsed
-                    stamped = engine_date(line)
-                    if stamped:
-                        fields.setdefault("_engine_date", stamped)
-                        fields.setdefault("_engine_hour", str(engine_hour(line)))
-                    self._apply(kind, fields)
-                    applied += 1
-            self._offset = handle.tell()
+        # Moved only once every line was applied: a line that raises (a mod of another schema)
+        # leaves the offset where it was, as before.
+        self._offset += taken
         return applied
 
     def _concerns_player(self, kind: str, fields: dict[str, str]) -> bool:

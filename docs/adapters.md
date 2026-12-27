@@ -59,6 +59,15 @@ version mismatch raises, an unexpanded script token is marked unknown rather
 than read as zero, and fields the mod does not emit yet are declared unknown up
 front.
 
+A poll reads what was appended since the last one as bytes, in blocks of 4 MB,
+and cuts the lines itself (#991): `\r\n`, `\n` and a lone `\r` end a line, a last
+line the game has not finished waits for the next poll, and the offset is a
+count of bytes. A reader's first poll is the whole log, which after one live
+session is 19 MB and 200,000 lines. Read a line at a time through a text file
+(a `tell()` before each line, the stamp matched twice, the date parsed for
+every line) that was 7 to 10 s of CPU at every responder's start; it is 2 to
+3 s, with the same state at the same offset.
+
 ### Finding the game
 
 Both the log-tail and savegame adapters locate the game's user directory through
