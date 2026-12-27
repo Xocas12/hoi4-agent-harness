@@ -97,7 +97,7 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you lean the AI's diplomacy (diplomacy_steer, faction rules, peace aims)",
         DECIDE: "you also take exact acts (guarantee, embargo, recalls) and answer requests",
         COMMAND: "as decide, and a send is posted as the diplomacy screen's command (DLL); "
-                 "answer_request answers a person's requests by that screen's commands"},
+                 "answer_request answers a human player's requests by that screen's commands"},
        {STEER: ("diplomacy_steer", "grant_license", "set_faction_rule",
                 "faction_initiative_priority", "add_faction_goal", "peace_aims"),
         DECIDE: ("diplomacy_act", "revoke_guarantee", "trade_embargo", "recall_attache",
