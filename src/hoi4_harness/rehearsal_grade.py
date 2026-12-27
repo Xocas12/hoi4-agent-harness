@@ -1196,22 +1196,28 @@ EVENT_SHARE = 0.5
 def _event_share(r: Run, ident: str, title: str) -> Result:
     from .speed5 import event_counts
 
-    lines, fired, mine, ahead = [], 0, 0, 0
+    lines, fired, mine, ahead, late = [], 0, 0, 0, 0
     for t in r.tags():
         rows = r.rows(t, "decisions.jsonl")
         got = event_counts(rows)
+        # an answer still in the live queue when its event fired did not stand: it counts as the
+        # game AI's (#929), and how many were missed that way is said
+        queued = len({(d.get("event"), d.get("date")) for d in rows if d.get("kind") == "events"
+                      and d.get("queued") is not None and d.get("choice") is not False})
+        late += queued
         asked = sum(1 for d in rows if d.get("lane") == "preanswer"
                     and d.get("what") in ("answered", "no answer", "answer refused"))
         ahead += asked
         fired, mine = fired + got["fired"], mine + got["llm"]
         if got["fired"] or asked:
             lines.append(f"{t}: {got['llm']} of {got['fired']} fired events with the LLM's answer "
-                         f"standing ({got['ai']} the game's AI), {asked} questions asked ahead")
+                         f"standing ({got['ai']} the game's AI, {queued} of them with the answer still "
+                         f"queued), {asked} questions asked ahead")
     if not fired:
         return Result(ident, title, NOT_EXERCISED, lines + ["no event with a choice fired"])
     share = mine / fired
     ev = [f"LLM share {share:.0%} ({mine} of {fired}); needed {EVENT_SHARE:.0%}; "
-          f"{ahead} questions asked ahead"] + lines
+          f"{ahead} questions asked ahead; {late} fired with the answer still queued"] + lines
     return Result(ident, title, PASS if share >= EVENT_SHARE else FAIL, ev)
 
 

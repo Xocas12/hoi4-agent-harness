@@ -1357,6 +1357,9 @@ class WorldWatch:
         #: ``(path, mtime, size)`` of the save a pass or prewarm is busy with, None when idle
         #: (#637: the world tree reads a newer save itself meanwhile, never this one twice).
         self.reading: tuple | None = None
+        #: Whether the watch thread is polling the save folder (start): while it does, a new
+        #: save is its to read, and a look answers from the picture held (#949).
+        self.polling = False
 
     def start(self) -> WorldWatch:
         threading.Thread(target=self._run, name="world-watch", daemon=True).start()
@@ -1782,13 +1785,17 @@ class WorldWatch:
                          if self._good else note + ")")
 
     def _run(self) -> None:
-        while not self._stop.is_set():
-            try:
-                if self.check():
-                    self.prewarm()
-            except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
-                self.error = f"{type(exc).__name__}: {exc}"
-            self._stop.wait(self.poll)
+        self.polling = True
+        try:
+            while not self._stop.is_set():
+                try:
+                    if self.check():
+                        self.prewarm()
+                except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
+                    self.error = f"{type(exc).__name__}: {exc}"
+                self._stop.wait(self.poll)
+        finally:
+            self.polling = False
 
 
 # --- parity 4e: opinions with their reasons, the tension rules, the weather ---------------------------

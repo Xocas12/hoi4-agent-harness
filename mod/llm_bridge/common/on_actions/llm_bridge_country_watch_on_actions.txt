@@ -1,0 +1,23 @@
+# LLM Bridge -- the country watch (#935, scripted_effects/llm_bridge_country_watch.txt): once a day
+# the alert-strip and map-mode readings, once a week the equipment produced. on_daily / on_weekly:
+# common/on_actions/_documentation.md, ROOT the ticking country. Several files may define the same
+# on_action; the game runs every block.
+#   llm_bridge_is_harness: scripted_triggers/llm_bridge_triggers.txt
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_country_watch = yes
+			}
+		}
+	}
+	on_weekly = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_country_stats = yes
+			}
+		}
+	}
+}

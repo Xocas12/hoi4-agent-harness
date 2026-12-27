@@ -180,6 +180,7 @@ class FrontHistory:
                 elif controller in enemies and owner == me:
                     lost.setdefault(controller, set()).add(p)
         prev = self.snapshots[-1]["fronts"] if self.snapshots else {}
+        since = dict(self.since)
         fronts: dict[str, dict] = {}
         for tag in sorted(enemies | set(prev)):
             now_t, now_l = taken.get(tag, set()), lost.get(tag, set())
@@ -200,13 +201,14 @@ class FrontHistory:
                 "gained_by_state": _by_state(gained, layer), "lost_by_state": _by_state(lost_p, layer),
                 "taken": sorted(now_t), "lost_set": sorted(now_l)}
             if baseline or gained or lost_p:
-                self.since[tag] = world.date
-        for s in self.snapshots:
-            for f in s["fronts"].values():
-                f.pop("taken", None)
-                f.pop("lost_set", None)
-        self.snapshots.append({"date": world.date, "fronts": fronts})
-        del self.snapshots[:-KEEP_SNAPSHOTS]
+                since[tag] = world.date
+        # New lists and dicts, put in whole: a reader that holds the old ones (a tree page, a
+        # look, in another thread) goes on with them as they were (#949).
+        snapshots = [{**s, "fronts": {t: {k: v for k, v in f.items() if k not in ("taken", "lost_set")}
+                                      for t, f in s["fronts"].items()}} for s in self.snapshots]
+        snapshots.append({"date": world.date, "fronts": fronts})
+        self.since = since
+        self.snapshots = snapshots[-KEEP_SNAPSHOTS:]
         self._record_battles(world, me, layer, enemies)
         self.save()
         return True
@@ -230,14 +232,15 @@ class FrontHistory:
                 "att_div": max(b.attacker.divisions, old.get("att_div", 0)),
                 "def_div": max(b.defender.divisions, old.get("def_div", 0)),
                 "first": old.get("first", world.date), "last": world.date}
+        closed = list(self.closed)
         for key, rec in self.open.items():
             if key in now:
                 continue
             rec = dict(rec)
             rec["ended"] = world.date
             rec["outcome"] = _outcome(rec, world.controller_of(rec["province"], layer), me, enemies)
-            self.closed.append(rec)
-        del self.closed[:-KEEP_CLOSED]
+            closed.append(rec)
+        self.closed = closed[-KEEP_CLOSED:]
         self.open = now
 
 
