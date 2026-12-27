@@ -65,7 +65,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | A13 | New decision available (`decision_new`) | live | push | surface probe news note `surface_page.py:352` | covered |
 | A14 | Decision or mission about to time out (`decision_timeout`) | save | wake | `dlc_page` `mission_due` | partial: monthly |
 | A15 | Balance of power timeout (`bop_timeout`) | none | none | BoP range entries only (`dlc_page.LINE_KINDS["bop"]`) | gap |
-| A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | save | note | `dlc_page` `mio_points` | partial |
+| A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | live | wake | `event_lines` `k=mio_size` (#837, `on_mio_size_increased`, the MIO named); unspent points stay `dlc_page` `mio_points` (save) | covered |
 | A17 | Idle civilian factories (`free_civilian_factories`) | live | none | mod logs `avail_civ`; the responder path drops it (`tiers.top_bar` only in baked plans) | gap (sensed, not delivered) |
 | A18 | Idle military factories (`free_military_factories`) | save | pull | `production.py` lines | gap for the alert |
 | A19 | Idle dockyards (`free_naval_dockyards`) | save | pull | as A18 | gap for the alert |
@@ -140,7 +140,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B16 | Division deployed / ship or wing delivered | none | none | - | gap |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
 | B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
-| B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
+| B19 | General gains a trait, promotion, ace born | live | note | `event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save) | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
@@ -148,7 +148,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
 | B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | save | wake | as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`) | partial |
 | B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
-| B27 | Special project finished, MIO trait unlocked | save | wake | `dlc_page` `project_done` | partial |
+| B27 | Special project finished, MIO trait unlocked | live | wake | `event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save) | partial |
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
@@ -327,16 +327,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 10 | 32 | 25 | 0 |
+| A Alert strip | 67 | 11 | 31 | 25 | 0 |
 | B Notifications | 30 | 21 | 7 | 1 | 1 |
 | C Top bar | 17 | 5 | 8 | 4 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
 | F Units, air, navy, logistics | 25 | 3 | 17 | 5 | 0 |
 | G Screens | 49 | 14 | 26 | 9 | 0 |
-| **All** | **225** | **70** | **101** | **50** | **4** |
+| **All** | **225** | **71** | **100** | **50** | **4** |
 
-Sensed at all: 183 of 225. Reaching the model at all: 176. Pushed or waking: 74.
+Sensed at all: 183 of 225. Reaching the model at all: 176. Pushed or waking: 75.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
