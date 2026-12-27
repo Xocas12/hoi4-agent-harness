@@ -179,6 +179,8 @@ class Country:
     stats: dict[str, float] = field(default_factory=dict)
     faction: str | None = None
     capitulated: bool = False
+    #: The country's modifier totals, read as ``modifier@<name>`` (#487: advisor cost factors).
+    modifiers: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -432,6 +434,8 @@ class ScriptVM:
         except ValueError:
             if raw == "political_power":          # the game variable (#459's guarantee price)
                 return country.pp
+            if raw.startswith("modifier@"):          # the country's modifier total (#487)
+                return country.modifiers.get(raw[len("modifier@"):], 0.0)
             return self.get(country, raw)
 
     def _block(self, country: Country, nodes: list) -> None:
@@ -465,6 +469,9 @@ class ScriptVM:
             new = {"=": rhs, "+": current + rhs, "-": current - rhs, "*": current * rhs,
                    "%": current % rhs if rhs else current}[arith[key]]
             self.set(country, name, new, temp=temp)
+            return
+        if key == "clear_variable":                # #487: the price variables
+            self.set(country, str(value), 0.0)
             return
         if key == "log":
             self.log.append(f"[00:00:00][{self.date()}]: {self._expand(country, value)}")
