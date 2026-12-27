@@ -102,6 +102,28 @@ def queue(scan: S.SaveScan, tag: str) -> list[dict]:
     return out
 
 
+def alert_strip(rows: list[dict]) -> list[str]:
+    """The recruit and deploy icons of the alert strip, in the game's words (#1139; rows A10, A45;
+    localisation alert_deployment_ready_* and alert_not_training_divisions_*). Ready: a division
+    whose training bar is full and is still in the queue (it waits to be deployed, short of
+    equipment or manpower). VERIFY IN A LIVE GAME: whether the icon also lights for a division
+    past NMilitary.MIN_DIVISION_DEPLOYMENT_TRAINING (0.2) but short of a full bar."""
+    out = []
+    ready: dict[str, int] = {}
+    for row in rows:
+        for line in row["in_training"]:
+            if line["training_percent"] >= 100:
+                name = str(row.get("template") or "a template")
+                ready[name] = ready.get(name, 0) + line["divisions"]
+    if ready:
+        out.append("Deploy Units: you have units ready for deployment: " + ", ".join(
+            f"{n} x {name}" for name, n in ready.items()) + " (training done, waiting in the queue)")
+    if not any(line["divisions"] for row in rows for line in row["in_training"]):
+        out.append("No Divisions in basic training: you are currently not training any new "
+                   "divisions")
+    return out
+
+
 def view(scan: S.SaveScan, me: str, ident: str | None) -> dict:
     me = me.upper()
     if ident and ident.upper() != me:
@@ -110,7 +132,9 @@ def view(scan: S.SaveScan, me: str, ident: str | None) -> dict:
         return {"error": OTHER}
     rows = queue(scan, me)
     lines = [line for row in rows for line in row["in_training"]]
+    strip = alert_strip(rows)
     return {"view": "training", "country": me, "queue": rows,
+            **({"alert_strip": strip} if strip else {}),
             "divisions_in_training": sum(line["divisions"] for line in lines),
             "manpower_in_training": sum(line["manpower"] for line in lines),
             "manpower_needed_in_training": sum(line["manpower_needed"] for line in lines),

@@ -102,9 +102,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`training_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`training_view.py`: `alert_strip` \"Deploy Units: you have units ready for deployment: 2 x Infantry Division (training done, waiting in the queue)\" when a division's training bar is full (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a10_a_division_with_a_full_bar_reads_as_deploy_units",
+    "tests/test_1139_strip_texts.py::test_1139_a10_a45_no_icon_while_divisions_train_short_of_a_full_bar"
+   ],
+   "untested": "save age; live check open: whether the icon also lights past the 0.2 early-deploy training"
   },
   {
    "id": "A11",
@@ -511,9 +514,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`training_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`training_view.py`: `alert_strip` \"No Divisions in basic training: you are currently not training any new divisions\" when no division is in training (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a45_an_empty_queue_reads_as_no_divisions_in_basic_training",
+    "tests/test_1139_strip_texts.py::test_1139_a10_a45_no_icon_while_divisions_train_short_of_a_full_bar"
+   ],
+   "untested": "save age"
   },
   {
    "id": "A46",
@@ -590,9 +596,13 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "XP `world.read_xp`, doctrines view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "view `officer_corps` (`country_screens.doctrine_unlock`): `alert_strip` \"Doctrines available: you can unlock new doctrines: Mobile Infantry (50 army experience), ...\" from the pools and the save's folders and tracks, conditions beyond always = yes marked not checked (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a52_doctrines_the_pools_cover_in_an_empty_folder_or_track",
+    "tests/test_1139_strip_texts.py::test_1139_a52_a_filled_track_offers_nothing_however_rich_the_pool",
+    "tests/test_1139_strip_texts.py::test_1139_a52_no_icon_when_the_pools_are_short"
+   ],
+   "untested": "save age (held doctrines); live check open: the save's empty-track layout"
   },
   {
    "id": "A53",
@@ -612,9 +622,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`projects_raids.py` raids view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`projects_raids.py` raids view: `alert_strip` \"Raids available: the following raids can be created: ...\" (a unit qualifies, command power and bomb in hand) and \"Raids ready to launch: ...\" (your raids in phase PREPARED) (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a54_raids_available_and_ready_to_launch",
+    "tests/test_1139_strip_texts.py::test_1139_a54_no_icon_when_every_type_is_short_and_no_raid_is_prepared"
+   ],
+   "untested": "save age; live check open: whether raid_available also needs a target in reach"
   },
   {
    "id": "A55",
