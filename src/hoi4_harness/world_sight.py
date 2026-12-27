@@ -482,6 +482,25 @@ class LiveSight:
         screen.bounded = True
         return screen
 
+    def prefetch(self, fallback, keys) -> int:
+        """Start rendering the save screens ``keys`` (``(view, ident)``, as ``_bounded`` keys
+        them) now, all together, without waiting (#816): a turn whose looks will all fall back to
+        the save starts them at once, and each look then waits for its own screen already under
+        way. The number started (a screen already rendering is not started twice)."""
+        if fallback is None or getattr(fallback, "bounded", False):
+            return 0
+        started = 0
+        for key in keys:
+            key = (str(key[0]), None if key[1] is None else str(key[1]))
+            with self._render_lock:
+                if key in self._rendering:
+                    continue
+                running = self._rendering[key] = (threading.Event(), {})
+            threading.Thread(target=self._render, args=(fallback, key, *running),
+                             name="look-save-screen", daemon=True).start()
+            started += 1
+        return started
+
     def _render(self, fallback, key, done, box) -> None:
         try:
             got = box["screen"] = fallback(*key)

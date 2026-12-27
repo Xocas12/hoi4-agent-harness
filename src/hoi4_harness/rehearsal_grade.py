@@ -47,6 +47,11 @@ DLL_ACK = re.compile(r"LLMB\|v5\|dll\|ack\|(?P<body>.*)")
 HOLD_SLACK_HOURS = 24
 #: #564: an apply phase with this many orders or more must take under APPLY_MAX_S of wall time.
 APPLY_MIN_ORDERS, APPLY_MAX_S = 20, 15.0
+#: #816: seconds from a person's chat line to the first reply to it (``reply_to``), the median
+#: and the longest. The longest is the responder's stated bound (responder.REPLY_BOUND_S).
+CHAT_MEDIAN_TARGET_S, CHAT_MAX_TARGET_S = 15.0, 60.0
+#: The stages a chat turn's timeline row records (responder._stages_row), in the order they run.
+CHAT_STAGES = ("pickup_s", "looks_s", "prompt_s", "model_s", "quick_s", "checks_s")
 #: Words of a person's line that asks for quiet (#482, #388, #397).
 QUIET = re.compile(r"\b(hold off|quiet|stop (messag|writ|talk)|don'?t (message|write)|leave me alone|"
                    r"no more messages|shush|shut up)\b", re.I)
@@ -789,6 +794,59 @@ def _fallbacks(r: Run, ident: str, title: str) -> Result:
         return Result(ident, title, MANUAL, ev + ["check each fallback came after 90 s: "]
                       + _cap(honest + found["turn timed out"], 4))
     return Result(ident, title, PASS, ev)
+
+
+def chat_latency(chat: list[dict]) -> tuple[list[float], int]:
+    """``(seconds, unanswered)``: for each person line, the seconds to the first line any LLM
+    country sent marked as the reply to it (``reply_to``), and how many lines got none."""
+    asked = {m.get("id"): m for m in chat if m.get("from") == "person" and m.get("id") is not None}
+    first: dict = {}
+    for m in chat:
+        rid = m.get("reply_to")
+        if m.get("from") == "person" or rid not in asked:
+            continue
+        took = float(m.get("ts") or 0) - float(asked[rid].get("ts") or 0)
+        if took >= 0 and (rid not in first or took < first[rid]):
+            first[rid] = took
+    return sorted(first.values()), len(asked) - len(first)
+
+
+def _median(xs: list[float]) -> float:
+    xs = sorted(xs)
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+
+
+def _p90(xs: list[float]) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))]
+
+
+@clause("#816", f"a person's chat line gets its first reply within a median of "
+                f"{CHAT_MEDIAN_TARGET_S:.0f} s and at most {CHAT_MAX_TARGET_S:.0f} s")
+def _chat_latency(r: Run, ident: str, title: str) -> Result:
+    took, unanswered = chat_latency(r.chat())
+    if not took:
+        return Result(ident, title, NOT_EXERCISED, ["no person line with a reply in chat.jsonl"])
+    med, worst = _median(took), max(took)
+    ev = [f"{len(took)} person lines answered ({unanswered} not): first reply median {med:.1f} s, "
+          f"p90 {_p90(took):.1f} s, max {worst:.1f} s (targets: median {CHAT_MEDIAN_TARGET_S:.0f} s, "
+          f"max {CHAT_MAX_TARGET_S:.0f} s)"]
+    # Where the time went, from the chat turns' timeline rows (#816; older runs have no stages).
+    rows = [row.get("stages") for t in r.tags() for row in r.rows(t, "timeline.jsonl")
+            if row.get("kind") == "chat_reply" and "person" in (row.get("to") or ())
+            and isinstance(row.get("stages"), dict)]
+    if rows:
+        parts = []
+        for name in CHAT_STAGES:
+            xs = [float(x[name]) for x in rows if isinstance(x.get(name), (int, float))]
+            if xs:
+                parts.append(f"{name[:-2]} {_median(xs):.1f}/{_p90(xs):.1f}")
+        ev.append(f"stages over {len(rows)} turns, median/p90 s: " + ", ".join(parts))
+    slow = [f"{s:.1f} s" for s in took if s > CHAT_MAX_TARGET_S]
+    ok = med <= CHAT_MEDIAN_TARGET_S and not slow
+    return Result(ident, title, PASS if ok else FAIL, ev + (_cap(["over the max: " + ", ".join(slow)])
+                                                           if slow else []))
 
 
 @clause("#482c", "a person's request for quiet holds for the real minutes asked")
