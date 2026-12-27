@@ -2498,9 +2498,17 @@ def cmd_mailbox(args: argparse.Namespace) -> int:
         print((directory / mb.REQUEST_MD).read_text(encoding="utf-8") if req else "no request waiting")
         return 0 if req else 2
     if args.verb == "system":
-        print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        try:
+            print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        except OSError:
+            print(f"no system prompt in {directory}: no run has written one there yet")
+            return 2
         return 0
-    raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    try:
+        raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    except OSError as exc:
+        print(f"REFUSED: cannot read {args.file}: {exc.strerror or exc}")
+        return 1
     if not raw:
         print("answer: give --file PATH or --json TEXT", file=sys.stderr)
         return 2
