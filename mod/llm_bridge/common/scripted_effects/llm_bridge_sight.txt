@@ -165,14 +165,32 @@ llm_bridge_sight_state = {
 	set_temp_variable = { llmb_s_rail = building_level@rail_way }
 	set_temp_variable = { llmb_s_port = building_level@naval_base }
 	set_temp_variable = { llmb_s_pop_k = state_population_k }
-	set_temp_variable = { llmb_s_res = -1 }
-	set_temp_variable = { llmb_s_comp = -1 }
-	if = {
-		limit = { is_controlled_by = ROOT }
-		set_temp_variable = { llmb_s_res = resistance }
-		set_temp_variable = { llmb_s_comp = compliance }
-	}
-	log = "LLMB|v5|sights|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|owner=[THIS.Owner.GetTag]|core=[?llmb_s_core]|cont=[?llmb_s_cont]|vis=[?llmb_s_vis]|own=[?llmb_s_own]|own_weak=[?llmb_s_own_weak]|own_org=[?llmb_s_own_org]|ally=[?llmb_s_ally]|foe=[?llmb_s_foe]|foe_weak=[?llmb_s_foe_weak]|other=[?llmb_s_other]|infra=[?llmb_s_infra]|civ=[?llmb_s_civ]|mil=[?llmb_s_mil]|dock=[?llmb_s_dock]|fort=[?llmb_s_fort]|cfort=[?llmb_s_cfort]|air=[?llmb_s_air]|aa=[?llmb_s_aa]|radar=[?llmb_s_radar]|hub=[?llmb_s_hub]|rail=[?llmb_s_rail]|port=[?llmb_s_port]|pop_k=[?llmb_s_pop_k]|res=[?llmb_s_res]|comp=[?llmb_s_comp]"
+	# Bombing damage (#829): the state view shows a damaged building in red, for any state the map
+	# shows. damaged_building_level@<building> is the state-scope dynamic variable
+	# (dynamic_variables_documentation.md:1125); vanilla reads it the same way
+	# (common/occupation_laws/occupation_laws.txt:388, set_temp_variable from
+	# damaged_building_level@infrastructure). VERIFY LIVE: a bombed state logs civ_d > 0.
+	set_temp_variable = { llmb_s_civ_d = damaged_building_level@industrial_complex }
+	set_temp_variable = { llmb_s_mil_d = damaged_building_level@arms_factory }
+	set_temp_variable = { llmb_s_dock_d = damaged_building_level@dockyard }
+	set_temp_variable = { llmb_s_infra_d = damaged_building_level@infrastructure }
+	set_temp_variable = { llmb_s_air_d = damaged_building_level@air_base }
+	set_temp_variable = { llmb_s_aa_d = damaged_building_level@anti_air_building }
+	set_temp_variable = { llmb_s_radar_d = damaged_building_level@radar_station }
+	# Resources the state produces (the resource map mode shows them for every state):
+	# resource@<r>, dynamic_variables_documentation.md (state scope, "resource").
+	set_temp_variable = { llmb_s_r_oil = resource@oil }
+	set_temp_variable = { llmb_s_r_steel = resource@steel }
+	set_temp_variable = { llmb_s_r_alu = resource@aluminium }
+	set_temp_variable = { llmb_s_r_rub = resource@rubber }
+	set_temp_variable = { llmb_s_r_tung = resource@tungsten }
+	set_temp_variable = { llmb_s_r_chrom = resource@chromium }
+	# Resistance and compliance for every state (#829): the resistance and compliance map modes
+	# show every occupied state, not only ours. The harness shows them where the controller is
+	# not the owner, or where we control the state (world_sight._state_row).
+	set_temp_variable = { llmb_s_res = resistance }
+	set_temp_variable = { llmb_s_comp = compliance }
+	log = "LLMB|v5|sights|tag=[ROOT.GetTag]|state=[THIS.GetID]|ctl=[THIS.Controller.GetTag]|owner=[THIS.Owner.GetTag]|core=[?llmb_s_core]|cont=[?llmb_s_cont]|vis=[?llmb_s_vis]|own=[?llmb_s_own]|own_weak=[?llmb_s_own_weak]|own_org=[?llmb_s_own_org]|ally=[?llmb_s_ally]|foe=[?llmb_s_foe]|foe_weak=[?llmb_s_foe_weak]|other=[?llmb_s_other]|infra=[?llmb_s_infra]|civ=[?llmb_s_civ]|mil=[?llmb_s_mil]|dock=[?llmb_s_dock]|fort=[?llmb_s_fort]|cfort=[?llmb_s_cfort]|air=[?llmb_s_air]|aa=[?llmb_s_aa]|radar=[?llmb_s_radar]|hub=[?llmb_s_hub]|rail=[?llmb_s_rail]|port=[?llmb_s_port]|pop_k=[?llmb_s_pop_k]|res=[?llmb_s_res]|comp=[?llmb_s_comp]|civ_d=[?llmb_s_civ_d]|mil_d=[?llmb_s_mil_d]|dock_d=[?llmb_s_dock_d]|infra_d=[?llmb_s_infra_d]|air_d=[?llmb_s_air_d]|aa_d=[?llmb_s_aa_d]|radar_d=[?llmb_s_radar_d]|r_oil=[?llmb_s_r_oil]|r_steel=[?llmb_s_r_steel]|r_alu=[?llmb_s_r_alu]|r_rub=[?llmb_s_r_rub]|r_tung=[?llmb_s_r_tung]|r_chrom=[?llmb_s_r_chrom]"
 }
 
 # One country, in its own scope (THIS); ROOT is the asking country. True numbers: the harness
