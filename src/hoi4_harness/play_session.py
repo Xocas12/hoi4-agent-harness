@@ -579,7 +579,8 @@ class Session:
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
-            problems.append(f"Hearts of Iron IV was not found in {self.game_dir}")
+            problems.append(f"Hearts of Iron IV was not found in {self.game_dir}: pass the install "
+                            "folder with --game-dir (`hoi4-harness platform` shows what was found)")
         if self.running():
             problems.append("Hearts of Iron IV is running: close it first")
         try:
