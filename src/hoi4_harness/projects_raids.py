@@ -56,6 +56,7 @@ import re
 from . import hooks
 from . import savescan as S
 from .baked_effects import _marker
+from .domain_glue import Alert, detector, save_date, save_text_of
 from .event_steer import _Doc, _flat
 from .spirits import _children
 
@@ -498,7 +499,8 @@ def _instance(raid: dict) -> dict:
     target = raid.get("target") if isinstance(raid.get("target"), dict) else {}
     building = target.get("building") if isinstance(target.get("building"), dict) else {}
     where = (f"{building.get('template')} at province {building.get('location')}" if building
-             else f"province {target.get('province')}" if target.get("province") else "?")
+             else f"province {target.get('province')}" if target.get("province")
+             else f"state {target.get('state')}" if target.get("state") else "?")
     source = raid.get("raid_source") if isinstance(raid.get("raid_source"), dict) else {}
     out = {"type": raid.get("type"), "phase": raid.get("phase"), "target": where,
            "victim": raid.get("victim_country")}
@@ -542,6 +544,91 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "orders": {"raid_priority": "steered: weights the game's AI raids against a country",
                        **{k: f"refused: {v}" for k, v in REFUSED.items()
                           if k in ("start_raid", "launch_nuke")}}}
+
+
+# --- raid alerts (#855) ---------------------------------------------------------------------
+# The three raid icons of the alert strip (alerts_l_english.yml:222-230), from one save to the
+# next: "Incoming Raids Detected" (a raid on us whose plans were intercepted: the country and the
+# raid), "Enemy Raids Executed" (a target of ours got hit, and how it ended; the game's own alert
+# names no country, so the raider is named only when the raid was detected) and "Raids Completed"
+# (our raid ended). A cancelled raid ended without being carried out: no alert.
+
+#: Snapshots of the last two saves read (the detector compares the previous one with the newest).
+_RAID_SNAPS: dict[tuple, dict] = {}
+
+
+def _text_key(text: str) -> tuple:
+    return (len(text), hash(text[:4096]), hash(text[-4096:]))
+
+
+def raid_snapshot(text: str, me: str) -> dict:
+    """``{raid id: {by, victim, type, phase, outcome, detected, target}}`` for the raids on us and
+    ours, from the save's ``raids`` block."""
+    key = (_text_key(text), me)
+    if key in _RAID_SNAPS:
+        return _RAID_SNAPS[key]
+    out = {}
+    for tag, raid in _instances(S.SaveScan(text)):
+        victim = str(raid.get("victim_country") or "")
+        if me not in (tag, victim):
+            continue
+        rid = raid.get("id")
+        rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        if not rid:
+            continue
+        row = _instance(raid)
+        out[rid] = {"by": tag, "victim": victim, "type": str(row.get("type") or "?"),
+                    "phase": str(row.get("phase") or ""), "outcome": str(row.get("outcome") or ""),
+                    "detected": raid.get("detected") == "yes", "target": row["target"]}
+    if len(_RAID_SNAPS) >= 4:
+        _RAID_SNAPS.clear()
+    _RAID_SNAPS[key] = out
+    return out
+
+
+def _carried_out(row: dict) -> bool:
+    return row["phase"] == "ENDED" and row["outcome"] not in ("", "CANCELED")
+
+
+def _outcome(row: dict) -> str:
+    return row["outcome"].lower().replace("_", " ")
+
+
+def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
+    """What changed between two raid snapshots that the alert strip would show."""
+    out = []
+    for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
+        was = before.get(rid)
+        what = f"a {row['type']} raid on {row['target']}"
+        if row["victim"] == me and row["by"] != me:
+            if row["detected"] and row["phase"] != "ENDED" and not (was and was["detected"]):
+                out.append(Alert("raid_detected", 2, me,
+                                 f"incoming raid detected: {row['by']} is preparing {what} "
+                                 "(raids view)", date, f"{me}:raid_detected:{rid}"))
+            if _carried_out(row) and not (was and was["phase"] == "ENDED"):
+                who = f"{row['by']}'s " if row["detected"] else "an enemy "
+                out.append(Alert("got_raided", 2, me,
+                                 f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
+                                 f"ending in {_outcome(row)} (raids view)", date,
+                                 f"{me}:got_raided:{rid}"))
+        elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
+            out.append(Alert("raid_completed", 2, me,
+                             f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
+                             "(raids view)", date, f"{me}:raid_completed:{rid}"))
+    return out
+
+
+@detector
+def detect_raids(prev_ctx, ctx) -> list:
+    """#855: raids detected against us, raids that hit us, our raids ended, since the previous
+    save. Nothing from the first save read or an unchanged one."""
+    if prev_ctx is None or ctx is None:
+        return []
+    old, new = save_text_of(prev_ctx), save_text_of(ctx)
+    if not old or not new or old == new:
+        return []
+    me = str(ctx.tag).upper()
+    return raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, save_date(new))
 
 
 # --- nukes ----------------------------------------------------------------------------------
