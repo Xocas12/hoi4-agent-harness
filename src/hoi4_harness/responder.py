@@ -1340,6 +1340,9 @@ class Responder:
                             # #516: what went live leaves ``do`` (a relaunch must not run it
                             # again) and is kept, with the date and the ack, in ``done``.
                             plan_readback.record(rule, hit, [out] * len(hit), date)
+                            if out.channel == "live" and out.ok and not out.guard:
+                                for o in hit:
+                                    plan_readback.clear_refused(rule, o)
                             rest = [o for o in do if o not in hit]
                             if rest:
                                 rule["do"] = rest
@@ -1352,8 +1355,10 @@ class Responder:
                             if not any(o.get("queued") for o in rule["do"] if isinstance(o, dict)):
                                 rule.pop("queued", None)
                             if out.guard:
-                                self._rearm(rid, [{k: v for k, v in o.items() if k != "queued"}
-                                                  for o in hit])
+                                plain = [{k: v for k, v in o.items() if k != "queued"} for o in hit]
+                                retry = self._refused(rule, rid, plain, out.text, date, facts)
+                                if retry and not rule.get("every_weeks"):
+                                    self._rearm(rid, retry)
                         facts.append(f"rule {rule.get('id')}: {out.text}")
                 elif update[0] == "fired":
                     _kind, rid, rule_, results = update
@@ -1362,9 +1367,17 @@ class Responder:
                     if rule_.get("every_weeks"):
                         # a repeating rule keeps its orders; what went live is recorded (#516)
                         for rule in rules:
-                            if str(rule.get("id")) == rid and plan_readback.record(
-                                    rule, list(rule_.get("do") or []), results, date):
+                            if str(rule.get("id")) != rid:
+                                continue
+                            orders = list(rule_.get("do") or [])
+                            if plan_readback.record(rule, orders, results, date):
                                 changed = True
+                            for order, result in zip(orders, results, strict=False):
+                                if getattr(result, "guard", False):
+                                    self._refused(rule, rid, [order], result.text, date, facts)
+                                    changed = True
+                                elif getattr(result, "channel", None) == "live" and result.ok:
+                                    plan_readback.clear_refused(rule, order)
                     if not rule_.get("every_weeks"):
                         orders = list(rule_.get("do") or [])
                         # Only what went live leaves the plan: an order queued is settled later
@@ -1382,6 +1395,9 @@ class Responder:
                             if str(rule.get("id")) == rid:
                                 changed = True
                                 plan_readback.record(rule, orders, results, date)
+                                for order, result in zip(orders, results, strict=False):
+                                    if result.channel == "live" and result.ok and not result.guard:
+                                        plan_readback.clear_refused(rule, order)
                                 if left:
                                     rule["do"] = left
                                     rule.pop("delivered", None)
@@ -1390,7 +1406,13 @@ class Responder:
                                 else:
                                     rule["delivered"] = "live"
                         if guard:
-                            self._rearm(rid, guard)
+                            for rule in rules:
+                                if str(rule.get("id")) == rid:
+                                    guard = [o for o, r in zip(orders, results, strict=False)
+                                             if o in guard and o in self._refused(
+                                                 rule, rid, [o], r.text, date, facts)]
+                            if guard:
+                                self._rearm(rid, guard)
             if changed:
                 self._commit_plan({**self.plan, "rules": rules})
         finally:
@@ -1399,6 +1421,30 @@ class Responder:
             self.plan_news.append(fact)
             self._push(f"{self.tag}: {fact}"[:400], "plan", audience="spectate")
         return facts
+
+    def _refused(self, rule: dict, rid: str, orders: list[dict], why: str, date: str | None,
+                 facts: list[str]) -> list[dict]:
+        """#1172: the game's guard refused ``orders`` of ``rule``. Each refusal is recorded on the
+        rule (the planning turn reads it); an order refused twice in a row for the same reason is
+        held (out of the rule and the live copy, no longer posted) and the model is told. Returns
+        the orders still to be tried."""
+        retry = []
+        for order in orders:
+            if plan_readback.note_refused(rule, order, why, date):
+                live_rules = getattr(self, "live_rules", None)
+                if live_rules is not None:
+                    live_rules.hold(str(rid), order)
+                args = ", ".join(f"{k}={v}" for k, v in (order.get("arguments") or {}).items())
+                facts.append(f"rule {rid}: {order.get('name')}({args}) was refused by the game "
+                             f"{plan_readback.REFUSALS_HELD} times in a row ({why}); it is held "
+                             "and will not be sent again unless you give it again")
+                try:
+                    self.mark("live_rule_order_held", rule=rid, order=order.get("name"))
+                except AttributeError:      # a responder built without its timeline (tests)
+                    pass
+            else:
+                retry.append(order)
+        return retry
 
     def _rearm(self, rid: str, orders: list[dict]) -> None:
         live_rules = getattr(self, "live_rules", None)
@@ -3794,6 +3840,7 @@ class Responder:
             + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(self._now_date())
             + self._late_refused_text(late)
+            + plan_readback.held_text(self.plan.get("rules") or [])
             + self._reflex_text())
         self._fresh(demand=True)                                       # #1082
         images = self._images()
