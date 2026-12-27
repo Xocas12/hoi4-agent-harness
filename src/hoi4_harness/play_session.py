@@ -39,6 +39,7 @@ import functools
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -569,17 +570,39 @@ class Session:
                      f"memory can fill it, and then a save fails or the game crashes. {clear}")
         return []
 
-    def check(self) -> list[str]:
-        from .multi_llm import check_countries
+    def country_tags(self) -> set[str] | None:
+        """#887: the country tags of the playset this game loads (vanilla with --vanilla, else
+        the install plus the person's enabled mods), or None when it cannot be read."""
+        from .identifiers import Playset
+        from .playset_files import enabled_mod_dirs
 
-        problems = check_countries(self.me, self.ais) + self.check_disk()
+        try:
+            mods = [] if self.vanilla else [m for m in enabled_mod_dirs(self.user_dir)[1]
+                                            if Path(m).is_dir()]
+            playset = Playset.from_paths(self.game_dir, mods)
+            tags: set[str] = set()
+            for path in playset.layered("common/country_tags"):
+                text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8-sig", errors="replace"))
+                tags |= set(re.findall(r"(?m)^\s*([A-Z0-9]{3})\s*=", text))
+        except (OSError, ValueError):
+            return None
+        return tags or None
+
+    def check(self) -> list[str]:
+        from .multi_llm import check_countries, unknown_countries
+
+        problems = check_countries(self.me, self.ais)
+        if not problems:
+            problems += unknown_countries(self.me, self.ais, self.country_tags())
+        problems += self.check_disk()
         clone = clone_problem()
         if clone:
             problems.append(clone)
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
-            problems.append(f"Hearts of Iron IV was not found in {self.game_dir}")
+            problems.append(f"Hearts of Iron IV was not found in {self.game_dir}: pass the install "
+                            "folder with --game-dir (`hoi4-harness platform` shows what was found)")
         if self.running():
             problems.append("Hearts of Iron IV is running: close it first")
         try:

@@ -34,6 +34,7 @@ here:
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -94,6 +95,24 @@ def check_countries(me: str | None, ais: Sequence[str]) -> list[str]:
     if len(seen) > MAX_LLM_COUNTRIES:
         problems.append(f"{len(seen)} LLM countries: at most {MAX_LLM_COUNTRIES} play in one game")
     return problems
+
+
+def unknown_countries(me: str | None, ais: Sequence[str], known) -> list[str]:
+    """#887: the tags the playset does not define, as problems ([] when ``known`` is None: the
+    playset could not be read, so nothing is refused on a guess)."""
+    if not known:
+        return []
+    known = {str(t).upper() for t in known}
+    tags = ([me.upper()] if me else []) + [str(t).strip().upper() for t in ais]
+    out = []
+    for tag in dict.fromkeys(t for t in tags if _TAG.match(t)):
+        if tag in known:
+            continue
+        near = difflib.get_close_matches(tag, sorted(known), n=3, cutoff=0.6)
+        hint = f" (did you mean {', '.join(near)}?)" if near else ""
+        out.append(f"{tag} is not a country of the playset this game loads "
+                   f"({len(known)} countries, e.g. GER, ENG, SOV){hint}")
+    return out
 
 
 def default_slots(countries: int, cpus: int | None = None) -> int:

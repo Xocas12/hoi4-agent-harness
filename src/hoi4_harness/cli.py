@@ -1,42 +1,52 @@
 """Command line entry point.
 
+Play a game against LLM countries (README.md, docs/play-ai.md):
+
+    hoi4-harness play-ai --me GER --ai SOV --start 1936   set up, plan, launch HOI4, tidy up after
     hoi4-harness doctor                     what is installed and reachable
+    hoi4-harness platform                   where the game, its user folder and logs are found
+    hoi4-harness control                    print a control profile (docs/control-levels.md)
+    hoi4-harness chat --to SOV "..."        talk to the LLM countries from a terminal
+    hoi4-harness clock state                the session's game clock, through the command DLL
+    hoi4-harness debrief                    after a game: each LLM country says what it was doing
+    hoi4-harness cost / speed5              tokens per role, and how close a run came to speed 5
+
+Offline, with no game and no account:
+
+    hoi4-harness play --turns 20            the agent loop against a mock game and a scripted model
     hoi4-harness actions                    the agent's vocabulary
     hoi4-harness observe                    one situation brief, then exit
-    hoi4-harness calibrate                  record screen coordinates for clicking
-    hoi4-harness play --turns 20            run the loop
     hoi4-harness replay run.jsonl --turn 3  rebuild a turn's prompt, compare models
     hoi4-harness eval economy_ramp          run a scenario and score it
     hoi4-harness eval --no-llm              score every scenario on reflexes alone
     hoi4-harness compare economy_ramp       the same scenario across models, one table
     hoi4-harness measure --campaign wartime_1939_1941   brief size and wake rate in a war
+    hoi4-harness experiment defensive_war   model-only vs AI-only vs hybrid, same seeds
+    hoi4-harness tactics run hold_line --controller scripted --seeds 20   tactical simulator (#85)
+
+Reading an install, a playset or a save:
+
     hoi4-harness index --game-dir PATH      what countries and focuses a playset defines
     hoi4-harness paths --country GER        the AI behaviour rule options and focus branches
-    hoi4-harness mod-actions --country GER what a country can do in a playset, and what its mods are
-    hoi4-harness mod-atlas --out DIR    every custom window, button and decision of the playset, as pages
-    hoi4-harness experiment defensive_war   model-only vs AI-only vs hybrid, same seeds
-    hoi4-harness play --headless            no mouse, no screen: the log in, the console and keys out
-    hoi4-harness play --headless --fake-game   the same against a fake game, no HOI4 at all
-    hoi4-harness headless-check --live      measure what headless play rests on, in the real game
-    hoi4-harness fakegame                   a fake game as its own process (play --fake-game-files)
-    hoi4-harness play --campaign --profile profiles/campaign-ger-world.json   an unattended campaign
-    hoi4-harness campaign-report --run-dir runs/x   the markdown report of a campaign run
-    hoi4-harness play --rival TAG --live    steer an AI country in your single-player game
-    hoi4-harness play --handover            co-op: queue actions until the player hands over
-    hoi4-harness handover                   hand the keyboard to a --handover session
+    hoi4-harness mod-actions --country GER  what a country can do in a playset, and what its mods are
+    hoi4-harness mod-atlas --out DIR        every custom window, button and decision, as pages
     hoi4-harness verify-bridge              check the mod's tokens against an install and a log
     hoi4-harness save-inspect               what a save contains, for mapping it
-    hoi4-harness check-scripts              pre-flight the input driver's scripts and calibration
-    hoi4-harness chat --to POL "..."        talk to the LLM countries in a single-player game
-    hoi4-harness setup                      a window: who plays which country, with which model
-    hoi4-harness start --setup FILE         run what the setup window runs (no window)
-    hoi4-harness chat-gui                   a window: talk to the LLM countries
     hoi4-harness map --state 141            where a state or province is, in map pixels
     hoi4-harness mod-directives --tags ...  regenerate the mod's per-target directives
     hoi4-harness mod-probe                  regenerate the focus/research probe from the install
-    hoi4-harness tactics run hold_line --controller scripted --seeds 20   tactical simulator (#85)
 
-Everything defaults to the mock adapter and the scripted model, so a fresh clone
+Fake game only. These drove a real game with keys and clicks, which the no-input rule removed
+(docs/no-input.md, #568): on a real game they refuse.
+
+    hoi4-harness play --headless --fake-game   the headless loop against a fake game
+    hoi4-harness fakegame                   a fake game as its own process (play --fake-game-files)
+    hoi4-harness headless-check             what headless play rests on, against a fake game
+    hoi4-harness play --handover / handover co-op handover queue, against a fake game
+    hoi4-harness check-scripts              pre-flight the click scripts of the fake game
+    hoi4-harness calibrate --fake-game      screen coordinates for the click adapters
+
+Everything except play-ai defaults to the mock adapter and the scripted model, so a fresh clone
 does something useful with no API key and no game installed.
 """
 
@@ -3426,10 +3436,19 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     from .calibration import capture_calibration, save_calibration
 
     config = _config_from_args(args)
+    if not (config.fake_game or config.fake_game_files):
+        # #873: the coordinates are for the click adapters, which act on a fake game only
+        print("calibrate: screen coordinates are for the click adapters, which run against a fake "
+              "game only since the no-input rule (docs/no-input.md, #568); add --fake-game",
+              file=sys.stderr)
+        return 2
     out = Path(args.out) if args.out else config.run_dir / DEFAULT_FILENAME
     targets = args.targets or calibration_targets(config)
     try:
         calibration = capture_calibration(targets)
+    except EOFError:
+        print("calibrate: no terminal to read the Enter presses from", file=sys.stderr)
+        return 2
     except RuntimeError as exc:  # most likely the missing 'input' extra; report, don't crash
         print(f"calibrate FAILED   {type(exc).__name__}: {exc}")
         return 1
@@ -3471,7 +3490,9 @@ def _role_model_args(parser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hoi4-harness", description=__doc__)
+    # #873: the docstring is laid out in columns; keep it as written
+    parser = argparse.ArgumentParser(prog="hoi4-harness", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -3864,7 +3885,9 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")
-    play_ai.add_argument("--game-dir", dest="game_dir")
+    play_ai.add_argument("--game-dir", dest="game_dir", metavar="PATH",
+                         help="the Hearts of Iron IV install folder, where hoi4.exe is (default: "
+                              "found through Steam; `hoi4-harness platform` shows what was found)")
     play_ai.add_argument("--runs", default=None,
                          help="where sessions are kept (~/.hoi4-harness/play/runs; with --user-dir, "
                               "<user-dir>/harness-runs)")
@@ -4164,7 +4187,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser(
         "headless-check",
-        help="try each claim headless play rests on (console clock, refresh) and say which hold")
+        help="try each claim headless play rests on (console clock, refresh) and say which hold"
+             " (fake game only since the no-input rule, docs/no-input.md)")
     common(check)
     check.add_argument("--days", type=int, help="days for the pause_in_hours check (default 7)")
     check.set_defaults(func=cmd_headless_check)
@@ -4377,7 +4401,8 @@ def build_parser() -> argparse.ArgumentParser:
                             help="print the calls and worst-case cost, send nothing")
     provider_p.set_defaults(func=cmd_provider_check)
 
-    handover = sub.add_parser("handover", help="hand the keyboard to a --handover session")
+    handover = sub.add_parser("handover", help="hand the keyboard to a --handover session"
+                                         " (fake game only since the no-input rule, docs/no-input.md)")
     common(handover)
     handover.add_argument("--release", action="store_true",
                           help="take control back; queued actions stay queued")
@@ -4484,6 +4509,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_scripts = sub.add_parser(
         "check-scripts", help="pre-flight the input driver's scripts and calibration"
+                         " (fake game only since the no-input rule, docs/no-input.md)"
     )
     common(check_scripts)
     check_scripts.set_defaults(func=cmd_check_scripts)
@@ -4521,7 +4547,8 @@ def build_parser() -> argparse.ArgumentParser:
     tpp.add_argument("--out", help="where to write the parameters (default: the committed file)")
     tpp.set_defaults(func=cmd_tactics)
 
-    calibrate = sub.add_parser("calibrate", help="record screen coordinates for the input driver")
+    calibrate = sub.add_parser("calibrate", help="record screen coordinates for the input driver"
+                                            " (fake game only since the no-input rule, docs/no-input.md)")
     common(calibrate)
     calibrate.add_argument("targets", nargs="*", metavar="TARGET",
                            help="targets to record (default: " + ", ".join(DEFAULT_TARGETS) + ")")
