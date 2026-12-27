@@ -3776,8 +3776,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     play_ai.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -3970,8 +3971,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     baked.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -4494,9 +4496,19 @@ def _safe_output(streams=None) -> None:
             pass
 
 
+#: Subcommands whose own parser reads every word after the name (#864): argparse never hands a
+#: leading flag (``soak --help``, ``soak --rig X plan``) to a REMAINDER positional, so these are
+#: passed on before the top-level parser sees them.
+_PASSTHROUGH = {"soak": cmd_soak, "bench-live": cmd_bench_live}
+
+
 def main(argv: list[str] | None = None) -> int:
     _safe_output()
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words and words[0] in _PASSTHROUGH:
+        args = argparse.Namespace(command=words[0], rest=words[1:], func=_PASSTHROUGH[words[0]])
+    else:
+        args = build_parser().parse_args(words)
     try:
         return args.func(args)
     except ControlError as exc:
