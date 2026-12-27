@@ -39,7 +39,9 @@ def test_734_micro_and_steer_are_the_model_with_only_the_fronts_and_the_same_ins
     assert b[b.index("--arm") + 1] == "llm" and b[b.index("--control") + 1] == "general,strategy=ai"
     assert b[b.index("--tell") + 1] == a[a.index("--tell") + 1]
     c = seen["plain"]
-    assert c[c.index("--arm") + 1] == "plain" and "--control" not in c and "--tell" not in c
+    # #1046: an arm without a profile names play-ai's old default, not the new one
+    assert c[c.index("--arm") + 1] == "plain" and "--tell" not in c
+    assert c[c.index("--control") + 1] == BL.PINNED_CONTROL == "commander"
 
 
 def test_734_the_micro_scenario_file_loads_with_its_three_arms():
@@ -181,7 +183,8 @@ def test_734_a_game_that_appears_right_before_the_launch_stops_the_run(tmp_path)
 def test_734_the_old_arms_are_unchanged(tmp_path):
     row, rig, _, _ = run(tmp_path, "llm", scn=SCN)
     a = rig.argv
-    assert row["status"] == "ok" and a[a.index("--arm") + 1] == "llm" and "--control" not in a
+    assert row["status"] == "ok" and a[a.index("--arm") + 1] == "llm"
+    assert a[a.index("--control") + 1] == "commander"     # #1046: the old default, named
 
 
 def test_734_the_first_resume_is_asked_again_while_the_save_loads(tmp_path):
