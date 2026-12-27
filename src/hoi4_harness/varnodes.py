@@ -527,8 +527,91 @@ def _jointly(beacon: int, nodes: list[Node], beacons: Sequence[int], half: int) 
     return orders[costs[0][1]][cluster.index(beacon)]
 
 
+def owns(name: str, raw: int, slot: int, scale: int) -> bool:
+    """Whether a node of ``name`` holding ``raw`` can only be ``slot``'s (#1136). In discovery mode
+    register i of slot s holds DISC_BASE + DISC_SLOT*s + DISC_STRIDE*i + k, k < DISC_STRIDE: one
+    slot's and one register's values, nobody else's. The slot node holds the slot. Any other
+    value (run mode, h, on, disc) names no owner."""
+    if scale <= 0 or raw % scale:
+        return False
+    value = raw // scale
+    if name == SLOT:
+        return value == slot
+    if name not in REGISTERS[1:]:
+        return False
+    low = modgen.DISC_BASE + modgen.DISC_SLOT * slot + modgen.DISC_STRIDE * REGISTERS.index(name)
+    return low <= value < low + modgen.DISC_STRIDE
+
+
+def _owned(name: str, nodes: list[Node], slot: int | None, scale: int | None) -> list[Node]:
+    if slot is None or not scale:
+        return []
+    return [n for n in nodes if owns(name, n.raw, slot, scale)]
+
+
+def _pick(name: str, beacon: int, nodes: list[Node], beacons: Sequence[int], slot: int | None,
+          scale: int | None, known: dict[str, int] | None = None,
+          others: frozenset[int] = frozenset()) -> tuple[Node | None, str]:
+    """``name``'s node for the mailbox at ``beacon`` among ``nodes``, and how it was told:
+    a value only ``slot`` can hold first (#1136), then the one node nearer this beacon than any
+    other (#769). Several nodes with this slot's values, or several nearest: none, never a guess.
+
+    #1148: a node confirmed as another slot's in this game process (``others``) is never a
+    candidate, and the node confirmed as this slot's (``known``), still carrying its name, is
+    preferred over the nearest rule. V1-A: SOV's h node was freed and made again 48 bytes on;
+    the re-find then had SOV's own seq and ENG's both nearest SOV's beacon and refused the slot
+    for good, though both addresses had been confirmed seconds before."""
+    nodes = [n for n in nodes if n.addr not in others]
+    mine = _owned(name, nodes, slot, scale)
+    if len(mine) == 1:
+        return mine[0], "value"
+    if len(mine) > 1:
+        return None, "several"
+    if known and known.get(name) is not None:
+        here = [n for n in nodes if n.addr == known[name]]
+        if here:
+            return here[0], "known"
+    near = _nearest_to(beacon, nodes, beacons)
+    return (near[0], "nearest") if len(near) == 1 else (None, "")
+
+
+def _candidates(name: str, beacon: int, nodes: list[Node], beacons: Sequence[int],
+                slot: int | None, scale: int | None, label: str,
+                others: frozenset[int] = frozenset()) -> str:
+    """What a miss saw, for the rejection (#1136): zero nodes, or several, and whose."""
+    if not nodes:
+        return f"{name}: no node within {label}"
+    theirs = sum(1 for n in nodes if n.addr in others)
+    if theirs:
+        nodes = [n for n in nodes if n.addr not in others]
+        if not nodes:
+            return f"{name}: {theirs} node(s) within {label}, all confirmed as other slots'"
+    near = _nearest_to(beacon, nodes, beacons)
+    mine = _owned(name, nodes, slot, scale)
+    addrs = ", ".join(hex(n.addr) for n in (mine or near or nodes)[:4])
+    return (f"{name}: {len(nodes)} node(s) within {label}, {len(near)} nearer this beacon than "
+            f"another, {len(mine)} holding this slot's values ({addrs})")
+
+
+def _discovery_or_nothing(slot: int, found: dict[str, int], where: dict[str, str],
+                          missing: list[str], seen: dict[str, str]) -> None:
+    """A slot in discovery has every register holding its own values (#1136): one taken by value
+    means the rest must be too. A register taken as the nearest node then is a neighbour's (P9:
+    with FRA's seq unreadable, GER's seq was nearest FRA's beacon), so it goes back to missing."""
+    if not any(where.get(n, "").endswith("value") for n in REGISTERS[1:]):
+        return
+    for name in REGISTERS[1:]:
+        if name in found and not where.get(name, "").endswith("value"):
+            seen[name] = (f"{name}: slot {slot} is in discovery but the node taken, "
+                          f"{found.pop(name):#x}, holds none of its values (a neighbour's)")
+            where.pop(name, None)
+            missing.append(name)
+
+
 def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int, names: Sequence[str],
-                    stats: ReadStats, beacons: Sequence[int] = ()
+                    stats: ReadStats, beacons: Sequence[int] = (), slot: int | None = None,
+                    scale: int | None = None, seen: dict[str, str] | None = None,
+                    known: dict[str, int] | None = None, others: frozenset[int] = frozenset()
                     ) -> tuple[dict[str, int], dict[str, str], list[str]]:
     """Each name's one node near ``beacon``: ±256 KB, then ±4 MB. (found, window, still missing).
 
@@ -548,11 +631,15 @@ def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int,
             break
         hits = find_nodes(proc, missing, regions, stats=stats, near=(beacon - half, beacon + half))
         for name in list(missing):
-            mine = _nearest_to(beacon, hits[name], beacons)
-            if len(mine) == 1:
-                found[name] = mine[0].addr
-                where[name] = label
+            got, how = _pick(name, beacon, hits[name], beacons, slot, scale, known, others)
+            if seen is not None:
+                seen[name] = _candidates(name, beacon, hits[name], beacons, slot, scale, label, others)
+            if got is not None:
+                found[name] = got.addr
+                where[name] = label if how == "nearest" else f"{label}+{how}"
                 missing.remove(name)
+                if seen is not None:
+                    seen.pop(name, None)
     half = WINDOWS[0][1]
     near = sorted(b for b in beacons if abs(b - beacon) <= half)
     if missing and len(missing) <= FULL_PASS_MAX and len(near) >= 2:
@@ -574,7 +661,8 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
                      clock: Callable[[], float] = time.monotonic,
                      sleep: Callable[[float], None] = time.sleep,
                      move_wait_s: float = 6.0, note: Callable[..., None] | None = None,
-                     stop_for: Iterable[int] | None = None) -> LocateReport:
+                     stop_for: Iterable[int] | None = None,
+                     known_cells: dict[int, dict[str, int]] | None = None) -> LocateReport:
     """Find every wanted slot's mailbox cells (default: every slot whose beacon is found).
 
     1. beacon pass: the beacon's 32-byte header over all memory (``near`` given: first only the
@@ -594,6 +682,16 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
     started = clock()
     report = LocateReport()
     wanted = set(slots) if slots is not None else None
+    known_cells = {int(s): dict(c) for s, c in (known_cells or {}).items()}
+
+    def mine_of(slot: int) -> dict[str, int] | None:
+        """The cells confirmed as ``slot``'s earlier in this game process (#1148)."""
+        return known_cells.get(slot)
+
+    def theirs_of(slot: int) -> frozenset[int]:
+        """Every register address confirmed as another slot's in this game process (#1148)."""
+        return frozenset(a for s, cells in known_cells.items() if s != slot
+                         for n, a in cells.items() if n != BEACON)
     regions = list(proc.regions() if regions is None else regions)
     beacons: list[Node] = []
     if near is not None:
@@ -623,7 +721,8 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
                         continue
                     regs, at, missing = _registers_near(
                         proc, regions, node.addr, others, report.stats,
-                        [b.addr for b in found[BEACON] if classify_beacon(b.raw) is not None])
+                        [b.addr for b in found[BEACON] if classify_beacon(b.raw) is not None],
+                        slot=got[0], scale=got[1], known=mine_of(got[0]), others=theirs_of(got[0]))
                     if missing:
                         continue
                     cells = Cells(got[0], got[1], {BEACON: node.addr, **regs}, {BEACON: "beacon", **at})
@@ -648,33 +747,52 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
     for slot, nodes in sorted(by_slot.items()):
         for node, scale in nodes:
             report.weigh(slot, node.addr)
+            seen: dict[str, str] = {}
             found, where, missing = _registers_near(proc, regions, node.addr, others, report.stats,
-                                                    every)
-            pending.append((slot, node, scale, found, where, missing))
-    leftover = sorted({n for *_, missing in pending for n in missing if len(missing) <= FULL_PASS_MAX})
+                                                    every, slot=slot, scale=scale, seen=seen,
+                                                    known=mine_of(slot), others=theirs_of(slot))
+            pending.append((slot, node, scale, found, where, missing, seen))
+    leftover = sorted({n for *_, missing, _seen in pending for n in missing
+                       if len(missing) <= FULL_PASS_MAX})
     if leftover:
         report.passes.append("registers:all")
         everywhere = find_nodes(proc, leftover, regions, stats=report.stats)
-        for _slot, _node, _scale, found, where, missing in pending:
+        for slot, _node, scale, found, where, missing, seen in pending:
             if len(missing) > FULL_PASS_MAX:
                 continue
             for name in list(missing):
-                if len(everywhere[name]) == 1:
-                    found[name] = everywhere[name][0].addr
-                    where[name] = "full"
+                # one node of the name in all memory, or (#1136: with three countries every name
+                # has at least three) the one holding a value only this slot can hold
+                pool = [n for n in everywhere[name] if n.addr not in theirs_of(slot)]
+                mine = _owned(name, pool, slot, scale)
+                was = (mine_of(slot) or {}).get(name)
+                here = [n for n in pool if n.addr == was] if was is not None and not mine else []
+                pick = pool[0] if len(pool) == 1 else (
+                    mine[0] if len(mine) == 1 else here[0] if here else None)
+                if pick is not None:
+                    found[name] = pick.addr
+                    where[name] = ("full" if len(pool) == 1 else "full+value" if mine else "full+known")
                     missing.remove(name)
+                    seen.pop(name, None)
+                else:
+                    seen[name] = (seen.get(name, name) + f"; in all memory {len(everywhere[name])} "
+                                  f"node(s), {len(mine)} holding this slot's values")
     passing: dict[int, list[Cells]] = {}
     copies: dict[int, int] = {}
-    for slot, node, scale, found, where, missing in pending:
+    for slot, node, scale, found, where, missing, seen in pending:
         if len(missing) > FULL_PASS_MAX:
             copies[slot] = copies.get(slot, 0) + 1          # a copy of the name, not a mailbox
             note("locate_copy", slot=slot, beacon=hex(node.addr), missing=len(missing))
             report.weigh(slot, node.addr, f"a copy: {len(missing)} of its registers have no single "
                                           "node nearer it than another beacon")
             continue
+        _discovery_or_nothing(slot, found, where, missing, seen)
         if missing:
             why = f"no single node for {', '.join(missing)} near the beacon at {node.addr:#x}"
-            note("locate_reject", slot=slot, beacon=hex(node.addr), why=why)
+            if seen:
+                why += " (" + "; ".join(seen[n] for n in missing if n in seen) + ")"
+            note("locate_reject", slot=slot, beacon=hex(node.addr), why=why,
+                 candidates={n: seen.get(n) for n in missing})
             report.rejected.setdefault(slot, why)
             report.weigh(slot, node.addr, why)
             continue

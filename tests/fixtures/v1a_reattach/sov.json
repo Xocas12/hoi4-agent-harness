@@ -1,0 +1,33 @@
+{
+ "note": "V1-A vanilla (hoi4.exe 36880): SOV slot 5's cells as attached at t=279512.218 (from the shared cache), its last seq written before the re-find, and the first rejection after it",
+ "attached": {
+  "t": 279512.218,
+  "scale": 100000,
+  "cells": {
+   "llmb_mb_beacon": "0x15843fb0f08",
+   "llmb_mb_op": "0x15843f76a38",
+   "llmb_mb_a0": "0x15843f95e48",
+   "llmb_mb_a1": "0x15843f9a9a8",
+   "llmb_mb_a2": "0x15843f9f538",
+   "llmb_mb_a3": "0x15843fa40c8",
+   "llmb_mb_a4": "0x15843f82fd8",
+   "llmb_mb_a5": "0x15843f87b68",
+   "llmb_mb_a6": "0x15843f8c6f8",
+   "llmb_mb_a7": "0x15843f91288",
+   "llmb_mb_h": "0x15843f8ab08",
+   "llmb_mb_slot": "0x15843f96f88",
+   "llmb_mb_on": "0x15843f80158",
+   "llmb_mb_seq": "0x15843f37df8",
+   "llmb_mb_ack": "0x15843f62b18",
+   "llmb_mb_spare": "0x15843f66c88",
+   "llmb_mb_disc": "0x15843f5ccc8"
+  }
+ },
+ "last_seq": 11,
+ "refind": "re-finding: llmb_mb_h no longer carries its name (freed or reused: a load?)",
+ "reject": {
+  "t": 279573.031,
+  "beacon": "0x15843fb0f08",
+  "why": "no single node for llmb_mb_seq near the beacon at 0x15843fb0f08 (llmb_mb_seq: 4 node(s) within 4M, 2 nearer this beacon than another, 0 holding this slot's values (0x15843f37df8, 0x15844008288); in all memory 19 node(s), 0 holding this slot's values)"
+ }
+}
