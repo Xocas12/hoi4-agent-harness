@@ -1859,7 +1859,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
-             "doctrines-unproven": ("doctrines", True)}
+             "doctrines-unproven": ("doctrines", True), "raids": ("raids", False),
+             "raids-unproven": ("raids", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1867,7 +1868,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines") if k in unproven]
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "raids")
+             if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
         say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
@@ -1931,6 +1933,23 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                    "is posted until they are, or until --command-route names doctrines-unproven")
                 + ")")
         built = [k for k in built if k != "doctrines"]     # not a desk kind: no desk route
+    if "raids" in built:
+        from . import live_routes, projects_raids
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            route = deskcmd.RaidRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
+                                      index, unproven=unproven["raids"], log=say)
+            for name in deskcmd.RAID_ORDERS:
+                command_routes[name] = route
+            projects_raids.ROUTED.add(tag.upper())
+            live_routes.carry_by_command(deskcmd.RAID_ORDERS)
+            say("decisions: plan_raid, launch_raid and cancel_raid go through the command route "
+                "(the raids screen's own commands; no effect carries a raid, so there is no mod "
+                "route"
+                + ("" if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
+                   "posted until they are, or until --command-route names raids-unproven") + ")")
+        built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
@@ -4053,7 +4072,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "the two layouts that are not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
-                          "the mod), fronts "
+                          "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
+                          "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -4249,7 +4270,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "the two layouts that are not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
-                          "the mod), fronts "
+                          "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
+                          "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")

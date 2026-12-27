@@ -119,7 +119,9 @@ def test_641b_standard_is_what_play_ai_did_before():
     p = CP.resolve("standard", environ={})
     assert p.decide() == decisions.default()
     assert p.route_words() == []
-    assert p.offered_kinds() == set(tools.kinds()) | {"front_intent", "game_clock"}
+    # the raid commands (#1023) are new and need raids=command: standard keeps raid_priority only
+    assert p.offered_kinds() == (set(tools.kinds()) - {"plan_raid", "launch_raid", "cancel_raid"}) \
+        | {"front_intent", "game_clock"}
 
 
 # --- (c) every order and tool has a domain; ai gets none ----------------------------------------

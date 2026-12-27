@@ -1,0 +1,740 @@
+"""What the raids screen lets a country run now, read from a text save and the game's files, and
+the checks the screen makes before it offers a choice (#1023).
+
+The raids screen builds a raid from four picks: the raid type, its target, the source it starts
+from and the unit that flies or walks it. ``CCreateRaidCommand`` (#1022, docs/raid-commands.md)
+carries those picks, and the engine's own check decides the rest. This module reads what the
+screen shows before that check: the types (``common/raids``), the targets they take, the sources
+and units the country has, its command power and bombs, its raids under way. The command route
+(deskcmd.RaidRoute) refuses what the screen would not offer, from the same reading.
+
+Where it comes from (checked 12-27 on a 1.20.2.1 rig autosave of 1942):
+
+* a raid type's ``unit_requirements``: one block per way to qualify, either ``equipment = {
+  type = { <unit type or equipment> } amount = { min max } }`` (planes in one air wing) or
+  ``battalion_types = { <battalion> = { min max } }`` (one division); ``starting_point = {
+  types = { air_base rocket_site naval_base carrier submarine } building_types = { ... } }``;
+  ``target_type = { building = { tags type } | province = any|<id> | state = ... |
+  captured_army_leader = yes }``; ``essential_equipment = { nukes = 1 }`` and ``nuke_type``.
+* the save's ``strategic_air``: ``air_base = { id = { id type=65 } state | carrier }`` and, per
+  country, ``air_wing_pool = { definition air_base air_wings = { id = { id type=69 } count } }``;
+  ``common/units`` names each air definition's unit ``type`` and the equipment it ``need``\\ s.
+* the country's ``division = { id = { id type } division_template_id location }`` and the
+  top-level ``division_template = { id country regiments = { <battalion> = { x y } } }``.
+* the save's ``states`` (``owner``, ``controller``, ``buildings.air_base|rocket_site``),
+  ``provinces`` (``buildings.naval_base``, ``supply_node``), wars and factions (mapmodes).
+* the raid phases, in the order of the executable's strings (0x2a0b1a0): NONE, ASSEMBLING,
+  PREPARING, PREPARED, IN_PROGRESS, ENDED. The cancel check takes phases 1 to 3 (0x1bcea50);
+  launching takes a PREPARED raid.
+
+Never another country's raid, unit or source: the country is compared with the save's owner.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from . import savescan as S
+from .adapters import savegame as sg
+
+PHASES = ("NONE", "ASSEMBLING", "PREPARING", "PREPARED", "IN_PROGRESS", "ENDED")
+CANCELLABLE = frozenset({"ASSEMBLING", "PREPARING", "PREPARED"})
+LAUNCHABLE = frozenset({"PREPARED"})
+#: The handle type of a raid instance (the save's ``id={ id type=84 }``), of an air wing (69),
+#: and of a ship (51, a carrier's ``carrier={ id type=51 }``).
+RAID_TYPE, WING_TYPE, SHIP_TYPE = 84, 69, 51
+SOURCES = ("air_base", "rocket_site", "naval_base", "carrier", "submarine", "building")
+ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+
+_COMMENT = re.compile(r"#[^\n]*")
+_BLOCK_KEY = re.compile(r"\b([A-Za-z0-9_]+)\s*=\s*\{")
+
+
+class Refused(ValueError):
+    """The raids screen would not offer this choice; the reason is the screen's, in words."""
+
+
+# --- the game files ---------------------------------------------------------------------------
+
+
+def _blocks(text: str, key: str) -> list[str]:
+    """The bodies of every ``key = { ... }`` in ``text`` (comments already gone), at any depth
+    below the text's own top, outermost first."""
+    out, at = [], 0
+    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(key)}\s*=\s*\{{")
+    while True:
+        m = pattern.search(text, at)
+        if not m:
+            return out
+        end = _close(text, m.end() - 1)
+        out.append(text[m.end():end - 1])
+        at = end
+
+
+def _close(text: str, brace: int) -> int:
+    depth = 0
+    for i in range(brace, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(text)
+
+
+def _words(body: str) -> list[str]:
+    return re.findall(r"[A-Za-z0-9_]+", body)
+
+
+def _num(body: str, key: str) -> float | None:
+    m = re.search(rf"(?<![A-Za-z0-9_]){key}\s*=\s*(-?[\d.]+)", body)
+    return float(m.group(1)) if m else None
+
+
+def shape(body: str) -> dict:
+    """The parts of one raid type the screen's picks depend on, from its script body."""
+    body = _COMMENT.sub("", body)
+    reqs = []
+    for req in _blocks(body, "unit_requirements"):
+        for eq in _blocks(req, "equipment"):
+            types = _blocks(eq, "type")
+            amount = _blocks(eq, "amount")
+            reqs.append({"equipment": _words(types[0]) if types else [],
+                         "min": _num(amount[0], "min") if amount else None,
+                         "max": _num(amount[0], "max") if amount else None})
+        for bat in _blocks(req, "battalion_types"):
+            need = {}
+            for m in _BLOCK_KEY.finditer(bat):
+                inner = bat[m.end():_close(bat, m.end() - 1) - 1]
+                need[m.group(1)] = (_num(inner, "min"), _num(inner, "max"))
+            reqs.append({"battalions": need})
+    starts, start_buildings = [], []
+    for sp in _blocks(body, "starting_point"):
+        for t in _blocks(sp, "types"):
+            starts += _words(t)
+        for t in _blocks(sp, "building_types"):
+            start_buildings += _words(t)
+    if start_buildings:
+        starts.append("building")
+    targets: dict[str, object] = {}
+    for tt in _blocks(body, "target_type"):
+        for b in _blocks(tt, "building"):
+            targets["building"] = {"tags": re.findall(r"tags\s*=\s*([A-Za-z0-9_]+)", b),
+                                   "types": re.findall(r"type\s*=\s*([A-Za-z0-9_]+)", b)}
+        provinces = re.findall(r"(?<![A-Za-z0-9_])province\s*=\s*([A-Za-z0-9_]+)", tt)
+        if provinces:
+            targets["province"] = "any" if "any" in provinces else sorted({int(p) for p in provinces
+                                                                           if p.isdigit()})
+        if re.search(r"(?<![A-Za-z0-9_])state\s*=", tt):
+            targets["state"] = True
+        if re.search(r"captured_army_leader\s*=\s*yes", tt):
+            targets["leader"] = True
+    nukes = 0
+    for ess in _blocks(body, "essential_equipment"):
+        nukes = int(_num(ess, "nukes") or 0)
+    return {"reqs": reqs, "starts": list(dict.fromkeys(starts)),
+            "start_buildings": list(dict.fromkeys(start_buildings)), "target_kinds": targets,
+            "nukes": nukes}
+
+
+def air_units(index) -> dict[str, set[str]]:
+    """Air definition (an air wing pool's ``definition``) -> the names a raid's equipment
+    requirement can match it by: the definition, its unit ``type`` and the equipment it needs."""
+    out: dict[str, set[str]] = {}
+    for path in S.files(index, "common/units"):
+        text = _COMMENT.sub("", S.read(path))
+        for top in _blocks(text, "sub_units"):
+            at = 0
+            while (m := _BLOCK_KEY.search(top, at)) is not None:
+                end = _close(top, m.end() - 1)
+                body, at = top[m.end():end - 1], end
+                names = {m.group(1)}
+                names |= set(re.findall(r"(?<![A-Za-z0-9_])type\s*=\s*([A-Za-z0-9_]+)", body))
+                for need in _blocks(body, "need"):
+                    names |= set(re.findall(r"([A-Za-z0-9_]+)\s*=", need))
+                out.setdefault(m.group(1), set()).update(names)
+    return out
+
+
+# --- the save ---------------------------------------------------------------------------------
+
+
+@dataclass
+class Wing:
+    id: int
+    definition: str
+    planes: int
+    #: the state of its air base, or the carrier's ship id
+    state: int | None = None
+    carrier: int | None = None
+
+
+@dataclass
+class Division:
+    id: int
+    type: int
+    template: str
+    battalions: dict[str, int]
+    location: int | None
+
+
+@dataclass
+class Raid:
+    id: int
+    tag: str
+    type: str
+    phase: str
+    victim: str
+    outcome: str = ""
+    target: str = ""
+
+
+@dataclass
+class World:
+    """One country's side of the raids screen, from one text save."""
+    tag: str
+    command_power: float = 0.0
+    nukes: dict[str, int] = field(default_factory=dict)
+    wings: dict[int, Wing] = field(default_factory=dict)
+    divisions: dict[int, Division] = field(default_factory=dict)
+    raids: list[Raid] = field(default_factory=list)
+    #: state -> (owner, controller)
+    states: dict[int, tuple[str, str]] = field(default_factory=dict)
+    #: state -> {building: level} for air_base and rocket_site
+    state_buildings: dict[int, dict[str, int]] = field(default_factory=dict)
+    #: province -> naval base level
+    naval_bases: dict[int, int] = field(default_factory=dict)
+    #: province -> its controller where it differs from the state's owner
+    prov_ctl: dict[int, str] = field(default_factory=dict)
+    supply_nodes: set[int] = field(default_factory=set)
+    #: carrier ship id -> the country that holds it
+    carriers: dict[int, str] = field(default_factory=dict)
+    enemies: set[str] = field(default_factory=set)
+    faction: set[str] = field(default_factory=set)
+    date: str = ""
+
+    def controls_state(self, state: int, who: set[str]) -> bool:
+        owner, ctl = self.states.get(state, ("", ""))
+        return (ctl or owner) in who
+
+
+_STATE_HEAD = re.compile(r"\n\t(\d+)=\{")
+_STATE_FIELD = re.compile(r'\n\t\t(owner|controller)="([A-Z0-9]{3})"')
+_STATE_BUILDING = re.compile(r"\n\t\t\t(air_base|rocket_site)=\{\s*level=(\d+)")
+_PROV_NAVAL = re.compile(r"\n\t\t\tnaval_base=\{\s*level=(\d+)")
+_ID = re.compile(r"id=\{ id=(\d+) type=(\d+) \}")
+
+
+def _top_span(text: str, key: str) -> tuple[int, int] | None:
+    at = text.find(f"\n{key}={{")
+    if at < 0:
+        return None
+    brace = at + len(key) + 2
+    return brace, sg.matching_brace(text, brace)
+
+
+def _states(text: str, world: World) -> None:
+    span = _top_span(text, "states")
+    if span is None:
+        return
+    heads = [(m.start(), int(m.group(1))) for m in _STATE_HEAD.finditer(text, *span)]
+    for i, (at, sid) in enumerate(heads):
+        stop = heads[i + 1][0] if i + 1 < len(heads) else span[1]
+        fields = dict(_STATE_FIELD.findall(text, at, stop))
+        world.states[sid] = (fields.get("owner", ""), fields.get("controller", ""))
+        built = {k: int(v) for k, v in _STATE_BUILDING.findall(text, at, stop) if int(v) > 0}
+        if built:
+            world.state_buildings[sid] = built
+
+
+def _provinces(text: str, world: World) -> None:
+    span = _top_span(text, "provinces")
+    if span is None:
+        return
+    heads = [(m.start(), int(m.group(1))) for m in _STATE_HEAD.finditer(text, *span)]
+    for i, (at, pid) in enumerate(heads):
+        stop = heads[i + 1][0] if i + 1 < len(heads) else span[1]
+        m = _PROV_NAVAL.search(text, at, stop)
+        if m and int(m.group(1)) > 0:
+            world.naval_bases[pid] = int(m.group(1))
+
+
+def _air(text: str, world: World, me: str) -> None:
+    span = _top_span(text, "strategic_air")
+    if span is None:
+        return
+    bases: dict[int, tuple[int | None, int | None]] = {}
+    at = text.find("\n\tair_base={", *span)
+    while at >= 0:
+        brace = text.find("{", at)
+        end = sg.matching_brace(text, brace)
+        body = text[brace:end]
+        ident = _ID.search(body)
+        state = re.search(r"\n\t\tstate=(\d+)", body)
+        carrier = re.search(r"\n\t\tcarrier=\{ id=(\d+) type=\d+ \}", body)
+        holder = re.search(r'\n\t\t\tcountry="([A-Z0-9]{3})"', body)
+        if ident:
+            bases[int(ident.group(1))] = (int(state.group(1)) if state else None,
+                                          int(carrier.group(1)) if carrier else None)
+            if carrier and holder:
+                world.carriers[int(carrier.group(1))] = holder.group(1)
+        at = text.find("\n\tair_base={", end, span[1])
+    mine = text.find(f"\n\t{me}={{", *span)
+    if mine < 0:
+        return
+    brace = text.find("{", mine)
+    end = sg.matching_brace(text, brace)
+    at = text.find("\n\t\tair_wing_pool={", brace, end)
+    while at >= 0:
+        pbrace = text.find("{", at)
+        pend = sg.matching_brace(text, pbrace)
+        pool = text[pbrace:pend]
+        definition = re.search(r"\n\t\t\tdefinition=([A-Za-z0-9_]+)", pool)
+        base = re.search(r"\n\t\t\tair_base=\{ id=(\d+) type=\d+ \}", pool)
+        state, carrier = bases.get(int(base.group(1)), (None, None)) if base else (None, None)
+        w = pool.find("\n\t\t\tair_wings={")
+        while w >= 0:
+            wbrace = pool.find("{", w)
+            wend = sg.matching_brace(pool, wbrace)
+            wing = pool[wbrace:wend]
+            ident = re.search(r"\n\t\t\t\tid=\{ id=(\d+) type=69 \}", wing)
+            count = re.search(r"\n\t\t\t\tcount=(\d+)", wing)
+            if ident:
+                wid = int(ident.group(1))
+                world.wings[wid] = Wing(wid, definition.group(1) if definition else "",
+                                        int(count.group(1)) if count else 0, state, carrier)
+            w = pool.find("\n\t\t\tair_wings={", wend)
+        at = text.find("\n\t\tair_wing_pool={", pend, end)
+
+
+def _templates(text: str, me: str) -> dict[int, tuple[str, dict[str, int]]]:
+    out = {}
+    at = text.find("\n\tdivision_template={")
+    while at >= 0:
+        brace = text.find("{", at)
+        end = sg.matching_brace(text, brace)
+        body = text[brace:end]
+        if f'\n\t\tcountry="{me}"' in body:
+            ident = _ID.search(body)
+            name = re.search(r'\n\t\tname="([^"]*)"', body)
+            regs = body.find("\n\t\tregiments={")
+            count: dict[str, int] = {}
+            if regs >= 0:
+                rend = sg.matching_brace(body, body.find("{", regs))
+                for kind in re.findall(r"\n\t\t\t([A-Za-z0-9_]+)=\{", body[regs:rend]):
+                    count[kind] = count.get(kind, 0) + 1
+            if ident:
+                out[int(ident.group(1))] = (name.group(1) if name else "", count)
+        at = text.find("\n\tdivision_template={", end)
+    return out
+
+
+def _divisions(scan: S.SaveScan, world: World, me: str) -> None:
+    scan._index()                        # noqa: SLF001 - the scan's own country spans
+    span = (scan._spans or {}).get(me)   # noqa: SLF001
+    if not span:
+        return
+    text = scan.text
+    templates = _templates(text, me)
+    at = text.find("\n\t\t\tdivision={", *span)
+    while at >= 0:
+        brace = text.find("{", at)
+        end = sg.matching_brace(text, brace)
+        body = text[brace:end]
+        ident = re.search(r"\n\t\t\t\tid=\{ id=(\d+) type=(\d+) \}", body)
+        template = re.search(r"\n\t\t\t\tdivision_template_id=\{ id=(\d+) type=\d+ \}", body)
+        where = re.search(r"\n\t\t\t\tlocation=(\d+)", body)
+        if ident:
+            name, bats = templates.get(int(template.group(1)), ("", {})) if template else ("", {})
+            world.divisions[int(ident.group(1))] = Division(
+                int(ident.group(1)), int(ident.group(2)), name, bats,
+                int(where.group(1)) if where else None)
+        at = text.find("\n\t\t\tdivision={", end, span[1])
+
+
+def raids_of(scan: S.SaveScan) -> list[Raid]:
+    """Every raid instance in the save, each with its owner (``raids.countries.tag``)."""
+    out = []
+    top = scan.top("raids") or {}
+    for entry in S.items(top.get("countries")):
+        if not isinstance(entry, dict) or not entry.get("tag"):
+            continue
+        for raid in S.items(entry.get("raid_instance")):
+            if not isinstance(raid, dict) or not isinstance(raid.get("id"), dict):
+                continue
+            try:
+                rid = int(raid["id"].get("id"))
+            except (TypeError, ValueError):
+                continue
+            target = raid.get("target") if isinstance(raid.get("target"), dict) else {}
+            building = target.get("building") if isinstance(target.get("building"), dict) else {}
+            where = (f"{building.get('template')} at province {building.get('location')}" if building
+                     else f"province {target.get('province')}" if target.get("province")
+                     else f"state {target.get('state')}" if target.get("state") else "?")
+            out.append(Raid(rid, str(entry["tag"]), str(raid.get("type") or ""),
+                            str(raid.get("phase") or ""), str(raid.get("victim_country") or ""),
+                            str(raid.get("outcome") or ""), where))
+    return out
+
+
+def world(text: str, me: str) -> World:
+    """The raids screen's reading of ``me`` in a text save."""
+    from . import mapmodes
+
+    scan = S.SaveScan(text)
+    text = scan.text
+    out = World(me)
+    try:
+        out.command_power = float(scan.country_value(me, "command_power") or 0)
+    except ValueError:
+        out.command_power = 0.0
+    block = scan.country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    for kind, entry in zip(("nuclear_bomb", "thermonuclear_bomb"), stocks, strict=False):
+        out.nukes[kind] = int(S.num(entry.get("amount")))
+    _states(text, out)
+    _provinces(text, out)
+    _air(text, out, me)
+    _divisions(scan, out, me)
+    out.raids = raids_of(scan)
+    try:
+        facts = mapmodes.read_save(text)
+    except Exception:  # noqa: BLE001 - a save without the map facts has no wars or factions
+        facts = None
+    if facts is not None:
+        out.prov_ctl = dict(facts.prov_ctl)
+        out.supply_nodes = set(facts.supply_nodes)
+        out.enemies = facts.enemies_of(me)
+        found = facts.faction_of(me)
+        out.faction = set(found.members) if found else set()
+        out.date = facts.date
+    return out
+
+
+# --- what qualifies ---------------------------------------------------------------------------
+
+
+def _province_state(index) -> dict[int, int]:
+    out = {}
+    for sid, info in (getattr(index, "states", None) or {}).items():
+        for p in getattr(info, "provinces", ()):
+            try:
+                out[int(p)] = int(sid)
+            except ValueError:
+                continue
+    return out
+
+
+def province_state(index) -> dict[int, int]:
+    return S.cached(index, "raid_province_state", _province_state) if index is not None else {}
+
+
+def state_province(index, state: int) -> int | None:
+    """A province of ``state`` (the lowest id): the engine finds a state's air base or rocket site
+    from any of its provinces (0x1634e90 reads the province's state)."""
+    info = (getattr(index, "states", None) or {}).get(str(state))
+    provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
+    return provinces[0] if provinces else None
+
+
+def wing_fits(d: dict, wing: Wing, air: dict[str, set[str]]) -> bool:
+    names = air.get(wing.definition, set()) | {wing.definition}
+    for req in d.get("reqs", ()):
+        if "equipment" not in req or not names & set(req["equipment"]):
+            continue
+        lo, hi = req.get("min"), req.get("max")
+        if (lo is None or wing.planes >= lo) and (hi is None or wing.planes <= hi):
+            return True
+    return False
+
+
+def division_fits(d: dict, div: Division) -> bool:
+    for req in d.get("reqs", ()):
+        need = req.get("battalions")
+        if not need:
+            continue
+        if all((lo is None or div.battalions.get(k, 0) >= lo)
+               and (hi is None or div.battalions.get(k, 0) <= hi) for k, (lo, hi) in need.items()):
+            return True
+    return False
+
+
+def qualifying(d: dict, w: World, air: dict[str, set[str]]) -> dict:
+    wings = [x for x in w.wings.values() if wing_fits(d, x, air)]
+    divs = [x for x in w.divisions.values() if division_fits(d, x)]
+    return {"air_wings": [{"id": x.id, "definition": x.definition, "planes": x.planes,
+                           **({"state": x.state} if x.state is not None else {}),
+                           **({"carrier": x.carrier} if x.carrier is not None else {})}
+                          for x in sorted(wings, key=lambda x: -x.planes)[:12]],
+            "divisions": [{"id": x.id, "template": x.template, "location": x.location}
+                          for x in divs[:12]]}
+
+
+def sources(d: dict, w: World, index) -> dict:
+    """The sources of the type's ``starting_point`` the country can launch from."""
+    who = {w.tag} | w.faction
+    out: dict[str, list] = {}
+    prov_state = province_state(index)
+    for kind in d.get("starts", ()):
+        if kind in ("air_base", "rocket_site"):
+            out[kind] = [{"state": s, "level": b[kind]} for s, b in sorted(w.state_buildings.items())
+                         if kind in b and w.controls_state(s, who)][:20]
+        elif kind == "naval_base":
+            rows = []
+            for p, level in sorted(w.naval_bases.items()):
+                owner, ctl = w.states.get(prov_state.get(p, -1), ("", ""))
+                if w.prov_ctl.get(p, ctl or owner) in who:
+                    rows.append({"province": p, "level": level})
+            out[kind] = rows[:20]
+        elif kind == "carrier":
+            out[kind] = [{"ship": s} for s, t in sorted(w.carriers.items()) if t == w.tag][:20]
+        elif kind == "submarine":
+            out[kind] = "any submarine of yours that carries the missile: give its ship id"
+        elif kind == "building":
+            rows = []
+            if "supply_node" in d.get("start_buildings", ()):
+                for p in sorted(w.supply_nodes):
+                    owner, ctl = w.states.get(prov_state.get(p, -1), ("", ""))
+                    if w.prov_ctl.get(p, ctl or owner) == w.tag:
+                        rows.append({"building": "supply_node", "province": p})
+            out[kind] = rows[:20] or f"a {' or '.join(d.get('start_buildings') or ['building'])} you control"
+    return out
+
+
+# --- the screen's checks ----------------------------------------------------------------------
+
+
+def _int(args: dict, key: str) -> int | None:
+    value = args.get(key)
+    if value is None or value == "":
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise Refused(f"{key} {value!r} is not a number") from None
+    if n <= 0:
+        raise Refused(f"{key} {n} is not an id")
+    return n
+
+
+def _nuke_kind(d: dict) -> str:
+    return d.get("nuke_type") or "nuclear_bomb"
+
+
+def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag_index) -> dict:
+    """The values of ``CCreateRaidCommand`` (cmdchannel._raid_recipe) for a ``plan_raid`` order,
+    or Refused with what the screen would show. ``tag_index(tag) -> int``."""
+    rtype = str(args.get("type") or "")
+    d = types.get(rtype)
+    if d is None:
+        raise Refused(f"there is no raid type {rtype!r} (open the raids view for the list)")
+    if d.get("for_me") is False:
+        raise Refused(f"{rtype} is another country's raid type")
+    cost = float(d["command_power"]) if _isnum(d.get("command_power")) else 0.0
+    if cost and w.command_power + 1e-6 < cost:
+        raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
+    if d.get("nukes"):
+        kind = _nuke_kind(d)
+        if w.nukes.get(kind, 0) < d["nukes"]:
+            raise Refused(f"{rtype} drops a {kind.replace('_', ' ')} and you have "
+                          f"{w.nukes.get(kind, 0)} in stock")
+    values: dict = {"raid_type": rtype}
+    values.update(_target(args, d, w, index))
+    # the engine's check: "multiple raids same target" (docs/raid-commands.md)
+    same = next((r for r in w.raids if r.tag == w.tag and r.phase in CANCELLABLE | {"IN_PROGRESS"}
+                 and r.target == _target_text(args)), None)
+    if same is not None:
+        raise Refused(f"you already have raid {same.id} ({same.type}) on {same.target}")
+    values.update(_unit(args, d, w, air))
+    values.update(_source(args, d, w, index, values))
+    if values.get("source_tag_name"):
+        values["source_tag"] = tag_index(values.pop("source_tag_name"))
+    risk = args.get("risk_level", 1)
+    try:
+        risk = int(risk)
+    except (TypeError, ValueError):
+        raise Refused(f"risk_level {risk!r} is not 0, 1 or 2") from None
+    if risk not in (0, 1, 2):
+        raise Refused(f"risk_level {risk} is not 0, 1 or 2")
+    values["risk_level"] = risk
+    values["auto_launch"] = 1 if args.get("auto_launch") in (True, 1, "yes", "true") else 0
+    return values
+
+
+def _target_text(args: dict) -> str:
+    if args.get("target_building"):
+        return f"{args.get('target_building')} at province {args.get('target_province')}"
+    if args.get("target_province"):
+        return f"province {args.get('target_province')}"
+    if args.get("target_state"):
+        return f"state {args.get('target_state')}"
+    return "?"
+
+
+def _target(args: dict, d: dict, w: World, index) -> dict:
+    kinds = d.get("target_kinds") or {}
+    building = str(args.get("target_building") or "")
+    province, state = _int(args, "target_province"), _int(args, "target_state")
+    prov_state = province_state(index)
+    if building:
+        if "building" not in kinds:
+            raise Refused(f"{args.get('type')} does not target a building (it takes "
+                          f"{', '.join(kinds) or 'nothing named'})")
+        if not province:
+            raise Refused("a building target needs target_province, where the building stands")
+        out = {"target": "building", "target_id": province, "target_template": building}
+        sid = prov_state.get(province)
+    elif province:
+        if "province" not in kinds:
+            raise Refused(f"{args.get('type')} does not target a province (it takes "
+                          f"{', '.join(kinds) or 'nothing named'})")
+        allowed = kinds["province"]
+        if allowed != "any" and province not in allowed:
+            raise Refused(f"{args.get('type')} targets only province {', '.join(map(str, allowed))}")
+        out = {"target": "province", "target_id": province}
+        sid = prov_state.get(province)
+    elif state:
+        if "state" not in kinds:
+            raise Refused(f"{args.get('type')} does not target a state (it takes "
+                          f"{', '.join(kinds) or 'nothing named'})")
+        out = {"target": "state", "target_id": state}
+        sid = state
+    else:
+        if "leader" in kinds:
+            raise Refused("a captured general's rescue is not carried yet: the leader's handle is "
+                          "not read from the save")
+        raise Refused("plan_raid needs target_province, target_state or target_building with "
+                      "target_province")
+    if sid is not None and sid in w.states:
+        owner, ctl = w.states[sid]
+        held = w.prov_ctl.get(province, ctl or owner) if province else (ctl or owner)
+        if held in {w.tag} | w.faction:
+            raise Refused(f"the target is held by {held}, you or your faction: the screen does not "
+                          "show it")
+        out["victim"] = held
+    return out
+
+
+def _unit(args: dict, d: dict, w: World, air: dict[str, set[str]]) -> dict:
+    wing, division = _int(args, "air_wing"), _int(args, "division")
+    if bool(wing) == bool(division):
+        raise Refused("a raid takes one unit: air_wing or division, by its id (raids view)")
+    if wing:
+        found = w.wings.get(wing)
+        if found is None:
+            raise Refused(f"air wing {wing} is not yours")
+        if not wing_fits(d, found, air):
+            raise Refused(f"air wing {wing} ({found.planes} {found.definition}) does not meet "
+                          f"{args.get('type')}'s unit requirements")
+        return {"air_wing": (WING_TYPE, wing), "_wing": found}
+    found = w.divisions.get(division)
+    if found is None:
+        raise Refused(f"division {division} is not yours")
+    if not division_fits(d, found):
+        raise Refused(f"division {division} ({found.template}) does not meet {args.get('type')}'s "
+                      "battalion requirements")
+    return {"army": (found.type, division)}
+
+
+def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
+    kind = str(args.get("source") or "")
+    starts = d.get("starts") or []
+    wing = values.pop("_wing", None)
+    if not kind:
+        # the unit's own base, as the screen offers it first
+        if wing is not None and wing.carrier is not None and "carrier" in starts:
+            kind = "carrier"
+        elif wing is not None and wing.state is not None and "air_base" in starts:
+            kind = "air_base"
+        elif len(starts) == 1:
+            kind = starts[0]
+        else:
+            raise Refused(f"name the source: one of {', '.join(starts) or 'none'}")
+    if kind not in SOURCES:
+        raise Refused(f"source {kind!r} is not one of {', '.join(SOURCES)}")
+    if kind not in starts:
+        raise Refused(f"{args.get('type')} starts only from {', '.join(starts) or 'nothing named'}")
+    who = {w.tag} | w.faction
+    if kind in ("air_base", "rocket_site"):
+        state = _int(args, "source_state")
+        if state is None and kind == "air_base" and wing is not None:
+            state = wing.state
+        if state is None:
+            raise Refused(f"a {kind} source needs source_state")
+        if not w.state_buildings.get(state, {}).get(kind):
+            raise Refused(f"state {state} has no {kind.replace('_', ' ')}")
+        if not w.controls_state(state, who):
+            raise Refused(f"state {state} is not controlled by you or your faction")
+        province = state_province(index, state)
+        if province is None:
+            raise Refused(f"state {state} has no province in the game's files")
+        owner, ctl = w.states[state]
+        return {"source": kind, "source_province": province, "source_tag_name": ctl or owner}
+    if kind == "naval_base":
+        province = _int(args, "source_province")
+        if province is None or not w.naval_bases.get(province):
+            raise Refused("a naval base source needs source_province, a province with a naval base")
+        owner, ctl = w.states.get(province_state(index).get(province, -1), ("", ""))
+        held = w.prov_ctl.get(province, ctl or owner)
+        if held not in who:
+            raise Refused(f"the naval base at {province} is not controlled by you or your faction")
+        return {"source": kind, "source_province": province, "source_tag_name": held}
+    if kind in ("carrier", "submarine"):
+        ship = _int(args, "source_ship") or (wing.carrier if wing is not None and kind == "carrier"
+                                             else None)
+        if ship is None:
+            raise Refused(f"a {kind} source needs source_ship, the ship's id")
+        if kind == "carrier" and w.carriers.get(ship) not in (None, w.tag):
+            raise Refused(f"carrier {ship} is not yours")
+        return {"source": kind, "ship": (SHIP_TYPE, ship)}
+    building = str(args.get("source_building") or "")
+    province = _int(args, "source_province")
+    if not building or province is None:
+        raise Refused("a building source needs source_building and source_province")
+    if d.get("start_buildings") and building not in d["start_buildings"]:
+        raise Refused(f"{args.get('type')} starts only from {', '.join(d['start_buildings'])}")
+    owner, ctl = w.states.get(province_state(index).get(province, -1), ("", ""))
+    held = w.prov_ctl.get(province, ctl or owner)
+    if held != w.tag:
+        raise Refused(f"the {building} at {province} is not yours")
+    return {"source": "building", "source_province": province, "source_template": building}
+
+
+def own_raid(args: dict, w: World, phases: frozenset, what: str) -> Raid:
+    rid = _int(args, "raid")
+    if rid is None:
+        raise Refused(f"{what} needs raid, the raid's id (raids view)")
+    found = next((r for r in w.raids if r.id == rid), None)
+    if found is None:
+        raise Refused(f"there is no raid {rid} in the save")
+    if found.tag != w.tag:
+        raise Refused(f"raid {rid} is {found.tag}'s, not yours")
+    if found.phase not in phases:
+        raise Refused(f"raid {rid} is {found.phase.lower().replace('_', ' ') or 'in no phase'}; "
+                      f"{what} takes a raid that is {' or '.join(sorted(p.lower() for p in phases))}")
+    return found
+
+
+def launch(args: dict, w: World, types: dict) -> Raid:
+    found = own_raid(args, w, LAUNCHABLE, "launch_raid")
+    d = types.get(found.type) or {}
+    if "has_war_with" in str(d.get("launchable") or "") and found.victim and found.victim not in w.enemies:
+        raise Refused(f"raid {found.id} is launched only at war with {found.victim}, and you are not")
+    if d.get("nukes") and w.nukes.get(_nuke_kind(d), 0) < d["nukes"]:
+        raise Refused(f"raid {found.id} drops a {_nuke_kind(d).replace('_', ' ')} and none is in stock")
+    return found
+
+
+def cancel(args: dict, w: World) -> Raid:
+    return own_raid(args, w, CANCELLABLE, "cancel_raid")
+
+
+def _isnum(value) -> bool:
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
