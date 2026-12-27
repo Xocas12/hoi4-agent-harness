@@ -20,6 +20,13 @@ by the parse itself, which the caller's own read then raises where it always did
 The child is ``python -m hoi4_harness.save_worker``: it answers on its standard output, reads
 its questions from its standard input, and ends when that closes, which is when its parent
 ends, however it ends. It opens no window.
+
+On Windows the child runs below normal priority (#1173): a parse is seconds of CPU that only
+the save watch waits for, and four responders' children beside a running game took the cores
+the game wanted. The responder itself keeps its priority: it answers the chat. A PC with every
+core busy gives a process below normal next to nothing, so an answer that has not come after
+``PATIENCE_S`` puts the child back to normal until it has answered.
+``HOI4_SAVE_WORKER_PRIORITY=normal`` leaves the child at the responder's priority.
 """
 
 from __future__ import annotations
@@ -50,6 +57,16 @@ MAX_STARTS = 3
 #: How many maps and name lists the child keeps (a responder has one of each).
 CONTEXTS = 2
 CREATE_NO_WINDOW = 0x08000000
+#: ``normal`` keeps the child at its parent's priority; anything else, and nothing, starts it
+#: below normal (Windows only: elsewhere a process cannot take its priority back).
+PRIORITY_ENV = "HOI4_SAVE_WORKER_PRIORITY"
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+NORMAL_PRIORITY_CLASS = 0x00000020
+#: Seconds one answer may take below normal before the child is put back to normal for the
+#: rest of it (at most half of what the answer may take at all). Short on purpose: on a PC
+#: with every core busy a process below normal gets next to nothing, and a save's two parses
+#: must not cost the responders' save turn (save_turn.WAIT_S) its minute.
+PATIENCE_S = 10.0
 
 _HEAD = struct.Struct("<Q")
 _NAME = "hoi4_harness.save_worker"
@@ -265,6 +282,11 @@ def _argv() -> list[str]:
     return [sys.executable, "-m", _NAME]
 
 
+def _low_priority() -> bool:
+    """Whether a child started now runs below normal priority (#1173)."""
+    return os.name == "nt" and (os.environ.get(PRIORITY_ENV) or "").strip().lower() != "normal"
+
+
 def _spawn() -> subprocess.Popen:
     if not sys.executable:
         raise OSError("no interpreter to start it with")
@@ -276,7 +298,36 @@ def _spawn() -> subprocess.Popen:
                     "env": env}
     if os.name == "nt":
         kwargs["creationflags"] = CREATE_NO_WINDOW      # no window over the game
+        if _low_priority():
+            # #1173: the child alone. This process, which answers the chat, stays as it is.
+            kwargs["creationflags"] |= BELOW_NORMAL_PRIORITY_CLASS
     return subprocess.Popen(_argv(), **kwargs)
+
+
+def _set_priority(proc, priority: int) -> bool:
+    """Give the child ``proc`` a priority class. False when it was not done (and off Windows,
+    where it is never tried)."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.SetPriorityClass.restype = wintypes.BOOL
+        k.SetPriorityClass.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = k.OpenProcess(0x0200, False, int(proc.pid))       # PROCESS_SET_INFORMATION
+        if not handle:
+            return False
+        try:
+            return bool(k.SetPriorityClass(handle, priority))
+        finally:
+            k.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - the child keeps the priority it has
+        return False
 
 
 def _timeout() -> float:
@@ -306,6 +357,10 @@ class _Child:
         #: ``child`` and ``child_cpu`` (the child's own clock and CPU for it), ``take`` (the
         #: asker, to make the answer its own).
         self.last: dict[str, dict] = {}
+        #: The child was started below normal priority, and how many answers it was put back
+        #: to normal for because they had not come after PATIENCE_S (#1173).
+        self.low = False
+        self.hurried = 0
         self._tail = b""
 
     # -- the process ---------------------------------------------------------------------------
@@ -321,6 +376,7 @@ class _Child:
         self.sent = set()
         self._tail = b""
         try:
+            self.low = _low_priority()
             self.proc = _spawn()
         except Exception as exc:  # noqa: BLE001 - no child: every read stays here
             self.proc = None
@@ -377,6 +433,18 @@ class _Child:
         timer = threading.Timer(wait, give_up)
         timer.daemon = True
         timer.start()
+        lifted = []
+
+        def lift() -> None:
+            # #1173: starved below normal (every core busy): normal until this answer is here
+            if _set_priority(proc, NORMAL_PRIORITY_CLASS):
+                lifted.append(True)
+
+        hurry = None
+        if self.low:
+            hurry = threading.Timer(min(PATIENCE_S, wait / 2), lift)
+            hurry.daemon = True
+            hurry.start()
         why = "the worker ended"
         try:
             _send(proc.stdin, kind, meta, blobs)
@@ -385,6 +453,13 @@ class _Child:
             answer, why = None, f"{type(exc).__name__}: {exc}"
         finally:
             timer.cancel()
+            if hurry is not None:
+                hurry.cancel()
+                hurry.join(5.0)             # a lift under way is over before it is undone
+        if lifted:
+            self.hurried += 1
+            if proc.poll() is None:
+                _set_priority(proc, BELOW_NORMAL_PRIORITY_CLASS)
         if answer is None:
             self._drop(proc, f"no answer in {wait:g} s" if late else why)
             return None
@@ -569,16 +644,19 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
 
 def stats() -> dict:
     """What the child has done for this process: answers by kind, reads that fell back to this
-    process, children started, the last reason for no answer, and the seconds of the last
-    answer of each kind (``_Child.last``)."""
+    process, children started, the last reason for no answer, the seconds of the last
+    answer of each kind (``_Child.last``), and its priority (``low``, ``hurried``)."""
     child = _CHILD
     out = {"on": enabled(), "starts": 0, "public": 0, "own": 0, "fallback": 0, "error": None,
-           "pid": None, "last": {}}
+           "pid": None, "last": {}, "low": False, "hurried": 0}
     if child is not None:
         out.update(child.counts)
         out["last"] = {kind: dict(row) for kind, row in child.last.items()}
         out["starts"], out["error"] = child.starts, child.error
         out["pid"] = child.proc.pid if child._alive() else None
+        # #1173: whether the child runs below normal priority, and the answers it was put
+        # back to normal for
+        out["low"], out["hurried"] = child.low, child.hurried
     return out
 
 
