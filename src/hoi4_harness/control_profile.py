@@ -145,13 +145,17 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh which kinds of division it builds (steer_army)",
         DECIDE: "you design and edit templates yourself"},
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
-    _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE), {
+    _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
-        DECIDE: "you also pick prototype options, design equipment and take MIO traits"},
+        DECIDE: "you also pick prototype options, design equipment and take MIO traits",
+        COMMAND: "as decide, and you start a special project yourself, in the facility and with "
+                 "the scientist you pick (start_special_project, the projects screen's own "
+                 "command through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
-        DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait")},
-       desk="prototypes"),
+        DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
+        COMMAND: ("start_special_project",)},
+       desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER), {
         AI: "the game's AI runs the agency and operatives",
         STEER: "you point the agency (steer_intelligence, missions, operations, upgrades)"},
@@ -224,8 +228,13 @@ PRESETS: dict[str, dict[str, str]] = {
     # every domain at the most it can take, unit micro included
     "commander": {name: d.levels[-1] for name, d in DOMAINS.items()},
 }
-#: the LLM controls everything unless told otherwise (#814)
+#: the preset a spec of pairs alone applies over (``--control focus=steer``), and the default's
+#: own preset (#814)
 DEFAULT_PRESET = "commander"
+#: what play-ai runs with no --control, --control-file or $HOI4_CONTROL: the LLM keeps every
+#: domain, but the game's AI moves single divisions (micro=ai). ``--control commander`` still
+#: gives the LLM unit micro; a saved session's recorded profile names its own micro level.
+DEFAULT_SPEC = "commander,micro=ai"
 #: what --decide / --command-route alone apply over (play-ai before profiles)
 LEGACY_PRESET = "standard"
 
@@ -242,11 +251,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "fronts-conc": ("micro", "conc"),
     "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
+    "projects": ("projects", None), "projects-unproven": ("projects", "unproven"),
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "raids")
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -526,9 +536,9 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
 
 def parse(spec: str | Mapping | None) -> Profile:
     """A profile from ``"commander"``, ``"general,micro=command"``, ``"focus=steer"`` (over
-    ``commander``, the default), a mapping (:func:`from_mapping`) or None (``commander``, #814)."""
+    ``commander``), a mapping (:func:`from_mapping`) or None (:data:`DEFAULT_SPEC`)."""
     if spec is None or spec == "":
-        return build()
+        return build(*_pairs(DEFAULT_SPEC))
     if isinstance(spec, Mapping):
         return from_mapping(spec)
     preset, pairs = _pairs(str(spec))
@@ -613,7 +623,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         # over ``standard``, as they always did, not over the commander default (#814)
         profile = build(LEGACY_PRESET)
     else:
-        profile = build()
+        profile = build(*_pairs(DEFAULT_SPEC))
     levels = dict(profile.levels)
     if decide is None and not (control_file or spec):
         decide = environ.get(decisions.ENV)
