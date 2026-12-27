@@ -69,6 +69,7 @@ PLUGINS: tuple[str, ...] = (
     "fleet_details",       # task force orders, refits, pride of the fleet (F33, F37, F34)
     "trade_treaty",        # Automatic Importing, the naval treaty's members (G54, G56)
     "hq_admiral_alert",    # a naval headquarters without an admiral, the alert (A59)
+    "outdated_alert",      # a production line on an outdated design, the alert (A44)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
     "strategic_locations", # the map's strategic locations (D23)

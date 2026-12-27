@@ -152,11 +152,14 @@
   {
    "id": "A15",
    "item": "Balance of power timeout (`bop_timeout`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no separate route: the timed balance-of-power decisions are among the timed decisions A14 watches (save, `dlc_page` `mission_due`); 1.20 has no trigger for a BoP event or decision about to time out",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "A14's route (`dlc_page` `mission_due`): the alert lists the missions of a balance-of-power decision category (the category a `common/bop` file names); A14 takes every decision with `days_mission_timeout`, whatever its category, so a BoP mission is a mission there (1.20: one, `ETH_retake_territory_mission` in `ETH_centralization_balance_of_power_category`); the BoP events the alert lists are answered on the event route as they open",
+   "tests": [
+    "tests/test_a15_bop_timeout_via_a14.py::test_a15_a_balance_of_power_mission_is_in_a14s_mission_list",
+    "tests/test_a15_bop_timeout_via_a14.py::test_a15_the_mission_running_out_wakes_through_a14"
+   ]
   },
   {
    "id": "A16",
@@ -469,11 +472,16 @@
   {
    "id": "A44",
    "item": "Outdated equipment (`outdated_equipment`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`outdated_alert.detect` (a tree detector, `alerts.run`): a military or naval line of ours whose design (`equipment_variant_index`) has the game's own outdated mark (`obsolete=yes` on its top-level `equipments` entry: set by Decommission, `PRODUCTION_VARIANT_OBSOLETE_NO_DESC`, and by the game on older models) that the previous save did not have wakes \"Alert strip: Outdated equipment in production: We are producing the following outdated equipment: <design (line, factories)>\" (`alert_outdated_equipment_instant`/`_delayed`); checked on the 1944-12 rig save (GER: infantry_equipment_2 on 11 factories, Graf Zeppelin, Bismarck); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a44_outdated_alert.py::test_a44_a_line_on_an_outdated_design_wakes_with_the_alert_text",
+    "tests/test_a44_outdated_alert.py::test_a44_a_design_decommissioned_under_a_running_line_wakes",
+    "tests/test_a44_outdated_alert.py::test_a44_an_up_to_date_design_says_nothing",
+    "tests/test_a44_outdated_alert.py::test_a44_another_countrys_lines_say_nothing"
+   ]
   },
   {
    "id": "A45",

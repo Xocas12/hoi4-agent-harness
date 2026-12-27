@@ -91,7 +91,7 @@ run yet.
 | A12 | Licence not paid (`non_payed_license`) | save | pull | `production.py` licences | partial |
 | A13 | New decision available (`decision_new`) | live | push | surface probe news note `surface_page.py:352` | covered |
 | A14 | Decision or mission about to time out (`decision_timeout`) | save | wake | `dlc_page` `mission_due` | partial: monthly |
-| A15 | Balance of power timeout (`bop_timeout`) | none | none | no separate route: the timed balance-of-power decisions are among the timed decisions A14 watches (save, `dlc_page` `mission_due`); 1.20 has no trigger for a BoP event or decision about to time out | gap (no route, round 2) |
+| A15 | Balance of power timeout (`bop_timeout`) | save | wake | A14's route (`dlc_page` `mission_due`): the alert lists the missions of a balance-of-power decision category (the category a `common/bop` file names); A14 takes every decision with `days_mission_timeout`, whatever its category, so a BoP mission is a mission there (1.20: one, `ETH_retake_territory_mission` in `ETH_centralization_balance_of_power_category`); the BoP events the alert lists are answered on the event route as they open | partial: monthly, as A14; the text says "mission ... fails in N days" and does not call it a balance-of-power mission |
 | A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | live | wake | `event_lines` `k=mio_size` (#837, `on_mio_size_increased`, the MIO named); unspent points stay `dlc_page` `mio_points` (save) | covered |
 | A17 | Idle civilian factories (`free_civilian_factories`) | live | wake | state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line "civilian factories free N" (#831) | covered |
 | A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
@@ -120,7 +120,7 @@ run yet.
 | A41 | Lack of resources (`lack_of_resources`) | live | wake | daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line "SHORT OF oil -12" | covered |
 | A42 | Diplomatic actions paused (`paused_diplomatic_actions`) | live | wake | `diplo_paused.py`: the daily state line's `pp` under 1 with the improve-relations actions the newest save lists for the country (`improve_relation={ first=ME second=X }`) -> wake naming the countries and the save's date; cleared when political power is back or no action runs | partial: political power is live, the list of running actions is from the save (no trigger says an improve-relations action runs), so an action started since the save is not named (#965) |
 | A43 | High resistance (`resistance`) | save | wake | `dlc_page` `resistance` | partial: monthly |
-| A44 | Outdated equipment (`outdated_equipment`) | none | none | - | gap |
+| A44 | Outdated equipment (`outdated_equipment`) | save | wake | `outdated_alert.detect` (a tree detector, `alerts.run`): a military or naval line of ours whose design (`equipment_variant_index`) has the game's own outdated mark (`obsolete=yes` on its top-level `equipments` entry: set by Decommission, `PRODUCTION_VARIANT_OBSOLETE_NO_DESC`, and by the game on older models) that the previous save did not have wakes "Alert strip: Outdated equipment in production: We are producing the following outdated equipment: <design (line, factories)>" (`alert_outdated_equipment_instant`/`_delayed`); checked on the 1944-12 rig save (GER: infantry_equipment_2 on 11 factories, Graf Zeppelin, Bismarck); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month late where the strip is live; whether the strip also lists a line with no factories is not known, and the text says such a line is listed |
 | A45 | Not training divisions (`not_training_divisions`) | save | pull | `training_view.py` | partial |
 | A46 | Port strike results (`port_strike_results`) | none | none | - | gap |
 | A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | partial: no text test |
@@ -385,16 +385,16 @@ units, G 56 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere | Not applicable |
 |---|---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 40 | 7 | 0 | 0 |
+| A Alert strip | 68 | 21 | 42 | 5 | 0 | 0 |
 | B Notifications | 34 | 23 | 11 | 0 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 26 | 5 | 0 | 2 |
 | G Screens | 56 | 17 | 34 | 5 | 0 | 0 |
-| **All** | **251** | **95** | **134** | **20** | **0** | **2** |
+| **All** | **251** | **95** | **136** | **18** | **0** | **2** |
 
-Sensed at all: 229 of 251. Reaching the model at all: 229. Pushed or waking: 116.
+Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 118.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
