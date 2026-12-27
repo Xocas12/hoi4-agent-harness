@@ -227,7 +227,7 @@ run yet.
 | D20 | Strategic bombing damage on our states | live | wake | daily `bomb` lines (`mod/.../llm_bridge_bombing.txt`), `bomb_alerts.BombWatch` via `responder.line_alerts`; sights `*_d` | covered (#829): wakes when a state's damage rises, names the state and the damaged buildings |
 | D21 | Resistance and compliance of our occupied states | live | pull | sights `res`, `comp` (controller only) | covered |
 | D22 | Operative networks per state | save | pull | `world_full.read_networks` | partial |
-| D23 | Strategic locations: the province icon and the building limits they raise | none | none | not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| D23 | Strategic locations: the province icon and the building limits they raise | files | pull | `strategic_locations.py` view `strategic_locations`: each location (natural harbour, defensive chokepoint, defensible coastline, favourable approach) with its province, state and the max building levels it raises, from `common/strategic_locations` and the states' `strategic_province_location` in `history/states` (24 in 15 states in 1.20; no vanilla event or focus adds one later, so the files are the map); the icon is on every province, so no fog applies; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered |
 | D24 | Allied battle plans on the map (the allied plans toggle) | none | none | not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## E. Other countries' states, as the map and intel views show them (owner priority)
@@ -284,8 +284,8 @@ run yet.
 | F28 | Army HQs: templates, which armies have one deployed, an HQ in combat | none | none | not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | F29 | Field officers, division medals and citations | none | none | not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | F30 | Active general abilities (command power abilities, shown on the unit counters) | none | none | not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| F31 | Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender) | none | none | only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| F32 | Ship repair queue and repair priority | none | none | not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F31 | Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender) | save | pull | `naval_hq.py` view `naval_headquarters`: our headquarters from `naval_headquarter_status` (province, state, region), the admiral (`air_navy.read_admirals`), the task forces whose `naval_headquarter` names it, and the reach (its region and two rings, NAVAL_HEADQUARTER_ADJACENCY = 2); another country's roster refused; A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
+| F32 | Ship repair queue and repair priority | save | pull | `naval_hq.py` view `ship_repairs`: each naval base's dockyard repair priority (NAVY_DOCKYARD_REPAIR_POLICY_0..3; a base the save writes without one is on the default, which the save does not name) and the ships repairing there with class, task force and strength (`strategic_navy.naval_base.<province>.ships_in_repair`); ship names are not read; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old; the default priority and ship names are not read |
 
 ## G. Screens
 
@@ -374,13 +374,13 @@ units, G 53 screens). As of the newest change to this file:
 | A Alert strip | 68 | 21 | 38 | 9 | 0 |
 | B Notifications | 34 | 21 | 9 | 4 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
-| D Map, own | 24 | 8 | 12 | 4 | 0 |
+| D Map, own | 24 | 9 | 12 | 3 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
-| F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
+| F Units, air, navy, logistics | 32 | 4 | 22 | 6 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **92** | **121** | **30** | **0** |
+| **All** | **243** | **93** | **123** | **27** | **0** |
 
-Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 109.
+Sensed at all: 216 of 243. Reaching the model at all: 216. Pushed or waking: 109.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
