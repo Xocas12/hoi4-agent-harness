@@ -370,9 +370,13 @@ def beacon_low(slot: int) -> int:
 
 
 def classify_beacon(raw: int, slots: Iterable[int] | None = None) -> tuple[int, int] | None:
-    """(slot, scale) when ``raw`` is an exact integer in a slot's beacon range at one of SCALES."""
-    top = len(modgen.slot_table())
+    """(slot, scale) when ``raw`` is an exact integer in a slot's beacon range at one of SCALES.
+    A slot asked for by name (``slots``) counts up to MB_MAX_SLOTS even past this process's slot
+    table (#1096: a locate child with the committed 112-tag table dropped KaiserreduX's RUS at
+    slot 341); unasked, a slot must be in the table."""
     allowed = set(slots) if slots is not None else None
+    top = max(len(modgen.slot_table()),
+              min(max(allowed, default=0), modgen.MB_MAX_SLOTS) if allowed else 0)
     for scale in SCALES:
         if raw <= 0 or raw % scale:
             continue

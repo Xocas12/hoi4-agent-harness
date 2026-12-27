@@ -769,6 +769,10 @@ class Locator:
             cmd.append(f"--asking={int(asking)}")
         if stop_for:
             cmd.append("--stop-for=" + ",".join(str(s) for s in stop_for))
+        # #1096: the child starts with the committed slot table (112 tags); this process may use
+        # the playset's (KaiserreduX: 413, RUS at 341), and a beacon above the table's end is
+        # no beacon at all to classify_beacon. Live 12-27 RUS never attached for that reason.
+        cmd.append("--slot-tags=" + ",".join(modgen.slot_table()))
         return cmd
 
     def _run_child(self, slots, near, floor, asking, stop_for) -> bool:
