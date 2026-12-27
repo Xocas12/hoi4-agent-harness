@@ -756,6 +756,25 @@ def cmd_campaign_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _chat_target_note(chat_path: Path, to: str) -> str | None:
+    """#898: a line when nobody will read the message: no play-ai session beside the chat file,
+    or a tag that is not one of the session's LLM countries."""
+    session = Path(chat_path).parent / "session.json"
+    try:
+        data = json.loads(session.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return (f"note: no play-ai session in {Path(chat_path).parent} (no session.json): nothing "
+                "reads this chat file until one starts there")
+    except (OSError, ValueError):
+        return None
+    ais = [str(t).upper() for t in (data.get("ais") or [])] if isinstance(data, dict) else []
+    target = str(to or "").upper()
+    if ais and target not in ais and target != "GLOBAL":
+        return (f"note: {target} is not an LLM country in this session ({', '.join(ais)}): "
+                "nobody will answer it")
+    return None
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     """``chat``: talk to the LLM countries in a single-player game (#133)."""
     from .chat import ChatLog
@@ -769,6 +788,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
             print(f"chat: {exc}", file=sys.stderr)
             return 1
         print(f"#{sent.id} to {sent.to}: {sent.text}")
+        note = _chat_target_note(log.path, sent.to)
+        if note:
+            print(note)
         if not args.follow:
             return 0
     shown = 0
