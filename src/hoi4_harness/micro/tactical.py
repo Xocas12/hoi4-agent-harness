@@ -579,6 +579,15 @@ class Controller:
 
     def _row(self, hour: int | None, what: str, **fields) -> dict:
         row = {"controller": NAME, "tag": self.tag, "hour": hour, "what": what, **fields}
+        if "division" in fields and hour is not None:
+            # #734: how old the save this order was decided on is, in game hours
+            date = getattr(self.divisions, "date", None)
+            if date:
+                from ..watch import game_hour
+
+                saved = game_hour(date)
+                if saved is not None:
+                    row["save_age_h"] = int(hour) - saved
         if self.run_dir is not None:
             try:
                 self.run_dir.mkdir(parents=True, exist_ok=True)
