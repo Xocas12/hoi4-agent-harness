@@ -4046,6 +4046,11 @@ class Responder:
                 out += air_page.alerts_from_line(line, self.tag, date, tally=tally)
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
+            # Our states bombed (#829): a wake when a state's damage rose.
+            from . import bomb_alerts
+
+            bombs = self.__dict__.setdefault("_bombs", bomb_alerts.BombWatch(self.tag))
+            out += bombs.lines(lines, getattr(getattr(self, "perception", None), "state_name", None), date)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
         ledger = getattr(self, "production", None)
