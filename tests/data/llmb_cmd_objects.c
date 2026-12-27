@@ -56,8 +56,8 @@ static int t_updb;
 void *t_getter(void) { return &t_updb; }
 void *t_find(void *db, uint32_t sym) { return db == &t_updb && sym == 31u ? t_upgrade : t_no_upgrade; }
 static int t_province_9904, t_state_282;
-static void *t_province0(void *self, uint32_t id) { (void)self; (void)id; return NULL; }
-static void *t_province1(void *self, uint32_t id) {
+static void *t_province1(void *self, uint32_t id) { (void)self; (void)id; return NULL; }
+static void *t_province0(void *self, uint32_t id) {
     return self == g_state + 8 && id == 9904 ? (void *)&t_province_9904 : NULL;
 }
 static void *t_province_vt[2] = {(void *)t_province0, (void *)t_province1};

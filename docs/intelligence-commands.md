@@ -47,7 +47,7 @@ to three per command, and one that finds nothing is refused by name before the f
 | kind | how | checked against the image |
 | --- | --- | --- |
 | `state` | `game+0x2c8[id]`, below `game+0x2d4` | a state lookup in the code reads those offsets |
-| `province` | the province getter at game+8 | the slot is one of its two |
+| `province` | the province getter at game+8 | the class's Read slot calls the same one of its two slots |
 | `found` | getter, then `find(db, symbol)`; "none" is an object whose byte +0x10 is 0 | the class's Read slot calls both |
 | `mapped` | a map keyed by symbol held by a global | the function in `read_by` loads the global and probes at those offsets |
 | `symbol` | the name's symbol (0x246f60, which adds nothing) | the address is code |

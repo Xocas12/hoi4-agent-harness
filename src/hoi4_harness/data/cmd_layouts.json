@@ -1434,9 +1434,9 @@
           "name": "province",
           "offset": "0x50",
           "kind": "province",
-          "slot": 1,
+          "slot": 0,
           "optional": true,
-          "note": "the target province, for an operation that asks for one (operation +0x698)"
+          "note": "the target province, for an operation that asks for one (operation +0x698), from the getter slot the Read slot calls (0x1ac744e)"
         }
       ],
       "needs": "class_tests",

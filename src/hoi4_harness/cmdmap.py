@@ -845,8 +845,13 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
             return [f"{what}: no state lookup reads game+{arr:#x} below game+{cnt:#x}"]
         return []
     if kind == "province":
-        return [] if obj.get("slot") in (0, 1) else [f"{what}: slot {obj.get('slot')!r} is not a "
-                                                     "province getter's"]
+        slots = _slots(img, cls["vtable"])
+        o = img.off(slots[23]) if len(slots) > 23 else None
+        read = img.data[o:o + 0x300] if o is not None else b""
+        call = {0: b"\xff\x10", 1: b"\xff\x50\x08"}.get(obj.get("slot"))
+        if call is None or b"\x48\x83\xc1\x08\x48\x8b\x01" + call not in read:
+            return [f"{what}: slot {obj.get('slot')!r} is not the province getter's its Read slot calls"]
+        return []
     if kind not in ("symbol", "mapped", "found"):
         return [f"{what}: kind {kind!r} is not one the DLL finds"]
     out = []

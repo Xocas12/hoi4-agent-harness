@@ -65,12 +65,13 @@ def test_1073_the_layout_check_reads_objects_and_modules_off_the_executable():
     cmds[MISSION]["objects"][0]["count_offset"] = "0x2d8"
     cmds[MISSION]["objects"][1]["table_rva"] = "0x33edd00"
     cmds[MISSION]["factory_rva"] = "0x1ac1260"
-    cmds[CREATE_OP]["objects"][1]["slot"] = 2
+    cmds[CREATE_OP]["objects"][1]["slot"] = 1
     bad["ai_modules"]["intelligence"]["slots"][0]["calls"] = "0x1164750"
     bad["ai_modules"]["intelligence"]["slots"][2]["vtable_rva"] = "0x2a33900"
     got = cmdmap.check_layouts(data, bad)
     for word in ("getter_rva 0x3b7180", "find_rva 0x66c6b0", "game+0x2d8", "[0x33edd00]",
-                 "does not build the class", "province getter", "COperativesAi slot 14: does not hold",
+                 "does not build the class", "slot 1 is not the province getter",
+                 "COperativesAi slot 14: does not hold",
                  "CCryptologyAI slot 14: vtable"):
         assert any(word in g for g in got), (word, got)
 
