@@ -922,6 +922,35 @@ class FakeGame:
         for i in range(n):
             self.vm.set(country, f"llmb_x{len(country.vars)}_{i}", 1)
 
+    def move(self, tag: str, *names: str, step: int = 0x30) -> dict[str, int]:
+        """The game frees one variable's node and makes it again ``step`` bytes on, keeping its
+        value (#1148: live in V1-A, GER's h and op and SOV's h each moved 48 bytes while every
+        other cell stayed put). The old node's name is overwritten, as a freed node's is. A
+        ``step`` that would land on another node goes to the arena's next free node instead.
+        Returns each name's new value address."""
+        country = self.vm.countries[tag]
+        taken = {a for c in self.vm.countries.values() for a in c.vars.values()}
+        span = NODE if LAYOUT is None else -(-(16 + header_size()) // 16) * 16
+        out = {}
+        for name in names:
+            old = country.vars[name]
+            raw = self.mem.peek(old, 8)
+            self.mem.poke(old - header_size(), self.mem.rng.randbytes(16))
+            new = old + step
+            clash = any(abs(new - a) < span for a in taken if a != old)
+            if clash:
+                del country.vars[name]
+                new = self.vm._insert(country, name)
+            else:
+                node = new - 8 - header_size()
+                self.mem.poke(node, node_bytes(name, 0, self.vm.scale, self.mem.rng, node))
+                country.vars[name] = new
+            self.mem.poke(new, raw)
+            taken.discard(old)
+            taken.add(new)
+            out[name] = new
+        return out
+
     def cells(self, tag: str) -> dict[str, int]:
         from .varnodes import CELL_NAMES
 
