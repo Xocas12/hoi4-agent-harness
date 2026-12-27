@@ -257,6 +257,8 @@ class Sources:
     alerts: list = field(default_factory=list)
     #: False when no person plays: ``player`` is then another LLM-run country (#321).
     person: bool = True
+    #: ``name`` answers kept for this build: (the public world, the names, {tag: name}).
+    _named: tuple = field(default=(None, None, None), repr=False, compare=False)
 
     @property
     def log_date(self) -> str:
@@ -281,10 +283,20 @@ class Sources:
         return getattr(self.pic, "world", None) if self.pic is not None else None
 
     def name(self, tag: str) -> str:
-        if self.public is not None:
-            from . import world_public as WP
+        public = self.public
+        if public is not None:
+            # One answer per tag and build: the wars section alone asked 550 times a pass for
+            # some sixty countries (#928), and the name is a walk through the save's
+            # countries, owners and wars. The public world is not changed once it is read.
+            kept = self._named
+            if kept[0] is not public or kept[1] is not self.names:
+                kept = self._named = (public, self.names, {})
+            found = kept[2].get(tag)
+            if found is None:
+                from . import world_public as WP
 
-            return WP.name(self.public, self.names, tag)
+                found = kept[2][tag] = WP.name(public, self.names, tag)
+            return found
         return f"{self.names.get(tag, tag)} ({tag})"
 
     def short(self, tag: str) -> str:
@@ -354,10 +366,21 @@ class Sources:
         self.__dict__["_alive"] = found
         return list(found)
 
+    def living(self, tag: str) -> bool:
+        """``public.alive(tag)``, asked once per tag and build: each answer walks every state's
+        owner, and the wars section alone asked 400 times a pass (#928)."""
+        kept = self.__dict__.get("_living")
+        if kept is None or kept[0] is not self.public:
+            kept = self.__dict__["_living"] = (self.public, {})
+        got = kept[1].get(tag)
+        if got is None:
+            got = kept[1][tag] = bool(self.public.alive(tag))
+        return got
+
     def _alive_of(self) -> list[str]:
         tags = set()
         if self.public is not None:
-            tags |= {t for t in self.public.countries if self.public.alive(t)}
+            tags |= {t for t in self.public.countries if self.living(t)}
         if self.world is not None:
             tags |= {s.owner for s in self.world.states.values() if s.owner}
         return sorted(tags)
@@ -766,8 +789,9 @@ def _war_pairs(c: Sources) -> dict[tuple[str, str], str]:
     pairs: dict[tuple[str, str], str] = {}
     if c.public is None:
         return pairs
+    living = getattr(c, "living", None) or c.public.alive
     for (kind, first, second), start in c.public.relations.items():
-        if kind == "war_relation" and c.public.alive(first) and c.public.alive(second):
+        if kind == "war_relation" and living(first) and living(second):
             pairs[tuple(sorted((first, second)))] = iso(start)
     return pairs
 
@@ -1986,15 +2010,18 @@ def _orphan_parts(out: Path, texts: dict[str, str]) -> list[str]:
     """The ``<stem>-<n>.md`` files on disk under ``out`` whose ``<stem>.md`` this build wrote but
     which it did not write itself: the left-over parts of a page that got shorter."""
     gone = []
-    try:
-        files = [p for p in Path(out).rglob("*.md")]
-    except OSError:
-        return []
-    for p in files:
-        rel = str(p.relative_to(out)).replace("\\", "/")
-        m = _PART.match(rel)
-        if m and rel not in texts and f"{m.group('stem')}.md" in texts:
-            gone.append(rel)
+    root = str(Path(out))
+    cut = len(root) + 1
+    # os.walk, not Path.rglob: every log pass lists the tree, and a Path per file with its
+    # relative_to cost 27 ms a pass on 153 files (#928)
+    for folder, dirs, files in os.walk(root):
+        for name in dirs + files:
+            if not name.endswith(".md"):
+                continue
+            rel = os.path.join(folder, name)[cut:].replace("\\", "/")
+            m = _PART.match(rel)
+            if m and rel not in texts and f"{m.group('stem')}.md" in texts:
+                gone.append(rel)
     return gone
 
 
@@ -2078,16 +2105,19 @@ def _hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-def write_atomic(path: Path, text: str, attempts: int = 5) -> bool:
+def write_atomic(path: Path, text: str, attempts: int = 5, differs: bool = False) -> bool:
     """Write ``text`` so a reader sees the old file or the new one, never half of it. Returns
-    False (and writes nothing) when the file already holds exactly this."""
+    False (and writes nothing) when the file already holds exactly this. ``differs``: the caller
+    knows the file holds another text (it wrote that one itself), so the file is not read back
+    first (WorldFile._put)."""
     path = Path(path)
     data = text.encode("utf-8")
-    try:
-        if path.read_bytes() == data:
-            return False
-    except OSError:
-        pass
+    if not differs:
+        try:
+            if path.read_bytes() == data:
+                return False
+        except OSError:
+            pass
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_bytes(data)
@@ -2191,6 +2221,9 @@ class WorldFile:
         #: (path, mtime, size) -> the save's text, for PageContext.save_text: one read per save.
         self._save_text: tuple[tuple, str] | None = None
         self._last: tuple | None = None
+        #: file -> the hash of the text this object knows the file holds (it wrote it, or read
+        #: it back and found it): _put.
+        self._on_disk: dict[str, str] = {}
         self._lock = threading.RLock()
         self._stop = threading.Event()
         # Before the state is read: a tree of another campaign is moved aside first (#376).
@@ -2216,12 +2249,14 @@ class WorldFile:
                     self._state = self._fresh_state()
                     self._texts, self._last, self._prev_ctx = {}, None, None
                     self._section_cache = {}
+                    self._on_disk = {}
                     self.last = None
             return
         if gate is not None and gate.held and gate.poll():
             with self._lock:
                 if self._last is None:
                     self._state = self._load_state()
+                    self._on_disk = {}
 
     def _load_state(self) -> dict:
         try:
@@ -2588,7 +2623,7 @@ class WorldFile:
                 # A file whose text is what the last build wrote is left alone, so a file's
                 # modification time is the last time its content changed.
                 if hashes[path] != previous.get(path) or not (self.out / path).exists():
-                    written += write_atomic(self.out / path, text)
+                    written += self._put(path, text, hashes[path])
             folder = self.out / "countries"
             for old in folder.glob("*.md") if folder.is_dir() else []:
                 if f"countries/{old.name}" not in texts:
@@ -2611,7 +2646,7 @@ class WorldFile:
             # The index last: it only ever names files that are complete on disk.
             written += self._write_index()
             if written:
-                write_atomic(self.out / STATE_FILE, json.dumps(state, ensure_ascii=False))
+                self._put(STATE_FILE, json.dumps(state, ensure_ascii=False))
             generation = state["generation"]
         seconds["write"] = time.time() - started
         chars = sum(len(text) for text in self._texts.values())
@@ -2625,7 +2660,24 @@ class WorldFile:
         src, built = self._last
         text = self._index(src, built, self._texts, self._state["hashes"])
         self._texts[INDEX] = text
-        return int(write_atomic(self.out / INDEX, text))
+        return int(self._put(INDEX, text))
+
+    def _put(self, rel: str, text: str, digest: str | None = None) -> bool:
+        """``write_atomic`` for one file of the tree. The file is read back first (and left
+        alone when it already holds ``text``) only while this object does not know what it
+        holds. Once it has written a file, or found it equal, it knows: the same text again is
+        left alone while the file is there, and another text is written straight away. A log
+        pass rewrites a dozen pages, and reading each one back first to find it different was
+        most of what the writes cost (#928: 8 ms a file, the virus scanner reading it too,
+        against under 1 ms for the write)."""
+        digest = digest or _hash(text)
+        known = self._on_disk.get(rel)
+        path = self.out / rel
+        if known == digest and path.exists():
+            return False
+        wrote = write_atomic(path, text, differs=known is not None)
+        self._on_disk[rel] = digest
+        return wrote
 
     def _changes(self, src: Sources, built: list[Section], first: bool) -> list[dict]:
         """Diff every section's facts against the last build and log the events that are new."""
@@ -2860,7 +2912,7 @@ class WorldFile:
             if self._last is not None and (role or self.reader) == self.reader:
                 self._write_index()
             if self.out.is_dir():
-                write_atomic(self.out / STATE_FILE, json.dumps(state, ensure_ascii=False))
+                self._put(STATE_FILE, json.dumps(state, ensure_ascii=False))
 
     def index_text(self, role: str | None = None) -> str:
         """INDEX.md as ``role`` would read it (its own "changed since you last looked"), at most

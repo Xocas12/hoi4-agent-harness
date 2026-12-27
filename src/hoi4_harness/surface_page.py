@@ -149,6 +149,13 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
     stale = bool(state.playset_hash and state.playset_hash != layout.playset_hash)
     decoded, shown = P.decode(layout, state)
     entries = {e.key: e for ch in layout.chunks for e in ch.entries}
+    # Each key's entries with their chunk's group, in the chunks' order: an item's group is that
+    # of the first chunk that holds its entry. Asking every chunk's list for every item compared
+    # each item with every other one (#928: half of what was left of a live tree pass).
+    homes: dict[str, list] = {}
+    for ch in layout.chunks:
+        for e in ch.entries:
+            homes.setdefault(e.key, []).append((ch.group, e))
     hidden = sum(1 for st in decoded.values() if st.state == P.HIDDEN)
     unknown = sum(1 for st in decoded.values() if st.state == P.UNKNOWN)
     groups: dict[str, dict] = {}
@@ -160,7 +167,7 @@ def build(tag: str, layout: P.Layout | None, state: P.SurfaceState | None,
 
     for key, st in decoded.items():
         entry = entries[key]
-        group = next(ch.group for ch in layout.chunks if entry in ch.entries)
+        group = next(g for g, e in homes[key] if e is entry or e == entry)
         if st.state in (P.HIDDEN, P.UNKNOWN) or not shown.get(group):
             continue
         item = items.get(key)
