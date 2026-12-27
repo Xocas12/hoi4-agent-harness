@@ -128,9 +128,11 @@ hoi4-harness play-ai --no-person --ai GER,SOV --command-dll     # only LLM count
 hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehearsal: HAI is nobody
 ```
 
-- The command DLL is on by default (#1046): on Windows, when play-ai launches the game, it builds
-  `llmb_cmd.dll` for your game under the sessions folder (about 10 s, while the countries plan, so
-  it adds no start-up time) and reuses it until the game or the DLL's source changes. The compiler
+- The command DLL is on by default (#1046): on Windows, when play-ai launches the game, it loads
+  `llmb_cmd.dll` from a folder under the sessions folder. A ready-made one ships with the package
+  (#1053) and is used when your hoi4.exe is byte for byte the one it was built for, so no compiler
+  is needed. For any other build of the game one is compiled (about 10 s, while the countries plan)
+  and reused until the game or the DLL's source changes. The compiler
   is clang from llvm-mingw: `LLMB_CC` names it, else clang on PATH, else a common unpacked install
   (`llvm-mingw*` under the system drive, its `tools`, `dev` or `dev/tools` folders, your home
   folder, `%LOCALAPPDATA%/Programs`, scoop, or MSYS2's clang64 and ucrt64). With no compiler, or

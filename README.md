@@ -54,8 +54,9 @@ How much of the country the LLM runs, from steering its general path down to uni
 `--control` ([docs/control-levels.md](docs/control-levels.md)). The default is
 `commander,micro=ai`: the LLM runs every domain and the game's AI moves single divisions;
 `--control commander` hands it those too. On Windows the command DLL is built and loaded by
-default (it needs clang from llvm-mingw; `--no-command-dll` turns it off, and without a compiler
-the game starts on the mod route with one line saying so).
+default (a ready-made one ships for game 1.20.2.1; another build of the game needs clang from
+llvm-mingw, and without it the game starts on the mod route with one line saying so;
+`--no-command-dll` turns it off).
 
 `hoi4-harness play --turns 20` runs the agent loop against a mock game with a scripted
 model. It needs no game and no account.
