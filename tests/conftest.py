@@ -247,6 +247,19 @@ def _no_playset_text_left_over():
 
 
 @pytest.fixture(autouse=True)
+def _no_playset_lists_left_over():
+    """An install sets the playset's country tags and the installed faction file process-wide
+    (modgen.use_playset_tags, faction_detail.bind_mod_dir, #1099); a test that installs a small
+    fixture playset must not leave them to the next test."""
+    yield
+    from hoi4_harness import faction_detail, modgen, politics_live
+
+    modgen.use_playset_tags(None)
+    faction_detail.bind_mod_dir(None)
+    politics_live.bind_mod_dir(None)
+
+
+@pytest.fixture(autouse=True)
 def _own_harness_home(monkeypatch, tmp_path_factory):
     """Nothing in a test may touch the real ~/.hoi4-harness (setup.json, players.json, chat)."""
     home = tmp_path_factory.mktemp("harness-home")

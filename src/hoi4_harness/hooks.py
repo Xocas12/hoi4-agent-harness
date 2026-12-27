@@ -80,6 +80,7 @@ PLUGINS: tuple[str, ...] = (
     "guide_view",          # the play guide, by level and section (#1032)
     "focus_stall",         # a focus that stops progressing, live (#964)
     "steer_make",          # every steer variable made at once, so posts do not move the mailbox (#929)
+    "unassigned_alert",    # divisions in no army, the alert (A36)
     "autonomy_watch",      # the autonomy on_action from the playset's autonomy states (A47, #1052)
     "wing_watch",          # planes delivered, a daily on_action line (B16)
     "construction_watch",  # the state a building finished in, a daily on_action line (B15)

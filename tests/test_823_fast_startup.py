@@ -90,9 +90,12 @@ def test_823_a_restart_with_nothing_changed_reads_every_output_from_the_cache_by
     # keeps the markers of the files the running game loaded)
     assert sorted(k for k in off if _unmarked(off[k]) != _unmarked(first[k])) == []
     assert any(_unmarked(v) != v for v in off.values())
-    # the cold start filled the cache; the warm one computed nothing
+    # the cold start filled the cache; the warm one computed nothing. The English table and the
+    # gui index (#1093) are read only while the surface items are computed, so a warm start, which
+    # reads the items themselves from the cache, never opens them
     assert cold["misses"] > 10
-    assert warm["misses"] == 0 and warm["hits"] >= cold["misses"]
+    inner = sum(cold["missed"].get(kind, 0) for kind in ("english_db", "gui_boxes"))
+    assert warm["misses"] == 0 and warm["hits"] >= cold["misses"] - inner
 
 
 EVENTS = """

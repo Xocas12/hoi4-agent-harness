@@ -281,8 +281,20 @@ def slot_trigger(slot: str) -> str:
     return f"llm_bridge_pl_slot_free_{slot}"
 
 
-def shared_names(mod_dir: Path = MOD) -> frozenset[str]:
-    """The effects the committed mod defines (read once)."""
+#: The installed mod whose politics file the leaves call, once playset_static wrote it for the
+#: session's playset (#1099: a doctrine left out in KaiserreduX had a leaf calling it, P9).
+_INSTALLED: list = [None]
+
+
+def bind_mod_dir(mod_dir) -> None:
+    _INSTALLED[0] = None if mod_dir is None else Path(mod_dir)
+
+
+def shared_names(mod_dir: Path | None = None) -> frozenset[str]:
+    """The effects the installed mod (bind_mod_dir), else the committed one, defines (read once)."""
+    if mod_dir is None:
+        bound = _INSTALLED[0]
+        mod_dir = bound if bound is not None and (bound / EFFECTS_FILE).exists() else MOD
     key = ("shared", str(mod_dir))
     with _LOCK:
         if key not in _CACHE:
@@ -315,7 +327,7 @@ def _role_token(tag: str, args: dict) -> str:
 
 def _call(effect: str) -> str:
     if effect not in shared_names():
-        raise ValueError(f"{effect} is not in the committed mod ({EFFECTS_FILE})")
+        raise ValueError(f"{effect} is not in the installed mod ({EFFECTS_FILE})")
     return f"{effect} = yes"
 
 
@@ -549,10 +561,22 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
     defined = {slot_trigger(s) for s in slot_free} | set(policy_effects.advisor_price_effects(by_slot))
     checker_snapshot = mod_docs.load_snapshot()
 
+    playset = getattr(index, "playset", None)
+    vocab = None
+    if playset is not None and getattr(playset, "mods", None):
+        from .playset_vocab import names_only
+
+        vocab = names_only(playset)     # a mod's playset: no vanilla tag or ideology it lacks (#1099)
+
     def unknown(text: str) -> list[str]:
         checker = mod_docs.Checker(checker_snapshot, defined)
         checker.file(EFFECTS_FILE, f"llmb_probe = {{ {text} }}")
-        return sorted({k for _rel, k, _w in checker.missing})
+        words = sorted({k for _rel, k, _w in checker.missing})
+        if vocab is not None:
+            from .playset_vocab import foreign
+
+            words += [f"{w} (not in this playset)" for w in foreign(text, vocab)]
+        return words
 
     eff = list(head)
     left_out: list[str] = []

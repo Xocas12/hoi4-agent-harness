@@ -102,9 +102,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`training_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`training_view.py`: `alert_strip` \"Deploy Units: you have units ready for deployment: 2 x Infantry Division (training done, waiting in the queue)\" when a division's training bar is full (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a10_a_division_with_a_full_bar_reads_as_deploy_units",
+    "tests/test_1139_strip_texts.py::test_1139_a10_a45_no_icon_while_divisions_train_short_of_a_full_bar"
+   ],
+   "untested": "save age; live check open: whether the icon also lights past the 0.2 early-deploy training"
   },
   {
    "id": "A11",
@@ -125,9 +128,11 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`production.py` licences",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`production.py` view `production`: each licence held with civilian factories lent and needed (`lended_cic`, `required_cic`), and `alert_strip` \"Not Paid Licenses: there are countries not lending civilian factories for licensed production: ITA (1 of 2 lent)\" for the holders of ours, and the ones we do not pay (#1143)",
+   "tests": [
+    "tests/test_production.py::test_1143_a12_not_paid_licenses_in_the_games_words"
+   ],
+   "untested": "save age"
   },
   {
    "id": "A13",
@@ -319,8 +324,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page.detect` `naval_battle`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A29",
@@ -329,8 +336,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `enemy_fleet_spotted`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A30",
@@ -395,11 +404,15 @@
    "id": "A36",
    "item": "Divisions not in an army (`unassigned_divisions`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "`armies_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`unassigned_alert.detect` (a tree detector, `alerts.run`): our divisions (`units.division`) that no army names (`theatres.theatre.orders_group.member.unit`) and the previous save did not have wake \"Alert strip: Unassigned divisions: We have some divisions not assigned to any command group: N in no army (M new, at <provinces>)\" (`alert_unassigned_divisions_instant`/`_delayed`), the save's date in the line; checked on the 1944-12 rig save (USA 19 of 227, JAP 18 of 268); `armies_view.py` view `armies` for the armies",
+   "tests": [
+    "tests/test_1133_unassigned_divisions.py::test_1133_divisions_in_no_army_wake_with_the_alert_text_and_the_saves_date",
+    "tests/test_1133_unassigned_divisions.py::test_1133_the_same_divisions_are_not_news_again_and_the_first_save_is_no_comparison",
+    "tests/test_1133_unassigned_divisions.py::test_1133_divisions_in_an_army_say_nothing",
+    "tests/test_1133_unassigned_divisions.py::test_1133_another_countrys_divisions_say_nothing"
+   ]
   },
   {
    "id": "A37",
@@ -408,8 +421,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `naval_battle`; live ship losses `an",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A38",
@@ -418,8 +433,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `convoy_losses`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A39",
@@ -499,9 +516,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`training_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`training_view.py`: `alert_strip` \"No Divisions in basic training: you are currently not training any new divisions\" when no division is in training (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a45_an_empty_queue_reads_as_no_divisions_in_basic_training",
+    "tests/test_1139_strip_texts.py::test_1139_a10_a45_no_icon_while_divisions_train_short_of_a_full_bar"
+   ],
+   "untested": "save age"
   },
   {
    "id": "A46",
@@ -578,9 +598,13 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "XP `world.read_xp`, doctrines view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "view `officer_corps` (`country_screens.doctrine_unlock`): `alert_strip` \"Doctrines available: you can unlock new doctrines: Mobile Infantry (50 army experience), ...\" from the pools and the save's folders and tracks, conditions beyond always = yes marked not checked (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a52_doctrines_the_pools_cover_in_an_empty_folder_or_track",
+    "tests/test_1139_strip_texts.py::test_1139_a52_a_filled_track_offers_nothing_however_rich_the_pool",
+    "tests/test_1139_strip_texts.py::test_1139_a52_no_icon_when_the_pools_are_short"
+   ],
+   "untested": "save age (held doctrines); live check open: the save's empty-track layout"
   },
   {
    "id": "A53",
@@ -600,9 +624,12 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`projects_raids.py` raids view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`projects_raids.py` raids view: `alert_strip` \"Raids available: the following raids can be created: ...\" (a unit qualifies, command power and bomb in hand) and \"Raids ready to launch: ...\" (your raids in phase PREPARED) (#1139)",
+   "tests": [
+    "tests/test_1139_strip_texts.py::test_1139_a54_raids_available_and_ready_to_launch",
+    "tests/test_1139_strip_texts.py::test_1139_a54_no_icon_when_every_type_is_short_and_no_raid_is_prepared"
+   ],
+   "untested": "save age; live check open: whether raid_available also needs a target in reach"
   },
   {
    "id": "A55",
@@ -696,9 +723,9 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "trade routes `world_file.py:545`",
+   "where": "not read: the save has no trade-route block (only `next_trade_route_update_country_idx` and `cached_active_trade_route_count` at the top, and each country's `resources.imported` totals), checked on 1.20 saves of 1941-05, 1943-07, 1944-12; the documentation has `resource_imported` (totals) and no variable for what was requested (#1143)",
    "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "untested": "what was requested is in neither the save nor a documented variable; a DLL read is the route left"
   },
   {
    "id": "A63",
@@ -858,8 +885,10 @@
    "reaches": "push",
    "status": "partial",
    "where": "evt 34/35/39, world news; contents save only (`peace.py`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "B9",
@@ -962,8 +991,11 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`front_alerts` `pocket_forming` (save)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "B18",
@@ -1186,11 +1218,14 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line",
+   "where": "the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line; the list of sources rebuilt from the save and the playset's files, shown only when it adds up to the live total within 0.002 (`pp_sources.py`, #1135)",
    "tests": [
-    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live",
+    "tests/test_1135_pp_stability_sources.py::test_1135_sources_that_add_up_are_listed_with_the_mods_values",
+    "tests/test_1135_pp_stability_sources.py::test_1135_a_total_the_sources_do_not_explain_stands_alone_marked_incomplete",
+    "tests/test_1135_pp_stability_sources.py::test_1135_a_value_the_files_do_not_fix_is_never_summed"
    ],
-   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
+   "untested": "the sources are the save's holdings (save age); not checked in a live game that modifier@political_power_gain sums to them"
   },
   {
    "id": "C3",
@@ -1209,11 +1244,13 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`)",
+   "where": "the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`); the list of sources rebuilt and gated as for C2 (`pp_sources.py`, #1135)",
    "tests": [
-    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live",
+    "tests/test_1135_pp_stability_sources.py::test_1135_sources_that_add_up_are_listed_with_the_mods_values",
+    "tests/test_1135_pp_stability_sources.py::test_1135_dynamic_modifiers_add_their_current_values"
    ],
-   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
+   "untested": "the sources are the save's holdings (save age); not checked in a live game that modifier@stability_factor sums to them"
   },
   {
    "id": "C5",
@@ -1809,8 +1846,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`condition.py`, divisions view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F2",
@@ -1878,8 +1917,11 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`front_alerts` `pocket_forming`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "F8",
@@ -1888,8 +1930,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`battles.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F9",
@@ -1898,8 +1942,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`frontodds.py` estimate",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F10",
@@ -2004,8 +2050,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `convoy_losses`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "F20",
@@ -2014,8 +2062,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`air_navy` spotted",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F21",
@@ -2045,15 +2095,14 @@
   {
    "id": "F23",
    "item": "Trains have / wanted",
-   "sensed": "save",
-   "reaches": "pull",
+   "sensed": "live",
+   "reaches": "push",
    "status": "partial",
-   "where": "stock only",
+   "where": "`country_watch.py`: the cw line's `trains` (num_equipment@train_equipment) and `trainsw`, the trains needed (`get_supply_vehicles_temp = { type = train need = yes }` in a limit, triggers_documentation.md:3016), on the brief's Factories line as \"trains 410 of 520 needed\" (#1143). The save holds the stock but not the trains needed (supply_system_2 keeps wanted_supply_trucks only; checked on 1.20 saves of 1941-05, 1943-07, 1944-12)",
    "tests": [
-    "tests/test_447_world_reads.py::test_447_supply_lists_your_trains_by_type_and_never_anothers",
-    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+    "tests/test_935_country_watch.py::test_1143_f23_trains_have_and_needed_on_the_brief_and_in_the_mod"
    ],
-   "untested": "trains wanted are not read (stock by type only); and the save's age"
+   "untested": "not yet read in a running game: that the temp variable set in the limit survives to the log"
   },
   {
    "id": "F24",
@@ -2585,8 +2634,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_public.py:313`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G33",
@@ -2595,8 +2646,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`diplomacy_claims.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G34",
@@ -2658,8 +2711,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_full._war_item`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G40",
@@ -2679,8 +2734,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`peace.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G42",
@@ -2700,8 +2757,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`faction_detail.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G44",

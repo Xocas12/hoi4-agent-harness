@@ -197,6 +197,9 @@ class Industry:
     province_buildings: dict[str, dict[str, int]] = field(default_factory=dict)
     #: licences other countries hold from this one: (holder, design ids).
     licences_given: list[tuple[str, list[str]]] = field(default_factory=list)
+    #: licences of ours another country holds without lending the civilian factories they need:
+    #: (holder, lent, needed), the alert strip's Not Paid Licenses (#1143, row A12).
+    licences_unpaid: list[tuple[str, float, float]] = field(default_factory=list)
 
     def design(self, ident: str | None) -> str:
         if not ident or ident not in self.designs:
@@ -326,6 +329,9 @@ def read(text: str, tag: str, key: tuple | None = None) -> Industry:
         if str(get(body, "giver", "")) == tag:
             out.licences_given.append((str(get(body, "owner", "?")),
                                        [r for r in (ref(v) for v in every(body, "equipment")) if r]))
+            lent, needed = num(get(body, "lended_cic", 0)), num(get(body, "required_cic", 0))
+            if lent < needed:
+                out.licences_unpaid.append((str(get(body, "owner", "?")), lent, needed))
         pos = text.find("owned_license={", end)
     if key is not None:
         # the save the watch holds and the one written after it, not one save at a time (#905)

@@ -1,0 +1,4 @@
+faction_goal_rule_the_waves = {
+	category = long_term
+	visible = { FROM = { OR = { original_tag = ENG has_government = totalist } } }
+}

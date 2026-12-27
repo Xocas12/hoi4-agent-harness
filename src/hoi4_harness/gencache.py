@@ -24,6 +24,8 @@ cache folder, ``hoi4-harness/gencache``)."""
 from __future__ import annotations
 
 import atexit
+import builtins
+import dis
 import hashlib
 import json
 import os
@@ -31,6 +33,7 @@ import pickle
 import sys
 import threading
 import time
+import types
 import weakref
 from pathlib import Path
 
@@ -100,6 +103,138 @@ def code_version() -> str:
             h.update(f"{rel}|{size}|{mtime}\n".encode("utf-8", "replace"))
         _CODE["v"] = h.hexdigest()[:20]
     return _CODE["v"]
+
+
+#: Names a closed function may not use: each reaches code or data its own bytecode does not name.
+_OPEN_GLOBALS = frozenset({"globals", "locals", "vars", "eval", "exec", "compile", "__import__",
+                           "importlib", "breakpoint", "input"})
+_OPEN_ATTRS = frozenset({"modules", "import_module", "__globals__", "__builtins__", "__dict__",
+                         "__subclasses__", "__code__"})
+_CLOSED: dict[tuple, str] = {}
+_CLOSED_LOCK = threading.Lock()
+
+
+def _stdlib(value) -> bool:
+    """``value`` is a module of the standard library, or a class or function defined in one
+    (never an instance: what an object holds is data, and data must be plain to be hashed)."""
+    if isinstance(value, types.ModuleType):
+        name = value.__name__
+    elif isinstance(value, (type, types.FunctionType, types.BuiltinFunctionType)):
+        name = getattr(value, "__module__", None)
+    else:
+        return False
+    return isinstance(name, str) and name.partition(".")[0] in sys.stdlib_module_names
+
+
+def _plain_text(value) -> str | None:
+    """A deterministic text of a value that cannot change under the function (text, numbers,
+    tuples and frozensets of them, a compiled pattern); None for anything else."""
+    if value is None or value is Ellipsis or isinstance(value, (str, bytes, int, float, complex, bool)):
+        return f"{type(value).__name__}:{value!r}"
+    if isinstance(value, (tuple, frozenset)):
+        parts = [_plain_text(item) for item in value]
+        if any(part is None for part in parts):
+            return None
+        if isinstance(value, frozenset):
+            parts.sort()  # type: ignore[type-var]
+        return f"{type(value).__name__}({','.join(parts)})"  # type: ignore[arg-type]
+    if type(value).__name__ == "Pattern" and type(value).__module__ == "re":
+        return f"pattern:{value.pattern!r}:{value.flags}"
+    return None
+
+
+def _code_text(code, function, allowed: set, out: list) -> None:
+    """The text of one code object and of those nested in it, into ``out``; ``ValueError`` for
+    anything that reaches past the functions named, the builtins and the standard library."""
+    name = f"{function.__module__}.{function.__qualname__}"
+    consts = []
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            consts.append(f"code:{const.co_name}")
+            _code_text(const, function, allowed, out)
+            continue
+        text = _plain_text(const)
+        if text is None:
+            raise ValueError(f"gencache.closed_key: {name} holds a constant that is not plain data")
+        consts.append(text)
+    out.append("|".join((
+        "code", code.co_name, code.co_code.hex(), getattr(code, "co_exceptiontable", b"").hex(),
+        ";".join(consts), ",".join(code.co_names), ",".join(code.co_varnames),
+        ",".join(code.co_cellvars), ",".join(code.co_freevars), str(code.co_flags),
+        f"{code.co_argcount}/{code.co_posonlyargcount}/{code.co_kwonlyargcount}")))
+    steps = list(dis.get_instructions(code))
+    for at, step in enumerate(steps):
+        op, arg = step.opname, step.argval
+        if op in ("STORE_GLOBAL", "DELETE_GLOBAL"):
+            raise ValueError(f"gencache.closed_key: {name} writes the global {arg!r}")
+        if op in ("LOAD_ATTR", "LOAD_METHOD") and arg in _OPEN_ATTRS:
+            raise ValueError(f"gencache.closed_key: {name} reads .{arg}")
+        if op == "IMPORT_NAME":
+            level = steps[at - 2].argval if at >= 2 and steps[at - 2].opname == "LOAD_CONST" else None
+            if level != 0 or str(arg).partition(".")[0] not in sys.stdlib_module_names:
+                raise ValueError(f"gencache.closed_key: {name} imports {arg!r}, which is not the "
+                                 "standard library")
+        if op not in ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FROM_DICT_OR_GLOBALS"):
+            continue
+        if arg in _OPEN_GLOBALS:
+            raise ValueError(f"gencache.closed_key: {name} uses {arg!r}")
+        if arg not in function.__globals__:
+            if not hasattr(builtins, str(arg)):
+                raise ValueError(f"gencache.closed_key: {name} reads {arg!r}, which is not defined")
+            continue
+        value = function.__globals__[arg]
+        if id(value) in allowed or _stdlib(value):
+            out.append(f"global:{arg}")
+            continue
+        text = _plain_text(value)
+        if text is None:
+            raise ValueError(f"gencache.closed_key: {name} reads the global {arg!r}, which is "
+                             "neither one of the functions named, the standard library nor plain data")
+        out.append(f"global:{arg}={text}")
+
+
+def closed_key(*functions) -> str:
+    """A code version for a kind whose compute is closed (#1093): ``functions`` call nothing but
+    each other, the builtins and the standard library, and are handed plain data (path strings,
+    text, numbers). Their result then depends on those inputs and on their own code alone, so
+    this hash of that code (bytecode, constants, names, the globals they read, the interpreter)
+    can stand in a key where :func:`code_version` stands for every other kind: an edit to any
+    other file of the package leaves the entry warm, an edit to one of them makes it cold.
+
+    The closure is checked here, not trusted: a function with free variables, with a default
+    that is not plain data, that writes a global, imports outside the standard library or reads
+    a global that is none of the above raises ``ValueError``. What cannot be checked is what the
+    caller passes in, which is why such a function takes plain data only."""
+    with _CLOSED_LOCK:
+        held = _CLOSED.get(functions)
+    if held is not None:
+        return held
+    allowed = {id(function) for function in functions}
+    out = [sys.version, sys.implementation.name]
+    for function in functions:
+        if not isinstance(function, types.FunctionType):
+            raise ValueError(f"gencache.closed_key: {function!r} is not a plain function")
+        name = f"{function.__module__}.{function.__qualname__}"
+        if function.__closure__:
+            raise ValueError(f"gencache.closed_key: {name} has free variables")
+        defaults = _plain_text((function.__defaults__ or (),
+                                tuple(sorted((function.__kwdefaults__ or {}).items()))))
+        if defaults is None:
+            raise ValueError(f"gencache.closed_key: {name} has a default that is not plain data")
+        out.append(f"function:{function.__qualname__}:{defaults}")
+        _code_text(function.__code__, function, allowed, out)
+    key = hashlib.sha256("\n".join(out).encode("utf-8", "replace")).hexdigest()[:20]
+    with _CLOSED_LOCK:
+        _CLOSED[functions] = key
+    return key
+
+
+def closed_digest(functions, *parts) -> str:
+    """:func:`digest` for a closed kind: the functions' own code (:func:`closed_key`) and the
+    inputs, without the rest of the package."""
+    text = json.dumps([closed_key(*functions), canon(list(parts))], sort_keys=True,
+                      ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()[:40]
 
 
 def playset_key(index) -> tuple | None:
@@ -321,13 +456,14 @@ def prune(limit: int = LIMIT_BYTES) -> int:
         return 0
     entries = []
     total = 0
-    for path in root.rglob("*.pkl"):
-        try:
-            st = path.stat()
-        except OSError:
-            continue
-        entries.append((st.st_mtime, st.st_size, path))
-        total += st.st_size
+    for pattern in ("*.pkl", "*.sqlite"):       # .sqlite: the English table (modcontext/surface.py)
+        for path in root.rglob(pattern):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            entries.append((st.st_mtime, st.st_size, path))
+            total += st.st_size
     gone = 0
     for _mtime, size, path in sorted(entries):
         if total <= limit:

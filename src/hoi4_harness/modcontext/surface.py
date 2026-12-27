@@ -13,14 +13,23 @@ presses it (#136). The ``interface`` files are only scanned for button labels.
 
 from __future__ import annotations
 
+import atexit
+import os
 import re
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import gencache
 from ..identifiers import IdentifierIndex, Playset
 from ..loctext import strip_codes
 from . import script as S
+
+try:
+    import sqlite3
+except ImportError:                  # a Python built without it: the table stays in memory
+    sqlite3 = None  # type: ignore[assignment]
 
 #: Folders deliberately not read (none since #136 read the custom GUIs).
 EXCLUDED_FOLDERS: tuple[str, ...] = ()
@@ -47,29 +56,237 @@ def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def english(playset: Playset, wanted: set[str] | None, clean=_clean) -> dict[str, str]:
-    """English text for the keys in ``wanted`` only, layered as the identifier
-    index layers names: the first definition wins, except from a ``replace/``
-    folder, which wins over it. One pass over the files. ``clean`` turns the file's text into
-    the value kept; the default drops colour codes and placeholders, and the event matcher
-    passes the identity, because it needs to know where a placeholder stood. ``wanted`` None:
-    every key (``ModContext.all_english``)."""
-    names: dict[str, str] = {}
-    if wanted is not None and not wanted:
-        return names
+def english_files(playset: Playset) -> list[Path]:
+    """The playset's English localisation files in the order they are read: load order, the
+    ``replace`` folders last."""
     files = [p for p in playset.layered("localisation", "*.yml") if "english" in p.as_posix().lower()]
     files.sort(key=lambda path: "replace" in path.parent.parts)
+    return files
+
+
+def english_signature(playset: Playset) -> tuple:
+    """``(path, size, modification time)`` of each English file, in read order: what a table is
+    the table of."""
+    out = []
+    for path in english_files(playset):
+        stat = os.stat(path)
+        out.append((str(path), stat.st_size, stat.st_mtime_ns))
+    return tuple(out)
+
+
+def read_english(paths: list) -> dict[str, str]:
+    """Every English string of the files at ``paths``, read in that order, raw (colour codes and
+    placeholders kept): the first file to name a key keeps it, except that a file in a
+    ``replace`` folder wins over it. It calls nothing but the standard library, so the table
+    depends on those files and on this code alone (``gencache.closed_key`` holds both)."""
+    names: dict[str, str] = {}
     line_re = re.compile(r'^\s*([\w.\-]+):\d*\s*"(.*)"')
-    for path in files:
+    for item in paths:
+        path = Path(item)
         replacing = "replace" in path.parent.parts
         for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-            colon = line.find(":")
-            if colon < 0 or (wanted is not None and line[:colon].strip() not in wanted):
+            if line.find(":") < 0:
                 continue
             match = line_re.match(line)
             if match and (replacing or match.group(1) not in names):
-                names[match.group(1)] = clean(match.group(2))
+                names[match.group(1)] = match.group(2)
     return names
+
+
+def write_english_db(paths: list, target: str) -> int:
+    """:func:`read_english` of ``paths`` as an SQLite file at ``target``: one row per key, in
+    the table's order, with an index on the key. The file is read back and held to the table
+    before it gets its name, so a text SQLite would not hand back as it was written is found
+    here. Returns the number of rows, or -1 when the file could not be made (the caller then
+    keeps the table in memory). Standard library only, like the reader."""
+    table = read_english(paths)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        con = sqlite3.connect(tmp)
+        try:
+            con.execute("PRAGMA journal_mode=OFF")
+            con.execute("PRAGMA synchronous=OFF")
+            con.execute("CREATE TABLE t (k TEXT NOT NULL, v TEXT NOT NULL)")
+            con.executemany("INSERT INTO t (k, v) VALUES (?, ?)", table.items())
+            con.execute("CREATE UNIQUE INDEX i ON t (k)")
+            con.commit()
+            same = list(con.execute("SELECT k, v FROM t ORDER BY rowid")) == list(table.items())
+        finally:
+            con.close()
+        if not same:
+            os.remove(tmp)
+            return -1
+        os.replace(tmp, target)
+    except (sqlite3.Error, OSError, UnicodeError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return len(table) if os.path.exists(target) else -1     # another process wrote it first
+    return len(table)
+
+
+class _EnglishTable:
+    """One playset's raw English table for the whole process (#1093). Reading it meant opening
+    every English file of the playset (688 files and 74 MB in KaiserreduX, over a second), and
+    the catalog asked window by window: more than half of a country's first plan compile, once
+    per country and thread.
+
+    Now the files are read once per state of the playset, into an SQLite file in the generated
+    files cache named by every file's path, size and time and by the reader's own code, and
+    every caller in every process looks its keys up there: nothing is kept in memory (the table
+    is some 170 MB as a dict, and a responder runs for the whole game), and the next start, or
+    the next country's process, opens the file instead of the 688. With the cache off, or on a
+    Python without sqlite3, the process keeps the table as a dict."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._signature: tuple | None = None
+        self._source = None           # an sqlite3 connection (read only), or the table as a dict
+        #: how many times this process opened or read a table (tests)
+        self.loads = 0
+
+    def _open(self, signature: tuple):
+        paths = [path for path, _size, _time in signature]
+        if sqlite3 is None or not gencache.enabled():
+            return read_english(paths)
+        try:
+            key = gencache.closed_digest((read_english, write_english_db),
+                                         [list(row) for row in signature])
+            target = gencache.cache_dir() / "english_db" / f"{key}.sqlite"
+
+            def write() -> int:
+                rows = write_english_db(paths, str(target))
+                if rows < 0:           # not kept as an answer: the next start tries again
+                    raise OSError("the English table could not be written as a file")
+                return rows
+
+            gencache.memo("english_db", key, write)
+            if not target.exists():                      # the file went (pruned): written again
+                write()
+            con = sqlite3.connect(f"{target.as_uri()}?mode=ro", uri=True, check_same_thread=False)
+            try:
+                con.execute("SELECT 1 FROM t LIMIT 1").fetchone()
+                # read through the system's file cache, which every process shares: a third
+                # of the time per key, and no copy of the pages in this process
+                con.execute("PRAGMA mmap_size=268435456")
+            except sqlite3.Error:
+                con.close()
+                try:
+                    target.unlink()         # a damaged file: the next start writes it again
+                except OSError:
+                    pass
+                raise
+            return con
+        except (sqlite3.Error, OSError):
+            return read_english(paths)
+
+    def _get(self, signature: tuple):
+        if self._source is None or self._signature != signature:
+            self._close()
+            self._source = self._open(signature)
+            self._signature = signature
+            self.loads += 1
+        return self._source
+
+    def _close(self) -> None:
+        source, self._source, self._signature = self._source, None, None
+        if source is not None and not isinstance(source, dict):
+            try:
+                source.close()
+            except sqlite3.Error:
+                pass
+
+    def _rows(self, signature: tuple, keys, ordered: bool = False) -> list:
+        """``(position, key, text)`` of the ``keys`` the table has (the position is 0 for a
+        table kept in memory, unless ``ordered``)."""
+        source = self._get(signature)
+        if isinstance(source, dict):
+            if ordered:
+                return [(n, key, source[key]) for n, key in enumerate(source) if key in keys]
+            return [(0, key, source[key]) for key in keys if key in source]
+        wanted = [key for key in keys if isinstance(key, str)]
+        out: list = []
+        for at in range(0, len(wanted), 400):
+            chunk = wanted[at:at + 400]
+            out += source.execute(
+                f"SELECT rowid, k, v FROM t WHERE k IN ({','.join('?' * len(chunk))})", chunk)
+        return out
+
+    def find(self, signature: tuple, keys) -> dict[str, str]:
+        """The raw text of every key of ``keys`` the table has."""
+        with self._lock:
+            try:
+                return {key: value for _n, key, value in self._rows(signature, keys)}
+            except (sqlite3.Error, UnicodeError):
+                return self._fallback(signature, keys)
+
+    def ordered(self, signature: tuple, keys) -> dict[str, str]:
+        """:meth:`find`, in the table's order (the order the files gave the keys in)."""
+        with self._lock:
+            try:
+                rows = sorted(self._rows(signature, keys, ordered=True))
+            except (sqlite3.Error, UnicodeError):
+                return self._fallback(signature, keys)
+            return {key: value for _n, key, value in rows}
+
+    def whole(self, signature: tuple) -> dict[str, str]:
+        """The whole table, a dict of the caller's own, in the table's order."""
+        with self._lock:
+            source = self._get(signature)
+            if isinstance(source, dict):
+                return dict(source)
+            try:
+                return dict(source.execute("SELECT k, v FROM t ORDER BY rowid"))
+            except sqlite3.Error:
+                return dict(self._fallback(signature, None))
+
+    def _fallback(self, signature: tuple, keys) -> dict[str, str]:
+        """The file could not be asked: the table is read from the game's files and kept."""
+        self._close()
+        table = self._source = read_english([path for path, _size, _time in signature])
+        self._signature = signature
+        return table if keys is None else {key: table[key] for key in table if key in keys}
+
+    def drop(self) -> None:
+        """Close the file (tests; a process that will not ask again)."""
+        with self._lock:
+            self._close()
+
+
+_ENGLISH = _EnglishTable()
+atexit.register(_ENGLISH.drop)      # the file is closed before a cache folder is removed at exit
+
+
+def english_found(playset: Playset, keys, signature: tuple | None = None) -> dict[str, str]:
+    """The raw English text of each key of ``keys`` the playset has, from the process's one
+    table. ``signature``: :func:`english_signature` when the caller already has it (a
+    ``ModContext`` lists the files once)."""
+    if not keys:
+        return {}
+    return _ENGLISH.find(signature if signature is not None else english_signature(playset), keys)
+
+
+def english_whole(playset: Playset, signature: tuple | None = None) -> dict[str, str]:
+    """Every English string of the playset, raw, in the files' order: a dict of the caller's
+    own."""
+    return _ENGLISH.whole(signature if signature is not None else english_signature(playset))
+
+
+def english(playset: Playset, wanted: set[str] | None, clean=_clean) -> dict[str, str]:
+    """English text for the keys in ``wanted`` only, layered as the identifier
+    index layers names: the first definition wins, except from a ``replace/``
+    folder, which wins over it. ``clean`` turns the file's text into
+    the value kept; the default drops colour codes and placeholders, and the event matcher
+    passes the identity, because it needs to know where a placeholder stood. ``wanted`` None:
+    every key. The files are read once per state of the playset (:class:`_EnglishTable`); the
+    answer is in the files' order, as it always was."""
+    if wanted is not None and not wanted:
+        return {}
+    signature = english_signature(playset)
+    raw = _ENGLISH.whole(signature) if wanted is None else _ENGLISH.ordered(signature, wanted)
+    return {key: clean(value) for key, value in raw.items()}
 
 
 # --- records ------------------------------------------------------------------
@@ -232,27 +449,34 @@ class ModContext:
             self._cache[key] = build()
         return self._cache[key]
 
-    def all_english(self) -> dict[str, str]:
-        """Every English string of the playset, raw (colour codes and placeholders kept), read
-        in one pass and kept. The mod atlas uses it: asking ``names`` window by window read a
-        big mod's hundreds of localisation files again for each window."""
-        return self._memo("loc_all_raw", lambda: english(self.playset, None, clean=lambda v: v))
+    def _english_signature(self) -> tuple:
+        """The playset's English files as this context first found them: listed once, like
+        everything else a context reads."""
+        return self._memo("loc_signature", lambda: english_signature(self.playset))  # type: ignore[return-value]
 
-    def names(self, keys: set[str]) -> dict[str, str]:
+    def all_english(self) -> dict[str, str]:
+        """Every English string of the playset, raw (colour codes and placeholders kept), kept
+        by this context. The mod atlas uses it: its pages read names and raw strings from it."""
+        return self._memo("loc_all_raw",  # type: ignore[return-value]
+                          lambda: english_whole(self.playset, self._english_signature()))
+
+    def raw_english(self, keys: set[str]) -> dict[str, str]:
+        """The raw text of each key of ``keys`` the playset has: from the context's own table
+        when it keeps one (:meth:`all_english`), else from the process's (surface.english_found)."""
         if "loc_all_raw" in self._cache:
             raw = self._cache["loc_all_raw"]
-            known: dict[str, str] = self._cache.setdefault("loc", {})  # type: ignore[assignment]
-            for k in keys - known.keys():
-                if k in raw:
-                    known[k] = _clean(raw[k])
-            return known
-        have: dict[str, str] = self._cache.setdefault("loc", {})  # type: ignore[assignment]
-        missing = keys - have.keys() - self._cache.setdefault("loc_missed", set())  # type: ignore[operator]
+            return {k: raw[k] for k in keys if k in raw}  # type: ignore[index, operator]
+        return english_found(self.playset, keys, self._english_signature())
+
+    def names(self, keys: set[str]) -> dict[str, str]:
+        known: dict[str, str] = self._cache.setdefault("loc", {})  # type: ignore[assignment]
+        missing = keys - known.keys() - self._cache.setdefault("loc_missed", set())  # type: ignore[operator]
         if missing:
-            found = english(self.playset, missing)
-            have.update(found)
+            found = self.raw_english(missing)
+            for k in sorted(found):
+                known[k] = _clean(found[k])
             self._cache["loc_missed"] |= missing - found.keys()  # type: ignore[operator]
-        return have
+        return known
 
     # --- decisions ------------------------------------------------------------
 

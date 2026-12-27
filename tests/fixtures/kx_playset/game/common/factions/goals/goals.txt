@@ -1,0 +1,8 @@
+faction_goal_rule_the_waves = {
+	category = long_term
+	visible = { FROM = { OR = { original_tag = ENG num_of_naval_factories > 19 } } }
+}
+faction_goal_align_china = {
+	category = medium_term
+	visible = { FROM = { has_government = communism } }
+}

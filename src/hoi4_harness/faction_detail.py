@@ -477,10 +477,13 @@ def _from_as_root(trigger: str) -> str:
     return re.sub(r"\bFROM\b", "ROOT", trigger)
 
 
-def _game_triggers(game_dir: Path) -> dict[str, str]:
-    """The game's scripted triggers (common/scripted_triggers), name -> flattened body."""
+def _game_triggers(game_dir: Path, playset=None) -> dict[str, str]:
+    """The game's scripted triggers (common/scripted_triggers), name -> flattened body; with a
+    playset, the playset's (#1099)."""
     out: dict[str, str] = {}
-    for path in sorted((Path(game_dir) / "common" / "scripted_triggers").glob("*.txt")):
+    paths = (playset.layered("common/scripted_triggers") if playset is not None
+             else sorted((Path(game_dir) / "common" / "scripted_triggers").glob("*.txt")))
+    for path in paths:
         text = S.read(path)
         try:
             doc = _Doc(text, strict=False)
@@ -522,23 +525,27 @@ def _checks_out(body: str, defined: set[str]) -> list[str]:
     return sorted({key for _rel, key, _where in checker.missing})
 
 
-def mod_texts(game_dir: Path) -> dict[str, str]:
+def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     """The committed mod files (relative to mod/llm_bridge), from the 1.20 install's
     common/factions: one trigger per goal term (true while the faction has no unfinished goal of
     it), the dismissal check (in the member's scope), and one effect per goal the faction screen
     offers that adds it behind the screen's conditions and answers the mailbox (llmb_mb_ok 1 when
     added, 2 when a condition said no). A goal whose condition uses script mod_docs cannot find in
-    the game's documentation is left out, with the reason, so the file stays checked script."""
+    the game's documentation is left out, with the reason, so the file stays checked script.
+    ``playset``: read the goals, rules, scripted triggers and country tags from it instead of the
+    install (#1099: a conversion mod replaces common/factions and common/country_tags)."""
     from .baked_effects import _marker as marker
 
     game_dir = Path(game_dir)
 
     class _Install:
-        playset = type("P", (), {"layered": staticmethod(
-            lambda folder, pattern="*.txt": sorted((game_dir / folder).rglob(pattern)))})()
+        pass
+
+    _Install.playset = playset if playset is not None else type("P", (), {"layered": staticmethod(
+        lambda folder, pattern="*.txt": sorted((game_dir / folder).rglob(pattern)))})()
 
     defs = faction_defs(_Install())
-    game = _game_triggers(game_dir)
+    game = _game_triggers(game_dir, playset)
     # Only the mod's own triggers count as defined: test_mod_docs checks the committed mod alone, so a
     # vanilla scripted trigger (is_controlled_by_ROOT_or_ally) would read as unknown there.
     defined = {term_trigger(t) for t in GOAL_TERMS_120} | {DISMISS_TRIGGER}
@@ -551,7 +558,7 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
         trig.append(f"# No unfinished {term} goal (NFactions.MAX_NUM_{term.upper()}_GOALS = 1).")
         trig.append(f"{term_trigger(term)} = {{")
         trig += [f"\tNOT = {{ has_faction_goal = {g} NOT = {{ has_completed_faction_goal = {g} }} }}"
-                 for g in goals]
+                 for g in goals if playset is None or g in defs["goals"]]
         trig += ["}", ""]
     dismissal = {r: d["dismiss"] for r, d in sorted(defs["rules"].items())
                  if d["type"] == "dismissal_rules"}
@@ -567,8 +574,10 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
                 "(#782; a member since the")
     trig.append("# game start has none, and the poll may see a join up to a day late).")
+    kick_rule = playset is None or _has_game_rule(playset, "allow_kick_faction")
     trig += [f"{DISMISS_TRIGGER} = {{", "\tis_subject = no",
-             "\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }",
+             *(["\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }"]
+               if kick_rule else []),
              f"\tNOT = {{ has_country_flag = {{ flag = {JOINED_FLAG} days < {days} }} }}",
              "\tOR = {", "\t\tAND = {"]
     trig += [f"\t\t\tNOT = {{ has_active_rule = {r} }}" for r in dismissal]
@@ -604,7 +613,13 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 "}", ""]
     eff += ["# Remove a member (kick_from_faction): the leader check of baked_effects, and the "
             "dismissal rules", "# (llm_bridge_faction_may_dismiss in the member's scope)."]
-    for target in _country_tags(game_dir):
+    if playset is not None:
+        from .playset_vocab import tags as playset_tags
+
+        kick_targets = sorted(playset_tags(playset))
+    else:
+        kick_targets = _country_tags(game_dir)
+    for target in kick_targets:
         eff += [f"{KICK_EFFECT}{target} = {{",
                 "\tset_variable = { llmb_mb_ok = 2 }",
                 f"\tif = {{ limit = {{ is_faction_leader = yes is_in_faction_with = {target} "
@@ -631,6 +646,14 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
 
 
+def _has_game_rule(playset, rule: str) -> bool:
+    """Whether the playset's common/game_rules define ``rule`` (KaiserreduX replaces the folder
+    and has no allow_kick_faction, #1099)."""
+    pattern = re.compile(rf"(?m)^\s*{re.escape(rule)}\s*=\s*\{{")
+    return any(pattern.search(re.sub(r"#[^\n]*", "", S.read(p)))
+               for p in playset.layered("common/game_rules"))
+
+
 def _country_tags(game_dir: Path) -> list[str]:
     tags: set[str] = set()
     for path in sorted((Path(game_dir) / "common" / "country_tags").glob("*.txt")):
@@ -640,6 +663,15 @@ def _country_tags(game_dir: Path) -> list[str]:
 
 
 _MOD = bundle.root() / "mod" / "llm_bridge"
+#: The installed mod whose effects file the leaves call, once playset_static wrote it for the
+#: session's playset (#1099); else the committed vanilla one.
+_INSTALLED: list = [None]
+
+
+def bind_mod_dir(mod_dir) -> None:
+    _INSTALLED[0] = None if mod_dir is None else Path(mod_dir)
+    for key in [k for k in _DEFS if isinstance(k, str) and k.startswith("committed:")]:
+        del _DEFS[key]
 
 
 def _committed(prefix: str) -> frozenset[str]:
@@ -647,7 +679,10 @@ def _committed(prefix: str) -> frozenset[str]:
     key = f"committed:{prefix}"
     if key not in _DEFS:
         try:
-            text = (_MOD / EFFECTS_FILE).read_text(encoding="utf-8")
+            installed = _INSTALLED[0] / EFFECTS_FILE if _INSTALLED[0] is not None else None
+            if installed is None or not installed.exists():
+                installed = _MOD / EFFECTS_FILE
+            text = installed.read_text(encoding="utf-8")
         except OSError:
             text = ""
         _DEFS[key] = frozenset(re.findall(rf"^{prefix}(\w+) = \{{", text, re.M))

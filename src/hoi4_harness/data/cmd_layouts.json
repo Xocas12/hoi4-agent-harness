@@ -984,8 +984,8 @@
         }
       ],
       "effect": "as read from the executable, not posted: plans a raid for a country, as the raids screen does; the game then allocates its command power, collects its equipment (a bomb for a nuclear type) and prepares it",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1022). Class NRaids::NNet::CCreateRaidCommand, vtable 0x2ac6a20, factory 0x1bcd680 (operator_new(0xb0)). Constructor 0x1bccbf0 (a leaf: the command map lists only the factory), called by the AI's raid planner at 0x1b0f7d2 (risk 1, auto_launch 0, then the AI's post 0x2b6be0) and by the interface at 0x133083e and 0x1333409. Field names are the tokens its Write slot (0x1bcfe20) writes. Validity check 0x1bceb30, in order: missing raid type; invalid raid actor tag; invalid raid target (0x1072250); leader raid target is missing a province; invalid raid source (0x16358e0); invalid raid unit (0x150a710); raid unit is not owned by the raid actor; raid source ship is not owned by the raid actor; raid source has no province; raid source is not controlled by the raid actor or its faction; raid unit does not meet the raid type requirements (0xaf1e80); not allowed to create multiple raids against same target; raid type cannot be created against this target (0xaf1560). The source check reads the province of an air_base, rocket_site or naval_base source with no null test (0x1634edf, 0x16359c1), so the DLL never builds such a source without one. Execute 0x1bcdad0. The DLL builds it in its raid mode (FLAG_RAID)."
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1022). Class NRaids::NNet::CCreateRaidCommand, vtable 0x2ac6a20, factory 0x1bcd680 (operator_new(0xb0)). Constructor 0x1bccbf0 (a leaf: the command map lists only the factory), called by the AI's raid planner at 0x1b0f7d2 (risk 1, auto_launch 0, then the AI's post 0x2b6be0) and by the interface at 0x133083e and 0x1333409. Field names are the tokens its Write slot (0x1bcfe20) writes. Validity check 0x1bceb30, in order: missing raid type; invalid raid actor tag; invalid raid target (0x1072250); leader raid target is missing a province; invalid raid source (0x16358e0); invalid raid unit (0x150a710); raid unit is not owned by the raid actor; raid source ship is not owned by the raid actor; raid source has no province; raid source is not controlled by the raid actor or its faction; raid unit does not meet the raid type requirements (0xaf1e80); not allowed to create multiple raids against same target; raid type cannot be created against this target (0xaf1560). The source check reads the province of an air_base, rocket_site or naval_base source with no null test (0x1634edf, 0x16359c1), so the DLL never builds such a source without one. Execute 0x1bcdad0. The DLL builds it in its raid mode (FLAG_RAID). Confirmed in the rig on 2026-12-27 (P1): posted for GER at 1941-02-12 (facility_strike, naval_facility at province 3686, air wing 18), ack ctor=0x1bccbf0 posted=1 guard=0; the next save shows raid 469 ASSEMBLING from the air base at province 1427 and command power 27.4 -> 2.4, the type's 25."
     },
     "CExecuteRaidCommand": {
       "class": "NRaids::NNet::CExecuteRaidCommand",
@@ -1032,8 +1032,8 @@
         }
       ],
       "effect": "cancels a raid that is being prepared or is ready, as the raids screen's cancel button does",
-      "status": "static",
-      "evidence": "ctor 0x1bccb10: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f0a5, 0x1b0f170 and 0x1b0f1a9. Validity check 0x1bcea50: the handle is a raid (0x580e30) in phase 1 to 3 (0x1077250); it does not compare the raid's owner with anyone, so the caller must. Not posted (#1022)"
+      "status": "confirmed",
+      "evidence": "ctor 0x1bccb10: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f0a5, 0x1b0f170 and 0x1b0f1a9. Validity check 0x1bcea50: the handle is a raid (0x580e30) in phase 1 to 3 (0x1077250); it does not compare the raid's owner with anyone, so the caller must. Not posted (#1022) Confirmed in the rig on 2026-12-27 (P1): posted for GER on the AI's raid 466, ack ctor=0x1bccb10 posted=1 guard=0; the next save shows raid 466 ENDED, CANCELED, 1941.1.20.4. Command power was not refunded (5.3 before and after)."
     },
     "CSetRaidRiskLevelCommand": {
       "class": "NRaids::NNet::CSetRaidRiskLevelCommand",
