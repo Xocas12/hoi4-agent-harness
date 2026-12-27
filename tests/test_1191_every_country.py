@@ -275,18 +275,21 @@ def test_1191_an_undeclared_op_is_left_out_of_the_install(tmp_path, monkeypatch,
     seen = {}
 
     def stop(mod_dir, tags, tables, ops, **kw):
-        seen["ops"] = [op.name for op in ops]
-        raise InterruptedError
+        seen["ops"], seen["check"] = [op.name for op in ops], kw["check"]
+        (mod_dir / mb_ops.tables_file("GER")).write_text("{}", encoding="utf-8")
+        return []
 
     monkeypatch.setattr(mb_ops, "all_ops", lambda *a, **k: [*_ops(index), loose])
     monkeypatch.setattr(mb_ops, "live_tables", lambda *a, **k: (mb_ops.Tables(), {"province": []}))
     monkeypatch.setattr(mb_ops, "install", stop)
     index = _index()
-    index.playset = None
-    with caplog.at_level(logging.WARNING), pytest.raises(InterruptedError):
+    with caplog.at_level(logging.WARNING):
         mb_ops.install_live(tmp_path, ["GER"], SimpleNamespace(index=index))
     assert "new.op" not in seen["ops"] and "espionage.spy_mission" in seen["ops"]
-    assert "new.op left out" in caplog.text
+    assert "new.op left out" in caplog.text and seen["check"] is True
+    tables, _table = mb_ops.load_installed(tmp_path, "GER")
+    assert tables.branches["espionage.spy_mission"] == (
+        (0, 1), frozenset(espionage.live_branches(index, "GER")["spy_mission"][1]))
 
 
 def test_1191_the_branches_file_reads_back(tmp_path):
