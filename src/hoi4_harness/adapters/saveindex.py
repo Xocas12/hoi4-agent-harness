@@ -15,6 +15,7 @@ answer, never a different one.
 from __future__ import annotations
 
 import threading
+import weakref
 
 try:  # numpy is optional
     import numpy as np
@@ -28,6 +29,10 @@ MIN_SIZE = 1 << 20
 ENABLED = True
 #: How many indexes were built in this process (the tests count them).
 BUILDS = 0
+#: The calls that run over a whole save (the decode, the marks of the index) take it this many
+#: bytes at a time (#957). One call over 75 MB holds the interpreter lock for 0.2 to 0.5 s, and
+#: for that long no other thread of the process runs: not a chat reply, not a look.
+PIECE = 4 << 20
 
 #: What a lookup returns when the index cannot answer and the caller must scan.
 UNSURE = object()
@@ -45,6 +50,32 @@ def _table(multibyte: bool) -> bytes:
 
 
 _TABLES = {multi: _table(multi) for multi in (False, True)}
+
+
+def pieces(data: bytes, size: int | None = None):
+    """``data`` as consecutive slices of about ``size`` bytes (PIECE), each but the last ending
+    after a line feed. No CRLF pair and no multi-byte sequence of UTF-8 lies across two of
+    them, so a text decoded slice by slice and joined is the text decoded in one call (#957)."""
+    size = max(1, PIECE if size is None else size)
+    start, end = 0, len(data)
+    while start < end:
+        stop = start + size
+        if stop < end:
+            feed = data.find(b"\n", stop - 1)
+            stop = end if feed < 0 else feed + 1
+        else:
+            stop = end
+        yield data[start:stop]
+        start = stop
+
+
+def _marks(data: bytes, table: bytes):
+    """``data.translate(table)`` as an array of booleans, made PIECE bytes at a time (#957)."""
+    marks = np.empty(len(data), dtype=np.bool_)
+    for start in range(0, len(data), PIECE):
+        part = data[start:start + PIECE].translate(table)
+        marks[start:start + len(part)] = np.frombuffer(part, dtype=np.bool_)
+    return marks
 
 
 def _below(array, value: int) -> int:
@@ -81,7 +112,7 @@ class Index:
 
     __slots__ = ("pos", "raw", "mate", "opens", "level", "quotes", "count", "line_raw",
                  "line_text", "source", "_lines", "origin", "crlf", "multibyte", "quote_raw",
-                 "returns", "continued", "_twin")
+                 "returns", "continued", "_twin", "__weakref__")
 
     def __init__(self, pos, raw, mate, opens, level, quotes, line_raw, line_text, source):
         self.pos, self.raw, self.mate, self.opens = pos, raw, mate, opens
@@ -96,7 +127,11 @@ class Index:
         #: For twin(): the byte offsets of every quote, of every CR that a line feed follows,
         #: and of every UTF-8 continuation byte.
         self.quote_raw = self.returns = self.continued = None
-        self._twin: Index | None = None
+        #: The index twin() made from this one, or a weak reference to the one this was made
+        #: from. Never each other: two indexes holding each other were a ring that only a full
+        #: pass of the collector could free, with the save's bytes and some 100 MB of arrays
+        #: behind it (#957).
+        self._twin = None
 
     def twin(self, crlf: bool) -> Index:
         """The index of the other text of the same bytes: the one that kept its CRLFs
@@ -107,6 +142,8 @@ class Index:
         if crlf == self.crlf:
             return self
         held = self._twin
+        if isinstance(held, weakref.ref):
+            held = held()                    # the index this one was made from, while it lives
         if held is None:
             def in_text(raw):
                 less = _before(self.continued, raw) if self.multibyte else 0
@@ -118,7 +155,7 @@ class Index:
                          in_text(self.quote_raw), self.line_raw, in_text(self.line_raw), self.source)
             held.origin, held.crlf, held.multibyte = self.origin, crlf, self.multibyte
             held.quote_raw, held.returns, held.continued = self.quote_raw, self.returns, self.continued
-            held._twin = self
+            held._twin = weakref.ref(self)
             self._twin = held
         return held
 
@@ -193,7 +230,7 @@ def build(data: bytes, *, crlf: bool = False, multibyte: bool = True) -> Index |
     if np is None or not ENABLED or len(data) >= 2**31 - 2 or b"\\" in data:
         return None
     crlf, multibyte = bool(crlf), bool(multibyte)
-    marks = np.frombuffer(data.translate(_TABLES[multibyte]), dtype=np.bool_)
+    marks = _marks(data, _TABLES[multibyte])
     at = np.flatnonzero(marks)
     del marks
     source = np.frombuffer(data, dtype=np.uint8)

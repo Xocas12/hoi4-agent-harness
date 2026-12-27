@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -310,7 +311,9 @@ class LiveQueue:
             self._idle_why = "retry backoff" if waiting else "empty"
             return False
         if not self._ready():
-            self._idle_why = (f"not ready: {self._status()}"[:80]) if waiting else "empty"
+            # the status counts its seconds ("locating (3 s)"): one reason, one key (#929)
+            why = re.sub(r"\s*\(\d+ s\)", "", self._status())
+            self._idle_why = (f"not ready: {why}"[:80]) if waiting else "empty"
             return False
         with self._lock:
             if not self.items or self.current is not None:

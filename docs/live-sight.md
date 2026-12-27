@@ -416,6 +416,37 @@ game still held, which the next look tries again (#722); a picture that no longe
 campaign, which is dropped, and a save that fits read. Without a polling watch (a one-off
 reader, the plan's first read) every look reads as before.
 
+### What a look still waits for while a save is read (#957)
+
+A look that no longer waits for the read still shares the interpreter lock with it. It lets go
+of the lock about 25 times (the live view's poll of game.log) and gets it back when the reading
+thread gives it up: after the interpreter's 5 ms switch interval when that thread runs Python
+code, and after the end of the call when it is inside one long call. Three of those calls ran
+over the whole save or over everything the process holds:
+
+- **Full passes of the garbage collector.** A responder that has read its first save holds some
+  400,000 container objects for good (the map, the names, the game's catalogues, the sight),
+  and each full pass walked them all: 0.4 s, two or three times per save read. A started sight
+  now sets what its process holds aside from those passes once, after its first save read and
+  that read's screens (`GameSight._settle`, `longlived.settle`, which is `gc.freeze()` after
+  one collection). A full pass then walks what was made since: 0.03 to 0.15 s. Nothing is kept
+  alive by it; an object set aside is freed when its last reference goes. `HOI4_GC_SETTLE=0`
+  leaves the collector as it is, and so do a sight that was never started and the tests.
+  What is set aside must not later become garbage that only the collector can free, because
+  the collector no longer looks there. The replay had one such ring: a save's two brace
+  indexes (one for each text of the same bytes) held each other, with the save's bytes and
+  184 MB of arrays behind them. An index now holds the one it made, and that one knows its
+  maker weakly (`saveindex.Index.twin`), so both go when the save's texts go.
+- **The decode of the save's text** (`savegame.read_text`, and the plugin views' own text in
+  `WorldWatch.save_text`) and **the marks of the brace index** (`saveindex.build`). Each is now
+  done 4 MB at a time (`saveindex.pieces`, cut after a line feed, so no CRLF pair and no UTF-8
+  sequence lies across two pieces): the same text and the same index, with the lock let go
+  between the pieces.
+
+What is left of that kind is in #957's table: the three block parses of `industry_save`, and
+`war_opponents`, `leader_skills` and `losses.read`, which the save worker (#930) takes out of
+the responder with the rest of the own country's read.
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel

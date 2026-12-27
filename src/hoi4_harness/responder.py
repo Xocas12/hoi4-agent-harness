@@ -4074,6 +4074,10 @@ class Responder:
             from . import idle_research
 
             out += idle_research.detect(self, lines)           # an idle research slot, live (#946)
+            from . import diplo_paused, focus_stall
+
+            out += focus_stall.detect(self, lines)             # a focus not progressing (#964)
+            out += diplo_paused.detect(self, lines)            # relations paused, no PP (#965)
             from . import event_lines
 
             out += event_lines.detect_lines(

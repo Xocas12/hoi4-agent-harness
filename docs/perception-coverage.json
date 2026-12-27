@@ -108,11 +108,15 @@
   {
    "id": "A11",
    "item": "Production line with no template / equipment (`production_no_template`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built in round 2: the save's production lines against its division templates and the unit files' equipment needs (`common/units`)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`production_templates.py`: the save's military lines (equipment type via `equipments`) against the country's division templates' battalions and companies, with each land sub-unit's `need` (common/units) and each type's `archetype` (common/units/equipment) -> header line (hooks.government) in every prompt naming the line and its factories; planes, ships, convoys and trains never count",
+   "tests": [
+    "tests/test_963_production_templates.py::test_963_a_line_no_template_uses_is_named_with_its_factories",
+    "tests/test_963_production_templates.py::test_963_nothing_when_every_land_line_has_a_template"
+   ],
+   "untested": "the alert's other reason (not enough XP to design a template) is not read"
   },
   {
    "id": "A12",
@@ -285,11 +289,15 @@
   {
    "id": "A27",
    "item": "Focus blocked (`blocked_national_focus`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built: `focus_progress = { focus = X progress > N }` sampled daily for the focus in progress would show a stall; the probe logs only which focus runs. The save shows it monthly (#615 drops a focus whose available fails)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`focus_stall.py`: a per-country effect written with the plan (hooks.mod_files, `llmb_<TAG>_focus_progress.txt`) logs the running focus and its progress to the nearest 5% each game day (`focus_progress` ladder) -> wake when one focus stands at one step for 10 game days, with the focus, its progress and since when; cleared when it moves or another focus runs",
+   "tests": [
+    "tests/test_964_focus_stall.py::test_964_ten_days_at_one_step_wakes_with_the_focus_progress_and_days",
+    "tests/test_964_focus_stall.py::test_964_movement_clears_and_a_moving_focus_or_another_country_raises_nothing",
+    "tests/test_964_focus_stall.py::test_964_the_install_writes_the_countrys_ladder_and_it_passes_the_static_check"
+   ]
   },
   {
    "id": "A28",
@@ -439,11 +447,14 @@
   {
    "id": "A42",
    "item": "Diplomatic actions paused (`paused_diplomatic_actions`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built in round 2: political power at 0 (live) with the relation actions the save lists as running",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`diplo_paused.py`: the daily state line's `pp` under 1 with the improve-relations actions the newest save lists for the country (`improve_relation={ first=ME second=X }`) -> wake naming the countries and the save's date; cleared when political power is back or no action runs",
+   "tests": [
+    "tests/test_965_diplo_paused.py::test_965_no_political_power_with_actions_running_wakes_once_naming_them",
+    "tests/test_965_diplo_paused.py::test_965_nothing_without_actions_for_another_country_or_on_an_unexpanded_token"
+   ]
   },
   {
    "id": "A43",
@@ -719,6 +730,15 @@
     "tests/test_844_requests_wake.py::test_844_access_lend_lease_and_guarantees_given_to_or_by_us_wake"
    ],
    "untested": "refused requests and docking, air base and licence requests: no hook, save count only"
+  },
+  {
+   "id": "A68",
+   "item": "Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not built: the save's battle plans against the armies assigned to them would show it (`armies_view.py` reads the theatres and their orders); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
   },
   {
    "id": "B1",
@@ -1064,6 +1084,42 @@
    "where": "weekly `tension` line, tension view",
    "tests": [],
    "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "B31",
+   "item": "Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: no reader of a leader's wounded, ill or captured state (`NOTIFICATION_OUR_GENERAL_*`, `NOTIFICATION_WE_CAPTURED_GENERAL`, `unitleaderwindow.gui capturedarmyleaderwindow`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "B32",
+   "item": "Doctrine milestone or mastery reward unlocked (notification)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "B33",
+   "item": "A focus completed for us by another country (`notifications/externally_completed_focus.gui`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "B34",
+   "item": "Special project facility captured (`popupwindow.gui facility_captured_popup_window`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
   },
   {
    "id": "C1",
@@ -1496,6 +1552,24 @@
    "untested": "no test asserts the text the model is shown for this item yet"
   },
   {
+   "id": "D23",
+   "item": "Strategic locations: the province icon and the building limits they raise",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "D24",
+   "item": "Allied battle plans on the map (the allied plans toggle)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
    "id": "E1",
    "item": "Owner, controller, cores",
    "sensed": "live",
@@ -1922,6 +1996,71 @@
    "reaches": "none",
    "status": "gap",
    "where": "no route: 1.20 reads convoys owned (`num_of_convoys`, the top bar) and `convoy_threat` (D17), not convoys used for supply or trade",
+   "tests": []
+  },
+  {
+   "id": "F26",
+   "item": "Air results per strategic region: damage done to divisions, trains, buildings, ships, and damage taken",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: view `air_missions` has wings, missions and an estimated superiority band, no results (`strategicairview.gui air_combat_damage_received`, `AIR_VIEW_DAMAGE_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "F27",
+   "item": "Division templates: composition and the designer's numbers (width, attack, defence, org, speed, cost)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`template_designer.py` view `templates_detail` (the save's templates with the unit and equipment files); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_designs.py::test_templates_detail_computes_the_designers_numbers"
+   ]
+  },
+  {
+   "id": "F28",
+   "item": "Army HQs: templates, which armies have one deployed, an HQ in combat",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "F29",
+   "item": "Field officers, division medals and citations",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "F30",
+   "item": "Active general abilities (command power abilities, shown on the unit counters)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "F31",
+   "item": "Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "F32",
+   "item": "Ship repair queue and repair priority",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2440,6 +2579,44 @@
    "tests": [
     "tests/test_246_rules_line.py::test_difficulty_and_historical_rule"
    ]
+  },
+  {
+   "id": "G50",
+   "item": "Equipment designs and variants with their stats (tank and plane designers, equipment overview, upgrade designer)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`designs.py` view `designs` (designs with modules and stats, older-style variants, unlocked chassis and modules); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_designs.py::test_designs_view_lists_own_current_designs_with_stats_and_what_research_unlocked"
+   ]
+  },
+  {
+   "id": "G51",
+   "item": "Diplomatic action acceptance: whether they would accept, and the reasons the tooltip lists",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: `diplo_live.py` steers the AI's answer, it does not read the odds (`countrydiplomacyview.gui diplomacy_action_info_window`, `DIPLOMACY_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "G52",
+   "item": "Faction theaters and theater commanders",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: `faction_detail.py` has members, influence, goals and rules (`factions/faction_ping_window.gui faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "G53",
+   "item": "Resistance attack log (garrison log)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read: G45 has resistance per state, not the attacks (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
   }
  ]
 }
