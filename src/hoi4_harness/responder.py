@@ -65,9 +65,11 @@ from . import alerts as alerts_mod
 from . import (
     baked,
     chat_facts,
+    control_profile,
     goal_review,
     manpower_words,
     pace,
+    person_requests,
     plan_commit,
     plan_readback,
     prelook,
@@ -981,6 +983,13 @@ class Responder:
             who.append("the other LLM-played countries are " + ", ".join(self.llm_tags))
         return "; ".join(who)
 
+    def _answers_requests(self) -> bool:
+        """Whether answer_request is carried in this game (#1028): diplomacy at command, the DLL
+        in the session and its layouts allowed. Not known counts as no: the chat promises less."""
+        profile, dll = getattr(self, "profile", None), getattr(self, "command_dll", None)
+        return (profile is not None and dll is True and not profile.route_gap("diplomacy", dll)
+                and profile.level("diplomacy") == control_profile.COMMAND)
+
     def _timing_text(self) -> str:
         """When a staged rule takes effect, as the system prompt says it (#349): with the live
         channel on, an always-rule goes out within a second or two and a rule with a condition is
@@ -1023,6 +1032,7 @@ class Responder:
             "countries' numbers you have not seen are not known to you.\n"
             + UNSEEN_FACTS_RULE + "\n"
             + DEALS + "\n"
+            + (person_requests.deals_text(self._answers_requests()) + "\n" if self.person else "")
             + surrender.system_text() + "\n"
             f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
             "a country tag (a private line) or faction:<id> (your faction's members), at most "

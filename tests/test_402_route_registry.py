@@ -51,7 +51,7 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     expected["steer_doctrine"] = ["Live", "steer_patch.want"]
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
-                     for k in ("plan_raid", "launch_raid", "cancel_raid")})
+                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

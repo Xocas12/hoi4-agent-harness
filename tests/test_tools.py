@@ -48,8 +48,8 @@ def test_there_are_66_kinds_and_every_one_is_a_tool():
     # #418: diplomacy_steer, recall_attache, revoke_guarantee (diplo_live): 64; steer_air left
     # (#412, it duplicated air_mission): 63. #459: release_subject left (no 1.20 button frees a
     # subject; baked.INSTEAD refuses it): 62. #641: steer_doctrine: 63. #1023: plan_raid,
-    # launch_raid, cancel_raid: 66.
-    assert len(tools.kinds(include_refused=True)) == 66
+    # launch_raid, cancel_raid: 66. #1028: answer_request: 67.
+    assert len(tools.kinds(include_refused=True)) == 67
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

@@ -72,6 +72,8 @@ HIDDEN: dict[str, Hidden] = {
     "set_doctrine": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
+    "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
+                             "commands: diplomacy=command with --command-dll)"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},
