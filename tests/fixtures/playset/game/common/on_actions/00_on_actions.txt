@@ -51,4 +51,10 @@ on_actions = {
 	# The conference hook of #394 (llm_bridge_on_actions.txt); vanilla 1.20 defines it in
 	# 05_lar, 12_wuw, 14_sea and 16_taog.
 	on_before_peace_conference_start = { }
+	# The battle hooks of #830 (llm_bridge_events2_on_actions.txt); vanilla 1.20 defines them in
+	# 00_on_actions.txt (:5712, :5732, :5752, :5756).
+	on_army_leader_won_combat = { }
+	on_army_leader_lost_combat = { }
+	on_navy_leader_won_combat = { }
+	on_navy_leader_lost_combat = { }
 }

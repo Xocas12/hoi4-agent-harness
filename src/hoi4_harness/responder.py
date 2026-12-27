@@ -3959,6 +3959,10 @@ class Responder:
                 out += air_page.alerts_from_line(line, self.tag, date, tally=tally)
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
+            from . import event_lines
+
+            out += event_lines.detect_lines(
+                lines, self.tag, date, tally=self.__dict__.setdefault("_battles", event_lines.BattleTally()))
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
         ledger = getattr(self, "production", None)
