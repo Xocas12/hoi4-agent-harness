@@ -179,11 +179,12 @@ def test_1184_a_save_from_another_table_is_renumbered_and_its_waiting_post_refus
     assert new.post(op, cells) == mb_ops.OK_TABLE and new.hit == []
     assert new.post(*_encode(_index(TWO), "trade_embargo", target="MUS")) == mb_ops.OK_RAN
     assert new.hit == ["MUS"]
-    # a mod save loaded with vanilla's file, which sets no check of its own
-    plain = Game(VANILLA)
+    # a mod save loaded with vanilla's index file, which sets no check of its own: the check the
+    # save remembers must not stand in for it
+    plain = Game(_index(ONE))
+    plain.effects = Game(VANILLA).effects
     plain.vars["GER"].update(old.vars["GER"])
-    plain.post(op, cells)
-    assert plain.hit == []
+    assert plain.post(op, cells) == mb_ops.OK_TABLE and plain.hit == []
 
 
 def test_1184_vanilla_keeps_its_numbers_files_and_ops():
@@ -245,6 +246,11 @@ def test_1184_steers_cover_the_countries_with_land_and_say_so_for_the_rest():
     assert "llmb_dl_GER_a_military_access_MUS = {" in text and "_NAF = {" in text
     assert "_FOR = {" not in text and "_SOV = {" not in text       # no land; not this playset's
     assert _encode(index, "trade_embargo", target="FOR")
+    with pytest.raises(mb_ops.OpError, match="SOV is not a country of this playset"):
+        _encode(index, "trade_embargo", target="SOV")
+    assert "SOV" not in diplo_live.steer_targets(index)
+    with pytest.raises(diplo_live.DiploError, match="SOV is not a country of this playset"):
+        diplo_live.plan_lines("grant_license", {"target": "SOV"}, "GER", index)
     with pytest.raises(mb_ops.OpError, match="holds no land at the start"):
         _encode(index, "grant_license", target="FOR")
     with pytest.raises(diplo_live.DiploError, match="holds no land at the start"):
@@ -257,7 +263,7 @@ def test_1184_the_diplomacy_question_asks_about_the_mods_majors(monkeypatch):
 
     monkeypatch.setattr(playset_countries, "majors", lambda vanilla, live=True: ("NAF", "MUS", "GER"))
     desk = SimpleNamespace(tag="GER", others=["FRA"], index=_index(ONE))
-    assert decisions.Desk._diplo_countries(desk)[:3] == ["FRA", "NAF", "MUS"]
+    assert decisions.Desk._diplo_countries(desk) == ["FRA", "NAF", "MUS", "ENG"]
 
 
 @pytest.mark.skipif(not (KX.is_dir() and os.environ.get("HOI4_REAL_FILES") == "1"),
@@ -267,7 +273,7 @@ def test_1184_the_installed_kaiserredux():
 
     index = IdentifierIndex.build(Playset.from_paths(GAME, [KX]))
     table = diplo_live.table_for(index)
-    assert {"RUS", "NFA", "QIE"} <= table.steer
+    assert {"RUS", "NFA", "QIE"} <= table.steer and "SOV" in table.absent
     assert index.tags - set(table.tags) <= {t for t in index.tags if not diplo_live._TAG.match(t)}
     game = Game(index)
     assert game.post(*_encode(index, "trade_embargo", target="RUS")) == 1 and game.hit == ["RUS"]

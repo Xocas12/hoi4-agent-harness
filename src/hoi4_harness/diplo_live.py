@@ -171,11 +171,19 @@ class DiploError(ValueError):
 class Table:
     """The countries the live diplomacy ops can name (#1184). ``tags``: in number order (1-based).
     ``steer``: those with steer blocks (:func:`strategy_text`). ``check``: 0 for vanilla's table,
-    else the number every post and the installed index file share."""
+    else the number every post and the installed index file share. ``absent``: vanilla's countries
+    this playset does not define; their numbers stay unused, and an order naming one is refused."""
 
     tags: tuple[str, ...]
     steer: frozenset[str]
     check: int = 0
+    absent: frozenset[str] = frozenset()
+
+    def refusal(self, tag: str, steer: bool) -> str | None:
+        """Why an order cannot name ``tag`` (a steer: ``steer``), or None."""
+        if tag in self.absent:
+            return NO_COUNTRY
+        return NO_STEER if steer and tag not in self.steer else None
 
 
 def check_number(tags) -> int:
@@ -200,14 +208,15 @@ def table_for(index) -> Table:
     base = base_table()
     if playset is None or playset.is_vanilla:
         return base
-    extra = sorted({t for t in (str(t).upper() for t in getattr(index, "tags", None) or ())
-                    if _TAG.match(t)} - base.steer)
+    have = {t for t in (str(t).upper() for t in getattr(index, "tags", None) or ()) if _TAG.match(t)}
+    extra = sorted(have - base.steer)
     if not extra:
         return base
     states = (getattr(index, "states", None) or {}).values()
     land = {who for s in states for who in (s.owner, *(o for _when, o in s.owner_changes))}
     tags = (*base.tags, *extra)
-    return Table(tags, base.steer | (land & set(extra)), check_number(tags))
+    return Table(tags, (base.steer & have) | (land & set(extra)), check_number(tags),
+                 base.steer - have)
 
 
 #: The table this process's live ops are built from: vanilla's until an install or a session's
@@ -241,7 +250,8 @@ def install(mod_dir, index) -> list[Path]:
         return []
     path.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"tags": list(table.tags), "steer": sorted(table.steer),
-                                "check": table.check}) + "\n", encoding="utf-8", newline="\n")
+                                "check": table.check, "absent": sorted(table.absent)}) + "\n",
+                    encoding="utf-8", newline="\n")
     path.write_text(index_text(index.tags, table), encoding="utf-8", newline="\n")
     return [side, path]
 
@@ -250,7 +260,8 @@ def load(mod_dir) -> None:
     """Bind the table an install wrote into ``mod_dir``; vanilla's when it wrote none."""
     try:
         raw = json.loads((Path(mod_dir) / TABLE_FILE).read_text(encoding="utf-8"))
-        table = Table(tuple(raw["tags"]), frozenset(raw["steer"]), int(raw["check"]))
+        table = Table(tuple(raw["tags"]), frozenset(raw["steer"]), int(raw["check"]),
+                      frozenset(raw["absent"]))
     except (OSError, ValueError, KeyError, TypeError):
         table = base_table()
     bind(table)
@@ -489,7 +500,8 @@ def _inner(kind: str, args: dict):
     raise DiploError(f"{kind} is not a diplomacy order of this module")
 
 
-#: Why a steer cannot name a country of a mod's playset.
+#: Why an order, or a steer, cannot name a country in a mod's playset.
+NO_COUNTRY = "is not a country of this playset"
 NO_STEER = ("holds no land at the start of this playset, so it has no steer blocks; "
             "trade_embargo and the recalls can still name it")
 
@@ -503,7 +515,8 @@ def plan_lines(kind: str, args: dict, tag: str, index=None) -> list[str]:
     steerable = steer_targets(index) if kind in _STEERED else ()
     if kind in _STEERED and target not in steerable:
         if steerable != base_table().tags:
-            raise DiploError(f"{target} {NO_STEER}")
+            table = table_for(index) if getattr(index, "playset", None) is not None else bound()
+            raise DiploError(f"{target} {table.refusal(target, True) or NO_COUNTRY}")
         raise DiploError(f"{target} has no steer blocks: a steer names one of "
                          f"{', '.join(t for t in steerable if not t.startswith('D'))} or a "
                          "civil-war side D01-D20")
@@ -755,10 +768,10 @@ def _live_ops() -> list[LiveOp]:
             # the last cell: the check number, which encode fills in (mb_ops.CHECK_ARG, #1184)
             schema = {**schema, "properties": {**props, mb_ops.CHECK_ARG: {"type": "integer"}}} \
                 if "properties" in schema else {**schema, mb_ops.CHECK_ARG: {"type": "integer"}}
-            tables = ((f"diplo_live.{kind}.{mb_ops.CHECK_ARG}", (str(table.check),)),)
-            if kind in _STEERED:
-                tables += ((mb_ops.not_live_table(f"diplo_live.{kind}.target"),
-                            tuple(f"{t}\t{NO_STEER}" for t in table.tags if t not in table.steer)),)
+            refused = ((t, table.refusal(t, kind in _STEERED)) for t in table.tags)
+            tables = ((f"diplo_live.{kind}.{mb_ops.CHECK_ARG}", (str(table.check),)),
+                      (mb_ops.not_live_table(f"diplo_live.{kind}.target"),
+                       tuple(f"{t}\t{t} {why}" for t, why in refused if why)))
         ops.append(LiveOp(kind, schema, live_body(kind, slot), order=kind, tables=tables))
     return ops
 
