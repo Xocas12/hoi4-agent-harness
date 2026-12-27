@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import re
 
-from . import hooks
+from . import hooks, raid_plan
 from . import savescan as S
 from .baked_effects import _marker
 from .domain_glue import Alert, detector, save_date, save_text_of
@@ -64,13 +64,13 @@ NUKE_TYPES = ("nuclear_bomb", "thermonuclear_bomb")
 
 REFUSED = {
     "launch_nuke": (
-        "a player drops a bomb through a nuclear raid: 20 command power, 30 days of preparation, "
-        "10 strategic bombers (or a rocket site), at war with the target "
-        "(common/raids/nuclear_raids.txt). The launch_nuke effect skips all of it. Weight the "
-        "AI's raids with raid_priority instead; it launches its own nuclear strikes when it may"),
+        "the launch_nuke effect drops a bomb with none of a nuclear raid's costs. A player drops "
+        "one through a nuclear raid: plan_raid with a nuclear type (nuclear_strike from an air "
+        "base, a missile strike from a rocket site or a submarine), at its command power, "
+        "preparation, bomb in stock and at war with the target for the launch, then launch_raid"),
     "start_raid": (
-        "no effect creates a raid: the raids screen picks units, a source and a target. "
-        "raid_priority weights the game's AI raids against a country"),
+        "no effect creates a raid; plan_raid posts the raids screen's own command (type, "
+        "target, source, unit), launch_raid and cancel_raid its buttons"),
     "start_special_project": (
         "no effect starts a project in a facility (complete_special_project finishes one at "
         "once, skipping the prototype time); prefer_special_project makes the AI start it in "
@@ -232,7 +232,9 @@ def _raid_defs(index) -> tuple[dict[str, dict], dict[str, dict]]:
                     "visible": inner("visible"), "allowed": inner("allowed", 200),
                     "once": doc.value(ia + 1, ib, "fire_only_once") == "yes",
                     # the documented default is nuclear_bomb (common/raids/_documentation.md)
-                    "nuke_type": doc.value(ia + 1, ib, "nuke_type") or ""}
+                    "nuke_type": doc.value(ia + 1, ib, "nuke_type") or "",
+                    # what the screen's picks depend on (#1023: units, sources, targets, bombs)
+                    **raid_plan.shape(text[ia + 1:ib])}
     _expand_triggers(index, types)
     return types, categories
 
@@ -502,7 +504,9 @@ def _instance(raid: dict) -> dict:
              else f"province {target.get('province')}" if target.get("province")
              else f"state {target.get('state')}" if target.get("state") else "?")
     source = raid.get("raid_source") if isinstance(raid.get("raid_source"), dict) else {}
-    out = {"type": raid.get("type"), "phase": raid.get("phase"), "target": where,
+    ident = raid.get("id") if isinstance(raid.get("id"), dict) else {}
+    out = {**({"id": int(S.num(ident.get("id")))} if ident.get("id") is not None else {}),
+           "type": raid.get("type"), "phase": raid.get("phase"), "target": where,
            "victim": raid.get("victim_country")}
     if raid.get("outcome"):
         out["outcome"] = raid.get("outcome")
@@ -527,9 +531,11 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 "targets": d["targets"], "launch_needs": d["launchable"], "visible_when": d["visible"],
                 "available_when": " ".join(x for x in (cat.get("available", ""), d["available"]) if x),
                 "once_only": d["once"], **({"nuke_type": d["nuke_type"]} if d["nuke_type"] else {}),
-                "detected_by": f"{cat.get('intel', '?')} intel"}
+                "detected_by": f"{cat.get('intel', '?')} intel",
+                **_detail(scan, index, me, d), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    screen = _screen(scan, index, me, types)
     against = [{"by": tag, **_instance(r)} for tag, r in found
                if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
     rows = [_raid_row(index, i, d) for i, d in sorted(types.items()) if _for_me(d, me)]
@@ -537,13 +543,101 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     for row in rows:
         row["name"] = S.clean(names.get(f"raid_type_{row['id']}", "")) or row["id"]
     return {"view": "raids", "country": me, "your_raids": mine[-15:],
-            "detected_raids_against_you": against[-15:], "raid_types": rows,
+            "detected_raids_against_you": against[-15:], "raid_types": rows, **screen,
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
-                    "shows its conditions",
-            "orders": {"raid_priority": "steered: weights the game's AI raids against a country",
-                       **{k: f"refused: {v}" for k, v in REFUSED.items()
-                          if k in ("start_raid", "launch_nuke")}}}
+                    "shows its conditions, targets, sources and the units of yours that qualify",
+            "orders": raid_orders(me)}
+
+
+#: Tags whose raid orders go through the command DLL in this process (cli._command_routes puts a
+#: tag here when it builds deskcmd.RaidRoute): plan_raid, launch_raid and cancel_raid compile
+#: only for them, since no effect can carry a raid.
+ROUTED: set[str] = set()
+
+#: What the game's own raid AI may still do to a raid the LLM made (#1024, read from hoi4.exe
+#: 1.20.2.1 at 0x1b0f010): it runs for every AI country, and an LLM country is one to the engine.
+AI_SIDE = ("the game's raid AI still runs for your country: it may launch a prepared raid of "
+           "yours when its success chance is high enough, cancel one it scores at zero or one "
+           "left launchable too long (RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE), and plan its own "
+           "(raid_priority weights those). Check your raids' phase in this view")
+
+
+def raid_orders(me: str) -> dict:
+    out = {"raid_priority": "steered: weights the game's AI raids against a country"}
+    if me in ROUTED:
+        out.update({
+            "plan_raid": "the raids screen's own command (DLL): type, target, source, unit; the "
+                         "game's check and costs apply",
+            "launch_raid": "launch a prepared raid of yours by id (at war with the target)",
+            "cancel_raid": "cancel a raid of yours by id before it is under way",
+            "ai": AI_SIDE})
+    else:
+        out.update({k: "not in this game: raids are carried only by the command DLL (raids="
+                       "command with --command-dll)" for k in raid_plan.ORDERS})
+    out.update({k: f"refused: {v}" for k, v in REFUSED.items() if k in ("start_raid", "launch_nuke")})
+    return out
+
+
+def _world(scan: S.SaveScan, me: str):
+    cache = ("raid_world", me)
+    if cache not in scan._parsed:        # noqa: SLF001 - the scan's own per-save cache
+        try:
+            scan._parsed[cache] = raid_plan.world(scan.text, me)   # noqa: SLF001
+        except Exception:  # noqa: BLE001 - the view stands without the screen's side
+            scan._parsed[cache] = None   # noqa: SLF001
+    return scan._parsed[cache]           # noqa: SLF001
+
+
+def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
+    """What the raids screen's plan button offers now: the types with a unit that qualifies, a
+    source, the command power and (nuclear) a bomb in stock."""
+    if index is None or "\nstrategic_air={" not in scan.text:
+        return {}
+    w = _world(scan, me)
+    if w is None:
+        return {}
+    air = S.cached(index, "raid_air_units", raid_plan.air_units)
+    ready = []
+    for ident, d in sorted(types.items()):
+        if not _for_me(d, me) or not d.get("reqs"):
+            continue
+        units = raid_plan.qualifying(d, w, air)
+        if not units["air_wings"] and not units["divisions"]:
+            continue
+        cost = float(d["command_power"]) if _isnum(d["command_power"]) else 0.0
+        row = {"id": ident, "command_power": cost,
+               "units": len(units["air_wings"]) + len(units["divisions"])}
+        if cost > w.command_power + 1e-6:
+            row["short_of"] = f"{cost - w.command_power:.1f} command power"
+        if d.get("nukes"):
+            kind = d.get("nuke_type") or "nuclear_bomb"
+            row["bombs"] = w.nukes.get(kind, 0)
+            if row["bombs"] < d["nukes"]:
+                row["short_of"] = f"a {kind.replace('_', ' ')}"
+        ready.append(row)
+    return {"command_power": round(w.command_power, 1), "bombs": w.nukes,
+            "types_with_a_unit_of_yours": ready[:25],
+            "raid_ai": AI_SIDE}
+
+
+def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
+    out = {"target_kinds": d.get("target_kinds"), "starts_from": d.get("starts"),
+           **({"start_buildings": d["start_buildings"]} if d.get("start_buildings") else {}),
+           **({"bombs_needed": d["nukes"]} if d.get("nukes") else {})}
+    if scan is None or index is None or "\nstrategic_air={" not in scan.text:
+        return out
+    w = _world(scan, me)
+    if w is None:
+        return out
+    air = S.cached(index, "raid_air_units", raid_plan.air_units)
+    out["your_units_that_qualify"] = raid_plan.qualifying(d, w, air)
+    out["your_sources"] = raid_plan.sources(d, w, index)
+    out["command_power"] = {"needed": float(d["command_power"]) if _isnum(d["command_power"]) else 0,
+                            "you_have": round(w.command_power, 1)}
+    if d.get("nukes"):
+        out["bombs_in_stock"] = w.nukes.get(d.get("nuke_type") or "nuclear_bomb", 0)
+    return out
 
 
 # --- raid alerts (#855) ---------------------------------------------------------------------
@@ -791,6 +885,89 @@ def raid_priority(args: dict, tag: str, index) -> list[str]:
     mark = _marker("raid_priority", {"target": target, "value": value})
     return [f"if = {{ limit = {{ country_exists = {target} }} add_ai_strategy = {{ type = "
             f"raid_target_country id = {target} value = {value} }} {mark} }}"]
+
+
+# --- the raids screen's own commands (#1023) --------------------------------------------------
+
+_ID_ARG = {"type": "integer", "minimum": 1}
+_RAID_ARG = {"raid": {**_ID_ARG, "description": "The raid's id (raids view, your_raids)."}}
+
+
+def _routed(name: str, tag: str) -> None:
+    if tag.upper() not in ROUTED:
+        raise hooks.OrderError(
+            f"{name} is carried only by the command DLL (the raids screen's own command): this "
+            "game has no raid route (raids=command and --command-dll). raid_priority weights the "
+            "game's AI raids instead")
+
+
+def _carried(name: str, args: dict) -> list[str]:
+    # the order goes by command (deskcmd.RaidRoute); in a plan the game reads it only logs
+    return [_marker(name, args)]
+
+
+@hooks.order("plan_raid",
+             "Plan a raid as the raids screen does, through its own command (DLL): the raid type "
+             "(raids view), one target (target_province; target_state; or target_building with "
+             "target_province, where it stands), one unit of yours that meets the type's "
+             "requirements (air_wing or division, by id) and the source it starts from (source: "
+             "air_base or rocket_site with source_state, naval_base or a building with "
+             "source_province and source_building, carrier or submarine with source_ship; left "
+             "out, the air wing's own base). The game charges the type's command power and runs "
+             "its preparation days; a nuclear type takes a bomb of its kind from stock. Refused "
+             "with the reason when the screen would not offer it; the game's own check decides "
+             "the rest. The raids view shows the new raid's id and phase.",
+             {"type": "object", "properties": {
+                 "type": {"type": "string", "description": "The raid type id, e.g. nuclear_strike."},
+                 "target_province": _ID_ARG, "target_state": _ID_ARG,
+                 "target_building": {"type": "string",
+                                     "description": "A building id, e.g. air_facility."},
+                 "air_wing": _ID_ARG, "division": _ID_ARG,
+                 "source": {"type": "string", "enum": list(raid_plan.SOURCES)},
+                 "source_state": _ID_ARG, "source_province": _ID_ARG, "source_ship": _ID_ARG,
+                 "source_building": {"type": "string"},
+                 "risk_level": {"type": "integer", "minimum": 0, "maximum": 2,
+                                "description": "0 low, 1 medium (the default), 2 high."},
+                 "auto_launch": {"type": "boolean",
+                                 "description": "Launch by itself once prepared."}},
+              "required": ["type"]})
+def plan_raid(args: dict, tag: str, index) -> list[str]:
+    _routed("plan_raid", tag)
+    rtype = str(args.get("type") or "")
+    if not re.match(r"^[A-Za-z0-9_]+$", rtype):
+        raise hooks.OrderError(f"type {rtype!r} is not a raid type id")
+    types, _cats = S.cached(index, "raids", _raid_defs) if index is not None else ({}, {})
+    if types and rtype not in types:
+        raise hooks.OrderError(f"there is no raid type {rtype!r} (open the raids view for the list)")
+    if not any(args.get(k) for k in ("target_province", "target_state")):
+        raise hooks.OrderError("plan_raid needs target_province or target_state (and "
+                               "target_building for a building)")
+    if bool(args.get("air_wing")) == bool(args.get("division")):
+        raise hooks.OrderError("a raid takes one unit: air_wing or division")
+    return _carried("plan_raid", args)
+
+
+@hooks.order("launch_raid",
+             "Launch a prepared raid of yours (phase PREPARED), as the raids screen's launch button "
+             "does, through its own command (DLL). Most types launch only at war with the target.",
+             {"type": "object", "properties": _RAID_ARG, "required": ["raid"]})
+def launch_raid(args: dict, tag: str, index) -> list[str]:
+    _routed("launch_raid", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("launch_raid needs raid, the raid's id")
+    return _carried("launch_raid", args)
+
+
+@hooks.order("cancel_raid",
+             "Cancel a raid of yours that is assembling, preparing or prepared, as the raids "
+             "screen's cancel button does, through its own command (DLL); its command power "
+             "comes back as the game gives it.",
+             {"type": "object", "properties": _RAID_ARG, "required": ["raid"]})
+def cancel_raid(args: dict, tag: str, index) -> list[str]:
+    _routed("cancel_raid", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("cancel_raid needs raid, the raid's id")
+    return _carried("cancel_raid", args)
 
 
 #: The live channel's raid ladder: one scripted effect per target of modgen.DEFAULT_TAGS, a static

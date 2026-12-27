@@ -71,7 +71,23 @@ HIDDEN: dict[str, Hidden] = {
     "grant_license": Hidden(_PER_TAG),
     "set_doctrine": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
+    # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
+    **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
+                 "with --command-dll), and this game has no raid route")
+       for k in ("plan_raid", "launch_raid", "cancel_raid")},
 }
+
+#: The op name of a kind a command route carries in this process (:func:`carry_by_command`).
+COMMAND_OP = "command_dll"
+_COMMAND: set[str] = set()
+
+
+def carry_by_command(kinds) -> None:
+    """These kinds go through a command route of this process (#1023: cli._command_routes, once
+    deskcmd.RaidRoute is built), not a mailbox op: they are live while the game runs, and
+    baked.Delivery.deliver hands them to the route."""
+    with _LOCK:
+        _COMMAND.update(kinds)
 
 
 class RouteConflict(ValueError):
@@ -140,6 +156,8 @@ DEFAULT = Hidden("no live route yet")
 
 
 def route(kind: str) -> Live | Hidden:
+    if str(kind) in _COMMAND:
+        return Live(COMMAND_OP)
     return routes().get(str(kind), DEFAULT)
 
 
