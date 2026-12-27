@@ -456,6 +456,17 @@ class LocateReport:
     passes: list[str] = field(default_factory=list)
     #: Where each beacon in a wanted slot's range sat in the scan (find_nodes ``where``).
     beacon_where: list[dict] = field(default_factory=list)
+    #: Per slot, every beacon node of it the locate weighed: ``{"beacon": addr, "took": bool,
+    #: "why": reason it was refused, or ""}`` (#769: which node it took and why not the others).
+    weighed: dict[int, list[dict]] = field(default_factory=dict)
+
+    def weigh(self, slot: int, beacon: int, why: str = "") -> None:
+        rows = self.weighed.setdefault(slot, [])
+        for row in rows:
+            if row["beacon"] == hex(beacon):
+                row["why"] = row["why"] or why
+                return
+        rows.append({"beacon": hex(beacon), "took": False, "why": why})
 
     def summary(self) -> dict:
         gb = self.stats.bytes_read / 1e9
@@ -466,12 +477,32 @@ class LocateReport:
                 "passes": self.passes, "found": sorted(self.cells),
                 "rejected": {str(k): v for k, v in self.rejected.items()},
                 "windows": {str(s): c.windows for s, c in self.cells.items()},
+                "took": {str(s): hex(c.addrs[BEACON]) for s, c in self.cells.items()},
+                "weighed": {str(s): rows for s, rows in sorted(self.weighed.items())},
                 "beacon_where": self.beacon_where[:16]}
 
 
+def _nearest_to(beacon: int, nodes: list[Node], beacons: Sequence[int]) -> list[Node]:
+    """The ``nodes`` that lie nearer ``beacon`` than any other of ``beacons`` (#769). One node
+    is kept whatever lies near it, as it always was: the filter only settles several."""
+    others = [b for b in beacons if b != beacon]
+    if len(nodes) < 2 or not others:
+        return nodes
+    return [n for n in nodes
+            if all(abs(n.addr - beacon) < abs(n.addr - b) for b in others)]
+
+
 def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int, names: Sequence[str],
-                    stats: ReadStats) -> tuple[dict[str, int], dict[str, str], list[str]]:
-    """Each name's one node near ``beacon``: ±256 KB, then ±4 MB. (found, window, still missing)."""
+                    stats: ReadStats, beacons: Sequence[int] = ()
+                    ) -> tuple[dict[str, int], dict[str, str], list[str]]:
+    """Each name's one node near ``beacon``: ±256 KB, then ±4 MB. (found, window, still missing).
+
+    ``beacons``: the value addresses of every live-looking beacon node (any slot). Every country
+    has a node of each name, and two countries' mailboxes can sit within a window of each other:
+    rehearsal 10 S5 had GER's and SOV's beacons 49 KB apart, so each name had two nodes in both
+    windows and both live mailboxes were taken for copies in all 12 locates (#769). A name's
+    node nearer another beacon is that country's and is left out; two nodes still nearest this
+    beacon remain a miss (a copy beside the live node is not guessed between)."""
     found: dict[str, int] = {}
     where: dict[str, str] = {}
     missing = list(names)
@@ -482,8 +513,9 @@ def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int,
             break
         hits = find_nodes(proc, missing, regions, stats=stats, near=(beacon - half, beacon + half))
         for name in list(missing):
-            if len(hits[name]) == 1:
-                found[name] = hits[name][0].addr
+            mine = _nearest_to(beacon, hits[name], beacons)
+            if len(mine) == 1:
+                found[name] = mine[0].addr
                 where[name] = label
                 missing.remove(name)
     return found, where, missing
@@ -542,7 +574,9 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
                     got = classify_beacon(node.raw, stop_set)
                     if got is None or got[0] in confirmed:
                         continue
-                    regs, at, missing = _registers_near(proc, regions, node.addr, others, report.stats)
+                    regs, at, missing = _registers_near(
+                        proc, regions, node.addr, others, report.stats,
+                        [b.addr for b in found[BEACON] if classify_beacon(b.raw) is not None])
                     if missing:
                         continue
                     cells = Cells(got[0], got[1], {BEACON: node.addr, **regs}, {BEACON: "beacon", **at})
@@ -561,10 +595,14 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         if got is not None:
             by_slot.setdefault(got[0], []).append((node, got[1]))
     report.beacons = sum(len(v) for v in by_slot.values())
+    # every beacon-valued node, of any slot: another country's mailbox near this one (#769)
+    every = [node.addr for node in beacons if classify_beacon(node.raw) is not None]
     pending: list[tuple[int, Node, int, dict[str, int], dict[str, str], list[str]]] = []
     for slot, nodes in sorted(by_slot.items()):
         for node, scale in nodes:
-            found, where, missing = _registers_near(proc, regions, node.addr, others, report.stats)
+            report.weigh(slot, node.addr)
+            found, where, missing = _registers_near(proc, regions, node.addr, others, report.stats,
+                                                    every)
             pending.append((slot, node, scale, found, where, missing))
     leftover = sorted({n for *_, missing in pending for n in missing if len(missing) <= FULL_PASS_MAX})
     if leftover:
@@ -584,17 +622,21 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         if len(missing) > FULL_PASS_MAX:
             copies[slot] = copies.get(slot, 0) + 1          # a copy of the name, not a mailbox
             note("locate_copy", slot=slot, beacon=hex(node.addr), missing=len(missing))
+            report.weigh(slot, node.addr, f"a copy: {len(missing)} of its registers have no single "
+                                          "node nearer it than another beacon")
             continue
         if missing:
             why = f"no single node for {', '.join(missing)} near the beacon at {node.addr:#x}"
             note("locate_reject", slot=slot, beacon=hex(node.addr), why=why)
             report.rejected.setdefault(slot, why)
+            report.weigh(slot, node.addr, why)
             continue
         cells = Cells(slot, scale, {BEACON: node.addr, **found}, {BEACON: "beacon", **where})
         ok, why, _ = check_cells(proc, cells)
         if not ok:
             note("locate_reject", slot=slot, beacon=hex(node.addr), why=why)
             report.rejected.setdefault(slot, why)
+            report.weigh(slot, node.addr, f"self-check: {why}")
             continue
         passing.setdefault(slot, []).append(cells)
     for slot, options in passing.items():
@@ -603,7 +645,12 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
         # else leave it out (no rejection either: nobody asked, and its own locate will look)
         unconfirmed = bool(ended) and slot not in stop_set
         if len(options) > 1 or unconfirmed:
+            weighed = options
             options = _moving(proc, options, clock, sleep, move_wait_s)
+            for cells in weighed:
+                if cells not in options:
+                    report.weigh(slot, cells.addrs[BEACON], "passes the self-check but its beacon "
+                                                            f"did not move in {move_wait_s:g} s")
             if unconfirmed and len(options) != 1:
                 note("locate_skip", slot=slot, why="the pass stopped early and its beacon did not move")
                 continue
@@ -611,9 +658,13 @@ def locate_mailboxes(proc: Readable, slots: Iterable[int] | None = None, *,
                 report.rejected[slot] = (f"{len(options)} beacons pass the self-check and "
                                          f"{'none' if not options else 'several'} moved")
                 note("locate_reject", slot=slot, why=report.rejected[slot])
+                for cells in options:
+                    report.weigh(slot, cells.addrs[BEACON], report.rejected[slot])
                 continue
         report.cells[slot] = options[0]
         report.rejected.pop(slot, None)
+        for row in report.weighed.get(slot, []):
+            row["took"] = row["beacon"] == hex(options[0].addrs[BEACON])
     for slot, n in copies.items():
         if ended and slot not in stop_set:
             continue                                     # the live node may be past the stop
