@@ -481,15 +481,23 @@ static void *build_action(const cmd_t *c, const char **why) {
  *   arg1 the shape: 0 ctor(obj, &tag, first): CSetNationalFocusCommand (11d7320 in 1.20.2.1),
  *        CUnlockGrandDoctrineCommand (1b18290); 1 ctor(obj, &tag, arg2, first, second):
  *        CUnlockSubDoctrineCommand (1b182d0: r8d the track index, r9 the subdoctrine, the
- *        stack its folder)
- *   arg2 the track index (shape 1)
- *   arg3..arg5 how the first object is found, and two RVAs; arg6..arg8 the second (shape 1)
+ *        stack its folder); 2 ctor(obj, &tag, first, arg2, three flags): CSetResearchCommand
+ *        (11d7ee0: r8 the technology, r9d the research slot, the stack its three bytes)
+ *   arg2 the track index (shape 1) or the research slot (shape 2)
+ *   arg3..arg5 how the first object is found, and two RVAs; arg6..arg8 the second (shape 1);
+ *        arg6 the three flags as bits 0 to 2 (shape 2)
  *     1 a finder: db = a() (no arguments), object = b(db, name). The focus database's getter
  *       (247a90) and its find-by-name (2eb610), what CSetNationalFocusCommand's Read calls.
  *     2 a symbol map: a(&sym, name, NO_SYMBOL) looks the name up without adding it (246f60), b
  *       is the global that holds the database, a map keyed by symbol (the doctrine Reads inline
  *       the probe below: table +0x38, mask +0x44, longest probe +0x48, 24-byte entries with the
  *       probe length at +4, the symbol at +8 and the object at +0x10).
+ *     3 a finder that takes the name as the game's own string object (MSVC std::string: 16 bytes
+ *       of text or a pointer to it, the length at +0x10, the capacity at +0x18) and answers an
+ *       unknown name with a null object, not a null pointer: the technology database (33bf40,
+ *       b22720), what CSetResearchCommand's Read calls. Bits 8 and up of `how` are the offset of
+ *       the object's own valid byte (+0x40): 0 there is the null technology, which would EMPTY
+ *       the slot, so it is refused as not found.
  *   blob: the names, NUL-terminated, the first at 0 and the second right after it.
  * Only on the game's main thread, where the databases are not being reloaded. Nothing is built
  * when a name finds nothing; the command's own check (cost, conditions) runs after, as always. */
@@ -502,6 +510,20 @@ static void *find_named(uint64_t how, uint64_t a, uint64_t b, const char *name) 
         if (!in_text(a) || !in_text(b)) return NULL;
         void *db = ((getter_t)RVA(a))();
         return db ? ((finder_t)RVA(b))(db, name) : NULL;
+    }
+    if ((how & 0xff) == 3) {
+        const uint64_t valid_at = how >> 8;
+        if (!in_text(a) || !in_text(b) || valid_at == 0 || valid_at > 0x1000) return NULL;
+        struct { union { char text[16]; const char *ptr; } u; uint64_t size, capacity; } str;
+        const size_t len = strlen(name);
+        memset(&str, 0, sizeof str);
+        str.size = len;
+        str.capacity = len < 16 ? 15 : len;
+        if (len < 16) memcpy(str.u.text, name, len); else str.u.ptr = name;
+        void *db = ((getter_t)RVA(a))();
+        /* the finder only reads the string, so it may stand on this stack and point at the blob */
+        const char *o = db ? ((finder_t)RVA(b))(db, (const char *)&str) : NULL;
+        return o && o[valid_at] ? (void *)o : NULL;
     }
     if (how != 2 || !in_text(a) || in_text(b) || b < 0x1000 || b + 8 > g_image_size) return NULL;
     const char *db = *(const char **)RVA(b);
@@ -531,7 +553,8 @@ static void *build_named(const cmd_t *c, const char **why) {
     if (c->wire != 4 || r->argc != 9) { *why = "a named recipe has nine arguments"; return NULL; }
     for (int i = 0; i < 9; i++)
         if (r->kind[i] != ARG_IMM) { *why = "a named recipe has plain arguments"; return NULL; }
-    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || r->arg[1] > 1 || r->arg[2] > 0xff) {
+    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || r->arg[1] > 2 || r->arg[2] > 0xff
+        || (r->arg[1] == 2 && r->arg[6] > 7)) {
         *why = "bad named recipe"; return NULL;
     }
     /* the names: the first, then (shape 1) the second, each ended inside the blob */
@@ -566,6 +589,10 @@ static void *build_named(const cmd_t *c, const char **why) {
     if (r->arg[1] == 0)
         ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint64_t)(uintptr_t)o1,
                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    else if (r->arg[1] == 2)
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint64_t)(uintptr_t)o1,
+                                   (uint32_t)r->arg[2], r->arg[6] & 1, r->arg[6] >> 1 & 1,
+                                   r->arg[6] >> 2 & 1, 0, 0, 0, 0, 0, 0);
     else
         ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint32_t)r->arg[2],
                                    (uint64_t)(uintptr_t)o1, (uint64_t)(uintptr_t)o2,

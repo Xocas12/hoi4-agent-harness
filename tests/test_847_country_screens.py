@@ -240,7 +240,7 @@ def test_847_research_slots_with_days_left(ctx):
     # 1.5 x 110 = 165 points; 33 done; 132 left at 1.5 a day
     assert slot["days_left"] == 88 and slot["progress_pct"] == 20 and slot["points_per_day"] == 1.5
     assert slot["name"] == "Improved Infantry Weapons"
-    assert {"slot": "empty", "saved_points": 30.0} in out["slots"]
+    assert {"slot": 2, "empty": True, "saved_points": 30.0} in out["slots"]
     assert out["save_date"] == "1942-06-01"
 
 

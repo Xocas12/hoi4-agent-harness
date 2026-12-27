@@ -65,8 +65,10 @@ RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, 
 #: A raid's target: a province, a state, a building (template and province), a captured leader.
 RAID_TARGETS = {"province": 0, "state": 1, "building": 2, "leader": 3}
 #: How a named object is found (llmb_cmd.c find_named): the database's getter and find-by-name,
-#: or a symbol lookup and the global of a map keyed by symbol.
-FIND_FINDER, FIND_SYMBOL = 1, 2
+#: or a symbol lookup and the global of a map keyed by symbol; or a getter and a finder that
+#: takes the name as the game's string object and gives a null object, not a null pointer, for an
+#: unknown name (its valid byte's offset rides above the low byte, #1089).
+FIND_FINDER, FIND_SYMBOL, FIND_STRING = 1, 2, 3
 _NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,100}$")
 #: Recipe v4: v3's bytes under another magic. A recipe with a flag past FLAG_STATE goes this way,
 #: so a DLL built before the flag refuses it (malformed) instead of ignoring the flag.
@@ -340,6 +342,9 @@ def _found_by(name: str, obj: dict) -> tuple[int, int, int]:
         return FIND_FINDER, int(obj["getter_rva"], 16), int(obj["find_rva"], 16)
     if obj.get("find") == "symbol":
         return FIND_SYMBOL, int(obj["symbol_rva"], 16), int(obj["table_rva"], 16)
+    if obj.get("find") == "string":
+        return (FIND_STRING | int(obj["valid_at"], 16) << 8, int(obj["getter_rva"], 16),
+                int(obj["find_rva"], 16))
     raise ValueError(f"{name}: no way to find {obj.get('name')!r} ({obj.get('find')!r})")
 
 
@@ -348,7 +353,9 @@ def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     finds by name on the game's main thread the way the command's own Read slot finds them, and
     refuses by name when a name finds nothing. ``values``: ``country`` (the tag index), the name
     of each of the layout's ``objects`` (``focus``; ``doctrine``; ``doctrine`` and ``folder``)
-    and, for a layout with ``shape`` 1, ``track`` (the index among the grand doctrine's tracks)."""
+    and, for a layout with ``shape`` 1, ``track`` (the index among the grand doctrine's tracks);
+    with ``shape`` 2 (#1089) ``slot`` (the research slot, from 0) and the layout's three ``flags``
+    (0 or 1 each)."""
     objects = cmd.get("objects") or []
     shape = int(cmd.get("shape", 0))
     if len(objects) != (2 if shape == 1 else 1):
@@ -357,6 +364,13 @@ def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     track = _whole(name, values, "track") if shape == 1 else 0
     if track > 0xFF:
         raise ValueError(f"{name}: track {track} is out of range")
+    bits = 0
+    if shape == 2:
+        track = _whole(name, values, "slot")
+        if track > 0xFF:
+            raise ValueError(f"{name}: slot {track} is out of range")
+        for n, key in enumerate(cmd["flags"]):
+            bits |= int(bool(_whole(name, values, key))) << n
     blob, found = b"", []
     for obj in objects:
         key = obj["name"]
@@ -368,7 +382,7 @@ def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     if len(blob) > BLOB3_BYTES:
         raise ValueError(f"{name}: the names take {len(blob)} bytes, more than the {BLOB3_BYTES} "
                          "a recipe carries")
-    found += [0, 0, 0] * (2 - len(objects))
+    found += [bits, 0, 0] * (2 - len(objects))
     args = (country, shape, track, *found)
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, blob, flags | FLAG_NAMED)
 

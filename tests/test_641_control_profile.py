@@ -32,8 +32,8 @@ def test_641a_every_preset_gives_every_domain_a_level_it_can_honour():
 
 
 def test_641a_a_level_a_domain_cannot_honour_is_refused_with_the_ones_it_has():
-    with pytest.raises(CP.ControlError, match="research can be ai, steer, not command"):
-        CP.parse("research=command")
+    with pytest.raises(CP.ControlError, match="strategy can be ai, steer, not command"):
+        CP.parse("strategy=command")
     with pytest.raises(CP.ControlError, match="unit micro can be ai, command"):
         CP.parse("micro=steer")
     with pytest.raises(CP.ControlError, match="micro=command needs fronts=steer"):
@@ -110,9 +110,9 @@ def test_641b_command_route_gives_the_words_it_gave_before(route):
 
 
 def test_641b_a_route_word_with_no_route_is_kept_for_the_log():
-    profile = CP.resolve(command_route="research,production", environ={})
-    assert profile.route_words() == ["production"] and profile.unknown_routes == ("research",)
-    assert any("research has no command route" in line for line in CP.describe(profile))
+    profile = CP.resolve(command_route="politics,production", environ={})
+    assert profile.route_words() == ["production"] and profile.unknown_routes == ("politics",)
+    assert any("politics has no command route" in line for line in CP.describe(profile))
 
 
 def test_641b_standard_is_what_play_ai_did_before():
@@ -121,9 +121,9 @@ def test_641b_standard_is_what_play_ai_did_before():
     assert p.route_words() == []
     # command-only kinds need their domain at command, which standard is not: the raid commands
     # (#1023, raids=command) start_special_project (#1020, projects=command) and
-    # answer_request (#1028, diplomacy=command)
+    # answer_request (#1028, diplomacy=command), set_research (#1089, research=command)
     command_only = {"plan_raid", "launch_raid", "cancel_raid", "start_special_project",
-                    "answer_request"}
+                    "answer_request", "set_research"}
     assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}
 
 

@@ -1865,7 +1865,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
              "doctrines-unproven": ("doctrines", True), "projects": ("projects", False),
              "projects-unproven": ("projects", True), "raids": ("raids", False),
-             "raids-unproven": ("raids", True)}
+             "raids-unproven": ("raids", True), "research": ("research", False),
+             "research-unproven": ("research", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1874,7 +1875,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids")
+                         "raids", "research")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -1985,6 +1986,24 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 + ("" if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
                    "posted until they are, or until --command-route names raids-unproven") + ")")
         built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
+    if "research" in built:
+        from . import live_routes, researchcmd, savescan, tech_view
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = researchcmd.ResearchRoute(
+            tag, link.channel, autosave, indexes,
+            lambda: savescan.cached(index, "tech_tree", tech_view.tree) if index is not None else {},
+            index, unproven=unproven["research"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[researchcmd.ORDER] = route
+            live_routes.carry_by_command([researchcmd.ORDER])
+            say("decisions: set_research goes through the command route (the research screen's own "
+                "command; steer_research stays the mod's)")
+        elif isinstance(command_routes, dict):
+            say("decisions: research has a command route, but its layout is not confirmed: "
+                "set_research is not offered until it is, or until --command-route names "
+                "research-unproven")
+        built = [k for k in built if k != "research"]      # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 

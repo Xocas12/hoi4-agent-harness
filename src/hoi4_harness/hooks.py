@@ -60,6 +60,7 @@ PLUGINS: tuple[str, ...] = (
     "training_view",
     "officer_view",
     "tech_view",
+    "researchcmd",         # set_research: a technology in a research slot, by the DLL (#1089)
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
