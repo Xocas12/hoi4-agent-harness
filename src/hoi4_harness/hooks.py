@@ -64,6 +64,7 @@ PLUGINS: tuple[str, ...] = (
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
     "army_cards",          # the army cards live: planning, entrenchment, combat progress (#838)
     "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
+    "division_honours",    # the unit medals each division holds, from the save (F29)
     "party_watch",         # other countries' party popularity and elections, live (G1)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "state_facts",         # state category, building slots, demilitarised zones (#939)

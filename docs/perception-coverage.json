@@ -2041,11 +2041,14 @@
   {
    "id": "F29",
    "item": "Field officers, division medals and citations",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`division_honours.py` view `division_honours`: per division the medals granted (name from `unit_medals_l_english.yml`, date, the operation or army) from `units.division[].army_history.unit_medals.history.history_queue` and the field officer's experience (`held_officer.experience`), the division named as the game names it; another country refused; checked on the 1944-12 rig save (ENG: 130 divisions listed); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f29_division_honours.py::test_f29_view_lists_our_medals_when_and_where_and_officer_experience",
+    "tests/test_f29_division_honours.py::test_f29_another_countrys_divisions_are_refused"
+   ]
   },
   {
    "id": "F30",

@@ -282,7 +282,7 @@ run yet.
 | F26 | Air results per strategic region: damage done to divisions, trains, buildings, ships, and damage taken | none | none | not read: view `air_missions` has wings, missions and an estimated superiority band, no results (`strategicairview.gui air_combat_damage_received`, `AIR_VIEW_DAMAGE_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | F27 | Division templates: composition and the designer's numbers (width, attack, defence, org, speed, cost) | save | pull | `template_designer.py` view `templates_detail` (the save's templates with the unit and equipment files); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
 | F28 | Army HQs: templates, which armies have one deployed, an HQ in combat | none | none | not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| F29 | Field officers, division medals and citations | none | none | not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F29 | Field officers, division medals and citations | save | pull | `division_honours.py` view `division_honours`: per division the medals granted (name from `unit_medals_l_english.yml`, date, the operation or army) from `units.division[].army_history.unit_medals.history.history_queue` and the field officer's experience (`held_officer.experience`), the division named as the game names it; another country refused; checked on the 1944-12 rig save (ENG: 130 divisions listed); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old; citations earned but not yet granted are not read |
 | F30 | Active general abilities (command power abilities, shown on the unit counters) | none | none | not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | F31 | Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender) | none | none | only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | F32 | Ship repair queue and repair priority | none | none | not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
@@ -376,11 +376,11 @@ units, G 53 screens). As of the newest change to this file:
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 24 | 8 | 13 | 3 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
-| F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
+| F Units, air, navy, logistics | 32 | 4 | 21 | 7 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **93** | **123** | **27** | **0** |
+| **All** | **243** | **93** | **124** | **26** | **0** |
 
-Sensed at all: 216 of 243. Reaching the model at all: 216. Pushed or waking: 112.
+Sensed at all: 217 of 243. Reaching the model at all: 217. Pushed or waking: 112.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
