@@ -85,6 +85,8 @@ FRONT_GONE_DAYS = 90
 #: Who enters a war, annexes, puppets, joins a faction (with ``other`` the far side).
 RELATION_KINDS = frozenset({"21", "23", "24", "25"})
 JUSTIFYING = "22"
+#: Game days without a pulse after which a pair's justification is told again (#835).
+JUSTIFY_QUIET_DAYS = 30
 #: Lines for the world feed (world_news.py) and the ledger's wars between others.
 _WORLD_KINDS = (b"declare", b"event", b"diplo")
 #: The map's ownership readings and control changes, for the world feed's transfers (#494).
@@ -546,6 +548,8 @@ class Perception:
         self._front_said: dict[object, str] = {}
         #: Country -> the last date it held land on the line (front_opened, #515).
         self._front_seen: dict[str, str] = {}
+        #: (justifier, target) -> the last day a justification pulse named the pair (#835).
+        self._pulse_seen: dict[tuple[str, str], str] = {}
 
     # -- interest -----------------------------------------------------------------------------
 
@@ -943,10 +947,48 @@ class Perception:
             text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",
                     "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
             return ("wake", Alert("relations", WAKE, me, text, iso, f"evt|{kind}|{a}|{b}"))
-        if kind == JUSTIFYING and me in (a, b):
-            return ("wake", Alert("relations", WAKE, me, f"{a} is justifying a war goal against {b}",
-                                  iso, f"evt|22|{a}|{b}"))
+        if kind == JUSTIFYING and a and b and a != b:
+            # A pulse, daily while the justification runs: told once per pair, again only after
+            # JUSTIFY_QUIET_DAYS without a pulse (a new justification, #835).
+            if me in (a, b):
+                if not self._pulse_new(a, b, iso):
+                    return None
+                return ("wake", Alert("relations", WAKE, me, f"{a} is justifying a war goal against {b}",
+                                      iso, f"evt|22|{a}|{b}"))
+            # A member of our faction justified against (#835, alert faction_generate_wargoal: a
+            # human in the faction sees "$COUNTRY is justifying against $TARGET"). The mod logs
+            # these for every harness country's faction; ours only, as the lines tell it.
+            if self._in_our_faction(b) and not self._in_our_faction(a):
+                if not self._pulse_new(a, b, iso):
+                    return None
+                return ("wake", Alert("relations", WAKE, me,
+                                      f"{a} is justifying a war goal against {b}, a member of your "
+                                      "faction: a war between them would call your faction in",
+                                      iso, f"evt|22|{a}|{b}"))
         return None
+
+    def _pulse_new(self, a: str, b: str, iso: str) -> bool:
+        """The first pulse of a justification (none from ``a`` against ``b`` in the last
+        JUSTIFY_QUIET_DAYS); every pulse moves the pair's last-seen day."""
+        last = self._pulse_seen.get((a, b))
+        if iso:
+            self._pulse_seen[(a, b)] = iso
+        if not iso or not last:
+            return not last
+        try:
+            return abs(_days_between(last, iso)) > JUSTIFY_QUIET_DAYS
+        except ValueError:
+            return False
+
+    def _in_our_faction(self, tag: str) -> bool:
+        """``tag`` is in the faction we are in (the world feed's faction lines), not us."""
+        if not tag or tag == self.tag:
+            return False
+        try:
+            lead = self.world._lead(self.tag)
+            return bool(lead) and self.world._lead(tag) == lead
+        except (AttributeError, TypeError):
+            return False
 
     # -- consumers ----------------------------------------------------------------------------
 
