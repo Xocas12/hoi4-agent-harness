@@ -406,10 +406,14 @@ _DEFINE = re.compile(r"^\s*(?:NDefines\.\w+\.)?(PEACE_[A-Z_]+)\s*=\s*(\{[^}]*\}|
 
 
 def defines(index) -> dict[str, str]:
-    """The peace defines that decide how a conference's score is split and contested."""
+    """The peace defines that decide how a conference's score is split and contested. Read once
+    per index, as ``rules`` is (#928); each caller gets its own copy."""
     out: dict[str, str] = {}
     if index is None or not hasattr(index, "playset"):
         return out
+    cached = getattr(index, "_peace_defines", None)
+    if isinstance(cached, dict):
+        return dict(cached)
     for path in index.playset.layered("common/defines", "*.lua"):
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -419,6 +423,10 @@ def defines(index) -> dict[str, str]:
             if name in DEFINES:
                 note = " ".join(note.split())
                 out[name] = " ".join(value.split()) + (f" ({note[:140]})" if note else "")
+    try:
+        index._peace_defines = dict(out)
+    except AttributeError:
+        pass
     return out
 
 
@@ -970,17 +978,37 @@ _HOW = ("id=TAG: another country's wars and holdings; id=rules: every AI desire;
         "with the peace_aims order (the AI bids for you at the conference)")
 
 
-def rules_summary(index, me: str) -> dict:
+def _rules_of(index, me: str) -> tuple[list[str], int]:
+    """(the lines of the rules that name ``me``, how many desires name no country), found once
+    per index and country: every rule's text is searched for tags, and the peace page asked on
+    every pass of the world tree (#928)."""
+    kept = getattr(index, "_peace_named", None)
+    if isinstance(kept, dict) and me in kept:
+        return kept[me]
     all_rules = rules(index)
     known = getattr(index, "tags", None)
     named = [r for r in all_rules if me in _tags_in(r, known)]
     generic = [r for r in all_rules if r.kind == "desire" and not _tags_in(r, known)]
+    lines = [f"{r.kind} {r.name} [{' '.join(r.types)}] "
+             f"{'ai_desire' if r.kind == 'desire' else 'cost x'} {r.value}: "
+             f"{_flat(r.enable, 160)}" for r in named][:20]
+    lines += [f"... {len(named) - 20} more (id=rules, id=costs)"] if len(named) > 20 else []
+    found = (lines, len(generic))
+    if index is not None and hasattr(index, "playset"):       # as rules(): only a real index keeps
+        try:
+            if not isinstance(kept, dict):
+                kept = index._peace_named = {}
+            kept[me] = found
+        except AttributeError:
+            pass
+    return found
+
+
+def rules_summary(index, me: str) -> dict:
+    lines, generic = _rules_of(index, me)
     return {
-        "rules_naming_you": [f"{r.kind} {r.name} [{' '.join(r.types)}] "
-                             f"{'ai_desire' if r.kind == 'desire' else 'cost x'} {r.value}: "
-                             f"{_flat(r.enable, 160)}" for r in named][:20]
-        + ([f"... {len(named) - 20} more (id=rules, id=costs)"] if len(named) > 20 else []),
-        "generic_desires": (f"{len(generic)} desires that name no country (e.g. take_our_cores); "
+        "rules_naming_you": list(lines),
+        "generic_desires": (f"{generic} desires that name no country (e.g. take_our_cores); "
                             "id=rules lists them, id=<rule name> shows one"),
         "how_the_ai_bids": ("each active desire's ai_desire is summed per peace action; 0 or less "
                             "and the AI does not take it. Cost modifiers multiply the price. Your "

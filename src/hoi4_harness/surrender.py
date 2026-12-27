@@ -98,11 +98,16 @@ def system_text(enabled: bool | None = None) -> str:
 
 
 def rules(index) -> tuple[float, int]:
-    """(ratio, months) from the playset's defines; the 1.20 defaults when unreadable."""
+    """(ratio, months) from the playset's defines; the 1.20 defaults when unreadable. Read once
+    per index, as peace.rules is: the peace page asked twice on every pass of the world tree,
+    and each answer read the defines files again (#928)."""
     ratio, months = RATIO, MONTHS
     playset = getattr(index, "playset", None)
     if playset is None:
         return ratio, months
+    cached = getattr(index, "_surrender_rules", None)
+    if isinstance(cached, tuple) and len(cached) == 2:
+        return cached
     pattern = re.compile(r"^\s*(BASE_CONDITIONAL_PEACE_WARESCORE_RATIO|BASE_CONDITIONAL_PEACE_MONTHS)"
                          r"\s*=\s*([\d.]+)", re.M)
     try:
@@ -122,6 +127,10 @@ def rules(index) -> tuple[float, int]:
                     months = int(float(value))
             except ValueError:
                 continue
+    try:
+        index._surrender_rules = (ratio, months)
+    except AttributeError:
+        pass
     return ratio, months
 
 
