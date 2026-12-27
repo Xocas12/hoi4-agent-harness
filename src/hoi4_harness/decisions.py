@@ -231,6 +231,10 @@ def save(run_dir: Path, settings: dict[str, str]) -> Path:
     return Path(run_dir) / SETTINGS_FILE
 
 
+#: the state file's key for the event answers kept across a restart (#827)
+EVENTS_STATE = "event_answers"
+
+
 def load_state(run_dir: Path | None) -> dict:
     """What the file keeps besides the settings (``focus_hold_posted``)."""
     return {k: v for k, v in _read(run_dir).items() if k != "settings"}
@@ -649,9 +653,57 @@ class Desk:
         self._waiting: dict[str, tuple[str, object]] = {}
         self._early: dict[str, object] = {}
         self.prototype_answered: set[str] = set()
+        #: the game date the restored event answers were last kept at (#827): a first line earlier
+        #: than this means a save was loaded while no responder ran, and they do not hold
+        self._events_day = ""
+        #: ``(event id, date)`` of the last firing recorded (#827)
+        self._last_firing: tuple[str, str] | None = None
+        self._restore_events()
 
     def on(self, kind: str) -> bool:
         return self.settings.get(kind) == LLM
+
+    # --- the event answers across a restart (#827) ----------------------------------------------
+
+    def _restore_events(self) -> None:
+        """The event answers an earlier start of this country stored: the game still holds them
+        (the mod's steer rows), so a restarted responder knows them too, records their firings as
+        the LLM's and does not ask about them again."""
+        kept = load_state(self.run_dir).get(EVENTS_STATE)
+        if not isinstance(kept, dict):
+            return
+        def ints(raw) -> dict[str, int]:
+            out = {}
+            for k, v in (raw or {}).items() if isinstance(raw, dict) else ():
+                try:
+                    out[str(k)] = int(v)
+                except (TypeError, ValueError):
+                    continue
+            return out
+        self.answers.update(ints(kept.get("answers")))
+        self.every_time.update(ints(kept.get("every_time")))
+        self.asked_events.update(str(x) for x in kept.get("asked_events") or ())
+        self.asked_after.update(str(x) for x in kept.get("asked_after") or ())
+        self._events_day = str(kept.get("date") or "")
+
+    def _keep_events(self) -> None:
+        """Store the event answers in the run folder's state file, for a restart (#827)."""
+        if self.run_dir is None:
+            return
+        try:
+            _mark_state(self.run_dir, **{EVENTS_STATE: {
+                "date": self.date or self._events_day, "answers": dict(self.answers),
+                "every_time": dict(self.every_time), "asked_events": sorted(self.asked_events),
+                "asked_after": sorted(self.asked_after)}})
+        except OSError:
+            pass
+
+    def _forget_events(self) -> None:
+        self.answers.clear()
+        self.every_time.clear()
+        self.asked_events.clear()
+        self.asked_after.clear()
+
 
     # --- the record ---------------------------------------------------------------------------
 
@@ -696,6 +748,11 @@ class Desk:
                 if "LLMB|" not in line:
                     continue
                 day = log_date(line)
+                if day and self._events_day:
+                    if days_between(self._events_day, day) < -1:    # loaded while none ran (#827)
+                        self._forget_events()
+                        self._keep_events()
+                    self._events_day = ""
                 if day and day != self.date:
                     if self.date and days_between(self.date, day) < -1:
                         self._new_timeline()
@@ -735,10 +792,8 @@ class Desk:
             reset = getattr(route, "reset", None)   # a command route's answers that still waited
             if reset is not None:
                 reset()
-        self.answers.clear()
-        self.every_time.clear()
-        self.asked_events.clear()
-        self.asked_after.clear()
+        self._forget_events()
+        self._keep_events()
         self.diplo.clear()
         self.diplo_seeded = False
         self.mix.clear()
@@ -1000,26 +1055,47 @@ class Desk:
         before = set(self.windows.expected)
         self.windows.feed(lines, self.index)
         unanswered: dict[str, int] = {}
+        fired = False
+        catalog = None
         for line in lines:
             m = _TAKEN.search(line)
             if not m or m["tag"] != self.tag:
                 continue
             ident, n = m["id"], int(m["n"])
+            # one firing can log several option lines (news events): one firing is recorded (#827)
+            firing = (ident, log_date(line) or self.date)
+            if firing == self._last_firing:
+                continue
+            self._last_firing = firing
+            fired = True
+            if catalog is None:
+                catalog = self._event_catalog()
+            known = catalog.get(ident)
+            extra = {"choice": False} if known is not None and len(known.options) < 2 else {}
             posted = self.answers.pop(ident, None)
             if posted is not None:
                 self.record("events", f"{ident}: option {n} taken", event=ident, option=n,
-                            llm=posted, followed=posted == n)
+                            llm=posted, followed=posted == n, **extra)
             else:
                 self.record("events", f"{ident}: option {n} taken by the game's AI (no answer stood)",
-                            event=ident, option=n, llm=None, followed=None)
+                            event=ident, option=n, llm=None, followed=None, **extra)
                 if ident not in self.every_time:
                     unanswered.setdefault(ident, n)
             if ident in self.every_time:
                 self._post_events({ident: self.every_time[ident]}, "answered every time")
+        if fired:
+            self._keep_events()
         if unanswered:
             self.answer_afterwards(unanswered)
         if set(self.windows.expected) - before:
             self.expect_events()
+
+    def _event_catalog(self) -> dict:
+        try:
+            events = self.windows.bind(self.index)
+            return events.catalog if events is not None else {}
+        except Exception:  # noqa: BLE001 - no event files: nothing known about the options
+            return {}
 
     def answer_afterwards(self, taken: dict[str, int]) -> None:
         """Events the game's AI just answered with no answer standing (#667): one question, with
@@ -1047,6 +1123,7 @@ class Desk:
         if not batch:
             return
         self.asked_after.update(batch)
+        self._keep_events()
         parts = []
         for ident, n in batch.items():
             view = events.view(ident) if events is not None else {}
@@ -1077,6 +1154,7 @@ class Desk:
             if not chosen:
                 raise DecisionError("no usable answer")
             self.every_time.update(chosen)
+            self._keep_events()
             return [("events", {"name": "answer_events", "arguments": {"events": chosen}},
                      "for the next firing: " + "; ".join(f"{k}: {v}" for k, v in chosen.items()),
                      chosen)]
@@ -1119,6 +1197,7 @@ class Desk:
         events = self.windows.bind(self.index)
         batch = dict(list(pending.items())[:EVENTS_PER_QUESTION])
         self.asked_events.update(batch)
+        self._keep_events()
         parts = []
         for ident, why in batch.items():
             view = events.view(ident) if events is not None else {}
@@ -1149,6 +1228,7 @@ class Desk:
                         self.every_time[ident] = n
             if not chosen:
                 raise DecisionError("no usable answer")
+            self._keep_events()
             return [("events", {"name": "answer_events", "arguments": {"events": chosen}},
                      "; ".join(f"{k}: {v}" for k, v in chosen.items()), chosen)]
 
@@ -1161,6 +1241,7 @@ class Desk:
         got = self._deliver("events", {"name": "answer_events", "arguments": {"events": chosen}}, why)
         if got is not None and getattr(got, "channel", "") != "plan":
             self.answers.update(chosen)
+            self._keep_events()
 
     # --- the monthly kinds ----------------------------------------------------------------------
 
@@ -1592,6 +1673,7 @@ class Desk:
                 self.expect_events()
         elif kind == "events":
             self.answers.update(value)
+            self._keep_events()
         elif kind == "diplomacy":
             target, action, said = value
             self.diplo[(target, action)] = said
