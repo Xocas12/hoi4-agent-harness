@@ -83,15 +83,15 @@ run yet.
 | A14 | Decision or mission about to time out (`decision_timeout`) | save | wake | `dlc_page` `mission_due` | partial: monthly |
 | A15 | Balance of power timeout (`bop_timeout`) | none | none | BoP range entries only (`dlc_page.LINE_KINDS["bop"]`) | gap |
 | A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | save | note | `dlc_page` `mio_points` | partial |
-| A17 | Idle civilian factories (`free_civilian_factories`) | live | none | mod logs `avail_civ`; the responder path drops it (`tiers.top_bar` only in baked plans) | gap (sensed, not delivered) |
-| A18 | Idle military factories (`free_military_factories`) | save | pull | `production.py` lines | gap for the alert |
-| A19 | Idle dockyards (`free_naval_dockyards`) | save | pull | as A18 | gap for the alert |
+| A17 | Idle civilian factories (`free_civilian_factories`) | live | wake | state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line "civilian factories free N" (#831) | covered |
+| A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
+| A19 | Idle dockyards (`free_naval_dockyards`) | live | wake | state line `avail_doc`; as A18 | covered |
 | A20 | Advisor or law can be picked (`pick_new_idea`) | none | none | hireable advisors are a count only (`modcontext/prompt.py:102`) | gap |
 | A21 | A war goal is available (`available_wargoal`) | save | pull | `diplomacy_claims.py` | partial |
 | A22 | An enemy justifies against us (`enemy_generate_wargoal`) | live | wake | evt 22, `perception._event` | covered |
 | A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | none | evt 22 woken only when we are a side (`perception.py:946`) | gap |
 | A24 | Volunteers arrive or leave (`volunteer_transfer`) | live | wake | `dlc_page.LINE_KINDS` volunteers_* | covered |
-| A25 | Low manpower (`few_manpower`) | live | push | situation tracked numbers (`perception.TRACKED`) | partial: a number, no alert |
+| A25 | Low manpower (`few_manpower`) | live | wake | live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`) | covered (the ratio's denominator is a reading of the define; a live check confirms it) |
 | A26 | Raid or operation short of equipment (`timed_activity_low_equipment`) | none | none | - | gap |
 | A27 | Focus blocked (`blocked_national_focus`) | save | none | focus desk drops a focus whose `available` fails on the save (`#615`) | gap for the alert |
 | A28 | Naval combat under way (`naval_combat`) | save | wake | `navy_page.detect` `naval_battle` | partial: monthly |
@@ -107,7 +107,7 @@ run yet.
 | A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: monthly |
 | A39 | Exiled units (`exiled_units`) | live | wake | `dlc_page` `exiled` | covered |
 | A40 | Foreign influence: coup staged, party boosted against us (`external_influences`) | none | none | coup only after success (`dlc_page` `coup`) | gap |
-| A41 | Lack of resources (`lack_of_resources`) | live | pull | weekly `res` lines (`mod/.../llm_bridge_observe.txt:46`), `you/now.md` past the pushed lines | partial: not pushed |
+| A41 | Lack of resources (`lack_of_resources`) | live | wake | daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line "SHORT OF oil -12" | covered |
 | A42 | Diplomatic actions paused (`paused_diplomatic_actions`) | none | none | - | gap |
 | A43 | High resistance (`resistance`) | save | wake | `dlc_page` `resistance` | partial: monthly |
 | A44 | Outdated equipment (`outdated_equipment`) | none | none | - | gap |
@@ -117,14 +117,14 @@ run yet.
 | A48 | Border conflict (`border_conflict`) | none | none | - | gap |
 | A49 | At war (`is_at_war`) | live | push | war ledger (`war_ledger.py`) | covered |
 | A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | none | none | volunteers only | gap |
-| A51 | Not enough garrison (`not_enough_garrison`) | live | pull | weekly `garrison` line, `you/now.md` | partial: not pushed |
+| A51 | Not enough garrison (`not_enough_garrison`) | live | push | daily `gneed_k` (`garrison_manpower_need`) on the Factories line (#831) | partial: the need is pushed; the shortfall the alert names has no script variable |
 | A52 | A doctrine can be unlocked (`doctrine_unlock`) | save | pull | XP `world.read_xp`, doctrines view | partial |
 | A53 | Officer corps spirit or advisor available (`officer_corps`) | none | none | - | gap |
 | A54 | Raid available / launchable (`raid_available`, `raid_launchable`) | save | pull | `projects_raids.py` raids view | partial |
 | A55 | Raid detected against us (`raid_detected`) | save | pull | raids view | gap for the alert |
 | A56 | Our raid completed (`raid_completed`) | save | pull | raids view | partial |
 | A57 | We got raided (`got_raided`) | save | pull | raids view | gap for the alert |
-| A58 | Out of fuel: army, air, navy (`out_of_fuel`) | none | none | fuel stock save only (`world_full.read_economy`) | gap |
+| A58 | Out of fuel: army, air, navy (`out_of_fuel`) | live | wake | daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer) | covered (the country's stock stands in for each army's) |
 | A59 | Admiral missing at a naval HQ (`headquarter_admiral`) | none | none | - | gap |
 | A60 | Lack of power, energy (`lack_of_power`, Gotterdammerung) | none | none | - | gap |
 | A61 | Faction can pick a goal (`faction_can_select_goal`) | save | pull | `faction_detail.py` | partial |
@@ -181,16 +181,16 @@ run yet.
 | C5 | War support breakdown | live | push | `wsb`, `wsc`, `wsv` (`render._ws_detail`) | partial: maluses only |
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |
-| C8 | Civilian factory use (consumer goods, trade, construction, free) | live | none | `avail_civ` logged, dropped on the responder path | gap |
-| C9 | Fuel stock, capacity, gain | live | pull | `fuel_k` parsed by `live_front` only; save `fuel_status` in economy view | partial |
-| C10 | Command power and daily gain | live | pull | `cp` dropped; save `read_economy` | partial |
-| C11 | Army, navy, air experience | save | pull | `world.read_xp` | partial: monthly |
-| C12 | Convoys | live | pull | dropped live; save economy view | partial |
+| C8 | Civilian factory use (consumer goods, trade, construction, free) | live | push | Factories line: free (`avail_civ`) and free for a new construction (`civp`) (#831) | partial: consumer goods and the trade split have no script variable |
+| C9 | Fuel stock, capacity, gain | live | push | Factories line "fuel Nk of Mk (r%, +x.xk/day)" from `fuel_k`, `max_fuel_k`, `fuelr` (#831) | covered |
+| C10 | Command power and daily gain | live | push | Factories line "command power N (+x/day)" from `cp`, `cpg` (`command_power_daily`) (#831) | covered |
+| C11 | Army, navy, air experience | live | push | Factories line "experience army, navy, air" from `xpa`, `xpn`, `xpr` (#831) | covered |
+| C12 | Convoys | live | push | Factories line "convoys N" from `convoys` (#831) | covered |
 | C13 | Nuclear bombs held | save | pull | `projects_raids.py` nukes view | partial (nukes agent) |
-| C14 | World tension | live | pull | weekly `tension` | partial |
+| C14 | World tension | live | push | Factories line "world tension N%" from daily `tension` (`global.threat`) (#831) | covered |
 | C15 | Date and speed | live | push | INDEX header | covered |
-| C16 | Resource shortfall icon | live | pull | `res` net weekly | partial |
-| C17 | Casualties (ledger shortcut) | live | none | `cas_k` dropped | gap |
+| C16 | Resource shortfall icon | live | wake | as A41 | covered |
+| C17 | Casualties (ledger shortcut) | live | push | Factories line "casualties Nk" from `cas_k` (#831) | covered |
 
 ## D. Map, tooltips: own country and the world map
 

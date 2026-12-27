@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from .. import game_calendar
+from .. import game_calendar, topbar_alerts
 from ..paths import find_in_game_dir
 from ..types import (
     ActionCall,
@@ -130,6 +130,10 @@ FIELDS = {
     "wsv": ("ws_convoys", lambda v: float(v) / 100.0),
     "mpdep_k": ("manpower_deploying", lambda v: round(float(v) * 1000)),
     "dep_k": ("army_manpower_k", float),
+    # The fuel stock and the convoys of the top bar (perception package P1, #831): logged since
+    # the live front tier, read here only now. An older mod's line leaves them unknown.
+    "fuel_k": ("fuel", lambda v: float(v) * 1000),
+    "convoys": ("convoys", lambda v: int(float(v))),
 }
 
 #: How much of the log's start identifies it: a session's first line carries
@@ -152,8 +156,8 @@ TREND_FIELDS = ("manpower", "surrender_progress")
 NOT_EMITTED = [
     "research", "production", "construction", "fronts", "wars", "national_focus",
     "completed_focuses",
-    # No LLMB line carries the fuel stockpile or the convoy count: unread, not zero (the
-    # overnight campaign's brief said "fuel 0" for a Germany holding 408k, 2026-11-22).
+    # Unread until a state line carries fuel_k / convoys (an older mod's does not): unknown, not
+    # zero (the overnight campaign's brief said "fuel 0" for a Germany holding 408k, 2026-11-22).
     "fuel", "convoys",
     # Hybrid control: the mod raises flags but reports only posture changes, as
     # events. Posture becomes known the first time one arrives.
@@ -578,6 +582,10 @@ class LogTailAdapter(GameAdapter):
             if kind == "state":
                 _manpower(state, fields)
             if kind == "state":
+                # The rest of the top bar (fuel capacity and change, command power, casualties,
+                # idle factories, tension, shortfalls, experience): topbar_alerts.py, #831.
+                state.raw["topbar"] = topbar_alerts.update(state.raw.get("topbar"), fields,
+                                                           state.date)
                 self._pp_trend(state)
                 self._trends(state)
                 if fields.get("ai") in ("0", "1"):
