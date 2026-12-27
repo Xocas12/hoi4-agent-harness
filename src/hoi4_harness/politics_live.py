@@ -497,11 +497,13 @@ def _nonce(name: str) -> str:
     return "l" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:10]
 
 
-def _answering(name: str, guard: str, body: str) -> list[str]:
-    """One effect that answers the mailbox: 2 unless the guard holds, then 1 and the click marker."""
+def _answering(name: str, guard: str, body: str, before: str = "", after: str = "") -> list[str]:
+    """One effect that answers the mailbox: 2 unless the guard holds, then 1 and the click marker.
+    ``before``/``after``: effects around the ``if`` (a price the guard reads, #487)."""
     return [f"{name} = {{", "\tset_variable = { llmb_mb_ok = 2 }",
+            *([f"\t{before}"] if before else []),
             f"\tif = {{ limit = {{ {guard or 'always = yes'} }} {body} set_variable = {{ llmb_mb_ok = 1 }} "
-            f'log = "LLMB|v5|click|{_nonce(name)}" }}', "}", ""]
+            f'log = "LLMB|v5|click|{_nonce(name)}" }}', *([f"\t{after}"] if after else []), "}", ""]
 
 
 def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
@@ -542,7 +544,7 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
                  f"{slot_trigger(slot)} = {{",
                  f"\tNOT = {{ count_triggers = {{ amount = {cap}",
                  *[f"\t\thas_idea = {t}" for t in sorted(by_slot[slot])], "\t} }", "}", ""]
-    defined = {slot_trigger(s) for s in slot_free}
+    defined = {slot_trigger(s) for s in slot_free} | set(policy_effects.advisor_price_effects(by_slot))
     checker_snapshot = mod_docs.load_snapshot()
 
     def unknown(text: str) -> list[str]:
@@ -553,6 +555,7 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
     eff = list(head)
     left_out: list[str] = []
     default_cost: dict = {}
+    priced: set[str] = set()
     for char in sorted(roles):
         for r in roles[char]:
             token = r.token
@@ -565,16 +568,21 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
             conds = conditions.get((char, r.slot, token)) or {}
             # allowed is left out: only a country it holds for outright gets a leaf (own_advisors)
             refused, guard, body = policy_effects.advisor_guard(char, token, float(cost or 0), conds,
-                                                               slot_free.get(r.slot), with_allowed=False)
+                                                               slot_free.get(r.slot), with_allowed=False,
+                                                               slot=r.slot)
             if refused:
                 left_out.append(f"{token}: {refused}")
                 continue
+            before = policy_effects.advisor_price(r.slot, float(cost or 0))[0]
             words = unknown(f"if = {{ limit = {{ {guard} }} {body} }}")
             if words:
                 left_out.append(f"{token}: its conditions use {', '.join(words)}, which the game's "
                                 "documentation does not list")
                 continue
-            eff += _answering(hire_effect(token), guard, body)
+            if before:
+                priced.add(r.slot)
+            eff += _answering(hire_effect(token), guard, body, before,
+                              policy_effects.advisor_clear() if before else "")
             if r.can_be_fired:
                 eff += _answering(fire_effect(token), f"has_idea = {token}", f"deactivate_advisor = {token}")
     known = doctrines(index)
@@ -595,6 +603,9 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
                             "documentation does not list")
             continue
         eff += _answering(doctrine_effect(ident), guard, body)
+    # The price of a hire in each slot: base cost times one plus the slot's cost factor (#487).
+    for name, body in policy_effects.advisor_price_effects(priced).items():
+        eff += [f"{name} = {{", f"\t{body}", "}", ""]
     eff += ["# Left out (plan-only):", *[f"# {line}" for line in left_out], ""]
     return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
 

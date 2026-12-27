@@ -829,7 +829,7 @@ class ConsoleChannel:
         plan = policy_effects.plan_advisor(advisor, char, role.token, cost, by_role[0], country,
                                            effect_command=self.config.effect_command,
                                            console=self.transport != "inbox",
-                                           dlcs=index.playset.dlcs, slot_free=free)
+                                           dlcs=index.playset.dlcs, slot_free=free, slot=role.slot)
         if not plan.executable:
             raise Refused(f"{advisor} cannot be hired faithfully: {plan.reason}")
         return self._marked(call, plan.nonce, plan.line, plan.done, plan.unchecked)
