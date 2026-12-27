@@ -1273,7 +1273,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_command=front_command, front_pair=front_pair,
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
-                          profile=profile, base_ai=_base_name(mods))
+                          profile=profile, base_ai=_base_name(mods),
+                          command_dll=_command_link(args, run_dir, user, say) is not None)
     responder.clock_sweep = held.sweep
     from .responder import GATHER_WAR_ENV, gather_from_env
 

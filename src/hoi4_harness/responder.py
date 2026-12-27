@@ -652,6 +652,7 @@ class Responder:
                  front_command: Callable[[dict], object] | None = None,
                  front_pair: bool = True, front_no_route: str | None = None,
                  split_roles=(), slots=None, profile=None, base_ai: str | None = None,
+                 command_dll: bool | None = None,
                  urgent_hold=None):
         self.tag = tag.upper()
         #: pace.PacedHold of the urgent lane (#761), on the same budget as ``clock_hold``. With
@@ -662,6 +663,9 @@ class Responder:
         #: control_profile.Profile (#641): what the LLM runs and what the game's AI runs alone.
         #: None: every order is offered, as before profiles.
         self.profile = profile
+        #: Whether this session has the command DLL (#892): the prompt names a command route only
+        #: where one is in force. None: not known (every level as the profile writes it).
+        self.command_dll = command_dll
         #: What runs underneath ("Expert AI 5.0"), for the prompt; None: the game's AI.
         self.base_ai = base_ai
         #: multi_llm.ModelSlots (#576): the session's model slots, shared by every LLM country's
@@ -1066,7 +1070,8 @@ class Responder:
         extra = f"\n\nBefore the game the person told you:\n{self.instructions}" if self.instructions else ""
         profile = getattr(self, "profile", None)
         if profile is not None:
-            extra = f"\n\n{profile.prompt_text(getattr(self, 'base_ai', None))}" + extra
+            who = profile.prompt_text(getattr(self, "base_ai", None), getattr(self, "command_dll", None))
+            extra = f"\n\n{who}" + extra
         brief = brief_block(self.brief)
         extra += f"\n\n{brief}" if brief else ""
         return common + body + extra
