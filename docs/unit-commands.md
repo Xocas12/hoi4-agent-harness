@@ -255,6 +255,17 @@ The marches the live run had refused were taken from the save that run started o
 refuses them changes during play. Not yet tested: the order the AI gave the division that hour,
 who controls the destination by then, and whether it can still be reached over land.
 
+
+**The same-hour probe (#833).** Set `HOI4_PROBE_805` to a folder for a rig run. Then a march the game
+refuses asks for an autosave (`CAutosave`) and keeps a copy, `refusal-<hour>-<division>.hoi4`, with a
+JSON sidecar naming the refused division and the divisions taken in the same pass. It takes at most
+4 copies a run, 24 game hours apart. `python -m hoi4_harness.micro.probe805 <folder> GER` compares
+refused and taken divisions in each copy: the fields of the division block, a few of their values
+(`move_priority`, supply, movement, organisation), the army and the plan types the division is
+scheduled in, and the side it is on in a land battle. Nothing of the save's header is printed. In
+the bench's start save, 115 of 127 GER divisions read `move_priority=front_order` and one
+`ai_player_order`, so the value at the moment of a refusal is the first thing to look at.
+
 ## The crash, read offline (#537)
 
 From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
