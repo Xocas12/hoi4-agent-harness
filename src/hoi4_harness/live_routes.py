@@ -78,9 +78,17 @@ HIDDEN: dict[str, Hidden] = {
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
+    "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
+                           "research=command with --command-dll); steer_research asks the AI"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},
+    # #1075: no effect does it at a player's cost; the command DLL's intelligence route does
+    **{k: Hidden("only the command DLL carries it (the intelligence screen's own command: "
+                 "intelligence=command with --command-dll), and this game has no such route")
+       for k in ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
+                 "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
+                 "cancel_operation")},
 }
 
 #: The op name of a kind a command route carries in this process (:func:`carry_by_command`).
@@ -94,6 +102,22 @@ def carry_by_command(kinds) -> None:
     baked.Delivery.deliver hands them to the route."""
     with _LOCK:
         _COMMAND.update(kinds)
+
+
+#: Kinds a command route has made pointless while it works, with the reason (#1075: the steers of
+#: an AI module that is held).
+_REPLACED: dict[str, Hidden] = {}
+
+
+def replace_by_command(kinds, reason: str | None) -> None:
+    """``kinds`` are not offered while a command route does their work, for ``reason``; None
+    brings them back."""
+    with _LOCK:
+        for kind in kinds:
+            if reason is None:
+                _REPLACED.pop(kind, None)
+            else:
+                _REPLACED[kind] = Hidden(reason)
 
 
 class RouteConflict(ValueError):
@@ -164,6 +188,8 @@ DEFAULT = Hidden("no live route yet")
 def route(kind: str) -> Live | Hidden:
     if str(kind) in _COMMAND:
         return Live(COMMAND_OP)
+    if str(kind) in _REPLACED:
+        return _REPLACED[str(kind)]
     return routes().get(str(kind), DEFAULT)
 
 

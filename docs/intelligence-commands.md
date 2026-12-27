@@ -36,6 +36,75 @@ tests on, since they carry handles.
 An operative, a recruit on offer and a running operation are handles `{type, id}`; the save writes
 `id={ id=7372 type=4713 }`. Type 4713 for all three in the saves read.
 
+## The orders (#1075, #1076)
+
+At `intelligence=command`, with the command DLL and `--command-route intelligence-unproven` until
+the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
+
+| Order | Command |
+| --- | --- |
+| `run_agency` found, cancel_founding, queue_upgrade, unqueue_upgrade, cancel_upgrade, become_spy_master | the creation, upgrade and spy master commands |
+| `hire_operative`, `dismiss_operative` | `CRecruitOperativeCommand`, `CDismissOperativeCommand` |
+| `set_operative_mission` | `CSetOperativeMissionCommand` |
+| `run_decryption` start, stop, use | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` |
+| `prepare_operation` | `CCreateOperationCommand`, then one `CReserveOperativeForOperationCommand` per operative |
+| `crew_operation` | `CReserveOperativeForOperationCommand` |
+| `launch_operation`, `cancel_operation` | `CLaunchOperationCommand`, `CDeleteOperationCommand` |
+
+Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
+another save and answers with what that one shows. An order the next save does not show is reported
+as not done. The game charges its own costs: nothing is set by script.
+
+The commands check less than the screen: the recruit command does not ask for a free slot, the
+mission command does not ask whether the state is a fit one. The screen's reasons
+(`OPERATIVE_INVALID_MISSION_REASON_*`) are written by one function per mission, and `spy_plan.py`
+follows those:
+
+| Mission | The screen asks | Read at |
+| --- | --- | --- |
+| build intel network | the state's controller is no ally; a victory point of 15 or more in it (`INTEL_NETWORK_MIN_VP_TO_TARGET`), or it is the capital of its controller or of a country with a core on it | 0x19e9870, 0x19e9c30 |
+| boost ideology, propaganda | the same, and a network of ours there; 1% national coverage of that part of it | 0x19e77a0, 0x19eeae0 |
+| boost ideology | our ruling ideology, or the rule `can_boost_other_ideologies` | 0xd81450 |
+| counter intelligence | ourselves or an ally | 0x19ec2f0 |
+| control trade | not ourselves, not an enemy | 0x19eaf80 |
+| diplomatic pressure | the same, and not a member of a faction we fight | 0x19edd80 |
+| root out resistance | we control the state and resistance is active there | 0x19f0510 |
+
+Checked against real saves: of the 153 missions the game's own AI had running in three rig saves
+(1941, 1942, 1944), the reading allows 152. The other is a network in a state with no large city
+that is not a capital in that save; why it stands is not known. Not checked before posting, because the save does not write it: the 1%
+coverage. Two rules are the harness's own, not read from the
+screen's code: the quiet network needs a network of ours in the state, and an operative who is
+captured, in hiding, on an operation or being dismissed takes no new mission.
+
+**Operations (#1076, `spy_ops.py`).** The order of things is the screen's: preparing starts the
+civilian factory work and collects the equipment; operatives can be assigned from then on; launch
+when all is there; one that has started cannot be cancelled. `prepare_operation` creates the
+operation, finds its id in the next save and then fills its slots, so it takes three saves. The
+reserve command says nothing when it fails: an operative the last save does not show in its slot is
+reported as not assigned, and `crew_operation` tries again.
+
+| Checked in the save before posting | The game asks it too, at |
+| --- | --- |
+| the operation is one of the country's and may aim at the target (`allowed`, `visible`) | 0x1231870, 0xad39f0 |
+| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength` | 0xad3820 |
+| enough operatives: at most one more than the country employs | 0xad3820 |
+| the tokens (`required_tokens`), and a target state with active resistance where the operation asks for one | the operation's file |
+| for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |
+
+An operation's script conditions (`available`, `requirements`) and its equipment at launch are left
+to the game's own check, whose no is passed on. Not covered: moving an operation to another target
+(`CSetOperationTargetCommand`), the equipment priority, and switching auto launch or repeat after
+the start. Against real saves: both operations GER had in the 1941 rig save pass these checks.
+
+**The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:
+its operations with their crew, id and what they still lack; the upgrades it can queue now; and with
+`id=TAG` the network by state, the states where a first network can start, the states with active
+resistance, and every operation split into those it can prepare against that country now (operatives,
+network, days, equipment, risk and bonus chance) and those it cannot yet, with the reason. The
+split is made by the checks the orders make. The chances are the operation file's own numbers;
+traits and upgrades change them on the screen, and the save does not write the result.
+
 ## Fields that point at game objects
 
 Some fields hold a pointer: the state of a mission, the province of an operation, an agency
@@ -91,6 +160,11 @@ What the hold does not stop: the game's own rules. Operatives can still be caugh
 freed; an operation is still removed after `NUM_DAYS_BEFORE_REMOVING_PREPARED_OPERATIONS` (60
 days) ready and not launched; events and decisions still act. Becoming spy master is not in these
 four modules.
+
+**Who keeps it.** `spycmd.Holder` asks for 300 seconds and again every 60 while the harness runs.
+While it stands, `steer_intelligence`, `spy_mission`, `spy_operation`, `agency_upgrade`,
+`decrypt_cipher` and `recruit_operative` are not offered, since the AI they steer does not run;
+when it is lost they come back, and an order's answer says that the AI may change what it did.
 
 Not shown from the file, and so what a rig run settles: that no other code moves a held country's
 operatives, and that skipping the two update slots leaves the modules fit to resume.

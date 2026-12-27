@@ -11,7 +11,8 @@ tooltips break down, the days left on each research slot, the officer corps, and
   ``points_factor`` (the daily research points at the save's speed: measured on two autosaves 30
   days apart, 12-27, the points grew by 30 x the factor within a few percent) and the
   technology's ``research_points`` so far; its cost is ``research_cost`` x ``BASE_TECH_COST``
-  (110, ``common/defines/00_defines.lua``; a researched technology holds exactly that many points).
+  (110, ``common/defines/00_defines.lua``; a researched technology holds exactly that many points),
+  more while it is ahead of its time (tech_view.points_needed).
   So the days left are an estimate at the save's speed, as the screen's are at today's.
 * ``officer_corps``: the army, navy and air experience (live from the mod's ``xp`` line, the daily
   gain from the save's ``experience_status``), the grand doctrines with each sub-doctrine track's
@@ -28,7 +29,6 @@ experience pools.
 
 from __future__ import annotations
 
-import math
 import re
 import threading
 
@@ -58,8 +58,6 @@ MODIFIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                   "naval_damage_factor", "navy_org_factor", "naval_speed_factor", "experience_gain_navy")),
     ("occupation", ("resistance_growth", "compliance_growth")),
 )
-#: ``common/defines/00_defines.lua`` NTechnology BASE_TECH_COST (1.20).
-BASE_TECH_COST = 110
 #: The idea_tags types of the officer corps' spirits (common/idea_tags/00_idea.txt).
 SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
 XP = ("army", "navy", "air")
@@ -273,36 +271,35 @@ def _save_date(text: str) -> str | None:
 
 
 def research_slots(scan: S.SaveScan, index, tag: str) -> list[dict]:
-    """Each research slot as the screen shows it: the technology, its progress and the days left at
-    the save's speed; an empty slot as such."""
-    from .tech_view import tree
+    """Each research slot as the screen shows it, in its order, from 1: the technology, its progress
+    and the days left at the save's speed, the ahead-of-time penalty counted; an empty slot as such."""
+    from . import tech_view
+    from .deskcmd import _country
 
     block = scan.country(tag, "technology") or {}
-    slots = block.get("slots") if isinstance(block.get("slots"), dict) else {}
     entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
-    techs = S.cached(index, "tech_tree", tree) if index is not None else {}
+    techs = S.cached(index, "tech_tree", tech_view.tree) if index is not None else {}
+    date = _save_date(scan.text)
     out = []
-    for tech, raw in slots.items():
-        for one in S.items(raw) if not isinstance(raw, dict) or "_items" in raw else [raw]:
-            if not isinstance(one, dict):
-                continue
-            if tech == "empty":
-                out.append({"slot": "empty", "saved_points": round(S.num(one.get("points")), 1)})
-                continue
-            row: dict = {"technology": tech,
-                         "name": S.clean(S.name_of(index, tech, tech)) if index is not None else tech}
-            factor = S.num(one.get("points_factor"))
-            done = S.num((entries.get(tech) or {}).get("research_points")) if isinstance(
-                entries.get(tech), dict) else 0.0
-            cost = (techs.get(tech) or {}).get("cost")
+    for one in tech_view.slots(block, scan.text, _country(scan.text, tag)):
+        if one.get("empty"):
+            out.append({"slot": one["slot"], "empty": True, "saved_points": one["saved_points"]})
+            continue
+        tech, factor, done = one["technology"], one["points_per_day"], one["points"]
+        row: dict = {"slot": one["slot"], "technology": tech,
+                     "name": S.clean(S.name_of(index, tech, tech)) if index is not None else tech}
+        if factor > 0:
+            row["points_per_day"] = round(factor, 2)
+        spec = techs.get(tech) or {}
+        if spec.get("cost"):
+            entry = entries.get(tech) if isinstance(entries.get(tech), dict) else {}
+            ahead = (tech_view.days_ahead(spec.get("year"), date)
+                     - 365 * S.num(entry.get("ahead_reduction")))
+            need = tech_view.points_needed(spec["cost"], ahead)
+            row["progress_pct"] = round(100 * min(1.0, done / need))
             if factor > 0:
-                row["points_per_day"] = round(factor, 2)
-            if cost:
-                total = float(cost) * BASE_TECH_COST
-                row["progress_pct"] = round(100 * min(1.0, done / total)) if total else None
-                if factor > 0:
-                    row["days_left"] = max(0, math.ceil((total - done) / factor))
-            out.append({k: v for k, v in row.items() if v is not None})
+                row["days_left"] = tech_view.days_left(spec["cost"], ahead, done, factor)
+        out.append(row)
     return out
 
 
@@ -323,6 +320,79 @@ def _doctrines(scan: S.SaveScan, index, tag: str) -> list[dict]:
                                 if index is not None else t["sub_doctrine"],
                                 "mastery": t["mastery"], "rewards": t["rewards"]} for t in folder["tracks"]]})
     return out
+
+
+def _held_folders(scan: S.SaveScan, tag: str) -> dict[str, tuple[str, list[str | None]]] | None:
+    """folder -> (its grand doctrine, the sub-doctrine of each track in order, None for an empty
+    one), from the save's ``doctrine.countries`` entry of the country; None when the save has no
+    entry for it."""
+    from .world_full import _dig, _items
+
+    top = scan.top("doctrine")
+    try:
+        position = scan.order().index(tag) + 1
+    except ValueError:
+        return None
+    countries = _items(_dig(top, "countries")) if isinstance(top, dict) else []
+    if position >= len(countries) or not isinstance(countries[position], dict):
+        return None
+    out: dict[str, tuple[str, list[str | None]]] = {}
+    for folder in _items(countries[position].get("folder")):
+        if isinstance(folder, dict) and folder.get("folder") and folder.get("grand_doctrine"):
+            tracks = [str(t.get("sub_doctrine")) if isinstance(t, dict) and t.get("sub_doctrine")
+                      else None for t in _items(folder.get("tracks"))]
+            out[str(folder["folder"])] = (str(folder["grand_doctrine"]), tracks)
+    return out
+
+
+def doctrine_unlock(scan: S.SaveScan, index, tag: str, xp: dict) -> str | None:
+    """The alert strip's ``doctrine_unlock`` icon in the game's words (#1139, row A52;
+    localisation alert_doctrine_unlock_*): the doctrines whose ``xp_cost`` the pool covers, in a
+    folder with no grand doctrine yet or an empty track of a held grand doctrine, none of its xor
+    set held. Cost reductions are not applied (never cheaper than the screen); a doctrine, or its
+    folder, with conditions beyond ``always = yes`` is named with "(its conditions not checked)"."""
+    if index is None:
+        return None
+    from .baked_effects import doctrine_folders, doctrines
+
+    known = doctrines(index)
+    held = _held_folders(scan, tag)
+    if held is None or not known:
+        return None
+    folders = doctrine_folders(index)
+    have = {g for g, _t in held.values()} | {s for _g, t in held.values() for s in t if s}
+    open_tracks = set()
+    for grand, tracks in held.values():
+        names = known.get(grand, {}).get("tracks") or []
+        for i, track in enumerate(names):
+            if i >= len(tracks) or tracks[i] is None:
+                open_tracks.add(track)
+
+    def plain(text) -> bool:
+        return not text or text == "always = yes"
+
+    found = []
+    for ident, d in sorted(known.items()):
+        pool = (xp.get(d["xp"]) or {}).get("now")
+        if ident in have or pool is None or d["cost"] > pool + 1e-6:
+            continue
+        if set(d.get("xor") or ()) & have:
+            continue
+        if d["kind"] == "grand":
+            if not d.get("folder") or d["folder"] in held:
+                continue
+            checked = plain(folders.get(d["folder"]))
+        else:
+            if not set(d.get("tracks") or ()) & open_tracks:
+                continue
+            checked = True
+        checked = checked and plain(d.get("visible")) and plain(d.get("available"))
+        name = S.clean(S.name_of(index, ident, ident))
+        found.append(f"{name} ({d['cost']:g} {d['xp']} experience"
+                     + ("" if checked else "; its conditions not checked") + ")")
+    if not found:
+        return None
+    return "Doctrines available: you can unlock new doctrines: " + ", ".join(found)
 
 
 def _spirit_categories(index) -> dict[str, str]:
@@ -409,10 +479,33 @@ def modifiers_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     elif ident:
         return {"error": f"no category {ident!r}: {', '.join(c for c, _t in MODIFIERS)}"}
     shown = {c: {k: v for k, v in values.items() if v} for c, values in cats.items()}
-    return {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
-            "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
-                    "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
-                    "are left out. Which idea gives what: view spirits."}
+    out = {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
+           "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
+                   "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
+                   "are left out. Which idea gives what: view spirits."}
+    if "politics" in cats:
+        out.update(_politics_sources(ctx, me, cats["politics"]))
+    return out
+
+
+def _politics_sources(ctx: hooks.ViewContext, me: str, totals: dict[str, float]) -> dict:
+    """The political power and stability tooltips' lists of sources (#1135), when they add up."""
+    from . import pp_sources
+
+    scan = S.of(ctx)
+    if not scan.text:
+        return {}
+    country = getattr(ctx.world, "countries", {}).get(me) if ctx.world is not None else None
+    sources = pp_sources.held_sources(scan, ctx.index, me, getattr(country, "dynamic", None))
+    found = pp_sources.breakdown(totals, sources)
+    if not found:
+        return {}
+    return {"sources": found, "sources_save_date": _save_date(scan.text),
+            "sources_note": "political power and stability by source, rebuilt from the laws, "
+                            "spirits, advisors and leader traits the save holds and what each does "
+                            "in the playset's files; a list is shown only when it adds up to the "
+                            f"live total within {pp_sources.TOLERANCE}, otherwise the total stands "
+                            "alone, marked incomplete, with the part nothing in the save explains"}
 
 
 @hooks.view("research_slots", "your research slots: each technology with its progress, points a day "
@@ -428,7 +521,8 @@ def research_slots_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     return {"view": "research_slots", "country": me, "save_date": _save_date(scan.text),
             "slots": research_slots(scan, ctx.index, me),
             "note": "days_left: (cost - points so far) / points a day at the save's research speed; a "
-                    "bonus applied since changes it"}
+                    "bonus applied since changes it, and one ahead of its time needs less each day. slot: "
+                    "the number set_research takes, where your game carries it"}
 
 
 @hooks.view("officer_corps", "your officer corps: army, navy and air experience (live) with the daily "
@@ -447,6 +541,9 @@ def officer_corps_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
         out["save_date"] = _save_date(scan.text)
         out["doctrines"] = _doctrines(scan, ctx.index, me)
         out["spirits"] = officer_spirits(scan, ctx.index, me)
+        strip = doctrine_unlock(scan, ctx.index, me, out["experience"])
+        if strip:
+            out["alert_strip"] = [strip]
     out["note"] = ("experience buys doctrines and officer-corps spirits; mastery grows on each "
                    "sub-doctrine track and unlocks its rewards. Generals and admirals: view officers.")
     return out

@@ -668,6 +668,9 @@ class Session:
         if self.vanilla:
             dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
                            encoding="utf-8")
+            # and the bridge no longer names the person's mods as dependencies (#1071): a game
+            # that loads none of them must not be told the bridge needs them
+            live.declare_load_order(self.user_dir)
             # prepare built the playset files for the person's own mods; this game runs vanilla
             # (#332), so they are built again for it.
             line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
@@ -692,6 +695,9 @@ class Session:
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
+             # the panel's connection line (connection.py): a country with the live channel is
+             # connected only once its channel is ready
+             "live_channel": bool(self.live_channel),
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "clock_hold": self.clock_hold, "pause": self.pause,
              "user_dir": str(self.user_dir),
@@ -876,6 +882,10 @@ class Session:
             self.game_pids.reset()
             return
 
+        from . import start_answers
+
+        # no earlier session's start answers are read as this one's (#915)
+        start_answers.clear(self.dir / tag.lower() for tag in self.ais)
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1036,6 +1046,25 @@ class Session:
             self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
+
+    def compile_start_answers(self) -> None:
+        """#915: the start answers the desks have by now into the files the game reads at launch,
+        waiting at most start_answers.WAIT_S for countries still answering. Only countries whose
+        desk asks them (it wrote start_answers.json before its chat opened). Any other arm only
+        removes an earlier session's files, so they never steer a game-AI run."""
+        if not self.launch_game:
+            return
+        from . import start_answers
+
+        dirs = {tag: self.dir / tag.lower() for tag in self.responders
+                if self.arm == "llm" and (self.dir / tag.lower() / start_answers.FILE).exists()}
+        try:
+            line = start_answers.compile_for_launch(self.mod_dir, dirs, clock=self.clock,
+                                                    sleep=self.sleep)
+            if dirs:
+                self.out(line)
+        except Exception as exc:  # noqa: BLE001 - the launch goes ahead with the plan as it was
+            self.out(f"start answers: not written ({type(exc).__name__}: {exc}); they go live")
 
     def game_args(self) -> tuple[str, ...]:
         """The game's command line: with --continue-save, the game's own "load the last save"."""
@@ -1243,9 +1272,54 @@ class Session:
         while not self.running() and time.time() - started < 120:
             self.check_responders()
             sleep(1.0)                             # the game takes a moment to appear
+        watch = self.quit_watch()
+        seen = False
         while self.running():
+            seen = True
             self.check_responders()
+            watch.poll()
+            self.check_connection()
             sleep(poll)
+        if seen:
+            watch.ended()
+
+    def quit_watch(self):
+        """What the game does after the person may have quit (quit_watch): through the command
+        DLL when this session has one, else only the time it closed."""
+        from . import quit_watch
+
+        probe = None
+        if self.command_dll is not None:
+            probe = quit_watch.dll_probe(self.game_pids.live, self.command_dll)
+        return quit_watch.QuitWatch(self.out, probe, self.dir / "quit_watch.jsonl")
+
+    def check_connection(self) -> None:
+        """Say in this window when an LLM country has not connected (#1071: a KaiserreduX game
+        ran 22 game days with neither connected, and nothing said so), and say it once more when
+        they all have. Only a change is printed."""
+        watch = getattr(self, "_connection", None)
+        if watch is None:
+            from .connection import Watch
+
+            try:
+                watch = Watch.for_session(self.dir, every=0.0) or False
+            except Exception:  # noqa: BLE001 - the game goes on without the line
+                watch = False
+            self._connection, self._connection_said = watch, None
+        if not watch:
+            return
+        try:
+            line = watch.line()
+        except Exception:  # noqa: BLE001
+            return
+        key = re.sub(r"\d+", "#", line) if line else None     # not again for each game day
+        if key == self._connection_said:
+            return
+        if line:
+            self.out(line)
+        elif self._connection_said:
+            self.out("The AI countries are connected: their orders reach the game.")
+        self._connection_said = key
 
     def check_responders(self) -> None:
         """The watchdog's poll (responder_watch); never stops the wait."""
@@ -1398,6 +1472,7 @@ class Session:
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
+            self.compile_start_answers()
             self.launch()
             self.played = self.launch_game
             if self.launch_game:

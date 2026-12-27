@@ -17,6 +17,9 @@ DOC = Path(__file__).resolve().parent.parent / "docs" / "perception-coverage.md"
 ROW = re.compile(r"^\| [A-G]\d+ \|")
 
 
+CELL = re.compile(r"\|(?=(?:[^`]*`[^`]*`)*[^`]*$)")
+
+
 def status(cell: str) -> str:
     for word in ("elsewhere", "covered", "gap", "not applicable"):
         if cell.startswith(word):
@@ -30,11 +33,14 @@ def count(text: str) -> tuple[collections.Counter, dict[str, collections.Counter
     for line in text.splitlines():
         if not ROW.match(line):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        # a pipe inside a code span (`an|navy|lost`) is text, not a cell border
+        cells = [c.strip() for c in CELL.split(line.strip().strip("|"))]
         sensed, reaches, st = cells[2], cells[3], status(cells[-1])
         for c in (total, by_section[cells[0][0]]):
             c["items"] += 1
             c[st] += 1
+            # covered but for the save's age (#1082): covered when fresh saves are on
+            c["save_age"] += cells[-1].startswith("partial: save age")
             c["sensed"] += sensed not in ("none", "elsewhere")
             c["reaches"] += reaches not in ("none", "elsewhere")
             c["push_or_wake"] += reaches in ("push", "wake")
@@ -59,6 +65,14 @@ def table(total, by_section) -> list[str]:
     return out
 
 
+def fresh_line(total) -> str:
+    """What the --fresh-save setting buys (#1082): the save-read rows held back only by the
+    save's age count as covered when it is on (or unattended), partial at a person's default."""
+    return (f"Covered with fresh saves on: {total['covered'] + total['save_age']} of {total['items']}. "
+            f"Covered at the defaults (a person playing, --fresh-save off): {total['covered']}. "
+            f"Rows held back only by the save's age: {total['save_age']}.")
+
+
 def write(path: Path, text: str, total, by_section) -> None:
     lines = text.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("| | Items | Covered |"))
@@ -70,6 +84,8 @@ def write(path: Path, text: str, total, by_section) -> None:
         if line.startswith("Sensed at all: "):
             lines[i] = (f"Sensed at all: {total['sensed']} of {total['items']}. Reaching the model at all: "
                         f"{total['reaches']}. Pushed or waking: {total['push_or_wake']}.")
+        if line.startswith("Covered with fresh saves on: "):
+            lines[i] = fresh_line(total)
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
@@ -81,6 +97,7 @@ def main(argv: list[str]) -> int:
     for key in sorted(by_section):
         print(key, dict(by_section[key]))
     print("all", dict(total))
+    print(fresh_line(total))
     if "--write" in argv:
         write(path, text, total, by_section)
     return 0

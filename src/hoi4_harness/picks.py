@@ -42,6 +42,8 @@ SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
 _WORD = re.compile(r"^[A-Za-z0-9_]+$")
 #: Kinds as the lines carry them.
 KINDS = {"l": "law", "a": "advisor", "s": "spirit", "i": "office"}
+#: The officer corps' kinds (A53): its spirits.
+OFFICER_KINDS = ("s",)
 
 
 @dataclass
@@ -398,6 +400,7 @@ def probe_for(tag: str) -> Probe:
 def reset() -> None:
     with _LOCK:
         _STATES.clear()
+        _WAKE.clear()
 
 
 def catalog_by_id(index) -> dict[tuple[str, str], Pick]:
@@ -445,9 +448,64 @@ def news(line: str, tag: str) -> str | None:
         new = sorted(probe.takeable(known) - before)
     if not new:
         return None
-    names = [f"{KINDS[k]} {i}" for k, i in new[:6]]
-    more = f" and {len(new) - 6} more" if len(new) > 6 else ""
-    return "you can now take: " + ", ".join(names) + more + " (look view=picks)"
+    with _LOCK:
+        held = _WAKE.setdefault(str(tag).upper(), {"items": [], "last": ""})
+        held["items"] += [key for key in new if key not in held["items"]]
+    return _words("you can now take: ", new)
+
+
+def _words(head: str, keys) -> str:
+    names = [f"{KINDS[k]} {i}" for k, i in keys[:6]]
+    more = f" and {len(keys) - 6} more" if len(keys) > 6 else ""
+    return head + ", ".join(names) + more + " (look view=picks)"
+
+
+# --- the alert icon -----------------------------------------------------------------------------------
+
+#: Game days between two wakes for picks (A20, A53): the icon stays lit, a player glances at it
+#: when it comes on, not every time one more advisor becomes affordable.
+WAKE_DAYS = 7
+#: tag -> {"items": the picks newly takeable since the last wake, "last": that wake's date}
+_WAKE: dict[str, dict] = {}
+
+
+def _iso(date) -> str:
+    text = str(date or "").replace(".", "-")[:10]
+    parts = text.split("-")
+    try:
+        y, m, d = (int(x) for x in parts[:3])
+    except ValueError:
+        return ""
+    return f"{y:04d}-{m:02d}-{d:02d}"
+
+
+def detect(owner, lines, date) -> list:
+    """The alert strip's pick_new_idea (A20) and an officer-corps pick (A53) as a wake: what has
+    become possible to take since the last wake, at most once every WAKE_DAYS game days (the
+    chat note of :func:`news` still comes each time). Called by ``responder.line_alerts``."""
+    from . import alerts as A
+    from .decisions import days_between
+
+    tag, today = str(getattr(owner, "tag", "")).upper(), _iso(date)
+    with _LOCK:
+        held = _WAKE.get(tag)
+        if not held or not held["items"] or not today:
+            return []
+        if held["last"] and days_between(held["last"], today) < WAKE_DAYS:
+            return []
+        known = catalog_by_id(_index())
+        probe = probe_for(tag)
+        items = [key for key in held["items"]
+                 if key in probe.takeable(known)] if probe.runs else list(held["items"])
+        held["items"] = []
+        if not items:
+            return []
+        held["last"] = today
+    corps = [key for key in items if key[0] in OFFICER_KINDS]
+    head = ("Alert strip: you can take something new (officer corps included): " if corps
+            else "Alert strip: you can take something new: ")
+    return [A.Alert("pick_new_idea", A.WAKE, tag, _words(head, items), today,
+                    f"picks|{today}")]
 
 
 # --- the view ---------------------------------------------------------------------------------------

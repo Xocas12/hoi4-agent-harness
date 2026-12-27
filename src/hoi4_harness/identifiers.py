@@ -877,7 +877,7 @@ class IdentifierIndex:
                 why = (f"'{focus}' is not in {country}'s focus tree" if anywhere
                        else f"There is no focus '{focus}' in this playset ({self.playset.name})")
                 return self._reject(call, why, focus, mine)
-        if call.name in ("start_research", "steer_research") and self.technologies:
+        if call.name in ("start_research", "steer_research", "set_research") and self.technologies:
             tech = str(args.get("technology", ""))
             if tech not in self.technologies:
                 # A unique prefix is the id the model meant ("synth_oil" for

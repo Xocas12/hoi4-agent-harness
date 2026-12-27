@@ -4132,6 +4132,9 @@ class Responder:
             from . import focus_external
 
             out += focus_external.detect(self, lines, date)    # a focus completed for us (B33)
+            from . import wargoal_ready
+
+            out += wargoal_ready.detect_lines(lines, self.tag, date)  # a war goal available (A21)
             from . import doctrine_watch
 
             out += doctrine_watch.detect(self, lines, date)    # mastery rewards, milestones (B32)
@@ -4139,6 +4142,15 @@ class Responder:
             from . import autonomy_watch
 
             out += autonomy_watch.detect(self, lines)     # autonomy level changed, named (A47, #1052)
+            from . import picks
+
+            out += picks.detect(self, lines, date)          # something new to take wakes (A20, A53)
+            from . import wing_watch
+
+            out += wing_watch.detect(self, lines)          # planes delivered (B16)
+            from . import construction_watch
+
+            out += construction_watch.detect(self, lines)  # the state a building finished in (B15)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)

@@ -308,8 +308,11 @@ class Clock:
     def save(self) -> None:
         """Ask the game for an autosave now (``CAutosave``; it writes ``autosave.hoi4`` within
         about 2 s, also while paused). The one way the harness saves: no key, no menu."""
-        ack = self._post(SAVE_COMMAND, flag=1)
-        if not ack.posted:
+        from . import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False).ack
+        if ack is None or not ack.posted:
             raise ClockRefused("the game did not take the save request")
 
     def set_speed(self, speed: int) -> None:
@@ -1192,6 +1195,11 @@ def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = N
         saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
         return saves[-1] if saves else None
 
+    if user is not None:      # its save puts a person's own autosave back (#1090)
+        from . import save_guard
+
+        save_guard.configure(user / "save games" / "autosave.hoi4",
+                             person=bool(session.get("me")))
     link = (link_fn or cmdchannel.Link)([run / "pids.json"], save, dll, log=log)
     owner = session.get("clock_owner") or owner_for(session.get("me"))
     return Clock(link.channel, owner, game=lambda: link.pid)

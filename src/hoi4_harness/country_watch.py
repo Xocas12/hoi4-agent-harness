@@ -32,7 +32,7 @@ from . import hooks
 
 KINDS = ("cw", "cwinv", "cwmine", "cwexp", "cwend", "cwstat")
 #: The cw line's numbers.
-NUMBERS = ("energy", "coal", "coalp", "cthr", "mthr", "ndiv", "nships", "trains", "coup")
+NUMBERS = ("energy", "coal", "coalp", "cthr", "mthr", "ndiv", "nships", "trains", "coup", "trainsw")
 
 
 def _num(raw: str | None) -> float | None:
@@ -155,7 +155,10 @@ def bits(reading: Reading | None) -> list[str]:
     if danger:
         out.append(", ".join(danger))
     if (trains := reading.get("trains")) is not None:
-        out.append(f"trains {trains:,.0f}")
+        wanted = reading.get("trainsw")
+        # trainsw: the logistics screen's trains needed (#1143); -1 when the game did not set it
+        out.append(f"trains {trains:,.0f}" + (f" of {wanted:,.0f} needed"
+                                               if wanted is not None and wanted >= 0 else ""))
     if reading.mines_on:
         out.append("our mines on " + ", ".join(
             f"{t} {_at_least(n)}" for t, n in sorted(reading.mines_on.items())))

@@ -984,8 +984,8 @@
         }
       ],
       "effect": "as read from the executable, not posted: plans a raid for a country, as the raids screen does; the game then allocates its command power, collects its equipment (a bomb for a nuclear type) and prepares it",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1022). Class NRaids::NNet::CCreateRaidCommand, vtable 0x2ac6a20, factory 0x1bcd680 (operator_new(0xb0)). Constructor 0x1bccbf0 (a leaf: the command map lists only the factory), called by the AI's raid planner at 0x1b0f7d2 (risk 1, auto_launch 0, then the AI's post 0x2b6be0) and by the interface at 0x133083e and 0x1333409. Field names are the tokens its Write slot (0x1bcfe20) writes. Validity check 0x1bceb30, in order: missing raid type; invalid raid actor tag; invalid raid target (0x1072250); leader raid target is missing a province; invalid raid source (0x16358e0); invalid raid unit (0x150a710); raid unit is not owned by the raid actor; raid source ship is not owned by the raid actor; raid source has no province; raid source is not controlled by the raid actor or its faction; raid unit does not meet the raid type requirements (0xaf1e80); not allowed to create multiple raids against same target; raid type cannot be created against this target (0xaf1560). The source check reads the province of an air_base, rocket_site or naval_base source with no null test (0x1634edf, 0x16359c1), so the DLL never builds such a source without one. Execute 0x1bcdad0. The DLL builds it in its raid mode (FLAG_RAID)."
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1022). Class NRaids::NNet::CCreateRaidCommand, vtable 0x2ac6a20, factory 0x1bcd680 (operator_new(0xb0)). Constructor 0x1bccbf0 (a leaf: the command map lists only the factory), called by the AI's raid planner at 0x1b0f7d2 (risk 1, auto_launch 0, then the AI's post 0x2b6be0) and by the interface at 0x133083e and 0x1333409. Field names are the tokens its Write slot (0x1bcfe20) writes. Validity check 0x1bceb30, in order: missing raid type; invalid raid actor tag; invalid raid target (0x1072250); leader raid target is missing a province; invalid raid source (0x16358e0); invalid raid unit (0x150a710); raid unit is not owned by the raid actor; raid source ship is not owned by the raid actor; raid source has no province; raid source is not controlled by the raid actor or its faction; raid unit does not meet the raid type requirements (0xaf1e80); not allowed to create multiple raids against same target; raid type cannot be created against this target (0xaf1560). The source check reads the province of an air_base, rocket_site or naval_base source with no null test (0x1634edf, 0x16359c1), so the DLL never builds such a source without one. Execute 0x1bcdad0. The DLL builds it in its raid mode (FLAG_RAID). Confirmed in the rig on 2026-12-27 (P1): posted for GER at 1941-02-12 (facility_strike, naval_facility at province 3686, air wing 18), ack ctor=0x1bccbf0 posted=1 guard=0; the next save shows raid 469 ASSEMBLING from the air base at province 1427 and command power 27.4 -> 2.4, the type's 25."
     },
     "CExecuteRaidCommand": {
       "class": "NRaids::NNet::CExecuteRaidCommand",
@@ -1032,8 +1032,8 @@
         }
       ],
       "effect": "cancels a raid that is being prepared or is ready, as the raids screen's cancel button does",
-      "status": "static",
-      "evidence": "ctor 0x1bccb10: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f0a5, 0x1b0f170 and 0x1b0f1a9. Validity check 0x1bcea50: the handle is a raid (0x580e30) in phase 1 to 3 (0x1077250); it does not compare the raid's owner with anyone, so the caller must. Not posted (#1022)"
+      "status": "confirmed",
+      "evidence": "ctor 0x1bccb10: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f0a5, 0x1b0f170 and 0x1b0f1a9. Validity check 0x1bcea50: the handle is a raid (0x580e30) in phase 1 to 3 (0x1077250); it does not compare the raid's owner with anyone, so the caller must. Not posted (#1022) Confirmed in the rig on 2026-12-27 (P1): posted for GER on the AI's raid 466, ack ctor=0x1bccb10 posted=1 guard=0; the next save shows raid 466 ENDED, CANCELED, 1941.1.20.4. Command power was not refunded (5.3 before and after)."
     },
     "CSetRaidRiskLevelCommand": {
       "class": "NRaids::NNet::CSetRaidRiskLevelCommand",
@@ -1640,26 +1640,12 @@
           "name": "operation_id",
           "offset": "0x40",
           "width": 4
-        },
-        {
-          "name": "target",
-          "offset": "0x44",
-          "width": 4,
-          "default": 0,
-          "note": "the target's tag index, only with an operation name and no handle"
-        },
-        {
-          "name": "name",
-          "offset": "0x48",
-          "width": 4,
-          "default": -1,
-          "note": "an operation's symbol, only with no handle; -1 for none"
         }
       ],
       "needs": "class_tests",
       "effect": "as read from the executable, not posted: puts an operative in a slot of an operation being prepared, or empties the slot",
       "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076)."
     },
     "CLaunchOperationCommand": {
       "mode": "factory",
@@ -1824,6 +1810,62 @@
       "effect": "as read from the executable, not posted: sets the priority of the country's operations for equipment",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x11f9800, execute 0x11ec200. The check: a country and a priority of 0 to 2. Execute writes the save's operations priority. COperationsAI builds it at 0x13b0c14."
+    },
+    "CSetResearchCommand": {
+      "mode": "named",
+      "ctor_rva": "0x11d7ee0",
+      "factory_rva": "0x11e06a0",
+      "size": 64,
+      "shape": 2,
+      "objects": [
+        {
+          "name": "technology",
+          "find": "string",
+          "getter_rva": "0x33bf40",
+          "find_rva": "0xb22720",
+          "valid_at": "0x40"
+        }
+      ],
+      "flags": [
+        "use_experience",
+        "use_bonus",
+        "quiet"
+      ],
+      "args": [
+        {
+          "name": "country",
+          "kind": "ptr_int",
+          "note": "rdx: the tag index, by reference ([rdx] -> +0x28)"
+        },
+        {
+          "name": "technology",
+          "kind": "ptr_object",
+          "note": "r8 -> +0x30: the CTechnology, found by its id (the DLL's named mode)"
+        },
+        {
+          "name": "slot",
+          "kind": "imm",
+          "note": "r9d -> +0x38: the research slot, from 0 (research_slot, 0x2f71)"
+        },
+        {
+          "name": "use_experience",
+          "kind": "imm",
+          "note": "stack 1 -> +0x3c: token 0x3c0a use_experience, pay the technology's experience cost where it has one; the harness always sends 0"
+        },
+        {
+          "name": "use_bonus",
+          "kind": "imm",
+          "note": "stack 2 -> +0x3d: token 0x33e3 limited_use_bonus, take the research bonuses that apply (the factory's default is 1)"
+        },
+        {
+          "name": "quiet",
+          "kind": "imm",
+          "note": "stack 3 -> +0x3e: token 0x456f skip_research_view_auto_open, the interface only"
+        }
+      ],
+      "effect": "as read from the executable, not posted: puts a technology in one of a country's research slots, as a click in the research screen does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0)."
     }
   },
   "ai_modules": {
