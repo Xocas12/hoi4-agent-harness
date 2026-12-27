@@ -147,8 +147,12 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        /* CCreateRaidCommand (#1022): a raid planned as the raids screen plans it, its type,
         * target and source found in the game here, as the command's Read slot finds them */
        FLAG_RAID = 512,
-       /* no command: one country's raid AI stands still while the LLM runs its raids (#1120).
-        * 1024 and 2048 are kept for the object fields and the module hold (#1073, #1074). */
+       /* a factory recipe some of whose fields are game objects the DLL finds here (#1073): a
+        * state, a province, an agency upgrade, an ideology group, or a name's symbol */
+       FLAG_OBJECTS = 1024,
+       /* no command: hold some of the game's AI modules for one country, for a while (#1074) */
+       FLAG_HOLD = 2048,
+       /* no command: one country's raid AI stands still while the LLM runs its raids (#1120) */
        FLAG_CALL_HOLD = 4096 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
@@ -159,7 +163,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x13ffu
+#define KNOWN_FLAGS 0x1fffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -484,15 +488,23 @@ static void *build_action(const cmd_t *c, const char **why) {
  *   arg1 the shape: 0 ctor(obj, &tag, first): CSetNationalFocusCommand (11d7320 in 1.20.2.1),
  *        CUnlockGrandDoctrineCommand (1b18290); 1 ctor(obj, &tag, arg2, first, second):
  *        CUnlockSubDoctrineCommand (1b182d0: r8d the track index, r9 the subdoctrine, the
- *        stack its folder)
- *   arg2 the track index (shape 1)
- *   arg3..arg5 how the first object is found, and two RVAs; arg6..arg8 the second (shape 1)
+ *        stack its folder); 2 ctor(obj, &tag, first, arg2, three flags): CSetResearchCommand
+ *        (11d7ee0: r8 the technology, r9d the research slot, the stack its three bytes)
+ *   arg2 the track index (shape 1) or the research slot (shape 2)
+ *   arg3..arg5 how the first object is found, and two RVAs; arg6..arg8 the second (shape 1);
+ *        arg6 the three flags as bits 0 to 2 (shape 2)
  *     1 a finder: db = a() (no arguments), object = b(db, name). The focus database's getter
  *       (247a90) and its find-by-name (2eb610), what CSetNationalFocusCommand's Read calls.
  *     2 a symbol map: a(&sym, name, NO_SYMBOL) looks the name up without adding it (246f60), b
  *       is the global that holds the database, a map keyed by symbol (the doctrine Reads inline
  *       the probe below: table +0x38, mask +0x44, longest probe +0x48, 24-byte entries with the
  *       probe length at +4, the symbol at +8 and the object at +0x10).
+ *     3 a finder that takes the name as the game's own string object (MSVC std::string: 16 bytes
+ *       of text or a pointer to it, the length at +0x10, the capacity at +0x18) and answers an
+ *       unknown name with a null object, not a null pointer: the technology database (33bf40,
+ *       b22720), what CSetResearchCommand's Read calls. Bits 8 and up of `how` are the offset of
+ *       the object's own valid byte (+0x40): 0 there is the null technology, which would EMPTY
+ *       the slot, so it is refused as not found.
  *   blob: the names, NUL-terminated, the first at 0 and the second right after it.
  * Only on the game's main thread, where the databases are not being reloaded. Nothing is built
  * when a name finds nothing; the command's own check (cost, conditions) runs after, as always. */
@@ -505,6 +517,20 @@ static void *find_named(uint64_t how, uint64_t a, uint64_t b, const char *name) 
         if (!in_text(a) || !in_text(b)) return NULL;
         void *db = ((getter_t)RVA(a))();
         return db ? ((finder_t)RVA(b))(db, name) : NULL;
+    }
+    if ((how & 0xff) == 3) {
+        const uint64_t valid_at = how >> 8;
+        if (!in_text(a) || !in_text(b) || valid_at == 0 || valid_at > 0x1000) return NULL;
+        struct { union { char text[16]; const char *ptr; } u; uint64_t size, capacity; } str;
+        const size_t len = strlen(name);
+        memset(&str, 0, sizeof str);
+        str.size = len;
+        str.capacity = len < 16 ? 15 : len;
+        if (len < 16) memcpy(str.u.text, name, len); else str.u.ptr = name;
+        void *db = ((getter_t)RVA(a))();
+        /* the finder only reads the string, so it may stand on this stack and point at the blob */
+        const char *o = db ? ((finder_t)RVA(b))(db, (const char *)&str) : NULL;
+        return o && o[valid_at] ? (void *)o : NULL;
     }
     if (how != 2 || !in_text(a) || in_text(b) || b < 0x1000 || b + 8 > g_image_size) return NULL;
     const char *db = *(const char **)RVA(b);
@@ -534,7 +560,8 @@ static void *build_named(const cmd_t *c, const char **why) {
     if (c->wire != 4 || r->argc != 9) { *why = "a named recipe has nine arguments"; return NULL; }
     for (int i = 0; i < 9; i++)
         if (r->kind[i] != ARG_IMM) { *why = "a named recipe has plain arguments"; return NULL; }
-    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || r->arg[1] > 1 || r->arg[2] > 0xff) {
+    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || r->arg[1] > 2 || r->arg[2] > 0xff
+        || (r->arg[1] == 2 && r->arg[6] > 7)) {
         *why = "bad named recipe"; return NULL;
     }
     /* the names: the first, then (shape 1) the second, each ended inside the blob */
@@ -569,6 +596,10 @@ static void *build_named(const cmd_t *c, const char **why) {
     if (r->arg[1] == 0)
         ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint64_t)(uintptr_t)o1,
                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    else if (r->arg[1] == 2)
+        ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint64_t)(uintptr_t)o1,
+                                   (uint32_t)r->arg[2], r->arg[6] & 1, r->arg[6] >> 1 & 1,
+                                   r->arg[6] >> 2 & 1, 0, 0, 0, 0, 0, 0);
     else
         ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)tag, (uint32_t)r->arg[2],
                                    (uint64_t)(uintptr_t)o1, (uint64_t)(uintptr_t)o2,
@@ -727,6 +758,231 @@ static void *build_raid(const cmd_t *c, const char **why) {
     ((raid_ctor_t)RVA(r->ctor_rva))(obj, tag, rtype, &target, &source, &unit, (int32_t)risk,
                                     (uint8_t)autol);
     return obj;
+}
+
+/* FLAG_OBJECTS (#1073): a factory recipe with fields that point at game objects. A received
+ * command gets them from its Read slot, which looks each one up by id or by name; they are looked
+ * up here the same way, on the game's main thread, before the factory is called.
+ *   arg0      how many 8-byte field entries the blob starts with (apply_fields); names follow
+ *   then up to three objects, three arguments each:
+ *     a: the kind (bits 0-7), the field's offset (8-23), a finder's "is a real object" byte
+ *        (24-31, 0: none), and the object's id, or where its name starts in the blob (32-63)
+ *     b: two RVAs (low and high half)      c: offsets in the game's table
+ *   kinds: 1 a state: game + (c bits 0-15) is the array, game + (c bits 16-31) its count
+ *          2 a province: the getter's vtable slot is c, on the object at game+8
+ *          3 an object in a map keyed by symbol: b the symbol lookup and the database's global;
+ *            c the map's table, mask and longest-probe offsets and its entry size, 16 bits each
+ *          4 an object a finder returns: b the database's getter and find(db, symbol), c the
+ *            symbol lookup; the finder answers "none" with an object whose byte at (a 24-31) is 0
+ *          5 the symbol itself, a 4-byte field: b the symbol lookup
+ * Refused by name, nothing built, when one finds nothing. */
+enum { OBJ_STATE = 1, OBJ_PROVINCE = 2, OBJ_MAPPED = 3, OBJ_FOUND = 4, OBJ_SYMBOL = 5 };
+typedef struct { uint32_t offset, width; uint64_t value; } found_t;
+
+static uint32_t symbol_of(uint32_t symfind_rva, const char *name) {
+    typedef uint32_t *(*symfind_t)(uint32_t *out, const char *name, uint32_t fallback);
+    uint32_t sym = NO_SYMBOL;
+    if (in_text(symfind_rva)) ((symfind_t)RVA(symfind_rva))(&sym, name, NO_SYMBOL);
+    return sym;
+}
+
+/* The object under `sym` in one of the game's maps keyed by symbol (open addressing, the probe
+ * length at +4 of an entry, the symbol at +8, the object at +0x10). */
+static void *mapped(const char *db, uint32_t sym, uint64_t shape) {
+    const uint32_t toff = shape & 0xffff, moff = (shape >> 16) & 0xffff,
+                   loff = (shape >> 32) & 0xffff, step = (shape >> 48) & 0xffff;
+    if (step < 0x18 || step > 0x100) return NULL;
+    const char *table = *(const char *const *)(db + toff);
+    uint32_t mask; memcpy(&mask, db + moff, 4);
+    uint8_t longest = *(const uint8_t *)(db + loff);
+    if (!table || mask > (1u << 20)) return NULL;
+    uint32_t h = ((sym >> 16) ^ sym) * 0x45d9f3bu;
+    h = ((h >> 16) ^ h) * 0x45d9f3bu;
+    h = ((h >> 16) ^ h) & mask;
+    const char *end = table + (uint64_t)(mask + 1u + longest) * step;
+    const char *e = table + (uint64_t)h * step;
+    for (uint32_t dist = 1; dist <= 255 && e < end && *(const uint8_t *)(e + 4) >= dist;
+         dist++, e += step) {
+        uint32_t key; memcpy(&key, e + 8, 4);
+        if (key == sym) return *(void *const *)(e + 0x10);
+    }
+    return NULL;
+}
+
+/* One object of a FLAG_OBJECTS recipe into *out; 0 with *why when it is not there. */
+static int find_object(const cmd_t *c, uint32_t names_at, uint64_t a, uint64_t b, uint64_t s,
+                       found_t *out, const char **why) {
+    typedef void *(*getter_t)(void);
+    typedef void *(*find_t)(void *db, uint32_t sym);
+    char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
+    const uint32_t kind = a & 0xff, id = (uint32_t)(a >> 32), nonzero = (a >> 24) & 0xff;
+    const uint32_t lo = (uint32_t)b, hi = (uint32_t)(b >> 32);
+    void *p = NULL;
+    out->offset = (a >> 8) & 0xffff; out->width = kind == OBJ_SYMBOL ? 4 : 8;
+    if (out->offset < 0x28 || out->offset + out->width > c->r.size) {
+        *why = "an object's field is out of bounds"; return 0;
+    }
+    if (kind == OBJ_STATE) {
+        const uint32_t arr = s & 0xffff, cnt = (s >> 16) & 0xffff;
+        int32_t count; memcpy(&count, game + cnt, 4);
+        void **states; memcpy(&states, game + arr, sizeof states);
+        if (states && id >= 1 && id < (uint32_t)(count > 0 ? count : 0)) p = states[id];
+        if (!p) { *why = "the state finds nothing in the game"; return 0; }
+    } else if (kind == OBJ_PROVINCE) {
+        if (s > 1) { *why = "bad object"; return 0; }
+        p = province_of(game, (uint32_t)s, id);
+        if (!p) { *why = "the province finds nothing in the game"; return 0; }
+    } else if (kind >= OBJ_MAPPED && kind <= OBJ_SYMBOL) {
+        if (id < names_at || id >= c->blob_len || !c->r.blob[id]
+            || !memchr(c->r.blob + id, 0, c->blob_len - id)) {
+            *why = "an object's name is not in the recipe"; return 0;
+        }
+        const char *name = (const char *)c->r.blob + id;
+        const uint32_t sym = symbol_of(kind == OBJ_FOUND ? (uint32_t)s : lo, name);
+        if (sym == NO_SYMBOL) { *why = "a name finds nothing in the game"; return 0; }
+        if (kind == OBJ_SYMBOL) { out->value = sym; return 1; }
+        if (kind == OBJ_MAPPED) {
+            if (in_text(hi) || hi < 0x1000 || (uint64_t)hi + 8 > g_image_size) {
+                *why = "bad object"; return 0;
+            }
+            const char *db = *(const char *const *)RVA(hi);
+            p = db ? mapped(db, sym, s) : NULL;
+        } else {
+            if (!in_text(lo) || !in_text(hi)) { *why = "bad object"; return 0; }
+            void *db = ((getter_t)RVA(lo))();
+            p = db ? ((find_t)RVA(hi))(db, sym) : NULL;
+            if (p && nonzero && !((const uint8_t *)p)[nonzero]) p = NULL;
+        }
+        if (!p) { *why = "a name finds nothing in the game"; return 0; }
+    } else { *why = "bad object"; return 0; }
+    out->value = (uint64_t)(uintptr_t)p;
+    return 1;
+}
+
+static void *build_objects(const cmd_t *c, const char **why) {
+    const recipe3_t *r = &c->r;
+    found_t found[3];
+    const uint32_t n = (r->argc - 1) / 3;
+    if (c->wire != 4 || r->argc < 4 || r->argc > 10 || (r->argc - 1) % 3) {
+        *why = "an object recipe has one to three objects"; return NULL;
+    }
+    for (uint32_t i = 0; i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) { *why = "an object recipe has plain arguments"; return NULL; }
+    if (r->arg[0] > c->blob_len / 8) { *why = "bad object recipe"; return NULL; }
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) { *why = "no game yet"; return NULL; }
+    for (uint32_t i = 0; i < n; i++)
+        if (!find_object(c, (uint32_t)r->arg[0] * 8, r->arg[1 + 3 * i], r->arg[2 + 3 * i],
+                         r->arg[3 + 3 * i], &found[i], why)) return NULL;
+    void *obj = ((factory_t)RVA(r->ctor_rva))();
+    if (!obj) { *why = "factory returned null"; return NULL; }
+    cmd_t plain = *c;
+    plain.blob_len = (uint32_t)r->arg[0] * 8;           /* the names are not field entries */
+    if (!apply_fields(obj, &plain)) {
+        (*(dtor_t **)obj)[0](obj, 1);
+        *why = "field write out of bounds"; return NULL;
+    }
+    for (uint32_t i = 0; i < n; i++)
+        memcpy((char *)obj + found[i].offset, &found[i].value, found[i].width);
+    return obj;
+}
+
+/* FLAG_HOLD (#1074): one country's own AI modules stand still while the LLM has their job.
+ *
+ * The engine calls each AI module of a country through its vtable (slots 13 to 17: hourly,
+ * daily, weekly, monthly, yearly), and an LLM country is an AI country to it, so the operatives'
+ * module moves the spies the LLM placed and the operations' module cancels what the LLM planned.
+ * No script switches a module off for one country. So the slots named by the recipe are swapped
+ * for ours, as Present is: ours returns at once when the module's country is held, else calls the
+ * game's own function. Nothing else of that country's AI changes, and no other country's.
+ *   arg0 the country (tag index)      arg1 seconds to hold it (0: let go now)
+ *   arg2 the engine's getter of a module's country (RVA), and in the high half where a module
+ *        keeps its owner (bits 32-47) and where a country keeps its tag (48-63)
+ *   arg3.. one per slot: the class's vtable (RVA) and the slot's index in the high half
+ * A hold ends by itself: a harness that is gone does not leave the country without a service. The
+ * modules may run on the engine's worker threads, so what ours reads is written whole and never
+ * freed: a slot is taken once and stays ours, passing through, for the rest of the process. */
+#define HOLD_SLOTS 32
+#define HOLD_TAGS 2048
+typedef uint64_t (*module_t)(void *self, uint64_t b, uint64_t c, uint64_t d);
+typedef struct {
+    void **slot; module_t orig; uint32_t country_rva; uint16_t owner, tag;
+    volatile LONG64 until[HOLD_TAGS];       /* GetTickCount64 at which the hold ends, per tag */
+    volatile LONG skipped[HOLD_TAGS];
+} hold_t;
+static hold_t g_hold[HOLD_SLOTS];
+static volatile LONG g_holds;
+
+static uint64_t held_call(uint32_t index, void *self, uint64_t b, uint64_t c, uint64_t d) {
+    typedef char *(*country_t)(void *owner);
+    void **slot = *(void ***)self + index;
+    const LONG n = g_holds;
+    for (LONG i = 0; i < n; i++) {
+        hold_t *h = &g_hold[i];
+        if (h->slot != slot) continue;
+        void *owner = *(void **)((char *)self + h->owner);
+        char *country = owner ? ((country_t)RVA(h->country_rva))(owner) : NULL;
+        int32_t tag = 0;
+        if (country) memcpy(&tag, country + h->tag, 4);
+        if (tag > 0 && tag < HOLD_TAGS && (LONG64)GetTickCount64() < h->until[tag]) {
+            InterlockedIncrement(&h->skipped[tag]);
+            return 0;
+        }
+        return h->orig(self, b, c, d);
+    }
+    return 0;       /* not reached: a slot is listed before it is swapped */
+}
+#define HELD(k) static uint64_t held_##k(void *s, uint64_t b, uint64_t c, uint64_t d) \
+    { return held_call(k, s, b, c, d); }
+HELD(13) HELD(14) HELD(15) HELD(16) HELD(17)
+static const module_t HELD_BY_SLOT[] = {held_13, held_14, held_15, held_16, held_17};
+
+/* The entry of one module slot, the slot taken when it is not ours yet. */
+static hold_t *hold_slot(uint32_t vtable, uint32_t index, uint64_t how, const char **why) {
+    if (index < 13 || index > 17 || (vtable & 7) || vtable < 0x1000 || in_text(vtable)
+        || (uint64_t)vtable + 8 * index + 8 > g_image_size
+        || !in_text((uint32_t)how)) { *why = "bad module slot"; return NULL; }
+    void **slot = (void **)RVA(vtable) + index;
+    for (LONG i = 0; i < g_holds; i++) if (g_hold[i].slot == slot) return &g_hold[i];
+    if (g_holds >= HOLD_SLOTS) { *why = "no room for another module"; return NULL; }
+    const uintptr_t at = (uintptr_t)*slot - (uintptr_t)g_base;
+    if (!in_text(at)) { *why = "the module slot is not a function of the game"; return NULL; }
+    hold_t *h = &g_hold[g_holds];
+    h->slot = slot; h->orig = (module_t)*slot; h->country_rva = (uint32_t)how;
+    h->owner = (uint16_t)(how >> 32); h->tag = (uint16_t)(how >> 48);
+    DWORD old, unused;
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) {
+        *why = "the module slot could not be written"; return NULL;
+    }
+    InterlockedIncrement(&g_holds);         /* listed first: a call that lands now finds it */
+    InterlockedExchangePointer(slot, (void *)HELD_BY_SLOT[index - 13]);
+    if (!VirtualProtect(slot, sizeof *slot, old, &unused))
+        llmb_log("VirtualProtect could not restore a module slot's protection: %lu", GetLastError());
+    return h;
+}
+
+static void hold_modules(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    hold_t *mine[MAX_ARGS];
+    if (r->flags != FLAG_HOLD || c->wire != 4 || r->argc < 4 || r->argc > MAX_ARGS || !r->arg[0]
+        || r->arg[0] >= HOLD_TAGS || r->arg[1] > 86400) why = "bad hold recipe";
+    else if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad hold recipe";
+    for (uint32_t i = 3; !why && i < r->argc; i++)
+        mine[i] = hold_slot((uint32_t)r->arg[i], (uint32_t)(r->arg[i] >> 32), r->arg[2], &why);
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    const LONG64 until = r->arg[1] ? (LONG64)(GetTickCount64() + r->arg[1] * 1000) : 0;
+    long skipped = 0;
+    for (uint32_t i = 3; i < r->argc; i++) {
+        InterlockedExchange64(&mine[i]->until[r->arg[0]], until);
+        skipped += mine[i]->skipped[r->arg[0]];
+    }
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=1|guard=0|hold=%u|skipped=%ld|check=%s|lax=%d"
+             "|us=0|paused=%d|speed=%d", r->seq, r->arg[1] ? r->argc - 3 : 0, skipped,
+             CHECK_NAME[check_path()], class_byte(), paused, speed);
 }
 
 /* FLAG_CALL_HOLD (#1120): one country's raid AI stands still while the LLM runs its raids.
@@ -896,6 +1152,10 @@ static void post_command(cmd_t *c) {
              "|paused=%d|speed=%d", r->seq, CHECK_NAME[check_path()], class_byte(), paused, speed);
         return;
     }
+    if (c->wire != 0 && (r->flags & FLAG_HOLD) && !(r->flags & ~KNOWN_FLAGS)) {
+        hold_modules(c, paused, speed);
+        return;
+    }
     if (c->wire != 0 && (r->flags & FLAG_CALL_HOLD) && !(r->flags & ~KNOWN_FLAGS)) {
         hold_call(c, paused, speed);
         return;
@@ -926,14 +1186,15 @@ static void post_command(cmd_t *c) {
         return;
     }
     void *obj;
-    if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID)) {
+    if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID | FLAG_OBJECTS)) {
         const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID
-                                         | FLAG_FACTORY);
+                                         | FLAG_OBJECTS | FLAG_FACTORY);
         const char *why = "one of event, action, named or raid, and not a factory";
         obj = how == FLAG_EVENT ? build_event(c, &why)
             : how == FLAG_ACTION ? build_action(c, &why)
             : how == FLAG_NAMED ? build_named(c, &why)
-            : how == FLAG_RAID ? build_raid(c, &why) : NULL;
+            : how == FLAG_RAID ? build_raid(c, &why)
+            : how == (FLAG_OBJECTS | FLAG_FACTORY) ? build_objects(c, &why) : NULL;
         if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
     } else if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
@@ -1094,6 +1355,9 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     llmb_log("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
     /* The raid mode (#1022). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd raids (pid %lu)", GetCurrentProcessId());
+    /* Object fields and AI holds (#1073, #1074). A DLL built before them refuses both flags. */
+    llmb_log("llmb_cmd object fields (pid %lu)", GetCurrentProcessId());
+    llmb_log("llmb_cmd ai holds (pid %lu)", GetCurrentProcessId());
     /* The raid AI hold (#1120). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd raid ai hold (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER

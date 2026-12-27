@@ -649,6 +649,14 @@ class LogTailAdapter(GameAdapter):
                                      state.date or "")
         elif kind in {"focus", "research"}:
             self._probe(kind, fields)
+        elif kind == "fprog":
+            # how far the running focus is, to the nearest 5% (focus_stall.py's daily line, G10)
+            try:
+                step = int(float(fields.get("p", "")))
+            except ValueError:
+                return                                     # a token the game did not expand
+            state.raw["focus_progress"] = {"id": fields.get("id", "").strip(), "percent": step,
+                                           "date": fields.get("_engine_date") or state.date or ""}
         elif kind == "bop":
             self._balance(fields)
         elif kind == "intel":

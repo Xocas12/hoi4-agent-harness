@@ -65,9 +65,11 @@ from . import alerts as alerts_mod
 from . import (
     baked,
     chat_facts,
+    control_profile,
     goal_review,
     manpower_words,
     pace,
+    person_requests,
     plan_commit,
     plan_readback,
     prelook,
@@ -684,6 +686,8 @@ class Responder:
         self._mono = time.monotonic
         #: clock.ClockTool: the model's game_clock tool, under the same rule.
         self.clock_tool = clock_tool
+        #: fresh_save.FreshSave (#1082): asks the game for a save before a decision on an old one.
+        self.fresh_save = None
         #: ``clock_sweep() -> bool``: lifts a pause whose holder died (ClockHold.sweep).
         self.clock_sweep = clock_hold.sweep if clock_hold is not None else None
         #: clock.ClockPeek (#545): lets a held game run for the hours a live look needs.
@@ -1003,6 +1007,13 @@ class Responder:
                        + ", ".join(self._who(t) for t in self.llm_tags))
         return "; ".join(who)
 
+    def _answers_requests(self) -> bool:
+        """Whether answer_request is carried in this game (#1028): diplomacy at command, the DLL
+        in the session and its layouts allowed. Not known counts as no: the chat promises less."""
+        profile, dll = getattr(self, "profile", None), getattr(self, "command_dll", None)
+        return (profile is not None and dll is True and not profile.route_gap("diplomacy", dll)
+                and profile.level("diplomacy") == control_profile.COMMAND)
+
     def _timing_text(self) -> str:
         """When a staged rule takes effect, as the system prompt says it (#349): with the live
         channel on, an always-rule goes out within a second or two and a rule with a condition is
@@ -1045,6 +1056,7 @@ class Responder:
             "countries' numbers you have not seen are not known to you.\n"
             + UNSEEN_FACTS_RULE + "\n"
             + DEALS + "\n"
+            + (person_requests.deals_text(self._answers_requests()) + "\n" if self.person else "")
             + surrender.system_text() + "\n"
             f"Chat: a message goes to {'person, ' if self.person else ''}global (everyone reads it), "
             "a country tag (a private line) or faction:<id> (your faction's members), at most "
@@ -1709,6 +1721,24 @@ class Responder:
 
     def _date(self) -> str | None:
         return getattr(self.news, "date", None)
+
+    def _fresh(self, *, demand: bool) -> bool:
+        """Ask for a fresh save when one is due (#1082): never raises, never waits."""
+        fresh = getattr(self, "fresh_save", None)
+        if fresh is None or fresh.effective == "off" or (not demand and fresh.effective != "weekly"):
+            return False
+        try:
+            from .fresh_save import file_date
+
+            now = self._now_date() or self._date() or ""
+            if not demand:
+                if not now or now[:10] == getattr(self, "_fresh_day", ""):
+                    return False                     # weekly: looked at once a game day
+                self._fresh_day = now[:10]
+            return fresh.maybe(file_date(self._save()), now, demand=demand)
+        except Exception as exc:  # noqa: BLE001 - a save not asked for leaves the old one
+            self._log(f"responder {self.tag}: fresh save: {type(exc).__name__}: {exc}")
+            return False
 
     def _order_date(self) -> str | None:
         """The game date an order went live (#516): the log's newest stamp, else the tick's."""
@@ -3694,6 +3724,7 @@ class Responder:
             + self._plan_done_line(self._now_date())
             + self._late_refused_text(late)
             + self._reflex_text())
+        self._fresh(demand=True)                                       # #1082
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour,
@@ -4122,9 +4153,23 @@ class Responder:
             from . import facility_watch
 
             out += facility_watch.detect_lines(lines, self.tag, date)  # facility captured (B34)
+            # gap rows
+            from . import focus_external
+
+            out += focus_external.detect(self, lines, date)    # a focus completed for us (B33)
             from . import doctrine_watch
 
             out += doctrine_watch.detect(self, lines, date)    # mastery rewards, milestones (B32)
+            # partial rows (#1051)
+            from . import autonomy_watch
+
+            out += autonomy_watch.detect(self, lines)     # autonomy level changed, named (A47, #1052)
+            from . import picks
+
+            out += picks.detect(self, lines, date)          # something new to take wakes (A20, A53)
+            from . import wing_watch
+
+            out += wing_watch.detect(self, lines)          # planes delivered (B16)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)
@@ -4455,6 +4500,7 @@ class Responder:
         found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
         self._tree_health()
         found += self.line_alerts(lines)
+        self._fresh(demand=False)                                      # #1082: weekly
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
             self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
