@@ -58,6 +58,14 @@ SAME_AS = "same_as"
 IDLE_S = 0.2
 #: Seconds before a transient failure is retried.
 RETRY_S = 1.0
+#: Orders that go after the urgent ones and the probes but ahead of the rest (#929): an event's
+#: answer is spent when the event fires, and in livechecks B2 the answers given at the start waited
+#: behind about 80 diplomacy answers per country and missed 10 of 16 events.
+EARLY_ORDERS = ("answer_events",)
+#: Where the drainer's time goes (#929): ``<run>/live_queue_stats.json``, rewritten at most every
+#: STATS_EVERY_S seconds.
+STATS_FILE = "live_queue_stats.json"
+STATS_EVERY_S = 10.0
 
 
 @dataclass
@@ -135,6 +143,17 @@ def _urgent(item: Item) -> bool:
                                      or str((item.order or {}).get("name")) in PRIORITY_ORDERS)
 
 
+def _tier(item: Item) -> int:
+    """The queue's order, lowest first: urgent orders, probes, event answers, the rest."""
+    if _urgent(item):
+        return 0
+    if item.kind == "probe":
+        return 1
+    if str((item.order or {}).get("name")) in EARLY_ORDERS:
+        return 2
+    return 3
+
+
 def clear(run_dir: Path | None) -> None:
     """A fresh launch: the plan the game just read carries every queued order."""
     if run_dir is not None:
@@ -172,6 +191,13 @@ class LiveQueue:
         self._retry_at = 0.0
         self.done: dict[str, threading.Event] = {}
         self.results: dict[str, object] = {}
+        #: Where the drainer's seconds went (#929): ``idle`` by reason while items waited
+        #: ("not ready: <status>", "retry backoff"), ``empty``, and the time spent posting and in
+        #: the settle callback, with the slowest of each.
+        self.stats: dict = {"posts": 0, "post_s": 0.0, "settle_s": 0.0, "empty_s": 0.0,
+                            "idle_s": {}, "slowest_post": None, "slowest_settle": None}
+        self._idle_why = "empty"
+        self._stats_at = 0.0
         self._load()
 
     # --- storage -----------------------------------------------------------------------------
@@ -218,15 +244,9 @@ class LiveQueue:
                     return waiting          # the same question, already in line: keep its place
             replaced = [i for i in self.items if i.key == item.key and i.kind == item.kind]
             self.items = [i for i in self.items if i not in replaced]
-            if _urgent(item):
-                at = next((n for n, i in enumerate(self.items) if not _urgent(i)), len(self.items))
-                self.items.insert(at, item)
-            elif item.kind == "probe":
-                at = next((n for n, i in enumerate(self.items)
-                           if i.kind == "order" and not _urgent(i)), len(self.items))
-                self.items.insert(at, item)
-            else:
-                self.items.append(item)
+            tier = _tier(item)
+            at = next((n for n, i in enumerate(self.items) if _tier(i) > tier), len(self.items))
+            self.items.insert(at, item)
             self.done[item.id] = threading.Event()
             self._save()
         for old in replaced:
@@ -272,16 +292,34 @@ class LiveQueue:
         except Exception:  # noqa: BLE001 - a broken channel is "not ready", never a crash
             return False
 
+    def _status(self) -> str:
+        try:
+            session = self.session_fn()
+            if session is None:
+                return "no channel"
+            status = getattr(session, "status", None)
+            return str(status(self.tag)) if status is not None else "not ready"
+        except Exception:  # noqa: BLE001
+            return "not ready"
+
     def step(self) -> bool:
         """Post the head item if the channel is ready. True when something was posted."""
-        if self.clock() < self._retry_at or not self._ready():
+        with self._lock:
+            waiting = bool(self.items)
+        if self.clock() < self._retry_at:
+            self._idle_why = "retry backoff" if waiting else "empty"
+            return False
+        if not self._ready():
+            self._idle_why = (f"not ready: {self._status()}"[:80]) if waiting else "empty"
             return False
         with self._lock:
             if not self.items or self.current is not None:
+                self._idle_why = "empty"
                 return False
             item = self.current = self.items.pop(0)
         item.tries += 1
         session = self.session_fn()
+        began = self.clock()
         try:
             if item.kind == "order":
                 result = session.deliver_order(self.tag, item.order, timeout_s=self.timeout_s)
@@ -291,6 +329,7 @@ class LiveQueue:
             from .memchannel import NotReady
 
             result = NotReady(f"{type(exc).__name__}: {exc}")
+        posted = self.clock()
         try:
             finished = self.settle(item, result)
         except Exception:  # noqa: BLE001 - a callback must never stop the drainer
@@ -300,6 +339,7 @@ class LiveQueue:
                            self.tag, item.kind, item.id, item.key,
                            json.dumps(what, default=str, sort_keys=True))
             finished = True
+        self._count(item, posted - began, self.clock() - posted)
         with self._lock:
             self.current = None
             if finished:
@@ -313,6 +353,45 @@ class LiveQueue:
             self._save()
         return True
 
+    def _count(self, item: Item, post_s: float, settle_s: float) -> None:
+        name = str((item.order or {}).get("name") or item.op or "?")
+        with self._lock:
+            st = self.stats
+            st["posts"] += 1
+            st["post_s"] += post_s
+            st["settle_s"] += settle_s
+            for key, took in (("slowest_post", post_s), ("slowest_settle", settle_s)):
+                if st[key] is None or took > st[key][0]:
+                    st[key] = [round(took, 3), name]
+
+    def _idle(self, seconds: float) -> None:
+        with self._lock:
+            why = self._idle_why
+            if why == "empty":
+                self.stats["empty_s"] += seconds
+            else:
+                idle = self.stats["idle_s"]
+                idle[why] = idle.get(why, 0.0) + seconds
+
+    def write_stats(self, force: bool = False) -> None:
+        """``<run>/live_queue_stats.json``: the stats, every STATS_EVERY_S at most."""
+        now = self.clock()
+        if self.run_dir is None or (not force and now - self._stats_at < STATS_EVERY_S):
+            return
+        self._stats_at = now
+        with self._lock:
+            st = dict(self.stats, idle_s=dict(self.stats["idle_s"]), waiting=len(self.items))
+        for key in ("post_s", "settle_s", "empty_s"):
+            st[key] = round(st[key], 1)
+        st["idle_s"] = {k: round(v, 1) for k, v in sorted(st["idle_s"].items(), key=lambda kv: -kv[1])}
+        try:
+            path = self.run_dir / STATS_FILE
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
     def run(self) -> None:
         while not self._stop.is_set():
             posted = False
@@ -321,8 +400,11 @@ class LiveQueue:
             except Exception:  # noqa: BLE001
                 posted = False
             if not posted:
+                began = self.clock()
                 self._wake.wait(self.idle_s)
                 self._wake.clear()
+                self._idle(self.clock() - began)
+            self.write_stats()
 
     def start(self) -> LiveQueue:
         if self._thread is None or not self._thread.is_alive():
@@ -336,6 +418,7 @@ class LiveQueue:
         game is not cut short: the thread ends once that send returns)."""
         self._stop.set()
         self._wake.set()
+        self.write_stats(force=True)
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(wait)

@@ -334,7 +334,12 @@ is on, holding the largest edge at or below the value: the tool says "held at 40
 **Queue.** An order made while the channel is not ready (locating, ending discovery, echo
 pending, paused, backing off, breaker, waiting for the beacon, another op pending) is queued
 (`src/hoi4_harness/live_queue.py`, `runs/<tag>/live_queue.jsonl`) and posted once the channel is
-ready, one at a time, orders before condition probes. It is also in the plan, marked `queued`, so
+ready, one at a time: an urgent turn's orders and front orders first, then condition probes, then
+event answers (`answer_events`, spent once the event fires), then the rest in the order made
+(#764, #929). The drainer writes where its seconds went to `runs/<tag>/live_queue_stats.json`:
+posts, time posting and in the settle listeners (with the slowest of each), time empty, and time
+idle with items waiting by reason (`not ready: <status>`, `retry backoff`); a settle listener
+that takes 1 s or more is logged, as the drainer posts nothing meanwhile. It is also in the plan, marked `queued`, so
 a relaunch still runs it; once acked ok=1 it is marked `delivered: live`. A permanent reason (no
 live route, an argument outside the installed tables, ack ok=0 or ok=2) leaves it a plan order
 and the model is told. A later order of the same kind on the same target replaces a waiting one

@@ -52,6 +52,8 @@ from .inbox import InboxError, to_script
 from .types import ActionCall, GameState
 
 _logger = logging.getLogger(__name__)
+#: A settle listener this slow is logged: the live queue posts nothing meanwhile (#929).
+SLOW_LISTENER_S = 1.0
 
 PLAN_FILE = "baked_plan.json"
 #: Plan files from before one country had one each (removed by uninstall).
@@ -398,6 +400,8 @@ class Delivery:
         self.index = index
         self.quick_s = quick_s
         self.listeners: list = []
+        #: ``(listener, seconds, order name)`` of the settle listeners that held the drainer (#929)
+        self.slow_listeners: list = []
         self.probe_listeners: list = []
         #: item id -> the Delivered a queued order settled to (read by the quick path).
         self._settled: dict[str, Delivered] = {}
@@ -631,10 +635,17 @@ class Delivery:
         self._done(item.order, out, why)
         self._settled[item.id] = out
         for fn in list(self.listeners):
+            began = time.monotonic()
             try:
                 fn(item, out)
             except Exception:  # noqa: BLE001 - a listener must never stop the drainer
                 pass
+            took = time.monotonic() - began
+            if took >= SLOW_LISTENER_S:
+                # the drainer posts nothing while a listener runs (#929)
+                _logger.warning("delivery %s: a settle listener (%s) took %.1f s on %s", self.tag,
+                             getattr(fn, "__qualname__", repr(fn)), took, name)
+                self.slow_listeners.append((getattr(fn, "__qualname__", repr(fn)), round(took, 1), name))
         return True
 
     def _dropped(self, item, why: str) -> None:
