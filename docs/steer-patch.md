@@ -36,6 +36,30 @@ game's own, so installing the copies changes nothing until the model posts a wan
 there because some weights start at or below zero (vanilla abilities use `factor = -1`), which
 a factor alone would never raise.
 
+**The gate relies on file order, and a live check confirms it (#783).** The game applies an
+`ai_chance` / `ai_will_do` block's `add` and `factor` modifiers one after another, in the order
+the file lists them. A `factor` does not come before every `add`. That is why a `forbid` appended
+at the end holds even after an earlier `add = 100`. The live check was probe session P on
+2026-12-27: CFD_1939.hoi4, main 609f7d9, GER run by the game's AI, with the wants posted through
+the mailbox at 1939-09-16. The event was `GER_inner_circle.03` (WUW_Germany.txt), whose blocks in
+this game are:
+
+| option | vanilla block | with no want (session A, same start) | want posted |
+|---|---|---|---|
+| 1 (row 11323) | `base = 0`, two `add = 100` that need intrigue variables | not taken | `more` |
+| 2 (row 11324) | `base = 1`, `factor = 0.1` (alt-fascist AI) | not taken | `forbid` |
+| 3 (row 11325) | `base = 1`, `add = 100` (historical AI), `factor = 0.1` (alt-fascist AI) | not taken | `forbid` |
+| 4 (row 11326) | `base = 1`, `add = 100` (alt-fascist AI) | taken (`opt=4`, 1939.11.18) | `forbid` |
+
+In file order, option 4 is (1 + 100) x 0 = 0 and option 1 is (0 + 10) x 10 = 100, so option 1
+is taken. If factors came before adds, option 4 would be 1 x 0 + 100 = 100 against option 1's
+0 x 10 x 10 + 10 = 10, and option 4 would be taken about 9 times in 10. game.log shows
+`LLMB|v5|event|id=GER_inner_circle.03|opt=1|tag=GER` at 1939.11.18.01. The four posts were acked
+`ok=1` (`op=136`, args `(2, row, step)`). Option 1's own `add = 100` modifiers did not hold
+here. Had one held, option 1 would have stood at 100 against option 4's 101 without any want, yet
+option 4 was taken in every unsteered run from this start (rehearsal 10 S1, livechecks session A).
+The gate needs no change.
+
 Missing blocks (#451): a focus without `ai_will_do` and an event option without `ai_chance` get
 one, at the end of the entry, that weighs the game's default while no want is set:
 

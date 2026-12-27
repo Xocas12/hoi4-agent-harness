@@ -102,10 +102,43 @@ on the chosen option, `forbid` on the others, spent when the event is answered; 
 - events the current focus or the picked next focus fires in its reward;
 - events the LLM answered with `every_time`, re-posted after each firing.
 
-Up to 8 events per question. Each firing is recorded with the LLM's option and the one taken. An
-event nothing announced (a random or triggered event) falls to the game's AI: no hook fires
-before the AI answers it, and holding a window open would need every option at 0, whose outcome
-the game does not document.
+Up to 8 events per question. Each firing is recorded with the LLM's option and the one taken.
+
+Those three cover few of the events that actually fire. In the L1 soak and livechecks sessions A
+and B1, 0 of 119 firings had the LLM's answer standing (#915). So the desk also asks for
+standing answers to events nothing announced:
+
+- **When:** 3 questions at the start and after a save is loaded. Then 1 question on each change
+  that alters what the country can receive: a war, a capitulation or a faction change involving
+  it, or a focus it completed. Each kind of change asks at most once per 30 game days. There is
+  also 1 question each month.
+- **Which events:** those in the event files the country's weight table installs. Only those can
+  be answered live. Hidden and single-option events are left out, and so are events already
+  answered or asked.
+- **Order:** likeliest first, by this ranking:
+  1. Fired for the country in earlier games. This comes from the machine's own
+     `event_history.json` in the harness home plus the shipped seed
+     `data/event_history_seed.json`, which `scripts/event_history_seed.py` builds from earlier
+     runs' game.log files.
+  2. The event's text names the country.
+  3. The event is announced, or a focus fires it.
+  4. It names a country from a recent change.
+  5. It can fire on its own.
+- **Model:** the `preanswer` role, which is on the chat model by default
+  (`--role-model preanswer=...`). The questions are asked with the game running, after any
+  other question, up to 10 events per question.
+- **Answers:** the model chooses each option. An answer stands every time the event fires
+  unless the model says `every_time: false`. An event it leaves out is the game's AI's: the
+  harness never fills in an answer. Each event is its own order, so one that cannot go live does
+  not stop the rest. The answers are kept across a restart (#827).
+
+The grader's `#915` clause reports the LLM's share of the firings that had a choice. It passes
+at 50%. Measured offline with a seed that left these runs out, the 3 start questions (30 events)
+would have covered 53 of the 66 multi-option firings of L1, A and B1.
+
+An event outside all of this (a random event in a file the country's table does not install)
+falls to the game's AI: no hook fires before the AI answers it, and holding a window open would
+need every option at 0, whose outcome the game does not document.
 
 ## Diplomacy, production: steered; prototypes: exact once rolled (unverified)
 
