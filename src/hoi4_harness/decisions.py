@@ -1497,8 +1497,11 @@ class Desk:
                   "window is answered by the game's AI within the hour it opens, before you could "
                   "be asked, so these are asked now: events your country can receive, the likeliest "
                   "first. For each, choose the option you want, by its number. Your answer stands "
-                  "every time the event fires (every_time false: only the next time). Leave an event "
-                  "out to let the game's AI answer it.\n\n" + "\n\n".join(parts)
+                  "every time the event fires (every_time false: only the next time). An option with a "
+                  "trigger can be taken only while its trigger holds (news events often have one "
+                  "option per country or ideology): choose one your country can take, or the "
+                  "game's AI picks among the rest. Leave an event out to let the game's AI answer "
+                  "it.\n\n" + "\n\n".join(parts)
                   + "\n\nAnswer with the JSON object {\"answers\": [{\"event\": \"<id>\", "
                     "\"option\": <n>, \"every_time\": true, \"why\": \"...\"}]}.")
 

@@ -240,3 +240,12 @@ def test_915_an_answer_still_in_the_live_queue_is_not_counted_as_standing(tmp_pa
     desk.feed([line("1939-09-03", "event|id=ger.2|opt=1|tag=GER")])
     counts = speed5.event_counts(_rows(tmp_path))
     assert counts["fired"] == 2 and counts["llm"] == 1
+
+
+def test_915_the_question_says_an_option_with_a_trigger_must_be_one_the_country_can_take(tmp_path, table):
+    """B2: news.289 (every option has a trigger) was answered with an option whose trigger
+    failed for ENG and SOV, so the game's AI took another one, twice, with the weights in."""
+    desk, _, bulk, _ = _desk(tmp_path, [])
+    desk.begin()
+    desk.step()
+    assert "can be taken only while its trigger holds" in bulk[0]
