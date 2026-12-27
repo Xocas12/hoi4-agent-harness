@@ -43,8 +43,8 @@ def test_517_the_mod_logs_the_free_figure_from_has_manpower_guarded_against_over
     assert re.search(r"else = \{\s*set_variable = \{ llmb_mpf_k = has_manpower \}\s*divide_variable = "
                      r"\{ llmb_mpf_k = 1000 \}\s*set_variable = \{ llmb_mpf_over = 0 \}", body)
     line = re.search(r'log = "LLMB\|v5\|state\|[^"]*"', body).group(0)
-    assert line.endswith('|mpf_k=[?llmb_mpf_k]|mpf_over=[?llmb_mpf_over]'
-                         '|mpa_k=[?llmb_mpa_k]|mpm_k=[?llmb_mpm_k]"')
+    assert ('|mpf_k=[?llmb_mpf_k]|mpf_over=[?llmb_mpf_over]'
+            '|mpa_k=[?llmb_mpa_k]|mpm_k=[?llmb_mpm_k]') in line
 
 
 def test_517_the_state_line_reports_the_top_bar_figure_with_the_pool_beside_it(tmp_path):

@@ -6,8 +6,9 @@ commands the game's AI and the UI post for the same thing (docs/unit-commands.md
 ``CStrategicRedeploymentCommand`` for a move between states that do not touch (the rail move a
 player gives), ``CMoveCommand`` for a move into a neighbouring state. When the game's own check
 refuses a redeployment (a land battle in the destination province, #731; ``target_of`` aims
-around the battles the save shows), the division is asked again in a later hour as a ``CMoveCommand`` to the
-same province, and the intent's other orders go that way too (#660, ``as_march``).
+around the battles the save shows), the province is marked refused and the intent's later
+redeployments go to another quiet province of the state (#810, ``aim``); after ``RETARGETS``
+refused provinces they go as ``CMoveCommand`` marches (#660, ``as_march``).
 
 Where the handles come from. A division is named by the ``{type, id}`` pair the save writes
 (``division={ id={ id=256 type=51 } ...``, world.Division.key ``"<id>:<type>"``). Nothing is read
@@ -242,6 +243,32 @@ def target_of(divisions: Iterable, state: int, layer, kind: str,
 #: Times one division is asked for before the intent gives it up (the engine keeps refusing it).
 MAX_TRIES = 3
 
+#: Provinces of one intent's destination the game may refuse a redeployment into before the
+#: intent's orders go as marches (#810). A refusal most likely means a battle started there after
+#: the save the controller read (#731), so another quiet province of the state is tried first; a
+#: second refusal suggests the cause is not the province, and the #660 march takes over.
+RETARGETS = 2
+
+
+def aim(divisions: Iterable, state: int, layer, kind: str, battles: Iterable[int] = (),
+        refused: Iterable[int] = ()) -> tuple[int | None, str, str]:
+    """``target_of`` for an intent whose redeployments the game has refused at ``refused``
+    (``Intent.refused_at``, #810): those provinces are avoided like the battles of the save, and
+    once ``RETARGETS`` of them have been refused a redeployment goes as a ``CMoveCommand`` to the
+    usual province instead."""
+    refused = list(dict.fromkeys(int(p) for p in refused))
+    if kind == REDEPLOY and len(refused) >= RETARGETS:
+        usual = destination(list(divisions), state, layer)
+        if usual is None:
+            return None, kind, ""
+        return usual, MOVE, ("; as a march: the game refused strategic redeployments to provinces "
+                             + ", ".join(str(p) for p in refused))
+    target, kind, note = target_of(divisions, state, layer, kind, set(battles) | set(refused))
+    if refused and kind == REDEPLOY:
+        note += (f"; the game refused a strategic redeployment to province "
+                 f"{', '.join(str(p) for p in refused)}")
+    return target, kind, note
+
 
 def source_of(intent, divisions: Iterable, layer) -> list[str]:
     """The keys of the divisions on the front at the intent's state, read once, when the intent
@@ -280,7 +307,8 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
     if owed <= 0:
         return [], DONE
     kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
-    target, kind, note = target_of(divs, intent.to_state, layer, kind, battles)
+    target, kind, note = aim(divs, intent.to_state, layer, kind, battles,
+                             getattr(intent, "refused_at", None) or ())
     if target is None:
         return [], f"state {intent.to_state} has no province on this map"
     busy = set(taken) - already
@@ -310,7 +338,9 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
 
 def as_march(order: UnitOrder, intent) -> UnitOrder:
     """``order`` as a ``CMoveCommand`` to the same province when the game's own check has refused
-    a strategic redeployment of ``intent`` (``intent.march``, #660); otherwise ``order``.
+    a strategic redeployment of ``intent`` to that province (``intent.refused_at``, #810; the
+    division in ``intent.march``, #660); otherwise ``order``. ``aim`` steers the intent's orders
+    away from a refused province, so this only catches an order planned before the refusal.
 
     Why the whole intent and not only the refused division: the redeployment's check
     (``CUnitStrategicMoveAction``, vtable slot 10, 0x12ca140) tests the handle, that the province
@@ -320,7 +350,8 @@ def as_march(order: UnitOrder, intent) -> UnitOrder:
     started since. ``CMoveCommand``'s check asks only the unit's can-move test of the target. The
     refusal follows the destination, which the intent's divisions share (docs/unit-commands.md,
     "Why the redeployment was refused")."""
-    if order.kind != REDEPLOY or not getattr(intent, "march", None):
+    if order.kind != REDEPLOY or not getattr(intent, "march", None) \
+            or order.province not in (getattr(intent, "refused_at", None) or ()):
         return order
     first = intent.march[0]
     why = ("the game refused it" if order.division == first
@@ -579,12 +610,16 @@ class Controller:
                     rows += self._skip(hour, f"intent {intent.id}: {why}")
                 continue
             waiting = 0
+            aimed_away = 0
             for order in orders:
+                if order.kind == REDEPLOY and order.province in (getattr(intent, "refused_at", None) or ()):
+                    # the game refused a redeployment there earlier in this pass: the next hour
+                    # aims the rest at another province of the state (#810)
+                    aimed_away += 1
+                    continue
                 if self.budget.refusal(hour, order.division) is not None:
                     waiting += 1
                     continue
-                # a redeployment refused earlier in this pass turns the rest into marches (#660)
-                order = as_march(order, intent)
                 posted = self.post(order)
                 if posted.unavailable:
                     # the route, not the division: nothing was sent, nothing counts against the cap
@@ -612,18 +647,33 @@ class Controller:
                     extra = {}
                     march = getattr(intent, "march", None)
                     if posted.guard and order.kind == REDEPLOY and march is not None:
-                        # #660: the strategic path search found no route. The division is asked
-                        # again in a later hour (one order per division per hour) as a
-                        # CMoveCommand to the same province, and so is the rest of the intent.
-                        # The refusal counts as a try, so MAX_TRIES still bounds every division.
+                        # #731: most likely a battle started in the province after the save.
+                        # The province is marked, and the intent's later orders go to another
+                        # quiet province of the state (#810), or after RETARGETS refused
+                        # provinces as CMoveCommand marches (#660). The refusal counts as a try,
+                        # so MAX_TRIES still bounds every division.
                         if order.division not in march:
                             march.append(order.division)
-                        extra["then"] = (f"{COMMANDS[MOVE]} to province {order.province} in a "
-                                         "later hour, and the intent's other orders as marches")
+                        refused_at = getattr(intent, "refused_at", None)
+                        if refused_at is not None and order.province not in refused_at:
+                            refused_at.append(order.province)
+                        if refused_at is not None and len(refused_at) < RETARGETS:
+                            extra["then"] = (f"{COMMANDS[REDEPLOY]} to another province of state "
+                                             f"{intent.to_state} in a later hour, for this "
+                                             "division and the intent's other orders")
+                        else:
+                            extra["then"] = (f"{COMMANDS[MOVE]} in a later hour, and the intent's "
+                                             "other orders as marches")
                     rows.append(self._row(hour, "refused by the game" if posted.guard
                                           else "not posted", tries=intent.tries[order.division],
                                           **base, **extra))
                 self.saved()
+            if aimed_away:
+                rows.append(self._row(hour, "aimed away", intent=intent.id, waiting=aimed_away,
+                                      province=intent.refused_at[-1],
+                                      reason=f"the game refused a strategic redeployment to "
+                                             f"province {intent.refused_at[-1]}: {aimed_away} "
+                                             "orders go to another province in a later hour"))
             if waiting and (intent.id, hour) not in self._deferred:
                 self._deferred.add((intent.id, hour))
                 rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
@@ -697,7 +747,8 @@ class Controller:
                     break
                 kind = MOVE if d.state is not None and touching(layer, d.state, intent.to_state) \
                     else REDEPLOY
-                target, kind, note = target_of(divisions, intent.to_state, layer, kind, battles)
+                target, kind, note = aim(divisions, intent.to_state, layer, kind, battles,
+                                         getattr(intent, "refused_at", None) or ())
                 if target is None:
                     break
                 order = UnitOrder(d.key, target, kind, intent.id,
@@ -711,6 +762,10 @@ class Controller:
                 held = getattr(intent, "held", None)
                 if held is not None:
                     held[d.key] = held.get(d.key, 0) + 1
+                refused_at = getattr(intent, "refused_at", None)
+                if posted.guard and kind == REDEPLOY and refused_at is not None \
+                        and target not in refused_at:
+                    refused_at.append(target)     # the next re-order aims elsewhere (#810)
                 flags = {"redeploying": True} if d.key in rails else {}
                 rows.append(self._row(hour, "re-ordered" if posted.ok or posted.pending
                                       else "re-order refused", **flags, intent=intent.id, division=d.key,

@@ -220,11 +220,40 @@ What the controller does about it (micro/tactical.py): `target_of` sends a redep
 province of the destination state with no land battle in the save the divisions came from (the
 units-only read takes the battles too: 0.15 s on a 78 MB save, against 0.08 s for the units
 alone), and as a `CMoveCommand` when every province has one. A battle can start between the save
-and the post, so `as_march` stays: a redeployment the game's
-check refuses is asked again in a later hour as a `CMoveCommand` to the same province, its own
-`posted` row with `retry: true` and `instead_of`, and once one redeployment of an intent has been
-refused, that intent's other orders go as `CMoveCommand` too, since they share the destination.
-The refusal counts as one of the division's `MAX_TRIES`, and the caps are unchanged.
+and the post (the save can be up to 72 game hours old). Since #810 a redeployment the game's check
+refuses marks its province (`Intent.refused_at`): the orders of the same pass aimed there are not
+posted (an `aimed away` row), and the next hour the intent's redeployments, and its hold
+re-orders, go to another province of the state, avoiding refused provinces the way they avoid the
+battles of the save. After `RETARGETS` (2) refused provinces the intent falls back to #660: its
+orders go as `CMoveCommand` marches, a `posted` row with `instead_of`, and `retry: true` for a
+division that was refused before. Each refusal counts as one of the division's `MAX_TRIES`, and
+the caps are unchanged. Why: in the live bench runs (#734, #798) the game took 405 of 489
+redeployments (83%) and 131 of 194 of the marches #660 sent instead (68%).
+
+## Why marches are refused live (#805, open)
+
+In the live bench runs (#734, #798), the game's own check refused 38 to 48 `CMoveCommand`
+marches a run, a third to a half of those posted. None of the refused divisions was retreating
+or on the rails in the save the controller read (#775). The refusals follow the division, not the
+province: over 8 runs, 170 of 293 refused marches had another division's order to the same
+province taken in the same hour, and when the refused division was asked again, 132 of 210
+retries were refused again.
+
+A rig probe on 2026-12-27 posted 21 marches from the bench's start save (MICRO_PROBE1,
+1942.7.19.9, GER run by the plain AI; `C:/dev/hoi4-rehearse/micro/probe/march-probe.txt`):
+
+| case | posts | taken |
+|---|---|---|
+| not in battle, adjacent / 3-5 / 13-19 / 25-36 provinces away | 12 | 12 |
+| not in battle, into a province with a land battle | 2 | 2 |
+| in a battle, to an adjacent province / 15 away | 4 | 4 |
+| in a battle, 17 provinces away (state 228) | 1 | 0 |
+| the two marches the live run had refused (state 91 to province 552) | 2 | 2 |
+
+Distance, a battle where the division stands and a battle at the destination are not the rule.
+The marches the live run had refused were taken from the save that run started on, so what
+refuses them changes during play. Not yet tested: the order the AI gave the division that hour,
+who controls the destination by then, and whether it can still be reached over land.
 
 ## The crash, read offline (#537)
 

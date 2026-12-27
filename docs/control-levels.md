@@ -49,8 +49,8 @@ A `-` is a level the code cannot honour today.
 |---|---|
 | `advisor` | `strategy=steer`; every other domain is the AI's |
 | `general` | `strategy=steer`, `fronts=steer` |
-| `standard` | what play-ai did before profiles (the default): the five desk kinds at `decide`, every order tool offered, no command route, `micro=ai`, `timing=command` |
-| `commander` | every domain at the highest level it has, `micro=command` included |
+| `standard` | what play-ai did before profiles: the five desk kinds at `decide`, every order tool offered, no command route, `micro=ai`, `timing=command` |
+| `commander` | every domain at the highest level it has, `micro=command` included (the default, #814) |
 
 ## Setting it
 

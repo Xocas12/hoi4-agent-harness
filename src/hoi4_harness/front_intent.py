@@ -133,6 +133,10 @@ class Intent:
     #: The divisions whose strategic redeployment the game's own check refused (#660). Once one
     #: is refused the intent's orders go as ``CMoveCommand`` to the same province: a march.
     march: list[str] = field(default_factory=list)
+    #: The provinces the game refused a strategic redeployment of the intent into (#810): its
+    #: later redeployments and hold re-orders go to another province of the state, and after
+    #: tactical.RETARGETS of them as marches.
+    refused_at: list[int] = field(default_factory=list)
     #: The set_front_order posts made for it: ``[{"state", "order", "channel", "text"}]``, and
     #: ``item``, the live queue's id, for a post that was queued.
     posts: list[dict] = field(default_factory=list)

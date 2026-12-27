@@ -52,6 +52,13 @@ The mod route cannot count. It shifts the AI's allocation, over days. The three 
 the front the flagged state lies on, so a mod-route `move` only means something between two
 fronts: on one front against one enemy the -50 and the +150 land on the same front.
 
+`reinforce` also raises the unit demand of the AI theatre that holds the flagged state, by
+`front_orders.DEMAND_VALUE` (10) divisions (#825, `theatre_distribution_demand_increase`, one
+generated block per state in `llm_bridge_demand.txt`). The AI hands out its divisions per AI
+theatre, at most 25 states each (`NAITheatre` in the defines), so on one long front this
+still separates the destination from the source, where `front_unit_request` cannot. The
+bench measures whether it keeps moved divisions in place: the hold pass's `arrived` count.
+
 A post the live channel does not take (the game's guard, a mod installed before these orders)
 is reported to the model as not in force. The desk keeps no plan rule for it; the model is told
 to give it as `set_front_order` in a rule if it wants the plan to carry it.
@@ -254,9 +261,10 @@ not explain them all; the rows now say which ones were retreating or on the rail
 - A strategic redeployment goes to a province of the destination state with no land battle in
   it, since the game refuses one into a battle (#731), and as a `CMoveCommand` when every
   province there has one.
-- A strategic redeployment the game's own check refuses is asked again in a later hour as a
-  `CMoveCommand` to the same province, and the intent's other orders go that way too (#660;
-  [unit-commands.md](unit-commands.md#why-the-redeployment-was-refused-660)). The refusal counts
+- A strategic redeployment the game's own check refuses marks its province: the next hour the
+  intent's redeployments and hold re-orders go to another quiet province of the state (#810).
+  After two refused provinces the intent's orders go as `CMoveCommand` marches (#660;
+  [unit-commands.md](unit-commands.md#why-the-redeployment-was-refused-660)). Each refusal counts
   as one of the division's three tries.
 - A refusal by the game's own check is recorded as the game's, is not asked again that hour, goes
   behind the divisions not yet tried, and is given up after three refusals.

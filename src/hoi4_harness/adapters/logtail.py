@@ -286,6 +286,14 @@ def _event_text(event_kind: str, detail: str, fields: dict[str, str] | None = No
             if said:
                 return said
         return label
+    if event_kind == "nuke_dropped":
+        # #818: the mod names the dropper (tag), the state (detail, state) and its owner and
+        # controller; the old line's detail was the word "nuke".
+        from .. import nuclear
+
+        drop = nuclear.from_fields({**(fields or {}), "kind": nuclear.KIND, "detail": detail})
+        if drop is not None:
+            return nuclear.text(drop, "", short=True)
     if event_kind in ("state_control", "core_state_lost"):
         tag, other = (fields or {}).get("tag", "").strip(), (fields or {}).get("other", "").strip()
         lost = " (one of your own cores)" if event_kind == "core_state_lost" else ""
