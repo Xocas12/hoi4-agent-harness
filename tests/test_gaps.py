@@ -129,7 +129,7 @@ def test_an_advisors_allowed_visible_and_available_are_in_the_guard_and_the_game
     (line,) = plan.lines
     assert "original_tag = SWE" in line and "has_war_support > 0.05" in line
     assert "has_war_support > 0.6" in line and "NOT = { has_idea = SWE_gated_tok }" in line
-    assert "has_political_power > 24.99" in line and "LLMB|v5|click|" in line
+    assert "check_variable = { llmb_adv_left > -0.01 }" in line and "LLMB|v5|click|" in line  # #487
     game.war_support = 0.3                                        # available needs more than 0.6
     declined = _do(channel, "hire_advisor", advisor_id="SWE_gated")
     assert not declined.ok and declined.error_kind == "rejected" and "Nothing changed" in declined.message
@@ -149,11 +149,12 @@ def test_an_advisor_the_country_never_has_or_one_the_guard_cannot_copy_is_refuse
     assert channel.inbox.pending == []
 
 
-def test_the_hire_result_names_the_cost_modifiers_it_does_not_apply(tmp_path):
+def test_the_hire_result_no_longer_lists_the_slot_cost_factor_as_unchecked(tmp_path):
+    # #487: the slot's cost factor is applied, so it is no longer named as unchecked
     game, channel, _ = _rig(tmp_path)
     game.war_support = 0.9
     plan = channel.plan(ActionCall("hire_advisor", {"advisor_id": "SWE_gated"}), channel._read_state())
-    assert any("army_advisor_cost_factor" in note for note in plan.unchecked)
+    assert not any("cost modifiers" in note for note in plan.unchecked)
 
 
 # --- set_production needs the equipment unlocked --------------------------------------------

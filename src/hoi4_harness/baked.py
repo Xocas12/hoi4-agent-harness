@@ -1694,7 +1694,10 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
 
     briefed = f"\n\n{brief_block(brief)}" if brief_block(brief) else ""
     ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
+    from .agent.prompts import LATITUDE
+
     return f"""{framing(tag, start)} {others_text(tag, player, person)}
+{LATITUDE}
 The game as it stands decides who leads {tag} and what has happened: the save, the views and the
 news show it. An order is done when the game shows it done, not when you wrote it.{told}{briefed}
 

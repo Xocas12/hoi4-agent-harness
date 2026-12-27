@@ -130,7 +130,9 @@ def test_416_ger_gets_leaves_for_its_own_names_only(ger):
     # the slot (air_chief: one place) must have room, the cost is tested and charged, the role's
     # idea token is hired, and the mailbox is answered 2 unless the guard holds
     assert "llm_bridge_pl_slot_free_air_chief = yes" in body
-    assert "has_political_power > 99.99" in body and "add_political_power = -100" in body
+    # the price is the slot's (#487): base 100 times one plus air_chief_cost_factor
+    assert "llmb_adv_c = 100 } llm_bridge_pl_price_air_chief = yes" in body
+    assert "check_variable = { llmb_adv_left > -0.01 }" in body and "llm_bridge_pl_pay = yes" in body
     assert "activate_advisor = albert_kesselring" in body and "NOT = { has_idea = albert_kesselring }" in body
     assert body.index("llmb_mb_ok = 2") < body.index("if = {") < body.index("llmb_mb_ok = 1")
     slot = shared("llm_bridge_pl_slot_free_air_chief", P.TRIGGERS_FILE)
