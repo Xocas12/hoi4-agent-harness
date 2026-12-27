@@ -322,6 +322,79 @@ def _doctrines(scan: S.SaveScan, index, tag: str) -> list[dict]:
     return out
 
 
+def _held_folders(scan: S.SaveScan, tag: str) -> dict[str, tuple[str, list[str | None]]] | None:
+    """folder -> (its grand doctrine, the sub-doctrine of each track in order, None for an empty
+    one), from the save's ``doctrine.countries`` entry of the country; None when the save has no
+    entry for it."""
+    from .world_full import _dig, _items
+
+    top = scan.top("doctrine")
+    try:
+        position = scan.order().index(tag) + 1
+    except ValueError:
+        return None
+    countries = _items(_dig(top, "countries")) if isinstance(top, dict) else []
+    if position >= len(countries) or not isinstance(countries[position], dict):
+        return None
+    out: dict[str, tuple[str, list[str | None]]] = {}
+    for folder in _items(countries[position].get("folder")):
+        if isinstance(folder, dict) and folder.get("folder") and folder.get("grand_doctrine"):
+            tracks = [str(t.get("sub_doctrine")) if isinstance(t, dict) and t.get("sub_doctrine")
+                      else None for t in _items(folder.get("tracks"))]
+            out[str(folder["folder"])] = (str(folder["grand_doctrine"]), tracks)
+    return out
+
+
+def doctrine_unlock(scan: S.SaveScan, index, tag: str, xp: dict) -> str | None:
+    """The alert strip's ``doctrine_unlock`` icon in the game's words (#1139, row A52;
+    localisation alert_doctrine_unlock_*): the doctrines whose ``xp_cost`` the pool covers, in a
+    folder with no grand doctrine yet or an empty track of a held grand doctrine, none of its xor
+    set held. Cost reductions are not applied (never cheaper than the screen); a doctrine, or its
+    folder, with conditions beyond ``always = yes`` is named with "(its conditions not checked)"."""
+    if index is None:
+        return None
+    from .baked_effects import doctrine_folders, doctrines
+
+    known = doctrines(index)
+    held = _held_folders(scan, tag)
+    if held is None or not known:
+        return None
+    folders = doctrine_folders(index)
+    have = {g for g, _t in held.values()} | {s for _g, t in held.values() for s in t if s}
+    open_tracks = set()
+    for grand, tracks in held.values():
+        names = known.get(grand, {}).get("tracks") or []
+        for i, track in enumerate(names):
+            if i >= len(tracks) or tracks[i] is None:
+                open_tracks.add(track)
+
+    def plain(text) -> bool:
+        return not text or text == "always = yes"
+
+    found = []
+    for ident, d in sorted(known.items()):
+        pool = (xp.get(d["xp"]) or {}).get("now")
+        if ident in have or pool is None or d["cost"] > pool + 1e-6:
+            continue
+        if set(d.get("xor") or ()) & have:
+            continue
+        if d["kind"] == "grand":
+            if not d.get("folder") or d["folder"] in held:
+                continue
+            checked = plain(folders.get(d["folder"]))
+        else:
+            if not set(d.get("tracks") or ()) & open_tracks:
+                continue
+            checked = True
+        checked = checked and plain(d.get("visible")) and plain(d.get("available"))
+        name = S.clean(S.name_of(index, ident, ident))
+        found.append(f"{name} ({d['cost']:g} {d['xp']} experience"
+                     + ("" if checked else "; its conditions not checked") + ")")
+    if not found:
+        return None
+    return "Doctrines available: you can unlock new doctrines: " + ", ".join(found)
+
+
 def _spirit_categories(index) -> dict[str, str]:
     """idea category -> its idea_tags type, for the officer corps' categories."""
     def build(index):
@@ -406,10 +479,33 @@ def modifiers_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     elif ident:
         return {"error": f"no category {ident!r}: {', '.join(c for c, _t in MODIFIERS)}"}
     shown = {c: {k: v for k, v in values.items() if v} for c, values in cats.items()}
-    return {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
-            "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
-                    "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
-                    "are left out. Which idea gives what: view spirits."}
+    out = {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
+           "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
+                   "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
+                   "are left out. Which idea gives what: view spirits."}
+    if "politics" in cats:
+        out.update(_politics_sources(ctx, me, cats["politics"]))
+    return out
+
+
+def _politics_sources(ctx: hooks.ViewContext, me: str, totals: dict[str, float]) -> dict:
+    """The political power and stability tooltips' lists of sources (#1135), when they add up."""
+    from . import pp_sources
+
+    scan = S.of(ctx)
+    if not scan.text:
+        return {}
+    country = getattr(ctx.world, "countries", {}).get(me) if ctx.world is not None else None
+    sources = pp_sources.held_sources(scan, ctx.index, me, getattr(country, "dynamic", None))
+    found = pp_sources.breakdown(totals, sources)
+    if not found:
+        return {}
+    return {"sources": found, "sources_save_date": _save_date(scan.text),
+            "sources_note": "political power and stability by source, rebuilt from the laws, "
+                            "spirits, advisors and leader traits the save holds and what each does "
+                            "in the playset's files; a list is shown only when it adds up to the "
+                            f"live total within {pp_sources.TOLERANCE}, otherwise the total stands "
+                            "alone, marked incomplete, with the part nothing in the save explains"}
 
 
 @hooks.view("research_slots", "your research slots: each technology with its progress, points a day "
@@ -445,6 +541,9 @@ def officer_corps_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
         out["save_date"] = _save_date(scan.text)
         out["doctrines"] = _doctrines(scan, ctx.index, me)
         out["spirits"] = officer_spirits(scan, ctx.index, me)
+        strip = doctrine_unlock(scan, ctx.index, me, out["experience"])
+        if strip:
+            out["alert_strip"] = [strip]
     out["note"] = ("experience buys doctrines and officer-corps spirits; mastery grows on each "
                    "sub-doctrine track and unlocks its rewards. Generals and admirals: view officers.")
     return out

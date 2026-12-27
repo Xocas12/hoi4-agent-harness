@@ -704,6 +704,13 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         out.write_text(item.text, encoding="utf-8", newline="\n")
     if index.tags:
         write_playset_tags(mod_dir, index.tags)      # the slot table and directive targets (#703)
+    else:
+        use_playset_tags(None)
+    from . import playset_static
+
+    # the diplomacy, raid, politics, faction, navy/air and party-watch files: the playset's tags,
+    # ideologies, regions and faction goals, not vanilla's (#1099)
+    playset_static.write(mod_dir, index)
     return target
 
 
@@ -799,6 +806,27 @@ def use_slot_tags(tags) -> None:
     _SLOT_TABLE[0] = tuple(str(t).upper() for t in tags)
 
 
+#: The playset's country tags this process uses for the per-target static files (#1099): None
+#: until an install or a session's installed mod names them, and DEFAULT_TAGS stand.
+_PLAYSET_TAGS: list[frozenset[str] | None] = [None]
+
+
+def use_playset_tags(tags) -> None:
+    """Make ``tags`` (the playset's country tags, or None for vanilla's) the set
+    :func:`default_tags` keeps DEFAULT_TAGS to."""
+    _PLAYSET_TAGS[0] = None if tags is None else frozenset(str(t).upper() for t in tags)
+
+
+def default_tags(tags=None) -> tuple[str, ...]:
+    """DEFAULT_TAGS, kept to the countries the playset defines (#1099): ``tags`` when given, else
+    the set :func:`use_playset_tags` made this process's. A conversion mod has no YUG or RAJ, and
+    a file naming one is a script error there. No playset known: DEFAULT_TAGS unchanged."""
+    have = _PLAYSET_TAGS[0] if tags is None else frozenset(str(t).upper() for t in tags)
+    if not have:
+        return DEFAULT_TAGS
+    return tuple(t for t in DEFAULT_TAGS if t in have)
+
+
 def slot_table() -> tuple[str, ...]:
     return _SLOT_TABLE[0]
 
@@ -816,6 +844,10 @@ def load_slot_tags(mod_dir: Path) -> bool:
     if not isinstance(tags, list) or not tags:
         return False
     use_slot_tags(tags)
+    targets = data.get("targets")
+    # the playset's tags, as the install wrote its files (#1099); an install from before #1099
+    # wrote vanilla's files, so a table left by another playset must not stay
+    use_playset_tags(targets if isinstance(targets, list) and targets else None)
     return True
 
 
@@ -825,7 +857,7 @@ def mb_slot(tag: str) -> int:
     return table.index(tag) + 1 if tag in table else 0
 
 
-def mailbox_slots(tags=MB_SLOT_TAGS) -> str:
+def mailbox_slots(tags=MB_SLOT_TAGS, present=None) -> str:
     """``llm_bridge_mb_slot``: sets ``llmb_mb_slot`` to the country's slot (position in ``tags``
     + 1, 0 when absent). The repo ships it for MB_SLOT_TAGS; ``write_playset_tags`` writes the
     playset's at install. Run once per harness country at startup, so its length costs nothing
@@ -837,8 +869,13 @@ def mailbox_slots(tags=MB_SLOT_TAGS) -> str:
         "llm_bridge_mb_slot = {",
         "\tset_variable = { llmb_mb_slot = 0 }",
     ]
+    have = None if not present else {str(t).upper() for t in present}
+    first = True
     for i, tag in enumerate(tags):
-        word = "if" if i == 0 else "else_if"
+        if have is not None and tag not in have:
+            continue        # a slot the playset has no country for keeps its number unused (#1099)
+        word = "if" if first else "else_if"
+        first = False
         out.append(f"\t{word} = {{ limit = {{ tag = {tag} }} set_variable = {{ llmb_mb_slot = {i + 1} }} }}")
     return "\n".join(out + ["}", ""])
 
@@ -853,7 +890,7 @@ def write_playset_tags(mod_dir: Path, tags) -> list[Path]:
     mod_dir = Path(mod_dir)
     slots = slot_tags(tags)
     targets = target_tags(tags)
-    files = [GeneratedFile(MAILBOX_SLOTS_PATH, mailbox_slots(slots)),
+    files = [GeneratedFile(MAILBOX_SLOTS_PATH, mailbox_slots(slots, tags)),
              GeneratedFile(SLOTS_FILE, json.dumps({"slots": list(slots), "targets": list(targets)},
                                                   indent=0) + "\n"),
              GeneratedFile("common/ai_strategy/llm_bridge_targets.txt", _strategies(targets)),
@@ -868,6 +905,7 @@ def write_playset_tags(mod_dir: Path, tags) -> list[Path]:
         target.write_text(item.text, encoding="utf-8-sig" if item.bom else "utf-8", newline="\n")
         written.append(target)
     use_slot_tags(slots)
+    use_playset_tags(targets)
     return written
 
 

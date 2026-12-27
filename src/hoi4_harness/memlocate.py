@@ -37,7 +37,7 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
     p.add_argument("--asking", type=int, default=None)
     p.add_argument("--stop-for", default="")
     p.add_argument("--move-wait", type=float, default=6.0)
-    p.add_argument("--lock-wait", type=float, default=180.0)
+    p.add_argument("--lock-wait", type=float, default=900.0)   # memchannel.LOCK_WAIT_S
     p.add_argument("--slot-tags", default="",
                    help="the parent's mailbox slot table, comma separated (#1096)")
     args = p.parse_args(argv)
@@ -66,6 +66,7 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
     out["cells"] = {str(s): c.to_json() for s, c in sorted(loc.found.items())}
     out["notes"] = [n for n in notes if n.get("kind") != "locate"]
     out["rejected"] = {str(s): why for s, (_t, why) in loc.rejected.items()}
+    out["rejected_at"] = {str(s): a for s, a in loc.rejected_at.items()}
     out["error"] = loc.error
     out["reports"] = loc.reports
     print(json.dumps(out, default=str))

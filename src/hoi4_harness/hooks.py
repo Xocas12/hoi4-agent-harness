@@ -42,6 +42,7 @@ PLUGINS: tuple[str, ...] = (
     "designs",
     "template_designer",
     "air_navy",
+    "airnavy_cmd",         # wing_order / fleet_order through the command DLL (#1084)
     "espionage",
     "faction_detail",
     "politics_live",       # the occupation law files a plan's set_occupation_law needs (#416)
@@ -72,6 +73,7 @@ PLUGINS: tuple[str, ...] = (
     "trade_treaty",        # Automatic Importing, the naval treaty's members (G54, G56)
     "hq_admiral_alert",    # a naval headquarters without an admiral, the alert (A59)
     "outdated_alert",      # a production line on an outdated design, the alert (A44)
+    "air_idle_alert",      # planes in reserve and idle wings, the alerts (A34, A35)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
     "strategic_locations", # the map's strategic locations (D23)
@@ -80,6 +82,7 @@ PLUGINS: tuple[str, ...] = (
     "guide_view",          # the play guide, by level and section (#1032)
     "focus_stall",         # a focus that stops progressing, live (#964)
     "steer_make",          # every steer variable made at once, so posts do not move the mailbox (#929)
+    "unassigned_alert",    # divisions in no army, the alert (A36)
     "autonomy_watch",      # the autonomy on_action from the playset's autonomy states (A47, #1052)
     "wing_watch",          # planes delivered, a daily on_action line (B16)
     "construction_watch",  # the state a building finished in, a daily on_action line (B15)
@@ -283,8 +286,10 @@ def load() -> None:
 
 
 def view_descriptions() -> str:
+    from .playset_text import fit
+
     load()
-    return ", ".join(f"{v.name} ({v.description})" for v in VIEWS.values())
+    return ", ".join(f"{v.name} ({fit(v.description)})" for v in VIEWS.values())
 
 
 def notes(line: str, tag: str) -> list[str]:

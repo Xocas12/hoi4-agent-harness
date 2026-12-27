@@ -79,9 +79,20 @@ def test_1090_no_previous_autosave_leaves_none_behind(tmp_path):
     assert not auto.exists()
 
 
-def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path):
+def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path, monkeypatch):
     auto = _person_save(tmp_path)
     inside, worst, gate = [0], [0], threading.Lock()
+    real_unlink = G._unlink
+
+    def unlink(path):
+        # a save is "inside" from its post to the release of the lock (#1158): counted down
+        # before the lock goes, so the next saver's post can never overlap the count by accident
+        if Path(path).name == G.LOCK_NAME:
+            with gate:
+                inside[0] -= 1
+        real_unlink(path)
+
+    monkeypatch.setattr(G, "_unlink", unlink)
 
     def post_of(n):
         def post():
@@ -96,10 +107,7 @@ def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path):
         threading.Event().wait(0.01)
 
     def done_post(n):
-        out = G.guarded(post_of(n), autosave=auto, person=True, wait_s=30, sleep=sleep)
-        with gate:
-            inside[0] -= 1
-        return out
+        return G.guarded(post_of(n), autosave=auto, person=True, wait_s=30, sleep=sleep)
 
     results = [None, None]
     threads = [threading.Thread(target=lambda i=i: results.__setitem__(i, done_post(i))) for i in (0, 1)]
@@ -107,7 +115,7 @@ def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path):
         t.start()
     for t in threads:
         t.join(60)
-    assert worst[0] == 1                                        # never two saves at once
+    assert worst[0] == 1 and inside[0] == 0                     # never two saves at once
     assert all(r is not None and r.path is not None for r in results)
     assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
     assert auto.stat().st_mtime_ns == OLD_NS

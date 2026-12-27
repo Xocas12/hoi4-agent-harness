@@ -57,7 +57,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,6 +72,7 @@ from . import (
     person_requests,
     plan_commit,
     plan_readback,
+    playset_text,
     prelook,
     reflexes,
     rules_diff,
@@ -700,6 +701,7 @@ class Responder:
         self.plan = plan or {"rules": []}
         self.channel, self.mod_dir = channel, Path(mod_dir) if mod_dir else None
         self.sight, self.news = sight, news
+        playset_text.use(self._playset())
         self.delivery = delivery or baked.Delivery(self.tag, run_dir=self.run_dir)
         self.typing = typing or Typing()
         self.feed = feed or AlertFeed()
@@ -986,6 +988,14 @@ class Responder:
             name = None
         return label(name or baked.PLAYSET["names"].get(tag), tag)
 
+    def _playset(self):
+        """The game's playset, from the channel's index or the news's; None when neither has one."""
+        for index in (getattr(self.channel, "index", None),
+                      getattr(getattr(self.news, "events", None), "index", None)):
+            if getattr(index, "playset", None) is not None:
+                return index.playset
+        return None
+
     def _game_text(self) -> str:
         """``Hearts of Iron IV 1.20``, and the mod when the playset has one."""
         mod = baked.PLAYSET.get("mod")
@@ -1122,7 +1132,7 @@ class Responder:
             extra = f"\n\n{who}" + extra
         brief = brief_block(self.brief)
         extra += f"\n\n{brief}" if brief else ""
-        return common + body + extra
+        return playset_text.fit(common + body) + extra       # the person's own words stay as they are
 
     def _write_system(self, role: str) -> Path:
         path = self.run_dir / f"system_{self.tag}_{role}.md"
@@ -1190,6 +1200,36 @@ class Responder:
 
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
+
+    def ask_owner_sweep(self) -> bool:
+        """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
+        channel is attached, and again after each reload this responder sees. The game's stored
+        token makes it one sweep however many responders, or restarts, ask. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_owner_sweep", None)
+        if requester is None:
+            from .owner_sweep import Requester
+
+            requester = self._owner_sweep = Requester()
+        rewinds = 0
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds)
+        except Exception as exc:  # noqa: BLE001 - a sweep request never stops the tick
+            self._log(f"responder {self.tag}: owner sweep request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("owner_sweep_asked", token=requester.sent[0], rewinds=rewinds)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
 
     def probe_after_reload(self) -> bool:
         """#427: an earlier save was loaded (the probe's ``surfbegin`` date went back, so
@@ -1624,6 +1664,55 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"fronts-{self.tag}")
         self._fronts_thread = thread
+        thread.start()
+        return thread
+
+    def standing_tick(self) -> threading.Thread | None:
+        """The air and navy standing orders' pass (#1084, airnavy_cmd.keep), on a side thread
+        (it may ask for a save): one at a time, only for a tag whose route has claims."""
+        from . import airnavy_cmd
+
+        route = airnavy_cmd.BOOKS.get(self.tag.upper())
+        if route is None or not getattr(getattr(route, "book", None), "claims", None):
+            return None
+        last = getattr(self, "_standing_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                for line in airnavy_cmd.keep(self.tag):
+                    self._log(f"responder {self.tag}: standing orders: {line}")
+            except Exception as exc:  # noqa: BLE001 - the pass must never kill its thread
+                self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"standing-{self.tag}")
+        self._standing_thread = thread
+        thread.start()
+        return thread
+
+    def raid_hold_tick(self) -> threading.Thread | None:
+        """#1120: renew the command DLL's hold on this country's raid AI, on a side thread (the
+        post waits for its ack). The DLL lets the country go by itself when renewals stop."""
+        from . import deskcmd
+
+        keep = deskcmd.RAID_HOLDS.get(self.tag.upper())
+        if keep is None:
+            return None
+        last = getattr(self, "_raid_hold_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                said = keep()
+                if said:
+                    self._log(f"responder {self.tag}: {said}")
+            except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
+                self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"raidhold-{self.tag}")
+        self._raid_hold_thread = thread
         thread.start()
         return thread
 
@@ -2112,7 +2201,13 @@ class Responder:
                 raw = read_names(game_dir)
             parties = getattr(self, "_history_parties", None)
             if parties is None:
-                parties = world_news.history_parties(game_dir)
+                playset = playset_text.current().playset
+                if getattr(playset, "mods", None):
+                    from .playset_names import start_parties
+
+                    parties = start_parties(playset)
+                else:
+                    parties = world_news.history_parties(game_dir)
                 if game_dir is not None:
                     self._history_parties = parties
             names = world_news.tag_names(raw or {}, parties, public)
@@ -2533,7 +2628,8 @@ class Responder:
         parts = []
         for w in hit[:2]:
             name = (names.get(w.against) or game_names.get(w.against)
-                    or _WAR_NAMES.get(w.against) or w.against).lower()
+                    or (not playset_text.current().conversion and _WAR_NAMES.get(w.against))
+                    or w.against).lower()
             bits = [f"at war with {name}" + (f" since {w.since[:7]}" if w.since else "")]
             if w.enemy_divisions:
                 bits.append(f"{w.enemy_divisions} enemy divisions known to {self.tag} intel")
@@ -4466,6 +4562,7 @@ class Responder:
                     except Exception:  # noqa: BLE001
                         pass
         self.probe_after_reload()
+        self.ask_owner_sweep()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
@@ -4511,6 +4608,14 @@ class Responder:
             self.fronts_tick()
         except Exception as exc:  # noqa: BLE001 - the front intents must never stop the tick
             self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
+        try:
+            self.standing_tick()
+        except Exception as exc:  # noqa: BLE001 - standing orders must never stop the tick
+            self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
+        try:
+            self.raid_hold_tick()
+        except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
+            self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
@@ -4790,8 +4895,12 @@ class LiveLink:
     def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
                  run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
                  starter=None, log: Callable[[str], None] | None = None,
-                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic):
+                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic,
+                 peers: Sequence[str] = ()):
         self.tag = tag.upper()
+        #: The session's other LLM countries (#1145): the locate looks for their slots too, so
+        #: one pass per game serves every responder through the shared cache.
+        self.peers = [p.upper() for p in peers if p and p.upper() != self.tag]
         self.pid_files = [Path(p) for p in pid_files]
         self.save_dir, self.game_log = Path(save_dir), Path(game_log)
         self.mod_dir, self.run_dir = Path(mod_dir), Path(run_dir)
@@ -4860,6 +4969,8 @@ class LiveLink:
         self._waiting_since, self._said_waiting = None, False
         starter = self._starter or memchannel.Session.start
         extra = {} if self._starter else {"cache_dir": self.cache_dir()}
+        if self.peers:
+            extra["peers"] = list(self.peers)
         # newest PID first; a row still marked live for a game that has exited is skipped
         for pid in reversed(pids):
             try:

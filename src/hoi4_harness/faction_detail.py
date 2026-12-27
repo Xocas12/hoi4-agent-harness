@@ -300,9 +300,9 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
 # The live per-country file has a 12 MB budget (#349) and was at 11.8 MB, so the conditions shared
 # by every leaf (a term's slot is free, a member may be dismissed) are scripted triggers in the
 # committed mod (mod_texts, llm_bridge_faction_triggers.txt), and the leaves only call them. The
-# mailbox's tables are fixed when this module is imported, before any playset is known, so they
-# are the 1.20 ids below; a goal or rule a mod adds stays plan-only. A test compares them with the
-# install when it is there.
+# mailbox's tables start with the 1.20 ids below (their rows never move); a goal or rule a mod
+# adds follows them, read from the installed effects file when the ops are collected
+# (FactionListOp, #1099 audit). A test compares the 1.20 ids with the install when it is there.
 
 #: The 1.20 goals the faction screen offers, by term (common/factions/goals; a test compares them
 #: with the install when it is there).
@@ -424,6 +424,22 @@ RULES_120 = (
     "war_declaration_threat_25", "war_declaration_threat_50", "war_declaration_threat_75")
 GOALS_120 = tuple(sorted(g for goals in GOAL_TERMS_120.values() for g in goals))
 _TERM_OF = {g: term for term, goals in GOAL_TERMS_120.items() for g in goals}
+
+
+def playset_goals(defs: dict) -> tuple[str, ...]:
+    """The goals the effects file covers: the 1.20 ones, then the playset's other goals of a term
+    the screen offers, sorted (KaiserreduX adds 7, #1099 audit; vanilla adds none, so its rows and
+    file stay as they were)."""
+    extra = sorted(g for g, d in defs["goals"].items()
+                   if d["category"] in GOAL_TERMS_120 and g not in _TERM_OF)
+    return (*GOALS_120, *extra)
+
+
+def playset_rules(defs: dict) -> tuple[str, ...]:
+    """The rules the effects file steers: the 1.20 ones, then the playset's other rules with an
+    ai_will_do, sorted (KaiserreduX adds 17)."""
+    extra = sorted(r for r, d in defs["rules"].items() if d["ai"] and r not in RULES_120)
+    return (*RULES_120, *extra)
 #: set_faction_rule levels: what the leader's variable holds (the rule's ai_will_do reads it).
 RULE_LEVELS = {"prefer": 1, "avoid": -1, "clear": 0}
 #: Added to a preferred rule's ai_will_do (vanilla's own terms are 1-10).
@@ -477,10 +493,13 @@ def _from_as_root(trigger: str) -> str:
     return re.sub(r"\bFROM\b", "ROOT", trigger)
 
 
-def _game_triggers(game_dir: Path) -> dict[str, str]:
-    """The game's scripted triggers (common/scripted_triggers), name -> flattened body."""
+def _game_triggers(game_dir: Path, playset=None) -> dict[str, str]:
+    """The game's scripted triggers (common/scripted_triggers), name -> flattened body; with a
+    playset, the playset's (#1099)."""
     out: dict[str, str] = {}
-    for path in sorted((Path(game_dir) / "common" / "scripted_triggers").glob("*.txt")):
+    paths = (playset.layered("common/scripted_triggers") if playset is not None
+             else sorted((Path(game_dir) / "common" / "scripted_triggers").glob("*.txt")))
+    for path in paths:
         text = S.read(path)
         try:
             doc = _Doc(text, strict=False)
@@ -522,23 +541,27 @@ def _checks_out(body: str, defined: set[str]) -> list[str]:
     return sorted({key for _rel, key, _where in checker.missing})
 
 
-def mod_texts(game_dir: Path) -> dict[str, str]:
+def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     """The committed mod files (relative to mod/llm_bridge), from the 1.20 install's
     common/factions: one trigger per goal term (true while the faction has no unfinished goal of
     it), the dismissal check (in the member's scope), and one effect per goal the faction screen
     offers that adds it behind the screen's conditions and answers the mailbox (llmb_mb_ok 1 when
     added, 2 when a condition said no). A goal whose condition uses script mod_docs cannot find in
-    the game's documentation is left out, with the reason, so the file stays checked script."""
+    the game's documentation is left out, with the reason, so the file stays checked script.
+    ``playset``: read the goals, rules, scripted triggers and country tags from it instead of the
+    install (#1099: a conversion mod replaces common/factions and common/country_tags)."""
     from .baked_effects import _marker as marker
 
     game_dir = Path(game_dir)
 
     class _Install:
-        playset = type("P", (), {"layered": staticmethod(
-            lambda folder, pattern="*.txt": sorted((game_dir / folder).rglob(pattern)))})()
+        pass
+
+    _Install.playset = playset if playset is not None else type("P", (), {"layered": staticmethod(
+        lambda folder, pattern="*.txt": sorted((game_dir / folder).rglob(pattern)))})()
 
     defs = faction_defs(_Install())
-    game = _game_triggers(game_dir)
+    game = _game_triggers(game_dir, playset)
     # Only the mod's own triggers count as defined: test_mod_docs checks the committed mod alone, so a
     # vanilla scripted trigger (is_controlled_by_ROOT_or_ally) would read as unknown there.
     defined = {term_trigger(t) for t in GOAL_TERMS_120} | {DISMISS_TRIGGER}
@@ -550,8 +573,10 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     for term, goals in GOAL_TERMS_120.items():
         trig.append(f"# No unfinished {term} goal (NFactions.MAX_NUM_{term.upper()}_GOALS = 1).")
         trig.append(f"{term_trigger(term)} = {{")
+        extra = sorted(g for g, d in defs["goals"].items()
+                       if playset is not None and d["category"] == term and g not in _TERM_OF)
         trig += [f"\tNOT = {{ has_faction_goal = {g} NOT = {{ has_completed_faction_goal = {g} }} }}"
-                 for g in goals]
+                 for g in (*goals, *extra) if playset is None or g in defs["goals"]]
         trig += ["}", ""]
     dismissal = {r: d["dismiss"] for r, d in sorted(defs["rules"].items())
                  if d["type"] == "dismissal_rules"}
@@ -567,8 +592,10 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
                 "(#782; a member since the")
     trig.append("# game start has none, and the poll may see a join up to a day late).")
+    kick_rule = playset is None or _has_game_rule(playset, "allow_kick_faction")
     trig += [f"{DISMISS_TRIGGER} = {{", "\tis_subject = no",
-             "\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }",
+             *(["\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }"]
+               if kick_rule else []),
              f"\tNOT = {{ has_country_flag = {{ flag = {JOINED_FLAG} days < {days} }} }}",
              "\tOR = {", "\t\tAND = {"]
     trig += [f"\t\t\tNOT = {{ has_active_rule = {r} }}" for r in dismissal]
@@ -578,9 +605,9 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     trig += ["\t}", "}", ""]
     eff = list(head)
     left_out = []
-    for goal in GOALS_120:
+    for goal in (playset_goals(defs) if playset is not None else GOALS_120):
         d = defs["goals"].get(goal)
-        term = _TERM_OF[goal]
+        term = _TERM_OF.get(goal) or d["category"]
         if d is None or d["category"] != term:
             left_out.append(f"{goal}: not a {term} goal in the install")
             continue
@@ -604,7 +631,13 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 "}", ""]
     eff += ["# Remove a member (kick_from_faction): the leader check of baked_effects, and the "
             "dismissal rules", "# (llm_bridge_faction_may_dismiss in the member's scope)."]
-    for target in _country_tags(game_dir):
+    if playset is not None:
+        from .playset_vocab import tags as playset_tags
+
+        kick_targets = sorted(playset_tags(playset))
+    else:
+        kick_targets = _country_tags(game_dir)
+    for target in kick_targets:
         eff += [f"{KICK_EFFECT}{target} = {{",
                 "\tset_variable = { llmb_mb_ok = 2 }",
                 f"\tif = {{ limit = {{ is_faction_leader = yes is_in_faction_with = {target} "
@@ -613,7 +646,7 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
                 "}", ""]
     eff += ["# Steer a rule (set_faction_rule): the variable the patched ai_will_do reads; the mailbox",
             "# answer is 1 only where the steer can act now (leader, and for prefer: not active yet)."]
-    for rule in RULES_120:
+    for rule in (playset_rules(defs) if playset is not None else RULES_120):
         if rule not in defs["rules"] or not defs["rules"][rule]["ai"]:
             continue
         for level, value in RULE_LEVELS.items():
@@ -631,6 +664,14 @@ def mod_texts(game_dir: Path) -> dict[str, str]:
     return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
 
 
+def _has_game_rule(playset, rule: str) -> bool:
+    """Whether the playset's common/game_rules define ``rule`` (KaiserreduX replaces the folder
+    and has no allow_kick_faction, #1099)."""
+    pattern = re.compile(rf"(?m)^\s*{re.escape(rule)}\s*=\s*\{{")
+    return any(pattern.search(re.sub(r"#[^\n]*", "", S.read(p)))
+               for p in playset.layered("common/game_rules"))
+
+
 def _country_tags(game_dir: Path) -> list[str]:
     tags: set[str] = set()
     for path in sorted((Path(game_dir) / "common" / "country_tags").glob("*.txt")):
@@ -640,6 +681,15 @@ def _country_tags(game_dir: Path) -> list[str]:
 
 
 _MOD = bundle.root() / "mod" / "llm_bridge"
+#: The installed mod whose effects file the leaves call, once playset_static wrote it for the
+#: session's playset (#1099); else the committed vanilla one.
+_INSTALLED: list = [None]
+
+
+def bind_mod_dir(mod_dir) -> None:
+    _INSTALLED[0] = None if mod_dir is None else Path(mod_dir)
+    for key in [k for k in _DEFS if isinstance(k, str) and k.startswith("committed:")]:
+        del _DEFS[key]
 
 
 def _committed(prefix: str) -> frozenset[str]:
@@ -647,7 +697,10 @@ def _committed(prefix: str) -> frozenset[str]:
     key = f"committed:{prefix}"
     if key not in _DEFS:
         try:
-            text = (_MOD / EFFECTS_FILE).read_text(encoding="utf-8")
+            installed = _INSTALLED[0] / EFFECTS_FILE if _INSTALLED[0] is not None else None
+            if installed is None or not installed.exists():
+                installed = _MOD / EFFECTS_FILE
+            text = installed.read_text(encoding="utf-8")
         except OSError:
             text = ""
         _DEFS[key] = frozenset(re.findall(rf"^{prefix}(\w+) = \{{", text, re.M))
@@ -869,6 +922,42 @@ def _live_rule(tag: str, args: dict) -> str:
     return f"{rule_effect(rule, level)} = yes"
 
 
+def _live_goal_list() -> tuple[str, ...]:
+    """The goal table: the 1.20 rows first (their numbers never move), then the goals the installed
+    effects file adds for the playset (bind_mod_dir)."""
+    extra = sorted(g for g in live_goals() if g not in _TERM_OF)
+    return (*GOALS_120, *extra)
+
+
+def _live_rule_list() -> tuple[str, ...]:
+    steered = {k.split("_", 1)[1] for k in _committed(RULE_EFFECT) if k.startswith("prefer_")}
+    return (*RULES_120, *sorted(r for r in steered if r not in RULES_120))
+
+
+class FactionListOp:
+    """A LiveOp-shaped op whose goal or rule table is read when mb_ops collects the ops (install
+    time, after the installed faction file is bound), not frozen at import (#1099 audit: in
+    KaiserreduX 7 goals and 17 rules were plan-only)."""
+
+    repeat = None
+    routes = None
+    raw = False
+    tables: tuple = ()
+    cost = None
+
+    def __init__(self, name: str, arg: str, values, body, more: dict | None = None):
+        self.name = self.order = name
+        self._arg, self._values, self._more = arg, values, dict(more or {})
+        self.effect_body = body
+
+    @property
+    def args_schema(self) -> dict:
+        return {self._arg: {"type": "string", "enum": [str(v) for v in self._values()]}, **self._more}
+
+    def __repr__(self) -> str:
+        return f"FactionListOp({self.name!r})"
+
+
 def _live_ops():
     from .mb_ops import Arg, LiveOp
 
@@ -879,15 +968,15 @@ def _live_ops():
         LiveOp("faction_initiative_priority",
                {"spend_on": enum(INITIATIVE_IDS), "value": enum(WEIGHTS)},
                _live_initiative, order="faction_initiative_priority"),
-        LiveOp("add_faction_goal", {"goal": enum(GOALS_120)}, _live_goal, order="add_faction_goal"),
+        FactionListOp("add_faction_goal", "goal", _live_goal_list, _live_goal),
         # the countries the directives can name (modgen.DEFAULT_TAGS and the session's): every tag
         # of the playset made the per-country file 0.5 MB bigger
         LiveOp("kick_from_faction", (Arg("target", "ai.targets"),), _live_kick,
                order="kick_from_faction"),
         LiveOp("dismantle_faction", {"confirm": {"type": "boolean"}}, _live_dismantle,
                order="dismantle_faction"),
-        LiveOp("set_faction_rule", {"rule": enum(RULES_120), "level": enum(RULE_LEVELS)},
-               _live_rule, order="set_faction_rule"),
+        FactionListOp("set_faction_rule", "rule", _live_rule_list, _live_rule,
+                      {"level": enum(RULE_LEVELS)}),
     ]
 
 
