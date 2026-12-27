@@ -52,6 +52,13 @@ The mod route cannot count. It shifts the AI's allocation, over days. The three 
 the front the flagged state lies on, so a mod-route `move` only means something between two
 fronts: on one front against one enemy the -50 and the +150 land on the same front.
 
+`reinforce` also raises the unit demand of the AI theatre that holds the flagged state, by
+`front_orders.DEMAND_VALUE` (10) divisions (#825, `theatre_distribution_demand_increase`, one
+generated block per state in `llm_bridge_demand.txt`). The AI hands out its divisions per AI
+theatre, at most 25 states each (`NAITheatre` in the defines), so on one long front this
+still separates the destination from the source, where `front_unit_request` cannot. The
+bench measures whether it keeps moved divisions in place: the hold pass's `arrived` count.
+
 A post the live channel does not take (the game's guard, a mod installed before these orders)
 is reported to the model as not in force. The desk keeps no plan rule for it; the model is told
 to give it as `set_front_order` in a rule if it wants the plan to carry it.
@@ -206,7 +213,10 @@ The rig probe of 2026-12-26 settled the army question. GER was run by the plain 
 `posted=1`; the next save had Army 14 with both). By day 3.5 the AI had moved them into Army 7
 and Army 10 on `front_order`, and Army 14 was gone. Nine other divisions with a redeployment or a
 march were all back on the AI's orders by day 3.5. On a country the game's AI runs, a new army is
-regrouped as fast as a lone order, so army assignment is not what keeps a division there.
+regrouped as fast as a lone order, so army assignment is not what keeps a division there. An
+existing army is the case not yet tested: `COrderAssignCommand` (#869) moves divisions into one
+as the army card drop does, read offline and not posted; its rig test compares them with marched
+divisions after 1, 3.5 and 7 days.
 
 What a player does instead is order the division back. For `tactical.HOLD_HOURS` (30 game days)
 after a move or pull back with a destination, the controller looks at the divisions it ordered,

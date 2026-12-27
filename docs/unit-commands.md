@@ -17,7 +17,8 @@ DLL has the guard it lacked ([below](#behind-the-guard-ordergrouppy)). The rig's
 | `CStrategicRedeploymentCommand` | confirmed: posted, the division arrived; refused by the game's own check for every target on the front in rehearsal 10 ([why](#why-the-redeployment-was-refused-660)) |
 | `CMoveCommand` | confirmed: posted, the save shows the path as a player order |
 | `COrderGroupCommand` | static, needs the class tests: it crashed the game inside its own validity check; cause read offline, corrected layout not posted, built only by `ordergroup.py` behind the #542 guard ([below](#the-crash-read-offline-537)) |
-| the other seven | static: not posted |
+| `COrderAssignCommand` | static, needs the class tests: the drop of divisions on an army card, read offline for #869, not posted, built only by `orderassign.py` behind the #542 guard ([below](#divisions-into-an-existing-army-869)) |
+| the other six | static: not posted |
 
 How it was read: `scripts/hoi4_command_map.py` lists the classes and the functions that build
 each one; `llvm-objdump` (from the llvm-mingw toolchain the DLL is built with) disassembles them.
@@ -255,6 +256,17 @@ The marches the live run had refused were taken from the save that run started o
 refuses them changes during play. Not yet tested: the order the AI gave the division that hour,
 who controls the destination by then, and whether it can still be reached over land.
 
+
+**The same-hour probe (#833).** Set `HOI4_PROBE_805` to a folder for a rig run. Then a march the game
+refuses asks for an autosave (`CAutosave`) and keeps a copy, `refusal-<hour>-<division>.hoi4`, with a
+JSON sidecar naming the refused division and the divisions taken in the same pass. It takes at most
+4 copies a run, 24 game hours apart. `python -m hoi4_harness.micro.probe805 <folder> GER` compares
+refused and taken divisions in each copy: the fields of the division block, a few of their values
+(`move_priority`, supply, movement, organisation), the army and the plan types the division is
+scheduled in, and the side it is on in a land battle. Nothing of the save's header is printed. In
+the bench's start save, 115 of 127 GER divisions read `move_priority=front_order` and one
+`ai_player_order`, so the value at the moment of a refusal is the first thing to look at.
+
 ## The crash, read offline (#537)
 
 From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
@@ -368,6 +380,26 @@ selection" command. The UI function that posts it (0x10f5cc0) posts `COrderAssig
 casts its handle at +0x40 to `COrdersGroup`. So the command that moves a division into an existing
 army is probably `COrderAssignCommand` with the army's handle at +0x40. That is the next thing to
 read and test, after this one.
+
+### Divisions into an existing army (#869)
+
+Read from the executable, not posted. The UI's drop of a selection on an army card posts
+`COrderAssignCommand` with the army's handle `{53, id}` at +0x40, the int at +0x48 at 0 and the
+flag at +0x4c at 1 (0x10f6039, constructor 0x18cfb50).
+
+- **Check** (0x18e6c60): refuses an empty unit list ("no units specified"), an invalid unit
+  handle, and a unit whose army is in a border war; then passes when +0x40 is a `COrdersGroup`
+  (0xbbefe0). That cast is a null test when the class byte is set (0x142352c40), the raw path of
+  the #537 crash, so the layout needs the class tests like `COrderGroupCommand`.
+- **Execute** (0x18dc510): resolves +0x40 without a cast; looks a plan up by the int at +0x48
+  (0xc44050), and with 0 falls back to the army's first live order; for each unit of the army's
+  country (others are skipped: unit+0x1d8 against army+0x3c), takes it out of its old army
+  (0xc493e0) and, with the flag set, puts it on the army's order holding the fewest divisions.
+
+`orderassign.py` builds it from a text save: the army is one of the country's `orders_group`
+blocks, each division a member of another army of the country, at most 5 a post. It posts only
+with `unproven=True` and behind the class-test guard. The rig test of #869 decides whether it
+holds divisions where the new army of the 2026-12-26 probe did not.
 
 **The rig test** is in #537: a save first, the game paused, a handle that resolves to nothing,
 a save again, then one division into a new army in its own theatre. No division of another

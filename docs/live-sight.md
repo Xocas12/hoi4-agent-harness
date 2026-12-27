@@ -81,6 +81,17 @@ enemies.
   This can show units a person would not see (a bordering state with no unit or radar near), and
   hides some a person would (deep air recon, radar, high army intel). The same rule as the front
   lines' fair play (#246).
+- **Narrowed to the provinces you see (#840).** The rule above counts a whole bordering state, which
+  a person does not see: under fog of war they see enemy counters only in the provinces next to the
+  ones they hold or stand in. Script has no trigger for a division's province, so the harness narrows
+  the count from the newest save it read: micro/foe_sight.py counts the foreign divisions standing
+  in the provinces you control or have a division in, and their neighbours. A state with your or an
+  ally's division in it, or one you hold, keeps the live count; every other state's count is capped
+  at that, never raised. The front picture (`div` lines) and `look` both apply it while the reading
+  is at most 3 game days old (own_units.Source publishes it from its save read), and `look` says
+  when a count could not be narrowed. Allies' eyes, radar, air recon and intel are not added, so
+  this errs towards showing less. On the bench's start save (GER, 1942-07-19) it takes the 8
+  Soviet-held states bordering German ones with no German division in them from 36 divisions to 32.
 - **An enemy's strength** shows only in contact (your or an ally's division in the state), as a
   count of weak divisions; script has no strength value for a division, only `unit_strength <`.
 - **A foreign country's** divisions, manpower and factories go through `fog.show` with the intel
@@ -111,6 +122,24 @@ of #456 (#499) take ops 13 and 14 from one leaf per state to one, which frees ab
 are switched on. A first version with `llm_bridge_sight_head_c` and `country_exists` in every leaf
 was 0.10 MB a country.
 
+## Bombing damage, resources and occupation (#829)
+
+A person sees, for any state the map shows, a bombed building in red in the state view, the
+resources the state produces (the resource map mode) and the resistance and compliance of every
+occupied state (those map modes). The `sights` line of a state look carries all three:
+`civ_d mil_d dock_d infra_d air_d aa_d radar_d` (`damaged_building_level@<building>`),
+`r_oil r_steel r_alu r_rub r_tung r_chrom` (`resource@<r>`) and `res comp` for every state. The answer
+(`world_sight._state_row`) shows `damaged` ("4 of 12 out of action") and `resources` where they are
+above 0, and resistance and compliance where the state is occupied (controller not the owner) or held
+by the asking country. The facets are `damage` and `resources`.
+
+Our own states: once a day the mod logs a `bomb` line for every state the LLM country controls that
+was strategically bombed in the last two days (`llm_bridge_bombing.txt`, hooked from
+`llm_bridge_bombing_on_actions.txt`), and `bomb_alerts.BombWatch` wakes the model when a state's
+damage rose ("Westfalen (50) was bombed: 3 of 10 civilian factories, 1 of 8 military factories
+damaged and out of action until repaired"). Repairs and a repeat of the same damage do not wake it.
+Not yet seen in a live game: the damaged levels and the sweep are tested on the fake script VM only.
+
 ## Coverage: every screen, its route, freshness and status
 
 Generated from `world_sight.SCREENS` (`world_sight.coverage_markdown()`; a test keeps this table in
@@ -122,7 +151,7 @@ once the calibration has confirmed it for the build (the section "Direct reads o
 |---|---|---|---|---|
 | 1 | top bar and alerts | query op | seconds (asked on demand) | live: stability, war_support, manpower, divisions, factories, states, war; memory read: exact political power, fuel, convoys, command power: built, read once the calibration confirms the offsets for the build |
 | 2 | map and map modes | query op | seconds (asked on demand) | live: controller, owner, occupied |
-| 3 | units on the map, outliner | query op | seconds (asked on demand) | live: controller, owner, core, contested, divisions, buildings, population, occupation; memory read: unit positions: planned |
+| 3 | units on the map, outliner | query op | seconds (asked on demand) | live: controller, owner, core, contested, divisions, buildings, damage, resources, population, occupation; memory read: unit positions: planned |
 | 16 | fronts, armies, battle plans | query op | seconds (asked on demand) | live: front_states, divisions; memory read: army/plan objects: planned |
 | 3 | battles in progress | save | the newest save (minutes to a game month) | save only; memory read: land battles (province, sides, hours; the balance has no save value to confirm it): built, read once the calibration confirms the offsets for the build |
 | 9 | production | rolling feed + save | equip line weekly | feed; query planned |

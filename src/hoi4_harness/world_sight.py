@@ -62,6 +62,11 @@ LOCK_WAIT_S = 4.0
 MAP_ROWS = 60
 
 _ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
+#: The buildings the sights line carries a damaged level for (#829): ``<key>_d``.
+DAMAGED = ("civ", "mil", "dock", "infra", "air", "aa", "radar")
+#: The resources the sights line carries (``<field>``, resource name), #829.
+RESOURCES = (("r_oil", "oil"), ("r_steel", "steel"), ("r_alu", "aluminium"), ("r_rub", "rubber"),
+             ("r_tung", "tungsten"), ("r_chrom", "chromium"))
 #: ``look view=now id=`` words for coasts, divisions off the line and thin fronts (#577,
 #: coast_reserve.live_look): no op of its own, it asks front, country and states.
 COAST_WORDS = ("coast", "coasts", "reserve", "reserves", "thin")
@@ -200,8 +205,9 @@ SCREENS: tuple[Screen, ...] = (
     Screen(16, "fronts, armies, battle plans", ("front", "fronts"), ("front_states", "divisions"),
            "div lines every telemetry tick (1 game day)", "army/plan objects: planned", "fronts", 1),
     Screen(3, "units on the map, outliner", ("state", "province", "division", "divisions", "units"),
-           ("controller", "owner", "core", "contested", "divisions", "buildings", "population",
-            "occupation"), "div lines for front states (1 game day)", "unit positions: planned",
+           ("controller", "owner", "core", "contested", "divisions", "buildings", "damage",
+            "resources", "population", "occupation"), "div lines for front states (1 game day)",
+           "unit positions: planned",
            "divisions", 1),
     Screen(1, "top bar and alerts", ("top", "topbar", "me", "self"),
            ("stability", "war_support", "manpower", "divisions", "factories", "states", "war"),
@@ -259,7 +265,7 @@ SCREENS: tuple[Screen, ...] = (
 
 #: The facets the live query answers for each subject kind, and the facet names the model may ask.
 FACETS = {
-    "states": ("control", "divisions", "buildings", "population", "occupation"),
+    "states": ("control", "divisions", "buildings", "damage", "resources", "population", "occupation"),
     "country": ("politics", "army", "industry", "territory", "war"),
     "front": ("front_states",),
     "map": ("controller", "occupied"),
@@ -268,6 +274,7 @@ FACETS = {
 FACETS["list"] = FACETS["states"] + FACETS["country"]
 _STATE_FACET = {"control": ("controller", "owner", "your_core", "contested"),
                 "divisions": ("divisions",), "buildings": ("buildings",),
+                "damage": ("damaged", "damaged_note"), "resources": ("resources",),
                 "population": ("population_k",), "occupation": ("resistance", "compliance")}
 _COUNTRY_FACET = {"politics": ("stability_pct", "war_support_pct"),
                   "army": ("divisions", "manpower_k"), "industry": ("factories",),
@@ -624,6 +631,7 @@ class LiveSight:
                 if answer.block is None:
                     return self._not_live(answer.why, "state", chunk[0], fallback, partial=rows,
                                           date=date, wall=wall, idents=target[i:])
+                self._reading = self._reading_for(answer.block["date"])
                 rows += [pick(self._state_row(r), facets, _STATE_FACET) for r in answer.block["states"]]
                 date, wall = answer.block["date"] or date, answer.wall
             return self._stamped({"view": "now", "id": str(ident), "states": rows}, date, wall)
@@ -659,6 +667,7 @@ class LiveSight:
         if answer.block is None:
             return self._not_live(answer.why, "fronts" if kind == "front" else "map", None, fallback)
         block = answer.block
+        self._reading = self._reading_for(block["date"])
         body = self._front(block) if kind == "front" else self._map(block)
         return self._stamped({"view": "now", "id": kind, **body}, block["date"], answer.wall)
 
@@ -801,6 +810,36 @@ class LiveSight:
             out["as_of"] = "nothing: no live answer and no save to fall back on"
         return out
 
+    def _reading_for(self, date):
+        """#840: the fog-of-war reading of the newest save read, when fresh for ``date``."""
+        from .micro import foe_sight
+        from .watch import game_hour
+
+        try:
+            hour = game_hour(date) if date else None
+        except Exception:  # noqa: BLE001 - an odd stamp means no gate, said in the answer
+            hour = None
+        return foe_sight.current(self.tag, hour)
+
+    def _foe(self, f: dict, sid, out: dict, key: str = "enemy") -> None:
+        """``out[key]``: the enemy count a player sees in the state (#840), with a note when it was
+        capped, or when no reading could gate it."""
+        from .micro import foe_sight
+
+        foe = _num(f.get("foe"))
+        if foe is None or sid is None:
+            out[key] = foe
+            return
+        count, gated = foe_sight.gate(sid, f.get("ctl"), _num(f.get("own")) or 0,
+                                      _num(f.get("ally")) or 0, foe, getattr(self, "_reading", None))
+        out[key] = count
+        if not gated:
+            out[f"{key}_note"] = ("the whole state's count: not narrowed to the provinces you can "
+                                  "see (no save read in the last 3 game days)")
+        elif count < foe:
+            out[f"{key}_note"] = ("only the divisions in provinces you can see: next to provinces "
+                                  "you hold or stand in, as of the last save read")
+
     def _state_row(self, f: dict) -> dict:
         sid = _num(f.get("state"))
         row: dict = {"state": sid}
@@ -820,7 +859,7 @@ class LiveSight:
             divs["yours_low_org"] = org
         seen = _num(f.get("vis")) == 1
         if seen:
-            divs["enemy"] = _num(f.get("foe"))
+            self._foe(f, sid, divs)
             foe_weak = _num(f.get("foe_weak"))
             divs["enemy_weak"] = foe_weak if foe_weak is not None and foe_weak >= 0 else \
                 "unknown (no contact: no division of yours or an ally's in the state)"
@@ -834,9 +873,25 @@ class LiveSight:
         row["buildings"] = {k: v for k, v in buildings.items() if v}
         row["buildings_note"] = ("levels above 0 only; fort, cfort, port, hub and rail are province "
                                  "buildings read at state level (not yet checked live)")
+        # Bombing damage (#829): the state view shows a damaged building in red, for any state.
+        damaged = {k: _num(f.get(f"{k}_d")) for k in DAMAGED}
+        damaged = {k: v for k, v in damaged.items() if v}
+        if damaged:
+            row["damaged"] = {k: f"{v:g} of {buildings.get(k) or 0:g} out of action"
+                              for k, v in damaged.items()}
+            row["damaged_note"] = ("levels damaged by bombing (shown red in the state view); "
+                                   "they produce nothing until repaired")
+        resources = {name: _num(f.get(key)) for key, name in RESOURCES}
+        resources = {k: v for k, v in resources.items() if v}
+        if resources:
+            row["resources"] = resources
         row["population_k"] = _num(f.get("pop_k"))
         res, comp = _num(f.get("res")), _num(f.get("comp"))
-        if res is not None and res >= 0:
+        # The resistance and compliance map modes show every occupied state (#829); the line
+        # carries them for any state, and the answer keeps them where a person sees them: a state
+        # whose controller is not its owner, or one the asking country holds.
+        occupied = bool(row["controller"]) and row["controller"] != row["owner"]
+        if res is not None and res >= 0 and (occupied or row["controller"] == self.tag):
             row["resistance"], row["compliance"] = res, comp
         return row
 
@@ -875,8 +930,8 @@ class LiveSight:
         for f in block["front"]:
             sid = _num(f.get("state"))
             row = {"state": sid, "controller": f.get("ctl"), "owner": f.get("owner"),
-                   "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak")),
-                   "enemy": _num(f.get("foe"))}
+                   "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak"))}
+            self._foe(f, sid, row)
             name = self._name(sid)
             if name:
                 row["name"] = name

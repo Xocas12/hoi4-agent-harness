@@ -540,6 +540,13 @@ class ScriptVM:
                 if self._check_in(self.states[sid], limit):
                     self._in(self.states[sid], value)
             return
+        if key == "every_controlled_state" and isinstance(country, Country):     # #829
+            limit = next((v for k, _o, v in value if k == "limit"), [])
+            for sid in sorted(self.states):
+                state = self.states[sid]
+                if state.controller == country.tag and self._check_in(state, limit):
+                    self._in(state, value)
+            return
         if key == "every_enemy_country" and isinstance(country, Country):
             for other in list(self.countries.values()):
                 if other.tag in country.wars:
@@ -597,6 +604,10 @@ class ScriptVM:
             return self._check_in(held, value)
         if key in ("unit_strength", "unit_organization") and isinstance(country, FakeDivision):
             have = country.strength if key == "unit_strength" else country.org
+            return {">": have > float(value), "<": have < float(value)}[op]
+        if key == "days_since_last_strategic_bombing" and isinstance(country, FakeState):
+            # #829: the state's dynamic value; a state never bombed is a long time ago
+            have = float(country.dynamic.get(key, 9999.0))
             return {">": have > float(value), "<": have < float(value)}[op]
         if key == "is_controlled_by" and isinstance(country, FakeState):
             return country.controller == self._target(value)

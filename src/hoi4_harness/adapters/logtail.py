@@ -364,6 +364,27 @@ def _drop_after(seen: dict, day: str) -> bool:
     return bool(gone)
 
 
+def _seen(tag: str, rows: list[StateForces], date) -> list[StateForces]:
+    """#840: the enemy counts a player sees. A state with our division in it or held by us keeps
+    the live count; the rest is capped at the foreign divisions in provinces we can see, from the
+    newest save read (micro/foe_sight.py). Without a fresh reading the rows are as the mod gave
+    them."""
+    from ..micro import foe_sight
+    from ..watch import game_hour
+
+    try:
+        hour = game_hour(date) if date else None
+    except Exception:  # noqa: BLE001 - no hour, no gate
+        hour = None
+    reading = foe_sight.current(tag, hour)
+    if reading is None:
+        return rows
+    for row in rows:
+        row.foe, _ = foe_sight.gate(row.state, row.controller, row.own, 0, row.foe, reading)
+        row.foe_weak = min(row.foe_weak, row.foe)
+    return rows
+
+
 class LogTailAdapter(GameAdapter):
     """Follows game.log and rebuilds GameState from the mod's telemetry."""
 
@@ -680,7 +701,8 @@ class LogTailAdapter(GameAdapter):
         lines.clear()
         if not complete:
             return
-        self._state.state_forces = sorted(picture, key=lambda f: f.state)
+        self._state.state_forces = sorted(_seen(tag, picture, fields.get("_engine_date")
+                                                or self._state.date), key=lambda f: f.state)
         self._state.state_forces_date = fields.get("_engine_date") or self._state.date
         # A complete run is a real answer, n=0 included: the front is known from here on.
         if "fronts" in self._state.unknown_fields:
