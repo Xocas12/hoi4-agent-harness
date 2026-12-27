@@ -282,7 +282,7 @@ def test_957_the_two_indexes_of_a_save_do_not_hold_each_other():
     gc.disable()
     try:
         del first, second
-        assert [ref() for ref in arrays] == [None, None, None]      # freed with no collector
+        assert [ref() is None for ref in arrays] == [True, True, True]      # freed with no collector
     finally:
         if was:
             gc.enable()
