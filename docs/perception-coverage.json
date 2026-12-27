@@ -230,12 +230,15 @@
   {
    "id": "A21",
    "item": "A war goal is available (`available_wargoal`)",
-   "sensed": "save",
-   "reaches": "pull",
+   "sensed": "live",
+   "reaches": "wake",
    "status": "partial",
-   "where": "`diplomacy_claims.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`wargoal_ready.py`: the mod (`llm_bridge_wargoal_ready_on_actions.txt`) keeps the targets a harness country justifies against (`on_justifying_wargoal_pulse`) and logs `wgr` once, the day it holds a war goal (`has_wargoal_against`) against one it is not at war with; `responder.line_alerts` wakes \"Alert strip: Available war goal: <name (TAG)>...\" (`alert_available_wargoal_instant`); type and expiry from the save in view `claims` (`diplomacy_claims.py`)",
+   "tests": [
+    "tests/test_a21_wargoal_ready.py::test_a21_the_mod_keeps_justified_targets_and_logs_a_held_war_goal_once",
+    "tests/test_a21_wargoal_ready.py::test_a21_our_war_goal_available_wakes_with_the_strip_text",
+    "tests/test_a21_wargoal_ready.py::test_a21_another_countrys_war_goal_says_nothing"
+   ]
   },
   {
    "id": "A22",

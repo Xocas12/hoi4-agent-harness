@@ -103,7 +103,7 @@ run yet.
 | A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
 | A19 | Idle dockyards (`free_naval_dockyards`) | live | wake | state line `avail_doc`; as A18 | covered |
 | A20 | Advisor or law can be picked (`pick_new_idea`) | live | wake | `picks.py`: per-country probe written at install, daily; chat note "you can now take: ..." when a pick becomes available and affordable, and a wake "Alert strip: you can take something new: ..." at most once a game week with what is still takeable (`picks.detect`) | covered (#1110) |
-| A21 | A war goal is available (`available_wargoal`) | save | pull | `diplomacy_claims.py` | partial |
+| A21 | A war goal is available (`available_wargoal`) | live | wake | `wargoal_ready.py`: the mod (`llm_bridge_wargoal_ready_on_actions.txt`) keeps the targets a harness country justifies against (`on_justifying_wargoal_pulse`) and logs `wgr` once, the day it holds a war goal (`has_wargoal_against`) against one it is not at war with; `responder.line_alerts` wakes "Alert strip: Available war goal: <name (TAG)>..." (`alert_available_wargoal_instant`); type and expiry from the save in view `claims` (`diplomacy_claims.py`) | partial: the war goal's type and expiry are not read live (no trigger gives them; view claims has them from the save), and a war goal granted by an event or focus without a justification is seen only in the save (live check open: a wgr line the day a justification completes) |
 | A22 | An enemy justifies against us (`enemy_generate_wargoal`) | live | wake | evt 22, `perception._event` | covered |
 | A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | wake | evt 22 `detail=faction` (`mod/.../llm_bridge_world_on_actions.txt` on_justifying_wargoal_pulse), `perception._event`, once per justification (#835) | covered |
 | A24 | Volunteers arrive or leave (`volunteer_transfer`) | live | wake | `dlc_page.LINE_KINDS` volunteers_* | covered |
@@ -400,7 +400,7 @@ units, G 56 screens). As of the newest change to this file:
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
 | **All** | **251** | **100** | **131** | **18** | **0** | **2** |
 
-Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 120.
+Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 121.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
