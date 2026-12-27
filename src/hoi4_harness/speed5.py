@@ -374,13 +374,22 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
 def event_counts(decisions: list[dict]) -> dict:
     """The country's events that fired, from decisions.jsonl (#667): ``llm`` fired with the LLM's
     answer standing, ``ai`` taken by the game's AI with none; ``repeat_llm`` / ``repeat_ai`` the
-    same for firings of an id that had fired before (the after-the-fact answer covers those)."""
+    same for firings of an id that had fired before (the after-the-fact answer covers those).
+    An event with one option (``choice`` false) has nothing to answer and is left out, and the
+    several option lines one firing can log count once (#827)."""
     seen: set[str] = set()
+    firings: set[tuple[str, str]] = set()
     out = {"fired": 0, "llm": 0, "ai": 0, "repeat": 0, "repeat_llm": 0, "repeat_ai": 0}
     for d in decisions:
         if d.get("kind") != "events" or not d.get("event") or "taken" not in str(d.get("what", "")):
             continue
+        if d.get("choice") is False:
+            continue
         ident, mine = str(d["event"]), d.get("llm") is not None
+        firing = (ident, str(d.get("date") or ""))
+        if firing[1] and firing in firings:
+            continue
+        firings.add(firing)
         out["fired"] += 1
         out["llm" if mine else "ai"] += 1
         if ident in seen:

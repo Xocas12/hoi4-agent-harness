@@ -1,0 +1,16 @@
+# LLM Bridge -- the army cards, once a day for the player (#838).
+#
+# on_daily fires once per country with ROOT that country (common/on_actions/_documentation.md:9);
+# the guard keeps it to the harness countries, as llm_bridge_on_actions.txt does. A file of its
+# own: on_actions blocks of the same hook in several files are all run.
+
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_armies = yes
+			}
+		}
+	}
+}
