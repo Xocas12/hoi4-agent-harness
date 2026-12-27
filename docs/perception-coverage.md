@@ -85,7 +85,7 @@ run yet.
 | A6 | Very low supply (`very_low_supply`) | save | push | as A5 | partial: monthly |
 | A7 | Air or naval base low supply (`base_low_supply`, `base_very_low_supply`) | none | none | no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built) | gap (no route, round 2) |
 | A8 | Idle research slot (`no_research`) | live | wake | `idle_research.py`: the state line's `rslots` against the probe's `research` lines, each game day -> wake with idle and running, and when it clears; the save's INDEX line stays | covered (rig drill 2026-12-27: the `rslots` and `research` lines it reads expand live; no idle slot came up in the run, so the wake itself is test-only, #946) |
-| A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX "no national focus selected" | partial: no text test |
+| A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX alert strip "no national focus selected" (`world_file.alerts`) when the day's probe shows no focus | covered (#1052) |
 | A10 | Divisions ready to deploy (`deployment_ready`) | save | pull | `training_view.py` | partial |
 | A11 | Production line with no template / equipment (`production_no_template`) | save | push | `production_templates.py`: the save's military lines (equipment type via `equipments`) against the country's division templates' battalions and companies, with each land sub-unit's `need` (common/units) and each type's `archetype` (common/units/equipment) -> header line (hooks.government) in every prompt naming the line and its factories; planes, ships, convoys and trains never count | partial: from the save, up to a month old; a design counts under its chassis' archetype, so a tank destroyer on a chassis a tank template uses is not flagged (#963) |
 | A12 | Licence not paid (`non_payed_license`) | save | pull | `production.py` licences | partial |
@@ -123,7 +123,7 @@ run yet.
 | A44 | Outdated equipment (`outdated_equipment`) | none | none | - | gap |
 | A45 | Not training divisions (`not_training_divisions`) | save | pull | `training_view.py` | partial |
 | A46 | Port strike results (`port_strike_results`) | none | none | - | gap |
-| A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | partial: no text test |
+| A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `autonomy_watch.py`: on_action written with the plan from the playset's `common/autonomous_states` (`on_subject_autonomy_level_change`, `has_autonomy_state` per state, either side a harness country) -> wake "Autonomy level changed: Slovakia, your subject, is now at level Reichskommissariat" or "... you are now German Reich's subject at level Puppet", names as the game gives them, the level by its English name | covered (#1052; live check open: the on_action has not run in a game since the level was added, and that has_autonomy_state already holds the new state when it fires is unseen) |
 | A48 | Border conflict (`border_conflict`) | live | wake | `event_lines` `k=border_war` / `border_war_with` / `border_war_lost` (#836): daily look, a wake for the countries in it, World news for everyone | covered |
 | A49 | At war (`is_at_war`) | live | push | war ledger (`war_ledger.py`) | covered |
 | A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | live | wake | `country_watch.py`: `received_expeditionary_forces` per sender daily -> wake when a sender's forces are gone | partial: said when they have left, not when the recall starts, #935 |
@@ -385,14 +385,14 @@ units, G 56 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere | Not applicable |
 |---|---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 39 | 8 | 0 | 0 |
+| A Alert strip | 68 | 23 | 37 | 8 | 0 | 0 |
 | B Notifications | 34 | 23 | 10 | 1 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 23 | 8 | 0 | 2 |
 | G Screens | 56 | 17 | 32 | 7 | 0 | 0 |
-| **All** | **251** | **95** | **127** | **27** | **0** | **2** |
+| **All** | **251** | **97** | **125** | **27** | **0** | **2** |
 
 Sensed at all: 222 of 251. Reaching the model at all: 222. Pushed or waking: 114.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
