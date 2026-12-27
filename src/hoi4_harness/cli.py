@@ -820,17 +820,15 @@ def _mod_dir_outside_user(mod_dir) -> str | None:
     without play-ai's environment did that on the rig and read the default Documents folder."""
     from . import paths
 
-    if not mod_dir:
+    if not mod_dir or paths.user_dir_override() is not None:
+        # play-ai always names the folder (HOI4_USER_DIR) for its children: nothing is looked up
         return None
     folder = Path(mod_dir).resolve().parent.parent          # <user>/mod/llm_bridge
-    override = paths.user_dir_override()
-    named = [override] if override is not None else list(paths.game_dirs())
-    if any(Path(p).resolve() == folder for p in named):
+    if any(Path(p).resolve() == folder for p in paths.game_dirs()):
         return None
-    where = f"HOI4_USER_DIR ({override})" if override is not None else "the default user folder"
-    return (f"--mod-dir {mod_dir} is not in {where}, the folder this responder would read the "
-            "playset, saves and logs from. Start responders through play-ai, or set HOI4_USER_DIR "
-            f"to {folder}.")
+    return (f"--mod-dir {mod_dir} is not in the default user folder, which this responder would "
+            "look up and read the playset, saves and logs from (HOI4_USER_DIR is not set). Start "
+            f"responders through play-ai, or set HOI4_USER_DIR to {folder}.")
 
 
 def cmd_baked(args: argparse.Namespace) -> int:

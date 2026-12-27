@@ -27,16 +27,14 @@ def test_819_a_mod_dir_outside_the_user_folder_it_would_read_is_refused_first(tm
     assert "not in the default user folder" in capsys.readouterr().err
 
 
-def test_819_hoi4_user_dir_naming_another_folder_is_refused(tmp_path, monkeypatch):
-    mod = _rig(tmp_path)
-    other = tmp_path / "other"
-    other.mkdir()
-    monkeypatch.setenv(paths.USER_DIR_ENV, str(other))
-    assert "HOI4_USER_DIR" in cli._mod_dir_outside_user(mod)
-
-
 @pytest.mark.parametrize("given", [True, False])
-def test_819_a_mod_dir_inside_the_user_folder_starts_as_before(tmp_path, monkeypatch, given):
+def test_819_play_ais_children_start_as_before(tmp_path, monkeypatch, given):
+    # play-ai sets HOI4_USER_DIR for every responder; a default-folder run with no variable whose
+    # mod is in that folder starts too
     mod = _rig(tmp_path)
-    monkeypatch.setenv(paths.USER_DIR_ENV, str(mod.parent.parent))
-    assert cli._mod_dir_outside_user(mod if given else None) is None
+    if given:
+        monkeypatch.setenv(paths.USER_DIR_ENV, str(mod.parent.parent))
+    else:
+        monkeypatch.delenv(paths.USER_DIR_ENV, raising=False)
+        monkeypatch.setattr(paths, "game_dirs", lambda: iter([mod.parent.parent]))
+    assert cli._mod_dir_outside_user(mod) is None
