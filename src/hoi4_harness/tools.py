@@ -623,6 +623,17 @@ def _front_intent_spec() -> ToolSpec:
 FRONT_INTENT = _front_intent_spec()
 
 
+def _front_intent_for(profile) -> ToolSpec:
+    """front_intent as offered: without unit micro (micro=ai, the play-ai default) its text
+    promises no unit orders."""
+    from . import control_profile, front_intent
+
+    if profile is None or profile.levels.get("micro") == control_profile.COMMAND:
+        return FRONT_INTENT
+    tool = front_intent.tool_for(False)
+    return ToolSpec(tool["name"], tool["description"], tool["parameters"])
+
+
 CHECK_ORDER = ToolSpec(
     "check_order",
     "Check one order without staging it: {name, arguments}. Returns accepted (with its political "
@@ -645,7 +656,7 @@ def order_specs(tag: str, live: bool = False, clock: bool = False, profile=None)
     def wanted(tool: str) -> bool:
         return profile is None or profile.tool_offered(tool)
 
-    fronts = [FRONT_INTENT] if wanted(FRONT_INTENT.name) else []
+    fronts = [_front_intent_for(profile)] if wanted(FRONT_INTENT.name) else []
     specs = (_meta_specs(tag, live, profile) + [CHECK_ORDER, *goal_review.SPECS, PRODUCTION_WATCH]
              + ([WATCH, *fronts] if live else [])
              + ([GAME_CLOCK] if clock and wanted(GAME_CLOCK.name) else []))
