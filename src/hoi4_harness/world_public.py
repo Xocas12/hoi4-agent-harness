@@ -24,6 +24,7 @@ each tension entry's ``date`` (the log is in save order, grouped by country, not
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
@@ -1404,10 +1405,12 @@ class WorldWatch:
             world = self._world
         return world.date if world is not None and world.date else None
 
-    def save_text(self) -> str:
-        """The save read, as text (decoded once per save, as hooks.save_text decodes it)."""
+    def save_text(self, data: tuple | None = None) -> str:
+        """The save read, as text (decoded once per save, as hooks.save_text decodes it).
+        ``data`` is the ``(key, bytes)`` a context was made with (_make_context): its text is
+        that save's whatever this watch has read since."""
         with self._lock:
-            data, decoded = self._data, self._decoded
+            data, decoded = data or self._data, self._decoded
         if data is None or data[1] is None:
             with self._lock:
                 path = self._path
@@ -1539,8 +1542,13 @@ class WorldWatch:
     def _make_context(self, path, world):
         ctx = _context_class()(self.index, self.me or "", self.other, path, world)
         ctx.observer = self._observer()
-        ctx.loader = self.save_text
-        ctx.save_key = self._data[0] if self._data is not None else None
+        # The text and the key that names it are taken together (#905): the readers keep a
+        # save's facts under ``save_key`` (hooks.save_stamp), so it must be the key of the bytes
+        # ``text()`` decodes, not of whatever the game has written to the file since.
+        with self._lock:
+            data = self._data
+        ctx.loader = functools.partial(self.save_text, data) if data is not None else self.save_text
+        ctx.save_key = data[0] if data is not None else None
         return ctx
 
     def _context(self):
@@ -1726,8 +1734,12 @@ class WorldWatch:
                 self._current = world.countries[self.me].focus or None
             self._holdings = {tag: holding(c) for tag, c in world.countries.items()
                               if c.ideas or c.dynamic}
-        # The old save's screens served every look until now; from here they are this save's.
+        # The old save's screens served every look until now; from here they are this save's,
+        # and the readers let go of what they kept of the saves before it (#905).
         self.cache.clear_except(mark)
+        from . import hooks as _hooks
+
+        _hooks.settle(mark)
         for listener in list(self.listeners):
             try:
                 listener(path)

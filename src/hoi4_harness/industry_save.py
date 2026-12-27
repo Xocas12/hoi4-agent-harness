@@ -27,7 +27,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+
+from . import hooks
 
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|[<>]=?|=|[^\s{}="<>]+')
 _BRACE = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]')
@@ -169,7 +170,8 @@ class Industry:
         return name if creator in ("", self.tag) else f"{name} by {creator}"
 
 
-_CACHE: dict[tuple, Industry] = {}
+#: (save (hooks.save_stamp), tag) -> the country's industry in it, for hooks.SAVES_KEPT saves.
+_CACHE: dict[tuple, Industry] = hooks.per_save({}, lambda key: key[0])
 _DATE = re.compile(r'(?m)^date="?([0-9.]+)')
 _COUNTRIES_LINE = re.compile(r"(?m)^countries=\{")
 _COUNTRIES_BODY = re.compile(r"countries=\{")
@@ -178,8 +180,9 @@ _COUNTRIES_BODY = re.compile(r"countries=\{")
 def read(text: str, tag: str, key: tuple | None = None) -> Industry:
     """The industry facts of ``tag`` in a save's text; ``key`` caches them (path, size, mtime)."""
     tag = tag.upper()
-    if key is not None and (key, tag) in _CACHE:
-        return _CACHE[(key, tag)]
+    held = _CACHE.get((key, tag)) if key is not None else None
+    if held is not None:
+        return held
     out = Industry(tag)
     if m := _DATE.search(text, 0, 4000):
         out.date = m.group(1)
@@ -226,7 +229,8 @@ def read(text: str, tag: str, key: tuple | None = None) -> Industry:
                                        [r for r in (ref(v) for v in every(body, "equipment")) if r]))
         pos = text.find("owned_license={", end)
     if key is not None:
-        _CACHE.clear()          # one save at a time: a 70 MB save's parts are not kept twice
+        # the save the watch holds and the one written after it, not one save at a time (#905)
+        hooks.make_room(_CACHE, key, lambda k: k[0])
         _CACHE[(key, tag)] = out
     return out
 
@@ -258,13 +262,10 @@ def from_context(ctx) -> Industry | None:
     path = getattr(ctx, "save_path", None)
     if not path:
         return None
-    try:
-        stat = Path(path).stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
-    except OSError:
-        key = None
-    if key is not None and (key, ctx.tag.upper()) in _CACHE:
-        return _CACHE[(key, ctx.tag.upper())]
+    key = hooks.save_stamp(ctx)     # the save the context's text is, not the file's stat (#905)
+    held = _CACHE.get((key, ctx.tag.upper())) if key is not None else None
+    if held is not None:
+        return held
     text = ctx.text()
     if not text.startswith("HOI4txt"):
         return None

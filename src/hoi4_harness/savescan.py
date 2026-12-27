@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import hooks
 from .adapters import savegame as sg
 from .loctext import strip_codes
 
@@ -132,24 +133,23 @@ class SaveScan:
         return self._chars
 
 
-_LAST: tuple[tuple, SaveScan] | None = None
+#: save (hooks.save_stamp) -> its scan, for hooks.SAVES_KEPT saves. A scan holds its save's
+#: text: the one before the current save goes when the watch has read that (hooks.settle).
+_SCANS: dict[tuple, SaveScan] = hooks.per_save({})
 
 
 def of(ctx) -> SaveScan:
-    """The scan of the context's save, reused while the file is unchanged."""
-    global _LAST
+    """The scan of the context's save, reused for as long as the context's text is that save."""
     path = getattr(ctx, "save_path", None)
     if path is None:
         return SaveScan(ctx.text())
-    try:
-        stat = Path(path).stat()
-        key = (str(path), stat.st_mtime, stat.st_size)
-    except OSError:
-        key = (str(path), None, None)
-    if _LAST is not None and _LAST[0] == key:
-        return _LAST[1]
-    scan = SaveScan(ctx.text())
-    _LAST = (key, scan)
+    # the save the context's text is, not the file's stat (#905)
+    key = hooks.save_stamp(ctx) or (str(path), None, None)
+    scan = _SCANS.get(key)
+    if scan is None:
+        scan = SaveScan(ctx.text())
+        hooks.make_room(_SCANS, key)
+        _SCANS[key] = scan
     return scan
 
 

@@ -1492,17 +1492,30 @@ class PageContext:
         self.contradictions: list[str] = []
         self.alerts = alerts_seen or []
         self._text: str | None = None
+        self._text_key: tuple | None = None
         #: WorldFile's per-save cache (counted in save_reads); None: read once for this context.
+        #: It answers with the text, or with ``(key, text)`` (WorldFile._save_text_keyed).
         self._text_source = text_source
 
     @property
     def save_text(self) -> str:
         if self._text is None:
             if self._text_source is not None:
-                self._text = self._text_source(getattr(self.world, "path", None))
+                got = self._text_source(getattr(self.world, "path", None))
+                if isinstance(got, tuple):
+                    self._text_key, got = got
+                self._text = got
             else:
                 self._text = _read_save_text(getattr(self.world, "path", None))
         return self._text
+
+    @property
+    def save_key(self) -> tuple | None:
+        """``(path, mtime, size)`` of the read ``save_text`` came from, when its source says
+        (the world tree's: the save the picture came from). The plugin readers keep a save's
+        facts under it (hooks.save_stamp, #905); None: they go by the file."""
+        self.save_text      # noqa: B018 - the source gives the key with the text
+        return self._text_key
 
     def name(self, tag: str) -> str:
         return self.src.name(tag)
@@ -2299,35 +2312,62 @@ class WorldFile:
             raise pending["error"]
         return pending.get("world")
 
-    def _shared_save_text(self, key) -> str | None:
-        """The save's text from the session's reader (``public``, a WorldWatch) when it holds the
-        bytes of exactly this save version, else None."""
+    def _shared_save_text(self, key) -> tuple[tuple, str] | None:
+        """``(key, text)`` from the session's reader (``public``, a WorldWatch) when the bytes it
+        holds are the save version ``key`` names (``(path, mtime, size)``, or ``(path, mtime)``
+        as an observer names the save its picture came from), else None."""
         src = getattr(self, "_public_src", None)
         data = getattr(src, "_data", None)
-        if data is None or not hasattr(src, "save_text") or data[0] != key or data[1] is None:
+        if (data is None or not hasattr(src, "save_text") or data[1] is None
+                or tuple(data[0][:len(key)]) != tuple(key)):
             return None
         try:
-            return src.save_text()
+            text = src.save_text()
         except Exception:  # noqa: BLE001 - then the tree reads the file itself
             return None
+        # the watch may have taken the next save meanwhile: then this text is not ``key``'s
+        return (tuple(data[0]), text) if getattr(src, "_data", None) is data else None
 
     def _save_text_for(self, path) -> str:
-        """The save's text for the pages, read once per save version and counted in
-        ``save_reads`` (a page that needs it costs one read per save, not one per build)."""
+        """The save's text for the pages (_save_text_keyed without the key)."""
+        return WorldFile._save_text_keyed(self, path)[1]
+
+    def _save_text_keyed(self, path) -> tuple[tuple | None, str]:
+        """``(key, text)`` of the save for the pages, read once per save version and counted in
+        ``save_reads`` (a page that needs it costs one read per save, not one per build).
+        ``key`` is the ``(path, mtime, size)`` of the read the text came from, which the plugin
+        readers keep the save's facts under (hooks.save_stamp); None with no text.
+
+        It is the text of the save the picture came from (#905). The game writes the next
+        autosave over the same file, and the tree's observer has it only once the session's
+        own reader has read it: until then the pages keep the text of the picture's save (held
+        here, or the watch's). Taking the file's text by its stat put the new save's facts on
+        23 pages under the old save's date, read in the caller's thread (the responder's tick)."""
         if not path:
-            return ""
+            return None, ""
         try:
             stat = Path(path).stat()
         except OSError:
-            return ""
+            return None, ""
         key = (str(path), stat.st_mtime, stat.st_size)
         with self._lock:
-            if self._save_text is not None and self._save_text[0] == key:
-                return self._save_text[1]
+            held = self._save_text
+            if held is not None and held[0] == key:
+                return held
+            pictured = getattr(getattr(self, "_observer", None), "_key", None)
+            if pictured is not None and pictured[0] == key[0] and pictured[1] != key[1]:
+                # the file is no longer the save the picture came from
+                if held is not None and tuple(held[0][:2]) == tuple(pictured[:2]):
+                    return held
+                shared = WorldFile._shared_save_text(self, tuple(pictured[:2]))
+                if shared is not None:
+                    self._save_text = shared
+                    return shared
+                # neither is at hand (no page had asked for that save's text): the file's
             shared = WorldFile._shared_save_text(self, key)
             if shared is not None:
                 # the session's watch read these very bytes (WorldWatch._data): no second read
-                self._save_text = (key, shared)
+                self._save_text = shared
                 return shared
             from .adapters import savegame as sg
 
@@ -2336,13 +2376,16 @@ class WorldFile:
             except sg.SaveCutShort:
                 # #891: the file was cut short after the picture was read from it. The pages go
                 # on with the text of the save the picture came from, not with '' or a part.
-                held = self._save_text
-                return held[1] if held is not None and held[0][0] == key[0] else ""
+                return held if held is not None and held[0][0] == key[0] else (None, "")
             except OSError:
                 text = ""
             self.save_reads += 1
             self._save_text = (key, text)
-            return text
+            if getattr(self, "_public_src", None) is None:
+                from . import hooks
+
+                hooks.settle(key)       # no watch beside this tree: the saves before are done with
+            return key, text
 
     def _newest_log_date(self) -> str:
         """The newest game date of any LLMB line in the last 256 kB of game.log (any country): a
@@ -2495,7 +2538,7 @@ class WorldFile:
                 live = self._front.snapshot() if hasattr(self._front, "snapshot") else self._front
             except Exception:  # noqa: BLE001 - the overlay is extra
                 live = None
-        ctx = PageContext(src, live, text_source=self._save_text_for)
+        ctx = PageContext(src, live, text_source=self._save_text_keyed)
         ctx.contradictions = [a for a in alerts(src) if "still shows a war" in a or "NEW WAR" in a]
         # What the domain pages and detectors of Tracks 8/9 read besides the shared fields
         # (front_model.from_context, domain_glue's ViewContext, dlc_page, spy_page).

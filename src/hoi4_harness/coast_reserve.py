@@ -261,7 +261,7 @@ def facts(me: str, *, pic=None, layer=None, live=None, intents=(), name_of=None,
 
 # --- enemy navies (fog) ----------------------------------------------------------------------------
 
-_NAVY: dict[tuple, dict] = {}
+_NAVY: dict[tuple, dict] = hooks.per_save({})
 
 
 def enemy_navy(text: str, me: str, world, index, intel_of, key: tuple | None = None) -> dict:
@@ -277,7 +277,7 @@ def enemy_navy(text: str, me: str, world, index, intel_of, key: tuple | None = N
     if data is None:
         data = AN.picture(text)
         if key is not None:
-            _NAVY.clear()
+            hooks.make_room(_NAVY, key)
             _NAVY[key] = data
     provinces, names, sea = AN.region_map(index)
     friends, foes = AN.sides(world, me)
@@ -332,7 +332,8 @@ def _picture(observer, me: str):
 
 
 def _save_key(path) -> tuple | None:
-    """(path, mtime, size) of the save, the navy cache's key; None: not cached."""
+    """(path, mtime, size) of a save file, as hooks.save_stamp names one read from disk (the
+    navy cache's key comes from the context: the save its text is, #905); None: not cached."""
     if not path:
         return None
     try:
@@ -355,7 +356,7 @@ def from_page(ctx) -> dict:
         text = ""
     navy = enemy_navy(text, me, getattr(ctx, "public", None) or getattr(ctx, "world", None), index,
                       lambda tag: intel.get(tag) if isinstance(intel, dict) else None,
-                      key=_save_key(getattr(ctx, "save_path", None))) if text else None
+                      key=hooks.save_stamp(ctx)) if text else None
     return facts(me, pic=getattr(ctx, "pic", None) or getattr(ctx, "picture", None),
                  layer=getattr(ctx, "layer", None), live=getattr(ctx, "live", None),
                  intents=_intents(getattr(ctx, "run_dir", None)), name_of=_name_of(index), navy=navy)
@@ -375,7 +376,7 @@ def coast_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
 
     intel = fog.intel_for(me)
     navy = enemy_navy(ctx.text(), me, ctx.world, ctx.index, lambda tag: intel.get(tag),
-                      key=_save_key(ctx.save_path))
+                      key=hooks.save_stamp(ctx))
     got = facts(me, pic=pic, layer=getattr(observer, "layer", None),
                 intents=_intents(getattr(observer, "run_dir", None)), name_of=_name_of(ctx.index),
                 navy=navy)

@@ -243,7 +243,8 @@ def parse(text: str) -> Diplomacy:
     return out
 
 
-_CACHE: dict[str, tuple[tuple, Diplomacy]] = {}
+#: save (hooks.save_stamp) -> its diplomacy, for hooks.SAVES_KEPT saves.
+_CACHE: dict[tuple, Diplomacy] = hooks.per_save({})
 _CACHE_LOCK = threading.Lock()
 
 
@@ -252,19 +253,16 @@ def read(ctx: hooks.ViewContext) -> Diplomacy | None:
     if ctx.save_path is None:
         return None
     path = Path(ctx.save_path)
-    try:
-        stat = path.stat()
-        mark = (str(path), stat.st_mtime, stat.st_size)
-    except OSError:
-        mark = (str(path), 0, 0)
+    # the save the context's text is, not the file's stat (#905)
+    mark = hooks.save_stamp(ctx) or (str(path), 0, 0)
     with _CACHE_LOCK:
-        cached = _CACHE.get(str(path))
-        if cached and cached[0] == mark:
-            return cached[1]
+        cached = _CACHE.get(mark)
+        if cached is not None:
+            return cached
     found = parse(ctx.text())
     with _CACHE_LOCK:
-        _CACHE.clear()
-        _CACHE[str(path)] = (mark, found)
+        hooks.make_room(_CACHE, mark)
+        _CACHE[mark] = found
     return found
 
 

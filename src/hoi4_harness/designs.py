@@ -40,13 +40,14 @@ from pathlib import Path
 
 from . import designers as D
 from . import dlc as dlc_mod
-from .hooks import OrderError, government, order, save_text, view
+from .hooks import OrderError, government, make_room, order, per_save, save_stamp, save_text, view
 
 #: The newest save the world watch read, by country tag (``remember``).
 _SAVES: dict[str, Path] = {}
-_CACHE: dict[tuple, OwnSave] = {}
+#: ``(path, mtime, size, tag)`` -> the country's designs in that save, for hooks.SAVES_KEPT saves.
+_CACHE: dict[tuple, OwnSave] = per_save({}, lambda key: key[:3])
 #: The save text the cache was read from, ``(path, mtime, size)`` -> text: one save at a time.
-_TEXT: dict[tuple, str] = {}
+_TEXT: dict[tuple, str] = per_save({})
 #: The plan is compiled for several countries in parallel threads (play_session), and the chat
 #: opens views in another: one reader at a time, so one country's read does not drop another's.
 _LOCK = threading.Lock()
@@ -163,11 +164,16 @@ def own_save(tag: str, ctx=None) -> OwnSave | None:
     path = (Path(ctx.save_path) if ctx is not None and ctx.save_path else None) or _SAVES.get(tag)
     if path is None:
         return None
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    mark = (str(path), stat.st_mtime, stat.st_size)
+    if ctx is not None and ctx.save_path:
+        mark = save_stamp(ctx)      # the save the context's text is, not the file's stat (#905)
+        if mark is None:
+            return None
+    else:
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        mark = (str(path), stat.st_mtime, stat.st_size)
     key = (*mark, tag)
     with _LOCK:
         got = _CACHE.get(key)
@@ -178,8 +184,7 @@ def own_save(tag: str, ctx=None) -> OwnSave | None:
             text = ctx.text() if ctx is not None and ctx.save_path else save_text(path)
             _TEXT.clear()       # one save at a time: a real one is tens of megabytes
             _TEXT[mark] = text
-        if any(k[:3] != mark for k in _CACHE):
-            _CACHE.clear()
+        make_room(_CACHE, mark, lambda k: k[:3])     # two saves' designs; one save's text
         got = _CACHE[key] = read_own(text, tag)
         return got
 

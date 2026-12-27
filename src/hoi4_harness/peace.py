@@ -247,7 +247,8 @@ def _country_lines(text: str, start: int):
 _WARGOAL = re.compile(r'wargoaldata_actor="([A-Z0-9]{3})"\s+wargoaldata_recipient="([A-Z0-9]{3})"'
                       r'(?:\s+states=\{([^}]*)\})?\s+type=([A-Za-z0-9_]+)')
 
-_CACHE: dict[str, tuple[tuple, SaveFacts]] = {}
+#: save (hooks.save_stamp) -> its facts, for hooks.SAVES_KEPT saves.
+_CACHE: dict[tuple, SaveFacts] = hooks.per_save({})
 
 
 def read_save(text: str) -> SaveFacts:
@@ -332,20 +333,17 @@ def save_facts(ctx) -> SaveFacts | None:
     path = ctx.save_path
     if path is None:
         return None
-    try:
-        stat = Path(path).stat()
-        key = (stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        key = None
-    hit = _CACHE.get(str(path))
-    if hit and key is not None and hit[0] == key:
-        return hit[1]
+    key = hooks.save_stamp(ctx)     # the save the context's text is, not the file's stat (#905)
+    held = _CACHE.get(key) if key is not None else None
+    if held is not None:
+        return held
     text = ctx.text()
     if not text.startswith("HOI4txt"):
         return None
     facts = read_save(text)
-    _CACHE.clear()      # one save at a time: a 70 MB save's facts are small, its text is not kept
-    _CACHE[str(path)] = (key, facts)
+    if key is not None:
+        hooks.make_room(_CACHE, key)    # a 70 MB save's facts are small, its text is not kept
+        _CACHE[key] = facts
     return facts
 
 

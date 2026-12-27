@@ -673,7 +673,7 @@ def spotted_text(s: dict, date: str = "") -> str:
 
 # --- the views ----------------------------------------------------------------------------------
 
-_CACHE: dict[tuple, dict] = {}
+_CACHE: dict[tuple, dict] = hooks.per_save({})
 
 
 def _read(ctx) -> dict:
@@ -681,15 +681,14 @@ def _read(ctx) -> dict:
     path = getattr(ctx, "save_path", None)
     key: tuple = ("text", id(ctx))
     if path is not None:
-        try:
-            stat = Path(path).stat()
-            key = (str(path), stat.st_size, stat.st_mtime)
-        except OSError:
-            pass
-    if key not in _CACHE:
-        _CACHE.clear()
-        _CACHE[key] = picture(ctx.text())
-    return _CACHE[key]
+        # the save the context's text is, not the file's stat (#905)
+        key = hooks.save_stamp(ctx) or key
+    held = _CACHE.get(key)
+    if held is None:
+        held = picture(ctx.text())
+        hooks.make_room(_CACHE, key)
+        _CACHE[key] = held
+    return held
 
 
 def sides(world, me: str) -> tuple[set[str], set[str]]:

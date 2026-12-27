@@ -150,6 +150,13 @@ not run it twice. `--no-person --llm-tags SOV,GER` runs a country in a game with
   finish (a crash or a full disk mid-save leaves the first part of the file) is not read: it has
   no checksum line and stops inside a block (`savegame.cut_short`). The last whole save stands,
   and the text, every look (`save_note`) and the world tree's index say which file was cut (#891).
+  The game writes each autosave over the last one, so for some seconds every month the file is
+  a newer save than the one the watch holds. A view that keeps a save's facts keeps them under
+  the save its text came from (`hooks.save_stamp`), never under the file's stat, and the world
+  tree's pages keep the text of the save their picture came from: a look or a tree pass in
+  that window answers from the watch's save, and from the new one once the watch has read it
+  (#905). The readers hold two saves' facts meanwhile and drop the older when the watch
+  publishes the newer (`hooks.make_room`, `hooks.settle`).
 - **Views it opens before answering** (`ask_looking`): the `inspect_world` screens plus
   `public id=TAG`, `focus` (one focus's reward, days, exclusives; or every focus it can start
   now) and `event` (one event's text, when it fires and each option's script; or the events
