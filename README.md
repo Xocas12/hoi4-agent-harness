@@ -71,7 +71,7 @@ what is left before v1, issue by issue.
 - [docs/play-vs-llm.md](docs/play-vs-llm.md): runbook for one evening, and what to do when it breaks
 - [docs/setup.md](docs/setup.md): other model providers (API keys, local models) through the setup window
 - [docs/architecture.md](docs/architecture.md): how the code is laid out
-- [docs/action-schema.md](docs/action-schema.md): the `play` agent loop's catalog (58 actions)
+- [docs/action-schema.md](docs/action-schema.md): the `play` agent loop's catalog (59 actions)
 - [docs/live-channel.md](docs/live-channel.md), [docs/baked-plan.md](docs/baked-plan.md),
   [docs/steer-patch.md](docs/steer-patch.md): the memory channel, the plan and the steering
 

@@ -1582,7 +1582,7 @@ def _path_lines(pic: Picture, index) -> list[str]:
     return ["  " + line for line in lines]
 
 
-def _economy_lines(pic: Picture, laws: list[str]) -> list[str]:
+def _economy_lines(pic: Picture, laws: list[str], index=None) -> list[str]:
     """The economy check (economy_check.py): the five habits measured on the save."""
     from . import economy_check as EC
 
@@ -1595,14 +1595,18 @@ def _economy_lines(pic: Picture, laws: list[str]) -> list[str]:
             in_use = sum(1 for t in TP.count_divisions(world.own_templates, pic.own)
                          if t.divisions and not t.obsolete)
         at_war = bool(getattr(world, "enemies", None))
-        from .playbook import switch_date
+        from .guidance.scope import of
+        from .playbook import holds, switch_date
+
+        scope = of(getattr(index, "playset", None))
 
         full = getattr(world, "full", None)
         country = getattr(full, "countries", {}).get(pic.me) if full is not None else None
         # an empty stockpile is the case to report, so only an unread country gives None
         stock = getattr(country, "stockpile", None) if country is not None else None
         return EC.brief_lines(EC.checks(pic.production, pic.industry, in_use, laws, at_war, pic.date,
-                                        switch_date(pic.me), stockpile=stock))
+                                        switch_date(pic.me), stockpile=stock,
+                                        conversion=scope.kind == "conversion", dated=holds(pic.me, scope)))
     except Exception:  # noqa: BLE001 - a check that fails costs only its line
         return []
 
@@ -1672,7 +1676,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
     if pic.industry or pic.production:
         lines += _industry_lines(pic, index)
     laws = _own_laws(pic)
-    lines += _economy_lines(pic, laws)
+    lines += _economy_lines(pic, laws, index)
     if laws:
         # Live 11-28: PP fell 188 -> 9 in three weeks and nothing said why; the AI had taken
         # war_economy. The laws are in the save; one line shows them, and a change, every brief.

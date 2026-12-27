@@ -16,11 +16,11 @@ TABLE = ROOT / "docs" / "perception-coverage.json"
 ROW = re.compile(r"^\| ([A-G]\d+) \|")
 SENSED = {"live", "save", "files", "none", "elsewhere"}
 REACHES = {"push", "wake", "note", "pull", "none", "elsewhere"}
-STATUS = ("covered", "partial", "gap", "elsewhere")
+STATUS = ("covered", "partial", "gap", "elsewhere", "not applicable")
 
 
 def _status(cell: str) -> str:
-    for word in ("elsewhere", "covered", "gap"):
+    for word in ("elsewhere", "covered", "gap", "not applicable"):
         if cell.startswith(word):
             return word
     return "partial"
@@ -98,10 +98,11 @@ def test_857_a_partial_row_names_a_test_or_what_is_untested():
 def test_857_the_docs_counts_are_the_tables(capsys):
     c = counts(table_rows())
     want = (f"| **All** | **{c['items']}** | **{c['covered']}** | **{c['partial']}** | "
-            f"**{c['gap']}** | **{c['elsewhere']}** |")
+            f"**{c['gap']}** | **{c['elsewhere']}** | **{c['not applicable']}** |")
     with capsys.disabled():
         print(f"\nperception coverage: {c['items']} items, {c['covered']} covered, {c['partial']} partial, "
-              f"{c['gap']} gap, {c['elsewhere']} elsewhere; sensed {c['sensed']}, reaching the model "
+              f"{c['gap']} gap, {c['elsewhere']} elsewhere, {c['not applicable']} not applicable; "
+              f"sensed {c['sensed']}, reaching the model "
               f"{c['reaches']}, pushed or waking {c['push_or_wake']}")
     assert want in DOC.read_text(encoding="utf-8"), f"the doc's Counts table should read: {want}"
 

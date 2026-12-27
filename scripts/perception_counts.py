@@ -18,7 +18,7 @@ ROW = re.compile(r"^\| [A-G]\d+ \|")
 
 
 def status(cell: str) -> str:
-    for word in ("elsewhere", "covered", "gap"):
+    for word in ("elsewhere", "covered", "gap", "not applicable"):
         if cell.startswith(word):
             return word
     return "partial"
@@ -47,12 +47,13 @@ NAMES = {"A": "A Alert strip", "B": "B Notifications", "C": "C Top bar", "D": "D
 
 def table(total, by_section) -> list[str]:
     def row(name, c, bold=False):
-        cells = [c["items"], c["covered"], c["partial"], c["gap"], c["elsewhere"]]
+        cells = [c["items"], c["covered"], c["partial"], c["gap"], c["elsewhere"], c["not applicable"]]
         if bold:
             return f"| **{name}** | " + " | ".join(f"**{v}**" for v in cells) + " |"
         return f"| {name} | " + " | ".join(str(v) for v in cells) + " |"
 
-    out = ["| | Items | Covered | Partial | Gap | Elsewhere |", "|---|---|---|---|---|---|"]
+    out = ["| | Items | Covered | Partial | Gap | Elsewhere | Not applicable |",
+           "|---|---|---|---|---|---|---|"]
     out += [row(NAMES[k], by_section[k]) for k in sorted(by_section)]
     out.append(row("All", total, bold=True))
     return out
@@ -60,7 +61,7 @@ def table(total, by_section) -> list[str]:
 
 def write(path: Path, text: str, total, by_section) -> None:
     lines = text.split("\n")
-    start = lines.index("| | Items | Covered | Partial | Gap | Elsewhere |")
+    start = next(i for i, line in enumerate(lines) if line.startswith("| | Items | Covered |"))
     end = start
     while end < len(lines) and lines[end].startswith("|"):
         end += 1

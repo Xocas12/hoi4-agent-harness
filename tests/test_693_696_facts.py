@@ -80,7 +80,7 @@ def test_694_a_low_stockpile_that_is_draining_says_whose_fuel_the_penalty_is_on(
 
 
 def test_694_the_sheet_puts_the_fuel_penalty_on_the_unit():
-    sheet = guidance.load("strategy")
+    sheet = guidance.full_guide()
     assert "A unit starts losing performance when its own fuel is below 25%" in sheet
     assert "Armies start losing performance below 25% of fuel" not in sheet
 
@@ -89,14 +89,14 @@ def test_694_the_sheet_puts_the_fuel_penalty_on_the_unit():
 
 
 def test_695_the_sheet_gives_each_factory_kind_its_own_speed():
-    sheet = guidance.load("strategy")
+    sheet = guidance.full_guide()
     assert ("A powered civilian factory gives 5 (military 4.5, dockyard 2.5), an unpowered one 4 "
             "(3.5, 2.0)") in sheet
     assert "civilian 4.5" not in sheet
 
 
 def test_695_the_sheet_does_not_say_industrial_infrastructure_adds_energy():
-    sheet = guidance.load("strategy")
+    sheet = guidance.full_guide()
     assert "add energy" not in sheet
     assert "cuts the energy that state's factories use by 7.5% per infrastructure level" in sheet
     assert "does nothing for energy" in sheet

@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1936-07-01
 ---
-# Playbook: Republican Spain (vanilla 1.20)
+# Playbook: Republican Spain (vanilla 1.20.2.1 only)
 
 **Plan.** The civil war breaks out by event, not on a fixed date (without La Resistance some months after the February 1936 election, about five on average; with it, Spain's political events and decisions set when), and it decides everything: win it, then stay out of the world war or pick the winning side.
 

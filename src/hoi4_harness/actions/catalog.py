@@ -614,6 +614,22 @@ ACTIONS += [
         ),
     ),
     ActionSpec(
+        name="read_guide",
+        category="query",
+        description=(
+            "Open the play guide: how the game works, numbers checked against the 1.20 files, and "
+            "what experienced players think, in four levels. Reference you may use or ignore. A "
+            "level alone lists its sections; a section title, or part of one, gives its text. "
+            "Read-only and free."
+        ),
+        parameters=_schema(
+            {"level": {"type": "string", "enum": ["basic", "intermediate", "advanced", "expert"]},
+             "section": {"type": "string", "description": "A section title or part of one, such as "
+                                                          "supply or doctrine."}},
+            [],
+        ),
+    ),
+    ActionSpec(
         name="note",
         category="memory",
         description=(
@@ -627,7 +643,8 @@ ACTIONS += [
 
 #: Read-only tools the harness answers from the playset's files; the game is not touched.
 QUERY_ACTIONS = frozenset({"list_decisions", "describe_action", "list_gui_buttons", "inspect_world",
-                           "read_event", "list_designs", "describe_design_option"})
+                           "read_event", "list_designs", "describe_design_option",
+                           "read_guide"})
 #: The queries answered from the playset's files (mod context); inspect_world reads the save.
 PLAYSET_QUERIES = frozenset({"list_decisions", "describe_action", "list_gui_buttons"})
 #: ``read_event`` is answered from the screen (adapters/event_choice.py) and the playset's events.

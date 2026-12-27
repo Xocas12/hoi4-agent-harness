@@ -26,7 +26,7 @@ def test_751_the_spain_playbook_gives_no_fixed_date():
 
 
 def test_751_the_french_project_is_tied_to_gotterdammerung():
-    line = next(row for row in guidance.load("strategy").splitlines() if row.startswith("- **1.20 "))
+    line = next(row for row in guidance.full_guide().splitlines() if row.startswith("- **1.20 "))
     assert "Stronghold Network" in line and "Gotterdammerung" in line
 
 
