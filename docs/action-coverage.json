@@ -1856,9 +1856,15 @@
     "CIntelligenceAgencyCreationCommand",
     "CIntelligenceAgencyCancelCreationCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "the AI founds it; steer_intelligence factories weighs its spending"
+   "grade": "exact",
+   "proof": "static",
+   "note": "without the command route the AI founds it; steer_intelligence factories weighs its spending",
+   "route": "run_agency found, cancel_founding (intelligence=command)",
+   "where": "spycmd.py",
+   "tests": [
+    "tests/test_1075_intelligence_orders.py"
+   ],
+   "key": "run_agency"
   },
   {
    "id": "I2",
@@ -1868,14 +1874,15 @@
     "CIntelligenceAgencyUpgradeCommand",
     "CIntelligenceAgencyCancelUpgradeCommand"
    ],
-   "grade": "steer",
-   "proof": "live",
-   "route": "agency_upgrade, steer_intelligence branch",
-   "where": "espionage.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command)",
+   "where": "spycmd.py",
    "tests": [
-    "tests/test_espionage.py"
+    "tests/test_1075_intelligence_orders.py"
    ],
-   "key": "agency_upgrade"
+   "key": "run_agency",
+   "note": "without the command route: agency_upgrade, steer_intelligence branch (steer, live)"
   },
   {
    "id": "I3",
@@ -1890,7 +1897,8 @@
    "tests": [
     "tests/test_espionage.py"
    ],
-   "key": "recruit_operative"
+   "key": "recruit_operative",
+   "note": "at intelligence=command hire_operative picks the operative (static)"
   },
   {
    "id": "I4",
@@ -1898,15 +1906,15 @@
    "classes": [
     "CSetOperativeMissionCommand"
    ],
-   "grade": "steer",
-   "proof": "live",
-   "route": "spy_mission",
-   "where": "espionage.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "set_operative_mission (intelligence=command)",
+   "where": "spycmd.py",
    "tests": [
-    "tests/test_espionage.py"
+    "tests/test_1075_intelligence_orders.py"
    ],
-   "key": "spy_mission",
-   "note": "steer-only lever in the owner's next priority"
+   "key": "set_operative_mission",
+   "note": "all eight missions; without the command route: spy_mission (steer, live)"
   },
   {
    "id": "I5",
@@ -1938,14 +1946,15 @@
     "CStartStopDecryptionCommand",
     "CActivateActiveDecryptionBonuses"
    ],
-   "grade": "steer",
-   "proof": "live",
-   "route": "decrypt_cipher",
-   "where": "espionage.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "run_decryption (intelligence=command)",
+   "where": "spycmd.py",
    "tests": [
-    "tests/test_espionage.py"
+    "tests/test_1075_intelligence_orders.py"
    ],
-   "key": "decrypt_cipher"
+   "key": "run_decryption",
+   "note": "without the command route: decrypt_cipher (steer, live)"
   },
   {
    "id": "I7",
@@ -1953,9 +1962,15 @@
    "classes": [
     "CDismissOperativeCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismissOperativeCommand"
+   "grade": "exact",
+   "proof": "static",
+   "note": "by the command only: no script effect does it",
+   "route": "dismiss_operative (intelligence=command)",
+   "where": "spycmd.py",
+   "tests": [
+    "tests/test_1075_intelligence_orders.py"
+   ],
+   "key": "dismiss_operative"
   },
   {
    "id": "I8",
@@ -1963,15 +1978,15 @@
    "classes": [
     "CBecomeSpyMasterCommand"
    ],
-   "grade": "steer",
-   "proof": "offline",
-   "route": "steer_intelligence spymaster",
-   "where": "steering.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "run_agency become_spy_master (intelligence=command)",
+   "where": "spycmd.py",
    "tests": [
-    "tests/test_console_channel.py",
-    "tests/test_gaps.py"
+    "tests/test_1075_intelligence_orders.py"
    ],
-   "key": "steer_intelligence"
+   "key": "run_agency",
+   "note": "without the command route: steer_intelligence spymaster (steer, offline)"
   },
   {
    "id": "S1",

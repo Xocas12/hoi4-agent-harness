@@ -39,14 +39,14 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Unit micro (audit only: the micro work owns it) | 5 | 4 | 0 | 0 | 1 | 0 |
 | Navy | 10 | 0 | 0 | 3 | 7 | 0 |
 | Air | 10 | 0 | 0 | 1 | 9 | 0 |
-| Intelligence | 8 | 1 | 0 | 5 | 2 | 0 |
+| Intelligence | 8 | 7 | 0 | 1 | 0 | 0 |
 | Supply | 4 | 0 | 0 | 1 | 3 | 0 |
 | Special projects and MIOs | 9 | 3 | 0 | 1 | 5 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **157** | **39** | **3** | **44** | **70** | **1** |
+| **All** | **157** | **45** | **3** | **40** | **68** | **1** |
 
-Of the exact rows, 26 are proven live, 11 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 17 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -260,14 +260,14 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| I1 | Found the intelligence agency | `CIntelligenceAgencyCreationCommand`, `CIntelligenceAgencyCancelCreationCommand` | none | none | - | the AI founds it; steer_intelligence factories weighs its spending |
-| I2 | Agency upgrades | `CIntelligenceAgencyQueueUpgradeCommand`, `CIntelligenceAgencyUpgradeCommand`, `CIntelligenceAgencyCancelUpgradeCommand` | steer | live | agency_upgrade, steer_intelligence branch | - |
-| I3 | Recruit an operative | `CRecruitOperativeCommand` | exact | live | recruit_operative: only into a slot the game opened (create_operative_leader bypass_recruitment) | - |
-| I4 | An operative's mission | `CSetOperativeMissionCommand` | steer | live | spy_mission | steer-only lever in the owner's next priority |
+| I1 | Found the intelligence agency | `CIntelligenceAgencyCreationCommand`, `CIntelligenceAgencyCancelCreationCommand` | exact | static | run_agency found, cancel_founding (intelligence=command) | without the command route the AI founds it; steer_intelligence factories weighs its spending |
+| I2 | Agency upgrades | `CIntelligenceAgencyQueueUpgradeCommand`, `CIntelligenceAgencyUpgradeCommand`, `CIntelligenceAgencyCancelUpgradeCommand` | exact | static | run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command) | without the command route: agency_upgrade, steer_intelligence branch (steer, live) |
+| I3 | Recruit an operative | `CRecruitOperativeCommand` | exact | live | recruit_operative: only into a slot the game opened (create_operative_leader bypass_recruitment) | at intelligence=command hire_operative picks the operative (static) |
+| I4 | An operative's mission | `CSetOperativeMissionCommand` | exact | static | set_operative_mission (intelligence=command) | all eight missions; without the command route: spy_mission (steer, live) |
 | I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | steer | live | spy_operation | steer-only lever in the owner's next priority |
-| I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | steer | live | decrypt_cipher | - |
-| I7 | Dismiss an operative | `CDismissOperativeCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismissOperativeCommand |
-| I8 | Become spymaster | `CBecomeSpyMasterCommand` | steer | offline | steer_intelligence spymaster | - |
+| I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | exact | static | run_decryption (intelligence=command) | without the command route: decrypt_cipher (steer, live) |
+| I7 | Dismiss an operative | `CDismissOperativeCommand` | exact | static | dismiss_operative (intelligence=command) | by the command only: no script effect does it |
+| I8 | Become spymaster | `CBecomeSpyMasterCommand` | exact | static | run_agency become_spy_master (intelligence=command) | without the command route: steer_intelligence spymaster (steer, offline) |
 
 ## Supply
 
