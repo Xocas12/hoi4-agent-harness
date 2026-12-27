@@ -26,7 +26,7 @@ what the model is sent.
 | Resources | oil, steel, aluminium, rubber, tungsten, chromium: what the player holds and who holds the most (state history files, owners from the save) |
 | Paths | the country's AI behaviour rule options and focus tree branches (the `paths` command, #160) |
 | Mods | one short brief per mod, the Steam Workshop page first, then the mod's readme, then its descriptor |
-| Skill packs and the strategy guide | `guidance/strategy.md` and any skill packs the run uses |
+| Skill packs and the strategy guide | all four levels of the play guide (`guidance/levels/`, [guidance.md](guidance.md)) and any skill packs the run uses |
 | Your last briefing | on a re-briefing, so the new one can say what changed |
 
 The save is the newest text save of the country (`briefing_save` or `--save` to pick one). A

@@ -292,10 +292,11 @@ def _factions_section(world) -> str:
         f"{', '.join(f['members'])}" for f in world.full.factions)
 
 
-def guide_text() -> str:
-    from .guidance import load
+def guide_text(dlcs=None) -> str:
+    """The whole guide: the briefing agent gets one call and no tool to open it with."""
+    from .guidance import full_guide
 
-    return load("strategy")
+    return full_guide(dlcs)
 
 
 def read_save_world(index, country: str, save: Path, layer=None, majors: int = 10):
@@ -388,7 +389,7 @@ def build_dossier(config, index, country: str, *, save: Path | None = None, laye
         dossier.gaps.append(f"skill packs: {type(exc).__name__}: {exc}")
     if packs:
         add("Skill packs in use", packs)
-    add("Strategy guide", guide_text())
+    add("Strategy guide", guide_text(playset.dlcs if playset else None))
     if previous:
         add(f"Your last briefing (written {previous[0]})", previous[1])
     if dossier.lookup:

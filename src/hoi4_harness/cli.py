@@ -74,6 +74,7 @@ from .confirm import TerminalConfirmer
 from .control import ALIASES, ControlError
 from .env import HOI4Env
 from .eval.runner import PlaysetMismatch
+from .guidance import LEVELS as guide_levels
 from .guidance import available as guidance_packs
 from .keepawake import keep_awake_for
 from .replay import ReplayError, list_turns, replay_turn
@@ -231,6 +232,8 @@ def _config_from_args(args: argparse.Namespace) -> HarnessConfig:
         config.run_dir = Path(args.run_dir)
     if getattr(args, "guidance", None):
         config.guidance = args.guidance
+    if getattr(args, "guide_level", None):
+        config.guide_level = args.guide_level
     if getattr(args, "skill_names", None):
         config.skills = [*config.skills, *args.skill_names]
     if getattr(args, "skills_dirs", None):
@@ -3694,6 +3697,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--guidance", metavar="NAME|PATH",
                        help="how much to coach the model: " + ", ".join(guidance_packs())
                             + ", or a path to your own file")
+        p.add_argument("--guide-level", dest="guide_level", choices=guide_levels,
+                       help="the level the play guide opens at when the model names none "
+                            "(docs/guidance.md)")
         p.add_argument("--skill", dest="skill_names", action="append", metavar="NAME",
                        help="include this skill pack in the prompt (repeatable; docs/skills.md)")
         p.add_argument("--skills-dir", dest="skills_dirs", action="append", metavar="PATH",

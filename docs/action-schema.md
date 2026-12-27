@@ -1,6 +1,6 @@
 # The action catalog
 
-The catalog is the agent's entire vocabulary. It is small on purpose: 58 verbs,
+The catalog is the agent's entire vocabulary. It is small on purpose: 59 verbs,
 listed by `hoi4-harness actions` (add `--json` for schemas).
 
 | Action | Category | Notes |
@@ -39,6 +39,7 @@ listed by `hoi4-harness actions` (add `--json` for schemas).
 | `inspect_world` | query | Read-only; the map, armies and every other panel (faction, intel, projects, navy, air, politics, economy, diplomacy, research, occupation, supply, commanders) from the newest text save, other countries through intel (`docs/observation.md`) |
 | `list_designs` | query | Read-only; your own tank, ship or plane designs from the newest text save: name, type, version (the `parent` for `design_equipment`), modules, upgrades, obsolete, parent |
 | `describe_design_option` | query | Read-only; what a designer offers, from the files: the overview, one chassis (slots, categories, limits, defaults, stats, upgrades), module (stats, resources, `xp_cost`, conversions, unlocking technology, fit), module category or upgrade |
+| `read_guide` | query | Read-only; the play guide ([guidance.md](guidance.md)): `level` (basic, intermediate, advanced, expert), `section`, both or neither. With neither it lists the sections of the default level. Text for a DLC the game lacks is left out |
 | `read_event` | query | Read-only; the event window open in the player's seat, read from the screen (Windows OCR) and matched to the playset's events: id, title, description, every option with its effects, the match confidence, how long it has been open; with `id` an event from the files. Independent campaign with the mouse (`docs/events.md`) |
 | `choose_event_option` | events | Clicks one option of the open event window, as a person does, where the option's text was read; refused with nothing clicked when no window is open, it could not be matched, or the option is not shown to the country; verified by the window closing. NOT live-verified (`docs/events.md`) |
 | `list_decisions` | query | Read-only; answered from the playset's files, never reaches the game. Needs `--mod-context` |

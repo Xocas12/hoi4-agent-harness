@@ -32,9 +32,53 @@ hoi4-harness play   --system-prompt ./whole-thing.txt   # replace everything
 | `world-conquest-llm` | The independent campaign (`--control llm`, [campaign.md](campaign.md)): the model plays the country itself, nothing moves its divisions, so it says what the tool list gives and what to plan around. |
 | `world-conquest-llm-hands` | The same campaign when the harness has the mouse (`campaign_input = "mouse"`, the default in llm mode): research and armies (orders, delegation) are in the tool list, each when its prerequisites hold. Picked automatically; falls back to `world-conquest-llm` when no mouse tool is live. |
 | `rival` | Rival mode ([rival.md](rival.md)): the game's AI runs a country a person is not playing, the model steers it. Says to set slow standing orders because they run only in the person's pauses, and what the model can and cannot know. |
+| `strategy` | A short index of the play guide below. Combine it: `--guidance rival+strategy`. |
 
 They live in [`src/hoi4_harness/guidance/`](../src/hoi4_harness/guidance/) as plain
 markdown. Copy one, edit it, point `--guidance` at it.
+
+## The play guide: four levels, read when wanted
+
+`strategy` used to put the whole guide in every prompt. It is now an index that says what each of
+four levels covers, and the model opens what it wants:
+
+| Level | What it holds |
+|---|---|
+| `basic` | how the systems work, five habits, what loses the game |
+| `intermediate` | supply, air, divisions, battle plans, trade, research, energy |
+| `advanced` | navy, intelligence, projects, industrial organisations, occupation, factions, designers |
+| `expert` | doctrine mastery, ending wars, the game AI's weak spots, what changed since 1.17 |
+
+It is reference. It gives no orders and no persona, it does not say what any country should do, and
+the model may ignore it.
+
+- **Reading it.** With tools: `read_guide` with `level`, `section`, both or neither
+  ([action-schema.md](action-schema.md)). In `play-ai`: `look view=guide`, with `id` a level, a
+  section title or `level:section`. With no level it lists the sections of the default one.
+- **Default level.** `intermediate`. Change it with `guide_level` in a profile, `HOI4_GUIDE_LEVEL`,
+  `--guide-level`, or in the settings window. It sets where a reader starts; every level stays open.
+- **Numbers.** In the level files a verified number is written `{{35%|FACT_ID}}`, and `FACT_ID` is a
+  row of [meta-verification-1.20.2.md](meta-verification-1.20.2.md) with its file and line. A line
+  with any other number ends in `[opinion: whose]`. `tests/test_1032_guide_levels.py` checks both.
+  After a patch run `python scripts/meta_verification.py --write`, read the diff, and fix the levels
+  the tests name.
+- **DLC.** Text between `[[dlc Name]]` and `[[/dlc]]` is left out when the running game lacks that
+  DLC. When the harness cannot tell, the text stays with a note saying which DLC it needs.
+- **Claude Code.** `.claude/skills/hoi4-strategy` is generated from the same files:
+  `python -m hoi4_harness.guidance --write-skill`.
+
+Prompt size in characters (system prompt without tool schemas; about four to a token):
+
+| Prompt | Before | After |
+|---|---|---|
+| the `strategy` pack alone | 71,809 | 2,286 |
+| `rival+strategy` | 80,616 | 11,093 |
+| `sovereign+strategy` | 77,345 | 7,822 |
+| `world-conquest+strategy` | 80,236 | 10,713 |
+
+The `read_guide` tool adds 544 characters of schema. The `play-ai` prompt never held the guide; it
+gained one sentence (107 characters) that says where it is. The one-call briefing has no tool to
+open a page with, so it still gets all four levels (66,429 characters).
 
 ## Choosing one
 

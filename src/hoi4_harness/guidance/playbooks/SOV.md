@@ -7,7 +7,7 @@ switch_to_military: 1938-06-01
 
 **Economy.** The five-year plan focuses and civilian factories until mid-1938, then military factories in the Urals and beyond. Move the economy law up as soon as the purge and stability allow.
 
-**Templates.** One cheap line infantry (7 infantry and 2 artillery, engineers, support artillery) for the long front, one armoured template from medium tanks.
+**Templates.** One cheap line infantry (about 20 wide: 7 infantry and 2 artillery, or 9 to 10 infantry with regimental support, engineers, support artillery) for the long front, one armoured template from medium tanks.
 
 **Production.** Infantry equipment and artillery in bulk, support, fighters, then medium tanks. The front is long: infantry equipment never stops.
 

@@ -1,5 +1,5 @@
 """The economy check: the five habits as numbers from the newest save, for the brief and the
-economy pass (guidance/strategy.md, "Playing to win").
+economy pass (guidance/levels/basic.md, "Five habits and the economy pass").
 
 Each check fires only on a clear miss, so the line stays short and is worth reading:
 

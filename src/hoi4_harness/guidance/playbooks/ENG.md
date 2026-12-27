@@ -7,7 +7,7 @@ switch_to_military: 1938-01-01
 
 **Economy.** Civilian factories in 1936 and 1937, military from 1938, dockyards throughout. Trade for oil and rubber; convoys matter.
 
-**Templates.** Line infantry (7 infantry and 2 artillery with support), one armoured template for North Africa. Marines only if invading.
+**Templates.** Line infantry (about 20 wide: 7 infantry and 2 artillery, or 9 to 10 infantry with regimental support; support companies either way), one armoured template for North Africa. Marines only if invading.
 
 **Production.** Fighters first, infantry equipment, support, artillery; dockyards on destroyers and convoys before capital ships.
 

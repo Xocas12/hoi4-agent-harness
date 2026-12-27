@@ -307,7 +307,7 @@ CONTESTED_FOCUS = (
 #: #246 item 26: mechanics of HOI4 1.20 that exist in the game and that no tool reaches (checked
 #: against the action catalog 11-29: no raid, nuke, missile, project, MIO, commander or peace-bid
 #: action). Said once, so the model does not plan a move it cannot make.
-OUT_OF_REACH = ("raids (the By Blood Alone raid mechanic; convoy raiding is reachable), "
+OUT_OF_REACH = ("raids (the Gotterdammerung raid mechanic; convoy raiding is reachable), "
                 "nuclear bombs, missiles and rocket sites' launches, "
                 "special projects (facility and scientist choices), military-industrial "
                 "organisation (MIO) assignment and traits, generals', marshals' and admirals' "
@@ -345,6 +345,8 @@ def build_system(
     contested: bool = False,
     country: str = "",
     contested_focus: bool = False,
+    guide_level: str = "intermediate",
+    dlcs=None,
 ) -> str:
     """Assemble the system prompt.
 
@@ -395,7 +397,7 @@ def build_system(
     if playset_context:
         # Deterministic text (modcontext.prompt), so it stays in the cached prefix.
         parts.append(playset_context)
-    text = load_guidance(guidance)
+    text = load_guidance(guidance, guide_level, dlcs)
     if text:
         parts.append(text)
     if skills_text:
@@ -462,6 +464,8 @@ def system_for(config, index=None) -> str:
     return build_system(
         skills_text=skills_section(config, index),
         guidance=config.guidance,
+        guide_level=getattr(config, "guide_level", "intermediate"),
+        dlcs=index.playset.dlcs if index is not None else None,
         extra=config.system_prompt_extra,
         system_prompt_path=config.system_prompt_path,
         operational_control=config.operational_control,

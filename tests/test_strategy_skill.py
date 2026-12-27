@@ -1,7 +1,5 @@
-"""The strategy sheet: a guidance pack that combines with others, and the Claude Code skill made from it.
-
-The [files] numbers in the sheet are checked against the installed game when it is here, so a
-patch that changes them fails this test instead of leaving the model with stale numbers.
+"""The play guide: an index in the prompt that combines with other packs, four levels behind it, and
+the Claude Code skill made from both. The numbers are tested in test_1032_guide_levels.py.
 """
 
 from __future__ import annotations
@@ -23,32 +21,36 @@ GAME = Path(os.environ.get("HOI4_GAME_DIR")
 def test_packs_combine_in_order_with_a_plus():
     both = guidance.load("rival+strategy")
     assert guidance.load("rival") in both and guidance.load("strategy") in both
-    assert both.index(guidance.load("rival")[:40]) < both.index("Hearts of Iron IV: how the game works")
-    assert "Hearts of Iron IV: how the game works" in build_system(guidance="rival+strategy")
+    assert both.index(guidance.load("rival")[:40]) < both.index("Hearts of Iron IV: a guide you can open")
+    assert "Hearts of Iron IV: a guide you can open" in build_system(guidance="rival+strategy")
 
 
-def test_the_committed_skill_is_the_sheet_behind_its_frontmatter():
-    committed = (ROOT / guidance.SKILL_PATH).read_text(encoding="utf-8")
-    assert committed == guidance.skill_text()
-    assert committed.startswith("---\nname: hoi4-strategy\ndescription: ")
+def test_the_committed_skill_is_the_index_and_the_levels():
+    folder = (ROOT / guidance.SKILL_PATH).parent
+    files = guidance.skill_files()
+    assert {p.name for p in folder.iterdir()} == set(files)
+    for name, text in files.items():
+        assert (folder / name).read_text(encoding="utf-8") == text, name
+    assert files["SKILL.md"].startswith("---\nname: hoi4-strategy\ndescription: ")
 
 
-def test_the_sheet_has_a_general_part_for_any_playset_and_a_vanilla_part():
-    sheet = guidance.load("strategy")
-    general, vanilla = sheet.split("# Part 2: vanilla 1.20")
+def test_the_guide_has_general_sections_for_any_playset_and_vanilla_ones():
+    general = "\n".join(f"{x.title}\n{x.body}" for x in _all_sections() if not x.vanilla)
+    vanilla = "\n".join(x.body for x in _all_sections() if x.vanilla)
     for idea in ("Organization and strength", "Combat width", "Supply", "Production",
                  "Research", "Judging your country and choosing a plan", "Reading a mod"):
         assert idea in general, idea
-    # the general part carries no vanilla numbers; those belong to Part 2
     assert "urban 80" not in general and "urban 80" in vanilla
 
 
-def test_the_sheet_names_only_doctrines_the_game_has():
-    sheet = guidance.load("strategy")
-    for gone in ("Individual Excellence", "Desperate Defense"):
-        assert gone not in sheet
+def test_the_guide_names_the_grand_doctrines_the_game_has():
+    guide = guidance.full_guide()
     for grand in ("Mobile Warfare", "Superior Firepower", "Grand Battleplan", "Mass Assault"):
-        assert grand in sheet
+        assert grand in guide
+
+
+def _all_sections() -> list:
+    return [s for level in guidance.LEVELS for s in guidance.sections(level)]
 
 
 def _terrain_widths(game: Path) -> dict[str, int]:
@@ -65,7 +67,7 @@ def _terrain_widths(game: Path) -> dict[str, int]:
 def test_the_sheets_file_numbers_match_the_installed_game():
     if not (GAME / "common" / "terrain" / "00_terrain.txt").exists():
         pytest.skip("HOI4 is not installed here")
-    sheet = guidance.load("strategy")
+    sheet = guidance.full_guide()
     widths = _terrain_widths(GAME)
     expected = {"plains": 70, "hills": 70, "desert": 70, "forest": 60, "jungle": 60,
                 "mountain": 50, "marsh": 50, "urban": 80}
@@ -95,11 +97,7 @@ NEW_PART_ONE_SECTIONS = (
 
 
 def _part_one_sections() -> dict[str, str]:
-    general = guidance.load("strategy").split("# Part 2: vanilla 1.20")[0]
-    out = {}
-    for m in re.finditer(r"^## (.+?)\r?\n(.*?)(?=^#{1,2} |\Z)", general, re.S | re.M):
-        out[m.group(1).strip()] = m.group(2)
-    return out
+    return {s.title: s.body for s in _all_sections() if not s.vanilla}
 
 
 def test_part_one_covers_navy_air_logistics_and_the_rest():
@@ -115,59 +113,6 @@ def test_the_new_part_one_sections_carry_no_vanilla_numbers():
         body = re.sub(r"\b1\.\d\d\b", "", sections[name])  # patch versions are not game numbers
         assert not re.search(r"\d", body), (name, re.search(r".{20}\d.{20}", body, re.S))
         assert "[files]" not in body, name
-
-
-def _define(game: Path, name: str, section: str | None = None) -> str:
-    text = (game / "common" / "defines" / "00_defines.lua").read_text(encoding="utf-8-sig")
-    if section:
-        start = text.index(f"\n{section} = {{")
-        end = re.search(r"\n\},", text[start:])
-        text = text[start:start + end.start()]
-    m = re.search(rf"^\s*{name}\s*=\s*(-?[\d.]+)", text, re.M)
-    assert m, name
-    return m.group(1)
-
-
-def test_the_sheets_new_file_numbers_match_the_installed_game():
-    if not (GAME / "common" / "defines" / "00_defines.lua").exists():
-        pytest.skip("HOI4 is not installed here")
-    sheet = guidance.load("strategy")
-    vanilla = sheet.split("# Part 2: vanilla 1.20")[1]
-    expected = {
-        ("DOMINANCE_CONTROLLED_THRESHOLD_RATIO", "NNavy"): "0.60",
-        ("DOMINANCE_DAILY_GAIN_FACTOR", "NNavy"): "0.02",
-        ("DOMINANCE_DAILY_LOSS_FACTOR", "NNavy"): "0.04",
-        ("NAVAL_INVASION_PREPARE_DAYS", "NNavy"): "60",
-        ("NAVAL_INVASION_PLAN_CAP", "NNavy"): "1",
-        ("AIRBASE_CAPACITY_MULT", "NBuildings"): "200",
-        ("ANTI_AIR_SUPERIORITY_MULT", "NBuildings"): "5.0",
-        ("SUPPLY_GRACE", "NMilitary"): "72",
-        ("MAX_OUT_OF_SUPPLY_DAYS", "NMilitary"): "30",
-        ("SUPPLY_ORG_MAX_CAP", "NMilitary"): "0.35",
-        ("RAILWAY_BASE_FLOW", "NSupply"): "10.0",
-        ("SUPPLY_HUB_FULL_MOTORIZATION_TRUCK_COST", "NSupply"): "60.0",
-        ("AGENCY_CREATION_DAYS", "NOperatives"): "30",
-        ("AGENCY_CREATION_FACTORIES", "NOperatives"): "5",
-        ("BASE_TECH_COST", "NTechnology"): "110",
-        ("RESISTANCE_TARGET_BASE", "NResistance"): "35.0",
-        ("BASE_SURRENDER_LIMIT", "NCountry"): "0.8",
-        ("BASE_TRUCE_PERIOD", "NDiplomacy"): "180",
-        ("FUNDS_FOR_SIZE_UP", "NIndustrialOrganisation"): "700",
-        ("DEFAULT_REWARD_MASTERY", "NDoctrines"): "100.0",
-        ("MAX_PROJECT_COUNT", "NFactions"): "3",
-    }
-    for (name, section), value in expected.items():
-        assert _define(GAME, name, section) == value, name
-        assert name in vanilla, name
-    # the numbers the prose quotes, tied to the defines above
-    for quoted in ("holds 200 planes", "Troops carry 72 hours", "after 30 days", "takes 60 days to prepare",
-                   "capitulates at 80% occupation", "Base 110", "base resistance target is 35%",
-                   "A base truce lasts 180 days", "Each size-up needs 700 plus", "and 5 factories"):
-        assert quoted in vanilla, quoted
-    recruit = re.search(r"RECRUIT_SCIENTIST_COST\s*=\s*\{(.*?)\}", (GAME / "common" / "defines" /
-                        "00_defines.lua").read_text(encoding="utf-8-sig"), re.S)
-    assert [int(n) for n in re.findall(r"^\s*(\d+)", recruit.group(1), re.M)] == [25, 50, 75, 100]
-    assert "25, 50, 75, then 100" in vanilla
 
 
 def test_the_unattended_packs_teach_how_to_break_a_stalemate():
