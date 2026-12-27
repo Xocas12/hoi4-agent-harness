@@ -1803,6 +1803,9 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
                     "terrain": terrain or (own[0].terrain if own else ""),
                     "own": [_division(d, index) for d in own],
                     "enemy_seen": [_foreign_division(d, index, pic) for d in foe]})
+        from . import state_modifiers as SM
+
+        out.update(SM.state_view(pic, sid, index))     # #824: what hovering the state shows
         return out
     if view == "country":
         tag = (ident or "").upper()
@@ -2709,7 +2712,33 @@ class WorldObserver:
         changes = getattr(self, "faction_changes", None)
         if changes:
             lines.append("  Factions since the previous save: " + "; ".join(changes[:6]))
-        return lines + self.intent_lines(state) + self.event_lines(state)
+        return (lines + self.intent_lines(state) + self.event_lines(state)
+                + self.state_modifier_lines(state, pic))
+
+    def state_modifier_lines(self, state: GameState, pic=None) -> list[str]:
+        """Modifiers gained or lost on the country's own states and the states across its
+        borders since the previous save (#824, state_modifiers.py)."""
+        pic = pic if pic is not None else self.picture(state)
+        world = getattr(pic, "world", None) if pic is not None else None
+        path = getattr(world, "path", None) if world is not None else None
+        if path is None:
+            return []
+        if getattr(self, "_statemods_key", None) == self._key:
+            return self._statemods_lines
+        from . import state_modifiers as SM
+
+        try:
+            mods = SM.read(_save_text(path))
+        except (OSError, ValueError):
+            return []
+        watched = {sid for sid, s in world.states.items() if self.me in (s.owner, s.controller)}
+        watched |= set(pic.borders)
+        now = SM.signature(mods, self.me, watched)
+        before = getattr(self, "_statemods_before", None)
+        found = SM.changes(before, now) if before is not None else []
+        lines = SM.brief_lines(found, lambda sid: _state_name(self.index, sid), self.index)
+        self._statemods_before, self._statemods_key, self._statemods_lines = now, self._key, lines
+        return lines
 
     def fuel_lines(self, pic) -> list[str]:
         """Fuel a day between the saves read (#246 item 11). The save's own fuel_gain and fuel_cost
