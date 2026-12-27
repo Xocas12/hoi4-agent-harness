@@ -452,6 +452,9 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
         save_name = f"BENCH_{scn.key}_s{seed}.hoi4"
         start_save = rig.save_dir / save_name
         save_prep.prepare(source, start_save, historical=scn.historical, seed=seed)
+        # a new file, never a write into an old one: run folders' start saves may be hard links
+        # to one copy per seed (disk guard, #734)
+        (run_dir / "start.hoi4").unlink(missing_ok=True)
         shutil.copyfile(start_save, run_dir / "start.hoi4")
         wars_base = run_dir / "start.hoi4"
     except (OSError, save_prep.SaveRefused) as exc:

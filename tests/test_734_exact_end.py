@@ -63,3 +63,17 @@ def test_734_watch_log_reports_reached_ran_out_and_no_log():
     assert BL.watch_log(Clock(), None, 5.0, 25, 1.0, read=lambda _p: next(hours)) is True
     assert BL.watch_log(Clock(), None, 2.0, 99, 1.0, read=lambda _p: 10) is False
     assert BL.watch_log(Clock(), None, 2.0, 99, 1.0, read=lambda _p: None) is None
+
+
+def test_734_a_rerun_writes_a_new_start_save_not_into_a_hard_link(tmp_path):
+    import os
+
+    other = tmp_path / "other-arm-start.hoi4"
+    other.write_text("the other arm's start", encoding="utf-8")
+    run_dir = tmp_path / "runs" / "ger_1939-llm-s3"
+    run_dir.mkdir(parents=True)
+    os.link(other, run_dir / "start.hoi4")          # the disk guard's one copy per seed
+    row, _rig, _ = run(tmp_path, rig=LoggingRig(tmp_path, days_per_min=240), timing=FAST)
+    assert row["status"] == "ok"
+    assert other.read_text(encoding="utf-8") == "the other arm's start"
+    assert (run_dir / "start.hoi4").read_text(encoding="utf-8") != "the other arm's start"
