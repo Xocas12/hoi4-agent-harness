@@ -57,6 +57,8 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from .playset_countries import majors
+
 RULES_FILE = "live_rules.json"
 #: The shape of a country tag (front_with); ``refusal`` also checks it against the playset's tags.
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
@@ -99,7 +101,7 @@ def pair_tags(tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> li
     targets = [t.upper() for t in targets]
     have = set(targets)
     out: list[str] = []
-    for t in (tag, *first, *MAJORS, *DEFAULT_TAGS, *sorted(targets)):
+    for t in (tag, *first, *majors(MAJORS, live=False), *DEFAULT_TAGS, *sorted(targets)):
         t = str(t or "").upper()
         if t in have and t not in out:
             out.append(t)

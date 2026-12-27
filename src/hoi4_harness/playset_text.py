@@ -26,6 +26,19 @@ from .guidance import scope as S
 
 _EMBARGO = ("EMBARGO_COST", "EMBARGO_THREAT_THRESHOLD")
 
+#: The defines the harness itself charges or waits by (#1160), with the values of 1.20.2.1. Read
+#: them with :func:`define`: a playset that sets one has its own.
+DEFINES = {
+    "EMBARGO_COST": 100, "REVOKE_EMBARGO_COST": 0, "EMBARGO_THREAT_THRESHOLD": 30,
+    "GUARANTEE_COST": 15, "REVOKE_GUARANTEE_COST": 15,
+    "NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION": 90,
+    "BASE_CONDITIONAL_PEACE_WARESCORE_RATIO": 0.5,
+    "ASSUME_FACTION_LEADERSHIP_PP_COST": 200, "ASSUME_FACTION_LEADERSHIP_COOLDOWN_DAYS": 180,
+    "BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD": 0.4, "FACTION_INITIATIVE_CHANGE_RULE_COST": 1,
+    "NAVAL_INVASION_PREPARE_DAYS": 60, "BASE_NAVAL_INVASION_DIVISION_CAP": 4,
+    "NAVAL_INVASION_PLAN_CAP": 1,
+}
+
 
 @dataclass(frozen=True)
 class Fact:
@@ -58,13 +71,13 @@ FACTS = (
          "have generated 30 world tension (EMBARGO_COST, EMBARGO_THREAT_THRESHOLD), both scaled by your "
          "embargo_cost_factor and embargo_threshold_factor (a democracy pays 50 and needs 15, a "
          "fascist country pays 200); lifting it is free.",
-         "by the diplomacy screen's action. This order takes 100 political power and waits until the "
-         "target has generated 30 world tension, both scaled by your embargo_cost_factor and "
-         "embargo_threshold_factor; lifting it is free.",
+         "as the diplomacy screen does: an embargo costs {EMBARGO_COST} political power, scaled by your "
+         "embargo_cost_factor, and needs the target to have generated {EMBARGO_THREAT_THRESHOLD} world "
+         "tension, scaled by your embargo_threshold_factor; lifting it {REVOKE_EMBARGO_COST}.",
          "as the diplomacy screen does: an embargo costs 100 political power and needs the target to "
          "have generated 30 world tension (EMBARGO_COST, EMBARGO_THREAT_THRESHOLD), both scaled by your "
          "embargo_cost_factor and embargo_threshold_factor (in the base game a democracy pays 50 and "
-         "needs 15, a fascist country pays 200); lifting it is free.", _EMBARGO),
+         "needs 15, a fascist country pays 200); lifting it is free.", (*_EMBARGO, "REVOKE_EMBARGO_COST")),
     Fact(" While the game runs an embargo costs what the screen charges (100 political power before your "
          "embargo_cost_factor: half for a democracy, double for a fascist country) and needs the target "
          "to have generated 30 world tension before your embargo_threshold_factor; lifting it is free.",
@@ -72,7 +85,7 @@ FACTS = (
          " While the game runs an embargo costs what the screen charges (100 political power before your "
          "embargo_cost_factor: in the base game half for a democracy, double for a fascist country) and "
          "needs the target to have generated 30 world tension before your embargo_threshold_factor; "
-         "lifting it is free.", _EMBARGO),
+         "lifting it is free.", (*_EMBARGO, "REVOKE_EMBARGO_COST")),
     # policy_effects.GUARANTEE_RULES, said when a guarantee is refused
     Fact("(its ideology's limit, e.g. 25% for a democracy and 40% for a neutral country, plus its spirits')",
          "(its ideology's limit, plus its spirits')",
@@ -93,6 +106,11 @@ NUMBERS = (
     ("AGENCY_CREATION_FACTORIES", "5", "found ({} civilian factories"),
     ("AGENCY_CREATION_DAYS", "30", "civilian factories for {} days), cancel_founding"),
     ("DAYS_BETWEEN_AIR_PRIORITIES_UPDATE", "4", "re-plans every {} days"),
+    ("REVOKE_GUARANTEE_COST", "15", "as the diplomacy screen does: {} political power. Runs only"),
+    ("GUARANTEE_COST", "15", "the political power price ({} for each guarantee"),
+    ("NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION", "90", "a member for at least {} days"),
+    ("RECALL_VOLUNTEERS_AFTER_ARRIVAL_COOLDOWN", "180", "The game's {}-day wait after the volunteers"),
+    ("FACTION_INITIATIVE_CHANGE_RULE_COST", "1", "pays its price ({} faction initiative)"),
 )
 
 #: A country tag given as an example.
@@ -120,9 +138,9 @@ class Fitter:
     @cached_property
     def changed(self) -> dict[str, str]:
         """The defines the texts rest on that this playset sets to another value: name -> value."""
-        base = {name: value for name, value, _words in NUMBERS}
-        base |= {"EMBARGO_COST": "100", "EMBARGO_THREAT_THRESHOLD": "30",
-                 "BASE_CONDITIONAL_PEACE_WARESCORE_RATIO": "0.5"}
+        base = {name: value for name, value, _words in NUMBERS} | DEFINES
+        if self.scope.kind == "vanilla":
+            return {}
         seen = re.compile(rf"\b({'|'.join(base)})\s*=\s*(-?[\d.]+)")
         found: dict[str, str] = {}
         for path in self.playset.layered("common/defines", "*.lua"):
@@ -132,6 +150,10 @@ class Fitter:
                 continue
             found |= dict(seen.findall(re.sub(r"--[^\n]*", "", text)))
         return {k: f"{float(v):g}" for k, v in found.items() if float(v) != float(base[k])}
+
+    def define(self, name: str) -> float:
+        """The value of one of :data:`DEFINES` in this playset."""
+        return float(self.changed.get(name, DEFINES[name]))
 
     @cached_property
     def tags(self) -> frozenset[str]:
@@ -151,15 +173,29 @@ class Fitter:
             self._done[text] = self._fit(text)
         return self._done[text]
 
+    def _filled(self, words: str) -> str:
+        """The embargo's text with the playset's own price and threshold (#1160)."""
+        if "{EMBARGO_COST}" not in words:
+            return words
+        if self.define("EMBARGO_THREAT_THRESHOLD") <= 0:      # nothing to wait for, so nothing said
+            words = re.sub(r", and needs the target.*?embargo_threshold_factor", "", words)
+        lift = self.define("REVOKE_EMBARGO_COST")
+        for name in _EMBARGO:
+            words = words.replace("{" + name + "}", f"{self.define(name):g}")
+        return words.replace("{REVOKE_EMBARGO_COST}",
+                             f"costs {lift:g} political power" if lift else "is free")
+
     def _fit(self, text: str) -> str:
         for fact in FACTS:
             if fact.old not in text:
                 continue
             moved = any(d in self.changed for d in fact.defines)
             if moved or (self.conversion and not fact.only_defines):
-                text = text.replace(fact.old, fact.conversion)
+                text = text.replace(fact.old, self._filled(fact.conversion))
             elif fact.modded is not None:
                 text = text.replace(fact.old, fact.modded)
+        if self.define("EMBARGO_THREAT_THRESHOLD") <= 0:
+            text = text.replace("Waits until both hold.", "Waits until you have the political power.")
         for name, value, words in NUMBERS:
             if name in self.changed:
                 text = text.replace(words.format(value), words.format(self.changed[name]))
@@ -187,6 +223,11 @@ def use(playset) -> None:
 
 def current() -> Fitter:
     return _current
+
+
+def define(name: str) -> float:
+    """What the screen of this process's game charges or waits by (#1160)."""
+    return _current.define(name)
 
 
 def fit(text: str) -> str:

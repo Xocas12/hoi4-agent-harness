@@ -40,7 +40,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import game_calendar, manpower_words, playset_text, war_ledger
+from . import game_calendar, manpower_words, playset_countries, playset_text, war_ledger
+from .playset_countries import majors
 
 INDEX = "INDEX.md"
 CHANGES = "changes.md"
@@ -396,7 +397,7 @@ class Sources:
         if self.pic is not None:
             out += list(self.pic.foreign)
         alive = set(self.alive())
-        out += [t for t in MAJORS if not alive or t in alive]
+        out += [t for t in majors(MAJORS) if not alive or t in alive]
         return [t for t in dict.fromkeys(out) if t and t != self.me]
 
 
@@ -1151,7 +1152,7 @@ def tier_a(c: Sources) -> list[str]:
         out += sorted({holder for holder, _ in c.pic.borders.values()})
         out += sorted(getattr(c.pic, "allies", ()) or ())
     alive = set(c.alive())
-    out += [t for t in MAJORS if not alive or t in alive]
+    out += [t for t in majors(MAJORS) if not alive or t in alive]
     found = [t for t in dict.fromkeys(out) if t and t != c.me][:TIER_A_MOST]
     c.__dict__["_tier_a"] = found
     return found
@@ -2513,6 +2514,7 @@ class WorldFile:
                                      "last save's until it is done")
                 if fresh is not STILL_READING:
                     self._public = fresh
+                    playset_countries.saw(fresh, self._names)
                     seconds["public read"] = time.time() - started
                     got = getattr(observer, "ledger", None)
                     if got:

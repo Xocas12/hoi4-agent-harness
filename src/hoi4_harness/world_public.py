@@ -33,6 +33,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import playset_countries
 from .loctext import strip_codes
 
 # A quoted string may carry an escaped quote (the engine reads ``\"`` inside quotes: the install's
@@ -70,6 +71,8 @@ class Country:
     civil_war_target: str = ""
     #: The name the game shows comes from this before the tag (FRA_FREE: "Free France").
     cosmetic_tag: str = ""
+    #: The game counts it a major power (``major=yes``).
+    major: bool = False
     capital: int = 0
     original_capital: int = 0
     capitulated: bool = False
@@ -310,6 +313,8 @@ class _Reader:
         tag = path[1]
         if depth == 2 and key in ("original_tag", "civil_war_target", "cosmetic_tag"):
             setattr(self.country(tag), key, _text(value))
+        elif depth == 2 and key == "major":
+            self.country(tag).major = _text(value) == "yes"
         elif depth == 2 and key in ("capital", "original_capital"):
             try:
                 setattr(self.country(tag), key, int(_text(value)))
@@ -1125,9 +1130,10 @@ _KINDS = (("wars", " at war with "), ("civil wars", "civil war in "),
 
 
 def public_summary(world: PublicWorld, names: dict[str, str], known: list[str],
-                   majors: tuple[str, ...] = MAJORS, limit: int = PUBLIC_SUMMARY_CHARS) -> dict:
+                   majors: tuple[str, ...] | None = None, limit: int = PUBLIC_SUMMARY_CHARS) -> dict:
     """The ``public`` screen without an id: how many facts of each kind, then the wars, factions
     and treaties of the majors, under ``limit`` characters. ``id=TAG`` gives one country in full."""
+    majors = playset_countries.majors(MAJORS) if majors is None else majors
     counts: dict[str, int] = {}
     for fact in known:
         kind = next((k for k, mark in _KINDS if mark in fact), "map and other")

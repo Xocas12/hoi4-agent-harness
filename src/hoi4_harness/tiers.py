@@ -24,6 +24,7 @@ import dataclasses
 from collections.abc import Iterable, Mapping
 
 from . import game_calendar, manpower_words
+from .playset_countries import majors
 
 #: The hard cap on tier A.
 TIER_A_CHARS = 6000
@@ -251,7 +252,7 @@ def neighbour_lines(front, net: Mapping[int, tuple[str, str]], world, names: Map
         delta[to] = delta.get(to, 0) + 1
         delta[frm] = delta.get(frm, 0) - 1
     order = ([other] if other else []) + [e.tag for e in front.enemies if e.border]
-    order += [t for t, _ in sorted(delta.items(), key=lambda kv: -abs(kv[1]))] + list(MAJORS)
+    order += [t for t, _ in sorted(delta.items(), key=lambda kv: -abs(kv[1]))] + list(majors(MAJORS))
     order += [e.tag for e in front.enemies]
     out = []
     for tag in dict.fromkeys(order):

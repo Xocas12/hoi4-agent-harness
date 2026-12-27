@@ -18,6 +18,7 @@ The files and their lists:
   kick targets (faction_detail.mod_texts with the playset);
 * navy and air steering (llm_bridge_navy_steer.txt, llm_bridge_air_regions.txt and the two
   hourly effects): strategic regions (air_navy.static_files);
+* guarantee price (llm_bridge_guarantee.txt): GUARANTEE_COST (policy_effects.guarantee_text, #1160);
 * party watch (llm_bridge_party_watch.txt): ideologies (party_watch.mod_text).
 
 The playset files modgen.write_probe already wrote per playset (probe, slots, targets, regions,
@@ -40,7 +41,9 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
         diplo_live,
         faction_detail,
         party_watch,
+        playset_text,
         playset_vocab,
+        policy_effects,
         politics_live,
         projects_raids,
     )
@@ -54,6 +57,8 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
     out.update(politics_live.mod_texts(game_dir, index))
     out.update(faction_detail.mod_texts(game_dir, playset))
     out.update(air_navy.static_files(playset))
+    out[policy_effects.GUARANTEE_FILE] = policy_effects.guarantee_text(
+        playset_text.Fitter(playset).define("GUARANTEE_COST"))
     pw = committed / party_watch.EFFECT_FILE
     out[party_watch.EFFECT_FILE] = party_watch.mod_text(
         playset_vocab.ideologies(playset), pw.read_text(encoding="utf-8"))
