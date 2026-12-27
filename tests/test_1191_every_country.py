@@ -447,3 +447,27 @@ def test_1191_the_installed_kaiserredux():
     ladder = projects_raids.raid_ladder_text(projects_raids.laddered(index, index.tags))
     print({"espionage": len(text), "ladder": len(ladder), "steers": len(steering.region_strategies(
         *steering.regions(index.playset), steering.steer_tags(index), index.equipment_archetypes()))})
+
+
+def test_1191_the_rig_compares_days_per_second_from_two_logs(tmp_path, capsys):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("log_speed", ROOT / "scripts" / "log_speed.py")
+    log_speed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(log_speed)
+
+    def log(name, step):
+        rows = ["[10:00:00][no_game_date][x.cpp:1]: menu"]
+        at = 23 * 3600 + 59 * 60                            # the run passes midnight
+        for d in range(1, 21):
+            at += step + (300 if d == 10 else 0)            # one pause of five minutes
+            t = at % 86400
+            rows.append(f"[{t // 3600:02d}:{t // 60 % 60:02d}:{t % 60:02d}][1936.02.{d:02d}.24]: LLMB")
+        path = tmp_path / name
+        path.write_text("\n".join(rows), encoding="utf-8")
+        return str(path)
+
+    assert log_speed.main([log("a.log", 4), log("b.log", 5)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "a.log: 0.25 days/s (18.0 days in 72 s, 304 s of pauses" in out[0]
+    assert "b.log: 0.2 days/s" in out[1] and out[1].endswith("-20.0% against the first")
