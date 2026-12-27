@@ -5,6 +5,7 @@ each recipe as the DLL would; the DLL's builder is compiled against a stand-in e
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -129,6 +130,7 @@ def test_1089_the_layout_is_static_and_its_recipe_carries_the_slot_and_the_flags
         cmdchannel.recipe_for(researchcmd.RESEARCH, allow_static=True, **{**values, "slot": 300})
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the DLL is a Windows build")
 def test_1089_the_dll_builds_the_command_and_refuses_the_null_technology(tmp_path):
     """post_command and build_named compiled against a stand-in engine. An unknown name gives the
     null technology, which would empty the slot: refused with nothing built. Skipped without
