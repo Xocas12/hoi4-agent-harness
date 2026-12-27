@@ -2520,6 +2520,12 @@ class OwnView:
         self.live, self.run_dir = live, run_dir
         self.observer = None
         self._layer: object = False
+        #: ``() -> bool``: whether something else reads the new saves right now (the sight's
+        #: watch, while it polls). A look then answers from the picture held and never reads a
+        #: save or waits for a read (world.WorldObserver.look, #949).
+        self.watching = None
+        #: Per thread: ``date``, the save (ISO) the last look of this thread answered from.
+        self.took = threading.local()
 
     @property
     def layer(self):
@@ -2572,7 +2578,15 @@ class OwnView:
         if self.observer is None:
             return {"error": "no save of this campaign has been read yet (the game autosaves "
                              "monthly)"}
-        return self.observer.query(self._state(), view, ident, 60)
+        from .world_file import iso
+
+        observer, watching = self.observer, self.watching
+        if watching is not None and watching():
+            data = observer.look(self._state(), view, ident, 60)
+        else:
+            data = observer.query(self._state(), view, ident, 60)
+        self.took.date = iso(observer.answered_from()) or None
+        return data
 
 
 #: The event screen without an id stays under this.
@@ -2811,6 +2825,7 @@ class GameSight:
                            own_query=own.query, me=tag, focus_view=focus_view(index, tag, run_dir),
                            spirits=Spirits(index), index=index, state=own._state,
                            observer=lambda: own.observer)
+        own.watching = lambda: watch.polling    # #949: a new save is then the watch's to read
         sight = cls(watch, live, own, front=live_reader(game_log, tag))
         if getattr(index, "playset", None) is not None:
             try:
@@ -3327,6 +3342,9 @@ class GameSight:
             return self.changes()
         if name == "news":
             return self.news_view(ident)
+        took = getattr(self.own, "took", None)
+        if took is not None:
+            took.date = None
         out = self._query(view, ident)
         if not isinstance(out, dict) or "error" in out:
             return out
@@ -3340,6 +3358,10 @@ class GameSight:
             out = {"since_your_last_look": {"from": before[4] or "an earlier save",
                                             "added": added, "removed": removed}, **out}
         saved = self.watch.save_date() if hasattr(self.watch, "save_date") else None
+        # The own picture this look answered from, where the own view rendered it now: between
+        # the own reader taking a save and the watch publishing it, and while a look answers
+        # from the picture held during a read, that is not the watch's save (#949).
+        saved = getattr(took, "date", None) or saved
         self.last_seen[slot] = (*stamp, digest, lines, saved)
         if saved and name not in ("event", "map"):
             out = {**out, "save_date": saved}          # every result says which save it is
