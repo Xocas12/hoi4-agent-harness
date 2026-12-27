@@ -216,3 +216,27 @@ def test_915_the_grader_passes_a_run_where_the_llm_answered_half_the_events(tmp_
     rows[0]["llm"] = None
     assert _grade(_run(tmp_path / "y", rows)).verdict == rehearsal_grade.FAIL
     assert _grade(_run(tmp_path / "z", rows[2:])).verdict == rehearsal_grade.NOT_EXERCISED
+
+
+def test_915_an_answer_still_in_the_live_queue_is_not_counted_as_standing(tmp_path, table):
+    """B2: the channel was found five minutes after the load. GER_inner_circle.03 fired with the
+    LLM's answer still queued and the game's AI took another option; it was counted as the
+    LLM's, not followed. A queued answer stands only once its weights are posted."""
+    desk, _, _, _ = _desk(tmp_path, [], [{"answers": [{"event": "ger.1", "option": 2},
+                                                      {"event": "ger.2", "option": 1}]}])
+    items = iter(["q1", "q2"])
+    desk.routes["events"] = lambda order: SimpleNamespace(channel="queued", ok=True, text="queued",
+                                                          item=next(items))
+    desk.begin()
+    desk.step()
+    assert desk.answers == {} and desk.events_queued == {"ger.1": 2, "ger.2": 1}
+    desk.feed([line("1939-09-02", "event|id=ger.1|opt=4|tag=GER")])
+    row = [r for r in _rows(tmp_path) if r.get("event") == "ger.1"][-1]
+    assert row["llm"] is None and row["queued"] == 2
+    desk.settled("q2", SimpleNamespace(channel="live", ok=True))      # ger.2's weights went in
+    assert desk.answers == {"ger.2": 1} and "ger.2" not in desk.events_queued
+    desk.settled("q1", SimpleNamespace(channel="plan", ok=False, text="lost"))
+    assert "ger.1" not in desk.answers and desk.events_queued == {}
+    desk.feed([line("1939-09-03", "event|id=ger.2|opt=1|tag=GER")])
+    counts = speed5.event_counts(_rows(tmp_path))
+    assert counts["fired"] == 2 and counts["llm"] == 1

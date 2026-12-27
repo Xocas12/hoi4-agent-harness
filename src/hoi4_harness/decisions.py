@@ -683,6 +683,9 @@ class Desk:
         #: Event ids the game's AI answered with no answer standing, asked once each for their
         #: next firing (#667).
         self.asked_after: set[str] = set()
+        #: event id -> the option of an answer whose weights still wait in the live queue: not in
+        #: the game yet, so a firing meanwhile is the game's AI's (B2, #915)
+        self.events_queued: dict[str, int] = {}
         # the steered kinds
         self.diplo: dict[tuple[str, str], str] = {}
         #: ``() -> {(target, action): answer} | None``: the answers the loaded save holds
@@ -1133,9 +1136,14 @@ class Desk:
             known = catalog.get(ident)
             extra = {"choice": False} if known is not None and len(known.options) < 2 else {}
             posted = self.answers.pop(ident, None)
+            waiting = self.events_queued.get(ident)
             if posted is not None:
                 self.record("events", f"{ident}: option {n} taken", event=ident, option=n,
                             llm=posted, followed=posted == n, **extra)
+            elif waiting is not None:
+                self.record("events", f"{ident}: option {n} taken by the game's AI (the LLM's "
+                            f"answer {waiting} was still in the live queue)", event=ident,
+                            option=n, llm=None, followed=None, queued=waiting, **extra)
             else:
                 self.record("events", f"{ident}: option {n} taken by the game's AI (no answer stood)",
                             event=ident, option=n, llm=None, followed=None, **extra)
@@ -1301,8 +1309,21 @@ class Desk:
     def _post_events(self, chosen: dict[str, int], why: str) -> None:
         got = self._deliver("events", {"name": "answer_events", "arguments": {"events": chosen}}, why)
         if got is not None and getattr(got, "channel", "") != "plan":
-            self.answers.update(chosen)
-            self._keep_events()
+            self._events_sent(got, chosen)
+
+    def _events_sent(self, got, chosen: dict[str, int]) -> None:
+        """An event answer the route took. Live: it stands now. Queued: it stands once the queue
+        posts its weights (:meth:`settled`); until then a firing is the game's AI's. In B2 the
+        channel was found 5 minutes after the load, and an answer counted as standing while it
+        waited in the queue was not followed (#915)."""
+        item = getattr(got, "item", None)
+        if getattr(got, "channel", "") == "queued" and item:
+            with self._lock:
+                self.events_queued.update(chosen)
+            self._queued_order(item, "events", dict(chosen))
+            return
+        self.answers.update(chosen)
+        self._keep_events()
 
     # --- standing answers asked ahead (#915) ---------------------------------------------------
 
@@ -1751,6 +1772,14 @@ class Desk:
                 return
             kind, value = waited
             lost = getattr(out, "channel", "") == "plan"
+            if kind == "events":
+                for ident, n in value.items():
+                    if self.events_queued.get(ident) == n:
+                        del self.events_queued[ident]
+                if not lost:
+                    self.answers.update(value)
+                    self._keep_events()
+                    return
             if kind == "focus":
                 if key != self.pick_item:
                     return                  # a later pick stands
@@ -1924,6 +1953,9 @@ class Desk:
                 continue
             if kind == "diplomacy" and value[2] == "send" and not getattr(got, "ok", False):
                 continue                    # not sent: not standing, and it can be offered again
+            if kind == "events":
+                self._events_sent(got, value)
+                continue
             self._took(kind, value)
             if kind == "production" and getattr(got, "channel", "") == "queued" \
                     and getattr(got, "item", None):
