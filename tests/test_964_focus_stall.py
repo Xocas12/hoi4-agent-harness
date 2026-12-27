@@ -12,6 +12,7 @@ import pytest
 from hoi4_harness import focus_stall as FS
 from hoi4_harness import hooks, mod_docs
 from hoi4_harness.identifiers import IdentifierIndex, Playset
+from hoi4_harness.responder import Responder
 
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 TREES = """focus_tree = {
@@ -68,29 +69,35 @@ def _line(date: str, focus: str, p, tag: str = "GER") -> str:
 
 
 def _owner(tag="GER"):
-    return SimpleNamespace(tag=tag)
+    return SimpleNamespace(tag=tag, _date=lambda: "1940-03-01", interest=lambda: {tag},
+                           _push=lambda *a, **k: None, _log=lambda *a: None)
+
+
+def _alerts(owner, lines):
+    """Through the responder's line detectors, as the live run calls them."""
+    return [a for a in Responder.line_alerts(owner, list(lines)) if a.kind == "focus_stall"]
 
 
 def test_964_ten_days_at_one_step_wakes_with_the_focus_progress_and_days():
     owner = _owner()
     lines = [_line(f"1940.3.{d}", "GER_oil", 35) for d in range(1, 11)]
-    assert FS.detect(owner, lines) == []                 # nine days: not yet
-    (alert,) = FS.detect(owner, [_line("1940.3.11", "GER_oil", 35)])
+    assert _alerts(owner, lines) == []                 # nine days: not yet
+    (alert,) = _alerts(owner, [_line("1940.3.11", "GER_oil", 35)])
     assert alert.severity == 2                           # WAKE
     assert alert.text == ("Alert strip: National Focus is not progressing! GER_oil has stood at about "
                           "35% since 1940-03-01 (10 days): its conditions no longer hold. Meet them, or "
                           "the days already put in wait until they do")
-    assert FS.detect(owner, [_line("1940.3.12", "GER_oil", 35)]) == []     # once
+    assert _alerts(owner, [_line("1940.3.12", "GER_oil", 35)]) == []     # once
 
 
 def test_964_movement_clears_and_a_moving_focus_or_another_country_raises_nothing():
     owner = _owner()
-    FS.detect(owner, [_line(f"1940.3.{d}", "GER_oil", 35) for d in range(1, 12)])
-    (cleared,) = FS.detect(owner, [_line("1940.3.12", "GER_oil", 40)])
+    _alerts(owner, [_line(f"1940.3.{d}", "GER_oil", 35) for d in range(1, 12)])
+    (cleared,) = _alerts(owner, [_line("1940.3.12", "GER_oil", 40)])
     assert cleared.text == "Alert strip cleared: National Focus GER_oil is no longer stalled (now 40%)"
     moving = [_line(f"1940.4.{d}", "GER_oil", 5 * (d // 4)) for d in range(1, 29)]
-    assert FS.detect(_owner(), moving) == []
+    assert _alerts(_owner(), moving) == []
     other = [_line(f"1940.5.{d}", "ITA_empire", 10, tag="ITA") for d in range(1, 29)]
-    assert FS.detect(owner, other) == []
+    assert _alerts(owner, other) == []
     unexpanded = [_line(f"1940.6.{d}", "GER_x", "[?llmb_fp]") for d in range(1, 29)]
-    assert FS.detect(owner, unexpanded) == []
+    assert _alerts(owner, unexpanded) == []
