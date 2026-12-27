@@ -1113,6 +1113,9 @@ class Responder:
         self.delivery.probe_listeners.append(self._on_probe)
         if self.perception is not None:
             self.perception.listeners.append(self.live_rules.on_batch)
+        # a new game day on the lines judges the rules on the judge thread, not only in the
+        # tick, which a chat turn or a model call can hold up for minutes (#906)
+        self.live_rules.on_day = self._judge_soon
 
     def _fire_rule(self, rule: dict) -> None:
         rid = str(rule.get("id"))
