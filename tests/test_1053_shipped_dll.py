@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,7 @@ def test_1053_the_package_has_a_dll_built_from_the_sources_beside_it():
         assert manifest["compiler"].startswith("clang version")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the pinned llvm-mingw is the Windows CI job's")
 def test_1053_the_shipped_dll_is_the_one_its_source_compiles_to(tmp_path):
     cc = require_cc()
     version = subprocess.run([cc, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
