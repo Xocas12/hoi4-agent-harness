@@ -89,7 +89,7 @@ run yet.
 | A20 | Advisor or law can be picked (`pick_new_idea`) | none | none | hireable advisors are a count only (`modcontext/prompt.py:102`) | gap |
 | A21 | A war goal is available (`available_wargoal`) | save | pull | `diplomacy_claims.py` | partial |
 | A22 | An enemy justifies against us (`enemy_generate_wargoal`) | live | wake | evt 22, `perception._event` | covered |
-| A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | none | evt 22 woken only when we are a side (`perception.py:946`) | gap |
+| A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | wake | evt 22 `detail=faction` (`mod/.../llm_bridge_world_on_actions.txt` on_justifying_wargoal_pulse), `perception._event`, once per justification (#835) | covered |
 | A24 | Volunteers arrive or leave (`volunteer_transfer`) | live | wake | `dlc_page.LINE_KINDS` volunteers_* | covered |
 | A25 | Low manpower (`few_manpower`) | live | wake | live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`) | covered (the ratio's denominator is a reading of the define; a live check confirms it) |
 | A26 | Raid or operation short of equipment (`timed_activity_low_equipment`) | none | none | - | gap |
@@ -121,9 +121,9 @@ run yet.
 | A52 | A doctrine can be unlocked (`doctrine_unlock`) | save | pull | XP `world.read_xp`, doctrines view | partial |
 | A53 | Officer corps spirit or advisor available (`officer_corps`) | none | none | - | gap |
 | A54 | Raid available / launchable (`raid_available`, `raid_launchable`) | save | pull | `projects_raids.py` raids view | partial |
-| A55 | Raid detected against us (`raid_detected`) | save | pull | raids view | gap for the alert |
-| A56 | Our raid completed (`raid_completed`) | save | pull | raids view | partial |
-| A57 | We got raided (`got_raided`) | save | pull | raids view | gap for the alert |
+| A55 | Raid detected against us (`raid_detected`) | save | wake | `projects_raids.detect_raids` (#855): raider, raid type, target | partial: save, up to a month old |
+| A56 | Our raid completed (`raid_completed`) | save | wake | `projects_raids.detect_raids` (#855): type, target, outcome | partial: save, up to a month old |
+| A57 | We got raided (`got_raided`) | save | wake | `projects_raids.detect_raids` (#855): target, type, outcome; raider only when detected | partial: save, up to a month old |
 | A58 | Out of fuel: army, air, navy (`out_of_fuel`) | live | wake | daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer) | covered (the country's stock stands in for each army's) |
 | A59 | Admiral missing at a naval HQ (`headquarter_admiral`) | none | none | - | gap |
 | A60 | Lack of power, energy (`lack_of_power`, Gotterdammerung) | none | none | - | gap |
@@ -133,7 +133,7 @@ run yet.
 | A64 | Operative ready to recruit (`OPERATIVE_READY_TO_RECRUIT`) | live | note | `spy_page` `operative_slot` | partial |
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
 | A66 | Losing trains (`ALERT_LOSING_TRAINS`) | none | none | - | gap |
-| A67 | Diplomatic requests waiting (the request icon stack) | save | wake | `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a request made and answered between saves is never seen |
+| A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a refused request, docking, air access and licence requests fire no hook |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
 
@@ -163,7 +163,7 @@ run yet.
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
-| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | save | wake | as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`) | partial |
+| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: peace / surrender offers and refused requests: save only |
 | B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
 | B27 | Special project finished, MIO trait unlocked | live | wake | `event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save) | partial |
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
@@ -344,16 +344,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 15 | 31 | 21 | 0 |
+| A Alert strip | 67 | 16 | 33 | 18 | 0 |
 | B Notifications | 30 | 20 | 8 | 1 | 1 |
 | C Top bar | 17 | 12 | 3 | 2 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
 | F Units, air, navy, logistics | 25 | 2 | 18 | 5 | 0 |
 | G Screens | 49 | 12 | 28 | 9 | 0 |
-| **All** | **225** | **78** | **99** | **44** | **4** |
+| **All** | **225** | **79** | **101** | **41** | **4** |
 
-Sensed at all: 184 of 225. Reaching the model at all: 180. Pushed or waking: 89.
+Sensed at all: 184 of 225. Reaching the model at all: 181. Pushed or waking: 93.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
@@ -373,13 +373,13 @@ Alerts and interruptions first, then the map and tooltip information a player re
 | 3 | Battle won or lost by our generals and admirals; results (B18, F10) | unhooked `on_army_leader_won_combat` / `_lost_combat`, `on_navy_leader_*` | P3 |
 | 4 | Planning bonus, entrenchment, combat progress, acclimatisation per army (F5, F6) | unit-leader scope `avg_unit_planning_ratio`, `avg_unit_entrenchment_ratio`, `avg_combat_status` | P4 |
 | 5 | Live fuel, command power, convoys, casualties, tension pushed every prompt (C9, C10, C12, C14, C17, A41, A51) | already logged; the responder path drops them | P1 |
-| 6 | A faction member is being justified against (A23) | evt 22 already logged; perception only wakes when we are a side | P5 |
-| 7 | Incoming requests live: faction invites, call to arms (B25, A67) | `on_offer_join_faction` logs nothing; `on_call_allies` unhooked | P5 |
+| 6 | A faction member is being justified against (A23) | done (#835) | P5 |
+| 7 | Incoming requests live: faction invites, call to arms (B25, A67) | done for answered requests (#844); refused ones fire no hook | P5 |
 | 8 | Resistance and compliance of states others occupy (E6) | sights log them only for our states | P2, done in #829 |
 | 9 | Election held, civil war, border war lost, war goal expired (B26, B12, A48, G33) | unhooked `on_new_term_election`, `on_border_war_lost`, `on_wargoal_expire` | P3 |
 | 10 | MIO size up, project done, leader level-up, aces, pride of the fleet sunk, live (A16, B27, B19) | unhooked `on_mio_size_increased`, `on_project_completion`, `on_unit_leader_level_up`, `on_ace_*`, `on_pride_of_the_fleet_sunk` | P3 |
 | 11 | Resources and building slots of a foreign state (E7, E8) | `resource@<r>` in state scope | P2: resources done in #829; slots open (no script variable found) |
-| 12 | Raids against us detected / got raided as wakes (A55, A57) | save raids view exists; no detector | P6 |
+| 12 | Raids against us detected / got raided as wakes (A55, A57) | done from the save (#855); live needs a raid hook (none in 1.20) | P6 |
 | 13 | Naval invasion spotted before it lands (A2, A3) | no trigger or on_action found; needs research | open |
 | 14 | Laws and advisors that can be taken, with costs (A20, G3, G5) | files + save PP | P7 |
 | 15 | Supply map: supply per province, hub flow (D12, E10) | no script variable found | open |

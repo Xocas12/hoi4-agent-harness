@@ -234,10 +234,13 @@
    "id": "A23",
    "item": "A faction member is being justified against (`faction_generate_wargoal`)",
    "sensed": "live",
-   "reaches": "none",
-   "status": "gap",
-   "where": "evt 22 woken only when we are a side (`perception.py:946`)",
-   "tests": []
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 22 `detail=faction` (`mod/.../llm_bridge_world_on_actions.txt` on_justifying_wargoal_pulse), `perception._event`, once per justification (#835)",
+   "tests": [
+    "tests/test_835_faction_member_justified.py::test_835_a_faction_member_justified_against_wakes_the_llm_with_who_and_whom",
+    "tests/test_835_faction_member_justified.py::test_835_each_pair_wakes_once_per_justification_not_every_daily_pulse"
+   ]
   },
   {
    "id": "A24",
@@ -556,29 +559,38 @@
    "id": "A55",
    "item": "Raid detected against us (`raid_detected`)",
    "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "raids view",
-   "tests": []
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`projects_raids.detect_raids` (#855): raider, raid type, target",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A56",
    "item": "Our raid completed (`raid_completed`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "raids view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`projects_raids.detect_raids` (#855): type, target, outcome",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A57",
    "item": "We got raided (`got_raided`)",
    "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "raids view",
-   "tests": []
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`projects_raids.detect_raids` (#855): target, type, outcome; raider only when detected",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown",
+    "tests/test_855_raid_alerts.py::test_855_the_undetected_raider_is_never_named"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A58",
@@ -675,12 +687,15 @@
   {
    "id": "A67",
    "item": "Diplomatic requests waiting (the request icon stack)",
-   "sensed": "save",
+   "sensed": "live",
    "reaches": "wake",
    "status": "partial",
-   "where": "`dlc_page` `proposal` when the count rises between saves; `proposals` view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view",
+   "tests": [
+    "tests/test_844_requests_wake.py::test_844_a_faction_invitation_wakes_with_who_asked_and_how_it_was_answered",
+    "tests/test_844_requests_wake.py::test_844_access_lend_lease_and_guarantees_given_to_or_by_us_wake"
+   ],
+   "untested": "refused requests and docking, air base and licence requests: no hook, save count only"
   },
   {
    "id": "B1",
@@ -954,12 +969,16 @@
   {
    "id": "B25",
    "item": "Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer",
-   "sensed": "save",
+   "sensed": "live",
    "reaches": "wake",
    "status": "partial",
-   "where": "as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever",
+   "tests": [
+    "tests/test_844_requests_wake.py::test_844_a_faction_invitation_wakes_with_who_asked_and_how_it_was_answered",
+    "tests/test_844_requests_wake.py::test_844_a_call_to_arms_wakes_both_sides_with_the_lever_for_the_one_answered_for",
+    "tests/test_844_requests_wake.py::test_844_access_lend_lease_and_guarantees_given_to_or_by_us_wake"
+   ],
+   "untested": "peace and surrender offers, refused requests"
   },
   {
    "id": "B26",
