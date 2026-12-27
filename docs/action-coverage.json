@@ -136,7 +136,7 @@
   },
   {
    "id": "PR10",
-   "action": "Design an equipment variant (tank, plane designer; the upgrade designer)",
+   "action": "Design an equipment variant (tank, ship, plane designer; the upgrade designer)",
    "classes": [
     "CCreateEquipmentVariantCommand",
     "CUpdateEquipmentVariantCommand"
@@ -181,14 +181,14 @@
   },
   {
    "id": "PR13",
-   "action": "Ship refit lines and the ship designer",
+   "action": "Ship refit lines (refit ships to a newer design, their deployment target)",
    "classes": [
     "CRemoveShipRefitProductionLineCommand",
     "CSetShipRefitDeploymentTargetCommand"
    ],
-   "grade": "excluded",
+   "grade": "none",
    "proof": "none",
-   "note": "Man the Guns, not owned"
+   "note": "Man the Guns is active here: the game ships it to everybody in integrated_dlc/ (dlc023_man_the_guns, with Together for Victory, Death or Dishonor and Waking the Tiger). No route today: no script effect refits a ship and the harness offers no order (tools.NOT_FAITHFUL 'Refit, repair'); the way in is the command DLL posting the refit line's command. The ship designer itself is PR10"
   },
   {
    "id": "C1",
@@ -894,18 +894,17 @@
    "id": "D24",
    "action": "Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace)",
    "classes": [
-    "CIncomingDiplomaticActionActingCommand",
-    "CSetAutoDiplomaticResponseCommand"
+    "CIncomingDiplomaticActionActingCommand"
    ],
-   "grade": "steer",
-   "proof": "offline",
-   "route": "diplomacy_steer accept / refuse; accept_requests, refuse_requests (diplo_action_acceptance +300 / -1000)",
-   "where": "diplo_live.py, modgen.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34; unproven=diplomacy, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "where": "person_requests.py, deskcmd.py, diplo_live.py",
    "tests": [
-    "tests/test_418_diplo_live.py"
+    "tests/test_1028_person_requests.py"
    ],
-   "key": "diplomacy_steer",
-   "note": "owner priority 2: the AI answers in its foreign minister update (CAIForeignMinister +0x68 -> 0x1387a20)"
+   "key": "answer_request",
+   "note": "owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md); rig run pending"
   },
   {
    "id": "D25",
@@ -1033,6 +1032,22 @@
    "grade": "none",
    "proof": "none",
    "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+  },
+  {
+   "id": "D34",
+   "action": "Set automatic responses: always accept or decline one kind of foreign request, or all of them",
+   "classes": [
+    "CSetAutoDiplomaticResponseCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "note": "the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender; rig run pending",
+   "route": "diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute; unproven=diplomacy, #1028)",
+   "where": "person_requests.py, deskcmd.py",
+   "tests": [
+    "tests/test_1028_person_requests.py"
+   ],
+   "key": "CSetAutoDiplomaticResponseCommand"
   },
   {
    "id": "T1",
@@ -2018,15 +2033,15 @@
    "classes": [
     "CStartProjectCommand"
    ],
-   "grade": "steer",
-   "proof": "offline",
-   "route": "prefer_special_project: the AI starts it in the next free facility of its kind",
-   "where": "projects_raids.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
+   "where": "projectcmd.py, projects_raids.py",
    "tests": [
-    "tests/test_419_projects_raids_live.py"
+    "tests/test_1020_start_special_project.py"
    ],
-   "key": "prefer_special_project",
-   "note": "owner priority 1"
+   "key": "CStartProjectCommand",
+   "note": "owner priority 1; rig run pending"
   },
   {
    "id": "X2",
@@ -3629,7 +3644,7 @@
    ]
   },
   "CSetAutoDiplomaticResponseCommand": {
-   "row_or_kind": "D24",
+   "row_or_kind": "D34",
    "posted_by": []
   },
   "CSetAutoImportAcceptedShortageCommand": {

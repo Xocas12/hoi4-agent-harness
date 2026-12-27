@@ -147,13 +147,17 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh which kinds of division it builds (steer_army)",
         DECIDE: "you design and edit templates yourself"},
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
-    _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE), {
+    _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
-        DECIDE: "you also pick prototype options, design equipment and take MIO traits"},
+        DECIDE: "you also pick prototype options, design equipment and take MIO traits",
+        COMMAND: "as decide, and you start a special project yourself, in the facility and with "
+                 "the scientist you pick (start_special_project, the projects screen's own "
+                 "command through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
-        DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait")},
-       desk="prototypes"),
+        DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
+        COMMAND: ("start_special_project",)},
+       desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER), {
         AI: "the game's AI runs the agency and operatives",
         STEER: "you point the agency (steer_intelligence, missions, operations, upgrades)"},
@@ -244,11 +248,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "fronts-conc": ("micro", "conc"),
     "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
+    "projects": ("projects", None), "projects-unproven": ("projects", "unproven"),
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "raids")
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}

@@ -253,3 +253,18 @@ def test_1042_no_standing_value_answers_a_person_and_the_desk_says_what_does():
                              _put=lambda kind, key, prompt, handle, sink=prompts: sink.append(prompt))
         desk._ask_diplomacy()
         assert f"A human-played country is not covered: {said}" in prompts[0]
+
+
+def test_1028_the_probe_reads_what_a_save_holds_between_the_two():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "requestprobe", Path(__file__).resolve().parents[1] / "scripts" / "requestprobe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    text = ('HOI4txt\nplayer="GER"\ndate="1936.2.1.1"\ncountries={\n\tSOV={\n\t\tdiplomacy={\n'
+            "\t\t\tdiplo_action_acceptance={\n\t\t\t\tmilitary_access=no\n\t\t\t}\n\t\t}\n\t}\n}\n")
+    got = probe.show(text, "SOV", "GER")
+    assert got["date"] == "1936.2.1.1" and got["waiting"] == [] == got["access"]
+    assert "military_access=no" in got["automatic_responses"]
+    assert probe.show(text.replace("diplo_action", "x"), "SOV", "GER")["automatic_responses"] is None

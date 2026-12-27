@@ -26,14 +26,14 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `strategy` | AI picks whom to court, contain, attack | `set_ai_directive`, `clear_ai_directives` | - | - |
 | `focus` | AI picks every focus | `set_focus_path` (weights) | desk picks each focus; the pick gate makes it exact | FocusRoute (DLL, #725): the pick posted as `CSetNationalFocusCommand`, the window's own command; its layout is unconfirmed, so it posts only with `unproven=focus` |
 | `events` | AI answers | `answer_events` ahead in the plan | desk asks each expected window; exact | EventRoute (DLL); its layout is unconfirmed, so it posts only with `unproven=events` |
-| `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk sets standing answers to requests: decisive for a sender the AI runs (#1028), off for a person's requests, whose screen would show them (#1042) | DiplomacyRoute (DLL); unconfirmed, posts only with `unproven=diplomacy` |
+| `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk sets standing answers to requests: decisive for a sender the AI runs (#1028), off for a person's requests, whose screen would show them (#1042) | DiplomacyRoute, and `answer_request` for a person's requests ([person-requests.md](person-requests.md), RequestRoute) (DLL); unconfirmed, post only with `unproven=diplomacy` |
 | `politics` | AI runs laws, advisors, decisions | `steer_spending` | laws, advisors, decisions, buttons, occupation law | - |
 | `research` | AI picks every technology | `steer_research` (first when a slot frees) | - (no exact research pick exists) | - |
 | `doctrines` | AI picks grand and subdoctrines | `steer_doctrine`: more, much_more, only, forbid or clear on one doctrine's `ai_will_do` (steer_patch kind `doctrine`) | also `set_doctrine`: the doctrine taken at once, its experience charged (cost reductions not applied) | DoctrineRoute (DLL, #725): `set_doctrine` posted as `CUnlockGrandDoctrineCommand` / `CUnlockSubDoctrineCommand`, the officer corps screen's commands, at the screen's cost with reductions; unconfirmed, so it posts only with `unproven=doctrines` |
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
-| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | - |
+| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | ProjectRoute (DLL, #1020): `start_special_project` posted as `CStartProjectCommand`, after `CAttachScientistCommand` when the facility has no lead scientist, the projects screen's own commands at its cost; no script effect starts a project, so there is no mod fallback; unconfirmed, so it posts only with `unproven=projects` |
 | `intelligence` | AI runs the agency | missions, operations, upgrades, ciphers | - | - |
 | `navy` | AI runs the fleets | where and how they fight | - | - |
 | `air` | AI runs the air wings | missions by region | - | - |
@@ -74,7 +74,8 @@ The old flags still work and are folded in:
   (the plan's steering still applies, as it did). Kinds: focus, events, diplomacy, production,
   prototypes (the `projects` domain). `HOI4_DECISIONS` is read when no profile is given.
 - `--command-route WORD` sets the word's domain to `command`: `production`, `events`,
-  `diplomacy`, `fronts` (`micro`); `events-unproven` and `diplomacy-unproven` add `unproven`,
+  `diplomacy`, `projects`, `fronts` (`micro`); `events-unproven`, `diplomacy-unproven` and
+  `projects-unproven` add `unproven`,
   `fronts-unpaired` adds `unpaired` (the pairing check's control arm).
 
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives
