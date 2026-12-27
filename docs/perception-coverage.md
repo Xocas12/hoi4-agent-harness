@@ -104,8 +104,8 @@ run yet.
 | A25 | Low manpower (`few_manpower`) | live | wake | live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`) | covered (the ratio's denominator is a reading of the define; a live check confirms it) |
 | A26 | Raid or operation short of equipment (`timed_activity_low_equipment`) | none | none | no route: no 1.20 trigger or variable reads a timed diplomatic activity's equipment share, and the save field for it is not known | gap (no route, round 2) |
 | A27 | Focus blocked (`blocked_national_focus`) | live | wake | `focus_stall.py`: a per-country effect written with the plan (hooks.mod_files, `llmb_<TAG>_focus_progress.txt`) logs the running focus and its progress to the nearest 5% each game day (`focus_progress` ladder) -> wake when one focus stands at one step for 10 game days, with the focus, its progress and since when; cleared when it moves or another focus runs | covered: a focus of more than 200 days could read as stalled; a focus cancelled while stalled leaves no clear line (#964); live check 2026-12-27: the `fprog` line runs (108 lines in 15 min, GER_ascension_of_speer 0 to 60), no focus stood still 10 days so the wake is unseen live |
-| A28 | Naval combat under way (`naval_combat`) | save | wake | `navy_page.detect` `naval_battle` | partial: monthly |
-| A29 | Our ships spotted / enemy ships spotted (`is_spotting`) | save | wake | `navy_page` `enemy_fleet_spotted` | partial: monthly |
+| A28 | Naval combat under way (`naval_combat`) | save | wake | `navy_page.detect` `naval_battle` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
+| A29 | Our ships spotted / enemy ships spotted (`is_spotting`) | save | wake | `navy_page` `enemy_fleet_spotted` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | A30 | We can invite a country to the faction (`faction_possible_invite`) | none | none | - | gap |
 | A31 | We can take faction leadership (`faction_assume_leadership_possible`) | save | pull | `faction_detail.py` influence | partial |
 | A32 | A member is near taking our leadership (`faction_member_near_assuming_leadership`) | save | pull | as A31 | partial |
@@ -113,8 +113,8 @@ run yet.
 | A34 | Air wings in reserve unused (`air_reserve_unused`) | save | pull | `air_page` "idle:" line | partial |
 | A35 | Air wings unassigned (`air_wings_unassigned`) | save | pull | as A34 | partial |
 | A36 | Divisions not in an army (`unassigned_divisions`) | save | pull | `armies_view.py` | partial |
-| A37 | Naval battle results (`naval_battle_results`) | save | wake | `navy_page` `naval_battle`; live ship losses `an|navy|lost` wake | partial: battle detail monthly |
-| A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: monthly |
+| A37 | Naval battle results (`naval_battle_results`) | save | wake | `navy_page` `naval_battle`; live ship losses `an|navy|lost` wake | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); ship losses are also live (`an|navy|lost`) |
+| A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | A39 | Exiled units (`exiled_units`) | live | wake | `dlc_page` `exiled` | covered |
 | A40 | Foreign influence: coup staged, party boosted against us (`external_influences`) | live | wake | `country_watch.py`: `is_target_of_coup` daily -> wake | partial: the coup only, not who stages it nor a party boost (no trigger names them), #935 |
 | A41 | Lack of resources (`lack_of_resources`) | live | wake | daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line "SHORT OF oil -12" | covered |
@@ -143,7 +143,7 @@ run yet.
 | A64 | Operative ready to recruit (`OPERATIVE_READY_TO_RECRUIT`) | live | note | `spy_page` `operative_slot` | partial |
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
 | A66 | Losing trains (`ALERT_LOSING_TRAINS`) | live | wake | `country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops | covered (rig drill 2026-12-27: `trains=454` then `456` read live for GER; owner to compare with the logistics screen's train count, #935) |
-| A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a refused request, docking, air access and licence requests fire no hook |
+| A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: the game offers no hook for a refused request or for docking, air access and licence requests (no on_action in common/on_actions/_documentation.md); they are seen only in the save |
 | A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | save | wake | `armies_view.detect_empty_plans` (a tree detector, `alerts.run`): a front or offensive of one of our armies with no division scheduled on it (`order_instance` without `scheduled_member`) wakes "Alert strip: Battle plans without divisions: <army>: <order> ..."; view `armies` lists them under `plans_without_divisions`. Fallback lines are left out (they hold no divisions until used: 18 of 18 on the 1944-12 rig save). No script trigger reads a battle plan, so the save is the only route; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month late where the icon is live |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
@@ -157,7 +157,7 @@ run yet.
 | B5 | Core state lost | live | wake | evt 27 urgent | covered |
 | B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | covered |
 | B7 | Nuclear bomb dropped | live | wake | `perception._event` evt 36 with dropper, state, owner, controller (`nuclear.py`, #818): urgent on us or an ally, wake in our wars or by an ally, a note and a World news line between others (#937) | covered (#818, #937) |
-| B8 | Peace conference opens / ends | live | push | evt 34/35/39, world news; contents save only (`peace.py`) | partial |
+| B8 | Peace conference opens / ends | live | push | evt 34/35/39, world news; contents save only (`peace.py`) | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) for the contents; the conference opening and ending are live |
 | B9 | Annexed, puppeted, faction joined / left / created | live | wake | evt 23/24/25, `diplo` lines | covered |
 | B10 | Guarantee, NAP, access, lend-lease made | live | push | `mod/.../llm_bridge_world.txt:214-327`, world news | covered |
 | B11 | Government changed (party, coup, exile) | live | wake | evt 38, `dlc` coup/exiled | covered |
@@ -166,15 +166,15 @@ run yet.
 | B14 | Research completed | live | push | state-line counter `techs` | covered |
 | B15 | Construction completed | live | push | state-line counters `built_*` | partial: no text test |
 | B16 | Division deployed / ship or wing delivered | live | note | `country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises | partial: a note, not the popup's wake; wings delivered not read, #935 |
-| B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
-| B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
+| B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); cut off is the harness's reading (no land path to the capital or a naval base), not the game's own encirclement flag |
+| B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial: the game offers no hook for a battle's casualties, enemy or place (on_army_leader_won_combat / _lost_combat scope only the leader, common/on_actions/_documentation.md:78-81); per-battle casualties stay unread |
 | B19 | General gains a trait, promotion, ace born | live | note | `event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save) | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
-| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: peace / surrender offers and refused requests: save only. Seen live 2026-12-27: evt 60 fires at the offer (GER to BUL, keyed `offer`) and evt 61 at calls the game's AI made for GER (SPR, D04); both woke the LLM (#844). A forced `add_to_faction = SWE` posted before launch logged evt 60 (GER, SWE) then evt 61 the next day: the hook fires on add_to_faction too |
+| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: the game offers no hook for peace or surrender offers or for a refused request (no on_action in common/on_actions/_documentation.md); they are seen only in the save. Seen live 2026-12-27: evt 60 fires at the offer (GER to BUL, keyed `offer`) and evt 61 at calls the game's AI made for GER (SPR, D04); both woke the LLM (#844). A forced `add_to_faction = SWE` posted before launch logged evt 60 (GER, SWE) then evt 61 the next day: the hook fires on add_to_faction too |
 | B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
 | B27 | Special project finished, MIO trait unlocked | live | wake | `event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save) | partial |
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
@@ -260,16 +260,16 @@ run yet.
 
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
-| F1 | Own divisions: org, strength, supply, entrenchment, XP, equipment | save | pull | `condition.py`, divisions view | partial: monthly |
+| F1 | Own divisions: org, strength, supply, entrenchment, XP, equipment | save | pull | `condition.py`, divisions view | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); organisation and strength shares are estimates against the template (the divisions view says so) |
 | F2 | Own divisions weak or low org now | live | pull | sights `own_weak`, `own_org` | covered |
 | F3 | Training and deployment queue | save | pull | `training_view.py` | partial |
 | F4 | Armies, army groups, commanders, orders | save | pull | `armies_view.py` | partial |
 | F5 | Planning bonus per army | live | push | `army_cards.py`: mod `llm_bridge_armies_live.txt` (on_daily, every army leader) -> view `army_cards`; the war block of every prompt names each army in combat with its planning | covered (rig drill 2026-12-27: the `al` lines expand live, names included, e.g. `name=Walther Nehring` with `ent=0.59207`; kind is 1 or 2, #838) |
 | F6 | Average entrenchment, combat progress, acclimatisation per army | live | push | `army_cards.py` as F5: entrenchment, combat progress (attack/defence), acclimatisation in view `army_cards`; entrenchment and combat progress in the war block | covered (rig drill 2026-12-27: the `al` lines expand live, names included, e.g. `name=Walther Nehring` with `ent=0.59207`; kind is 1 or 2, #838) |
-| F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: monthly |
-| F8 | Battles in progress | save | pull | `battles.py` | partial: monthly |
-| F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial |
-| F10 | Battle results and casualties per battle | live | push | `event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither) | partial |
+| F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); cut off is the harness's reading, as B17 |
+| F8 | Battles in progress | save | pull | `battles.py` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); who is winning is an estimate (battles.py), not the game's progress bar |
+| F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); the odds are the harness's estimate (frontodds.py), not the game's combat figures |
+| F10 | Battle results and casualties per battle | live | push | `event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither) | partial: the game offers no hook for a battle's enemy, place or casualties (the combat on_actions scope only the leader, common/on_actions/_documentation.md:78-81) |
 | F11 | Retreat, overrun | none | none | no route: 1.20 has no on_action or trigger for a division retreating or being overrun (common/on_actions/_documentation.md, triggers_documentation.md) | gap (no route, round 2) |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
 | F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` | partial (no efficiency) |
@@ -278,8 +278,8 @@ run yet.
 | F16 | Aces | save | pull | `read_aces` | partial |
 | F17 | Fleets and task forces, missions | save | pull | `air_navy.py:792` | partial |
 | F18 | Ships lost | live | wake | `an|navy|lost` | covered |
-| F19 | Convoys sunk | save | wake | `navy_page` `convoy_losses` | partial |
-| F20 | Enemy fleets spotted | save | pull | `air_navy` spotted | partial |
+| F19 | Convoys sunk | save | wake | `navy_page` `convoy_losses` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
+| F20 | Enemy fleets spotted | save | pull | `air_navy` spotted | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | F21 | Mines | live | push | `country_watch.py`: `has_mined` ours on each enemy's coast and each enemy's on ours, at-least ladders, on the Factories line | partial: per country in steps, not per sea region, #935 |
 | F22 | Trucks have / wanted | save | pull | supply view | partial |
 | F23 | Trains have / wanted | save | pull | stock only | partial |
@@ -333,18 +333,18 @@ run yet.
 | G29 | Opinion and its modifiers | save | pull | `world_extras_view.py` opinions | partial |
 | G30 | Guarantees, NAP, access, lend-lease of any country | live | push | `diplo` lines, world news; save `public` view | covered |
 | G31 | Docking rights, licences, embargoes | save | pull | `world_public.py:45-51` | partial |
-| G32 | Truces | save | pull | `world_public.py:313` | partial |
-| G33 | War goals held and justified | save | pull | `diplomacy_claims.py`; a war goal expiring unused wakes live (`event_lines` `k=wargoal_expired`, #836) | partial |
+| G32 | Truces | save | pull | `world_public.py:313` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
+| G33 | War goals held and justified | save | pull | `diplomacy_claims.py`; a war goal expiring unused wakes live (`event_lines` `k=wargoal_expired`, #836) | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); justifications under way are live from game.log, and an unused war goal expiring wakes live |
 | G34 | Justification days left | none | none | no route: `is_justifying_wargoal_against` answers yes or no; no variable or save field holds the days left | gap (no route, round 2) |
 | G35 | Puppets, autonomy | live | wake | `dlc` autonomy | covered |
 | G36 | Collaboration government | save | pull | `dlc/occupation.md` | partial |
 | G37 | Attaches sent and received | live | note | `country_screens.py`: `has_attache_from` both ways, daily -> view `attaches`; a chat note when one arrives or goes | covered (live check open, #847) |
 | G38 | Wars, participants | live | push | war ledger | covered |
-| G39 | War score and its parts | save | pull | `world_full._war_item` | partial |
+| G39 | War score and its parts | save | pull | `world_full._war_item` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | G40 | Surrender progress, own and enemies | live | push | `surr`, INDEX strip | covered |
-| G41 | Peace conference contents | save | pull | `peace.py` | partial |
+| G41 | Peace conference contents | save | pull | `peace.py` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | G42 | Conditional surrender options | live | pull | `surrender.py` | covered |
-| G43 | Faction members, influence, initiative, goals, rules | save | pull | `faction_detail.py` | partial |
+| G43 | Faction members, influence, initiative, goals, rules | save | pull | `faction_detail.py` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | G44 | Intel agency, operatives, operations, ciphers | save | pull | `espionage.py` | partial |
 | G45 | Occupation laws, resistance, garrisons | save | pull | `world_full.py:1184` | partial |
 | G46 | Government in exile | live | wake | `dlc` exile lines | covered |
