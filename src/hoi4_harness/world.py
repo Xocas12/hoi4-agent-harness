@@ -1837,6 +1837,9 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
         from . import state_modifiers as SM
 
         out.update(SM.state_view(pic, sid, index))     # #824: what hovering the state shows
+        from . import state_facts
+
+        out.update(state_facts.state_view(pic, sid, index))  # #939: category, slots, demilitarised
         return out
     if view == "country":
         tag = (ident or "").upper()

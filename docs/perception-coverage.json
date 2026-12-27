@@ -19,17 +19,20 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "landing only after the fact: evt 30 `perception.py:933`",
+   "where": "no human-equivalent route: `has_naval_invasion_against_state` (triggers_documentation.md:4444) sees every planned invasion, while the game shows the ones its intel detects (`INVASION_REPORT_EXPERATION_DAYS`); building it would show the model more than a player. The landing itself is A3",
    "tests": []
   },
   {
    "id": "A3",
    "item": "Dangerous naval invasion (`dangerous_naval_invasion`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: mod `llm_bridge_country_watch.txt` `cwinv` (has_naval_invasion_against_state, activated) daily -> urgent alert with invader and state; INVASION LANDING on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_an_invasion_landing_is_urgent_with_invader_and_state",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A4",
@@ -67,18 +70,20 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built)",
    "tests": []
   },
   {
    "id": "A8",
    "item": "Idle research slot (`no_research`)",
-   "sensed": "save",
-   "reaches": "push",
-   "status": "partial",
-   "where": "INDEX \"N research slot(s) idle\" (`world_file.py:1453`); live `rslots` on the state line not used for it",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`idle_research.py`: the state line's `rslots` against the probe's `research` lines, each game day -> wake with idle and running, and when it clears; the save's INDEX line stays",
+   "tests": [
+    "tests/test_946_idle_research.py::test_946_an_empty_slot_wakes_with_how_many_and_what_runs",
+    "tests/test_946_idle_research.py::test_946_it_clears_when_every_slot_is_busy"
+   ]
   },
   {
    "id": "A9",
@@ -106,7 +111,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "route exists, not built in round 2: the save's production lines against its division templates and the unit files' equipment needs (`common/units`)",
    "tests": []
   },
   {
@@ -146,7 +151,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "BoP range entries only (`dlc_page.LINE_KINDS[\"bop\"]`)",
+   "where": "no separate route: the timed balance-of-power decisions are among the timed decisions A14 watches (save, `dlc_page` `mission_due`); 1.20 has no trigger for a BoP event or decision about to time out",
    "tests": []
   },
   {
@@ -203,11 +208,14 @@
   {
    "id": "A20",
    "item": "Advisor or law can be picked (`pick_new_idea`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "hireable advisors are a count only (`modcontext/prompt.py:102`)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`picks.py`: per-country probe written at install, daily; chat note \"you can now take: ...\" when a pick becomes available and affordable",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_chat_hears_what_has_become_possible_to_take"
+   ],
+   "untested": "the note does not wake the model as the alert icon would catch a player's eye"
   },
   {
    "id": "A21",
@@ -234,10 +242,13 @@
    "id": "A23",
    "item": "A faction member is being justified against (`faction_generate_wargoal`)",
    "sensed": "live",
-   "reaches": "none",
-   "status": "gap",
-   "where": "evt 22 woken only when we are a side (`perception.py:946`)",
-   "tests": []
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 22 `detail=faction` (`mod/.../llm_bridge_world_on_actions.txt` on_justifying_wargoal_pulse), `perception._event`, once per justification (#835)",
+   "tests": [
+    "tests/test_835_faction_member_justified.py::test_835_a_faction_member_justified_against_wakes_the_llm_with_who_and_whom",
+    "tests/test_835_faction_member_justified.py::test_835_each_pair_wakes_once_per_justification_not_every_daily_pulse"
+   ]
   },
   {
    "id": "A24",
@@ -268,16 +279,16 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: no 1.20 trigger or variable reads a timed diplomatic activity's equipment share, and the save field for it is not known",
    "tests": []
   },
   {
    "id": "A27",
    "item": "Focus blocked (`blocked_national_focus`)",
-   "sensed": "save",
+   "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "focus desk drops a focus whose `available` fails on the save (`#615`)",
+   "where": "route exists, not built: `focus_progress = { focus = X progress > N }` sampled daily for the focus in progress would show a stall; the probe logs only which focus runs. The save shows it monthly (#615 drops a focus whose available fails)",
    "tests": []
   },
   {
@@ -403,11 +414,14 @@
   {
    "id": "A40",
    "item": "Foreign influence: coup staged, party boosted against us (`external_influences`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "coup only after success (`dlc_page` `coup`)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`country_watch.py`: `is_target_of_coup` daily -> wake",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "the staging country and party-popularity boosts have no script trigger"
   },
   {
    "id": "A41",
@@ -428,7 +442,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "route exists, not built in round 2: political power at 0 (live) with the relation actions the save lists as running",
    "tests": []
   },
   {
@@ -505,11 +519,14 @@
   {
    "id": "A50",
    "item": "An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "volunteers only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`country_watch.py`: `received_expeditionary_forces` per sender daily -> wake when a sender's forces are gone",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "no trigger tells a recall under way from forces still present"
   },
   {
    "id": "A51",
@@ -536,11 +553,14 @@
   {
    "id": "A53",
    "item": "Officer corps spirit or advisor available (`officer_corps`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`picks.py`: an officer-corps spirit (or advisor) that becomes available and affordable is a chat note \"you can now take: spirit ...\"",
+   "tests": [
+    "tests/test_851_officer_corps_alert.py::test_851_an_officer_corps_spirit_that_can_be_taken_is_said"
+   ],
+   "untested": "the note does not wake the model as the alert icon would catch a player's eye"
   },
   {
    "id": "A54",
@@ -556,29 +576,38 @@
    "id": "A55",
    "item": "Raid detected against us (`raid_detected`)",
    "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "raids view",
-   "tests": []
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`projects_raids.detect_raids` (#855): raider, raid type, target",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A56",
    "item": "Our raid completed (`raid_completed`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "raids view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`projects_raids.detect_raids` (#855): type, target, outcome",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A57",
    "item": "We got raided (`got_raided`)",
    "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "raids view",
-   "tests": []
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`projects_raids.detect_raids` (#855): target, type, outcome; raider only when detected",
+   "tests": [
+    "tests/test_855_raid_alerts.py::test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_shown",
+    "tests/test_855_raid_alerts.py::test_855_the_undetected_raider_is_never_named"
+   ],
+   "untested": "live, where the human sees it: the save is up to a month old"
   },
   {
    "id": "A58",
@@ -600,17 +629,20 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: 1.20 documentation has no trigger or variable for a naval headquarters or its admiral slot (`is_deployed` is a general's HQ)",
    "tests": []
   },
   {
    "id": "A60",
    "item": "Lack of power, energy (`lack_of_power`, Gotterdammerung)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: `energy_ratio` daily -> wake under 100% and when it clears; energy on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_insufficient_energy_wakes_with_the_numbers_and_clears",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A61",
@@ -666,21 +698,27 @@
   {
    "id": "A66",
    "item": "Losing trains (`ALERT_LOSING_TRAINS`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A67",
    "item": "Diplomatic requests waiting (the request icon stack)",
-   "sensed": "save",
+   "sensed": "live",
    "reaches": "wake",
    "status": "partial",
-   "where": "`dlc_page` `proposal` when the count rises between saves; `proposals` view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view",
+   "tests": [
+    "tests/test_844_requests_wake.py::test_844_a_faction_invitation_wakes_with_who_asked_and_how_it_was_answered",
+    "tests/test_844_requests_wake.py::test_844_access_lend_lease_and_guarantees_given_to_or_by_us_wake"
+   ],
+   "untested": "refused requests and docking, air base and licence requests: no hook, save count only"
   },
   {
    "id": "B1",
@@ -757,9 +795,13 @@
    "item": "Nuclear bomb dropped",
    "sensed": "live",
    "reaches": "wake",
-   "status": "elsewhere",
-   "where": "evt 36, no target state",
-   "tests": []
+   "status": "covered",
+   "where": "`perception._event` evt 36 with dropper, state, owner, controller (`nuclear.py`, #818): urgent on us or an ally, wake in our wars or by an ally, a note and a World news line between others (#937)",
+   "tests": [
+    "tests/test_818_nuke_visibility.py::test_818_a_bomb_on_the_country_itself_is_urgent_and_names_the_state",
+    "tests/test_937_nuke_oversight.py::test_937_a_bomb_between_others_is_a_note_with_who_where_and_whose",
+    "tests/test_937_nuke_oversight.py::test_937_a_bomb_in_our_war_wakes_and_one_on_us_is_urgent"
+   ]
   },
   {
    "id": "B8",
@@ -853,11 +895,14 @@
   {
    "id": "B16",
    "item": "Division deployed / ship or wing delivered",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "air wings delivered (num_deployed_planes) are not read"
   },
   {
    "id": "B17",
@@ -954,12 +999,16 @@
   {
    "id": "B25",
    "item": "Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer",
-   "sensed": "save",
+   "sensed": "live",
    "reaches": "wake",
    "status": "partial",
-   "where": "as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever",
+   "tests": [
+    "tests/test_844_requests_wake.py::test_844_a_faction_invitation_wakes_with_who_asked_and_how_it_was_answered",
+    "tests/test_844_requests_wake.py::test_844_a_call_to_arms_wakes_both_sides_with_the_lever_for_the_one_answered_for",
+    "tests/test_844_requests_wake.py::test_844_access_lend_lease_and_guarantees_given_to_or_by_us_wake"
+   ],
+   "untested": "peace and surrender offers, refused requests"
   },
   {
    "id": "B26",
@@ -1030,11 +1079,14 @@
   {
    "id": "C2",
    "item": "Political power gain breakdown (tooltip)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+   ],
+   "untested": "no script variable names the sources (ideas, advisors, laws) of each part"
   },
   {
    "id": "C3",
@@ -1050,11 +1102,14 @@
   {
    "id": "C4",
    "item": "Stability breakdown",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`)",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+   ],
+   "untested": "no script variable names the sources of each part (1.20 has has_stability only)"
   },
   {
    "id": "C5",
@@ -1241,11 +1296,15 @@
   {
    "id": "D4",
    "item": "State modifiers (own states)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line \"State modifiers since the previous save\" (own and border states, every prompt)",
+   "tests": [
+    "tests/test_824_model_text.py::test_824_view_state_text_names_the_modifier_its_effects_scope_and_days",
+    "tests/test_824_model_text.py::test_824_the_brief_line_names_state_change_and_modifier"
+   ],
+   "untested": "read from the newest save where a player hovers the live state"
   },
   {
    "id": "D5",
@@ -1270,11 +1329,14 @@
   {
    "id": "D7",
    "item": "Demilitarised zone",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`state_facts.py`: the save's `demilitarized` per state; the header lists the demilitarised zones on the map, view `state` says it per state",
+   "tests": [
+    "tests/test_939_state_facts.py::test_939_a_demilitarised_zone_is_on_the_state_view_and_in_the_header"
+   ],
+   "untested": "a remilitarisation reaches the model with the next save"
   },
   {
    "id": "D8",
@@ -1325,7 +1387,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "`supply.py` is a rail estimate",
+   "where": "no route: no state or province supply variable in 1.20 (`num_of_supply_nodes` is a country count) and the save keeps no supply per province; `supply.py` stays a rail estimate. Command-DLL memory is the only route left (not built)",
    "tests": []
   },
   {
@@ -1372,11 +1434,14 @@
   {
    "id": "D17",
    "item": "Sea danger, mines, convoy routes",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_watch.py`: `convoy_threat`, `mine_threat` daily on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ],
+   "untested": "per-region danger and convoy routes have no variable"
   },
   {
    "id": "D18",
@@ -1394,7 +1459,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route without over-sight: the save gives every foreign division's province but not what recon, radar or allies reveal; `micro/foe_sight.py` (#840) gates by adjacency only, which shows less, not this",
    "tests": []
   },
   {
@@ -1466,20 +1531,28 @@
   {
    "id": "E4",
    "item": "Fallout and nuke damage",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "what a bomb does (`nuclear.EFFECT`, in the alert text) and the states struck, read from the save on the nuclear page (#818); fallout days per state are a state modifier in view `state` (#824)",
+   "tests": [
+    "tests/test_818_nuke_visibility.py::test_818_the_save_names_the_states_struck",
+    "tests/test_818_nuke_visibility.py::test_818_a_bomb_on_the_country_itself_is_urgent_and_names_the_state"
+   ],
+   "untested": "the strength and organisation each division lost are not read"
   },
   {
    "id": "E5",
    "item": "State modifiers",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line",
+   "tests": [
+    "tests/test_824_model_text.py::test_824_view_state_text_names_the_modifier_its_effects_scope_and_days",
+    "tests/test_824_model_text.py::test_824_view_state_text_keeps_other_countries_occupation_and_networks_hidden"
+   ],
+   "untested": "read from the newest save where a player hovers the live state"
   },
   {
    "id": "E6",
@@ -1506,11 +1579,15 @@
   {
    "id": "E8",
    "item": "State category and building slots of a foreign state",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`state_facts.py`: view `state` for any state: `state_category`, slots from `common/state_category` + `extra_shared_slots`, used by `shares_slots` buildings",
+   "tests": [
+    "tests/test_939_state_facts.py::test_939_view_state_names_category_slots_and_use_of_a_foreign_state",
+    "tests/test_939_state_facts.py::test_939_own_state_counts_extra_slots_and_only_shared_buildings"
+   ],
+   "untested": "modifier-added slots (technology, laws) are not counted"
   },
   {
    "id": "E9",
@@ -1530,7 +1607,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: as D12, no supply figure per state for any country",
    "tests": []
   },
   {
@@ -1630,20 +1707,27 @@
   {
    "id": "F5",
    "item": "Planning bonus per army",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`avg_unit_planning_ratio` (unit leader scope)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`army_cards.py`: mod `llm_bridge_armies_live.txt` (on_daily, every army leader) -> view `army_cards`; the war block of every prompt names each army in combat with its planning",
+   "tests": [
+    "tests/test_838_army_cards.py::test_838_the_view_joins_the_live_cards_with_the_saves_armies",
+    "tests/test_838_army_cards.py::test_838_the_war_block_of_every_prompt_names_the_armies_in_combat"
+   ]
   },
   {
    "id": "F6",
    "item": "Average entrenchment, combat progress, acclimatisation per army",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`avg_unit_entrenchment_ratio`, `avg_combat_status`, `avg_units_acclimation@`",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`army_cards.py` as F5: entrenchment, combat progress (attack/defence), acclimatisation in view `army_cards`; entrenchment and combat progress in the war block",
+   "tests": [
+    "tests/test_838_army_cards.py::test_838_the_reading_is_what_the_card_shows",
+    "tests/test_838_army_cards.py::test_838_the_view_joins_the_live_cards_with_the_saves_armies",
+    "tests/test_838_army_cards.py::test_838_the_war_block_of_every_prompt_names_the_armies_in_combat"
+   ]
   },
   {
    "id": "F7",
@@ -1693,7 +1777,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: 1.20 has no on_action or trigger for a division retreating or being overrun (common/on_actions/_documentation.md, triggers_documentation.md)",
    "tests": []
   },
   {
@@ -1792,11 +1876,14 @@
   {
    "id": "F21",
    "item": "Mines",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_watch.py`: `has_mined` ours on each enemy's coast and each enemy's on ours, at-least ladders, on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ],
+   "untested": "has_mines per region is not read"
   },
   {
    "id": "F22",
@@ -1834,7 +1921,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: 1.20 reads convoys owned (`num_of_convoys`, the top bar) and `convoy_threat` (D17), not convoys used for supply or trade",
    "tests": []
   },
   {
@@ -1860,11 +1947,13 @@
   {
    "id": "G3",
    "item": "Laws that can be taken, with costs",
-   "sensed": "files",
-   "reaches": "none",
-   "status": "gap",
-   "where": "refusals at order time only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ]
   },
   {
    "id": "G4",
@@ -1879,11 +1968,13 @@
   {
    "id": "G5",
    "item": "Advisors that can be hired, with costs",
-   "sensed": "files",
-   "reaches": "none",
-   "status": "gap",
-   "where": "count only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`picks.py` view `picks`: advisors by slot with cost, traits and state",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ]
   },
   {
    "id": "G6",
@@ -1919,11 +2010,13 @@
   {
    "id": "G9",
    "item": "Country modifier totals (tooltip sums)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`country_screens.py`: mod `llm_bridge_screens_live.txt` (`modifier@` by category, daily) -> view `modifiers`",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+   ]
   },
   {
    "id": "G10",
@@ -1991,11 +2084,15 @@
   {
    "id": "G16",
    "item": "Research days left",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "points only",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_screens.py` view `research_slots`; brief line with days left per slot",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_research_slots_with_days_left",
+    "tests/test_847_country_screens.py::test_847_the_brief_carries_the_research_slots_and_the_experience"
+   ],
+   "untested": "days left are estimated from the save's points_factor, not the game's own number"
   },
   {
    "id": "G17",
@@ -2010,11 +2107,15 @@
   {
    "id": "G18",
    "item": "Officer corps spirits",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks`",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ],
+   "untested": "doctrines and mastery are read from the save"
   },
   {
    "id": "G19",
@@ -2110,11 +2211,14 @@
   {
    "id": "G28",
    "item": "Energy and coal (Gotterdammerung)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`country_watch.py`: `energy_ratio`, `resource@coal`, `resource_produced@coal` daily on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt",
+    "tests/test_935_country_watch.py::test_935_insufficient_energy_wakes_with_the_numbers_and_clears"
+   ]
   },
   {
    "id": "G29",
@@ -2174,7 +2278,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not in the save",
+   "where": "no route: `is_justifying_wargoal_against` answers yes or no; no variable or save field holds the days left",
    "tests": []
   },
   {
@@ -2201,11 +2305,13 @@
   {
    "id": "G37",
    "item": "Attaches sent and received",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "covered",
+   "where": "`country_screens.py`: `has_attache_from` both ways, daily -> view `attaches`; a chat note when one arrives or goes",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_attaches_sent_and_received_and_a_note_when_they_change"
+   ]
   },
   {
    "id": "G38",
@@ -2315,11 +2421,14 @@
   {
    "id": "G48",
    "item": "Statistics: production and losses compared",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`country_watch.py` view `production_totals` (`total_equipment_produced_*`, weekly)",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_production_totals_view"
+   ],
+   "untested": "other countries' statistics are not read"
   },
   {
    "id": "G49",
