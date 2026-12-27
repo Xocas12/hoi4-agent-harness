@@ -62,7 +62,7 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
 
 def write(mod_dir: Path, index, game_dir: Path | None = None) -> list[Path]:
     """Write :func:`texts` into the installed mod, and point the live leaves at it."""
-    from . import faction_detail
+    from . import faction_detail, politics_live
     from .modgen import use_playset_tags
 
     use_playset_tags(index.tags or None)
@@ -73,5 +73,17 @@ def write(mod_dir: Path, index, game_dir: Path | None = None) -> list[Path]:
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8", newline="\n")
         written.append(path)
+    if index.tags:
+        # the pick file calls the ladder of each raid target: the committed one names vanilla's,
+        # and a launch with no session files read it (P9: 28 lines for AFA, JOR, ... in KX). The
+        # session rewrites it the same way (projects_raids.live_mod_files).
+        from . import projects_raids as R
+
+        path = Path(mod_dir) / R.PICK_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(R.pick_text(*R._live_lists(index), R.raid_targets(index)), encoding="utf-8",
+                        newline="\n")
+        written.append(path)
     faction_detail.bind_mod_dir(mod_dir)
+    politics_live.bind_mod_dir(mod_dir)
     return written

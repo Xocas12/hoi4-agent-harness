@@ -242,10 +242,11 @@ def _no_playset_lists_left_over():
     (modgen.use_playset_tags, faction_detail.bind_mod_dir, #1099); a test that installs a small
     fixture playset must not leave them to the next test."""
     yield
-    from hoi4_harness import faction_detail, modgen
+    from hoi4_harness import faction_detail, modgen, politics_live
 
     modgen.use_playset_tags(None)
     faction_detail.bind_mod_dir(None)
+    politics_live.bind_mod_dir(None)
 
 
 @pytest.fixture(autouse=True)

@@ -444,7 +444,7 @@ def index_text(tags=None) -> str:
     return "\n".join(out)
 
 
-def strategy_text(tag: str, tags=None) -> str:
+def strategy_text(tag: str, tags=None, playset_tags=None) -> str:
     """``common/ai_strategy/llmb_<TAG>_diplo.txt``: one block per (answer, action, country), on
     while its variable on that country holds the answer's code, for ``tag`` only (``original_tag``)."""
     tag = tag.upper()
@@ -453,7 +453,9 @@ def strategy_text(tag: str, tags=None) -> str:
            "# one diplomatic action to one country, or towards accepting or refusing theirs.", ""]
     from .modgen import default_tags
 
-    present = set(default_tags())
+    # the playset's countries (#1099): the plan's index when given; a plan can be written before
+    # the install sets them for the process (P9: the files loaded at start named YUG in KX)
+    present = set(default_tags(playset_tags))
     for action in ANSWERABLE:
         for target in tags or targets():
             if target == tag or (tags is None and target not in present):
@@ -490,7 +492,7 @@ def files(index, tag: str, plan, refused) -> dict[str, str]:
     """The steer blocks, written with every plan: the live op sets the variables they read."""
     if not _TAG.match(str(tag).upper()):
         return {}
-    return {strategy_file(tag): strategy_text(tag)}
+    return {strategy_file(tag): strategy_text(tag, playset_tags=getattr(index, "tags", None) or None)}
 
 
 # --- the plan orders this module adds (the same clicks the live ops run) -------------------------

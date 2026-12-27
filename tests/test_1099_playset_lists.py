@@ -167,10 +167,7 @@ def test_1099_kaiserredux_install_names_nothing_it_lacks(tmp_path):
     mod = tmp_path / "llm_bridge"
     shutil.copytree(MOD, mod)
     try:
-        modgen.write_probe(mod, index)
-        pick = projects_raids.pick_text(*projects_raids._live_lists(index),
-                                        projects_raids.raid_targets(index))
-        (mod / projects_raids.PICK_FILE).write_text(pick, encoding="utf-8")
+        modgen.write_probe(mod, index)      # writes the pick file too (P9: a launch without a session)
     finally:
         modgen.use_playset_tags(None)
         faction_detail.bind_mod_dir(None)
@@ -208,3 +205,47 @@ def test_1099_vanilla_after_a_conversion_mod_is_byte_identical(tmp_path):
         assert text == (MOD / rel).read_text(encoding="utf-8"), rel
     committed = (MOD / faction_detail.EFFECTS_FILE).read_text(encoding="utf-8")
     assert faction_detail.live_goals() == set(re.findall(r"^llm_bridge_add_(\w+) = \{", committed, re.M))
+
+
+def test_1099_a_plans_diplomacy_steers_use_the_plans_own_playset(fixture_playset):
+    """P9: the steer files written before the install set the process's tags named YUG in KX."""
+    modgen.use_playset_tags(None)
+
+    class Index:
+        tags = sorted(V.tags(fixture_playset))
+
+    text = diplo_live.files(Index(), "GER", {}, [])[diplo_live.strategy_file("GER")]
+    assert " FRA " in text or "= FRA" in text
+    assert "YUG" not in text and "RAJ" not in text
+
+
+def test_1099_a_done_flag_inside_a_state_scope_is_set_on_root():
+    """P9: set_country_flag in a state scope (a province building's order) is a script error."""
+    from hoi4_harness.baked import _done_flag
+
+    body = ('779 = { if = { limit = { is_owned_by = GER } add_building_construction = { type = bunker '
+            'level = 1 province = 11516 instant_build = no } log = "LLMB|v5|click|q10882959e8" } }')
+    out, _ = _done_flag(body, "llmb_plan_x_o1")
+    assert "ROOT = { set_country_flag = llmb_plan_x_o1 } log" in out
+    flat, _ = _done_flag('if = { limit = { has_political_power > 50 } add_ideas = x '
+                         'log = "LLMB|v5|click|q1" }', "llmb_plan_y_o2")
+    assert "set_country_flag = llmb_plan_y_o2 log" in flat and "ROOT = {" not in flat
+
+
+def test_1099_politics_leaves_call_only_what_the_installed_file_defines(tmp_path):
+    """P9: KX's politics file left llm_bridge_pl_doctrine_peoples_war out, but the leaf called it."""
+    from hoi4_harness import politics_live as P
+
+    rel = tmp_path / P.EFFECTS_FILE
+    rel.parent.mkdir(parents=True)
+    rel.write_text("llm_bridge_pl_doctrine_mass_assault = {\n}\n", encoding="utf-8")
+    assert P.doctrine_effect("peoples_war") in P.shared_names()
+    P.bind_mod_dir(tmp_path)
+    assert P.shared_names() == {"llm_bridge_pl_doctrine_mass_assault"}
+    with pytest.raises(ValueError):
+        P._call(P.doctrine_effect("peoples_war"))
+
+
+def test_1099_the_kick_check_names_a_game_rule_only_if_the_playset_has_it(fixture_playset):
+    trig = faction_detail.mod_texts(FIX / "game", fixture_playset)[faction_detail.TRIGGERS_FILE]
+    assert "has_game_rule = { rule = allow_kick_faction" not in trig

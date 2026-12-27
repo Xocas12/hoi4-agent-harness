@@ -1041,7 +1041,15 @@ def _done_flag(body: str, done: str, days: int | None = None) -> tuple[str, str]
     match = _MARKER.search(body)
     if match is None:
         return f"{body} {_set_flag(done, days)}", done
-    return body[:match.start()] + f"{_set_flag(done, days)} " + body[match.start():], done
+    flag = _set_flag(done, days)
+    from .mb_ops import _scope_moved
+
+    if _scope_moved(body, match.start()):
+        # the marker sits in another scope (a state's, for a province building): the flag is the
+        # country's, so it is set on ROOT (set_country_flag in a state scope is a script error)
+        flag = f"ROOT = {{ {flag} }}"
+    return body[:match.start()] + f"{flag} " + body[match.start():], done
+
 
 
 def _digest(value) -> str:

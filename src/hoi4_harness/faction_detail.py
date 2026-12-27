@@ -574,8 +574,10 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
                 "(#782; a member since the")
     trig.append("# game start has none, and the poll may see a join up to a day late).")
+    kick_rule = playset is None or _has_game_rule(playset, "allow_kick_faction")
     trig += [f"{DISMISS_TRIGGER} = {{", "\tis_subject = no",
-             "\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }",
+             *(["\tNOT = { has_game_rule = { rule = allow_kick_faction option = BLOCKED } }"]
+               if kick_rule else []),
              f"\tNOT = {{ has_country_flag = {{ flag = {JOINED_FLAG} days < {days} }} }}",
              "\tOR = {", "\t\tAND = {"]
     trig += [f"\t\t\tNOT = {{ has_active_rule = {r} }}" for r in dismissal]
@@ -642,6 +644,14 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
         eff += [f"# - {line}" for line in left_out]
         eff.append("")
     return {TRIGGERS_FILE: "\n".join(trig), EFFECTS_FILE: "\n".join(eff)}
+
+
+def _has_game_rule(playset, rule: str) -> bool:
+    """Whether the playset's common/game_rules define ``rule`` (KaiserreduX replaces the folder
+    and has no allow_kick_faction, #1099)."""
+    pattern = re.compile(rf"(?m)^\s*{re.escape(rule)}\s*=\s*\{{")
+    return any(pattern.search(re.sub(r"#[^\n]*", "", S.read(p)))
+               for p in playset.layered("common/game_rules"))
 
 
 def _country_tags(game_dir: Path) -> list[str]:

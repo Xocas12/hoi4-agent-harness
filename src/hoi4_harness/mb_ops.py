@@ -1607,6 +1607,9 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
 
     # the leaves call the effects the installed file defines (#1099), not a previous install's
     bind_mod_dir(mod_dir if (Path(mod_dir) / FACTION_FILE).exists() else None)
+    from .politics_live import bind_mod_dir as bind_politics
+
+    bind_politics(mod_dir)              # shared_names falls back to the committed file if absent
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
