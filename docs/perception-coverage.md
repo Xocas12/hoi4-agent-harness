@@ -161,7 +161,7 @@ run yet.
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
-| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: peace / surrender offers and refused requests: save only |
+| B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: peace / surrender offers and refused requests: save only. Seen live 2026-12-27: evt 60 fires at the offer (GER to BUL, keyed `offer`) and evt 61 at calls the game's AI made for GER (SPR, D04); both woke the LLM (#844) |
 | B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
 | B27 | Special project finished, MIO trait unlocked | live | wake | `event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save) | partial |
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
@@ -197,7 +197,7 @@ run yet.
 | D1 | Owner and controller of any state | live | pull | `ctl` lines, `look view=now id=map`, `world_sight` | covered |
 | D2 | Terrain per province | files | pull | `mapdata`, `look view=state` | covered |
 | D3 | Rivers and strait crossings | files | pull | `rivers.py` in `odds` only | partial |
-| D4 | State modifiers (own states) | save | push | `state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line "State modifiers since the previous save" (own and border states, every prompt) | partial: from the save, up to a month old (#824) |
+| D4 | State modifiers (own states) | save | push | `state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line "State modifiers since the previous save" (own and border states, every prompt) | partial: from the save, up to a month old (#824). Rig 2026-12-27: `add_dynamic_modifier kurdish_agitation` on state 64 ran (inbox ack) and the next autosave carried it; on the start save and that autosave, the harness code prints `Brandenburg (64) gained kurdish_agitation` and view `state` lists it with 45 days left. The line was not caught in a live prompt: the modifier went in before the first save the harness read, so that save became the baseline (live in-prompt check still open) |
 | D5 | State category, building slots (own) | save | pull | `production._state_line` | partial |
 | D6 | Cores and claims | save | pull | `diplomacy_claims.py` | partial |
 | D7 | Demilitarised zone | save | push | `state_facts.py`: the save's `demilitarized` per state; the header lists the demilitarised zones on the map, view `state` says it per state | partial: from the save, up to a month old (#939) |
