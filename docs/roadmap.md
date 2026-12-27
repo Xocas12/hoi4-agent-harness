@@ -34,6 +34,7 @@ covered, 59 partial, 61 missing at the time of the audit, before waves 1-4 merge
 | The person's own playset (mods load, `llm_bridge` last) | yes | - | no | #436, #435 |
 | Diplomacy: embargo, volunteers, attaché, guarantee, licence answers | yes | no | no | #431, #461, #418 |
 | Diplomacy: other buttons (NAP, access, faction invites, autonomy...) | yes | yes; most targets unproven | no | #431, `diplo_live.STEER_ACTIONS` |
+| Answering other countries' requests (military access, docking, air base access, call to arms, faction invites) | uncertain: the LLM never answers a request itself; the game's AI does | uncertain: `accept_requests` / `refuse_requests` only weight the AI's answer (`diplo_action_acceptance`) | uncertain: never seen live | `actions/catalog.py` AI_DIRECTIVES |
 | Peace aims | yes | yes (variable-gated `ai_peace`) | no | #442, #440 |
 | Conditional Surrender | shown | off behind `HOI4_SURRENDER_DIRECTIVES` | no | #395, #394 |
 | Faction: goals, kick, dismantle, initiative, rules | yes | rules steered | no | #425, #462, #420 |
