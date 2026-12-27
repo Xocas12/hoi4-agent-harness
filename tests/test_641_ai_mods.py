@@ -166,7 +166,7 @@ def test_641f_the_control_command_prints_the_profile_and_the_report(tmp_path, ca
     assert code == 0
     assert "control profile: general" in out and "AI mod: Expert AI 5.0" in out
     assert "strong directive weights on" in out
-    assert cli.main(["control", "--control", "research=command"]) == 2
+    assert cli.main(["control", "--control", "strategy=command"]) == 2
     assert cli.main(["control", "--decide", "events=game_ai", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["levels"]["events"] == "steer" and data["decide"]["events"] == "game_ai"

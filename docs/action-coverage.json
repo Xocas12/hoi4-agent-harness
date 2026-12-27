@@ -279,16 +279,15 @@
     "CSetResearchCommand",
     "CUnlockResearchCommand"
    ],
-   "grade": "steer",
-   "proof": "live",
-   "route": "steer_research: the AI researches it first when a slot frees",
-   "where": "live op research",
+   "grade": "exact",
+   "proof": "static",
+   "route": "research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand; unproven=research, #1089); steer_research (live) names the AI's next one",
+   "where": "researchcmd.py, tech_view.py",
    "tests": [
-    "tests/test_402_route_registry.py",
-    "tests/test_641_control_profile.py"
+    "tests/test_1089_set_research.py"
    ],
-   "key": "steer_research",
-   "note": "the largest steer-only lever by use; CSetResearchCommand is the research screen's command"
+   "key": "set_research",
+   "note": "the AI never replaces a technology under way, it only fills empty slots (0x13a5bac); emptying a slot and paying experience for a technology (CUnlockResearchCommand) are not carried"
   },
   {
    "id": "R2",
