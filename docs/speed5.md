@@ -321,3 +321,10 @@ fake rig of the tests, since showing it live means starting a second game.
 - A relaunch between legs loads the command DLL again after its 60 s gate; a leg costs about
   three minutes of start-up. Memory was flat on DirectX 11, so legs are for crashes, not for
   leaks.
+
+### Left alone for a night (#1080)
+
+`soak run --detach` returns at once; the run goes on by itself and writes `soak.out`, `report.md`
+(rewritten every watch row) and `watch.jsonl` in its run folder. Leave `--end` out to take the
+loaded defines' `END_DATE`. The PC is asked not to sleep, but closing a laptop's lid still does.
+Stop it by ending the runner's pid (printed at the start), then play-ai and the game.

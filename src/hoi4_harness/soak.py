@@ -49,13 +49,24 @@ start (the person may be playing: its own game is paused, saved and ended by its
 stops); send a key or a click; end a process it did not start. The rig seams are bench_live's
 (``Rig``: play-ai as a child, ``hoi4-harness clock``, the process list), so the loop is tested
 without a game.
+
+For a night alone (#1080): ``--detach`` starts the run as a process of its own and returns at
+once, so closing the terminal does not end it (its output goes to ``soak.out`` in the run folder);
+the PC is kept from going to sleep while a run goes on (closing a laptop's lid still does);
+``report.md`` is rewritten after every watch row, so it can be read during the first leg; with no
+``--end`` the end date is the ``END_DATE`` of the defines the run loads (the playset's mods, else
+the game's); and a ``--no-person`` run says which country is the save's player seat, which the
+game's own AI does not run.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -238,6 +249,75 @@ def past_end(save: Path, end_date: str) -> str | None:
     return None
 
 
+def defines_end_date(game_dir: Path | None, mod_dirs=()) -> tuple[str, Path] | None:
+    """The ``END_DATE`` the game would load, ISO, and the file it is in: the last of the enabled
+    mods that sets it, else the game's own defines. None when neither does."""
+    for folder in [*reversed(list(mod_dirs)), *([Path(game_dir)] if game_dir else [])]:
+        found = None
+        for lua in sorted((Path(folder) / "common" / "defines").glob("*.lua")):
+            text = re.sub(r"--[^\n]*", "", lua.read_text(encoding="utf-8", errors="replace"))
+            for y, m, d in re.findall(r'\bEND_DATE\s*=\s*"(\d+)\.(\d+)\.(\d+)', text):
+                found = f"{int(y):04d}-{int(m):02d}-{int(d):02d}", lua
+        if found:
+            return found
+    return None
+
+
+def save_seat(save: Path) -> str | None:
+    """The country a text save's player holds (its header's ``player="TAG"``). Nothing else of
+    the header is read."""
+    try:
+        with open(save, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    found = re.search(rb'^player="([A-Z0-9]{3})"', head, re.M)
+    return found.group(1).decode() if found else None
+
+
+def seat_warning(plan: Plan, save: Path) -> str | None:
+    """What a ``--no-person`` run must say about the save's own player country."""
+    tag = None if plan.seat else save_seat(save)
+    if tag is None:
+        return None
+    if tag in plan.ais:
+        return (f"{tag} is the save's player country: the game's own AI does not run it, so it "
+                "does only what the LLM's own orders do (not proven over a whole game)")
+    return (f"{tag} is the save's player country and is not in --ai: nobody plays it and the "
+            f"game's own AI does not run it, so {tag} STANDS IDLE for the whole game")
+
+
+def keep_awake(on: bool) -> None:
+    """Ask Windows not to sleep while a run goes on (nothing to undo if the process dies)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    # ES_CONTINUOUS, with ES_SYSTEM_REQUIRED while on; the display may still turn off
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
+def detach(argv: list[str], out: Path) -> tuple[subprocess.Popen, bool]:
+    """``soak`` with ``argv`` as a process of its own: no terminal, no window anyone sees, its
+    output in ``<out>/soak.out``. Returns it and whether it left the caller's job (a job that
+    forbids leaving may end the run when the caller ends)."""
+    out.mkdir(parents=True, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join(
+        x for x in (str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH")) if x)
+    cmd = [sys.executable, "-u", "-m", "hoi4_harness.soak", *argv]
+    with open(out / "soak.out", "a", encoding="utf-8") as log:
+        keep = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env)
+        if sys.platform != "win32":
+            return subprocess.Popen(cmd, start_new_session=True, **keep), True
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        try:
+            return subprocess.Popen(cmd, creationflags=flags | 0x01000000, **keep), True  # breakaway
+        except OSError:
+            return subprocess.Popen(cmd, creationflags=flags, **keep), False
+
+
 def memory_mb(pid: int) -> dict:
     """The process's private bytes and working set in MB (``{}`` where it cannot be read). Read
     only: a handle with the right to query and nothing more."""
@@ -376,6 +456,12 @@ def v1_verdict(state: dict, rows: list[dict], run_dir: Path, timing: Timing) -> 
             age = c.get("timeline_age_s")
             if isinstance(age, (int, float)) and age > timing.offline_s:
                 gaps.append(f"{tag} {age / 60:.0f} min at {b['date']}")
+    moved = [r for r in rows if r.get("date") and r.get("countries")]
+    if moved and moved[0]["date"] != moved[-1]["date"] \
+            and moved[-1].get("ts", 0) - moved[0].get("ts", 0) > timing.offline_s:
+        for tag in moved[-1]["countries"]:
+            if all((r["countries"].get(tag) or {}).get("timeline_age_s") is None for r in moved):
+                gaps.append(f"{tag} never wrote a timeline row")
     put("LLM online", not ended and not gaps,
         "; ".join(ended[:5] + gaps[:5]) or "no responder ended; no country went silent")
     person = max([int((r.get("chat") or {}).get("person", 0)) for r in rows] + [0])
@@ -425,6 +511,7 @@ class Soak:
         self.runs = self.run_dir / "session"
         self.session = self.runs / matchup_name(plan.seat, plan.ais)
         self.state: dict = {"plan": asdict(plan), "legs": [], "status": "", "why": ""}
+        self.now_at: dict | None = None             # the running leg, for the partial report
 
     # --- the record ---------------------------------------------------------------------------
 
@@ -443,12 +530,16 @@ class Soak:
         tmp = self.run_dir / (STATE_FILE + ".tmp")
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
         tmp.replace(self.run_dir / STATE_FILE)
+        self._write_report()
+
+    def _write_report(self) -> None:
         try:
             (self.run_dir / REPORT_FILE).write_text(self.report(), encoding="utf-8")
         except Exception as exc:  # noqa: BLE001 - the report is a note; the run goes on
             self.log(f"soak: report not written ({type(exc).__name__}: {exc})")
 
     def _stop(self, status: str, why: str) -> dict:
+        self.now_at = None
         self.state["status"], self.state["why"] = status, why
         verdict = v1_verdict(self.state, speed5.read_jsonl(self.run_dir / WATCH_FILE), self.run_dir,
                              self.timing)
@@ -476,6 +567,20 @@ class Soak:
         return name
 
     def run(self, resume: bool = False) -> dict:
+        """The whole run. A fault of the runner's own is written down as a failed run, so that a
+        run left alone never looks like one still going."""
+        keep_awake(True)
+        try:
+            return self._run(resume)
+        except Exception as exc:  # noqa: BLE001
+            import traceback
+
+            self.log(traceback.format_exc())
+            return self._stop(FAILED, f"the runner itself failed: {type(exc).__name__}: {exc}")
+        finally:
+            keep_awake(False)
+
+    def _run(self, resume: bool) -> dict:
         legs = self.state["legs"]
         reached = max([str(leg.get("end_date") or "") for leg in legs] + [""])
         if resume and self.state.get("status") == DONE and reached >= self.plan.end_date:
@@ -485,6 +590,11 @@ class Soak:
         # before it gets past that has gained nothing
         best = max([str(leg.get("end_date") or "") for leg in legs] + [""])
         no_gain = 0
+        warning = seat_warning(self.plan, self.rig.save_dir / self.plan.save)
+        if warning:
+            self.state["seat_warning"] = warning
+            self.log(f"soak {self.plan.name}: WARNING: {warning}")
+        self._write()
         while True:
             n = len(legs) + 1
             if n > self.timing.max_legs:
@@ -634,6 +744,8 @@ class Soak:
                 proc.terminate()                       # ours: the play-ai this leg started
                 leg["play_ai"] = "terminated: it did not exit after its game ended"
             BL._copy_logs(self.rig, self.run_dir)
+            if (self.run_dir / "game.log").is_file():   # the next leg's game starts a new log
+                shutil.copyfile(self.run_dir / "game.log", self.run_dir / f"game-leg{n}.log")
 
     def _rate(self, n: int, pid: int, date: str | None, warm: bool = False) -> None:
         """One row of rate.jsonl (never raises: a sample is a note)."""
@@ -676,9 +788,27 @@ class Soak:
                 handle.write(json.dumps(row) + "\n")
         except Exception as exc:  # noqa: BLE001
             self.log(f"soak: watch row not written ({type(exc).__name__}: {exc})")
+        self.now_at = {"leg": n, "date": date, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        self._write_report()
         return row
 
     # --- the report ---------------------------------------------------------------------------
+
+    def _so_far(self) -> list[str]:
+        """A running leg's lines: where it is, and every criterion already lost."""
+        at = self.now_at
+        if not at:
+            return []
+        rows = speed5.read_jsonl(self.run_dir / WATCH_FILE)
+        checks = v1_verdict(self.state, rows, self.run_dir, self.timing)["checks"]
+        lost = [f"{name}: {checks[name]['detail']}"
+                for name in ("LLM online", "nobody stepped in", "disk") if not checks[name]["ok"]]
+        if self.state["legs"]:
+            lost.insert(0, f"no crash: {len(self.state['legs'])} restart(s), the last because "
+                           f"{self.state['legs'][-1]['why']}")
+        return [f"Running: leg {at['leg']} at {at['date'] or 'no date yet'}, written {at['at']} "
+                "(a minute or two old at most while the runner lives).",
+                "So far: " + ("FAIL, " + "; ".join(lost) if lost else "no criterion lost") + ".", ""]
 
     def report(self) -> str:
         s = self.state
@@ -691,6 +821,8 @@ class Soak:
                  + (f", `--plan-gather {self.plan.plan_gather_s:g}`" if self.plan.plan_gather_s else "")
                  + ".", "",
                  f"Status: {s.get('status') or 'running'}" + (f" ({s['why']})" if s.get("why") else ""), "",
+                 *([f"**WARNING: {s['seat_warning']}.**", ""] if s.get("seat_warning") else []),
+                 *self._so_far(),
                  "| leg | save | from | to | game days | wall min | nudges | ended because |",
                  "|---|---|---|---|---|---|---|---|"]
         for leg in s["legs"]:
@@ -754,7 +886,9 @@ def main(argv=None) -> int:
     ap.add_argument("--watch", type=float, default=Timing.watch_s, help="seconds between watch rows")
     ap.add_argument("--disk-floor", dest="disk_floor", type=float, default=Timing.disk_floor_gb,
                     help="GB free under which the run ends")
-    ap.add_argument("--end", help="the end date, YYYY-MM-DD")
+    ap.add_argument("--end", help="the end date, YYYY-MM-DD (default: the END_DATE the game loads)")
+    ap.add_argument("--detach", action="store_true",
+                    help="run as a process of its own that outlives this terminal")
     ap.add_argument("--speed", type=int, default=5, choices=range(1, 6), metavar="1-5")
     ap.add_argument("--clock-hold", dest="clock_hold", default="urgent",
                     choices=("pause", "slow", "urgent", "off"))
@@ -770,19 +904,35 @@ def main(argv=None) -> int:
                          "is ready (0: the plan's speed at once)")
     ap.add_argument("--resume", action="store_true", help="go on from the run folder's soak.json")
     ap.add_argument("extra", nargs="*", help="after --: more play-ai arguments")
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(argv)
     out = args.out or args.rig / "speed5" / args.name
     if args.step == "report":
         path = out / REPORT_FILE
         print(path.read_text(encoding="utf-8") if path.is_file() else f"no {path}")
         return 0 if path.is_file() else 2
-    missing = [f"--{k}" for k in ("save", "ai", "end") if not getattr(args, k)]
+    missing = [f"--{k}" for k in ("save", "ai") if not getattr(args, k)]
     if not args.me and not args.no_person:
         missing.append("--me (or --no-person)")
     if missing:
         ap.error("needs " + ", ".join(missing))
     if args.me and args.no_person:
         ap.error("--me and --no-person: one or the other")
+    mods, mod_dirs = [], []
+    if args.playset:
+        from .playset_files import enabled_mod_dirs
+
+        mods, mod_dirs = enabled_mod_dirs(args.rig / "user")
+    from .setup_model import find_install
+
+    loaded = defines_end_date(args.game_dir or find_install(), mod_dirs)
+    if args.end is None:
+        if loaded is None:
+            ap.error("no END_DATE found in the game's or the mods' defines: pass --end")
+        args.end = loaded[0]
+        print(f"soak: end date {args.end}, from {loaded[1]}")
+    elif loaded and loaded[0] != args.end:
+        print(f"soak: note: --end is {args.end}, the game's END_DATE is {loaded[0]} ({loaded[1]})")
     if speed5.game_hours(args.end) is None:
         ap.error("--end is a date, YYYY-MM-DD")
     if not [t for t in args.ai.split(",") if t.strip()]:
@@ -795,15 +945,13 @@ def main(argv=None) -> int:
                 vanilla=not args.playset, strict=args.strict)
     rig = BL.RigPaths(user_dir=args.rig / "user", dll=args.dll or Path("<llmb_cmd.dll>"),
                       game_dir=args.game_dir)
-    mods = []
-    if args.playset:
-        from .playset_files import enabled_mod_dirs
-
-        mods = enabled_mod_dirs(rig.user_dir)[0]
     if args.step == "plan":
         print(" ".join(play_ai_argv(plan, plan.save, rig, out / "session", first=True)))
         if args.playset:
             print("the launcher's mods: " + (", ".join(mods) or "none"))
+        warning = seat_warning(plan, rig.save_dir / plan.save)
+        if warning:
+            print(f"WARNING: {warning}")
         past = past_end(rig.save_dir / plan.save, plan.end_date)
         if past:
             print(f"soak plan: {past}", file=sys.stderr)
@@ -820,6 +968,25 @@ def main(argv=None) -> int:
                                               disk_floor_gb=args.disk_floor))
     if args.resume and not soak.load():
         ap.error(f"--resume: no {STATE_FILE} in {out}")
+    if args.detach:
+        cut = argv.index("--") if "--" in argv else len(argv)
+        child, free = detach([a for a in argv[:cut] if a != "--detach"] + argv[cut:], out)
+        warning = seat_warning(plan, rig.save_dir / plan.save)
+        if warning:
+            print(f"WARNING: {warning}")
+        try:
+            code = child.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            code = None
+        if code is not None:
+            print(f"soak: the detached run ended at once (exit {code}); see {out / 'soak.out'}")
+            return 1
+        print(f"soak: running on its own, pid {child.pid}\nrun folder {out}\n"
+              f"report {out / REPORT_FILE}\noutput {out / 'soak.out'}")
+        if not free:
+            print("WARNING: it could not leave this terminal's job: closing it may end the run")
+        return 0
+    os.environ.pop("ANTHROPIC_API_KEY", None)        # the responders run on the subscription
     state = soak.run(resume=args.resume)
     print((out / REPORT_FILE).read_text(encoding="utf-8"))
     return 0 if state["status"] == DONE else 1
