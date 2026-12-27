@@ -23,10 +23,12 @@ In order of precedence:
    the install is not read. A name the game files never test is kept with a note (a mod may test
    its own).
 2. **The install minus the launcher's disabled list.** Installed: every
-   `<game dir>/dlc/<folder>/<file>.dlc`, key `name` (that is the string `has_dlc` is tested with;
-   `"Gotterdammerung"`, `"No Compromise, No Surrender"`). A folder with no `.dlc` file is not
-   installed (`dlc023_man_the_guns` on the machine this was written on is an empty folder: Man the
-   Guns is not owned there). Disabled: `disabled_dlcs` in `<user dir>/dlc_load.json`, found the
+   `<game dir>/dlc/<folder>/<file>.dlc` and every `<game dir>/integrated_dlc/<folder>/<file>.dlc`,
+   key `name` (that is the string `has_dlc` is tested with; `"Gotterdammerung"`,
+   `"No Compromise, No Surrender"`). The game gives the integrated ones to every player: Together for
+   Victory, Death or Dishonor, Waking the Tiger and Man the Guns in 1.20. Their folders under `dlc/`
+   are empty, and until #1033 this harness read only those and took Man the Guns for missing. A
+   folder with no `.dlc` file is not installed. Disabled: `disabled_dlcs` in `<user dir>/dlc_load.json`, found the
    way the saves are (`--user-dir` / `user_dir` to say). The launcher's spelling of an entry was
    not observable (the file on that machine lists none), so an entry matches leniently: the
    `dlc/<folder>/<file>.dlc` path, the folder, the file or its stem, the `pops_id`

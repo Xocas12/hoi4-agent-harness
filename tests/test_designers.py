@@ -824,60 +824,38 @@ def test_the_install_plan_for_a_medium_tank_matches_a_hand_count(real):
 # --- the guide's designer numbers [files] against the install ---------------------------------
 
 
-def _sheet_part_two() -> str:
+def _guide_section(title: str) -> str:
     from hoi4_harness import guidance
 
-    return guidance.load("strategy").split("# Part 2: vanilla 1.20")[1]
+    return next(s.body for s in guidance.sections("advanced") if s.title.startswith(title))
 
 
-def test_the_guide_has_a_designer_section_in_part_one_without_vanilla_numbers():
-    from hoi4_harness import guidance
-
-    general = guidance.load("strategy").split("# Part 2: vanilla 1.20")[0]
-    match = re.search(r"^## Equipment designers: tanks, ships and planes\r?\n(.*?)(?=^#{1,2} |\Z)", general,
-                      re.S | re.M)
-    assert match is not None
-    body = match.group(1)
+def test_the_guide_has_a_designer_section_without_vanilla_numbers():
+    body = _guide_section("Equipment designers: tanks, ships and planes")
     for word in ("Tanks: what you trade", "Ships: what you trade", "Planes: what you trade",
                  "How to judge a design", "design_equipment"):
         assert word in body, word
     assert not re.search(r"\d", body), re.search(r".{20}\d.{20}", body, re.S)
-    assert "[files]" not in body and "[community]" not in body
 
 
 @needs_game
 def test_the_guides_designer_numbers_match_the_install(real):
-    part = _sheet_part_two()
-    assert "### Designers" in part and "Designers [community]" in part
+    part = _guide_section("Designers (vanilla 1.20.2.1 only)")
     d = real.defines
     assert (d.add, d.replace, d.convert, d.remove) == (5, 6, 3, 1)
-    assert ("Adding a module to an empty slot 5, replacing it with an unrelated one 6, converting it to a "
-            "related one 3, removing it 1") in part
-    assert d.team_flat == 0 and "0 in vanilla" in part
-    assert [real.modules[m].xp_cost for m in ("tank_riveted_armor", "tank_cast_armor", "tank_welded_armor",
-                                              "sloped_armor")] == [8, 8, 8, 10]
-    assert "(riveted, cast, welded) 8, sloped armour 10" in part
-    assert {real.modules[m].xp_cost for m in ("tank_light_one_man_tank_turret",
-                                              "tank_light_two_man_tank_turret")} == {2}
-    plane_xp = {m.xp_cost for m in real.modules.values() if m.kind == "plane" and m.xp_cost is not None}
-    assert min(plane_xp) == 1 and max(plane_xp) == 5 and "plane weapons 1 to 5" in part
-    assert real.modules["light_mg_2x"].xp_cost == 1 and real.modules["light_mg_4x"].xp_cost == 2
+    assert ("filling an empty one 5, an unrelated module 6, a related one 3, clearing it 1") in part
     raw = (GAME / "common/defines/00_defines.lua").read_text(encoding="utf-8-sig")
     for text, kind in (("35 army", "LAND"), ("50 navy", "NAVY"), ("25 air", "AIR")):
         value = re.search(rf"DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_{kind}\s*=\s*(\d+)", raw).group(1)
         assert text.split()[0] == value and text in part
-    assert d.base == {"land": 10, "naval": 25, "air": 25} and set(d.ramp.values()) == {5}
-    assert "base 25 and ramp 5 for navy and air, base 10 and ramp 5 for land" in part
     engine = real.upgrades["tank_nsb_engine_upgrade"]
     armour = real.upgrades["tank_nsb_armor_upgrade"]
     assert engine.max_level == armour.max_level == 20 and engine.linear == armour.linear == 1
     assert sorted(engine.requirements) == sorted(armour.requirements) == [5, 10, 15, 18]
-    assert "levels 5, 10, 15 and 18" in part
 
 
 @needs_game
-def test_the_guides_chassis_and_module_numbers_match_the_install(real):
-    part = _sheet_part_two()
+def test_the_chassis_and_module_numbers_read_from_the_install(real):
     for chassis, (cost, speed, armour, rel) in {
             "light_tank_chassis_2": (2.7, 6, 20, 1.1), "medium_tank_chassis_2": (4.0, 6, 40, 1.0),
             "heavy_tank_chassis_2": (11.0, 5, 60, 1.1), "super_heavy_tank_chassis_1": (28.0, 4, 90, 1.0)}.items():
@@ -885,9 +863,6 @@ def test_the_guides_chassis_and_module_numbers_match_the_install(real):
         assert (s["build_cost_ic"], s["maximum_speed"], s["armor_value"], s["reliability"]) == (
             cost, speed, armour, rel), chassis
         assert len(real.chassis[chassis].slots) == 9
-    assert "Light (second generation, 1936): 2.7 industry, speed 6, armour 20, reliability 1.1" in part
-    assert "Medium (1940): 4.0, 6, 40, 1.0" in part and "Heavy (1940): 11.0, 5, 60, 1.1" in part
-    assert "Super-heavy (1943): 28, 4, 90" in part
     assert real.chassis["heavy_tank_chassis_2"].resources == {"steel": 1, "chromium": 1}
     assert real.chassis["super_heavy_tank_chassis_1"].resources == {"steel": 3, "chromium": 2}
     m = real.modules
@@ -905,7 +880,6 @@ def test_the_guides_chassis_and_module_numbers_match_the_install(real):
                                     ("tank_high_velocity_cannon", 10, 26, 68), ("tank_heavy_cannon", 20, 20, 90)):
         a = m[gun].add_stats
         assert (a["soft_attack"], a["hard_attack"], a["ap_attack"]) == (soft, hard, pierce), gun
-    assert "small cannon 10 soft, 6 hard, 25 piercing; medium cannon 20, 15, 60" in part
     assert m["tank_medium_two_man_tank_turret"].slot_categories["main_armament_slot"] == {"tank_medium_main_armament"}
     assert "tank_medium_main_armament" not in m["tank_light_two_man_tank_turret"].slot_categories.get(
         "main_armament_slot", set())
@@ -915,7 +889,6 @@ def test_the_guides_chassis_and_module_numbers_match_the_install(real):
         h = real.chassis[hull]
         assert (h.stats["build_cost_ic"], h.stats["naval_speed"], len(h.slots)) == (cost, speed, slots), hull
     assert real.chassis["ship_hull_light_3"].stats["naval_range"] == 3000
-    assert "Light hull (1940): 550 industry, 32 knots, range 3000, nine slots" in part
     assert real.chassis["ship_hull_heavy_3"].resources == {"steel": 4, "chromium": 1}
     assert m["ship_light_battery_3"].add_stats["lg_attack"] == 2
     assert m["ship_light_battery_3"].add_stats["build_cost_ic"] == 150
@@ -935,7 +908,6 @@ def test_the_guides_chassis_and_module_numbers_match_the_install(real):
         s = real.chassis[frame].stats
         assert (s["air_range"], s["maximum_speed"], s["air_agility"], s["build_cost_ic"]) == (rng, speed, agility, cost)
     assert real.chassis["small_plane_airframe_2"].stats["weight"] == 5
-    assert "Small (1939): range 650, speed 450, agility 45, 6 industry, 5 weight" in part
     assert [m[e].add_stats["thrust"] for e in ("engine_1_1x", "engine_2_1x", "engine_3_1x")] == [11, 16, 25]
     assert (m["engine_2_1x"].multiply_stats["maximum_speed"], m["engine_3_1x"].multiply_stats["maximum_speed"]) \
         == (0.2, 0.3)

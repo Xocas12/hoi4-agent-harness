@@ -38,10 +38,10 @@ def test_418_every_ok_1_of_the_steer_is_inside_an_action_branch_after_its_variab
     leaf = _acked()
     ok = "GER = { set_variable = { llmb_mb_ok = 1 } }"
     branches = _branches(leaf)
-    assert len(branches) == len(diplo_live.STEER_ACTIONS)
+    assert len(branches) == len(diplo_live.ANSWERABLE)
     inside = sum(b.count(ok) for b in branches)
-    assert inside == leaf.count(ok) == len(diplo_live.STEER_ACTIONS)
-    for action, branch in zip(diplo_live.STEER_ACTIONS, branches, strict=True):
+    assert inside == leaf.count(ok) == len(diplo_live.ANSWERABLE)
+    for action, branch in zip(diplo_live.ANSWERABLE, branches, strict=True):
         assert branch.index(f"set_variable = {{ llmb_dl_GER_{action} = GER.llmb_mb_a2 }}") < branch.index(ok)
     # before any branch the leaf answers 2: an unmatched action number acks "no"
     assert leaf.index("set_variable = { llmb_mb_ok = 2 }") < leaf.index(branches[0])

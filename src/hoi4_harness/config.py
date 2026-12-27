@@ -195,6 +195,9 @@ class HarnessConfig:
     # "historical", "coach") or a path to your own file. `system_prompt_path`
     # replaces the whole prompt, mechanics included.
     guidance: str = "doctrine"
+    #: The play guide's level the model gets when it opens the guide without naming one: basic,
+    #: intermediate, advanced or expert (docs/guidance.md).
+    guide_level: str = "intermediate"
     system_prompt_extra: str = ""
     #: The person's standing instruction ("go alt-history Germany and ally the UK"): free text put
     #: in the system prompt, so it holds for the whole run. ``rival_players`` (below) can give a
@@ -652,6 +655,7 @@ class HarnessConfig:
             planner=LLMConfig.from_env("HOI4_LLM"),
             budget=BudgetConfig.from_env(),
             guidance=os.environ.get("HOI4_GUIDANCE", "doctrine").strip(),
+            guide_level=os.environ.get("HOI4_GUIDE_LEVEL", "intermediate").strip().lower(),
             system_prompt_extra=os.environ.get("HOI4_SYSTEM_PROMPT_EXTRA", ""),
             instruction=os.environ.get("HOI4_INSTRUCTION", ""),
             system_prompt_path=Path(system_prompt_path) if system_prompt_path else None,

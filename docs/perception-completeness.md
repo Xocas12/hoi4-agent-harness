@@ -30,7 +30,7 @@ The ones a player leans on most:
    rows were built from never had it).
 5. **F31 Naval headquarters** (No Compromise, No Surrender): location, range and which task forces
    they cover. Only the admiral per headquarters is read.
-6. **F28 Army HQs**, **F29 field officers and medals**, **F30 active general abilities**,
+6. **F28 Army HQs** (not applicable here since #1033, step 7 below), **F29 field officers and medals**, **F30 active general abilities**,
    **G52 faction theaters**, **G53 the resistance attack log**, **F32 the ship repair queue**,
    **D23 strategic locations**, **B32-B34** (doctrine milestone, a focus completed for us by
    another country, a special project facility captured).
@@ -74,13 +74,18 @@ game's message types are compiled into the executable.
    for it. Several surfaces can point at one row (a screen, its tooltip family and its map icon).
    The status of each new row was set from the code, as for the other rows: grep of
    `src/hoi4_harness` for a reader and its view.
-7. **DLC.** Excluded where the files gate the surface on a DLC not owned: the Man the Guns naval
-   treaty window, ship designer and ship refit lines; the Thunder at Our Gates decision windows
-   (Australia's cabinet trust, Indonesia's revolution) and Australia's focus inlay; the Graveyard
+7. **DLC.** Excluded where the files gate the surface on a DLC not owned: the
+   Thunder at Our Gates decision windows (Australia's cabinet trust, Indonesia's revolution) and Australia's focus inlay; the Graveyard
    of Empires windows (four for the Raj); To The Bitter End's Romanian diplomacy window; Peace For
    Our Time's Czechoslovak focus inlay. Kept where the owned set includes the gate: tank designer
    (No Step Back), plane designer (By Blood Alone), naval headquarters (No Compromise, No Surrender,
    `dlc_allowed` in `common/buildings/00_buildings.txt`), energy (Gotterdammerung).
+   Correction (#1033): this step used to exclude the Man the Guns naval treaty window, ship designer
+   and ship refit lines, because `dlc/dlc023_man_the_guns` is empty. The game ships that DLC to every
+   player in `integrated_dlc/`, and the rig saves have its treaty flags and ship designs, so the
+   three are player surfaces here: rows G56, G50 and F37. Army HQs (F28) went the other way: every
+   headquarters unit needs Thunder at Our Gates (`common/units/hq_support.txt:32`), so F28 is not
+   applicable on this install.
 8. **Intel.** A surface is kept when a player sees it at some intel level; what it shows of another
    country stays limited by intel as in the existing rows (E14, E15, D19). Nothing here asks for
    more than the game shows.
