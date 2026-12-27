@@ -2239,8 +2239,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def cmd_chat_overlay(args: argparse.Namespace) -> int:
     """``chat-overlay``: the chat drawn on the game window (hoi4_harness/chat_overlay.py)."""
-    from .chat_overlay import LINGER_S, run
+    from .chat_overlay import LINGER_S, run, run_stand_in
 
+    if getattr(args, "stand_in", False):
+        return run_stand_in()
     linger = getattr(args, "linger", None)
     return run(args.to, Path(args.chat) if args.chat else None,
                spectate=True if getattr(args, "spectate", False) else None,
@@ -4467,6 +4469,9 @@ def build_parser() -> argparse.ArgumentParser:
     overlay.add_argument("--linger", type=float, metavar="MIN",
                          help="started by hand: exit when no game window has been there for MIN "
                               "minutes after its game closed (10)")
+    overlay.add_argument("--stand-in", dest="stand_in", action="store_true",
+                         help="test the panel offline: on a stand-in game window with a sample "
+                              "chat in a folder of its own; no game is started")
     overlay.set_defaults(func=cmd_chat_overlay)
 
     cgui = sub.add_parser("chat-gui", help="open the chat window: talk to the LLM countries "
