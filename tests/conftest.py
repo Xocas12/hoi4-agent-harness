@@ -202,6 +202,18 @@ def _quick_responder_stop(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_save_worker_left_over():
+    """A sight that starts turns the process's save worker on (save_worker.enable, #930), and a
+    big save then starts a child process. Both end with the test: the next one reads where it
+    is, and no child outlives the test that started it."""
+    from hoi4_harness import save_worker
+
+    yield
+    save_worker.enable(False)
+    save_worker.close()
+
+
+@pytest.fixture(autouse=True)
 def _no_campaign_left_over(monkeypatch):
     """A test that runs ``baked`` marks a play session (world.begin_campaign); it ends with the
     test, so the next one's saves are judged by date alone again."""

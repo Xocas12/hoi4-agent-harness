@@ -101,8 +101,12 @@ class SaveCutShort(OSError, ValueError):
 
     def __init__(self, name: str, why: str):
         super().__init__(f"{name} is cut short: {why}")
-        #: What says so, without the file's name (cut_short).
-        self.why = why
+        #: The file's name, and what says so without it (cut_short).
+        self.name, self.why = name, why
+
+    def __reduce__(self):
+        # by its two arguments: the default (the message alone) cannot be read back
+        return (type(self), (self.name, self.why))
 
 
 #: The last line of a text save the game finished: written after every block has closed (#544).
@@ -171,12 +175,16 @@ def read_text(path: Path) -> str:
     """A save's text. 1.20 writes some names in a single-byte code page (a live Spanish save had
     "Divisi\xf3n"), so UTF-8 is tried strictly first and Windows-1252 is the fallback. Decoded
     once per version of the file (save_bytes)."""
-    global _SAVE_TEXT
     key = _save_key(path)
     held = _SAVE_TEXT
     if held is not None and held[0] == key:
         return held[1]
-    data = save_bytes(path)
+    return _decoded(key, save_bytes(path))
+
+
+def _decoded(key: tuple, data: bytes) -> str:
+    """read_text's text of ``data``, the bytes of the file version ``key`` names."""
+    global _SAVE_TEXT
     # CRLF becomes LF, as read_text's newline translation did. On the bytes, before decoding:
     # the same text (neither byte is part of a longer sequence in either encoding) in a third
     # of the time, and half the memory for a save whose text needs two bytes a character.
@@ -190,6 +198,51 @@ def read_text(path: Path) -> str:
     with _SAVE_LOCK:
         _SAVE_TEXT = (key, text)
     return text
+
+
+def held_bytes() -> tuple | None:
+    """``(key, bytes)`` of the file version save_bytes holds, or None (save_worker: the bytes a
+    process already has are not sent to it again)."""
+    return _SAVE_BYTES
+
+
+def held_text() -> tuple | None:
+    """``(key, text)`` of the file version read_text decoded last, or None."""
+    return _SAVE_TEXT
+
+
+def forget() -> None:
+    """Let go of the save held: its bytes, its text and the memos made over the text (the
+    save_worker's child, once it has answered and nobody asks again)."""
+    global _SAVE_BYTES, _SAVE_TEXT, _TEXT_MEMO, _CUT
+    with _SAVE_LOCK:
+        _SAVE_BYTES = _SAVE_TEXT = _CUT = None
+    with _MEMO_LOCK:
+        _TEXT_MEMO = None
+
+
+def adopt(key: tuple, data: bytes) -> bytes:
+    """Take ``data`` as the bytes of the file version ``key`` names (_save_key), read by another
+    process of this harness (save_worker, #930): save_bytes and read_text answer from them as
+    they do after their own read, with no second read of the file. Returns the bytes held for
+    ``key`` (these, or the same ones this process had already)."""
+    global _SAVE_BYTES
+    with _SAVE_LOCK:
+        kept = _SAVE_BYTES
+        if kept is not None and kept[0] == key:
+            return kept[1]
+        _SAVE_BYTES = (key, data)
+    return data
+
+
+def text_of(key: tuple, data: bytes) -> str:
+    """read_text's text for the file version ``key`` whose bytes are ``data``, whatever the file
+    holds by now: the text a parse made from those bytes in another process is offsets into
+    exactly this one (save_worker)."""
+    kept = _SAVE_TEXT
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    return _decoded(key, data)
 
 
 def unix_text(text: str) -> str:

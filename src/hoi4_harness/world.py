@@ -2580,9 +2580,7 @@ class WorldObserver:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
                 before = faction_members(self.world)
                 # The parse, during which a look goes on from the picture held (look, #949) ...
-                world = read_world(path, self.me, layer=self.layer,
-                                   also=enemies + tuple(self.others),
-                                   division_names=self.names())
+                world = self._read(path, enemies + tuple(self.others))
                 # ... and the moment the new one goes in: the world, the front history, the
                 # ledger and the key together, with no such look across it.
                 with self._swap():
@@ -2606,6 +2604,19 @@ class WorldObserver:
                 raise
             self._key = key
         return self.world
+
+    def _read(self, path: Path, also: tuple[str, ...]) -> World:
+        """read_world for this country: by the process's save worker when it has one (#930:
+        the parse then holds no interpreter lock here), else here as before. Whatever the
+        worker cannot do, an unreadable save included, is done here, so an error is raised
+        where it always was."""
+        from . import save_worker
+
+        names = self.names()
+        world = save_worker.own(path, self.me, layer=self.layer, also=also, division_names=names)
+        if world is None:
+            world = read_world(path, self.me, layer=self.layer, also=also, division_names=names)
+        return world
 
     def _publish_ledger(self, world: World) -> None:
         """Read the save's intel ledger of this country and publish it (fog.publish): every gate
