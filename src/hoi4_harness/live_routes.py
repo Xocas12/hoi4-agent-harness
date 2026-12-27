@@ -84,6 +84,11 @@ HIDDEN: dict[str, Hidden] = {
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},
+    # #1084: the air and navy screens' own commands; only the command DLL carries them
+    **{k: Hidden("only the command DLL carries it (the air and navy screens' own commands: "
+                 "air=command or navy=command with --command-dll), and this game has no air and "
+                 "navy route")
+       for k in ("wing_order", "fleet_order")},
     # #1075: no effect does it at a player's cost; the command DLL's intelligence route does
     **{k: Hidden("only the command DLL carries it (the intelligence screen's own command: "
                  "intelligence=command with --command-dll), and this game has no such route")

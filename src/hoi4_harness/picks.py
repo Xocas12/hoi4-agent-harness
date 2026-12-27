@@ -175,8 +175,17 @@ def _probe(p: Pick) -> list[str]:
     drawn = " ".join(S.inline(p.conditions.get(k) or []) for k in ("allowed", "visible")).strip()
     available = S.inline(p.conditions.get("available") or []).strip()
     line = f"LLMB|v5|pick|tag=[ROOT.GetTag]|k={p.kind}|id={p.id}"
-    return [f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}",
-            f'\t\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}|s=2" }}',
+    if p.kind == "a" and p.character and _WORD.match(p.character):
+        # An advisor's idea is the country's only once it has the character: has_idea on the idea
+        # of a character another country holds (CZE_vladimir_prikryl in SOV's list) is a script
+        # error every day (V1-A: 189 lines), so has_idea runs only behind has_character.
+        held = ["\t\tset_temp_variable = { llmb_pk_h = 0 }",
+                f"\t\tif = {{ limit = {{ has_character = {p.character} }} if = {{ limit = {{ "
+                f"has_idea = {p.id} }} set_temp_variable = {{ llmb_pk_h = 1 }} }} }}",
+                f'\t\tif = {{ limit = {{ check_variable = {{ llmb_pk_h = 1 }} }} log = "{line}|s=2" }}']
+    else:
+        held = [f'\t\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}|s=2" }}']
+    return [f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}", *held,
             f'\t\telse_if = {{ limit = {{ {available or "always = yes"} }} log = "{line}|s=1" }}',
             f'\t\telse = {{ log = "{line}|s=0" }}',
             "\t\tadd_to_temp_variable = { llmb_pk_n = 1 }",
