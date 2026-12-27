@@ -319,6 +319,9 @@ DIPLO_COUNTRIES = 10
 ANSWERABLE = ("non_aggression_pact", "offer_military_access", "offer_join_faction",
               "request_licensed_production", "ask_for_state_control", "give_state_control",
               "request_foreign_manpower", "request_expeditionary_forces")
+#: Game days the diplomacy question waits for the loaded save's standing answers (#764). Past it
+#: the question is asked with what is known.
+DIPLO_WAIT_DAYS = 31
 CONTEXT_CHARS = 4000
 VIEW_CHARS = 9000
 
@@ -644,6 +647,9 @@ class Desk:
         self.standing_fn = standing
         #: whether ``diplo`` was filled from the loaded save on this timeline
         self.diplo_seeded = False
+        #: the diplomacy question waits for the loaded save's answers (#764): the day the wait
+        #: began ("" before the first dated line), None when not waiting
+        self.diplo_waiting: str | None = None
         self.mix: dict[str, int] = {}
         #: production orders that did not go through since the last production question, by the
         #: name the model wrote: why (#578). The next question says so.
@@ -765,6 +771,10 @@ class Desk:
                     self._day()
                     if self.focus_waiting is not None:
                         self._ask_focus(self.focus_waiting)     # known now, or waited long enough
+                    if self.diplo_waiting is not None:
+                        if not self.diplo_waiting:
+                            self.diplo_waiting = day
+                        self._diplomacy_when_known()            # known now, or waited long enough
                 if self.on("focus"):
                     m = _FOCUS.search(line)
                     if m and m["tag"] == self.tag:
@@ -796,6 +806,8 @@ class Desk:
         self._keep_events()
         self.diplo.clear()
         self.diplo_seeded = False
+        if self.diplo_waiting is not None:
+            self.diplo_waiting = ""         # the new timeline's first day starts the wait again
         self.mix.clear()
         self.unsent.clear()
         self._waiting.clear()
@@ -1260,7 +1272,7 @@ class Desk:
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"decisions {self.tag}: retry: {type(exc).__name__}: {exc}")
         if self.on("diplomacy"):
-            self._ask_diplomacy()
+            self._diplomacy_when_known()
         if self.on("production"):
             self._ask_production()
         if self.on("prototypes"):
@@ -1305,6 +1317,27 @@ class Desk:
             self.diplo.setdefault(key, answer)
         if got:
             self.record("diplomacy", "standing in the save", count=len(got))
+
+    def _diplomacy_when_known(self) -> None:
+        """Ask the diplomacy question once the answers the loaded save holds are known (#764). At
+        session start no dated line has been read, so the save the game loaded is not known yet:
+        livechecks B2 (LC_B1_1939, made under the harness) posted 80 diplomacy_steer answers per
+        country at the start and found 36 of GER's standing in the save a month later. Without a
+        reader of standing answers, or after DIPLO_WAIT_DAYS, it is asked with what is known."""
+        self._seed_diplomacy()
+        if self.diplo_seeded or self.standing_fn is None:
+            self.diplo_waiting = None
+            self._ask_diplomacy()
+            return
+        if self.diplo_waiting is None:
+            self.diplo_waiting = self.date
+            self.record("diplomacy", "waiting for the loaded save's standing answers")
+            return
+        if self.diplo_waiting and self.date \
+                and days_between(self.diplo_waiting, self.date) >= DIPLO_WAIT_DAYS:
+            self.diplo_waiting = None
+            self.record("diplomacy", "the loaded save's answers are not known: asked with what is known")
+            self._ask_diplomacy()
 
     def _ask_diplomacy(self) -> None:
         from .diplo_live import STEER_ACTIONS

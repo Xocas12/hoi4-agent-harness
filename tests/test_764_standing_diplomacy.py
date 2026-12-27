@@ -128,3 +128,38 @@ def test_764_the_start_save_is_kept_for_the_answers_and_dropped_on_a_load(tmp_pa
     assert state() is not None and state.start_path == saves / "R10_S4d_1941.hoi4"
     state.reloaded()
     assert state.start_path is None
+
+
+def _line(date: str) -> str:
+    y, m, d = date.split("-")
+    return f"[10:00:00][{int(y)}.{int(m)}.{int(d)}.12]: LLMB|v5|focus|tag=ITA|id=q"
+
+
+def test_764_at_the_start_the_question_waits_for_the_loaded_saves_answers(tmp_path, monkeypatch):
+    """Livechecks B2 (LC_B1_1939, made under the harness): the first question was asked at the
+    start, before any dated line, so the save was not known and 80 answers per country were
+    posted; 36 of GER's were found standing in the save a month later."""
+    known = {"save": None}
+    asked = []
+    desk, delivered = desk_for(tmp_path, [SAME], lambda: known["save"], monkeypatch)
+    desk.ask_fn = lambda prompt: asked.append(prompt) or SAME
+    desk.month()                                  # the start: nothing is known yet
+    assert desk.pending() == [] and desk.diplo_waiting == ""
+    known["save"] = diplo_live.standing_from_save(SAVE, "GER")
+    desk.feed([_line("1939-11-11")])              # the first day: the start save is found
+    while desk.step():
+        pass
+    assert len(asked) == 1 and delivered == []
+    assert '"SOV:non_aggression_pact": "accept"' in asked[0]     # the model sees what stands
+
+
+def test_764_a_save_never_known_is_asked_with_what_is_known_after_a_month(tmp_path, monkeypatch):
+    desk, delivered = desk_for(tmp_path, [SAME], lambda: None, monkeypatch)
+    desk.month()
+    desk.feed([_line("1939-11-11")])
+    desk.feed([_line("1939-11-30")])
+    assert desk.pending() == []
+    desk.feed([_line("1939-12-12")])              # 31 days: asked anyway
+    while desk.step():
+        pass
+    assert len(delivered) == 3 and desk.diplo_waiting is None
