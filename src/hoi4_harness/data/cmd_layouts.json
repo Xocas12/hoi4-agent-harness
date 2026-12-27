@@ -1030,6 +1030,89 @@
       "effect": "sets whether a raid launches by itself when ready",
       "status": "static",
       "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022)"
+    },
+    "CAttachScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74f10",
+      "ctor_rva": "0x1f74140",
+      "size": 64,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "lead",
+          "offset": "0x30",
+          "width": 1,
+          "default": 1,
+          "note": "1 = the lead scientist (the screen's picker passes 1, 0x1c3cc3b and 0x1cbfbb4); 0 = a supporting scientist, capped by a define"
+        },
+        {
+          "name": "scientist_type",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x38",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The UI builds it with the constructor 0x1f74140 and r9b=1 at 0x1c3cc48 and 0x1cbfbc0, then posts it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+    },
+    "CStartProjectCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75110",
+      "ctor_rva": "0x1f74630",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "project_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the project's handle in this country's project_pool (type 86 in 1.20.2.1); ids are per country and project"
+        },
+        {
+          "name": "project_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "starts a special project in a facility, as the projects screen's start button does",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
     }
   }
 }

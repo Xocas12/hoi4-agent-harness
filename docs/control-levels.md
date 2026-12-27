@@ -33,7 +33,7 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
-| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | - |
+| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | ProjectRoute (DLL, #1020): `start_special_project` posted as `CStartProjectCommand`, after `CAttachScientistCommand` when the facility has no lead scientist, the projects screen's own commands at its cost; no script effect starts a project, so there is no mod fallback; unconfirmed, so it posts only with `unproven=projects` |
 | `intelligence` | AI runs the agency | missions, operations, upgrades, ciphers | - | - |
 | `navy` | AI runs the fleets | where and how they fight | - | - |
 | `air` | AI runs the air wings | missions by region | - | - |
@@ -74,7 +74,8 @@ The old flags still work and are folded in:
   (the plan's steering still applies, as it did). Kinds: focus, events, diplomacy, production,
   prototypes (the `projects` domain). `HOI4_DECISIONS` is read when no profile is given.
 - `--command-route WORD` sets the word's domain to `command`: `production`, `events`,
-  `diplomacy`, `fronts` (`micro`); `events-unproven` and `diplomacy-unproven` add `unproven`,
+  `diplomacy`, `projects`, `fronts` (`micro`); `events-unproven`, `diplomacy-unproven` and
+  `projects-unproven` add `unproven`,
   `fronts-unpaired` adds `unpaired` (the pairing check's control arm).
 
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives
