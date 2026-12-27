@@ -4139,6 +4139,12 @@ class Responder:
             from . import autonomy_watch
 
             out += autonomy_watch.detect(self, lines)     # autonomy level changed, named (A47, #1052)
+            from . import picks
+
+            out += picks.detect(self, lines, date)          # something new to take wakes (A20, A53)
+            from . import wing_watch
+
+            out += wing_watch.detect(self, lines)          # planes delivered (B16)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)

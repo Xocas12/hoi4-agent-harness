@@ -112,10 +112,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: ("change_law", "hire_advisor", "fire_advisor", "take_decision", "press",
                  "click_gui_button", "set_occupation_law")},
        patch=("decision",)),
-    _D("research", "research", (AI, STEER), {
+    _D("research", "research", (AI, STEER, COMMAND), {
         AI: "the game's AI picks every technology",
-        STEER: "you put a technology first (steer_research); the AI fills the slots"},
-       {STEER: ("steer_research",)}),
+        STEER: "you put a technology first (steer_research); the AI fills the slots",
+        COMMAND: "you also put a technology in a research slot yourself, or change one "
+                 "(set_research, the research screen's own command through the DLL); the AI fills "
+                 "a slot you leave empty"},
+       {STEER: ("steer_research",), COMMAND: ("set_research",)}, route=("research",)),
     _D("doctrines", "doctrines", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI picks grand doctrines and subdoctrines",
         STEER: "you weigh doctrines for the AI (steer_doctrine: more, only, forbid); it takes "
@@ -158,11 +161,21 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
         COMMAND: ("start_special_project",)},
        desk="prototypes", route=("projects",)),
-    _D("intelligence", "intelligence", (AI, STEER), {
+    _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",
-        STEER: "you point the agency (steer_intelligence, missions, operations, upgrades)"},
+        STEER: "you point the agency (steer_intelligence, missions, operations, upgrades)",
+        COMMAND: "you run the agency yourself: you found it, queue its upgrades, hire operatives, "
+                 "give each one its mission, choose the ciphers and run the operations (run_agency, "
+                 "hire_operative, dismiss_operative, set_operative_mission, run_decryption, "
+                 "prepare_operation, crew_operation, launch_operation, cancel_operation), posted as the "
+                 "intelligence screen's own commands (DLL) at the screen's costs; the game's AI is "
+                 "held off your spies meanwhile, so what you leave undone stays undone"},
        {STEER: ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
-                "decrypt_cipher", "recruit_operative")}),
+                "decrypt_cipher", "recruit_operative"),
+        COMMAND: ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
+                  "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
+                  "cancel_operation")},
+       route=("intelligence",)),
     _D("navy", "navy", (AI, STEER), {
         AI: "the game's AI runs the fleets",
         STEER: "you weigh where and how the navy fights; the AI assigns the fleets"},
@@ -255,10 +268,14 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
     "projects": ("projects", None), "projects-unproven": ("projects", "unproven"),
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
+    "research": ("research", None), "research-unproven": ("research", "unproven"),
+    "intelligence": ("intelligence", None),
+    "intelligence-unproven": ("intelligence", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids")
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
+            "intelligence")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}

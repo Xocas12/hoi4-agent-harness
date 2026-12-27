@@ -2037,11 +2037,6 @@ def _fit(data: dict, most: int) -> dict:
     return data
 
 
-#: Points a technology of research_cost 1 needs (defines BASE_TECH_COST) and the share each year
-#: ahead of its start_year adds (BASE_YEAR_AHEAD_PENALTY_FACTOR).
-BASE_TECH_COST, YEAR_AHEAD = 110.0, 2.0
-
-
 _TECH_COSTS: dict[int, tuple[object, dict]] = {}
 
 
@@ -2063,9 +2058,10 @@ def _tech_costs(index) -> dict:
 def _research(data: dict, pic: Picture, index) -> dict:
     """Each running technology with its share done and days left at base speed (points a day 1;
     research bonuses make it sooner), and the national focus with its days left."""
+    from . import tech_view
+
     data = dict(data)
     techs = _tech_costs(index) if index is not None else {}
-    year = _date_key(pic.date)[0] if pic.date else None
     rows = []
     estimated = False
     for item in data.get("researching") or []:
@@ -2082,13 +2078,13 @@ def _research(data: dict, pic: Picture, index) -> dict:
         except (TypeError, ValueError):
             cost = start = None
         if cost and cost > 0:
-            ahead = max(0, start - year) if year and start else 0
-            need = cost * BASE_TECH_COST * (1 + YEAR_AHEAD * ahead)
+            ahead = tech_view.days_ahead(start, pic.date)
+            need = tech_view.points_needed(cost, ahead)
             points = float(item.get("points") or 0)
             row["done"] = f"{min(points / need, 1):.0%}"
-            row["days_left_at_base_speed"] = max(0, round(need - points))
+            row["days_left_at_base_speed"] = tech_view.days_left(cost, ahead, points, 1.0)
             if ahead:
-                row["years_ahead"] = ahead
+                row["years_ahead"] = round(ahead / 365, 2)
         estimated = True
         rows.append(row)
     if rows:

@@ -188,9 +188,10 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   whole game. In an unattended run it is always `on_demand`. Each save freezes the game for a
   moment while it is written.
 
-  **What you will see in your save folder.** The game writes the fresh save as `autosave.hoi4`.
-  When you play, the harness copies it to `llmb_fresh.hoi4` and puts your own autosave back,
-  byte for byte with its own time. If the game wrote a newer autosave of its own meanwhile,
+  **What you will see in your save folder.** Every save the harness asks for (this one, the
+  micro and command routes, `clock save`) is written by the game as `autosave.hoi4`. When you
+  play, the harness copies it to `llmb_fresh.hoi4` and puts your own autosave back, byte for
+  byte with its own time (#1090). If the game wrote a newer autosave of its own meanwhile,
   that one stays. So your load list shows one extra entry, `llmb_fresh`: the harness's latest
   save, reused each time. You can load it, but you do not need it. Your manual saves are never
   touched.

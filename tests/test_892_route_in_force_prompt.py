@@ -41,8 +41,10 @@ def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_the
     assert lines["production"] == CP.DOMAINS["production"].does[CP.COMMAND]
     assert lines["micro"] == CP.DOMAINS["micro"].does[CP.COMMAND]
     for name in CP.UNPROVEN:
-        # raids (#1023) have no mod route: their steer stands and the commands are not posted
-        route = "its commands are not posted" if name == "raids" else "by the mod's route"
+        # raids (#1023), research (#1089) and intelligence (#1075) have no mod route: their
+        # steer stands and the commands are not posted
+        steered = name in ("raids", "research", "intelligence")
+        route = "its commands are not posted" if steered else "by the mod's route"
         assert "command layout is not confirmed" in lines[name] and route in lines[name]
     proven = CP.parse("commander,unproven=events,unproven=focus")
     lines = _lines(proven.prompt_text(dll=True))
