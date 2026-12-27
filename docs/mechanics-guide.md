@@ -726,8 +726,8 @@ One row per mechanic, at its best channel. `Act i/s` is yes when a non-simulator
 | 42 | Balance of power | live | push | act | yes | ok | own rule |
 | 43 | World tension | live | push | none | no | wrong | none |
 | 44 | War goals, justification | live | push | steer | no | ok | own rule |
-| 45 | Guarantees, pacts, access, embargo | save | push | act | yes | ok | none |
-| 46 | Factions | live | push | steer | yes | ok | own rule |
+| 45 | Guarantees, pacts, access, embargo | save | push | act | uncertain | ok | none |
+| 46 | Factions | live | push | steer | uncertain | ok | own rule |
 | 47 | Puppets, autonomy | save | push | none | no | ok | none |
 | 48 | Lend-lease, licences | save | pull | steer | no | ok | none |
 | 49 | Volunteers, expeditionary forces | save | push | steer | no | ok | none |
@@ -741,12 +741,14 @@ One row per mechanic, at its best channel. `Act i/s` is yes when a non-simulator
 | 57 | Alerts, map modes, ledger | none | no | none | no | n/a | none |
 | 58 | Time, difficulty, game rules | none | no | none | no | n/a | none |
 
+**Answering requests.** Rows 45 and 46 read `uncertain`: the LLM can send its own guarantees, embargoes and faction acts, but when another country asks it for military access, docking or air base access, a call to arms or a faction invitation, the game's AI gives the answer. The LLM only weights that answer (`accept_requests` / `refuse_requests`, `diplo_action_acceptance`), and no run has yet shown the weight changing an answer.
+
 **Counts over 58 mechanics.**
 
 - Sensed: live 17, save only 34, not at all 7.
 - Brief: pushed 37, pull only 13, absent 8.
 - Actable under `game_ai`: faithful act 8, steer only 32, nothing 18.
-- Actable in independent or sovereign mode: 24 yes, 34 no.
+- Actable in independent or sovereign mode: 22 yes, 2 uncertain, 34 no.
 - Guidance: right 41, thin 4, wrong in at least one statement 7, missing 4, not applicable 2.
 - Fake game: game numbers 4 (all in `tactics/`), its own rule 26, nothing 28.
 
