@@ -1,0 +1,432 @@
+"""A disk cache for the generated mod files (#823): a responder's start recomposed every event
+file, every op dispatch and every playset catalog, minutes of CPU per country, and three
+countries restarting at once with the game running took many minutes before one answered.
+
+Every entry is keyed by the harness's own source (:func:`code_version`), the playset it was
+built from (:func:`playset_key`) and the function's other inputs, so a start with nothing changed
+reads back what the last one computed, and a change to any input (a plan's answer, a mod
+update, an edited harness file) computes afresh. Outputs are those of the uncached path, byte
+for byte (tests/test_823_*).
+
+Two shapes: :func:`memo`, one file per entry, for the few large outputs (a country's op
+dispatch, the steer_patch files, a catalog); and :func:`of_file`, one bundle file per kind for
+the thousand small per-file results (a game file's parse, an event file's copy), keyed by the
+source file's path, size and time so a hit reads neither the source nor a file of its own.
+
+Entries are shared by every process on the machine: one country's compose is the next one's
+hit. A :func:`memo` compute is leased (an ``O_EXCL`` file): another process that wants the same entry waits
+for it a bounded time, and computes it itself when the holder is gone or slow, so no lease can
+hold anyone for good. Writes are atomic (temp file, ``os.replace``); a damaged entry is a miss.
+
+``HOI4_GENCACHE=0`` turns it off; ``HOI4_GENCACHE_DIR`` moves it (default: the user's local
+cache folder, ``hoi4-harness/gencache``)."""
+
+from __future__ import annotations
+
+import atexit
+import hashlib
+import json
+import os
+import pickle
+import sys
+import threading
+import time
+import weakref
+from pathlib import Path
+
+ENV_OFF = "HOI4_GENCACHE"
+ENV_DIR = "HOI4_GENCACHE_DIR"
+#: Entries kept at most (bytes); the oldest go first when a write passes it.
+LIMIT_BYTES = 3 * 1024 ** 3
+#: A lease older than this is a crashed or stuck holder's (seconds).
+LEASE_STALE_S = 600.0
+#: How long a process waits for another's compute of the same entry before doing it itself.
+LEASE_WAIT_S = 240.0
+
+_STATS = {"hits": 0, "misses": 0, "waited": 0, "errors": 0}
+_STATS_LOCK = threading.Lock()
+_CODE: dict[str, str] = {}
+_WRITES = {"n": 0}
+
+
+def enabled() -> bool:
+    return os.environ.get(ENV_OFF, "").strip().lower() not in ("0", "off", "no", "false")
+
+
+def cache_dir() -> Path:
+    given = os.environ.get(ENV_DIR, "").strip()
+    if given:
+        return Path(given)
+    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "hoi4-harness" / "gencache"
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "hoi4-harness" / "gencache"
+
+
+def stats() -> dict[str, int]:
+    with _STATS_LOCK:
+        return dict(_STATS)
+
+
+def _count(name: str) -> None:
+    with _STATS_LOCK:
+        _STATS[name] += 1
+
+
+def code_version() -> str:
+    """A hash of every file of the installed package (sources and data), by path, size and
+    modification time (a content hash read 18 MB at every start): an edit to any of them is a
+    new version, so an entry is never read back by code that would compute it otherwise."""
+    if "v" not in _CODE:
+        root = Path(__file__).resolve().parent
+        h = hashlib.sha256()
+        from .playset_files import _files
+
+        for rel, size, mtime in sorted(_files(root)):
+            if "__pycache__" in rel or rel.endswith((".pyc", ".pyo")):
+                continue
+            h.update(f"{rel}|{size}|{mtime}\n".encode("utf-8", "replace"))
+        _CODE["v"] = h.hexdigest()[:20]
+    return _CODE["v"]
+
+
+def playset_key(index) -> tuple | None:
+    """What a playset-derived output depends on: the game folder and each mod folder (by path,
+    in load order), their contents (the game's version, every mod file's size and time, and
+    :func:`game_fingerprint` for the game's own script folders, walked once per playset object)
+    and the DLCs on. None for an index with no playset (a test's fake): nothing about it is
+    cached, nor about a playset with the bridge mod in it (its files are the outputs)."""
+    playset = getattr(index, "playset", None)
+    game_dir = getattr(playset, "game_dir", None)
+    if playset is None or game_dir is None:
+        return None
+    try:
+        from .identifiers import _is_bridge
+
+        if any(_is_bridge(m) for m in getattr(playset, "mods", ()) or ()):
+            return None      # the bridge's files change at every install and are not hashed
+        stamp = _game_of(playset)
+    except Exception:  # noqa: BLE001 - an unhashable playset is not cached
+        return None
+    dlc = getattr(getattr(playset, "dlc", None), "active", None)
+    return (str(Path(game_dir).resolve()),
+            tuple(str(Path(m.path).resolve()) for m in getattr(playset, "mods", ()) or ()),
+            stamp, None if dlc is None else tuple(sorted(dlc)))
+
+
+#: The game folders the harness reads script and text from: the playset hash knows the game
+#: only by its version, so a game file edited in place (or a test's fake game) would not show.
+GAME_FOLDERS = ("common", "events", "history", "localisation", "interface")
+_GAME: dict[int, tuple] = {}
+_GAME_LOCK = threading.Lock()
+
+
+def _game_of(playset) -> str:
+    """:func:`game_fingerprint` once per playset object: a responder builds one index; a test
+    that edits its fake game builds a new one, which is walked again."""
+    with _GAME_LOCK:
+        held = _GAME.get(id(playset))
+        if held is not None and held[0]() is playset:
+            return held[1]
+    from .playset_files import _playset_hash
+
+    # the playset hash walked afresh (playset_files remembers its hashes per process by folder)
+    found = (_playset_hash(Path(playset.game_dir), [Path(m.path) for m in playset.mods])
+             + "-" + game_fingerprint(Path(playset.game_dir)))
+    try:
+        ref = weakref.ref(playset)
+    except TypeError:
+        return found
+    with _GAME_LOCK:
+        _GAME[id(playset)] = (ref, found)
+    return found
+
+
+def game_fingerprint(game_dir: Path) -> str:
+    """Every file's path, size and time under :data:`GAME_FOLDERS` and the top of ``map``
+    (directory listings only, under a second for the real game)."""
+    from .playset_files import _files
+
+    h = hashlib.sha256()
+    for folder in GAME_FOLDERS:
+        for rel, size, mtime in sorted(_files(Path(game_dir) / folder)):
+            h.update(f"{folder}/{rel}|{size}|{mtime}\n".encode("utf-8", "replace"))
+    try:
+        for entry in sorted(os.scandir(Path(game_dir) / "map"), key=lambda e: e.name):
+            if entry.is_file():
+                st = entry.stat()
+                h.update(f"map/{entry.name}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8", "replace"))
+    except OSError:
+        pass
+    return h.hexdigest()[:20]
+
+
+def forget() -> None:
+    """Drop what this process remembered about the playsets and the code."""
+    with _GAME_LOCK:
+        _GAME.clear()
+    _CODE.clear()
+
+
+def canon(obj):
+    """A deterministic, hashable-by-text form of ``obj`` (dicts and sets sorted)."""
+    if isinstance(obj, dict):
+        return {"__d": sorted(([canon(k), canon(v)] for k, v in obj.items()), key=repr)}
+    if isinstance(obj, (set, frozenset)):
+        return {"__s": sorted((canon(v) for v in obj), key=repr)}
+    if isinstance(obj, (list, tuple)):
+        return [canon(v) for v in obj]
+    if isinstance(obj, Path):
+        return {"__p": str(obj)}
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    raise TypeError(f"gencache: {type(obj).__name__} is not a key part")
+
+
+def digest(*parts) -> str:
+    text = json.dumps([code_version(), canon(list(parts))], sort_keys=True, ensure_ascii=True,
+                      separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()[:40]
+
+
+
+_MISS = object()
+
+
+def _path(kind: str, key: str) -> Path:
+    return cache_dir() / kind / key[:2] / f"{key}.pkl"
+
+
+def _load(path: Path):
+    try:
+        with path.open("rb") as handle:
+            return pickle.load(handle)
+    except FileNotFoundError:
+        return _MISS
+    except Exception:  # noqa: BLE001 - a damaged entry is a miss, and goes
+        _count("errors")
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return _MISS
+
+
+def _store(path: Path, value) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        with tmp.open("wb") as handle:
+            pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - a cache that cannot write is only slower
+        _count("errors")
+        return
+    _WRITES["n"] += 1
+    if _WRITES["n"] % 50 == 1:
+        prune()
+
+
+def _lease(path: Path) -> Path | None:
+    """The lease file when this process took it, None when another holds a live one."""
+    lease = path.with_name(path.name + ".lease")
+    try:
+        lease.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(lease, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode("ascii"))
+        os.close(fd)
+        return lease
+    except FileExistsError:
+        if _lease_dead(lease):
+            try:
+                lease.unlink()
+            except OSError:
+                return None
+            return _lease(path)
+        return None
+    except OSError:
+        return path          # cannot lease (read-only folder): compute without one
+
+
+def _lease_dead(lease: Path) -> bool:
+    """The lease's holder has exited, or it is older than :data:`LEASE_STALE_S`."""
+    try:
+        if time.time() - lease.stat().st_mtime > LEASE_STALE_S:
+            return True
+        pid = int(lease.read_text(encoding="ascii").split()[0])
+    except (OSError, ValueError, IndexError):
+        return False          # just created and not written yet, or gone: not dead
+    if pid == os.getpid():
+        return False          # another thread of this process
+    from .clock import _pid_alive
+
+    return not _pid_alive(pid)
+
+
+def memo(kind: str, key: str | None, compute):
+    """``compute()``, or what an earlier call with the same ``key`` returned. ``key`` None (an
+    input that cannot be keyed) or the cache off: computed, not stored."""
+    if key is None or not enabled():
+        return compute()
+    path = _path(kind, key)
+    got = _load(path)
+    if got is not _MISS:
+        _count("hits")
+        return got
+    lease = _lease(path)
+    if lease is None:
+        # another process is computing this entry: wait for it, but never for good
+        deadline = time.monotonic() + LEASE_WAIT_S
+        holder = path.with_name(path.name + ".lease")
+        while time.monotonic() < deadline and holder.exists() and not _lease_dead(holder):
+            time.sleep(0.1)
+            got = _load(path)
+            if got is not _MISS:
+                _count("waited")
+                return got
+        got = _load(path)
+        if got is not _MISS:
+            _count("waited")
+            return got
+    _count("misses")
+    try:
+        value = compute()
+        _store(path, value)
+        return value
+    finally:
+        if lease is not None and lease != path:
+            try:
+                lease.unlink()
+            except OSError:
+                pass
+
+
+def prune(limit: int = LIMIT_BYTES) -> int:
+    """Remove the oldest entries until the cache is under ``limit`` bytes. Returns how many."""
+    root = cache_dir()
+    if not root.exists():
+        return 0
+    entries = []
+    total = 0
+    for path in root.rglob("*.pkl"):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        entries.append((st.st_mtime, st.st_size, path))
+        total += st.st_size
+    gone = 0
+    for _mtime, size, path in sorted(entries):
+        if total <= limit:
+            break
+        try:
+            path.unlink()
+            total -= size
+            gone += 1
+        except OSError:
+            continue
+    return gone
+
+
+class _Bundle:
+    """Many small entries of one kind in one file (#823): a responder start reads a thousand
+    game files' parses, and a thousand cache files cost more to open than to parse on a
+    Windows machine the game keeps busy. Keyed by each source file's path, size and time, so a
+    hit reads neither the source nor its own file. Loaded once per process; new entries are
+    written by :func:`flush` (merged with what other processes wrote meanwhile)."""
+
+    #: A bundle past this many bytes keeps only the entries this process used.
+    LIMIT = 400 * 1024 ** 2
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.lock = threading.RLock()
+        self.data: dict | None = None
+        self.new: dict = {}
+        self.used: set = set()
+
+    def path(self) -> Path:
+        return cache_dir() / "bundles" / f"{self.kind}-{code_version()}.pkl"
+
+    def _ensure(self) -> dict:
+        if self.data is None:
+            got = _load(self.path())
+            self.data = got if isinstance(got, dict) else {}
+        return self.data
+
+    def get(self, key, compute):
+        with self.lock:
+            data = self._ensure()
+            if key in data:
+                self.used.add(key)
+                _count("hits")
+                return data[key]
+        _count("misses")
+        value = compute()
+        with self.lock:
+            data = self._ensure()
+            data[key] = self.new[key] = value
+            self.used.add(key)
+            due = len(self.new) >= 400
+        if due:
+            self.flush()
+        return value
+
+    def flush(self) -> None:
+        with self.lock:
+            if not self.new:
+                return
+            path = self.path()
+            on_disk = _load(path)
+            merged = dict(on_disk) if isinstance(on_disk, dict) else {}
+            merged.update(self.new)
+            _store(path, merged)
+            try:
+                if path.stat().st_size > self.LIMIT:
+                    merged = {k: v for k, v in merged.items() if k in self.used}
+                    _store(path, merged)
+            except OSError:
+                pass
+            self.data = merged
+            self.new = {}
+
+
+_BUNDLES: dict[tuple[str, str], _Bundle] = {}
+_BUNDLES_LOCK = threading.Lock()
+
+
+def _bundle(kind: str) -> _Bundle:
+    with _BUNDLES_LOCK:
+        key = (kind, str(cache_dir()))
+        if key not in _BUNDLES:
+            _BUNDLES[key] = _Bundle(kind)
+        return _BUNDLES[key]
+
+
+def of_file(kind: str, path: Path, compute, *parts):
+    """``compute()`` for a pure function of the file at ``path`` (and ``parts``), from the
+    kind's bundle when the file's size and time are those of an earlier call. A file that
+    cannot be stat'ed is computed, not stored."""
+    if not enabled():
+        return compute()
+    try:
+        st = os.stat(path)
+    except OSError:
+        return compute()
+    key = (str(path), st.st_size, st.st_mtime_ns, digest(*parts) if parts else "")
+    return _bundle(kind).get(key, compute)
+
+
+def flush() -> None:
+    """Write every bundle's new entries (the end of a loop over the playset's files)."""
+    with _BUNDLES_LOCK:
+        bundles = list(_BUNDLES.values())
+    for bundle in bundles:
+        try:
+            bundle.flush()
+        except Exception:  # noqa: BLE001 - a cache that cannot write is only slower
+            _count("errors")
+
+
+atexit.register(flush)
+

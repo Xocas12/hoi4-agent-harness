@@ -988,6 +988,15 @@ def reward_patch(text: str) -> tuple[str, dict[str, list[str]]]:
 
 
 def project_files(index, tag: str) -> dict[str, str]:
+    """:func:`_project_files` through the disk cache (#823): the playset's and the tag's alone."""
+    from . import gencache
+
+    ps = gencache.playset_key(index)
+    return dict(gencache.memo("project_files", ps and gencache.digest(ps, tag),
+                              lambda: _project_files(index, tag)))
+
+
+def _project_files(index, tag: str) -> dict[str, str]:
     """Every project file of the playset, patched, and every generic reward file with a choice
     reward in it, split (plan-independent: live-channel ready)."""
     if index is None or getattr(index, "playset", None) is None:

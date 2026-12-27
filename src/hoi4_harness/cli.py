@@ -837,6 +837,11 @@ def cmd_baked(args: argparse.Namespace) -> int:
     from .agent.llm.claude_cli import ClaudeCliClient
 
     tag = args.tag.upper()
+    from .startup_clock import Timeline
+
+    # #823: process start to the chat open, stage by stage (the start log's "startup:" line)
+    clock = args._startup = Timeline(tag)
+    clock.mark("imports")
     llm_tags = [t.strip().upper() for t in (args.llm_tags or "").split(",") if t.strip()]
     if args.no_person:
         person = None
@@ -885,6 +890,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
     mod_folders = _playset_mods(user)
     channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
                else baked.offline_channel(Path(args.game_dir), tag))
+    clock.mark("playset index")
     from . import role_models as RM
 
     try:
@@ -939,6 +945,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    tree_dir=tree_dir, run_dir=run_dir,
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
+    clock.mark("world sight")
     baked.use_channel(tag, channel)
     try:
         plan = None if args.new else baked.load(run_dir, args.start)
@@ -965,8 +972,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                          person=person is not None, start=args.start, brief=brief)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
+    clock.mark("plan compile")
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
+    clock.mark("plan install")
     print(f"saved {baked.save(run_dir, plan, compiled, args.start)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
@@ -1187,6 +1196,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     for line in CP.describe(profile):
         say(line)
     mods, strong = _ai_mods_report(profile, user, say)
+    clock = getattr(args, "_startup", None)
+    if clock is None:
+        from .startup_clock import Timeline
+
+        clock = Timeline(tag)
+    clock.mark("control profile")
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
@@ -1219,6 +1234,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 say(f"live channel: {line}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
+        clock.mark("live tables")
         why = playset_refusal(mod_dir, tag, user, Path(args.game_dir), live=True)
         if why:
             # The tables a post encodes through are another playset's: every op number would
@@ -1227,8 +1243,16 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             return 1
         _live_reset(run_dir, plan, tag, restarted=bool(getattr(args, "restarted", False)), say=say)
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
+        def link_say(line: str, clock=clock) -> None:
+            if line.startswith(f"live channel {tag}: attached"):
+                clock.event("live channel attached")
+                line += f" ({clock.events['live channel attached']:.1f} s after the process start)"
+                clock.save(run_dir, cache=_cache_stats())
+            say(line)
+
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
-                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
+                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=link_say).start()
+        clock.mark("live link")
     delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
                               enabled=bool(args.live_channel), run_dir=run_dir, log=say,
                               queue=bool(args.live_channel), index=channel.index)
@@ -1293,17 +1317,29 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         held.tool._mark = responder.mark
     if talk != "normal":
         say(f"talk: {talk}")
+    clock.mark("responder")
     desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
                             game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
+    clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
+    clock.mark("chat thread")
+    clock.ready()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
+    say(clock.line(cache=_cache_stats()))
+    clock.save(run_dir, cache=_cache_stats())
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
         return _run_responder(responder, Path(run_dir), say, desk=desk, link=link, tick_s=TICK_S)
+
+
+def _cache_stats() -> dict:
+    from . import gencache
+
+    return gencache.stats()
 
 
 def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:

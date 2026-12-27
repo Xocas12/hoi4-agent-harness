@@ -468,19 +468,28 @@ def build(index) -> Catalog:
         cached = _CACHE.get(id(index))
         if cached is not None and cached._index is index:
             return cached
-        found: list[Item] = []
-        skipped: dict[str, str] = {}
-        for kind in KINDS:
-            row = 1
-            for rel, path in source_files(index, kind).items():
-                try:
-                    got = scan(kind, read_text(path), rel, row)
-                except (OSError, UnicodeDecodeError, ValueError) as exc:
-                    skipped[rel] = f"{type(exc).__name__}: {exc}"
-                    continue
-                found += got
-                row += len(got)
-        catalog = Catalog(tuple(found), skipped)
+        from . import gencache
+
+        def scan_all():
+            found: list[Item] = []
+            skipped: dict[str, str] = {}
+            for kind in KINDS:
+                row = 1
+                for rel, path in source_files(index, kind).items():
+                    try:
+                        got = scan(kind, read_text(path), rel, row)
+                    except (OSError, UnicodeDecodeError, ValueError) as exc:
+                        skipped[rel] = f"{type(exc).__name__}: {exc}"
+                        continue
+                    found += got
+                    row += len(got)
+            return tuple(found), skipped
+
+        # #823: the scan is the playset's alone (10 s and more per responder start)
+        ps = gencache.playset_key(index)
+        found, skipped = gencache.memo("steer_catalog", ps and gencache.digest(ps, list(KINDS)),
+                                       scan_all)
+        catalog = Catalog(tuple(found), dict(skipped))
         catalog._index = index
         _CACHE[id(index)] = catalog
         return catalog
@@ -580,40 +589,71 @@ def tag_rows(index, tag: str) -> list[Item]:
     with _LOCK:
         cached = catalog._tags.get(tag)
         if cached is None:
-            try:
-                trees = list(index.trees_for(tag))
-            except Exception:  # noqa: BLE001 - an index without trees offers no focus rows
-                trees = []
-            tree_ids = {t.id for t in trees}
-            focus_ids = {f for t in trees for f in t.focuses}
-            focus_ids |= _shared_reach(index, catalog, _tree_roots(index, catalog, tree_ids)
-                                       | {s for t in trees for s in (t.shared or ())})
-            try:
-                decisions = {d.id for d in index.mod_context().decision_for(tag)}
-            except Exception:  # noqa: BLE001
-                decisions = set()
-            events = _event_scan(index, catalog)
-            keep = []
-            for item in catalog.items:
-                if not item.steerable:
-                    continue
-                if item.kind == "focus":
-                    ok = item.parent in tree_ids or item.id in focus_ids
-                elif item.kind == "decision":
-                    ok = item.id in decisions
-                elif item.kind == "event":
-                    named = events.get(item.parent, frozenset())
-                    ok = tag in named or not named
-                else:
-                    ok = True
-                if ok:
-                    keep.append((item.kind, item.row))
-            cached = catalog._tags[tag] = tuple(keep)
+            from . import gencache
+
+            # #823: the row table is the playset's and the tag's alone
+            ps = gencache.playset_key(index)
+            cached = catalog._tags[tag] = tuple(gencache.memo(
+                "steer_tag_rows", ps and gencache.digest(ps, tag),
+                lambda: _tag_keep(index, catalog, tag)))
     return [catalog.by_row(k, r) for k, r in cached]  # type: ignore[misc]
+
+
+def _tag_keep(index, catalog, tag: str) -> tuple:
+    """The (kind, row) pairs of :func:`tag_rows` (uncached)."""
+    try:
+        trees = list(index.trees_for(tag))
+    except Exception:  # noqa: BLE001 - an index without trees offers no focus rows
+        trees = []
+    tree_ids = {t.id for t in trees}
+    focus_ids = {f for t in trees for f in t.focuses}
+    focus_ids |= _shared_reach(index, catalog, _tree_roots(index, catalog, tree_ids)
+                               | {s for t in trees for s in (t.shared or ())})
+    try:
+        decisions = {d.id for d in index.mod_context().decision_for(tag)}
+    except Exception:  # noqa: BLE001
+        decisions = set()
+    events = _event_scan(index, catalog)
+    keep = []
+    for item in catalog.items:
+        if not item.steerable:
+            continue
+        if item.kind == "focus":
+            ok = item.parent in tree_ids or item.id in focus_ids
+        elif item.kind == "decision":
+            ok = item.id in decisions
+        elif item.kind == "event":
+            named = events.get(item.parent, frozenset())
+            ok = tag in named or not named
+        else:
+            ok = True
+        if ok:
+            keep.append((item.kind, item.row))
+    return tuple(keep)
 
 
 def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                    refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
+    """:func:`_generate_files` through the disk cache (#823): the playset's, the tags' and the
+    kinds' alone (its refusals are kept with it)."""
+    from . import gencache
+
+    tags = list(tags)
+    ps = gencache.playset_key(index)
+    key = ps and gencache.digest(ps, tags, list(kinds), plans)
+
+    def run():
+        notes: list[str] = []
+        return _generate_files(index, tags, kinds, notes, plans), notes
+
+    out, notes = gencache.memo("steer_files", key, run)
+    if refused is not None:
+        refused += notes
+    return dict(out)
+
+
+def _generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
+                    refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
     """``rel path -> text``: the copy of every file that holds a row of ``tags``' tables, with
     every steerable entry of the file gated (the same copy for any set of tags), first line
     :data:`HEADER`; and :data:`DISPATCH_FILE`. ``refused`` collects the files that could not be

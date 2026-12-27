@@ -1096,6 +1096,16 @@ def live_patch(lib: Library, rel: str) -> str:
 
 
 def live_mod_files(index, tag: str, plan: dict | None = None) -> dict[str, str]:
+    """:func:`_live_mod_files` through the disk cache (#823): the playset's, the country's and
+    the plan's MIO preferences are all it reads."""
+    from . import gencache
+
+    ps = gencache.playset_key(index)
+    key = ps and gencache.digest(ps, tag.upper(), tag, preferences(plan or {}))
+    return dict(gencache.memo("mio_live", key, lambda: _live_mod_files(index, tag, plan)))
+
+
+def _live_mod_files(index, tag: str, plan: dict | None = None) -> dict[str, str]:
     """The files the live channel's MIO ops need in place before launch: ``tag``'s scripted
     triggers and effects the live leaves call, every policy file, and every organisation file
     with each trait boosted while the MIO's live flag (``llmb_live``) names a trait it leads to.

@@ -1221,6 +1221,29 @@ def _war_pair(r: Run, ident: str, title: str) -> Result:
 # --- playset -------------------------------------------------------------------------------------------
 
 
+@clause("#823", "each responder start is ready (chat open) within the startup target")
+def _startup(r: Run, ident: str, title: str) -> Result:
+    from . import startup_clock
+
+    starts = [(tag, s) for tag in r.tags() for s in startup_clock.load(r.tag_dir(tag))
+              if r.in_span({"ts": s.get("started")}) and isinstance(s.get("ready_s"), (int, float))]
+    if not starts:
+        return Result(ident, title, NOT_EXERCISED, ["no startup.json with a ready start in this span"])
+    lines: list[str] = []
+    over = []
+    for tag, s in starts:
+        line = startup_clock.start_line(tag, s)
+        misses = (s.get("cache") or {}).get("misses")
+        if misses:
+            # the first start after a harness or playset change computes what it caches: shown,
+            # not held to the target, which is a restart's with nothing changed
+            line += f" (computed {misses} output(s) afresh)"
+        elif s["ready_s"] > (s.get("target_s") or startup_clock.TARGET_S):
+            over.append(line)
+        lines.append(line)
+    return Result(ident, title, FAIL if over else PASS, _cap(over if over else lines, n=6))
+
+
 @clause("#435", "the person's mods load, llm_bridge last")
 def _mods(r: Run, ident: str, title: str) -> Result:
     s = r.session()

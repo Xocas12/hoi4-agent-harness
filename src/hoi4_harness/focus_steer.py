@@ -149,14 +149,19 @@ def tree_files(index, tag: str) -> list[Path]:
     by_name: dict[str, Path] = {}
     for path in index.playset.layered("common/national_focus"):
         by_name[path.name] = path
+    from . import gencache
+
     out = []
     for path in by_name.values():
         try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            # #823: every focus file of the playset is parsed for its tree ids at each compile
+            ids = gencache.of_file("focus_tree_ids", path, lambda path=path: tree_ids(
+                path.read_text(encoding="utf-8-sig", errors="replace")))
         except OSError:
             continue
-        if wanted & set(tree_ids(text)):
+        if wanted & set(ids):
             out.append(path)
+    gencache.flush()
     return out
 
 
