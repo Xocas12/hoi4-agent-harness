@@ -26,3 +26,5 @@ num_of_military_factories num_of_naval_factories manpower
 ## surrender_progress
 
 ## every_enemy_country
+
+## num_of_nukes
