@@ -28,7 +28,10 @@ game = worker_game              # the fixtures, under their own names
 own_globals = worker_globals    # autouse: each test's own save bytes, and its worker ended
 worker = worker_on
 
-BELOW, NORMAL = save_worker.BELOW_NORMAL_PRIORITY_CLASS, save_worker.NORMAL_PRIORITY_CLASS
+#: Windows' own numbers for the two priority classes, and the switch as the docs name it: not
+#: read from the module, which a test below holds to them.
+BELOW, NORMAL = 0x00004000, 0x00000020
+PRIORITY_ENV = "HOI4_SAVE_WORKER_PRIORITY"
 
 
 def priority_of(pid: int) -> int:
@@ -52,7 +55,7 @@ def priority_of(pid: int) -> int:
 
 @pytest.fixture(autouse=True)
 def as_shipped(monkeypatch):
-    monkeypatch.delenv(save_worker.PRIORITY_ENV, raising=False)
+    monkeypatch.delenv(PRIORITY_ENV, raising=False)
 
 
 def flags_of_a_start(monkeypatch) -> dict:
@@ -70,6 +73,13 @@ def flags_of_a_start(monkeypatch) -> dict:
         with pytest.raises(Stop):
             save_worker._spawn()
     return seen
+
+
+def test_1173_the_module_has_windows_own_numbers_and_the_switch_by_its_name():
+    assert save_worker.BELOW_NORMAL_PRIORITY_CLASS == BELOW
+    assert save_worker.NORMAL_PRIORITY_CLASS == NORMAL
+    assert save_worker.PRIORITY_ENV == PRIORITY_ENV
+    assert 0 < save_worker.PATIENCE_S <= 10.0            # short: a save's parses are seconds
 
 
 # --- the priority, as Windows has it -----------------------------------------------------------------
