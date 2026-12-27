@@ -492,6 +492,37 @@ def _nearest_to(beacon: int, nodes: list[Node], beacons: Sequence[int]) -> list[
             if all(abs(n.addr - beacon) < abs(n.addr - b) for b in others)]
 
 
+#: The most beacons a joint assignment weighs at once (their orders are tried one by one).
+JOINT_MAX = 6
+
+
+def _jointly(beacon: int, nodes: list[Node], beacons: Sequence[int], half: int) -> Node | None:
+    """``beacon``'s node of one name when the nearest-beacon rule cannot tell (#769 live).
+
+    Rehearsal 10 S5 and the 12-27 rig run: GER's and SOV's beacons 49,792 bytes apart, and SOV's
+    ``llmb_mb_ack`` 25,680 bytes before SOV's beacon, which is 24,112 bytes after GER's: nearer
+    GER's. So GER's window held two ack nodes nearer GER and SOV's none, and both were refused.
+    Each live mailbox has one node of each name, so when the beacons around this one (within
+    ``half``) and the nodes of the name around them are as many, the nodes are shared out one per
+    beacon in the order with the least total distance. Only a strict best counts: a tie, or a
+    count that does not match (a stray node, a frozen copy's beacon), stays a miss. The self-check
+    and the echo still decide whether the cells work."""
+    cluster = sorted({b for b in beacons if abs(b - beacon) <= half} | {beacon})
+    if len(cluster) < 2 or len(cluster) > JOINT_MAX:
+        return None
+    lo, hi = cluster[0] - half, cluster[-1] + half
+    pool = sorted((n for n in nodes if lo <= n.addr <= hi), key=lambda n: n.addr)
+    if len(pool) != len(cluster):
+        return None
+    from itertools import permutations
+    orders = list(permutations(pool))
+    costs = sorted((sum(abs(n.addr - b) for n, b in zip(order, cluster, strict=True)), i)
+                   for i, order in enumerate(orders))
+    if len(costs) > 1 and costs[0][0] == costs[1][0]:
+        return None
+    return orders[costs[0][1]][cluster.index(beacon)]
+
+
 def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int, names: Sequence[str],
                     stats: ReadStats, beacons: Sequence[int] = ()
                     ) -> tuple[dict[str, int], dict[str, str], list[str]]:
@@ -517,6 +548,18 @@ def _registers_near(proc: Readable, regions: list[tuple[int, int]], beacon: int,
             if len(mine) == 1:
                 found[name] = mine[0].addr
                 where[name] = label
+                missing.remove(name)
+    half = WINDOWS[0][1]
+    near = sorted(b for b in beacons if abs(b - beacon) <= half)
+    if missing and len(missing) <= FULL_PASS_MAX and len(near) >= 2:
+        # #769: a neighbour's register past the midpoint; share the nodes out jointly
+        span = (min(near + [beacon]) - half, max(near + [beacon]) + half)
+        hits = find_nodes(proc, missing, regions, stats=stats, near=span)
+        for name in list(missing):
+            got = _jointly(beacon, hits[name], beacons, half)
+            if got is not None:
+                found[name] = got.addr
+                where[name] = "joint"
                 missing.remove(name)
     return found, where, missing
 
