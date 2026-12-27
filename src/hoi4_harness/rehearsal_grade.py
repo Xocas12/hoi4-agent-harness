@@ -571,7 +571,7 @@ def _cycles(r: Run, tag: str) -> list[tuple[dict, dict]]:
 @clause("#481a", f"no planning turn lets the game run more than {HOLD_SLACK_HOURS} game hours")
 def _holds(r: Run, ident: str, title: str) -> Result:
     how = str(r.session().get("clock_hold") or "")
-    if how in ("urgent", "off"):
+    if how in ("urgent", "own", "off"):
         # such a session answers with the game running, by design (#647)
         return Result(ident, title, NOT_EXERCISED,
                       [f"the session ran with --clock-hold {how}: turns are made with the game running"])

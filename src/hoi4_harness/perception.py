@@ -291,7 +291,7 @@ class Lanes:
                 text = last.text if last.key.startswith("merged|") else f"{last.text}; and more"
                 q[-1] = Alert(last.kind, URGENT, last.tag, text, alert.game_date,
                               "merged|" + (last.key.split("|", 1)[-1] if last.key.startswith("merged|")
-                                           else last.ident))
+                                           else last.ident), own=last.own or alert.own)
                 return
             q.popleft()
             q.append(alert)
@@ -936,7 +936,8 @@ class Perception:
             lane = "urgent" if a in interest or me == b else "wake"
             side = f" ({b} on the other side)" if b else (" (at war with you)" if a not in interest else "")
             return (lane, Alert("relations", URGENT if lane == "urgent" else WAKE, me,
-                                f"war: {a} capitulated{side}", iso, f"evt|2|{a}|{b}"))
+                                f"war: {a} capitulated{side}", iso, f"evt|2|{a}|{b}",
+                                own=me in (a, b)))
         if kind in (ENEMY_LANDING, ENEMY_PARADROP) and b == me:
             what = "landed by sea" if kind == ENEMY_LANDING else "dropped paratroopers"
             return ("urgent", Alert("landing", URGENT, me, f"{a} {what} in your state {detail}", iso,
@@ -949,14 +950,17 @@ class Perception:
                 return None
             lane = nuclear.lane(drop, me, interest, self._on_our_side)
             words = nuclear.text(drop, me)
+            own = drop.hits(me)            # #854: a bomb on us, not on an ally or by a friend
             if not drop.targeted():
                 # A game started before the new mod line (on_actions load at game start): only
                 # the dropper. An enemy's bomb may be on us: urgent; the save names the state.
                 enemy = drop.dropper != me and self.ledger.at_war_with(drop.dropper) is True
                 lane = "urgent" if enemy or drop.dropper in interest else "wake"
                 words = nuclear.untargeted_text(drop.dropper, me, enemy)
+                own = enemy
             return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me, words, iso,
-                                f"evt|36|{a}|{drop.state if drop.state is not None else ''}|{stamp}"))
+                                f"evt|36|{a}|{drop.state if drop.state is not None else ''}|{stamp}",
+                                own=own))
         if kind in RELATION_KINDS and (a in interest or b in interest):
             text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",
                     "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
