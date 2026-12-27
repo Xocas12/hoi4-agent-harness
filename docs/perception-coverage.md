@@ -57,7 +57,6 @@ run yet.
 | Item | Owner |
 |---|---|
 | Where a nuke landed, on whom, what it destroyed (`on_nuke_drop` logs only the dropper: `mod/.../llm_bridge_on_actions.txt:360`, `perception.py:938`) | nukes agent (#818, PR #821) |
-| State modifiers on individual states, own and foreign (no reader today: `world_public.py:445` keeps owner and controller only) | state-modifiers agent |
 | Save reader speed (`adapters/savegame.py`, `world_public.py`, `world_full.py`, `WorldFile` build/render) | save-reader agent |
 | Chat reply speed | chat agent (#816, PR #820) |
 | Responder startup speed | startup agent |
@@ -68,8 +67,8 @@ run yet.
 | # | Alert (game key) | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
 | A1 | Hostile troops in or next to our land (`hostile_troops`) | live | wake | `perception._front_change` (`enemy_contact` urgent, `front_opened`), daily `div` lines `mod/.../llm_bridge_divisions.txt:43` | covered; fog: over-counts (F1) |
-| A2 | Naval invasion spotted, before it lands (`naval_invasion`) | none | none | landing only after the fact: evt 30 `perception.py:933` | gap |
-| A3 | Dangerous naval invasion (`dangerous_naval_invasion`) | none | none | - | gap |
+| A2 | Naval invasion spotted, before it lands (`naval_invasion`) | none | none | no human-equivalent route: `has_naval_invasion_against_state` (triggers_documentation.md:4444) sees every planned invasion, while the game shows the ones its intel detects (`INVASION_REPORT_EXPERATION_DAYS`); building it would show the model more than a player. The landing itself is A3 | gap (no route without over-sight, #935) |
+| A3 | Dangerous naval invasion (`dangerous_naval_invasion`) | live | wake | `country_watch.py`: mod `llm_bridge_country_watch.txt` `cwinv` (has_naval_invasion_against_state, activated) daily -> urgent alert with invader and state; INVASION LANDING on the Factories line | covered (live check open, #935) |
 | A4 | Enemy air superiority over our units (`enemy_air_superiority`) | save | wake | `air_page.detect` `air_superiority_lost` (estimate from wing counts, `airsup.py`) | partial: monthly, not the game's figure |
 | A5 | Low supply (`low_supply`) | save | push | INDEX strip "Supply:" brief line (`world_file._alerts_of`, `condition.py`) | partial: monthly |
 | A6 | Very low supply (`very_low_supply`) | save | push | as A5 | partial: monthly |
@@ -86,7 +85,7 @@ run yet.
 | A17 | Idle civilian factories (`free_civilian_factories`) | live | wake | state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line "civilian factories free N" (#831) | covered |
 | A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
 | A19 | Idle dockyards (`free_naval_dockyards`) | live | wake | state line `avail_doc`; as A18 | covered |
-| A20 | Advisor or law can be picked (`pick_new_idea`) | none | none | hireable advisors are a count only (`modcontext/prompt.py:102`) | gap |
+| A20 | Advisor or law can be picked (`pick_new_idea`) | live | note | `picks.py`: per-country probe written at install, daily; chat note "you can now take: ..." when a pick becomes available and affordable | partial: a note, not a wake |
 | A21 | A war goal is available (`available_wargoal`) | save | pull | `diplomacy_claims.py` | partial |
 | A22 | An enemy justifies against us (`enemy_generate_wargoal`) | live | wake | evt 22, `perception._event` | covered |
 | A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | none | evt 22 woken only when we are a side (`perception.py:946`) | gap |
@@ -106,7 +105,7 @@ run yet.
 | A37 | Naval battle results (`naval_battle_results`) | save | wake | `navy_page` `naval_battle`; live ship losses `an|navy|lost` wake | partial: battle detail monthly |
 | A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: monthly |
 | A39 | Exiled units (`exiled_units`) | live | wake | `dlc_page` `exiled` | covered |
-| A40 | Foreign influence: coup staged, party boosted against us (`external_influences`) | none | none | coup only after success (`dlc_page` `coup`) | gap |
+| A40 | Foreign influence: coup staged, party boosted against us (`external_influences`) | live | wake | `country_watch.py`: `is_target_of_coup` daily -> wake | partial: the coup only, not who stages it nor a party boost (no trigger names them), #935 |
 | A41 | Lack of resources (`lack_of_resources`) | live | wake | daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line "SHORT OF oil -12" | covered |
 | A42 | Diplomatic actions paused (`paused_diplomatic_actions`) | none | none | - | gap |
 | A43 | High resistance (`resistance`) | save | wake | `dlc_page` `resistance` | partial: monthly |
@@ -116,7 +115,7 @@ run yet.
 | A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | partial: no text test |
 | A48 | Border conflict (`border_conflict`) | live | wake | `event_lines` `k=border_war` / `border_war_with` / `border_war_lost` (#836): daily look, a wake for the countries in it, World news for everyone | covered |
 | A49 | At war (`is_at_war`) | live | push | war ledger (`war_ledger.py`) | covered |
-| A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | none | none | volunteers only | gap |
+| A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | live | wake | `country_watch.py`: `received_expeditionary_forces` per sender daily -> wake when a sender's forces are gone | partial: said when they have left, not when the recall starts, #935 |
 | A51 | Not enough garrison (`not_enough_garrison`) | live | push | daily `gneed_k` (`garrison_manpower_need`) on the Factories line (#831) | partial: the need is pushed; the shortfall the alert names has no script variable |
 | A52 | A doctrine can be unlocked (`doctrine_unlock`) | save | pull | XP `world.read_xp`, doctrines view | partial |
 | A53 | Officer corps spirit or advisor available (`officer_corps`) | none | none | - | gap |
@@ -126,13 +125,13 @@ run yet.
 | A57 | We got raided (`got_raided`) | save | pull | raids view | gap for the alert |
 | A58 | Out of fuel: army, air, navy (`out_of_fuel`) | live | wake | daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer) | covered (the country's stock stands in for each army's) |
 | A59 | Admiral missing at a naval HQ (`headquarter_admiral`) | none | none | - | gap |
-| A60 | Lack of power, energy (`lack_of_power`, Gotterdammerung) | none | none | - | gap |
+| A60 | Lack of power, energy (`lack_of_power`, Gotterdammerung) | live | wake | `country_watch.py`: `energy_ratio` daily -> wake under 100% and when it clears; energy on the Factories line | covered (live check open, #935) |
 | A61 | Faction can pick a goal (`faction_can_select_goal`) | save | pull | `faction_detail.py` | partial |
 | A62 | Imports not fulfilled (`TRADE_IMPORT_UNFULFILLED`) | save | pull | trade routes `world_file.py:545` | partial |
 | A63 | Divisions without equipment (`DIVISION_NO_EQUIPMENT`) | live | push | weekly `equip` lines, INDEX "equipment short in the field" | covered |
 | A64 | Operative ready to recruit (`OPERATIVE_READY_TO_RECRUIT`) | live | note | `spy_page` `operative_slot` | partial |
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
-| A66 | Losing trains (`ALERT_LOSING_TRAINS`) | none | none | - | gap |
+| A66 | Losing trains (`ALERT_LOSING_TRAINS`) | live | wake | `country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops | covered (live check open: the stock counts the trains in use, #935) |
 | A67 | Diplomatic requests waiting (the request icon stack) | save | wake | `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a request made and answered between saves is never seen |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
@@ -154,7 +153,7 @@ run yet.
 | B13 | Focus completed | live | push | probe lines, `logtail` focus_complete | covered |
 | B14 | Research completed | live | push | state-line counter `techs` | covered |
 | B15 | Construction completed | live | push | state-line counters `built_*` | partial: no text test |
-| B16 | Division deployed / ship or wing delivered | none | none | - | gap |
+| B16 | Division deployed / ship or wing delivered | live | note | `country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises | partial: a note, not the popup's wake; wings delivered not read, #935 |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
 | B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
 | B19 | General gains a trait, promotion, ace born | live | note | `event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save) | partial |
@@ -199,7 +198,7 @@ run yet.
 | D1 | Owner and controller of any state | live | pull | `ctl` lines, `look view=now id=map`, `world_sight` | covered |
 | D2 | Terrain per province | files | pull | `mapdata`, `look view=state` | covered |
 | D3 | Rivers and strait crossings | files | pull | `rivers.py` in `odds` only | partial |
-| D4 | State modifiers (own states) | none | none | - | elsewhere |
+| D4 | State modifiers (own states) | save | push | `state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line "State modifiers since the previous save" (own and border states, every prompt) | partial: from the save, up to a month old (#824) |
 | D5 | State category, building slots (own) | save | pull | `production._state_line` | partial |
 | D6 | Cores and claims | save | pull | `diplomacy_claims.py` | partial |
 | D7 | Demilitarised zone | none | none | - | gap |
@@ -212,7 +211,7 @@ run yet.
 | D14 | Forts and coastal forts | live | pull | sights `fort`, `cfort` | covered |
 | D15 | Air superiority per strategic region (game's figure) | save | pull | `airsup.py` estimate | partial: not the game's number |
 | D16 | Naval dominance per sea region | live | wake | `an|navy|ctl` for watched regions only (`navy_page.py:315`) | partial |
-| D17 | Sea danger, mines, convoy routes | none | none | - | gap |
+| D17 | Sea danger, mines, convoy routes | live | push | `country_watch.py`: `convoy_threat`, `mine_threat` daily on the Factories line | partial: country-wide danger, not per sea region; convoy routes not read, #935 |
 | D18 | Radar coverage, AA | live | pull | building levels only | partial |
 | D19 | Enemy divisions spotted by recon, radar, allies | none | none | - | gap (sees less) |
 | D20 | Strategic bombing damage on our states | live | wake | daily `bomb` lines (`mod/.../llm_bridge_bombing.txt`), `bomb_alerts.BombWatch` via `responder.line_alerts`; sights `*_d` | covered (#829): wakes when a state's damage rises, names the state and the damaged buildings |
@@ -227,7 +226,7 @@ run yet.
 | E2 | Building levels: factories, dockyards, infra, air base, AA, radar, hub, rail, port, forts | live | pull | sights `civ` ... `port` | covered |
 | E3 | Bombing damage to those buildings (damaged levels) | live | pull | sights `civ_d` ... `radar_d` (`damaged_building_level@`), `world_sight._state_row` `damaged` | covered (#829) |
 | E4 | Fallout and nuke damage | none | none | - | elsewhere (nukes) |
-| E5 | State modifiers | none | none | - | elsewhere (state modifiers) |
+| E5 | State modifiers | save | pull | `state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line | partial: from the save, up to a month old (#824) |
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
 | E8 | State category and building slots of a foreign state | none | none | - | gap |
@@ -247,8 +246,8 @@ run yet.
 | F2 | Own divisions weak or low org now | live | pull | sights `own_weak`, `own_org` | covered |
 | F3 | Training and deployment queue | save | pull | `training_view.py` | partial |
 | F4 | Armies, army groups, commanders, orders | save | pull | `armies_view.py` | partial |
-| F5 | Planning bonus per army | none | none | `avg_unit_planning_ratio` (unit leader scope) | gap |
-| F6 | Average entrenchment, combat progress, acclimatisation per army | none | none | `avg_unit_entrenchment_ratio`, `avg_combat_status`, `avg_units_acclimation@` | gap |
+| F5 | Planning bonus per army | live | push | `army_cards.py`: mod `llm_bridge_armies_live.txt` (on_daily, every army leader) -> view `army_cards`; the war block of every prompt names each army in combat with its planning | covered (live check open, #838) |
+| F6 | Average entrenchment, combat progress, acclimatisation per army | live | push | `army_cards.py` as F5: entrenchment, combat progress (attack/defence), acclimatisation in view `army_cards`; entrenchment and combat progress in the war block | covered (live check open, #838) |
 | F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: monthly |
 | F8 | Battles in progress | save | pull | `battles.py` | partial: monthly |
 | F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial |
@@ -263,7 +262,7 @@ run yet.
 | F18 | Ships lost | live | wake | `an|navy|lost` | covered |
 | F19 | Convoys sunk | save | wake | `navy_page` `convoy_losses` | partial |
 | F20 | Enemy fleets spotted | save | pull | `air_navy` spotted | partial |
-| F21 | Mines | none | none | - | gap |
+| F21 | Mines | live | push | `country_watch.py`: `has_mined` ours on each enemy's coast and each enemy's on ours, at-least ladders, on the Factories line | partial: per country in steps, not per sea region, #935 |
 | F22 | Trucks have / wanted | save | pull | supply view | partial |
 | F23 | Trains have / wanted | save | pull | stock only | partial |
 | F24 | Supply hubs, out-of-supply divisions | save | pull | supply view | partial |
@@ -275,22 +274,22 @@ run yet.
 |---|---|---|---|---|---|
 | G1 | Ruling party, popularities, elections | save | pull | `world_full.read_politics` | partial |
 | G2 | Laws in force | save | pull | `read_politics` | partial |
-| G3 | Laws that can be taken, with costs | files | none | refusals at order time only | gap |
+| G3 | Laws that can be taken, with costs | live | pull | `picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs | covered (live check open, #851; costs are base costs, no cost_factor) |
 | G4 | Advisors hired, with traits | save | pull | `leader_info.py` | partial |
-| G5 | Advisors that can be hired, with costs | files | none | count only | gap |
+| G5 | Advisors that can be hired, with costs | live | pull | `picks.py` view `picks`: advisors by slot with cost, traits and state | covered (live check open, #851; costs are base costs, no cost_factor) |
 | G6 | National spirits, effects, days left | save | pull | `spirits.py` | partial |
 | G7 | Country leader and traits | save | pull | `leader_info.py` | partial |
 | G8 | Balance of power value, range, trend | live | wake | probe, `dlc_page` | covered |
-| G9 | Country modifier totals (tooltip sums) | none | none | - | gap |
+| G9 | Country modifier totals (tooltip sums) | live | pull | `country_screens.py`: mod `llm_bridge_screens_live.txt` (`modifier@` by category, daily) -> view `modifiers` | covered (live check open, #847) |
 | G10 | Focus current, progress, days left | live | push | probe, `decisions.py:847` | partial: no text test |
 | G11 | Focus tree, exclusives, bypass, rewards | files | pull | `focus_info.py`, `focus_bypass.py` | covered |
 | G12 | Continuous focuses | live | pull | surface probe | partial: no text test |
 | G13 | Decisions available now with cost | live | pull | `surface_page.py` | covered |
 | G14 | Timed decisions and missions, days left | save | wake | `missions.py`, `dlc_page` | partial |
 | G15 | Research slots and progress | live | push | probe, `rslots` | covered |
-| G16 | Research days left | none | none | points only | gap |
+| G16 | Research days left | save | push | `country_screens.py` view `research_slots`; brief line with days left per slot | partial: from the save, an estimate at the save's points a day |
 | G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py`, `read_doctrines` | partial |
-| G18 | Officer corps spirits | none | none | - | gap |
+| G18 | Officer corps spirits | live | pull | `country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks` | partial: doctrines and mastery from the save |
 | G19 | Generals and admirals with traits | save | pull | `officer_view.py` | partial |
 | G20 | Production lines, efficiency, output, licences | save | pull | `production.py` | partial |
 | G21 | Stockpile and equipment needed | live | push | weekly `equip` | covered |
@@ -300,7 +299,7 @@ run yet.
 | G25 | MIOs: size, funds, traits | save | pull | `mio.py` | partial |
 | G26 | Special projects, scientists | save | pull | `projects_raids.py` | partial |
 | G27 | Construction queue and progress | save | pull | `production.py:152` | partial |
-| G28 | Energy and coal (Gotterdammerung) | none | none | - | gap |
+| G28 | Energy and coal (Gotterdammerung) | live | push | `country_watch.py`: `energy_ratio`, `resource@coal`, `resource_produced@coal` daily on the Factories line | covered (live check open, #935) |
 | G29 | Opinion and its modifiers | save | pull | `world_extras_view.py` opinions | partial |
 | G30 | Guarantees, NAP, access, lend-lease of any country | live | push | `diplo` lines, world news; save `public` view | covered |
 | G31 | Docking rights, licences, embargoes | save | pull | `world_public.py:45-51` | partial |
@@ -309,7 +308,7 @@ run yet.
 | G34 | Justification days left | none | none | not in the save | gap |
 | G35 | Puppets, autonomy | live | wake | `dlc` autonomy | covered |
 | G36 | Collaboration government | save | pull | `dlc/occupation.md` | partial |
-| G37 | Attaches sent and received | none | none | - | gap |
+| G37 | Attaches sent and received | live | note | `country_screens.py`: `has_attache_from` both ways, daily -> view `attaches`; a chat note when one arrives or goes | covered (live check open, #847) |
 | G38 | Wars, participants | live | push | war ledger | covered |
 | G39 | War score and its parts | save | pull | `world_full._war_item` | partial |
 | G40 | Surrender progress, own and enemies | live | push | `surr`, INDEX strip | covered |
@@ -320,7 +319,7 @@ run yet.
 | G45 | Occupation laws, resistance, garrisons | save | pull | `world_full.py:1184` | partial |
 | G46 | Government in exile | live | wake | `dlc` exile lines | covered |
 | G47 | Statistics: casualties by war and enemy | save | pull | war casualties | partial |
-| G48 | Statistics: production and losses compared | none | none | - | gap |
+| G48 | Statistics: production and losses compared | live | pull | `country_watch.py` view `production_totals` (`total_equipment_produced_*`, weekly) | partial: own production totals; losses are the casualty rows, no comparison with others, #935 |
 | G49 | Game rules and difficulty | save | pull | `game_rules_info.py` | covered |
 
 ## Where the model sees more than a human
@@ -344,16 +343,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 15 | 31 | 21 | 0 |
-| B Notifications | 30 | 20 | 8 | 1 | 1 |
+| A Alert strip | 67 | 18 | 34 | 15 | 0 |
+| B Notifications | 30 | 20 | 9 | 0 | 1 |
 | C Top bar | 17 | 12 | 3 | 2 | 0 |
-| D Map, own | 22 | 8 | 9 | 4 | 1 |
-| E Foreign states | 15 | 9 | 2 | 2 | 2 |
-| F Units, air, navy, logistics | 25 | 2 | 18 | 5 | 0 |
-| G Screens | 49 | 12 | 28 | 9 | 0 |
-| **All** | **225** | **78** | **99** | **44** | **4** |
+| D Map, own | 22 | 8 | 11 | 3 | 0 |
+| E Foreign states | 15 | 9 | 3 | 2 | 1 |
+| F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
+| G Screens | 49 | 17 | 31 | 1 | 0 |
+| **All** | **225** | **88** | **110** | **25** | **2** |
 
-Sensed at all: 184 of 225. Reaching the model at all: 180. Pushed or waking: 89.
+Sensed at all: 203 of 225. Reaching the model at all: 201. Pushed or waking: 101.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
