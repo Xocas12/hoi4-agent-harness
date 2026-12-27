@@ -52,7 +52,8 @@ def test_there_are_68_kinds_and_every_one_is_a_tool():
     # #1028: answer_request: 68. #1089: set_research: 69. #1075: run_agency, hire_operative,
     # dismiss_operative, set_operative_mission, run_decryption: 74.
     # #1076: prepare_operation, crew_operation, launch_operation, cancel_operation: 78.
-    assert len(tools.kinds(include_refused=True)) == 78
+    # #1164: set_idea_slot, clear_idea_slot, check_office_slot (a mod's idea-held offices): 81.
+    assert len(tools.kinds(include_refused=True)) == 81
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

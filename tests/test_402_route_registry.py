@@ -57,6 +57,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     expected["start_special_project"] = ["Hidden", live_routes.HIDDEN["start_special_project"].reason]
     # #1075: carried only by the command DLL's intelligence route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in spycmd.ORDERS})
+    # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
+    expected.update({k: ["Hidden", "no live route yet"]
+                     for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that
