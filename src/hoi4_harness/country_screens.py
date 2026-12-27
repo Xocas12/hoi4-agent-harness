@@ -1,0 +1,485 @@
+"""Four screens a player reads that never reached the model (#847): the modifier totals the country
+tooltips break down, the days left on each research slot, the officer corps, and the attaches.
+
+* ``modifiers`` (live): the totals of the country modifiers a player reads on the top bar's and the
+  economy and army screens' tooltips (political power gain, stability, war support, consumer goods,
+  construction speed, factory output and efficiency, research speed, conscription, the army's and
+  the air and naval modifiers...), by category. The mod reads each with the country dynamic
+  variable ``modifier@<token>`` (``dynamic_variables_documentation.md``; every token is listed in
+  ``modifiers_documentation.md``) and logs one ``cmod`` line per category once a game day.
+* ``research_slots`` (save): each slot's technology with the days left. The save gives the slot's
+  ``points_factor`` (the daily research points at the save's speed: measured on two autosaves 30
+  days apart, 12-27, the points grew by 30 x the factor within a few percent) and the
+  technology's ``research_points`` so far; its cost is ``research_cost`` x ``BASE_TECH_COST``
+  (110, ``common/defines/00_defines.lua``; a researched technology holds exactly that many points).
+  So the days left are an estimate at the save's speed, as the screen's are at today's.
+* ``officer_corps``: the army, navy and air experience (live from the mod's ``xp`` line, the daily
+  gain from the save's ``experience_status``), the grand doctrines with each sub-doctrine track's
+  mastery (the save's ``doctrine`` block, ``world_full.read_doctrines``), and the officer-corps
+  spirits held (the ideas of the ``army_spirit``, ``navy_spirit`` and ``air_spirit`` categories of
+  ``common/idea_tags`` in ``politics.ideas``) with what each does.
+* ``attaches`` (live): the attaches the country has sent and received. The save does not hold them;
+  the mod asks ``has_attache_from`` (``triggers_documentation.md:3286``) of every other country.
+
+Another country's tooltips and officer corps are on none of a player's screens: these views are the
+country's own. The brief (``@hooks.government``) carries the research slots with days left and the
+experience pools.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import threading
+
+from . import hooks
+from . import savescan as S
+
+#: The modifiers the ``cmod`` lines carry, by the category a player finds them under. Each token is
+#: in the 1.20 ``documentation/modifiers_documentation.md`` (checked by test_847 with the install).
+MODIFIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("politics", ("political_power_gain", "political_power_factor", "stability_factor",
+                  "stability_weekly", "war_support_factor", "war_support_weekly",
+                  "party_popularity_stability_factor", "drift_defence_factor", "command_power_gain",
+                  "command_power_gain_mult", "max_command_power", "justify_war_goal_time")),
+    ("economy", ("consumer_goods_factor", "production_speed_buildings_factor",
+                 "industrial_capacity_factory", "industrial_capacity_dockyard",
+                 "production_factory_max_efficiency_factor", "production_factory_efficiency_gain_factor",
+                 "production_factory_start_efficiency_factor", "line_change_production_efficiency_factor",
+                 "local_resources_factor", "min_export", "trade_opinion_factor", "research_speed_factor",
+                 "global_building_slots_factor")),
+    ("manpower", ("conscription", "conscription_factor", "monthly_population", "weekly_manpower",
+                  "recruitable_population_factor", "training_time_factor")),
+    ("army", ("army_org_factor", "army_morale_factor", "army_attack_factor", "army_defence_factor",
+              "army_core_attack_factor", "army_core_defence_factor", "army_speed_factor",
+              "supply_consumption_factor", "attrition", "max_planning", "planning_speed",
+              "land_reinforce_rate", "experience_gain_army")),
+    ("air_navy", ("air_superiority_efficiency", "air_attack_factor", "experience_gain_air",
+                  "naval_damage_factor", "navy_org_factor", "naval_speed_factor", "experience_gain_navy")),
+    ("occupation", ("resistance_growth", "compliance_growth")),
+)
+#: ``common/defines/00_defines.lua`` NTechnology BASE_TECH_COST (1.20).
+BASE_TECH_COST = 110
+#: The idea_tags types of the officer corps' spirits (common/idea_tags/00_idea.txt).
+SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
+XP = ("army", "navy", "air")
+
+EFFECT_FILE = "common/scripted_effects/llm_bridge_screens_live.txt"
+ON_ACTIONS_FILE = "common/on_actions/llm_bridge_screens_live_on_actions.txt"
+
+
+# --- the mod --------------------------------------------------------------------------------------
+
+
+def mod_texts() -> dict[str, str]:
+    """The committed mod files (relative to mod/llm_bridge), from MODIFIERS. test_847 checks the
+    committed copies are these."""
+    out = ["# GENERATED by src/hoi4_harness/country_screens.py (mod_texts). Do not edit by hand.",
+           "#",
+           "# The country screens a player reads, once a day for the player (#847): the modifier totals",
+           "# of the country tooltips by category (country dynamic variable modifier@<token>,",
+           "# documentation/dynamic_variables_documentation.md; every token is in",
+           "# modifiers_documentation.md),",
+           "# the army, navy and air experience (army_experience, navy_experience, air_experience), and",
+           "# the attaches sent and received (has_attache_from, triggers_documentation.md:3286, COUNTRY",
+           "# scope, targets include ROOT and PREV; every_other_country, effects_documentation.md:4057).",
+           "#",
+           "#   LLMB|v5|cmod|tag=GER|cat=politics|political_power_gain=0.250|stability_factor=0.150|...",
+           "#   LLMB|v5|xp|tag=GER|army=78.358|navy=33.065|air=500.000",
+           "#   LLMB|v5|att|tag=GER|to=ITA          (an attache of ours with ITA)",
+           "#   LLMB|v5|att|tag=GER|from=HUN        (HUN's attache with us)",
+           "#   LLMB|v5|scrend|tag=GER|n=9|date=...",
+           "#",
+           "# n counts the lines of the run (the reader keeps a run only when it saw all of them).",
+           "# Temp variables and log lines only: nothing here changes the game.",
+           "#",
+           "# VERIFY IN A LIVE GAME: the values match the tooltips (a modifier prints as the game stores",
+           "# it, 0.15 for +15%), and has_attache_from reads as the diplomacy screen shows.",
+           "",
+           "llm_bridge_emit_screens = {",
+           "\tset_temp_variable = { llmb_scr_n = 0 }"]
+    for category, tokens in MODIFIERS:
+        names = []
+        for i, token in enumerate(tokens):
+            out.append(f"\tset_temp_variable = {{ llmb_cm{i} = modifier@{token} }}")
+            names.append(f"{token}=[?llmb_cm{i}]")
+        out.append(f'\tlog = "LLMB|v5|cmod|tag=[THIS.GetTag]|cat={category}|' + "|".join(names) + '"')
+        out.append("\tadd_to_temp_variable = { llmb_scr_n = 1 }")
+    for pool in XP:
+        out.append(f"\tset_temp_variable = {{ llmb_xp_{pool} = {pool}_experience }}")
+    out.append('\tlog = "LLMB|v5|xp|tag=[THIS.GetTag]|' + "|".join(f"{p}=[?llmb_xp_{p}]" for p in XP) + '"')
+    out.append("\tadd_to_temp_variable = { llmb_scr_n = 1 }")
+    out += ["\tevery_other_country = {",
+            "\t\tlimit = { has_attache_from = ROOT }",
+            '\t\tlog = "LLMB|v5|att|tag=[ROOT.GetTag]|to=[THIS.GetTag]"',
+            "\t\tadd_to_temp_variable = { llmb_scr_n = 1 }",
+            "\t}",
+            "\tevery_other_country = {",
+            "\t\tlimit = { ROOT = { has_attache_from = PREV } }",
+            '\t\tlog = "LLMB|v5|att|tag=[ROOT.GetTag]|from=[THIS.GetTag]"',
+            "\t\tadd_to_temp_variable = { llmb_scr_n = 1 }",
+            "\t}",
+            '\tlog = "LLMB|v5|scrend|tag=[THIS.GetTag]|n=[?llmb_scr_n]|date=[GetDateText]"',
+            "}", ""]
+    on_actions = ["# GENERATED by src/hoi4_harness/country_screens.py (mod_texts). Do not edit by hand.",
+                  "#",
+                  "# The country screens, once a day for the player (#847). on_daily fires once per country",
+                  "# with ROOT that country (common/on_actions/_documentation.md:9); the guard keeps it to",
+                  "# the harness countries. A file of its own: on_actions blocks of the same hook in",
+                  "# several files all run.",
+                  "",
+                  "on_actions = {",
+                  "\ton_daily = {",
+                  "\t\teffect = {",
+                  "\t\t\tif = {",
+                  "\t\t\t\tlimit = { llm_bridge_is_harness = yes }",
+                  "\t\t\t\tllm_bridge_emit_screens = yes",
+                  "\t\t\t}",
+                  "\t\t}",
+                  "\t}",
+                  "}", ""]
+    return {EFFECT_FILE: "\n".join(out), ON_ACTIONS_FILE: "\n".join(on_actions)}
+
+
+# --- the live lines -------------------------------------------------------------------------------
+
+_LINE = re.compile(r"LLMB\|v5\|(cmod|xp|att|scrend)\|(.*)$")
+_STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{1,2})\.(?P<d>\d{1,2})")
+
+
+def parse_line(line: str) -> dict | None:
+    """One screens line as a dict with ``_line`` (cmod, xp, att, scrend), or None; a token the game
+    did not expand drops it."""
+    m = _LINE.search(line.rstrip("\r\n"))
+    if not m:
+        return None
+    out: dict = {}
+    for part in m.group(2).split("|"):
+        key, sep, value = part.partition("=")
+        if sep:
+            out[key] = value
+    if any("[" in v for v in out.values()):
+        return None
+    out["_line"] = m.group(1)
+    stamp = _STAMP.match(line)
+    if stamp:
+        out["_date"] = f"{int(stamp['y']):04d}-{int(stamp['m']):02d}-{int(stamp['d']):02d}"
+    return out
+
+
+def _float(raw) -> float | None:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+class Screens:
+    """The live screen lines of one country: the run being read and the last complete one."""
+
+    def __init__(self, tag: str):
+        self.tag = tag.upper()
+        self._rows: list[dict] = []
+        self.modifiers: dict[str, dict[str, float]] = {}
+        self.xp: dict[str, float] = {}
+        self.sent: list[str] = []
+        self.received: list[str] = []
+        self.date: str | None = None
+        self.runs = 0
+
+    def feed(self, row: dict) -> bool:
+        if row.get("tag", "").upper() != self.tag:
+            return False
+        if row["_line"] != "scrend":
+            self._rows.append(row)
+            return False
+        rows, self._rows = self._rows, []
+        try:
+            n = int(float(row.get("n", "")))
+        except ValueError:
+            return False
+        if n != len(rows):
+            return False
+        modifiers: dict[str, dict[str, float]] = {}
+        xp: dict[str, float] = {}
+        sent, received = [], []
+        for r in rows:
+            if r["_line"] == "cmod":
+                values = {k: _float(v) for k, v in r.items()
+                          if not k.startswith("_") and k not in ("tag", "cat")}
+                modifiers[r.get("cat", "?")] = {k: v for k, v in values.items() if v is not None}
+            elif r["_line"] == "xp":
+                xp = {p: v for p in XP if (v := _float(r.get(p))) is not None}
+            elif r["_line"] == "att":
+                if r.get("to"):
+                    sent.append(r["to"])
+                if r.get("from"):
+                    received.append(r["from"])
+        self.modifiers, self.xp = modifiers, xp
+        self.sent, self.received = sorted(set(sent)), sorted(set(received))
+        self.date = row.get("_date") or self.date
+        self.runs += 1
+        return True
+
+
+_STATES: dict[str, Screens] = {}
+_LOCK = threading.RLock()
+
+
+def screens_for(tag: str) -> Screens:
+    tag = tag.upper()
+    with _LOCK:
+        if tag not in _STATES:
+            _STATES[tag] = Screens(tag)
+        return _STATES[tag]
+
+
+def reset() -> None:
+    with _LOCK:
+        _STATES.clear()
+
+
+@hooks.news
+def news(line: str, tag: str) -> str | None:
+    """Gather the screens lines; an attache arriving or recalled is a note for the chat."""
+    if not any(f"LLMB|v5|{k}|" in line for k in ("cmod", "xp", "att", "scrend")):
+        return None
+    row = parse_line(line)
+    if row is None:
+        return None
+    with _LOCK:
+        screens = screens_for(str(tag))
+        before = (list(screens.sent), list(screens.received), screens.runs)
+        if not screens.feed(row) or not before[2]:
+            return None
+    notes = []
+    for label, was, now in (("sent an attache to", before[0], screens.sent),
+                            ("received an attache from", before[1], screens.received)):
+        if set(now) - set(was):
+            notes.append(f"you {label} {', '.join(sorted(set(now) - set(was)))}")
+        gone = set(was) - set(now)
+        if gone:
+            word = "your attache with" if label.startswith("sent") else "the attache of"
+            notes.append(f"{word} {', '.join(sorted(gone))} is gone")
+    return "; ".join(notes) or None
+
+
+# --- the save's half --------------------------------------------------------------------------------
+
+
+def _save_date(text: str) -> str | None:
+    m = re.search(r'(?m)^date="?(\d{4})\.(\d{1,2})\.(\d{1,2})', text[:4096])
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
+
+
+def research_slots(scan: S.SaveScan, index, tag: str) -> list[dict]:
+    """Each research slot as the screen shows it: the technology, its progress and the days left at
+    the save's speed; an empty slot as such."""
+    from .tech_view import tree
+
+    block = scan.country(tag, "technology") or {}
+    slots = block.get("slots") if isinstance(block.get("slots"), dict) else {}
+    entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
+    techs = S.cached(index, "tech_tree", tree) if index is not None else {}
+    out = []
+    for tech, raw in slots.items():
+        for one in S.items(raw) if not isinstance(raw, dict) or "_items" in raw else [raw]:
+            if not isinstance(one, dict):
+                continue
+            if tech == "empty":
+                out.append({"slot": "empty", "saved_points": round(S.num(one.get("points")), 1)})
+                continue
+            row: dict = {"technology": tech,
+                         "name": S.clean(S.name_of(index, tech, tech)) if index is not None else tech}
+            factor = S.num(one.get("points_factor"))
+            done = S.num((entries.get(tech) or {}).get("research_points")) if isinstance(
+                entries.get(tech), dict) else 0.0
+            cost = (techs.get(tech) or {}).get("cost")
+            if factor > 0:
+                row["points_per_day"] = round(factor, 2)
+            if cost:
+                total = float(cost) * BASE_TECH_COST
+                row["progress_pct"] = round(100 * min(1.0, done / total)) if total else None
+                if factor > 0:
+                    row["days_left"] = max(0, math.ceil((total - done) / factor))
+            out.append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
+def _doctrines(scan: S.SaveScan, index, tag: str) -> list[dict]:
+    from .world_full import read_doctrines
+
+    try:
+        position = scan.order().index(tag) + 1
+    except ValueError:
+        return []
+    out = []
+    for folder in read_doctrines(scan.top("doctrine"), position):
+        name = str(folder.get("doctrine") or "")
+        out.append({"folder": folder.get("folder"), "grand_doctrine": S.clean(S.name_of(index, name, name))
+                    if index is not None else name,
+                    "tracks": [{"sub_doctrine": S.clean(S.name_of(index, str(t["sub_doctrine"]),
+                                                                    str(t["sub_doctrine"])))
+                                if index is not None else t["sub_doctrine"],
+                                "mastery": t["mastery"], "rewards": t["rewards"]} for t in folder["tracks"]]})
+    return out
+
+
+def _spirit_categories(index) -> dict[str, str]:
+    """idea category -> its idea_tags type, for the officer corps' categories."""
+    def build(index):
+        out: dict[str, str] = {}
+        for path in S.files(index, "common/idea_tags"):
+            text = S.read(path)
+            for m in re.finditer(r"(?ms)^\t(\w+)\s*=\s*\{(.*?)^\t\}", text):
+                kind = re.search(r"\btype\s*=\s*(\w+)", m.group(2))
+                if kind and kind.group(1) in SPIRIT_TYPES:
+                    out[m.group(1)] = kind.group(1)
+        return out
+
+    return S.cached(index, "officer_spirit_categories", build) if index is not None else {}
+
+
+def officer_spirits(scan: S.SaveScan, index, tag: str) -> list[dict]:
+    """The officer-corps spirits the country holds, with their slot and what they do."""
+    from .spirits import _ideas
+
+    politics = scan.country(tag, "politics") or {}
+    held = [str(i) for i in S.items(politics.get("ideas")) if isinstance(i, str)]
+    if index is None:
+        return []
+    ideas = S.cached(index, "spirit_ideas", _ideas)
+    kinds = _spirit_categories(index)
+    out = []
+    for ident in held:
+        idea = ideas.get(ident)
+        if idea is None or idea.category not in kinds:
+            continue
+        out.append({"spirit": S.clean(S.name_of(index, ident, ident)), "id": ident,
+                    "slot": idea.category, "corps": kinds[idea.category].replace("_spirit", ""),
+                    "effects": idea.effects or "(see its tooltip: no modifier lines in common/ideas)"})
+    return out
+
+
+def _experience_status(scan: S.SaveScan, tag: str) -> dict:
+    return scan.country(tag, "experience_status") or {}
+
+
+def experience(scan: S.SaveScan | None, tag: str) -> dict:
+    """The three pools: live when a line has come, with the save's daily gain."""
+    live = screens_for(tag)
+    status = _experience_status(scan, tag) if scan is not None and scan.text else {}
+    out: dict = {}
+    for pool in XP:
+        row: dict = {}
+        if pool in live.xp:
+            row["now"] = round(live.xp[pool], 1)
+        elif status.get(f"{pool}_experience") is not None:
+            row["now"] = round(S.num(status.get(f"{pool}_experience")), 1)
+        if status.get(f"{pool}_experience_daily") is not None:
+            row["per_day"] = round(S.num(status.get(f"{pool}_experience_daily")), 2)
+        if row:
+            out[pool] = row
+    return out
+
+
+# --- the views ------------------------------------------------------------------------------------
+
+
+def _other(ident: str | None, me: str) -> bool:
+    return bool(ident) and len(ident.strip()) == 3 and ident.strip().isupper() and ident.strip() != me
+
+
+@hooks.view("modifiers", "your country's modifier totals as its tooltips sum them, live: politics "
+                         "(PP gain, stability, war support, command power), economy (consumer goods, "
+                         "construction, factory output and efficiency, research speed), manpower, army, "
+                         "air and navy, occupation; id=category")
+def modifiers_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    me = str(ctx.tag).upper()
+    if _other(ident, me):
+        return {"error": "another country's modifier totals are on none of your screens"}
+    live = screens_for(me)
+    if not live.runs:
+        return {"view": "modifiers", "country": me,
+                "note": "no live modifier line has arrived yet (they come once a game day while the "
+                        "game runs)"}
+    cats = live.modifiers
+    if ident and ident.strip().lower() in cats:
+        cats = {ident.strip().lower(): cats[ident.strip().lower()]}
+    elif ident:
+        return {"error": f"no category {ident!r}: {', '.join(c for c, _t in MODIFIERS)}"}
+    shown = {c: {k: v for k, v in values.items() if v} for c, values in cats.items()}
+    return {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
+            "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
+                    "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
+                    "are left out. Which idea gives what: view spirits."}
+
+
+@hooks.view("research_slots", "your research slots: each technology with its progress, points a day "
+                              "and the days left at the save's speed, and empty slots")
+def research_slots_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    me = str(ctx.tag).upper()
+    if _other(ident, me):
+        return {"error": "another country's research slots are its research view, as far as your "
+                         "intel shows (view research id=TAG)"}
+    scan = S.of(ctx)
+    if not scan.text:
+        return {"error": "no save has been read yet (the game autosaves monthly)"}
+    return {"view": "research_slots", "country": me, "save_date": _save_date(scan.text),
+            "slots": research_slots(scan, ctx.index, me),
+            "note": "days_left: (cost - points so far) / points a day at the save's research speed; a "
+                    "bonus applied since changes it"}
+
+
+@hooks.view("officer_corps", "your officer corps: army, navy and air experience (live) with the daily "
+                             "gain, grand doctrines and sub-doctrine mastery, the officer-corps spirits "
+                             "held and what they do")
+def officer_corps_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    me = str(ctx.tag).upper()
+    if _other(ident, me):
+        return {"error": "another country's officer corps is on none of your screens"}
+    scan = S.of(ctx)
+    live = screens_for(me)
+    out: dict = {"view": "officer_corps", "country": me, "experience": experience(scan, me)}
+    if live.runs:
+        out["experience_live_as_of"] = live.date
+    if scan.text:
+        out["save_date"] = _save_date(scan.text)
+        out["doctrines"] = _doctrines(scan, ctx.index, me)
+        out["spirits"] = officer_spirits(scan, ctx.index, me)
+    out["note"] = ("experience buys doctrines and officer-corps spirits; mastery grows on each "
+                   "sub-doctrine track and unlocks its rewards. Generals and admirals: view officers.")
+    return out
+
+
+@hooks.view("attaches", "the attaches you have sent and the ones other countries have sent you, live")
+def attaches_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    me = str(ctx.tag).upper()
+    live = screens_for(me)
+    if not live.runs:
+        return {"view": "attaches", "country": me,
+                "note": "no live attache line has arrived yet (they come once a game day while the "
+                        "game runs); the save does not hold attaches"}
+    return {"view": "attaches", "country": me, "live_as_of": live.date,
+            "sent_to": live.sent, "received_from": live.received}
+
+
+@hooks.government
+def brief_lines(ctx) -> list[str]:
+    """The research slots with days left and the experience pools, for the header."""
+    me = str(ctx.tag).upper()
+    scan = S.of(ctx)
+    if not scan.text:
+        return []
+    lines = []
+    slots = research_slots(scan, ctx.index, me)
+    if slots:
+        parts = [f"{s['technology']} {s['days_left']}d" if "days_left" in s
+                 else (s["technology"] if "technology" in s else "empty") for s in slots]
+        lines.append("- research slots: " + ", ".join(parts) + " (view research_slots)")
+    pools = experience(scan, me)
+    if pools:
+        lines.append("- experience: " + ", ".join(
+            f"{p} {v.get('now', '?')}" + (f" (+{v['per_day']}/day)" if v.get("per_day") else "")
+            for p, v in pools.items()) + " (view officer_corps)")
+    return lines
