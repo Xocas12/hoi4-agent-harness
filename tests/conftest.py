@@ -237,6 +237,16 @@ def _no_real_display(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_playset_text_left_over():
+    """The playset the model's texts are fitted to is process-wide (playset_text.use, #1159)."""
+    from hoi4_harness import playset_text
+
+    playset_text.use(None)
+    yield
+    playset_text.use(None)
+
+
+@pytest.fixture(autouse=True)
 def _own_harness_home(monkeypatch, tmp_path_factory):
     """Nothing in a test may touch the real ~/.hoi4-harness (setup.json, players.json, chat)."""
     home = tmp_path_factory.mktemp("harness-home")

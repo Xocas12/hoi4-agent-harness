@@ -72,6 +72,7 @@ from . import (
     person_requests,
     plan_commit,
     plan_readback,
+    playset_text,
     prelook,
     reflexes,
     rules_diff,
@@ -700,6 +701,7 @@ class Responder:
         self.plan = plan or {"rules": []}
         self.channel, self.mod_dir = channel, Path(mod_dir) if mod_dir else None
         self.sight, self.news = sight, news
+        playset_text.use(self._playset())
         self.delivery = delivery or baked.Delivery(self.tag, run_dir=self.run_dir)
         self.typing = typing or Typing()
         self.feed = feed or AlertFeed()
@@ -986,6 +988,14 @@ class Responder:
             name = None
         return label(name or baked.PLAYSET["names"].get(tag), tag)
 
+    def _playset(self):
+        """The game's playset, from the channel's index or the news's; None when neither has one."""
+        for index in (getattr(self.channel, "index", None),
+                      getattr(getattr(self.news, "events", None), "index", None)):
+            if getattr(index, "playset", None) is not None:
+                return index.playset
+        return None
+
     def _game_text(self) -> str:
         """``Hearts of Iron IV 1.20``, and the mod when the playset has one."""
         mod = baked.PLAYSET.get("mod")
@@ -1122,7 +1132,7 @@ class Responder:
             extra = f"\n\n{who}" + extra
         brief = brief_block(self.brief)
         extra += f"\n\n{brief}" if brief else ""
-        return common + body + extra
+        return playset_text.fit(common + body) + extra       # the person's own words stay as they are
 
     def _write_system(self, role: str) -> Path:
         path = self.run_dir / f"system_{self.tag}_{role}.md"
@@ -2112,7 +2122,13 @@ class Responder:
                 raw = read_names(game_dir)
             parties = getattr(self, "_history_parties", None)
             if parties is None:
-                parties = world_news.history_parties(game_dir)
+                playset = playset_text.current().playset
+                if getattr(playset, "mods", None):
+                    from .playset_names import start_parties
+
+                    parties = start_parties(playset)
+                else:
+                    parties = world_news.history_parties(game_dir)
                 if game_dir is not None:
                     self._history_parties = parties
             names = world_news.tag_names(raw or {}, parties, public)
@@ -2533,7 +2549,8 @@ class Responder:
         parts = []
         for w in hit[:2]:
             name = (names.get(w.against) or game_names.get(w.against)
-                    or _WAR_NAMES.get(w.against) or w.against).lower()
+                    or (not playset_text.current().conversion and _WAR_NAMES.get(w.against))
+                    or w.against).lower()
             bits = [f"at war with {name}" + (f" since {w.since[:7]}" if w.since else "")]
             if w.enemy_divisions:
                 bits.append(f"{w.enemy_divisions} enemy divisions known to {self.tag} intel")

@@ -66,7 +66,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 
-from . import game_calendar
+from . import game_calendar, playset_text
 from .loctext import strip_codes
 from .war_ledger import MAJORS, ago
 
@@ -373,14 +373,15 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
         return Item(day, "war", f"war: {tag} capitulated", R_WAR_MAJOR if _major(tag) else R_FACTION,
                     f"cap|{tag}", (tag,))
     title = _title(events, ident, tag)
-    if ident == "news.289":
+    ours = not playset_text.current().conversion     # a conversion's news.N is its own event
+    if ours and ident == "news.289":
         words = (NEWS_289_MINE if tag == me else {}).get(n) or NEWS_289.get(n, NEWS_289[4])
         text = words.format(t=tag) + f" (news.289{': ' + repr(title) if title else ''})"
         # Options 2 and 4 are a join that touches neither the country nor its friends. The line's
         # country is whoever answered first (see below), so only the harness country's own counts.
         rank = R_FACTION if n in (1, 3, 5) and tag == me else R_TREATY
         return Item(day, "faction", text, rank, f"ev|{ident}|{tag}|{day}", (tag,))
-    if ident in FACTION_JOIN_NEWS:
+    if ours and ident in FACTION_JOIN_NEWS:
         joiner, leader = FACTION_JOIN_NEWS[ident]
         return Item(day, "faction", f"{_who(joiner, me)} joined {_whose(leader, me)} faction ({ident})",
                     _faction_rank(me, joiner, leader), f"join|{joiner}|{leader}", (joiner, leader))

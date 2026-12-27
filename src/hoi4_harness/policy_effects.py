@@ -560,6 +560,15 @@ GUARANTEE_RULES = ("world tension at least the guarantor's guarantee_tension (it
                    "can_guarantee_other_ideologies (democracies in vanilla)",
                    f"the political power price ({GUARANTEE_COST} for each guarantee held plus this "
                    "one)", "not at war with the target and not guaranteeing it already")
+
+
+def guarantee_refused() -> str:
+    """Why the game's guard refused a guarantee, in the playset's terms (#673, #1159)."""
+    from .playset_text import fit
+
+    return fit("the game's guard said no; a guarantee needs " + "; ".join(GUARANTEE_RULES))
+
+
 #: The committed mod file with the two shared effects (guarantee_text): every guarantee leaf of
 #: the live op calls them, so the price costs each per-country op file a few bytes a target, not
 #: the whole count (the op files have a 12 MB budget, test_349_mod_static).

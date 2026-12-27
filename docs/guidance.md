@@ -77,6 +77,13 @@ the model may ignore it.
   measured on 2026-12-27, 16 came out as conversions, KaiserreduX, Kaiserreich, The New Order, Old
   World Blues, Millennium Dawn and The Road to 56 among them. A mod known only by name is treated as
   a conversion.
+
+  The other play-ai texts (system prompts, tool descriptions, `reference/`) go through
+  `playset_text.py`, by the same three kinds: a vanilla sentence is left out in a conversion and
+  marked as the base game's with a small mod, and a price or time from `common/defines` is the
+  playset's own. A vanilla game's texts are not touched. A new sentence that states a vanilla fact
+  goes into its `FACTS` table; `tests/test_1159_play_ai_vanilla_facts.py` fails when an entry no
+  longer matches the text it is for.
 - **DLC.** Text between `[[dlc Name]]` and `[[/dlc]]` is left out when the running game lacks that
   DLC. When the harness cannot tell, the text stays with a note saying which DLC it needs.
 - **Claude Code.** `.claude/skills/hoi4-strategy` is generated from the same files:
