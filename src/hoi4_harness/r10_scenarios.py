@@ -165,7 +165,9 @@ SCENARIOS: dict[str, Scenario] = {
 def launch_args(sc: Scenario, *, me: str, save_name: str, rig: Path, dll: str) -> list[str]:
     args = ["hoi4-harness", "play-ai", "--me", me, "--ai", sc.llm, "--new", "--start", sc.start,
             "--clock", "harness", "--command-dll", dll, "--continue-save", save_name,
-            "--user-dir", str(Path(rig) / "user"), "--hook-docs"]
+            "--user-dir", str(Path(rig) / "user"), "--hook-docs",
+            # named, not play-ai's default (commander,micro=ai): the scenarios ran with commander
+            "--control", "commander"]
     if sc.vanilla:
         args.append("--vanilla")
     return args

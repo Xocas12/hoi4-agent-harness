@@ -120,6 +120,7 @@ class HOI4Env:
         """The read-only tools this run can answer: the playset's (mod context) and the
         world's (a save observer)."""
         out = set(PLAYSET_QUERIES) if self.queries_enabled else set()
+        out.add("read_guide")
         if self.events is not None:
             out.add("read_event")
         if self.world is not None:
@@ -164,6 +165,8 @@ class HOI4Env:
             return ActionResult(ok=False, action=call.name, call_id=call.call_id, message=message,
                                 error_kind="unsupported")
 
+        if call.name == "read_guide":
+            return self._read_guide(call)
         if call.name == "inspect_world":
             if self.world is None:
                 return fail("this run has no save observer (observe_world is off)")
@@ -204,6 +207,24 @@ class HOI4Env:
                                             "this playset adds.", error_kind="invalid_args")
         return ActionResult(ok=True, action=call.name, call_id=call.call_id,
                             message=json.dumps(data, sort_keys=True, ensure_ascii=False))
+
+    def _read_guide(self, call: ActionCall) -> ActionResult:
+        """``read_guide``: the play guide's sections, without advice about DLCs that are off."""
+        from . import guidance
+        from .guidance.scope import of as scope_of
+
+        problem = registry.check(call, QUERY_ACTIONS)
+        if problem is not None:
+            return problem
+        playset = self.index.playset if self.index is not None else None
+        data = guidance.read_guide(
+            call.arguments.get("level"), call.arguments.get("section"),
+            dlcs=playset.dlcs if playset is not None else None, default=self.config.guide_level,
+            scope=scope_of(playset))
+        ok = "error" not in data
+        return ActionResult(ok=ok, action=call.name, call_id=call.call_id,
+                            message=json.dumps(data, sort_keys=True, ensure_ascii=False),
+                            error_kind=None if ok else "invalid_args")
 
     def _designers(self, call: ActionCall, fail) -> ActionResult:
         """``list_designs`` (the country's designs, from the newest save) and

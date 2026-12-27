@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 DEFAULT_BUDGET_TOKENS = 3000
@@ -274,12 +274,27 @@ def fit(chosen, budget_tokens: int | None = DEFAULT_BUDGET_TOKENS,
     return out
 
 
+def _play_guide(skill: Skill, config, index) -> Skill:
+    """The shipped strategy skill as this run may have it: its file is written for vanilla and for
+    Claude Code, so a run gets the index for its own playset and tools instead."""
+    if skill.name.lower() != STRATEGY_SKILL or skill.source != "repo":
+        return skill
+    from . import guidance
+    from .guidance.scope import of
+
+    playset = index.playset if index is not None else None
+    level = getattr(config, "guide_level", guidance.DEFAULT_LEVEL)
+    return replace(skill, body=guidance.load(STRATEGY_PACK, level, playset.dlcs if playset else None,
+                                             of(playset)))
+
+
 def skills_section(config, index=None, repo: Path | None = None) -> str:
     """The text ``system_for`` adds to the prompt for this config; empty when no skill applies."""
     mods = index.playset.mods if index is not None else []
     skills = discover(getattr(config, "skills_dirs", ()) or (), mods, repo)
     explicit = list(getattr(config, "skills", ()) or ())
     chosen = select(skills, mods, getattr(config, "country", None), explicit)
+    chosen = [(_play_guide(skill, config, index), reason) for skill, reason in chosen]
     budget = getattr(config, "skill_tokens", DEFAULT_BUDGET_TOKENS)
     return fit(chosen, budget, getattr(config, "guidance", None)).prompt()
 

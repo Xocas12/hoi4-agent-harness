@@ -81,6 +81,8 @@ at `skill_tokens` (default 3000, about four characters to a token; a profile set
 does not fit is left out whole, and the next one still gets its chance. The prompt says which
 skills were included and which were left out for space, and `hoi4-harness skills list` shows
 the same. If you pass `--guidance rival+strategy`, `hoi4-strategy` is not added a second time.
+`hoi4-strategy` is an index too: its `SKILL.md` points at four level files beside it
+([guidance.md](guidance.md)).
 
 `--system-prompt` replaces the whole prompt, so it skips skills too.
 

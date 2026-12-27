@@ -12,6 +12,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .guidance import scope_note
+from .guidance.scope import VANILLA, Scope
+
 DIR = Path(__file__).parent / "guidance" / "playbooks"
 FRONT = re.compile(r"^---\n(.*?)\n---\n", re.S)
 
@@ -35,15 +38,23 @@ def load(tag: str | None) -> tuple[str, dict[str, str]]:
     return text.strip(), meta
 
 
-def section(tag: str | None, playset: str | None = None) -> str:
-    """The playbook as a system-prompt section, or "" (no playbook, or a mod: the openings are
-    vanilla's and a total conversion's country of the same tag is another country)."""
-    if playset and playset != "vanilla":
+def holds(tag: str | None, scope: Scope) -> bool:
+    """Whether vanilla's opening for ``tag`` still describes the country: not in a total conversion,
+    and not when a mod has its own start or focus tree for it."""
+    return scope.kind == "vanilla" or (scope.kind == "modded" and bool(tag)
+                                       and not scope.changes_country(tag))
+
+
+def section(tag: str | None, scope: Scope = VANILLA) -> str:
+    """The playbook as a system-prompt section, or "" (no playbook, or one that does not hold here)."""
+    if not holds(tag, scope):
         return ""
     text, _meta = load(tag)
     if not text:
         return ""
-    return (text + "\n\nThe playbook is a casual player's opening, not an order: when the brief "
+    return (text + ("\n\n" + scope_note(scope) if scope.kind == "modded" else "")
+            + "\n\nThe playbook is one casual player's opening for vanilla 1.20.2.1 only: an opinion, not an "
+            "order. When the brief "
             "shows the situation has moved (an early war, a lost front, a different ally), adapt "
             "it and say so in a note.")
 

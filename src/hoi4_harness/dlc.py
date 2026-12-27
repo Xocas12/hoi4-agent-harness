@@ -12,7 +12,8 @@ The active set is, in order of precedence:
 
 1. an explicit list (``Config.dlcs``, ``--dlc NAME`` repeated, ``--no-dlc`` for none): used as
    given, for tests and for asking "what if I had only these";
-2. what is installed (``<game dir>/dlc/<folder>/<file>.dlc``, key ``name``) minus what the
+2. what is installed (``<game dir>/dlc/<folder>/<file>.dlc``, key ``name``, and the DLCs the base
+   game carries for everyone under ``<game dir>/integrated_dlc``) minus what the
    launcher disabled (``disabled_dlcs`` in ``<user dir>/dlc_load.json``);
 3. unknown (``None``) when the game dir has no ``dlc/`` folder at all (a fixture, a partial
    copy): then nothing is filtered and every ``has_dlc`` stays "unknown", as before this module.
@@ -49,7 +50,7 @@ class Installed:
     def keys(self) -> set[str]:
         """Every spelling a ``disabled_dlcs`` entry may use for this DLC."""
         out = {self.name, self.folder, self.file, Path(self.file).stem, f"dlc/{self.folder}",
-               f"dlc/{self.folder}/{self.file}", self.pops_id}
+               f"dlc/{self.folder}/{self.file}", f"integrated_dlc/{self.folder}/{self.file}", self.pops_id}
         return {_norm(k) for k in out if k}
 
 
@@ -90,12 +91,18 @@ _POPS = re.compile(r'^\s*pops_id\s*=\s*"([^"]*)"', re.M)
 
 
 def read_installed(game_dir: Path) -> list[Installed] | None:
-    """The DLCs under ``<game dir>/dlc``, sorted by folder; None when there is no such folder."""
+    """The DLCs under ``<game dir>/dlc``, sorted by folder; None when there is no such folder.
+
+    ``integrated_dlc`` counts too (#1033): 1.20.2.1 ships Together for Victory, Death or Dishonor,
+    Waking the Tiger and Man the Guns there to every player, and leaves their ``dlc/`` folders
+    empty, so a scan of ``dlc/`` alone calls the ship designer absent."""
     root = Path(game_dir) / "dlc"
     if not root.is_dir():
         return None
     found = []
-    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+    folders = [p for base in (root, Path(game_dir) / "integrated_dlc") if base.is_dir()
+               for p in base.iterdir() if p.is_dir()]
+    for folder in sorted(folders, key=lambda p: p.name):
         for descriptor in sorted(folder.glob("*.dlc")):
             text = descriptor.read_text(encoding="utf-8-sig", errors="replace")
             name = _NAME.search(text)

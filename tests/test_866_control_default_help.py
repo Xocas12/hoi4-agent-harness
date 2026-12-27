@@ -20,4 +20,6 @@ def test_866_play_ai_and_baked_help_name_the_default_preset():
 
 def test_866_parse_docstring_matches_the_code():
     assert control_profile.parse(None).preset == control_profile.DEFAULT_PRESET == "commander"
-    assert "None (``commander``" in control_profile.parse.__doc__
+    # #1046: None is the default spec, commander with micro left to the AI
+    assert control_profile.DEFAULT_SPEC == "commander,micro=ai"
+    assert "None (:data:`DEFAULT_SPEC`)" in control_profile.parse.__doc__
