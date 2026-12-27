@@ -206,9 +206,21 @@ def _read(path: Path) -> tuple[str, list[Event]]:
     if hit and hit[0] == key:
         return hit[1], hit[2]
     text = path.read_text(encoding="utf-8-sig", errors="replace")
-    events = scan(text, path.name)
+    events = _events_of(path, text)
     _CACHE[str(path)] = (key, text, events)
     return text, events
+
+
+def _events_of(path: Path, text: str | None = None) -> list[Event]:
+    """:func:`scan` of the file at ``path``, from the disk cache when the file is unchanged
+    (#823: every start scanned every event file of the playset)."""
+    from . import gencache
+
+    def run():
+        body = text if text is not None else path.read_text(encoding="utf-8-sig", errors="replace")
+        return scan(body, path.name)
+
+    return gencache.of_file("event_scan", path, run, path.name)
 
 
 def _events(doc: _Doc):
@@ -247,10 +259,13 @@ def catalog(index) -> dict[str, Event]:
     out: dict[str, Event] = {}
     for path in files(index):
         try:
-            for event in _read(path)[1]:
+            for event in _events_of(path):
                 out[event.id] = event
         except (OSError, ValueError):
             continue
+    from . import gencache
+
+    gencache.flush()
     return out
 
 
@@ -371,6 +386,16 @@ def compose(text: str, answered, rows: dict[str, int]) -> tuple[str, int]:
     return patched, count
 
 
+def _compose_cached(path: Path, answered, rows: dict[str, int]) -> tuple[str, int]:
+    """:func:`compose` of the file at ``path`` through the disk cache (#823): a file nobody
+    answers composes alike for every country and every start, so only the files whose answers
+    changed are composed again."""
+    from . import gencache
+
+    return gencache.of_file("event_compose", path, lambda: compose(_read(path)[0], answered, rows),
+                            {k: sorted(v) for k, v in answered.items()}, rows)
+
+
 def header(tags) -> str:
     """The first line of a patched file: the AI countries whose answers are in it."""
     return f"{HEADER} tags={','.join(sorted(tags)) or '-'}\n"
@@ -396,15 +421,18 @@ def mod_files(index, answered, refused: list[str], tags=()) -> dict[str, str]:
     rows = gate_rows(index, refused)
     for path in files(index):
         try:
-            text, events = _read(path)
+            events = _events_of(path)
             mine = {e.id: answered[e.id] for e in events if e.id in answered}
-            patched, count = compose(text, mine, rows.get(f"events/{path.name}", {}))
+            patched, count = _compose_cached(path, mine, rows.get(f"events/{path.name}", {}))
         except (OSError, ValueError) as exc:
             refused.append(f"events: {path.name} could not be patched ({exc}); its events are "
                            "answered by the game's AI and not reported")
             continue
         if count:
             out[f"events/{path.name}"] = header(tags) + patched
+    from . import gencache
+
+    gencache.flush()
     return out
 
 

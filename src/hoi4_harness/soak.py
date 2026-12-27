@@ -446,6 +446,13 @@ class Soak:
                          f"days a second; at {rate['busy']['other_cores']:g}: "
                          f"{rate['busy']['days_per_s']:g}")
             lines += ["", line + "."]
+        from .startup_clock import TARGET_S, report_lines
+
+        starts = (report_lines([self.session / t.lower() for t in self.plan.ais])
+                  if self.session.is_dir() else [])
+        if starts:
+            # #823: process start to the chat open, each responder start of the session
+            lines += ["", f"## Responder starts (target {TARGET_S:g} s)", ""] + [f"- {x}" for x in starts]
         rep = speed5.report(self.session) if self.session.is_dir() else {}
         if rep:
             lines += ["", "## Speed 5", "", "```", speed5.text(rep).rstrip(), "```"]
