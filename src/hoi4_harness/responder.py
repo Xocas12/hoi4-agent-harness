@@ -1918,6 +1918,10 @@ class Responder:
             # the plan brief has the report
             if war and role not in ("plan", "goal_review") and hasattr(self, "_fronts"):
                 war = war_ledger.with_fronts(war, self._front_lines())
+            if war:                       # the army cards of the armies fighting now (#838)
+                from . import army_cards
+
+                war = war_ledger.with_fronts(war, army_cards.ledger_lines(self.tag))
             shown.append(war)
         # The World news (world_news.py): every prompt kind, not only the speak turn's (rehearsal
         # 5: GER's 6 speak turns in 3 years were the only ones that heard of other countries).
