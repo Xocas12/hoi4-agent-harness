@@ -39,7 +39,7 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `air` | AI runs wings and raids | missions by region, raids by country | - | - |
 | `fronts` | AI draws plans and moves armies | `front_intent`, `set_front_order`, `set_ai_posture` | - | - |
 | `micro` | no unit order | - | - | a front intent's move or pull back also orders the divisions one by one (DLL), with the front steering beside it; needs `fronts=steer` |
-| `timing` | no clock tool (the harness holds the clock while the LLM decides, or the person owns it) | - | - | `game_clock` (DLL; only when the harness owns the clock) |
+| `timing` | no clock tool (the harness holds the clock while the LLM decides, or the person owns it) | `game_clock` status and `set_speed` only: no pause (#854) | - | `game_clock` (DLL; only when the harness owns the clock and `pause` allows it) |
 
 A `-` is a level the code cannot honour today.
 
@@ -78,6 +78,34 @@ The old flags still work and are folded in:
 
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives
 are what the old flags gave.
+
+## Pausing: one setting (#854)
+
+Who may pause the game is one setting, `pause`, beside the levels. It covers both things that can
+stop the game: the harness's clock holds while an LLM country decides, and the LLM's own
+`game_clock` tool (with `timing`). Say it in the profile (`--control commander,pause=own`,
+`HOI4_CONTROL=pause=off`, `"pause": "own"` in the control file) or on the command line
+(`play-ai --pause own`, `baked --pause own`; `--clock-hold` is the older name of the same flag and
+wins over the profile, as `--pause` does).
+
+| `pause=` | the harness holds the clock | the LLM's `game_clock` |
+|---|---|---|
+| `auto` (the default) | with a person in the game: never. Unattended: as `urgent` | with a person in the game: not offered. Unattended: as `timing` says |
+| `off` | never | status and `set_speed` only (no pause, no resume) |
+| `urgent` | only for an urgent alert, capped (20 s) and on a budget (5% of the wall time), [speed5.md](speed5.md) | as `timing` says |
+| `own` | as `urgent`, but only for an urgent alert about the country itself: a war on it, a bomb on its own state, a landing in it, its core lost, its capitulation. An ally's or a third country's emergency still gets its urgent turn, with the game running | as `timing` says |
+| `all` (`pause`) | every planning turn and desk question; `slow` is the same at speed 1 | as `timing` says |
+
+`timing` then says what the LLM may do where `pause` lets it: `ai` no tool, `steer` status and
+`set_speed`, `command` pause and resume too. A person "in the game" is a person tag (`--me`,
+`--player`), whoever owns the clock: with `--clock harness` and `--me` (a rehearsal) the default
+holds nothing, so a rehearsal that wants the speed-5 holds says `--pause urgent`. Where a person
+owns the clock (`--clock player`, the default when a person plays) nothing of the harness can touch
+it, whatever `pause` says.
+
+`hoi4-harness control` prints the setting and what it means with and without a person
+(`--pause MODE` to try one; `--json` gives `pause` and `pausing`). The start log of each responder
+prints the same line for its own game.
 
 ## What the LLM sees
 

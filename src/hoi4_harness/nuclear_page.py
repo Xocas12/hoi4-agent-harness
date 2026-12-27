@@ -51,7 +51,7 @@ def detect(prev_ctx, ctx) -> list[A.Alert]:
                 + f": the save of {date} shows atomic fallout there ({nuclear.EFFECT_SHORT}; "
                 "fallout cuts defence, speed, dig-in and repairs there for 180-730 days)")
         out.append(A.Alert("nuke", A.URGENT if ours or ally else A.WAKE, me, text, date,
-                           f"nuke|fallout|{sid}"))
+                           f"nuke|fallout|{sid}", own=ours))
     return out
 
 
