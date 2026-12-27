@@ -1177,7 +1177,9 @@ def run(tag: str | None = None, chat_path: Path | None = None,
                   file=sys.stderr)
             return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
                               alive=windowing.Alive(), channel=start_channel(tag))
-    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
+    # names off the UI thread: the panel opens at once, tags until the playset is read
+    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais,
+                          session_dir=Path(pid_file).parent if pid_file else None, background=True)
     parent_alive = None
     if parent_pid:
         win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
@@ -1243,7 +1245,8 @@ def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
 
         try:
             window = ChatWindow(default_model(chat_path, spectate=spectate,
-                                              seen_name="overlay_seen.json", me=me, ais=ais))
+                                              seen_name="overlay_seen.json", me=me, ais=ais,
+                                              background=True))
         except tkinter.TclError as exc:
             print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
                   "in a terminal.", file=sys.stderr)

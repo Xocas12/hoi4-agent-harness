@@ -890,6 +890,10 @@ class Session:
         from .chat import GAME_DATE_FILE
 
         (self.dir / GAME_DATE_FILE).unlink(missing_ok=True)
+        # and the last game's country names (a cosmetic tag, an ideology) are not this game's
+        from .playset_names import LIVE_NAME
+
+        (self.dir / LIVE_NAME).unlink(missing_ok=True)
         env["HOI4_CHAT"] = str(self.chat)
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.

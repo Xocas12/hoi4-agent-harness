@@ -2057,7 +2057,15 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         me = None
     elif not me or not ais:
         try:
-            me, ais = play_session.ask_countries(load_countries(game_dir))
+            from . import paths, playset_names
+
+            # the countries as the playset the game will load names them (a mod's own RUS)
+            user = (Path(args.user_dir).resolve() if args.user_dir else None) or next(
+                (d for d in paths.game_dirs() if (d / "dlc_load.json").is_file()), None)
+            playset = playset_names.user_playset(game_dir, user)
+            if playset is not None and playset.mods:
+                print(f"Reading the country names of {playset.name} (the first time takes a while)...")
+            me, ais = play_session.ask_countries(load_countries(game_dir, playset))
         except EOFError:
             print("Cannot start: no countries given and no terminal to ask in: pass --me and --ai "
                   "(e.g. --me POL --ai GER)", file=sys.stderr)

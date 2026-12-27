@@ -25,6 +25,7 @@ each tension entry's ``date`` (the log is in save order, grouped by country, not
 from __future__ import annotations
 
 import functools
+import os
 import re
 import threading
 import time
@@ -632,6 +633,8 @@ def _playset_loc(playset) -> tuple[dict[str, str], dict[int, str]]:
         return _PLAYSET_LOC[key]
     names: dict[str, str] = {}
     states: dict[int, str] = {}
+    from_mods: set[str] = set()
+    base = os.path.normcase(os.path.abspath(playset.game_dir))
     files = [path for path in playset.layered("localisation", "*.yml")
              if "english" in path.as_posix().lower()]
     # a key defined twice keeps the last layer's text unless the earlier one sits in replace/
@@ -641,6 +644,7 @@ def _playset_loc(playset) -> tuple[dict[str, str], dict[int, str]]:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
+        modded = not os.path.normcase(os.path.abspath(path)).startswith(base + os.sep)
         for line in text.splitlines():
             m = _LOC.match(line)
             if not m:
@@ -650,8 +654,47 @@ def _playset_loc(playset) -> tuple[dict[str, str], dict[int, str]]:
                     states[int(s[1])] = s[2]
             elif _COUNTRY_KEY.match(m[1]):
                 names[m[1]] = m[2]
+                if modded:
+                    from_mods.add(m[1])
+                else:
+                    from_mods.discard(m[1])
+    # A tag a mod points at another country than the base game's keeps none of the base game's
+    # names: KaiserreduX's RUS is Russia, the base game's RUS "Reichskommissariat Nordamerika"
+    # (live 12-27, the chat panel). Its own names (RUS_totalist ...) stay; with none, the tag.
+    for tag in redefined_tags(playset):
+        for name_key in [k for k in names if (k == tag or k.startswith(tag + "_"))
+                         and k not in from_mods]:
+            del names[name_key]
     _PLAYSET_LOC[key] = names, states
     return names, states
+
+
+_TAG_FILE = re.compile(r'^\s*([A-Z][A-Z0-9]{2})\s*=\s*"?([^"#\n]+?)"?\s*(?:#.*)?$', re.M)
+
+
+def _tag_files(paths) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for tag, target in _TAG_FILE.findall(text):
+            if tag != "TAG":
+                out[tag] = target.strip().replace("\\", "/").lower()
+    return out
+
+
+def redefined_tags(playset) -> set[str]:
+    """Tags the playset's mods point at another country file than the base game does
+    (``common/country_tags``, replace_path honoured): the same three letters, another country."""
+    if not getattr(playset, "mods", None):
+        return set()
+    from .identifiers import Playset
+
+    vanilla = _tag_files(Playset(game_dir=playset.game_dir).layered("common/country_tags"))
+    modded = _tag_files(playset.layered("common/country_tags"))
+    return {tag for tag, target in modded.items() if tag in vanilla and vanilla[tag] != target}
 
 
 def country_names(game_dir: Path | None, playset=None) -> dict[str, str]:
