@@ -454,6 +454,10 @@ def rejected_beacon(report, slot: int) -> int | None:
     return None
 
 
+#: What ``MemChannel._begin`` returns when the seq node moved during its write (#1148).
+MAY_RUN = "the write of seq may have landed before its node moved"
+
+
 class CellCache:
     """``<dir>/memcells-<pid>-<create_time>.json``: the cells a locate found, by slot, so every
     LiveLink and every restarted harness on the same game loads them (about 1 ms, then the
@@ -1036,6 +1040,10 @@ class MemChannel:
         self._newer_than: float | None = None
         self._near: int | None = None
         self._near_retry: int | None = None     # #1136: the rejected beacon being retried near
+        #: #1148: the last write's node lost its name before the read-back; the op/seq a post
+        #: wrote when its seq node moved so (it may run: a not-retracted Timeout)
+        self._put_lost = False
+        self._unsure: tuple[int, int] | None = None
         #: #1136: the rejected beacon's (address, value) when last seen, and the beacon this
         #: failure chain asked the mod to rediscover at (MemChannel._ask_rediscovery)
         self._redisc_seen: tuple[int, int] | None = None
@@ -1259,6 +1267,14 @@ class MemChannel:
             return False
         back = guard(self.mem, address, name)
         self._note("write", reg=name, addr=hex(address), value=value)
+        self._put_lost = back is None
+        if back is None:
+            # #1148: the node lost its name between the guard and the read-back: the game freed
+            # and made it again (live, 48 bytes on), so the write may or may not have reached
+            # the new node. Not a fault of the cells: no breaker, re-find (re-check first).
+            self._refind(f"{name} no longer carries its name (freed or reused: moved during a "
+                         "write)", reverify=True)
+            return False
         if (back is not None and back != struct.unpack("<q", want)[0] and self.scale
                 and back % self.scale == 0 and back // self.scale in set(mod_may_write)):
             self._note("overwritten_by_mod", reg=name, value=back // self.scale)
@@ -1590,6 +1606,10 @@ class MemChannel:
             return "the write of the op did not hold"
         mark = len(self.lines)
         if not self._put(SEQ, seq):
+            if self._put_lost:
+                # the seq write may have landed before the node moved: the op may run
+                self._unsure = (seq, op)
+                return MAY_RUN
             return "the write of seq did not hold"
         self.metrics["posts"] += 1
         # the ack timeout counts game hours from HERE: the beacon read after seq is written, not
@@ -1807,6 +1827,12 @@ class MemChannel:
                 self._set("paused", "game paused")
                 return NotReady("game paused")
         err = self._begin(int(op), args)
+        if err is MAY_RUN:
+            seq, op_n = self._unsure
+            self._note("timeout", seq=seq, op=op_n, retracted=False,
+                       why="seq's node moved during the write: the op may run")
+            return Timeout(seq, op_n, 0.0, "seq's node moved during the write: the game may run "
+                           "the op (not retracted: do not fall back to the plan)", retracted=False)
         if err is not None:
             return NotReady(err)
         while True:
