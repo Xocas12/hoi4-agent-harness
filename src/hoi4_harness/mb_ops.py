@@ -99,6 +99,11 @@ MAX_VALUE = 2_000_000
 OK_UNKNOWN = 0     # no such op, or an argument outside its table
 OK_RAN = 1         # the body ran: past its own guard (the click marker's branch), if it has one
 OK_GUARD = 2       # a guard said no: political power, or the order's own (ran_body)
+OK_TABLE = 3       # the game numbers its countries from another table: nothing was done (#1184)
+
+#: An argument no caller gives: encode fills it with the one entry of the installed table
+#: ``<op>.table_check``, and the game compares it with its own (diplo_live.live_body, #1184).
+CHECK_ARG = "table_check"
 
 STEER_LEVELS_RESEARCH = ("first", "clear")
 STEER_LEVELS = ("less", "more", "much_more", "clear")
@@ -534,6 +539,8 @@ def schema_args(op_name: str, schema) -> tuple[tuple[Arg, ...], tuple[tuple[str,
             args.append(Arg(name, table, optional=optional,
                             carry=name in CARRIED.get(op_name, ())))
             tables.append((table, tuple(str(v) for v in spec["enum"])))
+        elif kind == "integer" and name == CHECK_ARG:
+            args.append(Arg(name, VALUE_TABLE, MAX_VALUE))
         elif kind == "integer" and name == "state":
             args.append(Arg(name, "state", optional=optional))
         elif name == "region" and "integer" in kinds_:
@@ -674,6 +681,8 @@ def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> t
         unknown = set(args) - {a.name for a in op.args_schema}
         if unknown:
             raise OpError(f"{op_name}: unknown argument(s) {', '.join(sorted(unknown))}")
+        if any(a.name == CHECK_ARG for a in op.args_schema):
+            args = {**args, CHECK_ARG: tables.table(f"{op_name}.{CHECK_ARG}")[0]}
         for i, arg in enumerate(op.args_schema):
             if _empty(args.get(arg.name)):
                 if arg.optional:
@@ -1598,6 +1607,10 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
         # the slot table and the directive targets for the playset's country tags (#703), so the
         # ai.targets rows below have their blocks and every harness country has a slot
         write_playset_tags(mod_dir, index.tags)
+    from . import diplo_live
+
+    # the countries the diplomacy ops name and their numbers, before all_ops builds them (#1184)
+    diplo_files = diplo_live.install(mod_dir, index)
     try:
         from .air_navy import bind_index
 
@@ -1630,6 +1643,7 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
 
         written += install_or_stub(mod_dir, channel.index, tags)
     _stamp_tables(mod_dir, tags, channel.index, written)
+    written += diplo_files
     written.append(write_live_config(mod_dir, True))
     return written
 

@@ -2004,6 +2004,9 @@ class Session:
             # the slot table the install wrote for the playset's country tags (#703): a country
             # outside the committed DEFAULT_TAGS has its slot only there
             modgen.load_slot_tags(Path(mod_dir))
+            from . import diplo_live
+
+            diplo_live.load(mod_dir)        # the countries its diplomacy ops can name (#1184)
         self.locator = Locator(mem, cache_dir=cache_dir if cache_dir is not None else run_dir,
                                clock=clock, sleep=sleep, threaded=threaded, note=note,
                                # #1145: the session's other LLM countries too (``peers``), so the
@@ -2106,6 +2109,12 @@ class Session:
         tables, op_table = self.tables_for(tag)
         if tables is None:
             raise OpError("no installed op tables (mb_ops.install_live was not run)")
+        if op_name.startswith("diplo_live.") and getattr(self, "mod_dir", None) is not None:
+            from .diplo_live import mismatch
+
+            why = mismatch(self.mod_dir, tables)
+            if why:
+                raise OpError(why)
         return encode_installed(op_name, args, tables, op_table)
 
     def post(self, tag: str, op_name: str, args: dict, timeout_s: float = 30.0):
