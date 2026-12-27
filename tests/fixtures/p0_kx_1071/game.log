@@ -1,0 +1,72 @@
+[19:00:26][1936.01.01.12]: Executing History from -1.1.1.1 to  2.1.1.1
+[19:00:52][1936.01.01.12]:  12:00, 1 January, 1936: Russian Republic: DUMA ARRAY LENGHT 550
+[19:00:52][1936.01.01.12]:  12:00, 1 January, 1936: Russian Republic: SENATE ARRAY LENGHT 300
+[19:03:10][1936.01.01.02]: LLMB|v5|evt|tag=RUS|kind=16|detail=0
+[19:03:10][1936.01.01.02]: LLMB|v5|cmod|tag=RUS|cat=politics|political_power_gain=0.36|political_power_factor=0.132|stability_factor=0.05|stability_weekly=0|war_support_factor=-0.05|war_support_weekly
+[19:03:10][1936.01.01.02]: LLMB|v5|cmod|tag=RUS|cat=economy|consumer_goods_factor=-0.064|production_speed_buildings_factor=0.12|industrial_capacity_factory=0.224|industrial_capacity_dockyard=0.164|pro
+[19:03:48][1936.01.01.20]: LLMB|v5|evt|tag=FRA|kind=16|detail=0
+[19:03:48][1936.01.01.20]: LLMB|v5|cmod|tag=FRA|cat=politics|political_power_gain=0.25006|political_power_factor=0.01|stability_factor=0.05|stability_weekly=0|war_support_factor=0.1|war_support_weekly
+[19:03:48][1936.01.01.20]: LLMB|v5|cmod|tag=FRA|cat=economy|consumer_goods_factor=-0.03428|production_speed_buildings_factor=0.1|industrial_capacity_factory=0.17|industrial_capacity_dockyard=0.12|prod
+[19:03:59][1936.01.02.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=8|b=1001008
+[19:04:01][1936.01.02.02]: LLMB|v5|mb|disc|tag=GER|slot=1|k=9|b=1001009
+[19:04:01][1936.01.02.02]:  2:00, 2 January, 1936: Kingdom of Romania: event romania.1 FROM = Kingdom of Romania
+[19:04:01][1936.01.02.02]: LLMB|v5|alend|tag=RUS|n=0|cp=0.163|cpd=0.0815|date= 2:00, 2 January, 1936
+[19:04:01][1936.01.02.02]: LLMB|v5|cw|tag=RUS|energy=100|coal=52|coalp=135|cthr=0|mthr=0|ndiv=82|nships=51|trains=215|coup=0
+[19:04:01][1936.01.02.02]: LLMB|v5|cwend|tag=RUS
+[19:04:41][1936.01.02.20]: LLMB|v5|al|tag=FRA|kind=2|name=Jacques Duclos|skill=2|units=17|fight=0|off=0|def=0|river=1|plan=0|ent=0.08235|cmb=0|offs=0|defs=0|ready=0|plans=3|cold=0|coldn=0|hot=0|hotn=0
+[19:04:41][1936.01.02.20]: LLMB|v5|al|tag=FRA|kind=2|name=Nestor Makhno|skill=4|units=44|fight=0|off=0|def=0|river=14|plan=0.02045|ent=0.13051|cmb=0|offs=0|defs=0|ready=0.5909|plans=1|cold=0|coldn=0|h
+[19:04:41][1936.01.02.20]: LLMB|v5|al|tag=FRA|kind=1|name=Semyon Budyonny|skill=2|units=3|fight=0|off=0|def=0|river=0|plan=0|ent=0|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0|coldn=0|hot=0|hotn=0|atk=4
+[19:04:52][1936.01.03.01]: LLMB|v5|mb|disc|tag=FRA|slot=3|k=4|b=1003004
+[19:04:52][1936.01.03.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=6|b=1001032
+[19:04:52][1936.01.03.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=9|b=1341022
+[19:04:54][1936.01.03.02]: LLMB|v5|mb|disc|tag=FRA|slot=3|k=5|b=1003005
+[19:04:54][1936.01.03.02]: LLMB|v5|mb|disc|tag=GER|slot=1|k=7|b=1001033
+[19:04:54][1936.01.03.02]:  2:00, 3 January, 1936: Kingdom of Romania: event romania.6 FROM = Kingdom of Romania
+[19:04:54][1936.01.03.02]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=10|b=1341023
+[19:04:54][1936.01.03.02]: LLMB|v5|al|tag=RUS|kind=1|name=Yakov Slashchov|skill=3|units=5|fight=0|off=0|def=0|river=1|plan=0|ent=0.22203|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0.0375|coldn=5|hot=0|h
+[19:04:56][1936.01.03.03]: LLMB|v5|mb|disc|tag=FRA|slot=3|k=6|b=1003006
+[19:05:43][1936.01.04.01]: LLMB|v5|mb|ack|tag=FRA|seq=5|op=136|a0=2|a1=10613|a2=0|a3=0|a4=0|a5=0|a6=0|a7=0|ok=1
+[19:05:43][1936.01.04.01]: LLMB|v5|mb|b|tag=FRA|b=1003028|seq=5|ack=5
+[19:05:43][1936.01.04.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=4|b=1001056
+[19:05:43][1936.01.04.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=7|b=1341046
+[19:05:43][1936.01.04.01]:  1:00, 4 January, 1936: Kingdom of Romania: event pact.104
+[19:05:43][1936.01.04.01]: LLMB|v5|cwstat|tag=FRA|air_transport=0|amphibious=0|anti_air=0|anti_tank=0|armor=0|artillery=9|ballistic_missile=0|capital_ship=0|carrier=0|cas=0|convoy=0|emplacement_gun_am
+[19:05:43][1936.01.04.01]: LLMB|v5|cwstat|tag=GER|air_transport=0|amphibious=0|anti_air=0|anti_tank=0|armor=0|artillery=10|ballistic_missile=0|capital_ship=0|carrier=0|cas=1|convoy=0|emplacement_gun_a
+[19:05:43][1936.01.04.01]: LLMB|v5|cwstat|tag=RUS|air_transport=0|amphibious=0|anti_air=0|anti_tank=0|armor=1|artillery=7|ballistic_missile=0|capital_ship=0|carrier=0|cas=0|convoy=0|emplacement_gun_am
+[19:05:43][1936.01.04.01]: LLMB|v5|camp|tag=RUS|ostates=94|cstates=94|divs=82|enemies=0|capit=0|infac=0|leader=0|fmem=0|exist=126|indep=92|wstates=1371
+[19:06:34][1936.01.05.01]: LLMB|v5|mb|ack|tag=FRA|seq=29|op=136|a0=2|a1=12206|a2=4|a3=0|a4=0|a5=0|a6=0|a7=0|ok=1
+[19:06:34][1936.01.05.01]: LLMB|v5|mb|b|tag=FRA|b=1003052|seq=29|ack=29
+[19:06:34][1936.01.05.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=2|b=1001080
+[19:06:34][1936.01.05.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=5|b=1341070
+[19:06:35][1936.01.05.01]:  1:00, 5 January, 1936: Sultanate of Egypt: event egy.143
+[19:06:35][1936.01.05.01]:  1:00, 5 January, 1936: Kenyan-Ugandan Free State: event ugken.5
+[19:06:37][1936.01.05.02]: LLMB|v5|sight|tag=FRA|q=30|k=c
+[19:06:37][1936.01.05.02]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=6|b=1341071
+[19:06:37][1936.01.05.02]: LLMB|v5|al|tag=RUS|kind=1|name=Yakov Slashchov|skill=3|units=5|fight=0|off=0|def=0|river=1|plan=0|ent=0|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0.07351|coldn=5|hot=0|hotn=0
+[19:07:27][1936.01.06.01]: LLMB|v5|mb|ack|tag=FRA|seq=53|op=21|a0=7|a1=2|a2=0|a3=0|a4=0|a5=0|a6=0|a7=0|ok=1
+[19:07:27][1936.01.06.01]: LLMB|v5|mb|b|tag=FRA|b=1003076|seq=53|ack=53
+[19:07:27][1936.01.06.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=0|b=1001104
+[19:07:27][1936.01.06.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=3|b=1341094
+[19:07:27][1936.01.06.01]:  1:00, 6 January, 1936: Union of Britain: event uobflavour.21
+[19:07:29][1936.01.06.02]: LLMB|v5|sight|tag=FRA|q=54|k=c
+[19:07:29][1936.01.06.02]: LLMB|v5|mb|disc|tag=GER|slot=1|k=1|b=1001105
+[19:07:29][1936.01.06.02]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=4|b=1341095
+[19:07:29][1936.01.06.02]: LLMB|v5|al|tag=RUS|kind=1|name=Yakov Slashchov|skill=3|units=5|fight=0|off=0|def=0|river=1|plan=0|ent=0|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0.0903|coldn=5|hot=0|hotn=0|
+[19:08:18][1936.01.07.01]: LLMB|v5|mb|ack|tag=FRA|seq=77|op=106|a0=20|a1=5|a2=2|a3=0|a4=0|a5=0|a6=0|a7=0|ok=2
+[19:08:18][1936.01.07.01]: LLMB|v5|mb|b|tag=FRA|b=1003100|seq=77|ack=77
+[19:08:18][1936.01.07.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=11|b=1001128
+[19:08:18][1936.01.07.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=1|b=1341118
+[19:08:18][1936.01.07.01]:  1:00, 7 January, 1936: Sweden: Focus SWE_rikstag_restructuring
+[19:08:18][1936.01.07.01]:  1:00, 7 January, 1936: Sweden: event sweden.2
+[19:08:21][1936.01.07.02]: LLMB|v5|sight|tag=FRA|q=78|k=c
+[19:08:21][1936.01.07.02]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=2|b=1341119
+[19:08:21][1936.01.07.02]: LLMB|v5|al|tag=RUS|kind=1|name=Yakov Slashchov|skill=3|units=5|fight=0|off=0|def=0|river=1|plan=0|ent=0|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0.10602|coldn=5|hot=0|hotn=0
+[19:09:10][1936.01.08.01]: LLMB|v5|click|d783709384a
+[19:09:10][1936.01.08.01]: LLMB|v5|mb|ack|tag=FRA|seq=101|op=106|a0=3|a1=11|a2=2|a3=0|a4=0|a5=0|a6=0|a7=0|ok=1
+[19:09:10][1936.01.08.01]: LLMB|v5|mb|b|tag=FRA|b=1003124|seq=101|ack=101
+[19:09:10][1936.01.08.01]: LLMB|v5|mb|disc|tag=GER|slot=1|k=9|b=1001152
+[19:09:10][1936.01.08.01]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=12|b=1341142
+[19:09:11][1936.01.08.01]:  1:00, 8 January, 1936: Illyria: event illyria.1
+[19:09:13][1936.01.08.02]: LLMB|v5|sight|tag=FRA|q=102|k=c
+[19:09:13][1936.01.08.02]: LLMB|v5|mb|disc|tag=RUS|slot=341|k=0|b=1341143
+[19:09:13][1936.01.08.02]: LLMB|v5|al|tag=RUS|kind=1|name=Yakov Slashchov|skill=3|units=5|fight=0|off=0|def=0|river=1|plan=0|ent=0|cmb=0|offs=0|defs=0|ready=0|plans=1|cold=0.12258|coldn=5|hot=0|hotn=0
