@@ -33,6 +33,27 @@
 # (:3348, used by vanilla JAP.txt:3560 with a country). A country flag marks what was told, so
 # each start and end prints once whichever harness country looked first; a war already on when
 # the harness starts prints once, as on.
+#
+# A country's own progress (#837):
+#   on_mio_size_increased   "ROOT is MIO" (09_aat_on_actions.txt:5-6). No trigger leads from a MIO
+#                           to its country (dlc_page.py's note), but the IndustrialOrg loc object
+#                           promotes to Owner (loc_objects_documentation.md "IndustrialOrg"), so
+#                           every size-up prints with [ROOT.Owner.GetTag] and the harness keeps
+#                           its own. A few lines a month, world-wide.
+#   on_project_completion   "ROOT Tag FROM Project" (12_wuw_on_actions.txt:1804-1806). Not in
+#                           _documentation.md: defined by vanilla and an engine string of the 1.20
+#                           exe (mod_docs.PROBED_ON_ACTIONS says so). SpecialProject GetName.
+#   on_unit_leader_level_up FROM the owner, ROOT the leader (07_nsb_on_actions.txt:997-999);
+#                           UnitLeader GetName and GetLeaderSkill.
+#   aces                    "country, FROM = ace", PREV the enemy ace where there is one
+#                           (00_on_actions.txt:289-347): on_ace_promoted, on_ace_killed,
+#                           on_ace_killed_on_accident, on_ace_killed_by_ace,
+#                           on_aces_killed_each_other (ours died), on_ace_killed_other_ace (ours
+#                           shot down an enemy ace, PREV), on_non_ace_killed_other_ace (FROM the
+#                           enemy ace our pilots shot down). Ace GetFullName and GetAceType.
+#   on_pride_of_the_fleet_sunk  "FROM is the sinker, ROOT is the owner of the ship being sunk"
+#                           (04_mtg_on_actions.txt:3289); printed when either side is a harness
+#                           country, each told its side.
 on_actions = {
 	on_daily = {
 		effect = {
@@ -83,6 +104,91 @@ on_actions = {
 			if = {
 				limit = { llm_bridge_is_harness = yes }
 				log = "LLMB|v5|happen|k=wargoal_expired|tag=[ROOT.GetTag]|other=[FROM.GetTag]"
+			}
+		}
+	}
+	on_mio_size_increased = {
+		effect = {
+			log = "LLMB|v5|happen|k=mio_size|tag=[ROOT.Owner.GetTag]|mio=[ROOT.GetName]"
+		}
+	}
+	on_project_completion = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=project_done|tag=[ROOT.GetTag]|project=[FROM.GetName]"
+			}
+		}
+	}
+	on_unit_leader_level_up = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=level_up|tag=[FROM.GetTag]|leader=[ROOT.GetName]|skill=[ROOT.GetLeaderSkill]"
+			}
+		}
+	}
+	on_ace_promoted = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=promoted|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|type=[FROM.GetAceType]"
+			}
+		}
+	}
+	on_ace_killed = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_on_accident = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=accident|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_by_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed_by_ace|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_aces_killed_each_other = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=both_killed|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_other_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed_enemy|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_non_ace_killed_other_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=enemy_killed|tag=[ROOT.GetTag]|enemy=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_pride_of_the_fleet_sunk = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|happen|k=pride_sunk|tag=[ROOT.GetTag]|other=[FROM.GetTag]"
 			}
 		}
 	}

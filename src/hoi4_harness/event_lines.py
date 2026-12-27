@@ -29,6 +29,12 @@ news and wake it. A civil war (``k=civil_war``, ``on`` 1 or 0) and a border war 
 over) are on every player's map: a World news line for every country, a wake for the countries
 in it (a civil war also for the countries in the reader's interest: its allies, the other LLM
 countries).
+
+A country's own progress (#837): an MIO growing a size (``k=mio_size``, the MIO's name) and a
+special project finished (``k=project_done``) wake it, as the alert strip and the popup do; a
+leader's skill level (``k=level_up``) and its aces (``k=ace``, ``ev`` what happened) are notes and
+own news. The pride of the fleet sunk (``k=pride_sunk``, ``tag`` the ship's owner, ``other`` the
+sinker) wakes the owner and is news for the sinker.
 """
 
 from __future__ import annotations
@@ -127,7 +133,65 @@ def detect_lines(lines, tag: str, date: str = "", tally: BattleTally | None = No
         elif k == "wargoal_expired" and row.get("tag") == tag:
             out.append(Alert("wargoal_expired", WAKE, tag, _wargoal_text(row), day,
                              f"{tag}:wargoal_expired:{row.get('other', '')}:{day}"))
+        elif k == "pride_sunk" and tag in (row.get("tag"), row.get("other")):
+            ours = row.get("tag") == tag
+            out.append(Alert("pride_sunk", WAKE if ours else NOTE, tag, _pride_text(row, tag), day,
+                             f"{tag}:pride_sunk:{row.get('tag')}:{row.get('other', '')}:{day}"))
+        elif k in OWN_KINDS and row.get("tag") == tag:
+            sev, text = OWN_KINDS[k], _own_text(row)
+            if text:
+                out.append(Alert(k, sev, tag, text, day,
+                                 f"{tag}:{k}:{row.get('ev', '')}:{text}:{day}"))
     return out
+
+
+#: A country's own progress (#837) and the severity of its alert: an MIO size-up (the alert
+#: strip's industrial_org_sizeup, a trait point to spend) and a finished special project wake;
+#: a leader's level and an ace are a message, a note.
+OWN_KINDS = {"mio_size": WAKE, "project_done": WAKE, "level_up": NOTE, "ace": NOTE}
+
+#: An ace line's ``ev`` -> its words; ``{ace}`` ours, ``{enemy}`` theirs.
+ACE_WORDS = {
+    "promoted": "a pilot of yours became an ace: {ace}{type}",
+    "killed": "your ace {ace} was killed",
+    "accident": "your ace {ace} died in an accident",
+    "killed_by_ace": "your ace {ace} was shot down by the enemy ace {enemy}",
+    "both_killed": "your ace {ace} and the enemy ace {enemy} shot each other down",
+    "killed_enemy": "your ace {ace} shot down the enemy ace {enemy}",
+    "enemy_killed": "your pilots shot down the enemy ace {enemy}",
+}
+
+
+def _own_text(row: dict) -> str:
+    k = row.get("k")
+    if k == "mio_size":
+        mio = row.get("mio", "")
+        what = f"your military-industrial organisation {mio}" if mio else \
+            "a military-industrial organisation of yours"
+        return what + " grew a size (a trait point to spend)"
+    if k == "project_done":
+        project = row.get("project", "")
+        what = f"your special project {project}" if project else "a special project of yours"
+        return what + " is finished"
+    if k == "level_up":
+        skill = row.get("skill", "")
+        who = row.get("leader", "") or "a leader of yours"
+        return f"{who} gained a skill level" + (f" (now {skill})" if skill else "")
+    if k == "ace":
+        words = ACE_WORDS.get(row.get("ev", ""))
+        if not words:
+            return ""
+        kind = row.get("type", "")
+        return words.format(ace=row.get("ace", "") or "(unnamed)", enemy=row.get("enemy", "") or "(unnamed)",
+                            type=f" ({kind})" if kind else "")
+    return ""
+
+
+def _pride_text(row: dict, me: str) -> str:
+    a, b = row.get("tag", ""), row.get("other", "")
+    if a == me:
+        return "the pride of your fleet was sunk" + (f" by {b}" if _TAG.match(b) else "")
+    return f"you sank the pride of {a}'s fleet"
 
 
 #: An election held in the country (on_new_term_election). The result is the party line's (evt
@@ -213,6 +277,16 @@ def news_items(line: str, me: str) -> list:
     if k == "wargoal_expired" and a == me:
         return [Item(day, "own", _wargoal_text(row), R_OWN, f"wargoal|{me}|{row.get('other', '')}|{day}",
                      (me,))]
+    if k in OWN_KINDS and a == me:
+        text = _own_text(row)
+        if not text:
+            return []
+        rank = R_FACTION if OWN_KINDS[k] >= WAKE else R_OWN
+        # One item per happening and day; the same again (an ace's name twice) is counted.
+        return [Item(day, "own", text, rank, f"{k}|{me}|{text}|{day}", (me,))]
+    if k == "pride_sunk" and me in (a, row.get("other")):
+        tags = tuple(t for t in (a, row.get("other", "")) if _TAG.match(t))
+        return [Item(day, "own", _pride_text(row, me), R_FACTION, f"pride|{a}|{day}", tags)]
     if k == "civil_war" and _TAG.match(a):
         rank = R_WAR_MAJOR if a == me or a in MAJORS else R_FACTION
         # The war's latest state: its end replaces its start.
