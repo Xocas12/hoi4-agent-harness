@@ -204,6 +204,15 @@ def _save_iso(path: Path) -> str | None:
     return BL._date_of(path)
 
 
+def past_end(save: Path, end_date: str) -> str | None:
+    """Why a leg from ``save`` would play nothing: its date is on or after the end date (#902)."""
+    started = _save_iso(save)
+    if started and started >= end_date:
+        return (f"the save {save.name} is at {started}, on or after the end date {end_date}: "
+                "nothing to play, the game was not started")
+    return None
+
+
 class Soak:
     def __init__(self, plan: Plan, rig: BL.RigPaths, run_dir: Path, driver: BL.Rig | None = None,
                  timing: Timing | None = None, log: Callable[[str], None] = print):
@@ -275,6 +284,9 @@ class Soak:
             save = self._next_save(n)
             if save is None:
                 return self._stop(STOPPED, "no autosave to start the next leg from")
+            past = past_end(self.rig.save_dir / save, self.plan.end_date)
+            if past:
+                return self._stop(STOPPED, past)
             leg = self._leg(n, save)
             legs.append(leg)
             self._write()
@@ -497,6 +509,10 @@ def main(argv=None) -> int:
                       game_dir=args.game_dir)
     if args.step == "plan":
         print(" ".join(play_ai_argv(plan, plan.save, rig, out / "session", first=True)))
+        past = past_end(rig.save_dir / plan.save, plan.end_date)
+        if past:
+            print(f"soak plan: {past}", file=sys.stderr)
+            return 1
         return 0
     if args.dll is None or not args.dll.is_file():
         ap.error("run needs --dll, a built llmb_cmd.dll")
