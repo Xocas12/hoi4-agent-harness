@@ -891,6 +891,7 @@ class Responder:
                                                facets=facets, peek=True)
                     if not facets:
                         self._look_memo.take(out)      # whole rows only (#816)
+                    self._mark_tool_look(ident, out)
                     return out
                 return screens(view, ident) if screens is not None else {"error": "no screens yet"}
         check = self.live_rules.check if self.live_rules is not None else None
@@ -2282,6 +2283,27 @@ class Responder:
             self._in_chat, self._chat_senders = False, ()
             self._turn_looks.now = None        # a later plan job's lines are not this turn's
             self._turn_looks.stages = None
+
+    def _mark_tool_look(self, ident, out) -> None:
+        """A ``tool_look`` timeline row for the model's own ``look view=now`` (#816): which
+        states and country it asked for, whether the answer was live, and its as-of. The
+        grader counts these with the turn's own looks (#565); chat.out is not always the log
+        (a restarted responder's console goes elsewhere)."""
+        try:
+            kind, target, _error = self.live_sight.resolve(ident)
+        except Exception:  # noqa: BLE001 - a mark is a note
+            kind, target = None, None
+        states = [int(x) for x in target] if kind == "states" and isinstance(target, list) else []
+        if kind == "list" and isinstance(target, dict):
+            states = [int(x) for x in target.get("states") or ()]
+        country = target if kind == "country" and isinstance(target, str) else None
+        out = out if isinstance(out, dict) else {}
+        try:
+            self.mark("tool_look", ident=str(ident)[:120], states=states[:40], country=country,
+                      live=out.get("live") is not False and "error" not in out,
+                      as_of=str(out.get("as_of") or out.get("error") or "")[:120])
+        except Exception:  # noqa: BLE001 - a mark is a note
+            pass
 
     def _person_came(self) -> bool:
         """A line from the person waits unread now (#816)."""
