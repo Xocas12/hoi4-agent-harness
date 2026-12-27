@@ -31,6 +31,10 @@ DONE_KEPT = 12
 #: Arguments that set how much, not what: two orders differing only here are the same order.
 AMOUNT_KEYS = frozenset({"level", "factories", "weight", "count", "order", "posture", "on",
                          "activate", "priority", "value", "amount"})
+#: Orders of which the country holds one at a time: a newer one replaces the older whatever its
+#: arguments (a new set_focus_path clears the earlier path, #439 live; rehearsal 9 listed three
+#: paths as in force, #516).
+ONE_AT_A_TIME = frozenset({"set_focus_path"})
 #: Arguments that name a state.
 STATE_KEYS = ("state", "states")
 #: Longest ack and why kept.
@@ -42,6 +46,8 @@ def _identity(order: dict) -> str:
     """What the order targets: the live queue's key where it has one (a state for a front order,
     the equipment family for a production target, ...), so the readback and the queue agree on
     "the same order"; else the name and every argument but the amounts."""
+    if str(order.get("name")) in ONE_AT_A_TIME:
+        return str(order.get("name"))
     key = supersede_key(order)
     if key == supersede_key(order):          # the queue's fallback key is unique per call
         return key
