@@ -314,6 +314,19 @@ class HOI4Env:
         if not state.national_focus:
             return
         index = getattr(self, "index", None)
+        live = (getattr(state, "raw", None) or {}).get("focus_progress") or {}
+        if index is not None and live.get("id") == state.national_focus:
+            # the daily progress line (G10): today's percent against the tree's base time
+            from .pathchoice import _days_of, _tree
+
+            try:
+                block = _tree(index, (state.country or "").upper())[0].get(state.national_focus)
+            except Exception:  # noqa: BLE001 - no tree: the save's estimate below
+                block = None
+            if block is not None:
+                state.focus_days_remaining = max(round(_days_of(block) * (100 - live["percent"]) / 100), 0)
+                self._focus_estimated = True
+                return
         world = getattr(self.world, "world", None) if self.world is not None else None
         full = getattr(world, "full", None)
         tag = (state.country or "").upper()

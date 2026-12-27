@@ -1,0 +1,15 @@
+# LLM Bridge -- a focus completed for us without our own focus work (B33,
+# scripted_effects/llm_bridge_b33_focus_done.txt, generated with the probe by modgen.write_probe):
+# once a day for a harness country, the completed focuses when their count moved.
+# on_daily: common/on_actions/_documentation.md, ROOT the ticking country.
+#   llm_bridge_is_harness: scripted_triggers/llm_bridge_triggers.txt
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_b33_focus_done = yes
+			}
+		}
+	}
+}

@@ -866,11 +866,12 @@ LINE_KINDS = {
     "volunteers_in": (2, "{other} sends you volunteers"),
     "volunteers_recalled": (1, "volunteers recalled from {other}"),
     "volunteers_out": (2, "{other} recalls its volunteers from you"),
-    "autonomy": (2, "autonomy level changed between you and {other}"),
     "faction_lead": (2, "faction leadership passed to {new} (from {other})"),
     "left_faction": (2, "{who} left the faction led by {other}"),
     "coup": (3, "a coup succeeded in {who}"),
 }
+# k=autonomy is still logged; autonomy_watch (#1052) says the change with both names and the new
+# level, so it is not raised here as well.
 
 
 def parse_line(line: str) -> dict | None:

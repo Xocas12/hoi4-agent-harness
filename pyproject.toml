@@ -49,6 +49,11 @@ Issues = "https://github.com/Xocas12/hoi4-agent-harness/issues"
 [tool.hatch.build.targets.wheel]
 packages = ["src/hoi4_harness"]
 
+# What play-ai needs beside the code (bundle.py, #1054): a wheel install runs without a clone.
+[tool.hatch.build.targets.wheel.force-include]
+"mod" = "hoi4_harness/_bundle/mod"
+"scripts/live_setup.py" = "hoi4_harness/_bundle/scripts/live_setup.py"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

@@ -29,10 +29,11 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import bundle
 from .adapters.logtail import COUNTERS, EVENT_CODES, FIELDS, PREFIX, engine_date, parse_date, parse_line
 from .mod_docs import PROBED_ON_ACTIONS
 
-MOD_DIR = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+MOD_DIR = bundle.root() / "mod" / "llm_bridge"
 
 #: Trigger tokens the telemetry reads, as written in llm_bridge_telemetry.txt.
 TELEMETRY_TRIGGERS = ("political_power", "stability", "war_support", "num_of_civilian_factories",

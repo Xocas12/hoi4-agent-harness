@@ -532,9 +532,16 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
     def save_now() -> int:
         """Post ``CAutosave`` (flag 1) and return its sequence number; NotReady or ValueError
         when it cannot be sent. The ack is not waited for: the save on disk is the answer."""
-        built = cmdchannel.recipe_for(SAVE_COMMAND, layouts=layouts, allow_static=allow_static,
-                                      flag=1)
-        return resolve().post(built)
+        from .. import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        saved = save_guard.guarded(
+            lambda: resolve().post(cmdchannel.recipe_for(SAVE_COMMAND, layouts=layouts,
+                                                         allow_static=allow_static, flag=1)),
+            autosave=(Path(saves) / "autosave.hoi4") if saves is not None else None, wait=False)
+        if saved.ack is None:
+            raise ValueError(saved.why or "the save request was not posted")
+        return saved.ack
 
     route.why_not = why_not
     route.save_now = save_now

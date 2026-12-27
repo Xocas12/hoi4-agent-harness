@@ -29,18 +29,21 @@ action. A ``diplomacy_steer`` with ``answer: "send"`` is posted now, for the act
 can build (``cmdchannel.actions()``: the two-country ones). ``accept`` and ``refuse`` are
 answers to a request that has not arrived: there is nothing to post ahead, so they stay with the
 mod's standing answer. The engine's own check (cost, conditions) decides, as for a click.
+A person's request is :class:`RequestRoute`'s (``answer_request``, person_requests.py, #1028).
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import cmdchannel
+from . import cmdchannel, person_requests
 from . import industry_save as save
 from .prodcmd import NotNow, whole
 
@@ -187,21 +190,20 @@ class EventRoute(_Route):
     def _save(self, channel) -> str:
         """The text of a save written now (prodcmd's rule: asked for, waited for until it stops
         growing, whole)."""
-        before = self._stamp()
-        ack = self._post(channel, SAVE, flag=1)
+        from . import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+        ack = saved.ack
+        if ack is None:
+            raise self._later(saved.why)
         if ack.refused or not ack.posted:
             raise self._later(f"the game did not take the save request ({ack.refused or 'refused'})")
-        end, last = self._clock() + self.save_wait_s, None
-        while self._clock() < end:
-            self._sleep(0.5)
-            stamp = self._stamp()
-            if stamp is not None and stamp != before and stamp == last:
-                break
-            last = stamp
-        else:
+        if saved.path is None:
             raise self._later("the game did not write the save that was asked for")
         try:
-            text = self.autosave.read_text(encoding="utf-8", errors="replace")
+            text = saved.path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             raise self._later(f"the save could not be read ({exc})") from exc
         if not text.startswith("HOI4txt"):
@@ -325,6 +327,15 @@ class DiplomacyRoute(_Route):
 
     kind = "diplomacy"
     needed = (ACTION,)
+    #: the :class:`RequestRoute` beside it (#1028): the desk ticks and resets it through this one
+    requests = None
+
+    def retry(self) -> list[str]:
+        return self.requests.retry() if self.requests is not None else []
+
+    def reset(self) -> None:
+        if self.requests is not None:
+            self.requests.reset()
 
     @property
     def sendable(self) -> tuple[str, ...]:
@@ -374,6 +385,180 @@ class DiplomacyRoute(_Route):
                            text=f"{got.text}; sending it now was refused by the game's own check")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")
+
+
+# --- a person's requests (#1028, #1042) --------------------------------------------------------
+
+RESPONSE = "CSetAutoDiplomaticResponseCommand"
+REQUESTS_FILE = "request_answers.json"
+
+
+class RequestRoute(_Route):
+    """``route(order, rule) -> Delivered`` for ``answer_request`` (person_requests, which has the
+    why). A yes that has a matching proposal sends it (CDiplomaticActionCommand); every other
+    answer sets the country's automatic response to that kind of request, the diplomacy screen's
+    own setting. No effect does either, so there is no mod route to fall back to.
+
+    The setting lives in the game and its saves, so what this route set is kept in
+    ``<run>/request_answers.json`` and taken back: an acceptance after
+    person_requests.ACCEPT_MONTHS monthly saves (:meth:`retry`), everything when another timeline
+    is loaded (:meth:`reset`). A run with no such file begins by clearing the country's settings,
+    which a save of an earlier run may still hold; the game's AI never sets any."""
+
+    kind = "requests"
+    needed = (ACTION, RESPONSE)
+
+    def __init__(self, tag: str, channel: Callable, indexes: Callable[[], dict[str, int]],
+                 run_dir: Path, **kw):
+        super().__init__(tag, lambda order, rule=None: None, channel, indexes, **kw)
+        self.path = Path(run_dir) / REQUESTS_FILE
+        #: request kind -> {"answer", "country", "months"}; months only for an acceptance
+        self.standing: dict[str, dict] = {}
+        #: everything is to be cleared before anything is set
+        self.stale = True
+        self._lock = threading.RLock()          # the chat's orders and the desk's monthly tick
+        self._read()
+
+    def _read(self) -> None:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            self.standing = {k: dict(v) for k, v in raw["standing"].items()
+                             if k in person_requests.RESPONSES}
+            self.stale = bool(raw["stale"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self.standing, self.stale = {}, True
+
+    def _write(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps({"standing": self.standing, "stale": self.stale},
+                                            indent=1), encoding="utf-8")
+        except OSError as exc:
+            self._log(f"requests {self.tag}: {self.path.name} not written ({exc})")
+
+    def _carry(self, channel, name: str, **values) -> None:
+        """Post ``name``; Refused with the reason unless the game took it."""
+        ack = self._post(channel, name, **values)
+        if ack.refused:
+            raise Refused(f"not posted ({ack.refused})")
+        if not ack.posted:
+            raise Refused("refused by the game's own check")
+
+    def _respond(self, channel, request: int, accept: bool | None) -> None:
+        self._carry(channel, RESPONSE, country=self._index(self.tag), request=request,
+                    accept=int(bool(accept)), set=int(accept is not None))
+
+    def _fresh(self, channel) -> None:
+        if self.stale:
+            for request in (person_requests.ALL,
+                            *(person_requests.RESPONSES[k] for k in person_requests.NOT_LISTED)):
+                self._respond(channel, request, None)
+            self.standing, self.stale = {}, False
+            self._write()
+
+    def _clear(self, channel, request: str) -> None:
+        if request in self.standing:
+            self._respond(channel, person_requests.RESPONSES[request], None)
+            del self.standing[request]
+            self._write()
+
+    def __call__(self, order: dict, rule: str | None = None):
+        from .baked import Delivered
+
+        args = dict(order.get("arguments") or {})
+        why = person_requests.problem(args, self.tag)
+        if order.get("name") != person_requests.ORDER or why:
+            return Delivered("live", False, text=f"{order.get('name')} refused: {why or 'not its route'}")
+        country, request = str(args["country"]).strip().upper(), args["request"]
+        what = f"{person_requests.ORDER} {request} {args['answer']}"
+        try:
+            with self._lock:
+                channel = self._ready()
+                them = self._index(country)
+                self._fresh(channel)
+                text = self._answer(channel, args["answer"], request, country, them)
+        except Refused as exc:
+            self._log(f"requests {self.tag}: {what} ({country}): {exc}")
+            return Delivered("live", False, guard=True, text=f"{what} for {country}: {exc}")
+        except NotNow as exc:
+            if exc.later:
+                self._log(f"requests {self.tag}: {what} ({country}) not carried: {exc}")
+            else:
+                self._once(str(exc))
+            return Delivered("live", False, guard=exc.later,
+                             text=f"{what} for {country} not carried: {exc}. The game's AI still "
+                                  "answers this request on its own reasons")
+        except Exception as exc:  # noqa: BLE001 - said, and nothing else carries it
+            self._log(f"requests {self.tag}: {what} failed: {type(exc).__name__}: {exc}")
+            return Delivered("live", False, text=f"{what} for {country} not carried: "
+                                                 f"{type(exc).__name__}: {exc}")
+        self._log(f"requests {self.tag}: {what} ({country}): {text}")
+        return Delivered("live", True, text=f"{what} for {country}: {text}")
+
+    def _answer(self, channel, answer: str, request: str, country: str, them: int) -> str:
+        if answer == "stop":
+            self._clear(channel, request)
+            return "your country's automatic answer is off; the game's AI answers"
+        offer = person_requests.COUNTER.get(request) if answer == "accept" else None
+        if offer:
+            self._clear(channel, request)           # a standing no would contradict the yes
+            self._carry(channel, ACTION, action=offer, actor=self._index(self.tag), target=them)
+            return f"your proposal ({offer}) was sent to {country} now; it holds once they accept it"
+        accept, before = answer == "accept", self.standing.get(request)
+        # noted before it is posted: a post whose answer is lost may stand all the same, and is
+        # taken back like any other
+        self.standing[request] = {"answer": answer, "country": country,
+                                  **({"months": person_requests.ACCEPT_MONTHS} if accept else {})}
+        self._write()
+        try:
+            self._respond(channel, person_requests.RESPONSES[request], accept)
+        except Refused:
+            self.standing.pop(request)
+            if before is not None:
+                self.standing[request] = before
+            self._write()
+            raise
+        if accept:
+            return (f"your country now says yes the moment {country}, or anyone, sends it; {country} "
+                    "has to send the request")
+        return f"your country now says no the moment {country}, or anyone, sends it"
+
+    def retry(self) -> list[str]:
+        with self._lock:
+            return self._tick()
+
+    def _tick(self) -> list[str]:
+        """A monthly save: an acceptance that has stood its months is taken back, and a reset's
+        clearing that had to wait is done."""
+        done, self.unsettled = [], []
+        for entry in self.standing.values():
+            if "months" in entry:
+                entry["months"] -= 1
+        if self.standing:
+            self._write()
+        over = [k for k, v in self.standing.items() if v.get("months", 1) <= 0]
+        if not over and not self.stale:
+            return done
+        try:
+            channel = self._ready()
+            self._fresh(channel)
+            for request in [k for k in over if k in self.standing]:
+                country = self.standing[request]["country"]
+                self._clear(channel, request)
+                done.append(f"the automatic yes to {request} (for {country}) has ended")
+        except (Refused, NotNow) as exc:
+            if over:                                # tried again at the next save
+                self._log(f"requests {self.tag}: {', '.join(over)} not taken back yet: {exc}")
+                self.unsettled = [("not taken back yet", f"{k}: {exc}") for k in over]
+        return done
+
+    def reset(self) -> None:
+        with self._lock:
+            if self.standing:
+                self._log(f"requests {self.tag}: another timeline: the automatic answers set before "
+                          f"({', '.join(self.standing)}) are dropped")
+            self.standing, self.stale = {}, True
+            self._write()
 
 
 # --- focus and doctrines (#725) ---------------------------------------------------------------

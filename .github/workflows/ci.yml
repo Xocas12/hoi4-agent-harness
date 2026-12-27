@@ -97,6 +97,40 @@ jobs:
         # (tr: Python on Windows ends its lines with CR LF, and bash keeps the CR in a name)
         run: pytest -q -rs $(python .github/scripts/windows_tests.py | tr -d '\r')
 
+  # What a player does (#1054): the release folder, in a path with spaces, installed by
+  # Install.cmd on a clean runner, then checked from the installed copy, not the source tree.
+  install-windows:
+    name: clean install (Windows, from a wheel)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: make the release folder
+        shell: pwsh
+        run: |
+          python scripts/make_release.py --out "$env:RUNNER_TEMP\release out"
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\release out\*.zip" | Select-Object -First 1
+          Expand-Archive $zip.FullName "$env:RUNNER_TEMP\a downloaded folder"
+      - name: run Install.cmd
+        shell: pwsh
+        env:
+          HOI4_INSTALL_NOPAUSE: "1"
+          HOI4_HARNESS_HOME: ${{ runner.temp }}\harness home
+        run: |
+          cmd /c "`"$env:RUNNER_TEMP\a downloaded folder\Install.cmd`" -Target `"$env:RUNNER_TEMP\an install folder`""
+          if ($LASTEXITCODE -ne 0) { throw "Install.cmd ended with $LASTEXITCODE" }
+          $link = Join-Path $env:USERPROFILE "Desktop\Play HOI4 vs AI.lnk"
+          if (-not (Test-Path $link)) { throw "no desktop shortcut" }
+          if (-not (Test-Path "$env:HOI4_HARNESS_HOME\play\start.cmd")) { throw "no launcher" }
+      - name: the Play window at 100 to 200 percent scaling
+        run: python scripts/window_shot.py --scale 1 1.5 2
+      - name: check the installed copy
+        shell: pwsh
+        run: python scripts/clean_install.py --python "$env:RUNNER_TEMP\an install folder\venv\Scripts\python.exe"
+
   agent-smoke:
     name: agent smoke run
     runs-on: ubuntu-latest
