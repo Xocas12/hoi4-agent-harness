@@ -42,7 +42,24 @@ TOKEN = re.compile(rf'{_QUOTED}|\#[^\r\n]*|[{{}}=]|[^\s{{}}="\#]+')
 _STRUCTURE = re.compile(rf'(?P<key>{_QUOTED}|[^\s{{}}="\#]+)\s*=|{_QUOTED}|\#[^\r\n]*|[{{}}]')
 # Inside a nested block only braces count: keys and values are skipped unmatched, and a block with
 # nothing nested in it (a number array) is one match. A third of the time on a 75 MB save (#637).
-_NESTED = re.compile(rf'\{{[^{{}}"\#]*\}}|[{{}}]|{_QUOTED}|\#[^\r\n]*')
+#: #637: a block up to four deep, strings inside included, is one match too: most of a save's
+#: nesting is shallow (a division, a relation, a modifier) and every match is a Python step.
+#: A block with a comment in it, or nested deeper, falls back to the single braces.
+_PLAIN = r'[^{}"\#]*'
+_CLOSED = r'"[^"\\]*(?:\\.[^"\\]*)*"'
+_RUN = rf'{_PLAIN}(?:{_CLOSED}{_PLAIN})*'
+
+
+def _shallow(depth: int) -> str:
+    """A balanced block at most ``depth`` deep with no comment in it, as a pattern."""
+    pattern = rf'\{{{_RUN}\}}'
+    for _ in range(depth - 1):
+        pattern = rf'\{{{_RUN}(?:{pattern}{_RUN})*\}}'
+    return pattern
+
+
+_SHALLOW = _shallow(4)
+_NESTED = re.compile(rf'{_SHALLOW}|[{{}}]|{_QUOTED}|\#[^\r\n]*')
 
 
 def _unquote(token: str) -> str:
@@ -108,6 +125,36 @@ def read_text(path: Path) -> str:
     with _SAVE_LOCK:
         _SAVE_TEXT = (key, text)
     return text
+
+
+#: Indexes of one save's text that several readers ask for (top_level_spans, the column-0
+#: blocks, the countries' offsets): kept for the last text seen, by identity, since every reader
+#: of a save shares one decoded text (read_text). #637: in one tree build the countries'
+#: container was searched for 36 times, from its start each time.
+_TEXT_MEMO: tuple | None = None
+_MEMO_LOCK = threading.Lock()
+
+
+def text_memo(text: str, key, make):
+    """``make()`` for ``text``, computed once per text object (the last text only). The value is
+    shared: callers must not change it."""
+    global _TEXT_MEMO
+    held = _TEXT_MEMO
+    if held is not None and held[0] is text:
+        table = held[1]
+        if key in table:
+            return table[key]
+    else:
+        table = {}
+    value = make()
+    with _MEMO_LOCK:
+        held = _TEXT_MEMO
+        if held is not None and held[0] is text:
+            held[1][key] = value
+        else:
+            table[key] = value
+            _TEXT_MEMO = (text, table)
+    return value
 
 
 def find_save_dir(explicit: Path | None = None) -> Path | None:
@@ -194,7 +241,7 @@ def top_level_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     Only assignments, braces, strings and comments are scanned. Nested blocks
     are never materialized; numeric arrays do not become Python token lists.
     """
-    return _entry_spans(text)
+    return text_memo(text, "top_level_spans", lambda: _entry_spans(text))
 
 
 def extract(text: str, keys: set[str], *, spans: dict | None = None) -> dict:
@@ -226,6 +273,10 @@ def _root_blocks(text: str, key: str) -> list[tuple[int, int]]:
     """``(line start, index of the brace)`` for every ``key={`` that opens at column 0. Found
     with ``str.find``, not an index of the whole save: indexing 95 MB by structure took 10 s,
     and a regex over every line 1.6 s; this is milliseconds."""
+    return text_memo(text, ("root_blocks", key), lambda: _find_root_blocks(text, key))
+
+
+def _find_root_blocks(text: str, key: str) -> list[tuple[int, int]]:
     after = re.compile(r"[ \t]*=[ \t]*\{")
     needle = "\n" + key
     starts = [0] if text.startswith(key) else []
@@ -262,15 +313,39 @@ def _country_by_layout(text: str, tag: str):
     if not first or not first.group(1):
         return _UNSURE if first else None
     indent = first.group(1)
-    found = re.compile(rf"^{re.escape(indent)}{re.escape(tag)}[ \t]*=[ \t]*\{{",
-                       re.M).search(text, start)
-    if not found:
-        return None
-    end = _closing_brace(text, found.end() - 1)
+    if _TAG_LIKE.fullmatch(tag):
+        offsets = text_memo(text, ("countries", start, indent),
+                            lambda: _country_offsets(text, start, indent))
+        found = offsets.get(tag)
+        if found is None:
+            return None
+        begin, brace = found
+    else:
+        match = re.compile(rf"^{re.escape(indent)}{re.escape(tag)}[ \t]*=[ \t]*\{{",
+                           re.M).search(text, start)
+        if not match:
+            return None
+        begin, brace = match.start(), match.end() - 1
+    end = _closing_brace(text, brace)
     if end is None:
         return None
-    block = parse_clausewitz(text[found.start():end]).get(tag)
+    block = parse_clausewitz(text[begin:end]).get(tag)
     return block if isinstance(block, dict) else None
+
+
+#: A tag the countries index (_country_offsets) can hold: what its pattern reads as a key.
+_TAG_LIKE = re.compile(r"[A-Za-z0-9_\-]+")
+
+
+def _country_offsets(text: str, start: int, indent: str) -> dict[str, tuple[int, int]]:
+    """``tag -> (line start, index of its brace)`` of the first ``<indent>TAG = {`` line from
+    ``start`` on, for every tag at once: the search _country_by_layout made per tag, from the
+    start of ``countries`` each time (#637), made once for the save."""
+    out: dict[str, tuple[int, int]] = {}
+    pattern = re.compile(rf"^{re.escape(indent)}([A-Za-z0-9_\-]+)[ \t]*=[ \t]*\{{", re.M)
+    for match in pattern.finditer(text, start):
+        out.setdefault(match.group(1), (match.start(), match.end() - 1))
+    return out
 
 
 def country_block(text: str, tag: str, *, spans: dict | None = None) -> dict | None:
@@ -305,13 +380,17 @@ def save_date(raw: str) -> str | None:
 
 
 _BRACE_SCAN = re.compile(rf'([{{}}])|{_QUOTED}|\#[^\r\n]*')
+_BRACE_SKIP = re.compile(rf'{_SHALLOW}|([{{}}])|{_QUOTED}|\#[^\r\n]*')
 
 
 def _closing_brace(text: str, open_at: int) -> int | None:
     """Index just past the ``}`` that closes the ``{`` at ``open_at``, or None when it never
     closes (a save being written). Strings and comments are skipped, so their braces are inert."""
     depth = 0
-    for match in _BRACE_SCAN.finditer(text, open_at):
+    scan = _BRACE_SCAN
+    if text[open_at:open_at + 1] == "{":
+        depth, open_at, scan = 1, open_at + 1, _BRACE_SKIP     # inside it: whole blocks skip
+    for match in scan.finditer(text, open_at):
         brace = match.group(1)
         if brace is None:
             continue
@@ -362,9 +441,78 @@ def parse_clausewitz(text: str) -> dict:
 
     Repeated keys become lists. Bare values inside a block are collected under
     the ``"_items"`` key. This handles text saves; binary ironman is out of scope.
+
+    One loop with a stack of open blocks, not a call per block (#637: a 1941 save's tree build
+    spent about a third of its parse time in the recursion); _parse_clausewitz_recursive is the
+    reading it must match, kept for the test that compares them.
     """
     tokens = TOKEN.findall(text)
     if "#" in text:      # comments are matched so their braces are inert, then dropped
+        tokens = [t for t in tokens if t[0] != "#"]
+    root: dict = {}
+    block = root
+    stack: list[dict] = []
+    n = len(tokens)
+    i = 0
+    while i < n:
+        tok = tokens[i]
+        i += 1
+        if tok == "}":
+            if not stack:
+                return root           # a closer at the root ends the parse, as it always has
+            block = stack.pop()
+            continue
+        if tok == "{":
+            child: dict = {}
+            items = block.get("_items")
+            if items is None:
+                block["_items"] = [child]
+            else:
+                items.append(child)
+            stack.append(block)
+            block = child
+            continue
+        if i < n and tokens[i] == "=":
+            i += 1
+            if i >= n:
+                return root
+            value_tok = tokens[i]
+            i += 1
+            if value_tok == "}":      # `key=}`: no value, and the brace closes THIS block, once
+                if not stack:
+                    return root
+                block = stack.pop()
+                continue
+            if value_tok == "{":
+                value: object = {}
+            else:
+                value = _unquote(value_tok) if value_tok[0] == '"' else value_tok
+            key = _unquote(tok) if tok[0] == '"' else tok
+            if key in block:
+                held = block[key]
+                if not isinstance(held, list):
+                    block[key] = held = [held]
+                held.append(value)
+            else:
+                block[key] = value
+            if value_tok == "{":
+                stack.append(block)
+                block = value       # type: ignore[assignment]
+        else:
+            items = block.get("_items")
+            got = _unquote(tok) if tok[0] == '"' else tok
+            if items is None:
+                block["_items"] = [got]
+            else:
+                items.append(got)
+    return root
+
+
+def _parse_clausewitz_recursive(text: str) -> dict:
+    """parse_clausewitz as it was before #637, one call per block: the reference its test reads
+    real and odd texts with."""
+    tokens = TOKEN.findall(text)
+    if "#" in text:
         tokens = [t for t in tokens if t[0] != "#"]
     pos = 0
 
@@ -385,7 +533,7 @@ def parse_clausewitz(text: str) -> dict:
                 if pos >= len(tokens):
                     return block
                 if tokens[pos] == "}":
-                    pos += 1      # `key=}`: no value, and the brace closes THIS block, once
+                    pos += 1
                     return block
                 value_tok = tokens[pos]
                 if value_tok == "{":

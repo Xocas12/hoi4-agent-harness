@@ -755,7 +755,12 @@ _AFTER_COUNTRIES = re.compile(r"^(?:faction|strategic_air|peace_conference|unit_
 
 def country_order(text: str, spans: dict | None = None) -> list[str]:
     """Tags in the order the save lists them, which is the country index every per-country array
-    (doctrines, intelligence networks, faction influence) uses: GER is 1, ENG 2, SOV 3 ..."""
+    (doctrines, intelligence networks, faction influence) uses: GER is 1, ENG 2, SOV 3 ...
+    Found once per save text (several readers of one build ask, #637)."""
+    return list(sg.text_memo(text, "country_order", lambda: _country_order(text)))
+
+
+def _country_order(text: str) -> list[str]:
     match = re.search(r"^countries[ \t]*=[ \t]*\{", text, re.M)
     if not match:
         return []
