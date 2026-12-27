@@ -1,0 +1,96 @@
+# Intelligence commands (#1073) and the AI's hold (#1074)
+
+What a player does on the intelligence agency and operations screens (La Resistance), as commands
+inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as a file.
+
+**Everything here is `static`**: read from the disassembly, checked against the image by
+`cmdmap.check_layouts`, and not posted. A layout becomes `confirmed` in `cmd_layouts.json` only
+when a rig run has posted it and a later save shows the effect.
+
+| Command | What it does | Factory | Size |
+| --- | --- | --- | --- |
+| `CIntelligenceAgencyCreationCommand` | starts creating the agency | 0x1ac0f20 | 0x30 |
+| `CIntelligenceAgencyCancelCreationCommand` | stops the creation | 0x1ac0e70 | 0x30 |
+| `CIntelligenceAgencyQueueUpgradeCommand` | queues an upgrade, or takes it out | 0x1ac0f70 | 0x40 |
+| `CIntelligenceAgencyUpgradeCommand` | starts an upgrade now | 0x1ac0fd0 | 0x38 |
+| `CIntelligenceAgencyCancelUpgradeCommand` | stops the upgrade under way | 0x1ac0ec0 | 0x40 |
+| `CRecruitOperativeCommand` | recruits an operative on offer | 0x1ac1030 | 0x38 |
+| `CDismissOperativeCommand` | dismisses an operative | 0x1ac0dc0 | 0x38 |
+| `CSetOperativeMissionCommand` | gives operatives a mission, or none | 0x1ac1230 | 0x68 |
+| `CStartStopDecryptionCommand` | starts or stops decrypting a cipher | 0x1ac1260 | 0x38 |
+| `CActivateActiveDecryptionBonuses` | spends a broken cipher | 0x1ac0d20 | 0x30 |
+| `CBecomeSpyMasterCommand` | takes the faction's spy master role | 0x1ac0d70 | 0x30 |
+| `CCreateOperationCommand` | starts preparing an operation | 0xfb3880 | 0x58 |
+| `CReserveOperativeForOperationCommand` | fills or empties an operative slot | 0xfb39c0 | 0x50 |
+| `CLaunchOperationCommand` | launches a ready operation | 0xfb3960 | 0x38 |
+| `CDeleteOperationCommand` | cancels an operation | 0xfb3900 | 0x38 |
+| `CSetOperationAutoCommenceCommand` | launch by itself when ready | 0xfb3a30 | 0x38 |
+| `CSetOperationAutoRepeatCommand` | prepare again when done | 0xfb3a90 | 0x38 |
+| `CSetCountryOperationsPriorityCommand` | the operations' equipment priority | 0x246870 | 0x30 |
+
+`CHideDecryptionCommand`, `CSetOperationTargetCommand` and the agency's name, logo and codename
+commands exist too and are not laid out. The fields, checks and addresses of each are in its
+`cmd_layouts.json` entry. All are built through the command's own factory, with the engine's class
+tests on, since they carry handles.
+
+An operative, a recruit on offer and a running operation are handles `{type, id}`; the save writes
+`id={ id=7372 type=4713 }`. Type 4713 for all three in the saves read.
+
+## Fields that point at game objects
+
+Some fields hold a pointer: the state of a mission, the province of an operation, an agency
+upgrade, an ideology group; and an operation is named by its interned symbol. The command's Read
+slot looks them up when a command comes from the network. The DLL does the same
+(`FLAG_OBJECTS`, 1024, recipe v4, `build_objects`): a layout's `objects` say how each is found, up
+to three per command, and one that finds nothing is refused by name before the factory is called.
+
+| kind | how | checked against the image |
+| --- | --- | --- |
+| `state` | `game+0x2c8[id]`, below `game+0x2d4` | a state lookup in the code reads those offsets |
+| `province` | the province getter at game+8 | the class's Read slot calls the same one of its two slots |
+| `found` | getter, then `find(db, symbol)`; "none" is an object whose byte +0x10 is 0 | the class's Read slot calls both |
+| `mapped` | a map keyed by symbol held by a global | the function in `read_by` loads the global and probes at those offsets |
+| `symbol` | the name's symbol (0x246f60, which adds nothing) | the address is code |
+
+## What the game's AI does to a country's spies
+
+An LLM country is an AI country to the engine. Four modules of its AI (built per country at
+0x2c4d10) run its spies, each through vtable slots 14 (daily) and 15 (weekly):
+
+| Module | Daily | Weekly |
+| --- | --- | --- |
+| `COperativesAi` | recruits `recruitable_operatives[0]` when a slot is free; scores missions and operations for every operative that is idle **or on a mission**, and posts new missions, operations and reservations (0x1164a90) | nothing |
+| `COperationsAI` | launches every operation that is ready (0x13b0a50) | **deletes** an operation that can no longer run or that it scores at or below `OPERATION_AI_MINIMUM_SCORE`; sets the equipment priority (0x13b0570, 0x13b0b60) |
+| `CIntelligenceAgencyAI` | metrics only | creates the agency and queues upgrades (0x138a0a0) |
+| `CCryptologyAI` | starts and stops decryption (0x137e020) | the same, and the active bonuses (0x137f4c0) |
+
+So the AI does move operatives the LLM placed and does cancel operations the LLM is preparing.
+
+A script cannot switch this off for one country. Read from the code: an untargeted
+`operative_mission` strategy with a large negative value turns a mission off unless some targeted
+strategy (the game's `generic_operation_strats.txt`, national files) names it; a candidate with a
+negative score is still assigned when an operative is free (0x1164c40 filters on targets and
+operatives, not on score); and recruiting asks no strategy at all.
+
+## The hold
+
+`FLAG_HOLD` (2048) posts nothing. It names a country, a number of seconds and the module slots
+(`ai_modules` in `cmd_layouts.json`, `cmdchannel.hold`). The DLL swaps those vtable slots for its
+own function, as it does for Present: while the module's country is held it returns at once,
+otherwise it calls the game's own function. Every other country, and every other part of the held
+country's AI (production, fronts, diplomacy, the rest), runs as before.
+
+- A hold ends by itself when it is not renewed, so a harness that dies gives the spies back to
+  the AI. `cmdchannel.hold(..., 0)` gives them back at once.
+- The ack says how many slots are held and how many module calls were held back so far
+  (`hold=8|skipped=N`): `skipped` growing while the game runs is the live sign that it works.
+- `check_layouts` compares each class's vtable, each slot's function and the way the module finds
+  its country with the image.
+
+What the hold does not stop: the game's own rules. Operatives can still be caught, killed or
+freed; an operation is still removed after `NUM_DAYS_BEFORE_REMOVING_PREPARED_OPERATIONS` (60
+days) ready and not launched; events and decisions still act. Becoming spy master is not in these
+four modules.
+
+Not shown from the file, and so what a rig run settles: that no other code moves a held country's
+operatives, and that skipping the two update slots leaves the modules fit to resume.

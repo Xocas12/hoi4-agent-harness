@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import bundle
 from .actions.catalog import AI_DIRECTIVES
 from .adapters.logtail import SCHEMA_VERSION
 from .cadence import DAILY_HOURS, SUBDAILY_HOURS, SUPPORTED_HOURS
@@ -692,7 +693,10 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         pc_file = [generate_pc(index)]
     except Exception:  # noqa: BLE001 - a playset without readable history/states keeps the stub
         pc_file = []
-    for item in (generate_probe(index), generate_reserves(index), generate_demand(index),
+    from . import focus_external
+
+    b33 = GeneratedFile(focus_external.FILE, focus_external.generate(index, SCHEMA_VERSION))
+    for item in (generate_probe(index), b33, generate_reserves(index), generate_demand(index),
                  generate_research(index),
                  generate_regions(index), region_file, *pc_file):
         out = mod_dir / item.path
@@ -738,7 +742,7 @@ OK_SET_EFFECT = "llmb_r"
 MAILBOX_CONFIG_PATH = "common/scripted_effects/llm_bridge_mb_config.txt"
 MAILBOX_DISPATCH_TAGS_PATH = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
 PC_PATH = "common/scripted_effects/llm_bridge_pc.txt"
-REPO_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+REPO_MOD = bundle.root() / "mod" / "llm_bridge"
 
 #: The mailbox registers, in register order: r0 is the beacon. Each is a country variable the
 #: mod creates at startup and never clears, so its cell stays where it is (memchannel.py).

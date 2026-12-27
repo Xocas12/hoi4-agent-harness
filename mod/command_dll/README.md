@@ -20,13 +20,29 @@ runs `gen_signatures.py` to read the executable (read-only) and write `signature
 timestamp and the first bytes of the session-post / operator-new / local-user functions (and of
 the validity wrapper and the main-thread predicate, #542), plus the command-sink singleton and the
 vtable offsets of the sink getter and the command's validity check — then
-compiles `llmb_cmd.c`. `signatures.h` and the built `.dll` are generated per game build and are not
-committed.
+compiles `llmb_cmd.c`. `signatures.h` and the built `.dll` are generated per game build; only the
+shipped ones below are committed.
 
 The build line has `-Wall -Wextra` (`build.WARNINGS`). The Windows CI job (#685) installs a pinned
 llvm-mingw, builds the file with that line plus `-Werror` against stand-in `signatures.h` files
 (`tests/test_709_dll_hardening.py`), and runs every test that compiles it; under CI a missing
 compiler fails those tests rather than skipping them (`tests/llmb_cc.py`).
+
+## The ready-made DLL (#1053)
+
+Players have no compiler, so `src/hoi4_harness/data/command_dll/<game version>/` ships the DLL, the
+`signatures.h` it was compiled with and `manifest.json` (the hoi4.exe it was built for, the hashes
+of the DLL and of every source it came from, the compiler). After a change to `llmb_cmd.c`,
+`gen_signatures.py`, `build.py` or `cmdmap.py`, or a game patch:
+
+```
+python scripts/ship_command_dll.py --cc <the pinned llvm-mingw clang of ci.yml>
+```
+
+It is used only when the installed hoi4.exe has the manifest's size and SHA-256, the DLL's own
+bytes match and the sources beside the package are unchanged (`shipped_dll.py`); it is copied under
+the sessions folder before loading. A stale one is refused at start and fails CI, which also
+rebuilds it from the committed `signatures.h` and compares the bytes.
 
 ## Safety
 

@@ -28,7 +28,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-REPO_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+from . import bundle
+
+REPO_MOD = bundle.root() / "mod" / "llm_bridge"
 
 
 def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> dict[str, str]:

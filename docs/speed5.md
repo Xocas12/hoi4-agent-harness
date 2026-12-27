@@ -264,6 +264,24 @@ Each item is an issue with an Acceptance line and a PR.
 - #776: `soak run --resume` with a later `--end` takes a finished run further from its autosave,
   in the same session (ger-1939-42's second leg).
 - #780: an alert no stop can help (an operative captured) holds nothing under a paced hold.
+- #1063: v1's full games.
+  - `soak run --no-person` runs with nobody in a seat; `--ai` names every LLM country. The save's own player country stays the player's, so the start save needs a small seat.
+  - `--playset` loads the mods the rig's launcher enables instead of vanilla. `plan` lists them; `run` refuses when the launcher enables none.
+  - `--strict` grades the run against `V1_CRITERIA` in soak.py:
+    - no crash: one leg, ended by the end date. Any restart from an autosave fails this, even when the run goes on to the end;
+    - the end date reached;
+    - LLM online: no responder ended, and no country went 30 min without a timeline row while the date moved;
+    - nobody stepped in: no chat line from a person, no other game started;
+    - disk.
+    A failed criterion makes the status `failed` and the exit code 1. Without `--strict` the verdict is still written, but the status is decided as before.
+  - Every `--watch` seconds (60), `watch.jsonl` gets a row:
+    - the game's memory;
+    - free disk space;
+    - per country: live channel readiness and queue, age of the last timeline row, chat output size;
+    - the DLL's acks since the leg began;
+    - chat lines by sender.
+  - Free space under `--disk-floor` GB (10) ends the run, with the game paused, saved and ended by its pid.
+  - report.md has the criteria table and a memory, ack, chat and disk summary.
 
 A soak in the rehearsal rig (no input; the game is started by play-ai and driven by the command
 DLL; only its own pids are ended):
@@ -303,3 +321,10 @@ fake rig of the tests, since showing it live means starting a second game.
 - A relaunch between legs loads the command DLL again after its 60 s gate; a leg costs about
   three minutes of start-up. Memory was flat on DirectX 11, so legs are for crashes, not for
   leaks.
+
+### Left alone for a night (#1080)
+
+`soak run --detach` returns at once; the run goes on by itself and writes `soak.out`, `report.md`
+(rewritten every watch row) and `watch.jsonl` in its run folder. Leave `--end` out to take the
+loaded defines' `END_DATE`. The PC is asked not to sleep, but closing a laptop's lid still does.
+Stop it by ending the runner's pid (printed at the start), then play-ai and the game.

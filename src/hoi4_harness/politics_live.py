@@ -42,6 +42,8 @@ import re
 import threading
 from pathlib import Path
 
+from . import bundle
+
 #: The placeholder row of an unbound table: never a real id, and refused by every body.
 NONE = "none"
 
@@ -256,7 +258,7 @@ def compiled(name: str, tag: str, args: dict) -> dict:
 # file does not have (a mod's advisor, one whose conditions use script the documentation does not
 # list) gets no leaf, and a post of it goes into the plan.
 
-MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+MOD = bundle.root() / "mod" / "llm_bridge"
 EFFECTS_FILE = "common/scripted_effects/llm_bridge_politics.txt"
 TRIGGERS_FILE = "common/scripted_triggers/llm_bridge_politics_triggers.txt"
 _WORD = re.compile(r"^[A-Za-z0-9_]+$")
