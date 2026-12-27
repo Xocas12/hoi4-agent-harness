@@ -118,7 +118,7 @@ run yet.
 | A33 | Expensive ships at low strength (`expensive_ships_low_str`) | save | pull | `air_navy.py` task forces | partial |
 | A34 | Air wings in reserve unused (`air_reserve_unused`) | save | pull | `air_page` "idle:" line | partial |
 | A35 | Air wings unassigned (`air_wings_unassigned`) | save | pull | as A34 | partial |
-| A36 | Divisions not in an army (`unassigned_divisions`) | save | pull | `armies_view.py` | partial |
+| A36 | Divisions not in an army (`unassigned_divisions`) | save | wake | `unassigned_alert.detect` (a tree detector, `alerts.run`): our divisions (`units.division`) that no army names (`theatres.theatre.orders_group.member.unit`) and the previous save did not have wake "Alert strip: Unassigned divisions: We have some divisions not assigned to any command group: N in no army (M new, at <provinces>)" (`alert_unassigned_divisions_instant`/`_delayed`), the save's date in the line; checked on the 1944-12 rig save (USA 19 of 227, JAP 18 of 268); `armies_view.py` view `armies` for the armies | partial: save age (the save's date is in the wake line; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | A37 | Naval battle results (`naval_battle_results`) | save | wake | `navy_page` `naval_battle`; live ship losses `an|navy|lost` wake | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); ship losses are also live (`an|navy|lost`) |
 | A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: save age (the save's date is on every look and every wake line, #1130; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | A39 | Exiled units (`exiled_units`) | live | wake | `dlc_page` `exiled` | covered |
@@ -400,9 +400,9 @@ units, G 56 screens). As of the newest change to this file:
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
 | **All** | **251** | **101** | **130** | **18** | **0** | **2** |
 
-Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 121.
+Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 122.
 
-Covered with fresh saves on: 134 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 33.
+Covered with fresh saves on: 135 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 34.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
