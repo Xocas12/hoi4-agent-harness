@@ -16,18 +16,27 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import air_navy, diplo_live, faction_detail, modgen, party_watch, playset_static
+from hoi4_harness import (
+    air_navy,
+    diplo_live,
+    faction_detail,
+    modgen,
+    party_watch,
+    playset_static,
+    projects_raids,
+)
 from hoi4_harness import playset_vocab as V
-from hoi4_harness import projects_raids
 from hoi4_harness.identifiers import IdentifierIndex, Mod, Playset
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD = ROOT / "mod" / "llm_bridge"
 FIX = ROOT / "tests" / "fixtures" / "kx_playset"
-GAME = Path(os.environ.get("HOI4_GAME_DIR") or "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
+GAME = Path(os.environ.get("HOI4_GAME_DIR")
+            or "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 KX = Path(os.environ.get("HOI4_KX_DIR") or
           "C:/Program Files (x86)/Steam/steamapps/workshop/content/394360/2076426030")
-needs_game = pytest.mark.skipif(not (GAME / "common" / "country_tags").is_dir(), reason="needs the 1.20 install")
+needs_game = pytest.mark.skipif(not (GAME / "common" / "country_tags").is_dir(),
+                                reason="needs the 1.20 install")
 
 
 @pytest.fixture
@@ -102,7 +111,8 @@ def test_1099_numbers_stay_where_vanilla_put_them(fixture_playset):
     slots = modgen.mailbox_slots(modgen.slot_tags(tags), tags)
     for line in slots.splitlines():
         if "tag = " in line and line.split("tag = ")[1][:3] in modgen.MB_SLOT_TAGS:
-            assert line.replace("\tif = ", "\telse_if = ") in modgen.mailbox_slots() or line in modgen.mailbox_slots()
+            vanilla = modgen.mailbox_slots()
+            assert line.replace("\tif = ", "\telse_if = ") in vanilla or line in vanilla
     assert "tag = SOV" in modgen.mailbox_slots() and "tag = SOV" not in slots
 
 
@@ -123,7 +133,8 @@ def test_1099_party_watch_logs_the_playset_ideologies():
     text = party_watch.mod_text(("totalist", "syndicalist"), committed)
     assert "party_popularity_100@totalist" in text and "@fascism" not in text
     assert "|p_totalist=[?llmb_pw_i1]|p_syndicalist=[?llmb_pw_i2]|" in text
-    r = party_watch.parse("LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=2|p_totalist=10|p_syndicalist=90|el=-1|name=Commune")
+    r = party_watch.parse("LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=2|p_totalist=10|p_syndicalist=90|el=-1"
+                          "|name=Commune")
     assert r["ruling"] == "syndicalist" and r["shares"] == {"totalist": 10, "syndicalist": 90}
     assert party_watch.pie(r) == "totalist 10%, syndicalist 90%"
 
@@ -156,7 +167,8 @@ def test_1099_kaiserredux_install_names_nothing_it_lacks(tmp_path):
     shutil.copytree(MOD, mod)
     try:
         modgen.write_probe(mod, index)
-        pick = projects_raids.pick_text(*projects_raids._live_lists(index), projects_raids.raid_targets(index))
+        pick = projects_raids.pick_text(*projects_raids._live_lists(index),
+                                        projects_raids.raid_targets(index))
         (mod / projects_raids.PICK_FILE).write_text(pick, encoding="utf-8")
     finally:
         modgen.use_playset_tags(None)

@@ -33,8 +33,15 @@ REPO_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
 
 def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> dict[str, str]:
     """Every playset-dependent static file of the bridge mod, relative to mod/llm_bridge."""
-    from . import air_navy, diplo_live, faction_detail, party_watch, politics_live, projects_raids
-    from . import playset_vocab
+    from . import (
+        air_navy,
+        diplo_live,
+        faction_detail,
+        party_watch,
+        playset_vocab,
+        politics_live,
+        projects_raids,
+    )
 
     playset = index.playset
     game_dir = Path(game_dir) if game_dir is not None else Path(playset.game_dir)
