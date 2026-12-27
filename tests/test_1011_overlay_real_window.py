@@ -47,7 +47,7 @@ import tkinter as tk
 
 stand = tk.Tk()
 stand.title(TITLE)
-stand.geometry("1280x720+100+50")
+stand.geometry("1000x700+10+10")
 stand.update()
 seed(home)
 model = ChatModel(ChatLog(home / "chat.jsonl"), PlayersRegistry(home / "players.json"), ("ENG",),
@@ -72,6 +72,10 @@ def rect(hwnd):
 
 overlay = co.Overlay(model, win, lifetime=co.Lifetime(alive=win.process_alive))
 game_hwnd = overlay.game
+work = win.monitor(game_hwnd)[1] if game_hwnd else None
+if work is None or work.x > 10 or work.y > 10 or work.right < 1030 or work.bottom < 720:
+    print(json.dumps({"skip": f"the screen is too small for the stand-in: {work}"}))
+    sys.exit(0)
 out = {"awareness": awareness, "game": game_hwnd, "dpi": win.dpi(game_hwnd) if game_hwnd else None}
 pump(overlay)
 outer = win.outer(overlay.root)
@@ -82,18 +86,18 @@ pump(overlay)
 out["open_rect"], out["open_box"] = rect(outer), list(vars(overlay.box).values())
 ev = lambda x, y: types.SimpleNamespace(x_root=x, y_root=y)
 overlay.press(ev(0, 0), "move")
-overlay.motion(ev(200, -150))
-overlay.release(ev(200, -150))
+overlay.motion(ev(150, 40))
+overlay.release(ev(150, 40))
 pump(overlay)
 out["moved_rect"], out["moved_box"] = rect(outer), list(vars(overlay.box).values())
 overlay.press(ev(0, 0), "size")
-overlay.release(ev(120, 80))
+overlay.release(ev(40, 30))
 pump(overlay)
 out["sized_rect"] = rect(outer)
 overlay.next_size()
 pump(overlay)
 out["preset_rect"] = rect(outer)
-stand.geometry("1280x720+300+150")
+stand.geometry("1000x700+20+30")
 pump(overlay)
 out["followed_rect"], out["game_rect"] = rect(outer), rect(game_hwnd)
 geometry_calls = []
@@ -144,13 +148,13 @@ def test_1011_real_panel_on_a_hidden_desktop_moves_sizes_and_follows(tmp_path):
     for name in ("folded", "open", "moved"):
         assert out[f"{name}_rect"] == out[f"{name}_box"], name
     scale = out["dpi"] / 96
-    gx, gy = 100, 50
+    gx, gy = 10, 10
     assert out["open_rect"][2:] == [round(600 * scale), round(300 * scale)]      # #1017
-    assert out["moved_rect"][0] == out["open_rect"][0] + 200
-    assert out["moved_rect"][1] == out["open_rect"][1] - 150
-    assert out["sized_rect"][2:] == [out["moved_rect"][2] + 120, out["moved_rect"][3] + 80]
+    assert out["moved_rect"][0] == out["open_rect"][0] + 150
+    assert out["moved_rect"][1] == out["open_rect"][1] + 40
+    assert out["sized_rect"][2:] == [out["moved_rect"][2] + 40, out["moved_rect"][3] + 30]
     assert out["preset_rect"][2:] == [round(780 * scale), round(440 * scale)]
-    # the game moved by (200, 100): the panel kept its spot relative to it, inside it
+    # the game moved by (10, 20): the panel kept its spot relative to it, inside it
     game = out["game_rect"]
     assert game[0] != gx or game[1] != gy
     follow = out["followed_rect"]
