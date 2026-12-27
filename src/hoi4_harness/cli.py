@@ -1395,6 +1395,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
     responder.clock_sweep = held.sweep
+    responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
@@ -1628,6 +1629,49 @@ def _pause_args(parser) -> None:
                              "pause= in --control / HOI4_CONTROL")
     parser.add_argument("--clock-hold", dest="clock_hold", choices=pausing.CHOICES, default=None,
                         help="the older name of --pause")
+
+
+def _fresh_save_args(parser) -> None:
+    """``--fresh-save`` (#1082, fresh_save.py)."""
+    from . import fresh_save
+
+    parser.add_argument("--fresh-save", dest="fresh_save", choices=fresh_save.MODES, default=None,
+                        help="with a person playing: ask the game for a save when the LLM is about "
+                             "to decide on one more than a game week old (on_demand), also once a "
+                             "game week (weekly), or never (off, the default). The person's own "
+                             "autosave is put back; the harness keeps its copy as "
+                             f"{fresh_save.KEEP_NAME}. Nobody playing: on demand. At most one save a "
+                             "game week")
+
+
+def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sight, say):
+    """The responder's fresh-save asker (#1082), or None without the command DLL or a user folder."""
+    from . import cmdchannel, fresh_save
+
+    link = _command_link(args, run_dir, user, say)
+    if link is None or user is None:
+        return None
+
+    def post() -> bool:
+        channel = link.channel()
+        if channel is None:
+            return False
+        ack = channel.post_wait(cmdchannel.recipe_for("CAutosave", flag=1), 10.0)
+        return bool(ack) and not getattr(ack, "refused", None)
+
+    def reading() -> bool:
+        for holder in (sight, getattr(sight, "observer", None), getattr(sight, "world", None)):
+            lock = getattr(holder, "_refresh_lock", None)
+            if lock is not None:
+                if not lock.acquire(blocking=False):
+                    return True
+                lock.release()
+        return False
+
+    return fresh_save.FreshSave(Path(user) / "save games" / "autosave.hoi4", post=post,
+                                mode=getattr(args, "fresh_save", None) or "off",
+                                person=person is not None, reading=reading, log=say,
+                                shared=link.pid_files[0].parent / "fresh_save.date")
 
 
 def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
@@ -2212,7 +2256,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
-                                   arm=getattr(args, "arm", None) or "llm")
+                                   arm=getattr(args, "arm", None) or "llm",
+                                   fresh_save=getattr(args, "fresh_save", None))
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -4156,6 +4201,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(play_ai)
+    _fresh_save_args(play_ai)
     play_ai.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
@@ -4362,6 +4408,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(baked)
+    _fresh_save_args(baked)
     baked.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,

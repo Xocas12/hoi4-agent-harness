@@ -181,6 +181,19 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   answers holds nothing; any other gets a short turn of its own on a fast model (role `urgent`).
   With no `--plan-gather` the gather is 30 s. It became the default when a live run from 1939 to
   1943 passed the grader's `#644a` and `#644b` (62 minutes, 4.0% held, longest hold 17.4 s).
+- `--fresh-save off|on_demand|weekly` (#1082) is for a game a person plays. `off`, the
+  default, never asks the game for a save so that the LLM can read a fresher one. `on_demand`
+  asks for one when an LLM country is about to plan on a save more than a game week old.
+  `weekly` also asks once a game week. There is at most one such save per game week for the
+  whole game. In an unattended run it is always `on_demand`. Each save freezes the game for a
+  moment while it is written.
+
+  **What you will see in your save folder.** The game writes the fresh save as `autosave.hoi4`.
+  When you play, the harness copies it to `llmb_fresh.hoi4` and puts your own autosave back,
+  byte for byte with its own time. If the game wrote a newer autosave of its own meanwhile,
+  that one stays. So your load list shows one extra entry, `llmb_fresh`: the harness's latest
+  save, reused each time. You can load it, but you do not need it. Your manual saves are never
+  touched.
 
 The game goes back to the speed it had when the last country is done. A game that is already
 paused when a hold begins (the pause at load, a menu) is left paused, so an unattended game still
