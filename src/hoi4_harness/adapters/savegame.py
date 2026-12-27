@@ -33,6 +33,7 @@ from ..types import (
     ProductionLine,
     ResearchSlot,
 )
+from . import saveindex
 from .base import AdapterInfo, GameAdapter
 
 # Strings and comments must be consumed together so their braces are inert.
@@ -117,11 +118,16 @@ def read_text(path: Path) -> str:
     if held is not None and held[0] == key:
         return held[1]
     data = save_bytes(path)
+    # CRLF becomes LF, as read_text's newline translation did. On the bytes, before decoding:
+    # the same text (neither byte is part of a longer sequence in either encoding) in a third
+    # of the time, and half the memory for a save whose text needs two bytes a character.
+    unix = data.replace(b"\r\n", b"\n")
     try:
-        text = data.decode("utf-8")
+        text, multibyte = unix.decode("utf-8"), True
     except UnicodeDecodeError:
-        text = data.decode("cp1252", errors="replace")
-    text = text.replace("\r\n", "\n")        # as read_text's newline translation did
+        text, multibyte = unix.decode("cp1252", errors="replace"), False
+    del unix
+    saveindex.adopt(text, data, crlf=True, multibyte=multibyte)
     with _SAVE_LOCK:
         _SAVE_TEXT = (key, text)
     return text
@@ -188,7 +194,60 @@ def _entry_spans(text: str, start: int = 0, end: int | None = None, *,
     """Index direct assignments in a container, skipping nested data in one pass.
 
     ``root`` is the whole text; otherwise ``start`` is just inside a container, whose own
-    closing brace ends the index."""
+    closing brace ends the index.
+
+    #637: with the save's brace index (saveindex) the nested blocks are stepped over, not
+    scanned, and only the text between them is read; _entry_spans_scan is the scan it must
+    match, and what answers when there is no index."""
+    end = len(text) if end is None else end
+    index = saveindex.of(text)
+    if index is not None:
+        spans = _entry_spans_indexed(index, text, start, end, root)
+        if spans is not None:
+            return spans
+    return _entry_spans_scan(text, start, end, root=root)
+
+
+def _entry_spans_indexed(index, text: str, start: int, end: int, root: bool):
+    """_entry_spans read off the brace index, or None when the scan has to decide (a start
+    inside a string, a block still open where the text ends)."""
+    if start < 0 or end > len(text) or not index.outside(start):
+        return None
+    pos, mate, opens, count = index.pos, index.mate, index.opens, index.count
+    spans: dict[str, list[tuple[int, int]]] = {}
+    pending: tuple[str, int] | None = None
+    k = index.first(start)
+    at = start
+    while True:
+        brace = int(pos[k]) if k < count else end
+        for match in _STRUCTURE.finditer(text, at, min(brace, end)):
+            key = match.group("key")
+            if key is not None:
+                if pending is not None:
+                    spans.setdefault(pending[0], []).append((pending[1], match.start()))
+                pending = (_unquote(key), match.start())
+        if brace >= end:
+            break
+        if opens[k]:
+            close = int(mate[k])
+            after = int(pos[close]) + 1
+            if after > end:
+                return None           # the text ends inside this block
+            at, k = after, close + 1
+        elif root:
+            at, k = brace + 1, k + 1  # a stray closer at the root closes nothing
+        else:
+            if pending is not None:
+                spans.setdefault(pending[0], []).append((pending[1], brace))
+            return spans              # a nested container's own closing brace ends it
+    if pending is not None:
+        spans.setdefault(pending[0], []).append((pending[1], end))
+    return spans
+
+
+def _entry_spans_scan(text: str, start: int = 0, end: int | None = None, *,
+                      root: bool = True) -> dict[str, list[tuple[int, int]]]:
+    """_entry_spans by scanning the text: nested blocks are read to find where they end."""
     end = len(text) if end is None else end
     depth = 0
     spans: dict[str, list[tuple[int, int]]] = {}
@@ -276,8 +335,46 @@ def _root_blocks(text: str, key: str) -> list[tuple[int, int]]:
     return text_memo(text, ("root_blocks", key), lambda: _find_root_blocks(text, key))
 
 
+def line_matches(text: str, body: re.Pattern, indent: str, start: int = 0, end: int | None = None,
+                 *, lead: int = 0, limit: int | None = None) -> list[re.Match] | None:
+    """The matches of a pattern anchored at the start of a line, or None when the text has no
+    index (the caller then runs its regex).
+
+    ``body`` is the pattern from the line's first character on, and must begin with exactly
+    ``indent`` (tabs and spaces) and then something that is neither. With ``lead=0`` the result
+    is what ``re.compile("^" + body, re.M).finditer(text, start, end)`` yields; with ``lead=1``
+    what ``re.compile("\\n" + body).finditer(text, start, end)`` yields, each match one character
+    short at its start (the newline). Only the lines with that indentation are tried
+    (saveindex.Index.lines): a ``^`` pattern tries every line of the save, five million of them
+    (#637: 2 s a pattern on a 1941 save, 4 s of a tree build in the country order alone)."""
+    index = saveindex.of(text)
+    if index is None:
+        return None
+    end = len(text) if end is None else min(end, len(text))
+    out: list[re.Match] = []
+    resume = start
+    for line in index.lines_between(indent, start + lead, end):
+        if line - lead < resume:
+            continue                  # inside the match before it
+        match = body.match(text, line, end)
+        if match is not None:
+            out.append(match)
+            if limit is not None and len(out) >= limit:
+                break
+            resume = match.end()
+    return out
+
+
+_ASSIGNS_BLOCK = re.compile(r"[ \t]*=[ \t]*\{")
+
+
 def _find_root_blocks(text: str, key: str) -> list[tuple[int, int]]:
-    after = re.compile(r"[ \t]*=[ \t]*\{")
+    after = _ASSIGNS_BLOCK
+    index = saveindex.of(text)
+    if index is not None and key and key[0] not in " \t":
+        size = len(key)
+        return [(begin, m.end() - 1) for begin in index.lines_between("", 0, len(text))
+                if text.startswith(key, begin) and (m := after.match(text, begin + size))]
     needle = "\n" + key
     starts = [0] if text.startswith(key) else []
     pos = text.find(needle)
@@ -342,8 +439,11 @@ def _country_offsets(text: str, start: int, indent: str) -> dict[str, tuple[int,
     ``start`` on, for every tag at once: the search _country_by_layout made per tag, from the
     start of ``countries`` each time (#637), made once for the save."""
     out: dict[str, tuple[int, int]] = {}
-    pattern = re.compile(rf"^{re.escape(indent)}([A-Za-z0-9_\-]+)[ \t]*=[ \t]*\{{", re.M)
-    for match in pattern.finditer(text, start):
+    body = rf"{re.escape(indent)}([A-Za-z0-9_\-]+)[ \t]*=[ \t]*\{{"
+    found = line_matches(text, re.compile(body), indent, start) if indent.strip(" \t") == "" else None
+    if found is None:
+        found = re.compile("^" + body, re.M).finditer(text, start)
+    for match in found:
         out.setdefault(match.group(1), (match.start(), match.end() - 1))
     return out
 
@@ -385,7 +485,19 @@ _BRACE_SKIP = re.compile(rf'{_SHALLOW}|([{{}}])|{_QUOTED}|\#[^\r\n]*')
 
 def _closing_brace(text: str, open_at: int) -> int | None:
     """Index just past the ``}`` that closes the ``{`` at ``open_at``, or None when it never
-    closes (a save being written). Strings and comments are skipped, so their braces are inert."""
+    closes (a save being written). Strings and comments are skipped, so their braces are inert.
+
+    #637: looked up in the save's brace index when it has one; _closing_brace_scan otherwise."""
+    index = saveindex.of(text)
+    if index is not None:
+        end = index.closing(text, open_at)
+        if end is not saveindex.UNSURE:
+            return end
+    return _closing_brace_scan(text, open_at)
+
+
+def _closing_brace_scan(text: str, open_at: int) -> int | None:
+    """_closing_brace by counting the braces from ``open_at`` on."""
     depth = 0
     scan = _BRACE_SCAN
     if text[open_at:open_at + 1] == "{":
@@ -445,7 +557,132 @@ def parse_clausewitz(text: str) -> dict:
     One loop with a stack of open blocks, not a call per block (#637: a 1941 save's tree build
     spent about a third of its parse time in the recursion); _parse_clausewitz_recursive is the
     reading it must match, kept for the test that compares them.
+
+    #637 again: a text with no escape, comment or unclosed string (every block of a real save)
+    is split into tokens without the regex and its plain runs are taken whole (_plain_tokens,
+    _assemble); _parse_clausewitz_loop reads any other text, one token at a time as before.
     """
+    tokens = _plain_tokens(text)
+    if tokens is not None:
+        return _assemble(tokens)
+    return _parse_clausewitz_loop(text)
+
+
+#: Stands for a string while the text around it is split (_plain_tokens).
+_STRING = "\x00"
+
+
+def _plain_tokens(text: str) -> list[str] | None:
+    """``TOKEN.findall(text)`` with every string already unquoted, or None when the text is
+    not plain: an escape, a comment, a string that never closes, a NUL, or a string that would
+    read as a brace or an equals sign once its quotes are off.
+
+    Without an escape a string runs from one quote to the next, so splitting on the quote
+    gives the text outside strings and the strings by turns; outside them a token ends at
+    white space, a brace or ``=``, which is what ``str.split`` cuts on once those three have
+    spaces around them (``\\s`` and ``str.split`` agree on what white space is)."""
+    if "\\" in text or "#" in text or _STRING in text:
+        return None
+    parts = text.split('"')
+    if not len(parts) & 1:
+        return None
+    if len(parts) == 1:
+        return text.replace("{", " { ").replace("}", " } ").replace("=", " = ").split()
+    bodies = parts[1::2]
+    if "{" in bodies or "}" in bodies or "=" in bodies:
+        return None
+    tokens = (" \x00 ".join(parts[0::2]).replace("{", " { ").replace("}", " } ")
+              .replace("=", " = ").split())
+    find = tokens.index
+    at = -1
+    for body in bodies:
+        at = find(_STRING, at + 1)
+        tokens[at] = body
+    return tokens
+
+
+def _assemble(tokens: list[str]) -> dict:
+    """The parse loop over _plain_tokens: _parse_clausewitz_loop with nothing left to unquote,
+    and a run of bare values (a number array: half the tokens of the air and weather blocks)
+    put into its block in one step instead of one value at a time."""
+    root: dict = {}
+    block = root
+    stack: list[dict] = []
+    n = len(tokens)
+    find = tokens.index
+    slow_to = 0                   # a run that was not all bare values: no second look before here
+    i = 0
+    while i < n:
+        tok = tokens[i]
+        i += 1
+        if tok == "}":
+            if not stack:
+                return root           # a closer at the root ends the parse, as it always has
+            block = stack.pop()
+            continue
+        if tok == "{":
+            child: dict = {}
+            items = block.get("_items")
+            if items is None:
+                block["_items"] = [child]
+            else:
+                items.append(child)
+            stack.append(block)
+            block = child
+            continue
+        if i < n and tokens[i] == "=":
+            i += 1
+            if i >= n:
+                return root
+            value: object = tokens[i]
+            i += 1
+            if value == "}":          # `key=}`: no value, and the brace closes THIS block, once
+                if not stack:
+                    return root
+                block = stack.pop()
+                continue
+            if value == "{":
+                value = {}
+                if tok in block:
+                    held = block[tok]
+                    if not isinstance(held, list):
+                        block[tok] = held = [held]
+                    held.append(value)
+                else:
+                    block[tok] = value
+                stack.append(block)
+                block = value       # type: ignore[assignment]
+            elif tok in block:
+                held = block[tok]
+                if not isinstance(held, list):
+                    block[tok] = held = [held]
+                held.append(value)
+            else:
+                block[tok] = value
+        else:
+            items = block.get("_items")
+            if items is None:
+                block["_items"] = items = [tok]
+            else:
+                items.append(tok)
+            # More bare values behind it: up to the closing brace they go in together, when
+            # nothing among them is an entry or a block.
+            if i >= slow_to and i + 1 < n and tokens[i] != "}" and type(items) is list:
+                try:
+                    end = find("}", i)
+                except ValueError:
+                    end = n
+                run = tokens[i:end]
+                if "=" in run or "{" in run:
+                    slow_to = end
+                else:
+                    items.extend(run)
+                    i = end
+    return root
+
+
+def _parse_clausewitz_loop(text: str) -> dict:
+    """parse_clausewitz one token at a time, for any text: the reading _assemble must match."""
     tokens = TOKEN.findall(text)
     if "#" in text:      # comments are matched so their braces are inert, then dropped
         tokens = [t for t in tokens if t[0] != "#"]

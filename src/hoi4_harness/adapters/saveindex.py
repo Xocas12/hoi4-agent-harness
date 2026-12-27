@@ -1,0 +1,309 @@
+"""Where a save's braces are (#637).
+
+Finding the end of a block, or the entries of a container, was a regex scan of the text from the
+block's start: 56 MB for the ``countries`` container of a 1941 save, and again for each reader.
+One pass over the save's bytes with numpy finds every brace that is not inside a string and pairs
+it with its mate, so those questions become lookups (about 0.3 s for 75 MB, once per save).
+
+numpy is optional (the ``maps`` extra). Without it, or for a text this reading cannot be sure of
+(a backslash, a comment outside a string, a string or a block that never closes), there is no
+index and every caller keeps the scan it had: an index is only ever a faster way to the same
+answer, never a different one.
+"""
+
+from __future__ import annotations
+
+import threading
+
+try:  # numpy is optional
+    import numpy as np
+except Exception:  # noqa: BLE001 - whatever stops the import, the answer is "no index"
+    np = None
+
+#: A text shorter than this is scanned as before: the scan is cheap there, and every small text
+#: (a game file, a test's save) would otherwise push the real save's index out of the two kept.
+MIN_SIZE = 1 << 20
+#: Switch for the tests that read a save both ways.
+ENABLED = True
+#: How many indexes were built in this process (the tests count them).
+BUILDS = 0
+
+#: What a lookup returns when the index cannot answer and the caller must scan.
+UNSURE = object()
+
+_QUOTE, _OPEN, _CLOSE, _HASH, _CR, _LF = 0x22, 0x7B, 0x7D, 0x23, 0x0D, 0x0A
+
+
+def _table(crlf: bool, multibyte: bool) -> bytes:
+    """1 for every byte the pass looks at: quotes, braces, ``#``, line feeds, and the bytes
+    the decoded text does not have (the CR of a CRLF, UTF-8 continuation bytes)."""
+    marked = {_QUOTE, _OPEN, _CLOSE, _HASH, _LF}
+    if crlf:
+        marked.add(_CR)
+    if multibyte:
+        marked.update(range(0x80, 0xC0))
+    return bytes(1 if c in marked else 0 for c in range(256))
+
+
+_TABLES = {(crlf, multi): _table(crlf, multi) for crlf in (False, True) for multi in (False, True)}
+
+
+def _below(array, value: int) -> int:
+    """How many entries of the sorted int32 ``array`` are below ``value``. The needle is given
+    the array's own type: with a Python int numpy converts the whole array, at every call
+    (34 ms a lookup on a 1941 save)."""
+    if value <= 0:
+        return 0
+    if value > 2147483647:
+        return int(array.size)
+    return int(array.searchsorted(np.int32(value)))
+
+
+class Index:
+    """Every brace outside a string, in order.
+
+    ``pos`` is its offset in the decoded text, ``raw`` its offset in the bytes, ``mate`` the
+    number of the brace that closes or opens it, ``opens`` whether it is a ``{``, ``level`` how
+    many blocks are open around it, ``quotes`` the text offsets of every ``"``.
+
+    And every line: ``line_raw`` and ``line_text`` are the offsets, in the bytes and in the
+    text, of each line's first character (lines())."""
+
+    __slots__ = ("pos", "raw", "mate", "opens", "level", "quotes", "count", "line_raw",
+                 "line_text", "source", "_lines")
+
+    def __init__(self, pos, raw, mate, opens, level, quotes, line_raw, line_text, source):
+        self.pos, self.raw, self.mate, self.opens = pos, raw, mate, opens
+        self.level, self.quotes = level, quotes
+        self.count = int(pos.size)
+        self.line_raw, self.line_text, self.source = line_raw, line_text, source
+        self._lines: dict = {}
+
+    def lines(self, indent: str = ""):
+        """The text offset of every line that begins with exactly ``indent`` (tabs, spaces)
+        and then a character that is neither: where a pattern anchored at a line start with
+        that indentation can match at all. A regex with ``^`` tries all five million lines of
+        a save, one Python-speed step each; this is a few comparisons over them in numpy, kept
+        per indentation."""
+        held = self._lines.get(indent)
+        if held is None:
+            source, size = self.source, int(self.source.size)
+            keep = np.ones(self.line_raw.size, dtype=np.bool_)
+            for offset, byte in enumerate(indent.encode("ascii")):
+                at = self.line_raw + offset
+                keep &= at < size
+                keep &= source[np.minimum(at, size - 1)] == byte
+            at = self.line_raw + len(indent)
+            keep &= at < size
+            after = source[np.minimum(at, size - 1)]
+            keep &= (after != 0x09) & (after != 0x20)
+            held = self._lines[indent] = self.line_text[keep]
+        return held
+
+    def lines_between(self, indent: str, start: int, end: int) -> list[int]:
+        """lines(indent) from text offset ``start`` up to ``end``, as a list."""
+        held = self.lines(indent)
+        if start <= 0 and end > 2147483647:
+            return held.tolist()
+        return held[_below(held, start):_below(held, end)].tolist()
+
+    def outside(self, at: int) -> bool:
+        """Whether text offset ``at`` is not inside a string (a scan from it sees what the scan
+        of the whole text sees)."""
+        return not _below(self.quotes, at) & 1
+
+    def first(self, at: int) -> int:
+        """The number of the first brace at or after text offset ``at`` (``count`` when none)."""
+        return _below(self.pos, at)
+
+    def closing(self, text: str, open_at: int):
+        """savegame._closing_brace: the offset just past the ``}`` that closes the block opening
+        at or after ``open_at``, None when there is no block, UNSURE when the scan must say."""
+        if open_at < 0:
+            return UNSURE
+        k = _below(self.pos, open_at)
+        if text[open_at:open_at + 1] == "{":
+            if k < self.count and int(self.pos[k]) == open_at:
+                return int(self.pos[int(self.mate[k])]) + 1
+            return UNSURE                    # a brace inside a string
+        if not self.outside(open_at):
+            return UNSURE
+        if k >= self.count:
+            return None
+        if not self.opens[k]:
+            return UNSURE                    # a closer first: the scan counts it its own way
+        return int(self.pos[int(self.mate[k])]) + 1
+
+    def raw_close(self, raw_open: int) -> int:
+        """The byte offset of the ``}`` closing the ``{`` at byte offset ``raw_open``, -1 when
+        that byte is not a brace this index knows."""
+        k = _below(self.raw, raw_open)
+        if k >= self.count or int(self.raw[k]) != raw_open or not self.opens[k]:
+            return -1
+        return int(self.raw[int(self.mate[k])])
+
+
+def build(data: bytes, *, crlf: bool = False, multibyte: bool = True) -> Index | None:
+    """The index of ``data``, or None. ``crlf``: the text read from these bytes had every CRLF
+    made LF; ``multibyte``: it was decoded as UTF-8 (one character per lead byte)."""
+    global BUILDS
+    if np is None or not ENABLED or len(data) >= 2**31 - 2 or b"\\" in data:
+        return None
+    marks = np.frombuffer(data.translate(_TABLES[bool(crlf), bool(multibyte)]), dtype=np.bool_)
+    at = np.flatnonzero(marks)
+    del marks
+    source = np.frombuffer(data, dtype=np.uint8)
+    kind = source[at]
+    # The line feeds go their own way: they are half of what was marked, and nothing below
+    # needs them among the quotes and braces.
+    feed = kind == _LF
+    feeds = at[feed]
+    np.logical_not(feed, out=feed)
+    at, kind = at[feed], kind[feed]
+    del feed
+    quote = kind == _QUOTE
+    inside = np.cumsum(quote, dtype=np.int32) & 1          # 1 from a string's first quote on
+    if at.size and int(inside[-1]):
+        return None                                         # a string that never closes
+    free = inside == 0
+    if bool(np.any((kind == _HASH) & free)):
+        return None                                         # a comment: its braces are inert
+    brace = ((kind == _OPEN) | (kind == _CLOSE)) & free
+    where = at.astype(np.int32)
+    text_at = where
+    line_raw = feeds.astype(np.int32) + 1
+    line_text = line_raw
+    if crlf or multibyte:
+        gone = (kind & 0xC0) == 0x80 if multibyte else np.zeros(at.size, dtype=np.bool_)
+        lost = None                                         # bytes the text lacks, before each line
+        if multibyte and bool(gone.any()):
+            lost = at[gone].searchsorted(feeds).astype(np.int32)
+        if crlf:
+            returns = np.flatnonzero(kind == _CR)
+            after = at[returns] + 1
+            inside_data = after < len(data)
+            followed = np.zeros(returns.size, dtype=np.bool_)
+            followed[inside_data] = source[after[inside_data]] == _LF
+            gone[returns[followed]] = True
+            # a CR the text lacks sits right before its line feed
+            paired = source[np.maximum(feeds - 1, 0)] == _CR
+            if feeds.size and int(feeds[0]) == 0:
+                paired[0] = False
+            pairs = np.cumsum(paired, dtype=np.int32)
+            lost = pairs if lost is None else lost + pairs
+        text_at = where - np.cumsum(gone, dtype=np.int32)
+        if lost is not None:
+            line_text = line_raw - lost
+    opens = kind[brace] == _OPEN
+    step = np.where(opens, 1, -1).astype(np.int32)
+    depth = np.cumsum(step, dtype=np.int32)
+    if depth.size and (int(depth[-1]) != 0 or int(depth.min()) < 0 or int(depth.max()) > 32000):
+        return None                                         # a block that never closes, or opens
+    level = (depth - opens).astype(np.int16)               # the same for a brace and its mate
+    order = np.argsort(level, kind="stable")               # per level: open, close, open, close
+    mate = np.empty(order.size, dtype=np.int32)
+    mate[order[0::2]] = order[1::2]
+    mate[order[1::2]] = order[0::2]
+    BUILDS += 1
+    first = np.zeros(1, dtype=np.int32)                    # the first line starts the text
+    return Index(text_at[brace], where[brace], mate, opens, level, text_at[quote],
+                 np.concatenate((first, line_raw)), np.concatenate((first, line_text)), source)
+
+
+# --- which text has which index -----------------------------------------------------------------
+#
+# The two newest texts are kept, by identity, with their index (or the recipe for one): the save
+# the own-country readers decode (savegame.read_text) and the copy the plugin views decode
+# (world_public.WorldWatch.save_text) alternate in a live game, and rebuilding at every switch
+# would cost more than the index saves.
+
+_HELD: list[list] = []          # [text, index or None, recipe or None], newest last
+_LOCK = threading.Lock()
+_KEEP = 2
+
+
+def adopt(text: str, data: bytes, *, crlf: bool, multibyte: bool) -> None:
+    """Note that ``text`` was decoded from ``data``: its index is built from those bytes, when
+    someone first asks for it."""
+    if np is None or not ENABLED or len(text) < MIN_SIZE:
+        return
+    with _LOCK:
+        for entry in _HELD:
+            if entry[0] is text:
+                return
+        for held in _BYTES:                      # the public parse came first: its pass serves
+            if held[0] is data and held[2] == (bool(crlf), bool(multibyte)):
+                _HELD.append([text, held[1], None])
+                break
+        else:
+            _HELD.append([text, None, (data, bool(crlf), bool(multibyte))])
+        del _HELD[:-_KEEP]
+
+
+def of(text: str) -> Index | None:
+    """The index of ``text``, built on the first call; None for a short text, without numpy, or
+    when the text cannot be indexed."""
+    if np is None or not ENABLED or len(text) < MIN_SIZE:
+        return None
+    for entry in _HELD:
+        if entry[0] is text and entry[2] is None:
+            return entry[1]
+    with _LOCK:
+        found = None
+        for entry in _HELD:
+            if entry[0] is text:
+                found = entry
+                break
+        if found is None:
+            found = [text, None, (None, False, True)]
+            _HELD.append(found)
+            del _HELD[:-_KEEP]
+        if found[2] is not None:                 # built under the lock: two readers, one pass
+            data, crlf, multibyte = found[2]
+            try:
+                if data is None:
+                    data = text.encode("utf-8", "surrogatepass")
+                found[1] = build(data, crlf=crlf, multibyte=multibyte)
+            except Exception:  # noqa: BLE001 - no index: the callers scan
+                found[1] = None
+            found[2] = None
+        return found[1]
+
+
+_BYTES: list[list] = []         # [data, index or None, (crlf, multibyte)], newest last
+
+
+def of_bytes(data: bytes) -> Index | None:
+    """The index of a save's raw bytes (``raw`` offsets only are meaningful to the caller): the
+    one its decoded text was given when there is one, else built here."""
+    if np is None or not ENABLED or len(data) < MIN_SIZE:
+        return None
+    with _LOCK:
+        for entry in _BYTES:
+            if entry[0] is data:
+                return entry[1]
+        for entry in _HELD:
+            if entry[2] is not None and entry[2][0] is data:
+                recipe = entry[2]
+                try:
+                    entry[1] = build(data, crlf=recipe[1], multibyte=recipe[2])
+                except Exception:  # noqa: BLE001
+                    entry[1] = None
+                entry[2] = None
+                _BYTES.append([data, entry[1], (recipe[1], recipe[2])])
+                del _BYTES[:-_KEEP]
+                return entry[1]
+        try:
+            index = build(data, crlf=True, multibyte=True)
+        except Exception:  # noqa: BLE001
+            index = None
+        _BYTES.append([data, index, (True, True)])
+        del _BYTES[:-_KEEP]
+        return index
+
+
+def forget() -> None:
+    """Drop every index held (tests)."""
+    with _LOCK:
+        _HELD.clear()
+        _BYTES.clear()
