@@ -417,7 +417,7 @@ OPEN_QUESTIONS: tuple[tuple[str, str], ...] = (
      "200, filled at a quarter of what overflows."),
     ("Hotkeys", "Q government, Shift+Q decisions, Ctrl+Q factions, W research, Shift+W agency, E diplomacy, Shift+E "
      "officer corps, R trade, T construction, Y production, U recruitment, I logistics, O army, P navy, L air "
-     "(`interface/topbar.gui`, `common/../keybinds`). The harness sends no keys."),
+     "(`interface/topbar.gui`, `keybinds/`). The harness sends no keys."),
     ("Are tank destroyer and anti-air companies still worth nothing", "Not a file question. They have 0.1 strength, no "
      "organisation and need 15 vehicles; heavy weapons add 30 organisation and 0.6 strength."),
     ("Faction initiative costs and goals", "Rule change 1, replacing an unfinished goal 1, doctrine sharing 1, a theatre "
