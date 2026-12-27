@@ -174,3 +174,14 @@ poll waits half the time the measured pace needs to reach the end date, less the
 (the save and the reads), and the pockets read (13 s on a 1942 save) is left to the end save. Each
 row's `overshoot_days` says how far past the end date its end save is; before this the plain arm
 overshot by 27-28 days, the model arms by 2-4.
+
+**The end date itself (exact end).** In the ger_1942 round, runs still stopped 0-9 days past
+1942-10-19 (plain overshot micro by 4-6 days on seeds 5 and 6). The sector loses about 0.4
+provinces a game day, so that gap is noise in the score. With `Timing.exact_end` (on by default),
+the waits inside the end window watch game.log's newest stamped hour (`watch.log_hour`, about 70
+lines a game day) instead of sleeping blind. Two days (`exact_slow_days`) before the end, the game
+goes to speed 1, posted again every 5 s since a model arm may set its own speed. It is paused on
+the first log line of the end date. Each row's `end_rule` says which rule ended it: `exact`, or
+`poll` (the rule off, or no stamped line in the log). Rows from before this change carry neither,
+so a round that mixes them compares by `sector_provinces` divided by game days, not by the raw
+count.
