@@ -367,7 +367,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`air_navy.py` task forces",
+   "where": "air_navy.py task forces; no wake: the low-strength cut is not a define (#1165)",
    "tests": [],
    "untested": "no test asserts the text the model is shown for this item yet"
   },
@@ -375,21 +375,23 @@
    "id": "A34",
    "item": "Air wings in reserve unused (`air_reserve_unused`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "`air_page` \"idle:\" line",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "air_idle_alert.py: planes newly in the stockpile wake the model (#1165)",
+   "tests": [
+    "tests/test_a34_a35_air_alerts.py::test_a34_planes_newly_in_reserve_wake_the_model_with_the_strip_words"
+   ]
   },
   {
    "id": "A35",
    "item": "Air wings unassigned (`air_wings_unassigned`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "as A34",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "air_idle_alert.py: a wing newly idle wakes the model (#1165)",
+   "tests": [
+    "tests/test_a34_a35_air_alerts.py::test_a35_a_wing_newly_idle_wakes_the_model_once"
+   ]
   },
   {
    "id": "A36",

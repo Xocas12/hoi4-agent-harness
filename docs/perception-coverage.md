@@ -115,9 +115,9 @@ run yet.
 | A30 | We can invite a country to the faction (`faction_possible_invite`) | none | none | no route: the alert names countries we can invite (`ALERT_FACTION_POSSIBLE_INVITE_COUNTRY`). Which ones the game lists turns on its faction-invite acceptance, the engine's AI evaluation that G51 reads, so A30 waits on G51's route. Listing every country that passes `can_be_invited` would name countries the game leaves out | gap |
 | A31 | We can take faction leadership (`faction_assume_leadership_possible`) | save | pull | `faction_detail.py` influence | partial |
 | A32 | A member is near taking our leadership (`faction_member_near_assuming_leadership`) | save | pull | as A31 | partial |
-| A33 | Expensive ships at low strength (`expensive_ships_low_str`) | save | pull | `air_navy.py` task forces | partial |
-| A34 | Air wings in reserve unused (`air_reserve_unused`) | save | pull | `air_page` "idle:" line | partial |
-| A35 | Air wings unassigned (`air_wings_unassigned`) | save | pull | as A34 | partial |
+| A33 | Expensive ships at low strength (`expensive_ships_low_str`) | save | pull | `air_navy.py` task forces | partial: no wake (#1165): "expensive" is `NAVY_EXPENSIVE_IC = 5500` (00_defines.lua NNavy), but the low-strength cut the alert uses is not a define (only `REPAIR_AND_RETURN_UNIT_DYING_STR = 0.2`, an AI repair rule), so the alert cannot be reproduced |
+| A34 | Air wings in reserve unused (`air_reserve_unused`) | save | wake | `air_idle_alert.py` (#1165): planes in the stockpile (`production.equipments`, names with plane/airframe/fighter/bomber) where the last save had none wake the model with the strip's words and the save date | partial: save age (a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
+| A35 | Air wings unassigned (`air_wings_unassigned`) | save | wake | `air_idle_alert.py` (#1165): a wing newly with no mission or no region (as the air page's idle line) wakes the model with the strip's words, the wing and the save date | partial: save age (a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082) |
 | A36 | Divisions not in an army (`unassigned_divisions`) | save | pull | `armies_view.py` | partial |
 | A37 | Naval battle results (`naval_battle_results`) | save | wake | `navy_page` `naval_battle`; live ship losses `an|navy|lost` wake | partial: battle detail monthly |
 | A38 | Convoy raiding results (`naval_convoy_raiding_results`) | save | wake | `navy_page` `convoy_losses` | partial: monthly |
@@ -400,9 +400,9 @@ units, G 56 screens). As of the newest change to this file:
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
 | **All** | **251** | **101** | **130** | **18** | **0** | **2** |
 
-Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 121.
+Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 123.
 
-Covered with fresh saves on: 118 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 17.
+Covered with fresh saves on: 120 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 19.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
