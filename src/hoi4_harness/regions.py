@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import gencache
+
 #: order -> (strategy type, value, needs a sea region). Values follow the game's own files: ENG.txt
 #: uses naval_avoid_region 500, strike_force_home_base 70-250, naval_convoy_raid_region 100;
 #: naval_dominance is a percentage; strategic_air_importance ~35,000 is a main front in combat.
@@ -45,27 +47,46 @@ _NAME = re.compile(r'\bname\s*=\s*"?([\w.\-]+)"?')
 _PROVINCES = re.compile(r"provinces\s*=\s*\{([^}]*)\}", re.S)
 
 
+def _kinds(definitions: Path) -> dict[int, str]:
+    """Province -> its kind (``land``, ``sea``, ``lake``), from a definition.csv."""
+    from .mapdata import read_definitions
+
+    return {p.id: p.kind for p in read_definitions(
+        definitions.read_text(encoding="utf-8-sig", errors="replace")).values()}
+
+
+def _file_region(path) -> tuple[int, str, list[int]] | None:
+    """One strategic region file's id, name key and provinces; None for a file without an id."""
+    text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8-sig", errors="replace"))
+    ident, name, provs = _ID.search(text), _NAME.search(text), _PROVINCES.search(text)
+    if not ident:
+        return None
+    provinces = [int(p) for p in provs.group(1).split()] if provs else []
+    return int(ident.group(1)), name.group(1) if name else "", provinces
+
+
 def read_regions(playset) -> dict[int, Region]:
-    """The playset's strategic regions, with whether they are sea regions (from definition.csv)."""
-    from .mapdata import read_definitions, resolve_file
+    """The playset's strategic regions, with whether they are sea regions (from definition.csv).
+
+    Each file's part comes from the generated-files cache (#1005): a responder's first read of
+    a save asks four times, and each asking read the 304 files and the definitions again. Every
+    caller still gets regions of its own (``name_regions`` writes into them)."""
+    from .mapdata import resolve_file
 
     kinds: dict[int, str] = {}
     definitions = resolve_file(playset, "map/definition.csv")
     if definitions is not None:
-        kinds = {p.id: p.kind for p in read_definitions(
-            definitions.read_text(encoding="utf-8-sig", errors="replace")).values()}
+        kinds = gencache.of_file("province_kinds", definitions, lambda: _kinds(definitions))
     out: dict[int, Region] = {}
-    for path in playset.layered("map/strategicregions", "*.txt"):
-        text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8-sig", errors="replace"))
-        ident, name, provs = _ID.search(text), _NAME.search(text), _PROVINCES.search(text)
-        if not ident:
+    files = playset.layered("map/strategicregions", "*.txt")
+    for found in gencache.of_files("strategic_regions", files, _file_region):
+        if found is None:
             continue
-        provinces = [int(p) for p in provs.group(1).split()] if provs else []
+        ident, name_key, provinces = found
         # A sea region can hold an island or a strip of coast: most of it being sea is what counts.
         wet = sum(1 for p in provinces if kinds.get(p) == "sea")
         sea = bool(provinces) and wet * 2 > len(provinces)
-        out[int(ident.group(1))] = Region(int(ident.group(1)), name.group(1) if name else "",
-                                          provinces, sea)
+        out[ident] = Region(ident, name_key, provinces, sea)
     return out
 
 

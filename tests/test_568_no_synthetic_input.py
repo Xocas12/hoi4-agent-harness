@@ -73,15 +73,59 @@ def test_568_only_the_chat_overlay_brings_a_window_to_the_front():
             f"{shown}: {function}() brings a window to the front"
     # and the overlay only calls it from the person's own actions
     text = (REPO / "src/hoi4_harness/chat_overlay.py").read_text(encoding="utf-8")
-    assert text.count(".activate(") == 2
-    # open_for_typing: the person's click on the entry, and the tick's Ctrl+Enter edge.
-    # back_to_game: the person's Escape, and their Enter (send). Nothing else may call either:
-    # a call on a message's arrival would take the keyboard from the game.
-    assert text.count("self.open_for_typing()") == 2 and text.count("self.back_to_game()") == 2
-    assert 'bind("<Button-1>", lambda e: self.open_for_typing()' in text
-    assert 'bind("<Escape>", lambda e: self.back_to_game())' in text
-    before = text[:text.rindex("self.open_for_typing()")][-400:]
-    assert "chat_key" in before, "the tick opens the panel on something other than the chat key"
+    assert text.count(".activate(") == 2          # open_for_typing (the panel), give_back (the game)
+    callers = _callers(text)
+    # open_for_typing: the person's click on the entry, and the Ctrl+Enter edge in poll_key.
+    # give_back: the person's Enter (send), Escape, a click on the panel, the end of a drag.
+    # Nothing else may call either: a call on a message's arrival would take the keyboard.
+    assert callers["open_for_typing"] == ["<lambda in __init__>", "poll_key"], callers
+    assert callers["give_back"] == ["clicked", "escape", "release", "send"], callers
+    assert 'bind("<Button-1>", lambda e: self.open_for_typing())' in text
+    assert 'bind("<Escape>", lambda e: self.escape())' in text
+    poll = text[text.index("    def poll_key"):text.index("    def set_hotkey")]
+    assert "chat_key" in poll, "the poll opens the panel on something other than the chat key"
+
+
+def _callers(text: str) -> dict[str, list[str]]:
+    """For each of open_for_typing and give_back, the functions whose body calls it (a call in a
+    lambda inside ``f`` is "<lambda in f>")."""
+    import ast
+
+    out: dict[str, list[str]] = {"open_for_typing": [], "give_back": []}
+
+    def visit(node, where):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child.name)
+                continue
+            if isinstance(child, ast.Lambda):
+                visit(child, f"<lambda in {where}>")
+                continue
+            if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
+                    and child.func.attr in out and isinstance(child.func.value, ast.Name)
+                    and child.func.value.id == "self"):
+                out[child.func.attr].append(where)
+            visit(child, where)
+
+    visit(ast.parse(text), "<module>")
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def test_1010_the_overlay_never_joins_the_games_input_queue():
+    """#1010: the keyboard hand-off used AttachThreadInput (shared cursor and input state with the
+    game: the second mouse cursor), BringWindowToTop and SetFocus. Only SetForegroundWindow is
+    left, which Windows grants or refuses by its own rule."""
+    import ast
+
+    text = (REPO / "src/hoi4_harness/chat_overlay.py").read_text(encoding="utf-8")
+    used = {n.attr for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Attribute)}
+    used |= {n.id for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Name)}
+    for banned in ("AttachThreadInput", "BringWindowToTop", "SetFocus", "focus_force"):
+        assert banned not in used, f"chat_overlay.py uses {banned}"
+    activate = text[text.index("    def activate(self, hwnd: int) -> bool:"):]
+    activate = activate[:activate.index("\n    def ", 10)]
+    calls = [line.strip() for line in activate.splitlines() if "self.user32." in line]
+    assert calls == ["return bool(self.user32.SetForegroundWindow(hwnd))"], calls
 
 
 def test_568_no_test_sends_input_either():

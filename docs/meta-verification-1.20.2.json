@@ -1,0 +1,2415 @@
+{
+ "game": "1.20.2.1",
+ "facts": {
+  "ACE_WING_SIZE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1382,
+   "value": "100"
+  },
+  "ACE_WING_SIZE_MAX_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1383,
+   "value": "2"
+  },
+  "AGENCY_CREATION_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3629,
+   "value": "30"
+  },
+  "AGENCY_CREATION_FACTORIES": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3631,
+   "value": "5"
+  },
+  "AGENCY_UPGRADE_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3630,
+   "value": "30"
+  },
+  "AGENCY_UPGRADE_PER_OPERATIVE_SLOT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3634,
+   "value": "5"
+  },
+  "AIRBASE_CAPACITY_MULT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 746,
+   "value": "200"
+  },
+  "AIR_DEPLOYMENT_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1399,
+   "value": "2"
+  },
+  "AIR_INVASION_PREPARE_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1297,
+   "value": "7"
+  },
+  "ARMY_INTEL_COMBAT_BONUS_MAX_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4097,
+   "value": "0.15"
+  },
+  "ARMY_INTEL_COMBAT_BONUS_MAX_INTEL_FOR_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4102,
+   "value": "50"
+  },
+  "ARMY_INTEL_COMBAT_BONUS_MIN_INTEL_FOR_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4101,
+   "value": "5"
+  },
+  "ARMY_LEADER_ASSIGN_WITHDRAW_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3445,
+   "value": "7"
+  },
+  "ASSIGN_DESIGN_TEAM_PP_COST_PER_DAY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4472,
+   "value": "0.1"
+  },
+  "BASE_COUNTRY_ENERGY_PRODUCTION": {
+   "file": "common/defines/00_defines.lua",
+   "line": 628,
+   "value": "10.0"
+  },
+  "BASE_ENERGY_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 630,
+   "value": "0.25"
+  },
+  "BASE_FACTORY_EFFICIENCY_PARENT_CHANGE_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 644,
+   "value": "30"
+  },
+  "BASE_FACTORY_EFFICIENCY_VARIANT_CHANGE_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 643,
+   "value": "90"
+  },
+  "BASE_FACTORY_MAX_EFFICIENCY_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 640,
+   "value": "50"
+  },
+  "BASE_FACTORY_SPEED": {
+   "file": "common/defines/00_defines.lua",
+   "line": 633,
+   "value": "4"
+  },
+  "BASE_FACTORY_SPEED_MIL": {
+   "file": "common/defines/00_defines.lua",
+   "line": 634,
+   "value": "3.5"
+  },
+  "BASE_FACTORY_SPEED_NAV": {
+   "file": "common/defines/00_defines.lua",
+   "line": 635,
+   "value": "2.0"
+  },
+  "BASE_FACTORY_START_EFFICIENCY_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 636,
+   "value": "10"
+  },
+  "BASE_NAVAL_INVASION_DIVISION_CAP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1678,
+   "value": "4"
+  },
+  "BASE_NIGHT_ATTACK_PENALTY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 997,
+   "value": "-0.5"
+  },
+  "BASE_PEACE_TAKE_UNCONTROLLED_STATE_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 52,
+   "value": "10.0"
+  },
+  "BASE_RESEARCH_POINTS_SAVED": {
+   "file": "common/defines/00_defines.lua",
+   "line": 711,
+   "value": "30.0"
+  },
+  "BASE_SURRENDER_LIMIT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 396,
+   "value": "0.8"
+  },
+  "BASE_TECH_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 713,
+   "value": "110"
+  },
+  "BASE_TRUCE_PERIOD": {
+   "file": "common/defines/00_defines.lua",
+   "line": 43,
+   "value": "180"
+  },
+  "BASE_YEAR_AHEAD_PENALTY_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 712,
+   "value": "2"
+  },
+  "BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4630,
+   "value": "0.4"
+  },
+  "BECOME_SPYMASTER_MIN_UPGRADES": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3639,
+   "value": "3"
+  },
+  "CAPACITY_PENALTY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1387,
+   "value": "2"
+  },
+  "CAPITAL_SUPPLY_BASE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4291,
+   "value": "5.0"
+  },
+  "CAPITAL_SUPPLY_CIVILIAN_FACTORIES": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4292,
+   "value": "0.3"
+  },
+  "CAPITAL_SUPPLY_DOCKYARDS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4294,
+   "value": "0.4"
+  },
+  "CAPITAL_SUPPLY_MILITARY_FACTORIES": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4293,
+   "value": "0.6"
+  },
+  "CARRIER_PERCENTAGE_DEFEND": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1325,
+   "value": "0.35"
+  },
+  "CAS_NIGHT_ATTACK_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1448,
+   "value": "0.1"
+  },
+  "COMBAT_MIN_HIT_CHANCE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1603,
+   "value": "0.005"
+  },
+  "COMBAT_OVER_WIDTH_PENALTY_MAX": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1112,
+   "value": "-0.33"
+  },
+  "COMBAT_STACKING_EXTRA": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1109,
+   "value": "3"
+  },
+  "COMBAT_STACKING_PENALTY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1110,
+   "value": "-0.02"
+  },
+  "COMBAT_STACKING_START": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1108,
+   "value": "5"
+  },
+  "COMBAT_SUPPLY_LACK_ATTACKER_ATTACK": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1104,
+   "value": "-0.25"
+  },
+  "COMBAT_SUPPLY_LACK_ATTACKER_DEFEND": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1105,
+   "value": "-0.65"
+  },
+  "COMBAT_SUPPLY_LACK_DEFENDER_ATTACK": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1106,
+   "value": "-0.35"
+  },
+  "COMBAT_SUPPLY_LACK_DEFENDER_DEFEND": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1107,
+   "value": "-0.15"
+  },
+  "COMPLIANCE_GROWTH_BASE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 565,
+   "value": "0.075"
+  },
+  "CONVOY_EFFICIENCY_REGAIN_AFTER_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1646,
+   "value": "7"
+  },
+  "CONVOY_EFFICIENCY_REGAIN_BASE_SPEED": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1647,
+   "value": "0.04"
+  },
+  "DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_AIR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2480,
+   "value": "25"
+  },
+  "DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_LAND": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2478,
+   "value": "35"
+  },
+  "DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_NAVY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2479,
+   "value": "50"
+  },
+  "DEFAULT_REWARD_MASTERY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4714,
+   "value": "100.0"
+  },
+  "DESIGN_TEAM_RESEARCH_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4483,
+   "value": "0.05"
+  },
+  "DETECT_CHANCE_FROM_NIGHT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1330,
+   "value": "-0.5"
+  },
+  "DOCTRINE_SHARING_BASE_MASTERY_GAIN_MONTHLY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4594,
+   "value": "10"
+  },
+  "DOCTRINE_SHARING_MONTHLY_MASTERY_GAIN_PER_COMMANDER": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4595,
+   "value": "2"
+  },
+  "DOMINANCE_CONTROLLED_THRESHOLD_RATIO": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1733,
+   "value": "0.60"
+  },
+  "DOMINANCE_DAILY_GAIN_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2069,
+   "value": "0.02"
+  },
+  "DOMINANCE_DAILY_LOSS_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2070,
+   "value": "0.04"
+  },
+  "EFFICIENCY_REGION_CHANGE_DAILY_GAIN_FIGHTER": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1414,
+   "value": "0.888"
+  },
+  "EFFICIENCY_REGION_CHANGE_DAILY_GAIN_STRATEGIC_BOMBER": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1415,
+   "value": "0.072"
+  },
+  "EFFICIENCY_REGION_CHANGE_DAILY_GAIN_TACTICAL_BOMBER": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1413,
+   "value": "0.192"
+  },
+  "ENCIRCLED_PENALTY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 963,
+   "value": "-0.3"
+  },
+  "ENEMY_AIR_SUPERIORITY_IMPACT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 951,
+   "value": "-0.35"
+  },
+  "ENEMY_AIR_SUPERIORITY_SPEED_IMPACT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 958,
+   "value": "-0.3"
+  },
+  "ENERGY_COST_CAP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 631,
+   "value": "6.6"
+  },
+  "EQUIPMENT_MODULE_ADD_XP_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 671,
+   "value": "5.0"
+  },
+  "EQUIPMENT_MODULE_CONVERT_XP_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 673,
+   "value": "3.0"
+  },
+  "EQUIPMENT_MODULE_REMOVE_XP_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 674,
+   "value": "1.0"
+  },
+  "EQUIPMENT_MODULE_REPLACE_XP_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 672,
+   "value": "6.0"
+  },
+  "FACTION_DOCTRINE_SHARING_UNLOCK_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4593,
+   "value": "1"
+  },
+  "FACTION_INFLUENCE_LEADER_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4634,
+   "value": "200"
+  },
+  "FACTION_INITIATIVE_CHANGE_RULE_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4592,
+   "value": "1"
+  },
+  "FACTION_UNLOCK_COMMANDER_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4616,
+   "value": "1"
+  },
+  "FUEL_PENALTY_START_RATIO": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1238,
+   "value": "0.25"
+  },
+  "FUNDS_FOR_SIZE_UP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4474,
+   "value": "700"
+  },
+  "FUNDS_FOR_SIZE_UP_LEVEL_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4475,
+   "value": "100"
+  },
+  "FUNDS_FOR_SIZE_UP_LEVEL_POW": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4476,
+   "value": "1.8"
+  },
+  "MASTERY_BANK_CONVERSION_RATE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4721,
+   "value": "0.25"
+  },
+  "MASTERY_BANK_MAX": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4722,
+   "value": "200.0"
+  },
+  "MAX_CAPTURED_GENERALS_TO_STOP_HQ_DEPLOY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 3448,
+   "value": "3"
+  },
+  "MAX_MONTHLY_MASTERY_GAIN": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4717,
+   "value": "40.0"
+  },
+  "MAX_OUT_OF_SUPPLY_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1007,
+   "value": "30"
+  },
+  "MILITARY_ATTACHE_MASTERY_TRANSFER_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4723,
+   "value": "0.1"
+  },
+  "MIN_SURRENDER_LIMIT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 398,
+   "value": "0.2"
+  },
+  "MISSION_EFFICIENCY_MULT_AT_LACK_OF_FUEL": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1522,
+   "value": "0.25"
+  },
+  "NAVAL_DOMINANCE_INTEL_LOW": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4104,
+   "value": "0.4"
+  },
+  "NAVAL_DOMINANCE_INTEL_LOW_DOMINANCE_MIN_PENALTY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4106,
+   "value": "0.5"
+  },
+  "NAVAL_DOMINANCE_SHIP_RECOVERY_CHANCE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1568,
+   "value": "0.1"
+  },
+  "NAVAL_INVASION_PLAN_CAP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1677,
+   "value": "1"
+  },
+  "NAVAL_INVASION_PREPARE_DAYS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1676,
+   "value": "60"
+  },
+  "NEEDED_SUPPLY_FOR_FULL_SPEED_PROJECT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4499,
+   "value": "3.0"
+  },
+  "OUT_OF_FUEL_EQUIPMENT_MULT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1256,
+   "value": "0.1"
+  },
+  "OUT_OF_FUEL_SPEED_MULT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1257,
+   "value": "0.4"
+  },
+  "OUT_OF_SUPPLY_ATTRITION": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1008,
+   "value": "0.20"
+  },
+  "OUT_OF_SUPPLY_MORALE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1012,
+   "value": "-0.2"
+  },
+  "OUT_OF_SUPPLY_SPEED": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1009,
+   "value": "-0.8"
+  },
+  "PEACE_COST_FACTOR_CONTESTED_BID": {
+   "file": "common/defines/00_defines.lua",
+   "line": 58,
+   "value": "1.20"
+  },
+  "PEACE_COST_FACTOR_UNCONTESTED_BID_STEP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 61,
+   "value": "0.15"
+  },
+  "PLANNING_CAP_NO_HQ_SCALING": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1278,
+   "value": "0.8"
+  },
+  "PLANNING_DECAY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1028,
+   "value": "0.01"
+  },
+  "PLANNING_GAIN": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1030,
+   "value": "0.02"
+  },
+  "PLANNING_MAX": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1033,
+   "value": "0.3"
+  },
+  "PLAN_EXECUTE_BALANCED_LIMIT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1083,
+   "value": "0"
+  },
+  "PLAN_EXECUTE_CAREFUL_LIMIT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1082,
+   "value": "25"
+  },
+  "PLAN_EXECUTE_CAREFUL_MAX_FORT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1085,
+   "value": "5"
+  },
+  "PLAN_EXECUTE_RUSH": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1084,
+   "value": "-200"
+  },
+  "PLAYER_ORDER_PLANNING_DECAY": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1029,
+   "value": "0.03"
+  },
+  "POWERED_FACTORY_SPEED": {
+   "file": "common/defines/00_defines.lua",
+   "line": 637,
+   "value": "5"
+  },
+  "POWERED_FACTORY_SPEED_MIL": {
+   "file": "common/defines/00_defines.lua",
+   "line": 638,
+   "value": "4.5"
+  },
+  "POWERED_FACTORY_SPEED_NAV": {
+   "file": "common/defines/00_defines.lua",
+   "line": 639,
+   "value": "2.5"
+  },
+  "PROJECT_CAPTURE_GAIN_RATIO": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4528,
+   "value": "0.2"
+  },
+  "PROTOTYPE_PHASE_MAX_PROGRESS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4497,
+   "value": "100"
+  },
+  "RAILWAY_BASE_FLOW": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4354,
+   "value": "10.0"
+  },
+  "RAILWAY_CONVERSION_COOLDOWN": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4373,
+   "value": "10"
+  },
+  "RAILWAY_CONVERSION_COOLDOWN_CORE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4374,
+   "value": "5"
+  },
+  "RAILWAY_FLOW_PER_LEVEL": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4355,
+   "value": "5.0"
+  },
+  "RECALL_VOLUNTEERS_AFTER_ARRIVAL_COOLDOWN": {
+   "file": "common/defines/00_defines.lua",
+   "line": 176,
+   "value": "180"
+  },
+  "REPLACING_UNFINISHED_FACTION_GOAL_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4656,
+   "value": "1"
+  },
+  "RESISTANCE_TARGET_BASE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 520,
+   "value": "35.0"
+  },
+  "RESISTANCE_TARGET_MODIFIER_HAS_CLAIM": {
+   "file": "common/defines/00_defines.lua",
+   "line": 522,
+   "value": "-5.0"
+  },
+  "RESISTANCE_TARGET_MODIFIER_IS_AT_PEACE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 527,
+   "value": "-10.0"
+  },
+  "RESISTANCE_TARGET_MODIFIER_PER_COMPLIANCE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 525,
+   "value": "-0.5"
+  },
+  "RESOURCE_TO_ENERGY_COEFFICIENT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 627,
+   "value": "9.0"
+  },
+  "SCREEN_RATIO_FOR_FULL_SCREENING_FOR_CAPITALS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2103,
+   "value": "3.0"
+  },
+  "SHORE_BOMBARDMENT_CAP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1697,
+   "value": "0.33"
+  },
+  "STARTING_FUEL_RATIO": {
+   "file": "common/defines/00_defines.lua",
+   "line": 456,
+   "value": "0.25"
+  },
+  "SUBMARINE_HIDE_TIMEOUT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2179,
+   "value": "8"
+  },
+  "SUBMARINE_REVEALED_TIMEOUT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2180,
+   "value": "12"
+  },
+  "SUBMARINE_REVEAL_DETECTION_MULTIPLIER": {
+   "file": "common/defines/00_defines.lua",
+   "line": 2187,
+   "value": "0.065"
+  },
+  "SUPPLY_GRACE": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1004,
+   "value": "72"
+  },
+  "SUPPLY_HUB_FULL_MOTORIZATION_BONUS": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4346,
+   "value": "2.2"
+  },
+  "SUPPLY_HUB_FULL_MOTORIZATION_TRUCK_COST": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4348,
+   "value": "60.0"
+  },
+  "SUPPLY_ORG_MAX_CAP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1006,
+   "value": "0.35"
+  },
+  "SUPPLY_PORT_LEVEL_THROUGHPUT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 756,
+   "value": "3"
+  },
+  "SURRENDER_LIMIT_MULT_FOR_COUNTRIES_WITH_NO_CORES": {
+   "file": "common/defines/00_defines.lua",
+   "line": 397,
+   "value": "0.7"
+  },
+  "SURRENDER_LIMIT_REDUCTION_PER_COLLABORATION": {
+   "file": "common/defines/00_defines.lua",
+   "line": 503,
+   "value": "0.15"
+  },
+  "TRAINING_MASTERY_GAIN_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 4716,
+   "value": "0.1"
+  },
+  "TRUCE_BREAK_COST_PP": {
+   "file": "common/defines/00_defines.lua",
+   "line": 49,
+   "value": "200"
+  },
+  "VOLUNTEERS_RECALL_DAYS_PER_UNIT": {
+   "file": "common/defines/00_defines.lua",
+   "line": 140,
+   "value": "2"
+  },
+  "WAR_SCORE_GAIN_FOR_SUNK_SHIP_PRODUCTION_COST_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 1550,
+   "value": "0.05"
+  },
+  "WAR_SCORE_LEND_LEASE_GIVEN_IC_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 849,
+   "value": "0.003"
+  },
+  "WAR_SCORE_LOSSES_RATIO": {
+   "file": "common/defines/00_defines.lua",
+   "line": 840,
+   "value": "0.5"
+  },
+  "WAR_SCORE_PROVINCE_FACTOR": {
+   "file": "common/defines/00_defines.lua",
+   "line": 848,
+   "value": "4.0"
+  },
+  "aab_guns": {
+   "file": "common/units/fire_support.txt",
+   "line": 238,
+   "value": "16"
+  },
+  "auto_accept": {
+   "file": "localisation/english/diplomacy_l_english.yml",
+   "line": 11,
+   "value": "Click to always accept foreign $NAME|Y$ requests."
+  },
+  "auto_import": {
+   "file": "localisation/english/trade_l_english.yml",
+   "line": 160,
+   "value": "When enabled, civilian factories are automatically spent to import the strategic resour..."
+  },
+  "blitz2_breakthrough": {
+   "file": "common/dynamic_modifiers/wuw_dynamic_modifiers.txt",
+   "line": 980,
+   "value": "0.05"
+  },
+  "blitz2_ground": {
+   "file": "common/dynamic_modifiers/wuw_dynamic_modifiers.txt",
+   "line": 982,
+   "value": "0.1"
+  },
+  "captain_dlc": {
+   "file": "localisation/english/subscription_l_english.yml",
+   "line": 116,
+   "value": "Step into the heart of command by deploying your generals to the front lines and give m..."
+  },
+  "commandos_loc": {
+   "file": "localisation/english/doctrines_l_english.yml",
+   "line": 35,
+   "value": "Individual Excellence"
+  },
+  "cost_force_attack": {
+   "file": "common/abilities/generic_leader_abilities.txt",
+   "line": 54,
+   "value": "0.22"
+  },
+  "cost_last_stand": {
+   "file": "common/abilities/generic_leader_abilities.txt",
+   "line": 90,
+   "value": "0.22"
+  },
+  "cost_staff_plan": {
+   "file": "common/abilities/generic_leader_abilities.txt",
+   "line": 137,
+   "value": "0.12"
+  },
+  "count_goals": {
+   "file": "common/factions/goals",
+   "line": 0,
+   "value": "156"
+  },
+  "count_hq": {
+   "file": "common/units/hq_support.txt",
+   "line": 0,
+   "value": "18"
+  },
+  "count_italy": {
+   "file": "history/states",
+   "line": 0,
+   "value": "56"
+  },
+  "count_regimental": {
+   "file": "common/units",
+   "line": 0,
+   "value": "14"
+  },
+  "count_rules": {
+   "file": "common/factions/rules",
+   "line": 0,
+   "value": "63"
+  },
+  "count_sf_width": {
+   "file": "common/doctrines/subdoctrines/special_forces/special_forces_subdoctrines.txt",
+   "line": 0,
+   "value": "1"
+  },
+  "dispersed_dlc": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 942,
+   "value": "Thunder at Our Gates"
+  },
+  "draft_adults": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1311,
+   "value": "0.2"
+  },
+  "draft_barrel": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1560,
+   "value": "0.25"
+  },
+  "draft_extensive": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 712,
+   "value": "0.05"
+  },
+  "draft_limited": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 321,
+   "value": "0.025"
+  },
+  "draft_output_adults": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1312,
+   "value": "-0.3"
+  },
+  "draft_output_barrel": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1561,
+   "value": "-0.4"
+  },
+  "draft_output_service": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1022,
+   "value": "-0.1"
+  },
+  "draft_service": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 1021,
+   "value": "0.1"
+  },
+  "draft_volunteer": {
+   "file": "common/ideas/_manpower.txt",
+   "line": 132,
+   "value": "0.015"
+  },
+  "energy_civilian": {
+   "file": "common/ideas/_economic.txt",
+   "line": 115,
+   "value": "-0.3"
+  },
+  "energy_infra": {
+   "file": "common/buildings/00_buildings.txt",
+   "line": 730,
+   "value": "-0.075"
+  },
+  "energy_low": {
+   "file": "common/ideas/_economic.txt",
+   "line": 278,
+   "value": "-0.15"
+  },
+  "energy_total": {
+   "file": "common/ideas/_economic.txt",
+   "line": 919,
+   "value": "0.5"
+  },
+  "energy_war": {
+   "file": "common/ideas/_economic.txt",
+   "line": 623,
+   "value": "0.25"
+  },
+  "export_closed": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1745,
+   "value": "0"
+  },
+  "export_focus": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1348,
+   "value": "0.5"
+  },
+  "export_free": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1233,
+   "value": "0.8"
+  },
+  "export_limited": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1479,
+   "value": "0.25"
+  },
+  "fc_width": {
+   "file": "common/doctrines/subdoctrines/land/combat_support_subdoctrines.txt",
+   "line": 56,
+   "value": "-0.8"
+  },
+  "fra_mastery": {
+   "file": "common/ideas/france.txt",
+   "line": 1257,
+   "value": "-0.15"
+  },
+  "fra_stronghold": {
+   "file": "history/countries/FRA - France.txt",
+   "line": 107,
+   "value": "sp:sp_land_stronghold_network"
+  },
+  "fra_stronghold_dlc": {
+   "file": "history/countries/FRA - France.txt",
+   "line": 104,
+   "value": "Gotterdammerung"
+  },
+  "ga_breakthrough": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 305,
+   "value": "0.1"
+  },
+  "ga_planning": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 303,
+   "value": "0.1"
+  },
+  "ga_soft": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 306,
+   "value": "0.05"
+  },
+  "gbp_command": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 285,
+   "value": "0.25"
+  },
+  "gbp_planning": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 284,
+   "value": "0.1"
+  },
+  "gbp_tactic": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 282,
+   "value": "tactic_planned_attack"
+  },
+  "ger_economy_1936": {
+   "file": "history/countries/GER - Germany.txt",
+   "line": 879,
+   "value": "partial_economic_mobilisation"
+  },
+  "ger_grand_1936": {
+   "file": "history/countries/GER - Germany.txt",
+   "line": 34,
+   "value": "new_mobile_warfare"
+  },
+  "goe_desc": {
+   "file": "localisation/english/subscription_l_english.yml",
+   "line": 113,
+   "value": "Graveyard of Empires introduces unique focus trees to Iran, the Raj, Iraq and Afghanist..."
+  },
+  "goods_civilian": {
+   "file": "common/ideas/_economic.txt",
+   "line": 108,
+   "value": "0.35"
+  },
+  "goods_low": {
+   "file": "common/ideas/_economic.txt",
+   "line": 274,
+   "value": "0.3"
+  },
+  "goods_partial": {
+   "file": "common/ideas/_economic.txt",
+   "line": 397,
+   "value": "0.25"
+  },
+  "goods_total": {
+   "file": "common/ideas/_economic.txt",
+   "line": 914,
+   "value": "0.15"
+  },
+  "goods_war": {
+   "file": "common/ideas/_economic.txt",
+   "line": 619,
+   "value": "0.2"
+  },
+  "grand_cost": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 267,
+   "value": "100"
+  },
+  "helicopter_gate": {
+   "file": "common/doctrines/subdoctrines/land/combat_support_subdoctrines.txt",
+   "line": 298,
+   "value": "sp:sp_air_helicopter"
+  },
+  "hq_dlc": {
+   "file": "common/units/hq_support.txt",
+   "line": 32,
+   "value": "{ \"Thunder at Our Gates"
+  },
+  "hwc_guns": {
+   "file": "common/units/fire_support.txt",
+   "line": 31,
+   "value": "30"
+  },
+  "hwc_name": {
+   "file": "localisation/english/unit_l_english.yml",
+   "line": 471,
+   "value": "Heavy Weapons Company"
+  },
+  "hwc_org": {
+   "file": "common/units/fire_support.txt",
+   "line": 41,
+   "value": "30"
+  },
+  "hwc_strength": {
+   "file": "common/units/fire_support.txt",
+   "line": 43,
+   "value": "0.6"
+  },
+  "hwc_support": {
+   "file": "common/units/fire_support.txt",
+   "line": 32,
+   "value": "5"
+  },
+  "hwc_width": {
+   "file": "common/units/fire_support.txt",
+   "line": 28,
+   "value": "0"
+  },
+  "ig_guns": {
+   "file": "common/units/fire_support.txt",
+   "line": 143,
+   "value": "6"
+  },
+  "ig_soft": {
+   "file": "common/units/fire_support.txt",
+   "line": 157,
+   "value": "-0.75"
+  },
+  "inf_planning": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 192,
+   "value": "0.1"
+  },
+  "last_stand_conscription": {
+   "file": "common/doctrines/subdoctrines/land/operations_subdoctrines.txt",
+   "line": 121,
+   "value": "0.05"
+  },
+  "last_stand_loc": {
+   "file": "localisation/english/doctrines_l_english.yml",
+   "line": 183,
+   "value": "Desperate Defense"
+  },
+  "law_cost": {
+   "file": "common/ideas/_economic.txt",
+   "line": 104,
+   "value": "150"
+  },
+  "lut_first": {
+   "file": "common/doctrines/subdoctrines/land/infantry_subdoctrines.txt",
+   "line": 207,
+   "value": "0.15"
+  },
+  "lut_width": {
+   "file": "common/doctrines/subdoctrines/land/infantry_subdoctrines.txt",
+   "line": 213,
+   "value": "-0.2"
+  },
+  "ma_grace": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 401,
+   "value": "48"
+  },
+  "ma_out_of_supply": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 402,
+   "value": "-0.15"
+  },
+  "mastery_armor": {
+   "file": "common/doctrines/tracks/land_doctrine_tracks.txt",
+   "line": 36,
+   "value": "10.0"
+  },
+  "mastery_infantry": {
+   "file": "common/doctrines/tracks/land_doctrine_tracks.txt",
+   "line": 7,
+   "value": "1.0"
+  },
+  "mastery_operations": {
+   "file": "common/doctrines/tracks/land_doctrine_tracks.txt",
+   "line": 54,
+   "value": "0.7"
+  },
+  "mastery_support": {
+   "file": "common/doctrines/tracks/land_doctrine_tracks.txt",
+   "line": 21,
+   "value": "8.0"
+  },
+  "mtg_shipped": {
+   "file": "integrated_dlc/dlc023_man_the_guns/dlc023.dlc",
+   "line": 1,
+   "value": "Man the Guns"
+  },
+  "mw_planning_speed": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 31,
+   "value": "0.20"
+  },
+  "natural_harbor": {
+   "file": "common/strategic_locations/strategic_locations.txt",
+   "line": 4,
+   "value": "2"
+  },
+  "peoples_war_gate": {
+   "file": "common/doctrines/subdoctrines/land/infantry_subdoctrines.txt",
+   "line": 742,
+   "value": "communism"
+  },
+  "raids_dlc": {
+   "file": "common/raids/categories/raid_categories.txt",
+   "line": 4,
+   "value": "Gotterdammerung"
+  },
+  "recall_volunteers": {
+   "file": "localisation/english/diplomacy_l_english.yml",
+   "line": 725,
+   "value": "We can recall volunteers from countries we're currently helping."
+  },
+  "rom_cooperation": {
+   "file": "common/decisions/ROM.txt",
+   "line": 7735,
+   "value": "0.25"
+  },
+  "saved_fleets": {
+   "file": "localisation/english/unit_l_english.yml",
+   "line": 134,
+   "value": "Save the composition as $NAME$"
+  },
+  "sf_cost": {
+   "file": "common/doctrines/subdoctrines/special_forces/special_forces_subdoctrines.txt",
+   "line": 7,
+   "value": "60"
+  },
+  "sf_mastery": {
+   "file": "common/doctrines/subdoctrines/special_forces/special_forces_subdoctrines.txt",
+   "line": 55,
+   "value": "60"
+  },
+  "sf_quality": {
+   "file": "common/doctrines/grand_doctrines/special_forces_grand_doctrines.txt",
+   "line": 75,
+   "value": "{"
+  },
+  "sf_quantity": {
+   "file": "common/doctrines/grand_doctrines/special_forces_grand_doctrines.txt",
+   "line": 1,
+   "value": "{"
+  },
+  "sf_width": {
+   "file": "common/doctrines/subdoctrines/special_forces/special_forces_subdoctrines.txt",
+   "line": 74,
+   "value": "-0.2"
+  },
+  "sfp_line": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 155,
+   "value": "0.1"
+  },
+  "sfp_support": {
+   "file": "common/doctrines/grand_doctrines/land_grand_doctrines.txt",
+   "line": 158,
+   "value": "0.05"
+  },
+  "siege_gate": {
+   "file": "common/doctrines/subdoctrines/land/combat_support_subdoctrines.txt",
+   "line": 705,
+   "value": "sp:sp_land_super_heavy_howitzer"
+  },
+  "sov_mastery": {
+   "file": "history/countries/SOV - Soviet union.txt",
+   "line": 592,
+   "value": "-0.15"
+  },
+  "spaa_need": {
+   "file": "common/units/sp_anti-air_brigade.txt",
+   "line": 381,
+   "value": "15"
+  },
+  "spaa_strength": {
+   "file": "common/units/sp_anti-air_brigade.txt",
+   "line": 386,
+   "value": "0.1"
+  },
+  "stab_goods_good": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 330,
+   "value": "-0.20"
+  },
+  "stab_output_bad": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 336,
+   "value": "-0.50"
+  },
+  "stab_output_good": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 328,
+   "value": "0.20"
+  },
+  "stab_pp_bad": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 338,
+   "value": "-0.2"
+  },
+  "stab_pp_good": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 331,
+   "value": "0.1"
+  },
+  "strike_force_engage": {
+   "file": "localisation/english/core_l_english.yml",
+   "line": 579,
+   "value": "\\nNot available for Strike Force missions. A Strike Force must always be ready to engage."
+  },
+  "sub_cost": {
+   "file": "common/doctrines/subdoctrines/land/infantry_subdoctrines.txt",
+   "line": 169,
+   "value": "100"
+  },
+  "sub_cost_militia": {
+   "file": "common/doctrines/subdoctrines/land/infantry_subdoctrines.txt",
+   "line": 732,
+   "value": "50"
+  },
+  "support_artillery_penalty": {
+   "file": "common/units/artillery.txt",
+   "line": 46,
+   "value": "-0.5"
+  },
+  "support_low": {
+   "file": "common/ideas/_economic.txt",
+   "line": 147,
+   "value": "0.15"
+  },
+  "support_partial": {
+   "file": "common/ideas/_economic.txt",
+   "line": 307,
+   "value": "0.25"
+  },
+  "support_total": {
+   "file": "common/ideas/_economic.txt",
+   "line": 731,
+   "value": "0.8"
+  },
+  "support_war": {
+   "file": "common/ideas/_economic.txt",
+   "line": 483,
+   "value": "0.5"
+  },
+  "swi_gold_goods": {
+   "file": "common/dynamic_modifiers/bba_dynamic_modifiers.txt",
+   "line": 1510,
+   "value": "SWI_gold_trade_consumer_goods_factor"
+  },
+  "tactic_loc": {
+   "file": "localisation/english/tactics_l_english.yml",
+   "line": 44,
+   "value": "Well-Planned Attack"
+  },
+  "td_breakthrough": {
+   "file": "common/units/tank_destroyer_brigade.txt",
+   "line": 409,
+   "value": "-0.9"
+  },
+  "td_defense": {
+   "file": "common/units/tank_destroyer_brigade.txt",
+   "line": 410,
+   "value": "-0.33"
+  },
+  "td_need": {
+   "file": "common/units/tank_destroyer_brigade.txt",
+   "line": 398,
+   "value": "15"
+  },
+  "td_strength": {
+   "file": "common/units/tank_destroyer_brigade.txt",
+   "line": 403,
+   "value": "0.1"
+  },
+  "tech_hwc": {
+   "file": "common/technologies/infantry.txt",
+   "line": 1571,
+   "value": "fire_support"
+  },
+  "tech_ig": {
+   "file": "common/technologies/artillery.txt",
+   "line": 14,
+   "value": "field_guns"
+  },
+  "toa_desc": {
+   "file": "localisation/english/subscription_l_english.yml",
+   "line": 111,
+   "value": "Trial of Allegiance adds extensive focus trees for Brazil, Argentina, Chile, Uruguay an..."
+  },
+  "total_conscription": {
+   "file": "common/ideas/_economic.txt",
+   "line": 915,
+   "value": "-0.03"
+  },
+  "trade_build_focus": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1351,
+   "value": "0.1"
+  },
+  "trade_build_free": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1236,
+   "value": "0.15"
+  },
+  "trade_build_limited": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1482,
+   "value": "0.05"
+  },
+  "trade_output_focus": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1349,
+   "value": "0.1"
+  },
+  "trade_output_free": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1234,
+   "value": "0.15"
+  },
+  "trade_output_limited": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1480,
+   "value": "0.05"
+  },
+  "trade_research_focus": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1352,
+   "value": "0.05"
+  },
+  "trade_research_free": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1237,
+   "value": "0.10"
+  },
+  "trade_research_limited": {
+   "file": "common/ideas/_economic.txt",
+   "line": 1483,
+   "value": "0.01"
+  },
+  "turret_cannon": {
+   "file": "common/units/equipment/modules/00_plane_modules.txt",
+   "line": 2438,
+   "value": "4"
+  },
+  "turret_lmg": {
+   "file": "common/units/equipment/modules/00_plane_modules.txt",
+   "line": 2244,
+   "value": "2"
+  },
+  "width_artillery": {
+   "file": "common/units/artillery_brigade.txt",
+   "line": 25,
+   "value": "3"
+  },
+  "width_forest": {
+   "file": "common/terrain/00_terrain.txt",
+   "line": 33,
+   "value": "60"
+  },
+  "width_infantry": {
+   "file": "common/units/infantry.txt",
+   "line": 33,
+   "value": "2"
+  },
+  "width_mountain": {
+   "file": "common/terrain/00_terrain.txt",
+   "line": 85,
+   "value": "50"
+  },
+  "width_plains": {
+   "file": "common/terrain/00_terrain.txt",
+   "line": 111,
+   "value": "70"
+  },
+  "width_plains_extra": {
+   "file": "common/terrain/00_terrain.txt",
+   "line": 112,
+   "value": "35"
+  },
+  "width_urban": {
+   "file": "common/terrain/00_terrain.txt",
+   "line": 125,
+   "value": "80"
+  },
+  "ws_command_bad": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 352,
+   "value": "-0.95"
+  },
+  "ws_mobilization_bad": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 349,
+   "value": "-0.500"
+  },
+  "ws_surrender_bad": {
+   "file": "common/modifiers/00_static_modifiers.txt",
+   "line": 353,
+   "value": "-0.3"
+  },
+  "wtt_desc": {
+   "file": "localisation/english/subscription_l_english.yml",
+   "line": 104,
+   "value": "Modified Focus Trees for Germany and Japan: Two major Axis powers now have alternate hi..."
+  },
+  "wtt_shipped": {
+   "file": "integrated_dlc/dlc022_waking_the_tiger/dlc022.dlc",
+   "line": 1,
+   "value": "Waking the Tiger"
+  }
+ },
+ "claims": [
+  {
+   "n": 1,
+   "topic": "economy",
+   "claim": "Powered factories make 5 / 4.5 / 2.5 (civilian, military, dockyard)",
+   "verdict": "confirmed",
+   "facts": [
+    "POWERED_FACTORY_SPEED",
+    "POWERED_FACTORY_SPEED_MIL",
+    "POWERED_FACTORY_SPEED_NAV"
+   ],
+   "note": ""
+  },
+  {
+   "n": 2,
+   "topic": "economy",
+   "claim": "Unpowered factories make 4 / 3.5 / 2",
+   "verdict": "confirmed",
+   "facts": [
+    "BASE_FACTORY_SPEED",
+    "BASE_FACTORY_SPEED_MIL",
+    "BASE_FACTORY_SPEED_NAV"
+   ],
+   "note": ""
+  },
+  {
+   "n": 3,
+   "topic": "economy",
+   "claim": "A factory's energy use is capped at 6.6",
+   "verdict": "confirmed",
+   "facts": [
+    "ENERGY_COST_CAP"
+   ],
+   "note": ""
+  },
+  {
+   "n": 4,
+   "topic": "economy",
+   "claim": "Coal gives the energy",
+   "verdict": "confirmed",
+   "facts": [
+    "RESOURCE_TO_ENERGY_COEFFICIENT",
+    "BASE_COUNTRY_ENERGY_PRODUCTION"
+   ],
+   "note": "energy per coal, and a flat base"
+  },
+  {
+   "n": 5,
+   "topic": "economy",
+   "claim": "Germany starts 1936 on partial mobilisation (against a guide that says civilian economy)",
+   "verdict": "confirmed",
+   "facts": [
+    "ger_economy_1936"
+   ],
+   "note": ""
+  },
+  {
+   "n": 6,
+   "topic": "economy",
+   "claim": "Lines should not be switched between designs often: it costs efficiency",
+   "verdict": "confirmed",
+   "facts": [
+    "BASE_FACTORY_EFFICIENCY_VARIANT_CHANGE_FACTOR",
+    "BASE_FACTORY_EFFICIENCY_PARENT_CHANGE_FACTOR"
+   ],
+   "note": "efficiency kept, in percent: a variant change is cheap, a new model is not"
+  },
+  {
+   "n": 7,
+   "topic": "economy",
+   "claim": "Civilian factories until January 1938, then military ones",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "stratemgames, grandstrategy-hub"
+  },
+  {
+   "n": 8,
+   "topic": "economy",
+   "claim": "Germany can reach 180 factories by September 1939",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "stratemgames, one test"
+  },
+  {
+   "n": 9,
+   "topic": "economy",
+   "claim": "Convert 40 to 50% of civilian factories in 1939 with a large conversion bonus",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "stratemgames, one source; not repeated in the guidance"
+  },
+  {
+   "n": 10,
+   "topic": "economy",
+   "claim": "Swiss gold trade no longer gives efficiency or research",
+   "verdict": "confirmed",
+   "facts": [
+    "swi_gold_goods"
+   ],
+   "note": "the modifier holds consumer goods, building speed and the resource penalty only"
+  },
+  {
+   "n": 11,
+   "topic": "economy",
+   "claim": "Automated trade spends a factory budget by resource priority",
+   "verdict": "confirmed",
+   "facts": [
+    "auto_import"
+   ],
+   "note": "the game calls it Automatic Importing"
+  },
+  {
+   "n": 12,
+   "topic": "economy",
+   "claim": "Incoming trade requests can be accepted automatically",
+   "verdict": "confirmed",
+   "facts": [
+    "auto_accept"
+   ],
+   "note": "whether it is on by default is not in the files"
+  },
+  {
+   "n": 13,
+   "topic": "doctrine",
+   "claim": "Grand Battleplan gives +10% maximum planning",
+   "verdict": "confirmed",
+   "facts": [
+    "gbp_planning"
+   ],
+   "note": ""
+  },
+  {
+   "n": 14,
+   "topic": "doctrine",
+   "claim": "Grand Battleplan gives +0.25 command power a day",
+   "verdict": "confirmed",
+   "facts": [
+    "gbp_command"
+   ],
+   "note": ""
+  },
+  {
+   "n": 15,
+   "topic": "doctrine",
+   "claim": "Grand Battleplan unlocks the Well-Planned Attack tactic",
+   "verdict": "confirmed",
+   "facts": [
+    "gbp_tactic",
+    "tactic_loc"
+   ],
+   "note": ""
+  },
+  {
+   "n": 16,
+   "topic": "doctrine",
+   "claim": "Grand Battleplan is the best offensive choice for every country",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "guides-factory"
+  },
+  {
+   "n": 17,
+   "topic": "doctrine",
+   "claim": "Mass Assault gives 48 hours more supply grace",
+   "verdict": "confirmed",
+   "facts": [
+    "ma_grace"
+   ],
+   "note": ""
+  },
+  {
+   "n": 18,
+   "topic": "doctrine",
+   "claim": "Monthly mastery is capped at 40",
+   "verdict": "confirmed",
+   "facts": [
+    "MAX_MONTHLY_MASTERY_GAIN"
+   ],
+   "note": ""
+  },
+  {
+   "n": 19,
+   "topic": "doctrine",
+   "claim": "Up to 200 mastery can be banked",
+   "verdict": "confirmed",
+   "facts": [
+    "MASTERY_BANK_MAX",
+    "MASTERY_BANK_CONVERSION_RATE"
+   ],
+   "note": "the report leaves out that only a quarter of what a full or empty track earns is banked"
+  },
+  {
+   "n": 20,
+   "topic": "doctrine",
+   "claim": "Track multipliers: infantry 1, artillery 8, armour 10, operations 0.7",
+   "verdict": "confirmed",
+   "facts": [
+    "mastery_infantry",
+    "mastery_support",
+    "mastery_armor",
+    "mastery_operations"
+   ],
+   "note": ""
+  },
+  {
+   "n": 21,
+   "topic": "doctrine",
+   "claim": "A special forces track is five rewards of 60 mastery",
+   "verdict": "confirmed",
+   "facts": [
+    "sf_mastery",
+    "sf_cost"
+   ],
+   "note": "five rewards a track; the second value is the experience to pick one"
+  },
+  {
+   "n": 22,
+   "topic": "doctrine",
+   "claim": "Special forces have one grand doctrine",
+   "verdict": "wrong",
+   "facts": [
+    "sf_quantity",
+    "sf_quality"
+   ],
+   "note": "there are two"
+  },
+  {
+   "n": 23,
+   "topic": "doctrine",
+   "claim": "Large Unit Tactics' first reward is +15% entrenchment",
+   "verdict": "wrong",
+   "facts": [
+    "lut_first"
+   ],
+   "note": "it is digging-in speed, not entrenchment"
+  },
+  {
+   "n": 24,
+   "topic": "doctrine",
+   "claim": "Large Unit Tactics' second reward cuts infantry width by 0.2",
+   "verdict": "confirmed",
+   "facts": [
+    "lut_width"
+   ],
+   "note": ""
+  },
+  {
+   "n": 25,
+   "topic": "doctrine",
+   "claim": "Cold Weather Specialists is the only width cut for special forces",
+   "verdict": "confirmed",
+   "facts": [
+    "count_sf_width",
+    "sf_width"
+   ],
+   "note": "one combat_width line in the special forces file"
+  },
+  {
+   "n": 26,
+   "topic": "doctrine",
+   "claim": "Siege Artillery needs the super-heavy howitzer project",
+   "verdict": "confirmed",
+   "facts": [
+    "siege_gate"
+   ],
+   "note": ""
+  },
+  {
+   "n": 27,
+   "topic": "doctrine",
+   "claim": "Air Cavalry needs the helicopter project",
+   "verdict": "confirmed",
+   "facts": [
+    "helicopter_gate"
+   ],
+   "note": ""
+  },
+  {
+   "n": 28,
+   "topic": "doctrine",
+   "claim": "People's Militia needs a communist government",
+   "verdict": "confirmed",
+   "facts": [
+    "peoples_war_gate"
+   ],
+   "note": ""
+  },
+  {
+   "n": 29,
+   "topic": "doctrine",
+   "claim": "Individual Excellence and Desperate Defense are subdoctrines",
+   "verdict": "confirmed",
+   "facts": [
+    "commandos_loc",
+    "last_stand_loc"
+   ],
+   "note": "an older test in this repository said they did not exist"
+  },
+  {
+   "n": 30,
+   "topic": "doctrine",
+   "claim": "Dispersed Operations comes with Thunder at Our Gates",
+   "verdict": "confirmed",
+   "facts": [
+    "dispersed_dlc"
+   ],
+   "note": "it is hidden without it"
+  },
+  {
+   "n": 31,
+   "topic": "doctrine",
+   "claim": "Grand Assault is the best operations pick",
+   "verdict": "opinion",
+   "facts": [
+    "ga_planning",
+    "ga_breakthrough",
+    "ga_soft"
+   ],
+   "note": "guides-factory; the values are the files'"
+  },
+  {
+   "n": 32,
+   "topic": "doctrine",
+   "claim": "Doctrine sharing in a faction is unlocked with initiative",
+   "verdict": "confirmed",
+   "facts": [
+    "FACTION_DOCTRINE_SHARING_UNLOCK_COST"
+   ],
+   "note": ""
+  },
+  {
+   "n": 33,
+   "topic": "doctrine",
+   "claim": "Swapping the grand doctrine wipes subdoctrines and mastery",
+   "verdict": "not in the files",
+   "facts": [],
+   "note": "engine behaviour"
+  },
+  {
+   "n": 34,
+   "topic": "doctrine",
+   "claim": "Germany starts on Mobile Warfare",
+   "verdict": "confirmed",
+   "facts": [
+    "ger_grand_1936"
+   ],
+   "note": ""
+  },
+  {
+   "n": 35,
+   "topic": "doctrine",
+   "claim": "Blitzkrieg level 2 is +5% breakthrough and +10% ground attack",
+   "verdict": "confirmed",
+   "facts": [
+    "blitz2_breakthrough",
+    "blitz2_ground"
+   ],
+   "note": ""
+  },
+  {
+   "n": 36,
+   "topic": "doctrine",
+   "claim": "The Soviet Union starts with 15% less land mastery",
+   "verdict": "confirmed",
+   "facts": [
+    "sov_mastery"
+   ],
+   "note": ""
+  },
+  {
+   "n": 37,
+   "topic": "doctrine",
+   "claim": "France's Victors of the Great War costs mastery",
+   "verdict": "confirmed",
+   "facts": [
+    "fra_mastery"
+   ],
+   "note": ""
+  },
+  {
+   "n": 38,
+   "topic": "divisions",
+   "claim": "There are twelve regimental support companies",
+   "verdict": "wrong",
+   "facts": [
+    "count_regimental"
+   ],
+   "note": "heavy weapons (foot and motorised), infantry guns, rocket battery, anti-air and anti-tank battery, four self-propelled anti-air and four tank destroyer companies"
+  },
+  {
+   "n": 39,
+   "topic": "divisions",
+   "claim": "Regimental support is free, not tied to a DLC",
+   "verdict": "confirmed",
+   "facts": [
+    "tech_hwc",
+    "tech_ig"
+   ],
+   "note": "no has_dlc or required_dlc on any of the fourteen"
+  },
+  {
+   "n": 40,
+   "topic": "divisions",
+   "claim": "Heavy Weapons Company: 30 organisation, 0.6 strength",
+   "verdict": "confirmed",
+   "facts": [
+    "hwc_org",
+    "hwc_strength",
+    "hwc_name"
+   ],
+   "note": ""
+  },
+  {
+   "n": 41,
+   "topic": "divisions",
+   "claim": "Tank destroyer and self-propelled anti-air companies need 15 vehicles and have 0.1 strength",
+   "verdict": "confirmed",
+   "facts": [
+    "td_need",
+    "td_strength",
+    "spaa_need",
+    "spaa_strength"
+   ],
+   "note": ""
+  },
+  {
+   "n": 42,
+   "topic": "divisions",
+   "claim": "Tank destroyer company: -33% defence",
+   "verdict": "confirmed",
+   "facts": [
+    "td_defense",
+    "td_breakthrough"
+   ],
+   "note": ""
+  },
+  {
+   "n": 43,
+   "topic": "divisions",
+   "claim": "Support artillery has a 50% soft attack penalty",
+   "verdict": "confirmed",
+   "facts": [
+    "support_artillery_penalty"
+   ],
+   "note": ""
+  },
+  {
+   "n": 44,
+   "topic": "divisions",
+   "claim": "Support and regimental companies add no width",
+   "verdict": "confirmed",
+   "facts": [
+    "hwc_width"
+   ],
+   "note": ""
+  },
+  {
+   "n": 45,
+   "topic": "divisions",
+   "claim": "Line infantry at 18 to 20 width, attack infantry near 25, armour 24 to 36",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "hoi4meta, after-strategy, guides-factory; the terrain widths are in the values below"
+  },
+  {
+   "n": 46,
+   "topic": "divisions",
+   "claim": "Two or three Heavy Weapons Companies in an infantry division",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "guides-factory, hoi4meta"
+  },
+  {
+   "n": 47,
+   "topic": "divisions",
+   "claim": "Tank destroyer and self-propelled anti-air companies are not worth it",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "guides-factory"
+  },
+  {
+   "n": 48,
+   "topic": "army HQ",
+   "claim": "Army HQs belong to Thunder at Our Gates",
+   "verdict": "confirmed",
+   "facts": [
+    "hq_dlc",
+    "count_hq"
+   ],
+   "note": "every HQ unit carries the same gate"
+  },
+  {
+   "n": 49,
+   "topic": "army HQ",
+   "claim": "Ship captains' medals belong to Thunder at Our Gates",
+   "verdict": "confirmed",
+   "facts": [
+    "captain_dlc"
+   ],
+   "note": ""
+  },
+  {
+   "n": 50,
+   "topic": "army HQ",
+   "claim": "Without a deployed HQ planning is capped at 80%",
+   "verdict": "confirmed",
+   "facts": [
+    "PLANNING_CAP_NO_HQ_SCALING"
+   ],
+   "note": "whether the cap also applies in a game without the DLC is not in the files"
+  },
+  {
+   "n": 51,
+   "topic": "army HQ",
+   "claim": "The AI disbands all HQs after three generals are captured",
+   "verdict": "wrong",
+   "facts": [
+    "MAX_CAPTURED_GENERALS_TO_STOP_HQ_DEPLOY"
+   ],
+   "note": "it stops deploying new ones; the define says nothing about those already out"
+  },
+  {
+   "n": 52,
+   "topic": "army HQ",
+   "claim": "The AI withdraws an HQ after 7 days with no order",
+   "verdict": "confirmed",
+   "facts": [
+    "ARMY_LEADER_ASSIGN_WITHDRAW_DAYS"
+   ],
+   "note": ""
+  },
+  {
+   "n": 53,
+   "topic": "army HQ",
+   "claim": "Command power for abilities scales with the battalions affected",
+   "verdict": "not in the files",
+   "facts": [
+    "cost_force_attack",
+    "cost_last_stand",
+    "cost_staff_plan"
+   ],
+   "note": "the ability files hold a small cost factor; how it is multiplied is in the engine"
+  },
+  {
+   "n": 54,
+   "topic": "navy",
+   "claim": "Control of a sea region needs a dominance ratio of 60%",
+   "verdict": "confirmed",
+   "facts": [
+    "DOMINANCE_CONTROLLED_THRESHOLD_RATIO"
+   ],
+   "note": ""
+  },
+  {
+   "n": 55,
+   "topic": "navy",
+   "claim": "Dominance adds 10% to a sinking ship's recovery chance",
+   "verdict": "confirmed",
+   "facts": [
+    "NAVAL_DOMINANCE_SHIP_RECOVERY_CHANCE"
+   ],
+   "note": ""
+  },
+  {
+   "n": 56,
+   "topic": "navy",
+   "claim": "The minimum hit chance is 0.5%",
+   "verdict": "confirmed",
+   "facts": [
+    "COMBAT_MIN_HIT_CHANCE"
+   ],
+   "note": ""
+  },
+  {
+   "n": 57,
+   "topic": "navy",
+   "claim": "Submarines hide again after 8 hours and stay revealed for 12",
+   "verdict": "confirmed",
+   "facts": [
+    "SUBMARINE_HIDE_TIMEOUT",
+    "SUBMARINE_REVEALED_TIMEOUT"
+   ],
+   "note": ""
+  },
+  {
+   "n": 58,
+   "topic": "navy",
+   "claim": "The submarine reveal multiplier is 0.065",
+   "verdict": "confirmed",
+   "facts": [
+    "SUBMARINE_REVEAL_DETECTION_MULTIPLIER"
+   ],
+   "note": ""
+  },
+  {
+   "n": 59,
+   "topic": "navy",
+   "claim": "Shore bombardment takes at most 33% from the defender",
+   "verdict": "confirmed",
+   "facts": [
+    "SHORE_BOMBARDMENT_CAP"
+   ],
+   "note": ""
+  },
+  {
+   "n": 60,
+   "topic": "navy",
+   "claim": "Invasions are capped per plan, not by a global division count",
+   "verdict": "confirmed",
+   "facts": [
+    "NAVAL_INVASION_PLAN_CAP",
+    "BASE_NAVAL_INVASION_DIVISION_CAP",
+    "NAVAL_INVASION_PREPARE_DAYS"
+   ],
+   "note": "base values; technology raises them"
+  },
+  {
+   "n": 61,
+   "topic": "navy",
+   "claim": "A strike force cannot be set to not engage (called unconfirmed)",
+   "verdict": "confirmed",
+   "facts": [
+    "strike_force_engage"
+   ],
+   "note": "the button's own tooltip says so"
+  },
+  {
+   "n": 62,
+   "topic": "navy",
+   "claim": "Carrier stances decide how many planes defend the fleet",
+   "verdict": "confirmed",
+   "facts": [
+    "CARRIER_PERCENTAGE_DEFEND"
+   ],
+   "note": ""
+  },
+  {
+   "n": 63,
+   "topic": "navy",
+   "claim": "Four destroyers for each cruiser",
+   "verdict": "opinion",
+   "facts": [
+    "SCREEN_RATIO_FOR_FULL_SCREENING_FOR_CAPITALS"
+   ],
+   "note": "MachiavellianStrategist through guides-factory; the files give full screening at three screens per capital"
+  },
+  {
+   "n": 64,
+   "topic": "navy",
+   "claim": "Many cheap hulls beat a small fleet of good ones",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "MachiavellianStrategist"
+  },
+  {
+   "n": 65,
+   "topic": "navy",
+   "claim": "Submarines are only a distraction",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "MachiavellianStrategist"
+  },
+  {
+   "n": 66,
+   "topic": "navy",
+   "claim": "A sunk ship gives war score by its cost",
+   "verdict": "confirmed",
+   "facts": [
+    "WAR_SCORE_GAIN_FOR_SUNK_SHIP_PRODUCTION_COST_FACTOR"
+   ],
+   "note": ""
+  },
+  {
+   "n": 67,
+   "topic": "navy",
+   "claim": "A natural harbour adds two naval base levels to the limit",
+   "verdict": "confirmed",
+   "facts": [
+    "natural_harbor"
+   ],
+   "note": ""
+  },
+  {
+   "n": 68,
+   "topic": "air",
+   "claim": "Night air detection is cut by half",
+   "verdict": "confirmed",
+   "facts": [
+    "DETECT_CHANCE_FROM_NIGHT"
+   ],
+   "note": ""
+  },
+  {
+   "n": 69,
+   "topic": "air",
+   "claim": "Close air support does very little at night",
+   "verdict": "confirmed",
+   "facts": [
+    "CAS_NIGHT_ATTACK_FACTOR"
+   ],
+   "note": ""
+  },
+  {
+   "n": 70,
+   "topic": "air",
+   "claim": "Ace bonuses scale with 100 over wing size, up to 200%",
+   "verdict": "confirmed",
+   "facts": [
+    "ACE_WING_SIZE",
+    "ACE_WING_SIZE_MAX_BONUS"
+   ],
+   "note": ""
+  },
+  {
+   "n": 71,
+   "topic": "air",
+   "claim": "Wings on one mission in a region are pooled, so wing size does not matter",
+   "verdict": "not in the files",
+   "facts": [],
+   "note": "engine behaviour"
+  },
+  {
+   "n": 72,
+   "topic": "air",
+   "claim": "A base 25% over capacity halves efficiency and 50% over grounds it",
+   "verdict": "not in the files",
+   "facts": [
+    "CAPACITY_PENALTY"
+   ],
+   "note": "the only number is a penalty scale; the thresholds are not stated"
+  },
+  {
+   "n": 73,
+   "topic": "air",
+   "claim": "Strategic bombers can now hit fighters",
+   "verdict": "not in the files",
+   "facts": [
+    "turret_lmg",
+    "turret_cannon"
+   ],
+   "note": "defence turrets carry air attack; the mission rule is in the engine"
+  },
+  {
+   "n": 74,
+   "topic": "air",
+   "claim": "Escorts matter less for strategic bombers since 1.20.2",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "a guess in the report; no source tested it"
+  },
+  {
+   "n": 75,
+   "topic": "air",
+   "claim": "Fighters before close air support",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "widely agreed"
+  },
+  {
+   "n": 76,
+   "topic": "supply",
+   "claim": "Troops carry 72 hours of supply",
+   "verdict": "confirmed",
+   "facts": [
+    "SUPPLY_GRACE"
+   ],
+   "note": ""
+  },
+  {
+   "n": 77,
+   "topic": "supply",
+   "claim": "Hold a pocket for about three days and it starves",
+   "verdict": "opinion",
+   "facts": [
+    "MAX_OUT_OF_SUPPLY_DAYS"
+   ],
+   "note": "one source. The penalty only begins then and grows for the days shown, so a pocket weakens over weeks"
+  },
+  {
+   "n": 78,
+   "topic": "planning",
+   "claim": "Planning is the reward for waiting before an attack",
+   "verdict": "confirmed",
+   "facts": [
+    "PLANNING_MAX",
+    "PLANNING_GAIN",
+    "PLANNING_DECAY"
+   ],
+   "note": ""
+  },
+  {
+   "n": 79,
+   "topic": "volunteers",
+   "claim": "Volunteers can be recalled",
+   "verdict": "confirmed",
+   "facts": [
+    "recall_volunteers",
+    "VOLUNTEERS_RECALL_DAYS_PER_UNIT",
+    "RECALL_VOLUNTEERS_AFTER_ARRIVAL_COOLDOWN"
+   ],
+   "note": ""
+  },
+  {
+   "n": 80,
+   "topic": "factions",
+   "claim": "Changing a rule or replacing a goal costs initiative",
+   "verdict": "confirmed",
+   "facts": [
+    "FACTION_INITIATIVE_CHANGE_RULE_COST",
+    "REPLACING_UNFINISHED_FACTION_GOAL_COST"
+   ],
+   "note": ""
+  },
+  {
+   "n": 81,
+   "topic": "factions",
+   "claim": "Over 150 goals and over 60 rules",
+   "verdict": "confirmed",
+   "facts": [
+    "count_goals",
+    "count_rules"
+   ],
+   "note": ""
+  },
+  {
+   "n": 82,
+   "topic": "countries",
+   "claim": "France starts with the Stronghold Network project",
+   "verdict": "confirmed",
+   "facts": [
+    "fra_stronghold",
+    "fra_stronghold_dlc"
+   ],
+   "note": "only with Gotterdammerung"
+  },
+  {
+   "n": 83,
+   "topic": "countries",
+   "claim": "Romania's cooperation costs 0.25 political power a day for each partner",
+   "verdict": "confirmed",
+   "facts": [
+    "rom_cooperation"
+   ],
+   "note": ""
+  },
+  {
+   "n": 84,
+   "topic": "countries",
+   "claim": "Italy starts with 56 factories",
+   "verdict": "confirmed",
+   "facts": [
+    "count_italy"
+   ],
+   "note": "civilian, military and dockyards"
+  },
+  {
+   "n": 85,
+   "topic": "countries",
+   "claim": "Country openers, focus orders and multiplayer roles",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "one source each; not used"
+  },
+  {
+   "n": 86,
+   "topic": "DLC",
+   "claim": "Raids belong to Gotterdammerung",
+   "verdict": "confirmed",
+   "facts": [
+    "raids_dlc"
+   ],
+   "note": "this repository's prompt called them a By Blood Alone mechanic"
+  },
+  {
+   "n": 87,
+   "topic": "DLC",
+   "claim": "Trial of Allegiance brought Balkan and balance-of-power mechanics",
+   "verdict": "wrong",
+   "facts": [
+    "toa_desc"
+   ],
+   "note": "it is South America"
+  },
+  {
+   "n": 88,
+   "topic": "DLC",
+   "claim": "Graveyard of Empires: Afghanistan and Iran",
+   "verdict": "confirmed",
+   "facts": [
+    "goe_desc"
+   ],
+   "note": ""
+  },
+  {
+   "n": 89,
+   "topic": "DLC",
+   "claim": "Decisions and command power arrived with Waking the Tiger",
+   "verdict": "not in the files",
+   "facts": [
+    "wtt_desc"
+   ],
+   "note": "history; neither is gated on it now"
+  },
+  {
+   "n": 90,
+   "topic": "DLC",
+   "claim": "Man the Guns and Waking the Tiger are not in this game (this repository's own checklist, not the report)",
+   "verdict": "wrong",
+   "facts": [
+    "mtg_shipped",
+    "wtt_shipped"
+   ],
+   "note": "the game ships them, with Together for Victory and Death or Dishonor, under integrated_dlc"
+  },
+  {
+   "n": 91,
+   "topic": "interface",
+   "claim": "Fleet compositions can be saved",
+   "verdict": "confirmed",
+   "facts": [
+    "saved_fleets"
+   ],
+   "note": ""
+  },
+  {
+   "n": 92,
+   "topic": "history",
+   "claim": "Release dates, checksums, and what each patch changed from what",
+   "verdict": "not in the files",
+   "facts": [],
+   "note": "the install holds the present state only"
+  },
+  {
+   "n": 93,
+   "topic": "history",
+   "claim": "Force Attack and faction rejoin exploits were fixed",
+   "verdict": "not in the files",
+   "facts": [],
+   "note": "not used: the guidance advises no exploit"
+  },
+  {
+   "n": 94,
+   "topic": "AI",
+   "claim": "The AI rarely motorises hubs, brings too little piercing and reacts late to encirclement",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "stratemgames, guides-factory"
+  },
+  {
+   "n": 95,
+   "topic": "AI",
+   "claim": "The British AI bombs Germany from May 1940",
+   "verdict": "not in the files",
+   "facts": [],
+   "note": "patch note; the strategy file has no such date"
+  },
+  {
+   "n": 96,
+   "topic": "multiplayer",
+   "claim": "Lobby rules, roles and the network check",
+   "verdict": "opinion",
+   "facts": [],
+   "note": "not used: the harness is single player only"
+  }
+ ]
+}

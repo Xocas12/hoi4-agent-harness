@@ -14,8 +14,9 @@ control profile says how far, per domain. It is set in one place, `--control`, a
 | `decide` | the choice itself: exact orders carried by the mod as an effect, and the decision desk asks at each decision point | carries the choice out; where the mod has no exact gate (production factories, answers to requests) it still weighs it |
 | `command` | as `decide`, carried by the command DLL as the UI's own command | nothing in that choice |
 
-`command` needs `--command-dll`. Without it the domain stays on the mod's route, and the start
-log says so.
+`command` needs the command DLL. play-ai builds it by default on Windows when it launches the
+game (`--no-command-dll` or `HOI4_COMMAND_DLL=off` turns it off, docs/play-ai.md). Without it the
+domain stays on the mod's route, and the start log says so.
 
 ## Domains
 
@@ -26,17 +27,18 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `strategy` | AI picks whom to court, contain, attack | `set_ai_directive`, `clear_ai_directives` | - | - |
 | `focus` | AI picks every focus | `set_focus_path` (weights) | desk picks each focus; the pick gate makes it exact | FocusRoute (DLL, #725): the pick posted as `CSetNationalFocusCommand`, the window's own command; its layout is unconfirmed, so it posts only with `unproven=focus` |
 | `events` | AI answers | `answer_events` ahead in the plan | desk asks each expected window; exact | EventRoute (DLL); its layout is unconfirmed, so it posts only with `unproven=events` |
-| `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk answers requests (steered) | DiplomacyRoute (DLL); unconfirmed, posts only with `unproven=diplomacy` |
+| `diplomacy` | AI runs it | `diplomacy_steer`, faction rules, peace aims, licences | exact acts (guarantee, embargo, recalls, faction) and the desk sets standing answers to requests: decisive for a sender the AI runs (#1028), off for a person's requests, whose screen would show them (#1042) | DiplomacyRoute (DLL); unconfirmed, posts only with `unproven=diplomacy` |
 | `politics` | AI runs laws, advisors, decisions | `steer_spending` | laws, advisors, decisions, buttons, occupation law | - |
 | `research` | AI picks every technology | `steer_research` (first when a slot frees) | - (no exact research pick exists) | - |
 | `doctrines` | AI picks grand and subdoctrines | `steer_doctrine`: more, much_more, only, forbid or clear on one doctrine's `ai_will_do` (steer_patch kind `doctrine`) | also `set_doctrine`: the doctrine taken at once, its experience charged (cost reductions not applied) | DoctrineRoute (DLL, #725): `set_doctrine` posted as `CUnlockGrandDoctrineCommand` / `CUnlockSubDoctrineCommand`, the officer corps screen's commands, at the screen's cost with reductions; unconfirmed, so it posts only with `unproven=doctrines` |
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
-| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | - |
+| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | ProjectRoute (DLL, #1020): `start_special_project` posted as `CStartProjectCommand`, after `CAttachScientistCommand` when the facility has no lead scientist, the projects screen's own commands at its cost; no script effect starts a project, so there is no mod fallback; unconfirmed, so it posts only with `unproven=projects` |
 | `intelligence` | AI runs the agency | missions, operations, upgrades, ciphers | - | - |
 | `navy` | AI runs the fleets | where and how they fight | - | - |
-| `air` | AI runs wings and raids | missions by region, raids by country | - | - |
+| `air` | AI runs the air wings | missions by region | - | - |
+| `raids` | AI plans, launches and cancels raids and nuclear strikes | `raid_priority`: the AI's raids weighted by target country | - | RaidRoute (DLL, #1023): `plan_raid`, `launch_raid`, `cancel_raid` posted as the raids screen's commands (`CCreateRaidCommand`, `CExecuteRaidCommand`, `CCancelRaidCommand`), refused from the save when the screen would refuse; no mod route exists; unconfirmed, so it posts only with `unproven=raids`. The game's raid AI still runs beside it (docs/raid-commands.md) |
 | `fronts` | AI draws plans and moves armies | `front_intent`, `set_front_order`, `set_ai_posture` | - | - |
 | `micro` | no unit order | - | - | a front intent's move or pull back also orders the divisions one by one (DLL), with the front steering beside it; needs `fronts=steer` |
 | `timing` | no clock tool (the harness holds the clock while the LLM decides, or the person owns it) | `game_clock` status and `set_speed` only: no pause (#854) | - | `game_clock` (DLL; only when the harness owns the clock and `pause` allows it) |
@@ -50,7 +52,13 @@ A `-` is a level the code cannot honour today.
 | `advisor` | `strategy=steer`; every other domain is the AI's |
 | `general` | `strategy=steer`, `fronts=steer` |
 | `standard` | what play-ai did before profiles: the five desk kinds at `decide`, every order tool offered, no command route, `micro=ai`, `timing=command` |
-| `commander` | every domain at the highest level it has, `micro=command` included (the default, #814) |
+| `commander` | every domain at the highest level it has, `micro=command` included (#814) |
+
+With no `--control`, `--control-file` or `HOI4_CONTROL`, play-ai runs `commander,micro=ai` (#1046):
+the LLM keeps every domain, but the game's AI moves single divisions. `front_intent` is still
+offered (the fronts stay the LLM's) and its text promises no unit orders. `--control commander`
+gives the LLM unit micro as well. A session's profile is written whole, every level named, so a
+session started before keeps the micro level it recorded.
 
 ## Setting it
 
@@ -64,7 +72,7 @@ HOI4_CONTROL=advisor hoi4-harness play-ai ...
 The file is JSON: `{"preset": "general", "levels": {"micro": "command"}, "unproven": ["events"],
 "unpaired": false}`. A preset name first sets every level; each `domain=level` changes one.
 Order: the file, then `--control` over it (`HOI4_CONTROL` when neither is given), then the old
-flags. The resolved profile is printed at the start, written to `<run>/control.json` and passed to
+flags; with none of them, `commander,micro=ai`. The resolved profile is printed at the start, written to `<run>/control.json` and passed to
 every responder as `baked --control`.
 
 The old flags still work and are folded in:
@@ -73,7 +81,8 @@ The old flags still work and are folded in:
   (the plan's steering still applies, as it did). Kinds: focus, events, diplomacy, production,
   prototypes (the `projects` domain). `HOI4_DECISIONS` is read when no profile is given.
 - `--command-route WORD` sets the word's domain to `command`: `production`, `events`,
-  `diplomacy`, `fronts` (`micro`); `events-unproven` and `diplomacy-unproven` add `unproven`,
+  `diplomacy`, `projects`, `fronts` (`micro`); `events-unproven`, `diplomacy-unproven` and
+  `projects-unproven` add `unproven`,
   `fronts-unpaired` adds `unpaired` (the pairing check's control arm).
 
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives

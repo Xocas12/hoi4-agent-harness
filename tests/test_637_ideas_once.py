@@ -4,7 +4,10 @@ read once per version of its files.
 A world tree build asked for it on every pass, a log-only pass included, and each time read
 and parsed every file under common/ideas and common/dynamic_modifiers: 3.5 s of CPU offline,
 and most of a live responder's main thread while a log pass ran (sampled in a three-country
-session)."""
+session).
+
+#1005: when the catalogue is read again (a file changed, or the playset has another), each file
+that is as it was comes from the generated-files cache, so only the others are opened."""
 
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hoi4_harness import gencache
 from hoi4_harness import spirits as SP
 from hoi4_harness import world_public as WP
 
@@ -58,6 +62,8 @@ def catalogue(tmp_path, monkeypatch):
     index = SimpleNamespace(playset=SimpleNamespace(layered=lambda folder, *a: files.get(folder, [])))
     monkeypatch.setattr(_Counted, "reads", [])
     monkeypatch.setattr(SP, "_IDEAS_HELD", None, raising=False)
+    monkeypatch.delenv(gencache.ENV_OFF, raising=False)      # the cache on, with a folder of its own
+    monkeypatch.setenv(gencache.ENV_DIR, str(tmp_path / "cache"))
     return SimpleNamespace(index=index, reads=_Counted.reads, ideas=ideas, dynamic=dynamic, files=files)
 
 
@@ -80,8 +86,19 @@ def test_637_an_ideas_file_that_changed_is_read_again(catalogue):
     os.utime(catalogue.ideas, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
     after = SP._ideas(catalogue.index)
     assert "GER_new_spirit" in after and "GER_mefo_bills" not in after
-    assert len(catalogue.reads) == 4
-    assert SP._ideas(catalogue.index) == after and len(catalogue.reads) == 4
+    assert catalogue.reads == ["ideas.txt", "dyn.txt", "ideas.txt"]     # #1005: and no other file
+    assert SP._ideas(catalogue.index) == after and len(catalogue.reads) == 3
+
+
+def test_637_with_the_generated_files_cache_off_a_changed_catalogue_is_read_whole(catalogue, monkeypatch):
+    monkeypatch.setenv(gencache.ENV_OFF, "0")
+    SP._ideas(catalogue.index)
+    stat = catalogue.ideas.stat()
+    catalogue.ideas.write_text(IDEAS.replace("GER_mefo_bills", "GER_new_spirit"), encoding="utf-8")
+    os.utime(catalogue.ideas, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+    assert "GER_new_spirit" in SP._ideas(catalogue.index)
+    assert catalogue.reads == ["ideas.txt", "dyn.txt", "ideas.txt", "dyn.txt"]
+    assert "GER_new_spirit" in SP._ideas(catalogue.index) and len(catalogue.reads) == 4
 
 
 def test_637_a_playset_with_another_file_is_another_catalogue(catalogue, tmp_path):
@@ -91,7 +108,7 @@ def test_637_a_playset_with_another_file_is_another_catalogue(catalogue, tmp_pat
                     encoding="utf-8")
     catalogue.files["common/ideas"] = [catalogue.ideas, more]
     assert "GER_more" in SP._ideas(catalogue.index)
-    assert catalogue.reads == ["ideas.txt", "dyn.txt", "ideas.txt", "more.txt", "dyn.txt"]
+    assert catalogue.reads == ["ideas.txt", "dyn.txt", "more.txt"]      # #1005: the new file only
     catalogue.files["common/ideas"] = [catalogue.ideas]
     assert "GER_more" not in SP._ideas(catalogue.index)
 
@@ -110,5 +127,6 @@ def test_637_a_file_that_cannot_be_read_is_asked_for_again_once_it_can(catalogue
     assert "GER_plan_dynamic_modifier" not in SP._ideas(catalogue.index)
     catalogue.dynamic.write_text(DYNAMIC, encoding="utf-8")
     assert "GER_plan_dynamic_modifier" in SP._ideas(catalogue.index)
-    assert len(catalogue.reads) == 4                     # both files, twice
-    assert "GER_plan_dynamic_modifier" in SP._ideas(catalogue.index) and len(catalogue.reads) == 4
+    # the file that could not be read is tried twice; #1005: the other one is read once
+    assert catalogue.reads == ["ideas.txt", "dyn.txt", "dyn.txt"]
+    assert "GER_plan_dynamic_modifier" in SP._ideas(catalogue.index) and len(catalogue.reads) == 3

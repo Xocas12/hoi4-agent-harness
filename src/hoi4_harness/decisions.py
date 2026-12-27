@@ -354,7 +354,10 @@ SEED_FILE = Path(__file__).resolve().parent / "data" / "event_history_seed.json"
 DIPLO_COUNTRIES = 10
 ANSWERABLE = ("non_aggression_pact", "offer_military_access", "offer_join_faction",
               "request_licensed_production", "ask_for_state_control", "give_state_control",
-              "request_foreign_manpower", "request_expeditionary_forces")
+              "request_foreign_manpower", "request_expeditionary_forces",
+              # #1028: the requests a country can only answer (diplo_live.REQUESTS)
+              "military_access", "docking_rights", "air_base_access", "call_allies", "alliance",
+              "lend_lease", "market_access_rights")
 #: Game days the diplomacy question waits for the loaded save's standing answers (#764). Past it
 #: the question is asked with what is known.
 DIPLO_WAIT_DAYS = 31
@@ -1738,11 +1741,11 @@ class Desk:
             self._ask_diplomacy()
 
     def _ask_diplomacy(self) -> None:
-        from .diplo_live import STEER_ACTIONS
+        from .diplo_live import STEER_ACTIONS, their_request
 
         self._seed_diplomacy()
         countries = self._diplo_countries()
-        actions = "\n".join(f"- {a}: {STEER_ACTIONS[a][0]}" for a in ANSWERABLE)
+        actions = "\n".join(f"- {a}: {their_request(a)}" for a in ANSWERABLE)
         standing = {f"{t}:{a}": v for (t, a), v in self.diplo.items()}
         # what the diplomacy route can send now, by command (deskcmd.DiplomacyRoute, #502); none
         # on the mod route, and the question is then the one it always was
@@ -1751,7 +1754,10 @@ class Desk:
         prompt = (f"DECISION: diplomatic answers. Other countries may send {self.tag} these "
                   f"requests:\n{actions}\nFor each country below, say how you answer each request "
                   "it may send: accept or refuse (a request you leave out is judged by the game's "
-                  "AI). The game applies your answer when the request arrives.\nCountries: "
+                  "AI). The game gives your answer when the request arrives, and it stands until "
+                  "you change it; an acceptance is spent once what they asked for is in force. A "
+                  "human-played country is not covered: your AI answers it on its own "
+                  "reasons.\nCountries: "
                   + ", ".join(countries)
                   + (f"\nYour answers standing now: {json.dumps(standing)}" if standing else "")
                   + ("\nYou can also send one of these to a country now, as the diplomacy screen "

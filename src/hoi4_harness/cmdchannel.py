@@ -56,6 +56,14 @@ FLAG_EVENT, FLAG_ACTION = 64, 128
 #: reads the same command (``"mode": "named"``, #725): a focus, a grand doctrine, a subdoctrine and
 #: its folder. See ``_named_recipe``.
 FLAG_NAMED = 256
+#: ``CCreateRaidCommand`` (``"mode": "raid"``, #1022): a raid planned as the raids screen plans it,
+#: its type, target and source found in the game by the DLL. See ``_raid_recipe``.
+FLAG_RAID = 512
+#: A raid's source, as the command carries it (the token of each is its name in a save).
+RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
+                "building": 5}
+#: A raid's target: a province, a state, a building (template and province), a captured leader.
+RAID_TARGETS = {"province": 0, "state": 1, "building": 2, "leader": 3}
 #: How a named object is found (llmb_cmd.c find_named): the database's getter and find-by-name,
 #: or a symbol lookup and the global of a map keyed by symbol.
 FIND_FINDER, FIND_SYMBOL = 1, 2
@@ -249,6 +257,8 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
         return _action_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "named":
         return _named_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "raid":
+        return _raid_recipe(name, cmd, values, flags)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -361,6 +371,85 @@ def _named_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     found += [0, 0, 0] * (2 - len(objects))
     args = (country, shape, track, *found)
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, blob, flags | FLAG_NAMED)
+
+
+def _handle(name: str, values: dict, key: str) -> int:
+    """A ``{type, id}`` handle as the game keeps it, the type in the low half: ``values[key]`` is
+    ``(type, id)``, or None / missing for no handle."""
+    got = values.get(key)
+    if got is None:
+        return 0
+    try:
+        typ, ident = (int(x) for x in got)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: {key} is not a (type, id) pair: {got!r}") from None
+    if not (0 < typ <= 0xFFFFFFFF and 0 < ident <= 0x7FFFFFFF):
+        raise ValueError(f"{name}: {key} {got!r} is out of range")
+    return typ | ident << 32
+
+
+def _raid_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
+    """``"mode": "raid"`` (#1022): ``CCreateRaidCommand``, whose constructor takes the raid type
+    and live target and source objects; the DLL finds them on the game's main thread the way the
+    command's Read slot does. ``values``: ``country`` (the tag index), ``raid_type`` (its id),
+    ``target`` (``province``, ``state``, ``building`` or ``leader``) with ``target_id`` (the
+    province, the state, the building's province or the leader's province) and, for a building,
+    ``target_template``, for a leader ``leader`` (its handle); ``source`` (``RAID_SOURCES``)
+    with ``source_province`` (an air base, rocket site or naval base: the province; a building:
+    its province) or ``ship`` (a carrier or submarine: its handle), ``source_template`` for a
+    building, ``source_tag`` (the tag index the source belongs to; default the country);
+    ``army`` or ``air_wing`` (the unit's handle, ``(type, id)``); ``risk_level`` (default 1, as
+    the game's AI) and ``auto_launch`` (default 0)."""
+    res = cmd["resolve"]
+    country = _whole(name, values, "country", 1)
+    rtype = str(values.get("raid_type") or "")
+    if not _NAME.match(rtype):
+        raise ValueError(f"{name}: raid_type {rtype!r} is not a game id")
+    target = RAID_TARGETS.get(str(values.get("target") or ""))
+    if target is None:
+        raise ValueError(f"{name}: target {values.get('target')!r} is not one of {', '.join(RAID_TARGETS)}")
+    source = RAID_SOURCES.get(str(values.get("source") or ""))
+    if source is None:
+        raise ValueError(f"{name}: source {values.get('source')!r} is not one of {', '.join(RAID_SOURCES)}")
+    target_id = _whole(name, values, "target_id", 1)
+    ttemplate = str(values.get("target_template") or "") if target == 2 else ""
+    if target == 2 and not _NAME.match(ttemplate):
+        raise ValueError(f"{name}: a building target needs target_template, a building id")
+    leader = _handle(name, values, "leader") if target == 3 else 0
+    if target == 3 and not leader:
+        raise ValueError(f"{name}: a leader target needs leader, its (type, id)")
+    ship = _handle(name, values, "ship") if source in (3, 4) else 0
+    if source in (3, 4) and not ship:
+        raise ValueError(f"{name}: a {values['source']} source needs ship, its (type, id)")
+    sprov = _whole(name, values, "source_province", 1) if source not in (3, 4) else 0
+    stemplate = str(values.get("source_template") or "") if source == 5 else ""
+    if source == 5 and not _NAME.match(stemplate):
+        raise ValueError(f"{name}: a building source needs source_template, a building id")
+    stag = _whole(name, values, "source_tag", 1) if "source_tag" in values else country
+    army, wing = _handle(name, values, "army"), _handle(name, values, "air_wing")
+    if army and wing:
+        raise ValueError(f"{name}: a raid takes one unit, an army or an air wing")
+    risk = int(values.get("risk_level", 1))
+    auto = int(values.get("auto_launch", 0))
+    if not (0 <= risk <= 0xFF and auto in (0, 1)):
+        raise ValueError(f"{name}: risk_level {risk} or auto_launch {auto} is out of range")
+    blob = rtype.encode("ascii") + b"\0" + ttemplate.encode("ascii") + b"\0" \
+        + stemplate.encode("ascii") + b"\0"
+    if len(blob) > BLOB3_BYTES:
+        raise ValueError(f"{name}: the names take {len(blob)} bytes, more than {BLOB3_BYTES}")
+
+    def rva(key: str) -> int:
+        return int(res[key], 16)
+
+    args = (country,
+            target | source << 8 | risk << 16 | auto << 24 | stag << 32,
+            target_id, sprov, ship, army, wing, leader,
+            rva("symbol_rva") | rva("type_table_rva") << 32,
+            rva("type_lookup_rva") | rva("building_init_rva") << 32,
+            rva("building_resolve_rva") | rva("state_array_offset") << 32
+            | rva("state_count_offset") << 48,
+            int(res["target_province_slot"]) | int(res["source_province_slot"]) << 8)
+    return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, blob, flags | FLAG_RAID)
 
 
 #: Report the clock and post nothing (the DLL answers before it looks at the constructor).
@@ -958,6 +1047,23 @@ def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path
     finally:
         shutil.rmtree(building, ignore_errors=True)
     return dll if dll.is_file() else None
+
+
+def compiler(environ=None) -> str | None:
+    """The C compiler build.py would use (its ``locate_cc``: $LLMB_CC, clang on PATH, a common
+    llvm-mingw or MSYS2 install), or None: why a build failed, said in one line."""
+    import importlib.util
+
+    script = DLL_SOURCE / "build.py"
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("llmb_dll_build", script)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        return module.locate_cc(None, environ)
+    except Exception:  # noqa: BLE001 - the reason line only
+        return None
 
 
 def dll_sources() -> list[Path]:

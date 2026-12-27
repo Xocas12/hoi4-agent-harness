@@ -71,7 +71,9 @@ PLUGINS: tuple[str, ...] = (
     "strategic_locations", # the map's strategic locations (D23)
     "state_facts",         # state category, building slots, demilitarised zones (#939)
     "production_templates",  # production lines no division template uses (#963)
+    "guide_view",          # the play guide, by level and section (#1032)
     "focus_stall",         # a focus that stops progressing, live (#964)
+    "steer_make",          # every steer variable made at once, so posts do not move the mailbox (#929)
 )
 
 

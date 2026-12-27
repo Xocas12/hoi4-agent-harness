@@ -2,8 +2,10 @@
 
 Written 2026-12-27 against `origin/main` 4ac871bf, HOI4 1.20 with the DLC owned on the rig (La
 Resistance, Battle for the Bosporus, No Step Back, By Blood Alone, Arms Against Tyranny,
-Gotterdammerung, No Compromise No Surrender, Poland: United and Ready; not Man the Guns, Waking the
-Tiger and the rest). The owner's rule: the harness reads absolutely everything a human in the same
+Gotterdammerung, No Compromise No Surrender, Poland: United and Ready) and the four the game ships
+to everybody in `integrated_dlc/` (Together for Victory, Death or Dishonor, Waking the Tiger, Man the
+Guns); not Thunder at Our Gates, To the Bitter End and the rest. Until #1033 this page said that Man
+the Guns and Waking the Tiger were missing, from their empty folders under `dlc/`. The owner's rule: the harness reads absolutely everything a human in the same
 seat could see, live where the human sees it live, pushed where the human gets a popup or an alert,
 and nothing more (intel levels and fog of war hold).
 
@@ -19,7 +21,8 @@ That list was built top-down and under-samples screens, tooltips and map modes. 
 enumeration of the install (every in-game window in `interface/*.gui`, the map modes, the
 notification and popup windows, the alert definitions in `common/alerts.txt`, the tooltip key
 families and the map icons) is in [perception-completeness.md](perception-completeness.md); the 18
-items it found with no row are A68, B31-B34, D23-D24, F26-F32 and G50-G53.
+items it found with no row are A68, B31-B34, D23-D24, F26-F32 and G50-G53. A later pass over the 1.17
+to 1.20 additions (#1033) added F33-F37 and G54-G56.
 
 ## How to read the columns
 
@@ -37,7 +40,10 @@ view or a world-tree page; `none`.
 A row is **covered** when it is sensed and reaches the model the way a human gets it (a popup or
 alert icon as a wake or push, a screen as at least a pull) and at the human's freshness. A row
 sensed only from the save where the human sees it live, or pulled where the human gets an alert, is
-**partial**. Nothing sensed or nothing reaching the model is a **gap**.
+**partial**. Nothing sensed or nothing reaching the model is a **gap**. A surface the files gate on a
+DLC this install does not own is **not applicable**: nothing can be sensed here, the row names the file
+and line of the gate, and it says that the harness does not support the surface for a player who owns
+that DLC.
 
 Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 
@@ -175,9 +181,9 @@ run yet.
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
 | B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | live | wake | `generals_watch.py`: mod `llm_bridge_generals.txt` daily (`gn` per army leader with the `wounded` or `sick` trait or `is_general_captured`, `gnby` per captor from `has_any_general_captured_by`, `gncap` for enemy generals we hold) -> `responder.line_alerts` wakes: wounded, fallen ill, captured (captor named when it settles), released, an enemy general captured (named only when no other country holds that country's generals); recovery as a note; the captured generals window as view `captured_generals`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; whether a captured general is still in its owner's `every_army_leader` and `[THIS.GetName]` expands there is unseen) |
-| B32 | Doctrine milestone or mastery reward unlocked (notification) | live | wake | `doctrine_watch.py`: mod `llm_bridge_doctrines.txt` daily (generated from `common/doctrines` by `doctrine_watch.static_text`: the mastery level reached per subdoctrine by nested `has_mastery_level`, 95 subdoctrines and 474 rewards in 1.20, and `has_completed_track` for the 14 tracks) -> `responder.line_alerts` wakes "Notification: Mastery Reward Unlocked: <subdoctrine> reward N of M" and "Notification: Doctrine Milestone Unlocked: the <track> track is complete"; the first reading after a load is the baseline; the mastery itself stays in view `officer_corps` (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; that the level steps the day the notification comes is unseen) |
+| B32 | Doctrine milestone or mastery reward unlocked (notification) | live | wake | `doctrine_watch.py`: mod `llm_bridge_doctrines.txt` daily (generated from `common/doctrines` by `doctrine_watch.static_text`: the mastery level reached per subdoctrine by nested `has_mastery_level`, 95 subdoctrines and 474 rewards in 1.20, and `has_completed_track` for the 14 tracks) -> `responder.line_alerts` wakes "Notification: Mastery Reward Unlocked: <subdoctrine> reward N of M" and "Notification: Doctrine Milestone Unlocked: the <track> track is complete"; the first reading after a load is the baseline; the mastery itself stays in view `officer_corps` (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered; live check 2026-12-27 (drill6): 1,269 `dm` lines in 15 min, every level a number; dive bombers 1 to 2 on 1942-07-21 woke the model the next day, Concentrated Drops 1 to 2 reached the planner as "Notification: Mastery Reward Unlocked: Concentrated Drops reward 2 of 5" (#993); owner screen check: that the level steps the same day the in-game notification comes |
 | B33 | A focus completed for us by another country (`notifications/externally_completed_focus.gui`) | none | none | no route built: no on_action fires on a focus completion; B13 sees our in-progress focus vanish (`llm_bridge_probe.txt`), and a focus completed for us never had progress, so it is missed; a daily `has_completed_focus` scan over our tree would see the completion but not the originator the notification shows (`externally_completed_focus.gui` `originator`), could not tell it from our own events' `complete_national_focus`, and would be a second probe-sized file (2.4 MB) or need country flags; left for a decision; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (a route without the originator is possible; awaits a decision) |
-| B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | live | wake | `facility_watch.py`: mod on_action `llm_bridge_facility_on_actions.txt` (`on_state_control_changed` when a harness country is the new or old controller; `any_province_building_level` for the four facility buildings in the state) -> `responder.line_alerts` wakes "Popup: Facility Captured in <state>: <TAG> took our <facility>" or "Popup: Captured <facility> in <state> from <TAG>"; a flip between two other countries says nothing; G26 lists the facilities; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: the prototype progress lost (the popup's `$LOST_PROGRESS$`) is not read, no script value gives it (live check open: the on_action has not run in a game yet) |
+| B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | live | wake | `facility_watch.py`: mod on_action `llm_bridge_facility_on_actions.txt` (`on_state_control_changed` when a harness country is the new or old controller; `any_province_building_level` for the four facility buildings in the state) -> `responder.line_alerts` wakes "Popup: Facility Captured in <state>: <TAG> took our <facility>" or "Popup: Captured <facility> in <state> from <TAG>"; a flip between two other countries says nothing; G26 lists the facilities; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: the prototype progress lost (the popup's `$LOST_PROGRESS$`) is not read, no script value gives it; live check 2026-12-27 (drill6): inbox flips of Moscow (219, land) and Vorpommern (62, air) and a real SOV capture of Brandenburg (64, land) each logged a `fac` line with the right building and woke GER's planner with the popup text (#994); the popup itself is unseen |
 
 ## C. Top bar
 
@@ -281,17 +287,22 @@ run yet.
 | F25 | Convoy use for supply and trade | none | none | no route: 1.20 reads convoys owned (`num_of_convoys`, the top bar) and `convoy_threat` (D17), not convoys used for supply or trade | gap (no route, round 2) |
 | F26 | Air results per strategic region: damage done to divisions, trains, buildings, ships, and damage taken | none | none | no route built: no trigger or variable reads a strategic region's air results (the STRATEGIC_REGION scope has only hidden_trigger and meta_trigger); the save keeps them per country under `strategic_air.<TAG>.history.<region>.history_queue` as unlabelled 89-number records, monthly (12) and yearly (5) only, while the screen shows the last sortie and the last day; decoding the 89 fields against `AIR_VIEW_DAMAGE_*` needs a rig comparison with the strategic air view, and guessed fields would show the model wrong numbers; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (no route without a rig decode of the save's air history) |
 | F27 | Division templates: composition and the designer's numbers (width, attack, defence, org, speed, cost) | save | pull | `template_designer.py` view `templates_detail` (the save's templates with the unit and equipment files); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
-| F28 | Army HQs: templates, which armies have one deployed, an HQ in combat | none | none | no route found yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and none of the rig saves has an HQ deployed (no template with a `character=`, no `army_hq` key), so where the save keeps one is unknown; next: a rig save with an army HQ deployed, then a save reader like F31 (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`, `common/units/hq_support.txt`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (needs a rig save with an army HQ deployed) |
+| F28 | Army HQs: templates, which armies have one deployed, an HQ in combat | none | none | gated: every headquarters unit has `required_dlc = { "Thunder at Our Gates" }` (common/units/hq_support.txt:32, 18 units), which this install does not own, so no army here can have one; for an owner of that DLC the harness has no route yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and no rig save has one deployed (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)), gate checked for #1033, issue #996 | not applicable on this install (Thunder at Our Gates is not owned); not supported by the harness for an owner of that DLC |
 | F29 | Field officers, division medals and citations | save | pull | `division_honours.py` view `division_honours`: per division the medals granted (name from `unit_medals_l_english.yml`, date, the operation or army) from `units.division[].army_history.unit_medals.history.history_queue` and the field officer's experience (`held_officer.experience`), the division named as the game names it; another country refused; checked on the 1944-12 rig save (ENG: 130 divisions listed); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old; citations earned but not yet granted are not read |
 | F30 | Active general abilities (command power abilities, shown on the unit counters) | none | none | no route: no trigger reads an active ability (`has_ability` is an unlocked one: vanilla's own `allowed = { has_ability = siege_artillery }`, common/abilities/generic_leader_abilities.txt:168), no variable counts them, and the save keeps no ability state on a unit leader (no `abilit*` key in the 1944-12 rig save); only a command-DLL memory read would see them; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (no route without a new DLL read) |
 | F31 | Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender) | save | pull | `naval_hq.py` view `naval_headquarters`: our headquarters from `naval_headquarter_status` (province, state, region), the admiral (`air_navy.read_admirals`), the task forces whose `naval_headquarter` names it, and the reach (its region and two rings, NAVAL_HEADQUARTER_ADJACENCY = 2); another country's roster refused; A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
 | F32 | Ship repair queue and repair priority | save | pull | `naval_hq.py` view `ship_repairs`: each naval base's dockyard repair priority (NAVY_DOCKYARD_REPAIR_POLICY_0..3; a base the save writes without one is on the default, which the save does not name) and the ships repairing there with class, task force and strength (`strategic_navy.naval_base.<province>.ships_in_repair`); ship names are not read; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old; the default priority and ship names are not read |
+| F33 | Task force orders: engagement rule, repair rule, carrier defensive stance | none | none | not read yet; the save has the first two per task force (`mission.navy_engagement_rule` and `repair_mode` on the 1944-12 rig save) and `air_navy.py` `task_forces` shows only the mission, the regions and the fleet's home base; no key for the carrier stance was found in that save (`NAVY_CARRIER_DEFENSIVE_STANCE`, localisation/english/core_l_english.yml:1555; `CARRIER_OFFENSIVE_STANCE_DEFAULT_INDEX`, common/defines/00_defines.lua:1555); found against the 1.20.2.1 install (#1033) | gap (two of the three are in the save and unread) |
+| F34 | Pride of the fleet: which ship, and when the last one was lost | none | none | not read yet; the save has it per country (`pride_of_the_fleet={ id= type=51 }`, `pride_of_the_fleet_date_lost`) and `world_full.read_fleets` already walks every ship (`PRIDE_OF_THE_FLEET_COUNTRY_BONUS`, localisation/english/unit_l_english.yml:178); found against the 1.20.2.1 install (#1033) | gap (in the save, unread) |
+| F35 | Ship captains and their medals (Thunder at Our Gates) | none | none | the pack's own description sells them (`DLC_DESCRIPTION_dlc052`, localisation/english/subscription_l_english.yml:116) and the gate is in the engine, not in script; the harness does not read or award them for an owner of that DLC; found against the 1.20.2.1 install (#1033) | not applicable on this install (Thunder at Our Gates is not owned); not supported by the harness for an owner of that DLC |
+| F36 | Saved task force compositions | none | none | no route found: the 1944-12 rig save has only the AI's `ai_taskforce_composition`, and none of the rig saves had a player's template to look for (`TASK_FORCE_COMPOSITION_*`, localisation/english/unit_l_english.yml:134); found against the 1.20.2.1 install (#1033) | gap (needs a rig save with a saved composition) |
+| F37 | Ship refits under way: the ship, the design it is getting, progress | none | none | not read yet; the save has a detached task force with `detached_activity=moving_to_refit` and `refit_equipment_variant` (1944-12 rig save), and F32 reads repairs only (`NAVY_REFIT_PROGRESS_LIST_ENTRY`, localisation/english/core_l_english.yml:1500); found against the 1.20.2.1 install (#1033) | gap (in the save, unread) |
 
 ## G. Screens
 
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
-| G1 | Ruling party, popularities, elections | live | wake | `party_watch.py`: mod `llm_bridge_party_watch.txt` `pw` (party_popularity_100 per ideology, has_government, days_until_next_election) daily on change for majors, neighbours, enemies and faction members -> view `parties` with next election date; wake (major) or note on a government change, a non-ruling party past 50%, an election; other countries from the save via `world_full.read_politics` (view `politics`). Fog: none, the pie and ruling party show at any intel (INTEL_TO_SHOW_IDEAS 0) | partial: four vanilla ideologies only; countries outside the watch list are monthly from the save; countries are named as the game names them (#1007); live check 2026-12-27: 128 `pw` lines in 15 min, Italy's government change woke GER's planner; the 50% and election alerts are unseen live |
+| G1 | Ruling party, popularities, elections | live | wake | `party_watch.py`: mod `llm_bridge_party_watch.txt` `pw` (party_popularity_100 per ideology, has_government, days_until_next_election) daily on change for majors, neighbours, enemies and faction members -> view `parties` with next election date; wake (major) or note on a government change, a non-ruling party past 50%, an election; other countries from the save via `world_full.read_politics` (view `politics`). Fog: none, the pie and ruling party show at any intel (INTEL_TO_SHOW_IDEAS 0) | partial: four vanilla ideologies only; countries outside the watch list are monthly from the save; countries are named as the game names them (#1007); live check 2026-12-27: 128 `pw` lines in 15 min, Italy's government change woke GER's planner; drill6: `name=` expands ("German Reich", "United Kingdom", none unexpanded in 129 lines); the 50% and election alerts and a named alert text are unseen live |
 | G2 | Laws in force | save | pull | `read_politics` | partial |
 | G3 | Laws that can be taken, with costs | live | pull | `picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs | covered (rig drill 2026-12-27: the `pick` law lines and `pickend` expand live; owner to compare with the politics screen, #851; costs are base costs, no cost_factor) |
 | G4 | Advisors hired, with traits | save | pull | `leader_info.py` | partial |
@@ -340,10 +351,13 @@ run yet.
 | G47 | Statistics: casualties by war and enemy | save | pull | war casualties | partial |
 | G48 | Statistics: production and losses compared | live | pull | `country_watch.py` view `production_totals` (`total_equipment_produced_*`, weekly) | partial: own production totals; losses are the casualty rows, no comparison with others, #935 |
 | G49 | Game rules and difficulty | save | pull | `game_rules_info.py` | covered |
-| G50 | Equipment designs and variants with their stats (tank and plane designers, equipment overview, upgrade designer) | save | pull | `designs.py` view `designs` (designs with modules and stats, older-style variants, unlocked chassis and modules); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
+| G50 | Equipment designs and variants with their stats (tank, ship and plane designers, equipment overview, upgrade designer) | save | pull | `designs.py` view `designs` (designs with modules and stats, older-style variants, unlocked chassis and modules); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
 | G51 | Diplomatic action acceptance: whether they would accept, and the reasons the tooltip lists | none | none | no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (no route without a new DLL read) |
 | G52 | Faction theaters and theater commanders | none | none | no route found: the save keeps only `faction_theaters={ 0 }` index references on armies (247 on the 1944-12 rig save), no theater definitions or commanders in the faction block; no trigger reads a theater; `common/ai_faction_theaters` is the AI's planning data, more than the window shows; needs a rig save of a faction with theaters set up (`faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (needs a rig save with faction theaters) |
 | G53 | Resistance attack log (garrison log) | none | none | no route: no trigger or on_action fires on a resistance attack, the save keeps no garrison log (its `log={` blocks are statistics under `country_reports`), and the command DLL reads none; G45 has resistance per state (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (no route without a new DLL read) |
+| G54 | Automatic Importing: on or off, factory budget, oil first | none | none | not read yet; the save has it per country (`auto_import_enabled`, `max_factories_for_auto_import`, `auto_import_prioritize_fuel`, `auto_import_fuel_topping`); while it is on, imports cannot be set by hand (`TRADE_AUTO_IMPORT_DESC`, localisation/english/trade_l_english.yml:160), so a trade the model wants would be refused without it knowing why; found against the 1.20.2.1 install (#1033) | gap (in the save, unread) |
+| G55 | Automatic responses to foreign diplomatic requests (always accept, always decline) | none | none | no route found: no key for them in the 1944-12 rig save, no trigger reads them (`DIPLOMACY_AUTO_ACCEPT`, localisation/english/diplomacy_l_english.yml:17); found against the 1.20.2.1 install (#1033) | gap (needs a rig save with one set) |
+| G56 | Naval treaty: who is in it | none | none | not read yet; the window lists `global.MTG_naval_treaty_members` (common/scripted_guis/MTG_naval_treaty_scripted_gui.txt), and the rig saves write how many signed (global flag `MTG_naval_treaty_signatories`) and a `MTG_naval_treaty_abandoned` flag on each country that left; the treaty decisions themselves come with the other decisions (G13); active here because the game ships Man the Guns to everybody (`integrated_dlc/dlc023_man_the_guns`); found against the 1.20.2.1 install (#1033) | gap (in the save, unread) |
 
 ## Where the model sees more than a human
 
@@ -366,21 +380,21 @@ run yet.
 
 ## Counts
 
-243 items (A 68 alerts, B 34 notifications, C 17 top bar, D 24 map, E 15 foreign states, F 32
-units, G 53 screens). As of the newest change to this file:
+251 items (A 68 alerts, B 34 notifications, C 17 top bar, D 24 map, E 15 foreign states, F 37
+units, G 56 screens). As of the newest change to this file:
 
-| | Items | Covered | Partial | Gap | Elsewhere |
-|---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 39 | 8 | 0 |
-| B Notifications | 34 | 23 | 10 | 1 | 0 |
-| C Top bar | 17 | 12 | 5 | 0 | 0 |
-| D Map, own | 24 | 9 | 13 | 2 | 0 |
-| E Foreign states | 15 | 9 | 5 | 1 | 0 |
-| F Units, air, navy, logistics | 32 | 4 | 23 | 5 | 0 |
-| G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **95** | **127** | **21** | **0** |
+| | Items | Covered | Partial | Gap | Elsewhere | Not applicable |
+|---|---|---|---|---|---|---|
+| A Alert strip | 68 | 21 | 39 | 8 | 0 | 0 |
+| B Notifications | 34 | 23 | 10 | 1 | 0 | 0 |
+| C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
+| D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
+| E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
+| F Units, air, navy, logistics | 37 | 4 | 23 | 8 | 0 | 2 |
+| G Screens | 56 | 17 | 32 | 7 | 0 | 0 |
+| **All** | **251** | **95** | **127** | **27** | **0** | **2** |
 
-Sensed at all: 222 of 243. Reaching the model at all: 222. Pushed or waking: 114.
+Sensed at all: 222 of 251. Reaching the model at all: 222. Pushed or waking: 114.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
@@ -390,6 +404,7 @@ E7, B22 to covered. #857 (enforcement): A9, A47, B15, F14, G10, G12 back to part
 text the model is shown for them; B6 and B21 kept covered with new text tests.
 Completeness audit (perception-completeness.md): 18 rows added, 16 gap and 2 partial (F27, G50: read
 already, listed nowhere).
+1.17 to 1.20 pass (#1033): 8 rows added, 7 gap and 1 not applicable; F28 from gap to not applicable.
 
 ## Gaps ranked by how much a player leans on them in war
 

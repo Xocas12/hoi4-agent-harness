@@ -485,7 +485,7 @@ class AgentLoop:
 
     def _economy_pass_due(self, state) -> bool:
         """Every ``economy_pass_every`` planner wakes, and on the first wake at war after peace:
-        the economy pass (guidance/strategy.md). Live 11-29 three runs made 87 front calls to 30
+        the economy pass (guidance/levels/basic.md). Live 11-29 three runs made 87 front calls to 30
         production, 12 template and no research calls; a nudge in memory was not enough."""
         every = int(getattr(self.config, "economy_pass_every", 0) or 0)
         if every <= 0:

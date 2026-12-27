@@ -729,3 +729,131 @@ class DoctrineRoute(_Route):
         self._log(f"doctrines {self.tag}: {ident}{where} posted as the officer corps screen's command")
         return Delivered("live", True, text=f"{DOCTRINE_ORDER} {ident}{where}: taken by the officer "
                                              "corps screen's command, its experience charged")
+
+
+# --- raids (#1023) ----------------------------------------------------------------------------
+
+RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
+RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+
+
+class RaidRoute(_Route):
+    """``route(order, rule) -> Delivered`` for ``plan_raid``, ``launch_raid`` and ``cancel_raid``
+    (baked.Delivery.command_routes). No effect creates, launches or cancels a raid, so there is
+    no mod route to fall back to: the order is posted as the raids screen's own command or not
+    at all, with the reason. Each order reads a save asked for now (raid_plan.world) and is
+    refused there when the screen would not offer it (raid_plan.plan, launch, cancel); the
+    engine's own check decides the rest. After a post the route asks for another save and
+    returns the raid's phase as that save shows it."""
+
+    kind = "raids"
+    needed = (RAID_CREATE, RAID_LAUNCH, RAID_CANCEL, SAVE)
+
+    def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
+                 indexes: Callable[[], dict[str, int]], index, *,
+                 save_wait_s: float = SAVE_WAIT_S, **kw):
+        super().__init__(tag, mod, channel, indexes, **kw)
+        self.autosave, self.index, self.save_wait_s = Path(autosave), index, save_wait_s
+
+    _stamp = EventRoute._stamp
+    _save = EventRoute._save
+
+    def _types(self) -> dict:
+        from . import projects_raids
+        from . import savescan as S
+
+        if self.index is None:
+            return {}
+        types, _cats = S.cached(self.index, "raids", projects_raids._raid_defs)
+        return {k: {**d, "for_me": projects_raids._for_me(d, self.tag)} for k, d in types.items()}
+
+    def _air(self) -> dict:
+        from . import raid_plan
+        from . import savescan as S
+
+        return S.cached(self.index, "raid_air_units", raid_plan.air_units) if self.index is not None else {}
+
+    def __call__(self, order: dict, rule: str | None = None):
+        from . import raid_plan
+        from .baked import Delivered
+
+        name = str(order.get("name") or "")
+        if name not in RAID_ORDERS:
+            return self.mod(order, rule)
+        args = dict(order.get("arguments") or {})
+        try:
+            channel = self._ready()
+            text = self._save(channel)
+            world = raid_plan.world(text, self.tag)
+            known = {r.id for r in world.raids if r.tag == self.tag}
+            if name == "plan_raid":
+                values = raid_plan.plan(args, world, self._types(), self.index, self._air(), self._index)
+                victim = values.pop("victim", "")
+                command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
+                                              f"{raid_plan._target_text(args)}"
+                                              + (f" ({victim})" if victim else ""))
+                recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                               country=self._index(self.tag), **values)
+                raid = None
+            else:
+                raid = (raid_plan.launch(args, world, self._types()) if name == "launch_raid"
+                        else raid_plan.cancel(args, world))
+                command = RAID_LAUNCH if name == "launch_raid" else RAID_CANCEL
+                what = f"raid {raid.id} ({raid.type} on {raid.target})"
+                recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                               raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
+        except raid_plan.Refused as exc:
+            self._log(f"raids {self.tag}: {name} refused: {exc}; nothing posted")
+            return Delivered("live", False, text=f"{name} refused: {exc}")
+        except NotNow as exc:
+            if exc.later:
+                self._log(f"raids {self.tag}: {name} not posted: {exc}")
+            else:
+                self._once(str(exc))
+            return Delivered("live", False, guard=exc.later,
+                             text=f"{name} not posted: {exc} (no effect carries a raid, so there is "
+                                  "no other route)")
+        except Exception as exc:  # noqa: BLE001 - nothing was sent
+            self._log(f"raids {self.tag}: {name} failed: {type(exc).__name__}: {exc}")
+            return Delivered("live", False, text=f"{name} not posted: {type(exc).__name__}: {exc}")
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            self._log(f"raids {self.tag}: {name} not sent ({type(exc).__name__}: {exc})")
+            return Delivered("live", False, guard=True, text=f"{name} not sent: {exc}")
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            self._log(f"raids {self.tag}: {name} {what} sent, no answer from the command DLL")
+            return Delivered("live", False, pending=True,
+                             text=f"{name} {what}: sent by command, not answered yet")
+        if ack.refused:
+            self._log(f"raids {self.tag}: {name} {what} not posted ({ack.refused})")
+            return Delivered("live", False, text=f"{name} {what} not posted: {ack.refused}")
+        if not ack.posted:
+            self._log(f"raids {self.tag}: the game's own check refused {name} {what}")
+            return Delivered("live", False, guard=True,
+                             text=f"{name} {what} refused by the game's own check")
+        after = self._after(channel, name, raid, known)
+        self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
+        return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
+                                            f"command; {after}")
+
+    def _after(self, channel, name: str, raid, known: set[int]) -> str:
+        """What the next save shows: the new raid (plan) or the raid's phase (launch, cancel)."""
+        from . import raid_plan
+
+        try:
+            world = raid_plan.world(self._save(channel), self.tag)
+        except Exception as exc:  # noqa: BLE001 - posted all the same
+            return f"the save after it could not be read ({exc})"
+        mine = [r for r in world.raids if r.tag == self.tag]
+        if raid is None:
+            new = [r for r in mine if r.id not in known]
+            if not new:
+                return "the next save shows no new raid of yours (the game may have dropped it)"
+            r = new[-1]
+            return f"the next save shows raid {r.id} ({r.type} on {r.target}) {r.phase.lower()}"
+        now = next((r for r in mine if r.id == raid.id), None)
+        if now is None:
+            return f"raid {raid.id} is gone from the next save"
+        return (f"the next save shows raid {raid.id} {now.phase.lower()}"
+                + (f", {now.outcome.lower()}" if now.outcome else ""))
