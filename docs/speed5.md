@@ -327,4 +327,7 @@ fake rig of the tests, since showing it live means starting a second game.
 `soak run --detach` returns at once; the run goes on by itself and writes `soak.out`, `report.md`
 (rewritten every watch row) and `watch.jsonl` in its run folder. Leave `--end` out to take the
 loaded defines' `END_DATE`. The PC is asked not to sleep, but closing a laptop's lid still does.
+With `--strict`, "LLM online" is lost when a country's live channel is down (or takes no order with
+some queued) for 120 s of running clock, 360 s before a leg's first attach; drops that recover are
+listed in the report.
 Stop it by ending the runner's pid (printed at the start), then play-ai and the game.
