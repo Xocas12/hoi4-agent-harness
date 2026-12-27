@@ -4148,6 +4148,9 @@ class Responder:
             from . import wing_watch
 
             out += wing_watch.detect(self, lines)          # planes delivered (B16)
+            from . import construction_watch
+
+            out += construction_watch.detect(self, lines)  # the state a building finished in (B15)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)

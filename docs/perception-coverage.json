@@ -929,12 +929,13 @@
    "item": "Construction completed",
    "sensed": "live",
    "reaches": "push",
-   "status": "partial",
-   "where": "state-line counters `built_*`",
+   "status": "covered",
+   "where": "state-line counters `built_*` (\"construction complete: 1 civilian factory\"); `construction_watch.py`: on a day the `total_constructed_*` counters moved, each owned state's levels against the kept ones (on_action written with the plan) -> note \"Construction complete: civilian factory in Brandenburg (now 5)\"",
    "tests": [
-    "tests/test_logtail_completions.py::test_construction_rises_are_summed_into_one_event"
-   ],
-   "untested": "the text does not say in which state the building finished"
+    "tests/test_logtail_completions.py::test_construction_rises_are_summed_into_one_event",
+    "tests/test_1125_partials_batch3.py::test_1125_b15_the_construction_line_is_written_and_passes_the_static_check",
+    "tests/test_1125_partials_batch3.py::test_1125_b15_a_finished_building_is_a_note_naming_its_state"
+   ]
   },
   {
    "id": "B16",
@@ -1185,7 +1186,7 @@
    "tests": [
     "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
    ],
-   "untested": "no script variable names the sources (ideas, advisors, laws) of each part"
+   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
   },
   {
    "id": "C3",
@@ -1208,7 +1209,7 @@
    "tests": [
     "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
    ],
-   "untested": "no script variable names the sources of each part (1.20 has has_stability only)"
+   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
   },
   {
    "id": "C5",
@@ -1940,7 +1941,7 @@
    "tests": [
     "tests/test_744_air_loss_wake.py::test_744_the_chat_news_still_names_each_hour"
    ],
-   "untested": "the loss text does not say where the planes were lost"
+   "untested": "where the planes were lost: not live-readable (no strategic-region scope in dynamic_variables_documentation.md, no air on_action; evidence on #1051); the region shows only between two saves"
   },
   {
    "id": "F15",

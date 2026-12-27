@@ -170,7 +170,7 @@ run yet.
 | B12 | Civil war breaks out | live | wake | `event_lines` `k=civil_war` (#836): daily look for `has_civil_war`, World news for everyone, a wake for its own country and its interest | covered |
 | B13 | Focus completed | live | push | probe lines, `logtail` focus_complete | covered |
 | B14 | Research completed | live | push | state-line counter `techs` | covered |
-| B15 | Construction completed | live | push | state-line counters `built_*` | partial: no text test |
+| B15 | Construction completed | live | push | state-line counters `built_*` ("construction complete: 1 civilian factory"); `construction_watch.py`: on a day the `total_constructed_*` counters moved, each owned state's levels against the kept ones (on_action written with the plan) -> note "Construction complete: civilian factory in Brandenburg (now 5)" | covered (#1125; live check open: the line has not run in a game yet) |
 | B16 | Division deployed / ship or wing delivered | live | note | `country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises; `wing_watch.py`: `num_deployed_planes` daily (on_action written with the plan) -> note "100 planes delivered to the air force (now 1,250 deployed)" | partial: a note, not the popup's wake; wings delivered read since #1110, live check open |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
 | B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
@@ -196,9 +196,9 @@ run yet.
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
 | C1 | Political power and daily gain | live | push | state line `pp`, `ppg`; `observation/render._pp_detail` | covered (no gain breakdown) |
-| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line | partial: totals by modifier, not the tooltip's list of sources |
+| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line | partial: totals by modifier; the sources need a (c) route from the held ideas (#1051) |
 | C3 | Stability, war support | live | push | state line | covered |
-| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`) | partial: totals by modifier, not the tooltip's list of sources |
+| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`) | partial: totals by modifier; the sources need a (c) route from the held ideas (#1051) |
 | C5 | War support breakdown | live | push | `wsb`, `wsc`, `wsv` (`render._ws_detail`) | partial: maluses only (text tested, #1110) |
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |
@@ -279,7 +279,7 @@ run yet.
 | F11 | Retreat, overrun | none | none | no route: 1.20 has no on_action or trigger for a division retreating or being overrun (common/on_actions/_documentation.md, triggers_documentation.md) | gap (no route, round 2) |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
 | F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` / `air_page.py`: air.md lists own wings by strategic region with planes, type, mission and mission efficiency ("Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)"), idle planes, bases against capacity | partial: save age (text tested, #1110) |
-| F14 | Plane losses | live | wake | `an | air | lost`, `air_page.LossTally` | partial: no text test |
+| F14 | Plane losses | live | wake | `an | air | lost`, `air_page.LossTally` | partial: where the planes were lost is save-only (not live-readable, #1051) |
 | F15 | Enemy air missions over us | save | wake | `air_page` `enemy_air_mission` | partial |
 | F16 | Aces | save | pull | `read_aces` | partial |
 | F17 | Fleets and task forces, missions | save | pull | `air_navy.py:792` | partial |
@@ -392,15 +392,18 @@ units, G 56 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere | Not applicable |
 |---|---|---|---|---|---|---|
 | A Alert strip | 68 | 25 | 38 | 5 | 0 | 0 |
-| B Notifications | 34 | 23 | 11 | 0 | 0 | 0 |
+| B Notifications | 34 | 24 | 10 | 0 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 26 | 5 | 0 | 2 |
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
-| **All** | **251** | **100** | **131** | **18** | **0** | **2** |
+| **All** | **251** | **101** | **130** | **18** | **0** | **2** |
 
 Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 121.
+
+Covered with fresh saves on: 102 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 1.
+
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
