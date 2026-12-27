@@ -139,6 +139,19 @@ standing answers to events nothing announced:
   save turns out to be older, the restored answers are dropped. What this run asked, and the
   answers it got, are kept (#915; livechecks B4 spent its 30 start slots on unlikely events
   because the likeliest had been asked in the run before the load).
+- **Before the live channel is found:** an answer goes live only once the live channel is
+  found, and in livechecks B4 that took 48 s after the resume, about 13 game days at speed 5.
+  Three answered events fired inside that window. So when play-ai starts the game, the
+  answers to the start questions also go into the mod as
+  `common/scripted_effects/llmb_<TAG>_start_answers.txt`, which an `on_daily` hook in
+  `common/on_actions/` runs once, on the first day. The files are written after the
+  countries' helpers are ready and before hoi4.exe starts. They are the same variables a
+  live answer sets, so a later live answer replaces them. play-ai waits at most 6 s for
+  countries still answering and then starts the game on time; whatever is not done by then
+  goes live as before. It prints one line, `start answers in the launch files: GER 4 events,
+  ...; waited 1.2 s`. A session on any other arm only removes an earlier session's files. A
+  firing whose live answer was still queued but whose answer was in those files counts as
+  the LLM's (`via: "launch files"`). Code: `start_answers.py`.
 
 The grader's `#915` clause reports the LLM's share of the firings that had a choice. It passes
 at 50%. Measured offline with a seed that left these runs out, the 3 start questions (30 events)
