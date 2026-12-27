@@ -285,8 +285,10 @@ def load() -> None:
 
 
 def view_descriptions() -> str:
+    from .playset_text import fit
+
     load()
-    return ", ".join(f"{v.name} ({v.description})" for v in VIEWS.values())
+    return ", ".join(f"{v.name} ({fit(v.description)})" for v in VIEWS.values())
 
 
 def notes(line: str, tag: str) -> list[str]:

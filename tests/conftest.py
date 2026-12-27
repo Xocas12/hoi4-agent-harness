@@ -237,6 +237,16 @@ def _no_real_display(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_playset_text_left_over():
+    """The playset the model's texts are fitted to is process-wide (playset_text.use, #1159)."""
+    from hoi4_harness import playset_text
+
+    playset_text.use(None)
+    yield
+    playset_text.use(None)
+
+
+@pytest.fixture(autouse=True)
 def _no_playset_lists_left_over():
     """An install sets the playset's country tags and the installed faction file process-wide
     (modgen.use_playset_tags, faction_detail.bind_mod_dir, #1099); a test that installs a small

@@ -40,7 +40,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import game_calendar, manpower_words, war_ledger
+from . import game_calendar, manpower_words, playset_text, war_ledger
 
 INDEX = "INDEX.md"
 CHANGES = "changes.md"
@@ -2861,6 +2861,7 @@ class WorldFile:
                   'country page; {"view": "find", "id": "Sudetenland"} searches every file for a word '
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
+        tail[-1] = playset_text.fit(tail[-1])
         for level in range(5):
             text = compose(level)
             if len(text) <= INDEX_CHARS:
