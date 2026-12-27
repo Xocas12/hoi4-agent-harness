@@ -948,8 +948,14 @@ class Perception:
             if drop is None:
                 return None
             lane = nuclear.lane(drop, me, interest, self._on_our_side)
-            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me,
-                                nuclear.text(drop, me), iso,
+            words = nuclear.text(drop, me)
+            if not drop.targeted():
+                # A game started before the new mod line (on_actions load at game start): only
+                # the dropper. An enemy's bomb may be on us: urgent; the save names the state.
+                enemy = drop.dropper != me and self.ledger.at_war_with(drop.dropper) is True
+                lane = "urgent" if enemy or drop.dropper in interest else "wake"
+                words = nuclear.untargeted_text(drop.dropper, me, enemy)
+            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me, words, iso,
                                 f"evt|36|{a}|{drop.state if drop.state is not None else ''}|{stamp}"))
         if kind in RELATION_KINDS and (a in interest or b in interest):
             text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",

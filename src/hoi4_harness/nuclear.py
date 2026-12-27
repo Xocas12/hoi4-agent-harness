@@ -237,3 +237,60 @@ def page(tag: str, lines) -> str:
 def nuclear_page(ctx) -> str:
     """``world/nuclear.md`` (world tree)."""
     return page(str(getattr(ctx, "tag", "") or ""), getattr(ctx, "log_lines", None) or [])
+
+
+# --- the running game without a new mod line: the save's fallout -------------------------------
+#
+# A game started before the mod's new line logs only ``tag=<dropper>|kind=36|detail=nuke`` (seen
+# live on 1.20, HAI 1940-07-07): on_actions load at game start. Every 1.20 bomb is a raid whose
+# outcomes put ``fallout_atomic`` on the state hit (common/raids/nuclear_raids.txt), so the next
+# save names the state. The token is searched for by name inside each state block of the save's
+# ``states={`` section; its exact place inside the block is not relied on.
+
+FALLOUT = "fallout_atomic"
+_STATE_HEAD = re.compile(r"\n\t(\d+)=\{")
+_OWNER = re.compile(r'\n\t\towner="([A-Z0-9]{3})"')
+_CONTROLLER = re.compile(r'\n\t\tcontroller="([A-Z0-9]{3})"')
+
+
+def fallout_states(save_text: str) -> dict[int, tuple[str, str]]:
+    """State id -> (owner, controller) for every state the save shows with fallout_atomic."""
+    text = save_text or ""
+    if FALLOUT not in text:
+        return {}
+    start = text.find("\nstates={")
+    if start < 0:
+        return {}
+    end = text.find("\n}", start + 9)
+    end = end if end > 0 else len(text)
+    out: dict[int, tuple[str, str]] = {}
+    at = text.find(FALLOUT, start, end)
+    while at >= 0:
+        back = text.rfind("\n\t", start, at)
+        while back >= 0 and not _STATE_HEAD.match(text, back):
+            back = text.rfind("\n\t", start, back)
+        head = _STATE_HEAD.match(text, back) if back >= 0 else None
+        if head is None:
+            break
+        close = text.find("\n\t}", head.end(), end)
+        close = close if close > 0 else end
+        block = text[head.start():close]
+        owner = _OWNER.search(block)
+        ctl = _CONTROLLER.search(block)
+        own = owner.group(1) if owner else ""
+        out[int(head.group(1))] = (own, ctl.group(1) if ctl else own)
+        at = text.find(FALLOUT, close, end)
+    return out
+
+
+def untargeted_text(dropper: str, me: str, at_war: bool) -> str:
+    """The line for the old mod line (no target): the save names the state later."""
+    me = (me or "").upper()
+    who = "you" if dropper == me else dropper
+    out = f"{who} dropped a nuclear bomb"
+    if at_war and dropper != me:
+        out += (" and is at war with you: it may have hit your land (the game's line in this "
+                "session names no target; the next save names the state hit)")
+    else:
+        out += " (the game's line in this session names no target; the next save names the state hit)"
+    return out

@@ -126,3 +126,50 @@ def test_818_the_world_page_lists_who_has_dropped_and_own_stock():
     assert "- USA: 2 bombs dropped" in page
     assert "1945-08-09: USA dropped a nuclear bomb on Nagasaki (state 546), JAP's" in page
     assert "bomb left" not in page              # USA's stock stays fogged for SOV
+
+
+# --- the running game: the old line, and the save's fallout -----------------------------------
+
+SAVE = ('date="1940.7.10.12"\nstates={\n\t16={\n\t\tbuildings={\n\t\t}\n\t\towner="FRA"\n'
+        '\t\tflags={\n\t\t}\n\t}\n'
+        '\t42={\n\t\towner="GER"\n\t\tdynamic_modifier={\n\t\t\tmodifier="fallout_atomic"\n\t\t\tdays=360\n\t\t}\n'
+        '\t\tflags={\n\t\t}\n\t}\n\t64={\n\t\towner="POL"\n\t\tcontroller="GER"\n\t\tdynamic_modifier={\n'
+        '\t\t\tmodifier="fallout_atomic"\n\t\t}\n\t}\n}\nequipments={\n}\n')
+
+
+def test_818_the_save_names_the_states_struck():
+    assert nuclear.fallout_states(SAVE) == {42: ("GER", "GER"), 64: ("POL", "GER")}
+    assert nuclear.fallout_states(SAVE.replace("fallout_atomic", "x")) == {}
+
+
+class _Ctx:
+    def __init__(self, tag, text, date="1940-07-10", path="a.hoi4", allies=()):
+        self.tag, self.save_text, self.save_date, self.date = tag, text, date, date
+        self.world = type("W", (), {"path": path})()
+        self.picture = type("Pic", (), {"allies": set(allies)})()
+
+    def state_name(self, sid):
+        return {42: "Brandenburg", 64: "Lodz"}.get(sid, f"state {sid}")
+
+
+def test_818_a_restarted_responder_is_told_of_a_bomb_on_it_from_the_save():
+    from hoi4_harness import nuclear_page
+
+    got = nuclear_page.detect(None, _Ctx("GER", SAVE))
+    assert [a.severity for a in got] == [URGENT, URGENT]
+    assert "a nuclear bomb hit Brandenburg (state 42), yours" in got[0].text
+    # elsewhere: a wake; an ally's state: urgent
+    other = nuclear_page.detect(None, _Ctx("ITA", SAVE, path="b.hoi4"))
+    assert [a.severity for a in other] == [WAKE, WAKE]
+    ally = nuclear_page.detect(None, _Ctx("ITA", SAVE, path="c.hoi4", allies=("POL",)))
+    assert URGENT in [a.severity for a in ally]
+    # the same save again: nothing new
+    assert nuclear_page.detect(_Ctx("GER", SAVE), _Ctx("GER", SAVE)) == []
+
+
+def test_818_the_old_line_from_an_enemy_is_urgent():
+    p = P.Perception(None, "GER")
+    p.feed(["[x][1940.7.1.1]: LLMB|v5|evt|tag=HAI|other=GER|kind=1", OLD.replace("HAI", "HAI")])
+    nukes = [a for a in p.take() if a.kind == "nuke"]
+    assert nukes and nukes[0].severity == URGENT
+    assert "at war with you: it may have hit your land" in nukes[0].text
