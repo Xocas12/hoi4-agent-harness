@@ -945,6 +945,21 @@ COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (f
              "when it is ready)")
 
 
+#: What each mission asks (spy_plan's rules, in words), for a country that sets them itself.
+MISSION_RULES = {
+    "build_intel_network": "a state of a country that is no ally, with a city worth 15 or more or a "
+                           "capital in it; the network spreads from there",
+    "quiet_network": "a state your network reaches: keeps the network, less risk for the operative",
+    "boost_ideology": "a state your network reaches; your own ideology, unless a rule opens others",
+    "propaganda": "a state your network reaches: lowers its stability and war support",
+    "root_out_resistance": "a state you control where resistance is active",
+    "counter_intelligence": "your own country or an ally's",
+    "control_trade": "any country but yours and your enemies",
+    "diplomatic_pressure": "the same, and not a member of a faction you fight",
+    "none": "the operative stands idle",
+}
+
+
 def _carried(name: str, tag: str, args: dict) -> list[str]:
     """The order goes by command (spycmd.SpyRoute); in a plan the game reads it only logs."""
     if tag.upper() not in ROUTED:
@@ -1343,6 +1358,19 @@ def _fit(out: dict) -> dict:
     return out
 
 
+def _commanded(ctx, target: str = "") -> dict:
+    """What the orders by command need on top (#1077), for a country that has them; the view stands
+    without it."""
+    if ctx.tag not in ROUTED:
+        return {}
+    from . import spy_view
+
+    try:
+        return spy_view.country(ctx, target) if target else spy_view.overview(ctx)
+    except Exception as exc:  # noqa: BLE001 - said, and the rest of the view is given
+        return {"orders_unread": f"what your orders can do now could not be read ({exc})"}
+
+
 def _overview(ctx, pic: Picture) -> dict:
     spied = {n.get("target") for n in pic.networks}
     ledger = sorted(pic.ledger.items(), key=lambda tr: (tr[0] != (ctx.player or "").upper(),
@@ -1365,6 +1393,10 @@ def _overview(ctx, pic: Picture) -> dict:
                      "recruits into free slots; founding the agency cannot be ordered"}
     if not pic.agency.get("founded") and ctx.tag in ROUTED:
         out["note"] = "no agency yet: found it with run_agency (30 days, 5 civilian factories)"
+    elif ctx.tag in ROUTED:
+        out.update(_commanded(ctx))
+        if out.get("your_operations"):
+            out.pop("operations_in_progress", None)       # the same ones, by the id the orders take
     elif not pic.agency.get("founded"):
         out["note"] = ("no agency yet: the game's AI founds it (30 days, 5 civilian factories) once "
                        "it has the factories to spare")
@@ -1384,6 +1416,7 @@ def _country(ctx, pic: Picture, target: str) -> dict:
     out["operations_in_progress"] = [r for r in pic.running if r.get("target") == target]
     out["finished_operations"] = {_name(k): by[target] for k, by in pic.finished.items() if target in by}
     out["cipher"] = next((c for c in pic.agency.get("ciphers", []) if c.get("target") == target), None)
+    out.update(_commanded(ctx, target))
     return {k: v for k, v in out.items() if v not in (None, [], {})}
 
 
@@ -1399,8 +1432,12 @@ def _operations(index) -> dict:
                     "takes are set by the game when it starts"}
 
 
-def _upgrades(index, pic: Picture | None) -> dict:
-    cat = catalog(index)
+def _upgrades(ctx, pic: Picture | None) -> dict:
+    from . import spy_view
+
+    cat = catalog(ctx.index)
+    routed = ctx.tag in ROUTED
+    ready = spy_view.upgrades(ctx) if routed and pic is not None else None
     done = (pic.agency.get("upgrades", {}) if pic else {})
     rows = []
     for u in sorted(cat.upgrades.values(), key=lambda u: (u.branch, u.id)):
@@ -1409,7 +1446,20 @@ def _upgrades(index, pic: Picture | None) -> dict:
                     + (f", {u.factories} civ factories x30 days" if u.factories else "")
                     + (" (needs a condition)" if u.available else ""))
     return {"view": "intelligence_agency", "upgrades": rows,
-            "note": "id=<upgrade id> for its effects and condition; agency_upgrade steers the AI"}
+            **({"you_can_queue_now": ready} if ready is not None else {}),
+            "note": "id=<upgrade id> for its effects and condition; "
+                    + ("run_agency queues one (its condition is checked by the game)" if routed
+                       else "agency_upgrade steers the AI")}
+
+
+def _odds(ctx, ident: str) -> dict:
+    from . import spy_ops
+
+    shape = spy_ops.shapes(ctx.index).get(ident)
+    out = {"bonus_result_chance": shape.bonus, "needs_tokens": list(shape.tokens),
+           "aims_at": shape.select and shape.select.replace("_", " ")
+           + (" with active resistance" if shape.resistance else "")} if shape else {}
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
 
 
 def _missions(index) -> dict:
@@ -1437,14 +1487,15 @@ def view(ctx, ident: str | None) -> dict:
     if ident.lower() == "operations":
         return _operations(ctx.index)
     if ident.lower() == "missions":
-        return _missions(ctx.index)
+        return ({"view": "intelligence_agency", "missions": MISSION_RULES} if ctx.tag in ROUTED
+                else _missions(ctx.index))
     cat = catalog(ctx.index) if ctx.index is not None else Catalog()
     if ident in cat.operations:
         o = cat.operations[ident]
         return {"view": "intelligence_agency", "operation": o.id, "operatives": o.operatives,
                 "network_strength": o.network_strength, "days": o.days, "equipment": o.equipment,
                 "risk_chance": o.risk, "visible_when": o.visible, "available_when": o.available,
-                "requirements": o.requirements}
+                "requirements": o.requirements, **_odds(ctx, o.id)}
     if ident in cat.upgrades:
         u = cat.upgrades[ident]
         return {"view": "intelligence_agency", "upgrade": u.id, "branch": u.branch,
@@ -1453,7 +1504,7 @@ def view(ctx, ident: str | None) -> dict:
                 "visible_when": u.visible or "always"}
     pic = picture(ctx)
     if ident.lower() == "upgrades":
-        return _upgrades(ctx.index, pic)
+        return _upgrades(ctx, pic)
     if pic is None:
         return {"error": "no save has been read yet (the game autosaves monthly)"}
     if ident:

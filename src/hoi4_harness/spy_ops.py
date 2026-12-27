@@ -33,10 +33,18 @@ _COMMENT = re.compile(r"#[^\n]*")
 @dataclass(frozen=True)
 class Shape:
     """What an operation's file asks of the picks: a target ``state`` or ``strategic_region`` to
-    select (or neither), whether that state must have resistance, and the tokens it needs."""
+    select (or neither), whether that state must have resistance, the tokens it needs, and its own
+    chances: of an operative coming to harm (``risk_chance``) and of a bonus result."""
     select: str = ""
     resistance: bool = False
     tokens: tuple[str, ...] = ()
+    risk: float | None = None
+    bonus: float | None = None
+
+
+def _number(body: str, key: str) -> float | None:
+    found = re.search(rf"\b{key}\s*=\s*([\d.]+)", body)
+    return float(found.group(1)) if found else None
 
 
 @dataclass(frozen=True)
@@ -89,7 +97,8 @@ def _shapes(index) -> dict[str, Shape]:
                         else "state"
                 tokens = " ".join(_blocks(body, "required_tokens")).split()
                 out[ident] = Shape(select, any(re.search(r"has_resistance\s*=\s*yes", s)
-                                               for s in states), tuple(tokens))
+                                               for s in states), tuple(tokens),
+                                   _number(body, "risk_chance"), _number(body, "outcome_extra_chance"))
     return out
 
 
