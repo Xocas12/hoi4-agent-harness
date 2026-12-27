@@ -1462,10 +1462,7 @@ def _odds(ctx, ident: str) -> dict:
     return {k: v for k, v in out.items() if v not in (None, [], "")}
 
 
-def _missions(ctx) -> dict:
-    if ctx.tag in ROUTED:
-        return {"view": "intelligence_agency", "missions": MISSION_RULES}
-    index = ctx.index
+def _missions(index) -> dict:
     cat = catalog(index)
 
     def why(mission: str, kinds: list[str]) -> str:
@@ -1490,7 +1487,8 @@ def view(ctx, ident: str | None) -> dict:
     if ident.lower() == "operations":
         return _operations(ctx.index)
     if ident.lower() == "missions":
-        return _missions(ctx)
+        return ({"view": "intelligence_agency", "missions": MISSION_RULES} if ctx.tag in ROUTED
+                else _missions(ctx.index))
     cat = catalog(ctx.index) if ctx.index is not None else Catalog()
     if ident in cat.operations:
         o = cat.operations[ident]
