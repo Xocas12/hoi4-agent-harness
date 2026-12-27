@@ -93,9 +93,10 @@ def slots(index) -> dict[str, Slot]:
         from .modcontext import script as S
 
         out: dict[str, Slot] = {}
-        game = Path(index.playset.game_dir).resolve()
+        game_dir = getattr(index.playset, "game_dir", None)
+        game = Path(game_dir).resolve() if game_dir else None
         for path in index.playset.layered("common/idea_tags"):
-            if Path(path).resolve().is_relative_to(game):
+            if game is not None and Path(path).resolve().is_relative_to(game):
                 continue
             for key, _op, body in S.parse(path.read_text(encoding="utf-8-sig", errors="replace")):
                 if key != "idea_categories" or not isinstance(body, list):
