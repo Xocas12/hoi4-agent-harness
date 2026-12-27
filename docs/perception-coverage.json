@@ -383,11 +383,15 @@
    "id": "A36",
    "item": "Divisions not in an army (`unassigned_divisions`)",
    "sensed": "save",
-   "reaches": "pull",
+   "reaches": "wake",
    "status": "partial",
-   "where": "`armies_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`unassigned_alert.detect` (a tree detector, `alerts.run`): our divisions (`units.division`) that no army names (`theatres.theatre.orders_group.member.unit`) and the previous save did not have wake \"Alert strip: Unassigned divisions: We have some divisions not assigned to any command group: N in no army (M new, at <provinces>)\" (`alert_unassigned_divisions_instant`/`_delayed`), the save's date in the line; checked on the 1944-12 rig save (USA 19 of 227, JAP 18 of 268); `armies_view.py` view `armies` for the armies",
+   "tests": [
+    "tests/test_1133_unassigned_divisions.py::test_1133_divisions_in_no_army_wake_with_the_alert_text_and_the_saves_date",
+    "tests/test_1133_unassigned_divisions.py::test_1133_the_same_divisions_are_not_news_again_and_the_first_save_is_no_comparison",
+    "tests/test_1133_unassigned_divisions.py::test_1133_divisions_in_an_army_say_nothing",
+    "tests/test_1133_unassigned_divisions.py::test_1133_another_countrys_divisions_say_nothing"
+   ]
   },
   {
    "id": "A37",
