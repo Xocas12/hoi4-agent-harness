@@ -535,6 +535,8 @@ class Controller:
         #: (intent id, hour) pairs whose deferral is already logged: one row an hour, not one a tick.
         self._deferred: set[tuple[str, int]] = set()
         self._idle: str | None = None
+        #: The #833 probe (micro/probe805.Probe), set on a rig run: told of every refused march.
+        self.probe = None
 
     @property
     def layer(self):
@@ -667,6 +669,14 @@ class Controller:
                     rows.append(self._row(hour, "refused by the game" if posted.guard
                                           else "not posted", tries=intent.tries[order.division],
                                           **base, **extra))
+                    if posted.guard and order.kind == MOVE and self.probe is not None:
+                        took = [{"division": r["division"], "province": r.get("province"),
+                                  "command": r.get("command")} for r in rows
+                                 if r.get("what") in ("posted", "posted, no ack")]
+                        got = self.probe.refused(hour, order.division, order.province, took)
+                        if got is not None:
+                            rows.append(self._row(hour, "probe", intent=intent.id,
+                                                  division=order.division, **got))
                 self.saved()
             if aimed_away:
                 rows.append(self._row(hour, "aimed away", intent=intent.id, waiting=aimed_away,
