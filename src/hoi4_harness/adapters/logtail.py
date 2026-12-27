@@ -89,6 +89,9 @@ EVENT_CODES = {
     "38": ("ruling_party_changed", "notable"),  # THIS changed its ruling party, anywhere
     # on_before_peace_conference_start (#394): ROOT a winner, FROM a loser, before kind 34.
     "39": ("peace_conference_before", "notable"),
+    # Requests touching a harness country (#844, llm_bridge_world_on_actions.txt).
+    "60": ("faction_offer", "notable"),      # ROOT (a faction leader) offered FROM membership
+    "61": ("call_to_arms_answered", "notable"),  # FROM joined ROOT's war at ROOT's call
 }
 
 #: Event kinds that say the same thing every pulse: reported once per (kind, tag, other).
