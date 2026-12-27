@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import bundle
 from .actions.catalog import AI_DIRECTIVES
 from .adapters.logtail import SCHEMA_VERSION
 from .cadence import DAILY_HOURS, SUBDAILY_HOURS, SUPPORTED_HOURS
@@ -731,7 +732,7 @@ OK_SET_EFFECT = "llmb_r"
 MAILBOX_CONFIG_PATH = "common/scripted_effects/llm_bridge_mb_config.txt"
 MAILBOX_DISPATCH_TAGS_PATH = "common/scripted_effects/llm_bridge_mb_dispatch_tags.txt"
 PC_PATH = "common/scripted_effects/llm_bridge_pc.txt"
-REPO_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+REPO_MOD = bundle.root() / "mod" / "llm_bridge"
 
 #: The mailbox registers, in register order: r0 is the beacon. Each is a country variable the
 #: mod creates at startup and never clears, so its cell stays where it is (memchannel.py).

@@ -2173,6 +2173,16 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    """``check``: what Play needs on this PC, each problem with its fix (#1054)."""
+    from . import prereqs
+
+    checks = prereqs.check_all(Path(args.game_dir) if args.game_dir else None)
+    for line in prereqs.report(checks):
+        print(line)
+    return 1 if any(c.level == prereqs.PROBLEM for c in checks) else 0
+
+
 def cmd_control(args: argparse.Namespace) -> int:
     """``control``: the resolved control profile and the AI mod report, read only (#641)."""
     import dataclasses
@@ -4053,6 +4063,10 @@ def build_parser() -> argparse.ArgumentParser:
     domains.add_argument("--give", action="append", default=[], metavar="DOMAIN",
                          help="the model holds DOMAIN from now on (or all)")
     domains.set_defaults(func=cmd_domains)
+
+    check_p = sub.add_parser("check", help="what Play needs on this PC, with the fix for each problem")
+    check_p.add_argument("--game-dir", dest="game_dir", metavar="PATH", help="the game's install folder")
+    check_p.set_defaults(func=cmd_check)
 
     play_ai = sub.add_parser(
         "play-ai", help="play single player against LLM countries: backs up your settings, sets the "

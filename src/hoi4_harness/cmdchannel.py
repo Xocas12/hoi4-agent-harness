@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from . import bundle
+
 #: struct recipe2_t in llmb_cmd.c: magic, seq, ctor_rva, size, argc, flags (uint32 each), kind[4]
 #: (uint8), pad, arg[4] (uint64), blob[64]. 128 bytes, one pipe message per command.
 _RECIPE = struct.Struct("<6I4B4x4Q64s")
@@ -1006,7 +1008,7 @@ class WindowsTransport:
 #: Set to a built llmb_cmd.dll, or to ``build`` to compile one for the installed game on demand.
 #: Unset (the default): the command route is off and nothing is injected.
 ENV = "HOI4_COMMAND_DLL"
-DLL_SOURCE = Path(__file__).resolve().parents[2] / "mod" / "command_dll"
+DLL_SOURCE = bundle.root() / "mod" / "command_dll"
 
 
 def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path | None:

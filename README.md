@@ -19,21 +19,34 @@ moves stay with the game's AI.
 - Windows, with Hearts of Iron IV 1.20 from Steam, set to borderless or windowed mode.
   Linux and macOS are experimental: written and tested without a running game. See
   [docs/platforms.md](docs/platforms.md) for what works, what it needs, and the probes to run.
-- Python 3.10 or newer.
 - [Claude Code](https://claude.com/claude-code), signed in. The models run on your Claude
   subscription, so there is no API key to set.
 
 ## Install
+
+From download to playing, on Windows:
+
+1. Install Hearts of Iron IV from Steam and start it once. In Settings, Video, pick borderless or
+   windowed.
+2. Install [Claude Code](https://claude.com/claude-code) and sign in once.
+3. Download this repository (Code, Download ZIP) or the release zip, and unzip it.
+4. Double-click **Install.cmd**. It makes a Python environment of its own under
+   `%LOCALAPPDATA%\HOI4 vs AI` (and offers to install Python if there is none), copies the
+   harness into it, checks the PC and puts **Play HOI4 vs AI** on the desktop. Fix what it marks
+   PROBLEM. The downloaded folder can be deleted afterwards.
+5. Double-click **Play HOI4 vs AI**.
+
+`hoi4-harness check` repeats the checks. To remove it, delete that folder and the shortcut; your
+sessions are kept in `%USERPROFILE%\.hoi4-harness`. To update, download again and run
+Install.cmd again.
+
+To work on the code, or on Linux and macOS (Python 3.10 or newer):
 
 ```
 git clone https://github.com/Xocas12/hoi4-agent-harness
 cd hoi4-agent-harness
 pip install -e .
 ```
-
-Only this editable install from a clone is supported: play-ai and the mod tools need the
-clone's `mod/` and `scripts/` folders, which a wheel does not carry, and play-ai refuses to start
-without them.
 
 ## Play one game
 
