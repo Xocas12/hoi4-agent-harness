@@ -17,7 +17,7 @@
 # (triggers_documentation.md:5877, 5886); cold_climate and hot_climate are common/acclimatation.txt's
 # two types. [THIS.GetName] in a unit leader (loc_objects_documentation.md "UnitLeader").
 #
-#   LLMB|v5|al|tag=GER|kind=army|name=Gerd von Rundstedt|skill=4|units=24|fight=12|off=8|def=4|river=1|plan=0.62|ent=0.31|cmb=0.55|offs=0.6|defs=0.4|ready=0.9|plans=1|cold=0.1|coldn=0|hot=0|hotn=0|atk=3|dfn=2|pln=4|log=3
+#   LLMB|v5|al|tag=GER|kind=1|name=Gerd von Rundstedt|skill=4|units=24|fight=12|off=8|def=4|river=1|plan=0.62|ent=0.31|cmb=0.55|offs=0.6|defs=0.4|ready=0.9|plans=1|cold=0.1|coldn=0|hot=0|hotn=0|atk=3|dfn=2|pln=4|log=3
 #   LLMB|v5|alend|tag=GER|n=7|cp=63.2|cpd=1.4|date=...
 #
 # One al line per army leader who leads an army or an army group, then one alend line with how
