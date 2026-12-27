@@ -505,10 +505,24 @@ refuses, which the responder's own read then refuses in the same words. `GameSig
 the worker on, `HOI4_SAVE_WORKER=0` keeps every read in the responder, and a save under 4 MB is
 read where it is asked for.
 
-What a new save still costs the responder itself: taking the two answers (about half a second
-of CPU for a 75 MB save, against close to six for the two parses), the tree's render and the
-rest of the watch's pass. A look of the own country that arrives during the read waits for it,
-as before: the own reader's lock is held while the child parses (#949).
+What a new save still costs the responder itself: taking the two answers (a third of a second
+of CPU for a 75 MB save, against close to four for the two parses), the tree's render and the
+rest of the watch's pass. On the replay of live session A (12-27, its 1941 autosave, beside a
+running game) that is 3.4 to 5.4 s of CPU a save for GER instead of 6.5 to 12.5, 7.2 instead of
+12.3 for SOV and 10.4 instead of 18.6 for ENG.
+
+The worker is on by default because of what the rest of the responder gets in that time. A
+look of the own country during the read, which answers from the picture held (#949), took
+0.03 to 0.05 s on average with the worker and 0.17 to 0.25 s without it, 0.11 to 0.27 s
+instead of 0.47 to 1.15 s at the 95th percentile, and what a chat reply gathers before it asks
+the model took 0.12 to 0.33 s instead of 0.56 to 1.24 s. The slowest look is not reliably
+shorter (0.5 to 2.4 s with the worker, 0.9 to 2.1 s without): that is the longest single call
+in the responder's own part of the pass, which #957 shortens. The price is the read's own
+duration: about 0.8 s longer on a quiet PC (7.3 s instead of 6.5 for GER: the answers are
+pickled, sent and taken, and the text is decoded on both sides) and longer beside a running
+game in 10 of the 11 pairs measured, mostly by one to five seconds, plus the child's memory
+while it reads (some 400 MB for a 75 MB save, let go after the second read).
+`HOI4_SAVE_WORKER=0` puts the reads back in the responder.
 
 A set inside a parsed world (`World.enemies`) comes back equal but is not walked in the order
 the read in the responder would walk it. That order was never the same from one process to the
