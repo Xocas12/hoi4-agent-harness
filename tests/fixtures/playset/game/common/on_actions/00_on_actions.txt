@@ -51,4 +51,26 @@ on_actions = {
 	# The conference hook of #394 (llm_bridge_on_actions.txt); vanilla 1.20 defines it in
 	# 05_lar, 12_wuw, 14_sea and 16_taog.
 	on_before_peace_conference_start = { }
+	# The battle hooks of #830 (llm_bridge_events2_on_actions.txt); vanilla 1.20 defines them in
+	# 00_on_actions.txt (:5712, :5732, :5752, :5756).
+	on_army_leader_won_combat = { }
+	on_army_leader_lost_combat = { }
+	on_navy_leader_won_combat = { }
+	on_navy_leader_lost_combat = { }
+	# The politics hooks of #836; vanilla 1.20 defines them in 00_on_actions.txt (:215, :502, :378).
+	on_new_term_election = { }
+	on_border_war_lost = { }
+	on_wargoal_expire = { }
+	# The progress hooks of #837 (on_mio_size_increased is above); vanilla 1.20 defines them in
+	# 12_wuw (:1806), 07_nsb (:1000), 00_on_actions.txt (:291-347) and 04_mtg (:3290).
+	on_project_completion = { }
+	on_unit_leader_level_up = { }
+	on_ace_promoted = { }
+	on_ace_killed = { }
+	on_ace_killed_on_accident = { }
+	on_ace_killed_by_ace = { }
+	on_aces_killed_each_other = { }
+	on_ace_killed_other_ace = { }
+	on_non_ace_killed_other_ace = { }
+	on_pride_of_the_fleet_sunk = { }
 }

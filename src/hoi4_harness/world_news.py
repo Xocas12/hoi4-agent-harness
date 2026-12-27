@@ -110,6 +110,7 @@ KIND_NAMES = {
     "war": "wars", "faction": "faction changes", "peace": "peace conferences",
     "treaty": "guarantees and pacts", "access": "access and lend-lease", "government":
     "government changes", "news": "news windows", "own": "events of yours", "supply": "supply news",
+    "civil": "civil wars", "border": "border wars",
     "nuke": "nuclear strikes", "note": "other news", "transfer": "states handed over", "side": "sides",
 }
 #: A line stamped this many days before the newest one read is a save loaded: what came after the
@@ -431,6 +432,12 @@ def parse(line: str, me: str, events=None) -> list[Item]:
             return []
         return [Item(day, "war", f"war: {a} declared war on {b}", R_WAR_MAJOR if _major(a, b) else R_FACTION,
                      f"war|{a}|{b}|{day}", (a, b))]
+    if kind == "happen":
+        # A battle and the other happenings of llm_bridge_events2_on_actions.txt (event_lines.py):
+        # only the reader's own.
+        from .event_lines import news_items
+
+        return news_items(line, me)
     if kind == "event":
         try:
             n = int(f.get("opt", "0"))

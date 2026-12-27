@@ -88,7 +88,7 @@ JUSTIFYING = "22"
 #: Game days without a pulse after which a pair's justification is told again (#835).
 JUSTIFY_QUIET_DAYS = 30
 #: Lines for the world feed (world_news.py) and the ledger's wars between others.
-_WORLD_KINDS = (b"declare", b"event", b"diplo")
+_WORLD_KINDS = (b"declare", b"event", b"diplo", b"happen")  # happen: event_lines.py
 #: The map's ownership readings and control changes, for the world feed's transfers (#494).
 _MAP_KINDS = (b"own", b"ownbegin", b"ownend")
 #: The state line's numbers the situation follows (own numbers only: no fog question).

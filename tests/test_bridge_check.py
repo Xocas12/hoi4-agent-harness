@@ -28,7 +28,16 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         # the world diplomacy watch (llm_bridge_world_on_actions.txt)
         "on_create_faction", "on_faction_formed", "on_offer_join_faction",
         # the conference hook of #394
-        "on_before_peace_conference_start"])
+        "on_before_peace_conference_start",
+        # the battle hooks of #830 (llm_bridge_events2_on_actions.txt)
+        "on_army_leader_won_combat", "on_army_leader_lost_combat", "on_navy_leader_won_combat",
+        "on_navy_leader_lost_combat",
+        # the politics hooks of #836 (same file)
+        "on_new_term_election", "on_border_war_lost", "on_wargoal_expire",
+        # the progress hooks of #837 (same file)
+        "on_mio_size_increased", "on_project_completion", "on_unit_leader_level_up", "on_ace_promoted",
+        "on_ace_killed", "on_ace_killed_on_accident", "on_ace_killed_by_ace", "on_aces_killed_each_other",
+        "on_ace_killed_other_ace", "on_non_ace_killed_other_ace", "on_pride_of_the_fleet_sunk"])
     assert report.on_actions_missing == []
     # Listed in common/on_actions/_documentation.md though no vanilla file defines it: accepted,
     # and reported apart.

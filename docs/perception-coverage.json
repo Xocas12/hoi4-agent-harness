@@ -1,0 +1,2336 @@
+{
+ "doc": "docs/perception-coverage.md",
+ "rule": "status covered needs tests that assert the text the model is shown holds the facts a human sees (who, where, what, how much); partial needs tests or 'untested'; tests/test_857_perception_coverage.py enforces it",
+ "rows": [
+  {
+   "id": "A1",
+   "item": "Hostile troops in or next to our land (`hostile_troops`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`perception._front_change` (`enemy_contact` urgent, `front_opened`), daily `div` lines `mod/.../llm_bridge_divisions.txt:43`",
+   "tests": [
+    "tests/test_515_landing_alert.py::test_515_enemy_divisions_behind_the_line_wake_the_planner_now"
+   ]
+  },
+  {
+   "id": "A2",
+   "item": "Naval invasion spotted, before it lands (`naval_invasion`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "landing only after the fact: evt 30 `perception.py:933`",
+   "tests": []
+  },
+  {
+   "id": "A3",
+   "item": "Dangerous naval invasion (`dangerous_naval_invasion`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A4",
+   "item": "Enemy air superiority over our units (`enemy_air_superiority`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`air_page.detect` `air_superiority_lost` (estimate from wing counts, `airsup.py`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A5",
+   "item": "Low supply (`low_supply`)",
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "INDEX strip \"Supply:\" brief line (`world_file._alerts_of`, `condition.py`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A6",
+   "item": "Very low supply (`very_low_supply`)",
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "as A5",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A7",
+   "item": "Air or naval base low supply (`base_low_supply`, `base_very_low_supply`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A8",
+   "item": "Idle research slot (`no_research`)",
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "INDEX \"N research slot(s) idle\" (`world_file.py:1453`); live `rslots` on the state line not used for it",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A9",
+   "item": "No national focus (`no_goal`)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "probe `mod/.../llm_bridge_probe.txt`; INDEX \"no national focus selected\"",
+   "tests": [],
+   "untested": "the INDEX line 'no national focus selected' is not asserted in any test"
+  },
+  {
+   "id": "A10",
+   "item": "Divisions ready to deploy (`deployment_ready`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`training_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A11",
+   "item": "Production line with no template / equipment (`production_no_template`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A12",
+   "item": "Licence not paid (`non_payed_license`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`production.py` licences",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A13",
+   "item": "New decision available (`decision_new`)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "surface probe news note `surface_page.py:352`",
+   "tests": [
+    "tests/test_surface_probe.py::test_427_news_names_what_became_pressable"
+   ]
+  },
+  {
+   "id": "A14",
+   "item": "Decision or mission about to time out (`decision_timeout`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`dlc_page` `mission_due`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A15",
+   "item": "Balance of power timeout (`bop_timeout`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "BoP range entries only (`dlc_page.LINE_KINDS[\"bop\"]`)",
+   "tests": []
+  },
+  {
+   "id": "A16",
+   "item": "MIO grew a size, trait point free (`industrial_org_sizeup`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=mio_size` (#837, `on_mio_size_increased`, the MIO named); unspent points stay `dlc_page` `mio_points` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_mio_size_and_finished_project_wake_and_are_news"
+   ]
+  },
+  {
+   "id": "A17",
+   "item": "Idle civilian factories (`free_civilian_factories`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line \"civilian factories free N\" (#831)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
+  },
+  {
+   "id": "A18",
+   "item": "Idle military factories (`free_military_factories`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line \"IDLE N military factories\"",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_an_icon_already_up_at_the_first_reading_is_said",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
+  },
+  {
+   "id": "A19",
+   "item": "Idle dockyards (`free_naval_dockyards`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_doc`; as A18",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
+  },
+  {
+   "id": "A20",
+   "item": "Advisor or law can be picked (`pick_new_idea`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "hireable advisors are a count only (`modcontext/prompt.py:102`)",
+   "tests": []
+  },
+  {
+   "id": "A21",
+   "item": "A war goal is available (`available_wargoal`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`diplomacy_claims.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A22",
+   "item": "An enemy justifies against us (`enemy_generate_wargoal`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 22, `perception._event`",
+   "tests": [
+    "tests/test_234_war_causes.py::test_234_world_events_read_as_sentences_and_pass_the_player_filter"
+   ]
+  },
+  {
+   "id": "A23",
+   "item": "A faction member is being justified against (`faction_generate_wargoal`)",
+   "sensed": "live",
+   "reaches": "none",
+   "status": "gap",
+   "where": "evt 22 woken only when we are a side (`perception.py:946`)",
+   "tests": []
+  },
+  {
+   "id": "A24",
+   "item": "Volunteers arrive or leave (`volunteer_transfer`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`dlc_page.LINE_KINDS` volunteers_*",
+   "tests": [
+    "tests/test_world_public.py::test_weekly_volunteer_watch_compiles_and_reads_as_news"
+   ]
+  },
+  {
+   "id": "A25",
+   "item": "Low manpower (`few_manpower`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once"
+   ]
+  },
+  {
+   "id": "A26",
+   "item": "Raid or operation short of equipment (`timed_activity_low_equipment`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A27",
+   "item": "Focus blocked (`blocked_national_focus`)",
+   "sensed": "save",
+   "reaches": "none",
+   "status": "gap",
+   "where": "focus desk drops a focus whose `available` fails on the save (`#615`)",
+   "tests": []
+  },
+  {
+   "id": "A28",
+   "item": "Naval combat under way (`naval_combat`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`navy_page.detect` `naval_battle`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A29",
+   "item": "Our ships spotted / enemy ships spotted (`is_spotting`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`navy_page` `enemy_fleet_spotted`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A30",
+   "item": "We can invite a country to the faction (`faction_possible_invite`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A31",
+   "item": "We can take faction leadership (`faction_assume_leadership_possible`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`faction_detail.py` influence",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A32",
+   "item": "A member is near taking our leadership (`faction_member_near_assuming_leadership`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "as A31",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A33",
+   "item": "Expensive ships at low strength (`expensive_ships_low_str`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`air_navy.py` task forces",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A34",
+   "item": "Air wings in reserve unused (`air_reserve_unused`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`air_page` \"idle:\" line",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A35",
+   "item": "Air wings unassigned (`air_wings_unassigned`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "as A34",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A36",
+   "item": "Divisions not in an army (`unassigned_divisions`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`armies_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A37",
+   "item": "Naval battle results (`naval_battle_results`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`navy_page` `naval_battle`; live ship losses `an",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A38",
+   "item": "Convoy raiding results (`naval_convoy_raiding_results`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`navy_page` `convoy_losses`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A39",
+   "item": "Exiled units (`exiled_units`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`dlc_page` `exiled`",
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_the_dlc_lines_become_alerts"
+   ]
+  },
+  {
+   "id": "A40",
+   "item": "Foreign influence: coup staged, party boosted against us (`external_influences`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "coup only after success (`dlc_page` `coup`)",
+   "tests": []
+  },
+  {
+   "id": "A41",
+   "item": "Lack of resources (`lack_of_resources`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line \"SHORT OF oil -12\"",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
+  },
+  {
+   "id": "A42",
+   "item": "Diplomatic actions paused (`paused_diplomatic_actions`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A43",
+   "item": "High resistance (`resistance`)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`dlc_page` `resistance`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A44",
+   "item": "Outdated equipment (`outdated_equipment`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A45",
+   "item": "Not training divisions (`not_training_divisions`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`training_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A46",
+   "item": "Port strike results (`port_strike_results`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A47",
+   "item": "Autonomy gained or lost, ours or a subject's (`*_autonomy`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`dlc_page` `autonomy`",
+   "tests": [],
+   "untested": "the autonomy alert text (subject, overlord, new level) is not asserted"
+  },
+  {
+   "id": "A48",
+   "item": "Border conflict (`border_conflict`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=border_war` / `border_war_with` / `border_war_lost` (#836): daily look, a wake for the countries in it, World news for everyone",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_a_border_war_names_both_sides_and_wakes_the_countries_in_it",
+    "tests/test_836_politics_lines.py::test_836_a_decided_border_war_names_the_state_and_wakes_its_owner"
+   ]
+  },
+  {
+   "id": "A49",
+   "item": "At war (`is_at_war`)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "war ledger (`war_ledger.py`)",
+   "tests": [
+    "tests/test_371_war_ledger.py::test_371_index_names_every_war_fronts_and_majors_first_and_the_capitulation"
+   ]
+  },
+  {
+   "id": "A50",
+   "item": "An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "volunteers only",
+   "tests": []
+  },
+  {
+   "id": "A51",
+   "item": "Not enough garrison (`not_enough_garrison`)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "daily `gneed_k` (`garrison_manpower_need`) on the Factories line (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ],
+   "untested": "the need is pushed; the shortfall the alert names has no script variable"
+  },
+  {
+   "id": "A52",
+   "item": "A doctrine can be unlocked (`doctrine_unlock`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "XP `world.read_xp`, doctrines view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A53",
+   "item": "Officer corps spirit or advisor available (`officer_corps`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A54",
+   "item": "Raid available / launchable (`raid_available`, `raid_launchable`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`projects_raids.py` raids view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A55",
+   "item": "Raid detected against us (`raid_detected`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "gap",
+   "where": "raids view",
+   "tests": []
+  },
+  {
+   "id": "A56",
+   "item": "Our raid completed (`raid_completed`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "raids view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A57",
+   "item": "We got raided (`got_raided`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "gap",
+   "where": "raids view",
+   "tests": []
+  },
+  {
+   "id": "A58",
+   "item": "Out of fuel: army, air, navy (`out_of_fuel`)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_low_fuel_opens_under_25_and_stays_open_until_over_35",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
+  },
+  {
+   "id": "A59",
+   "item": "Admiral missing at a naval HQ (`headquarter_admiral`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A60",
+   "item": "Lack of power, energy (`lack_of_power`, Gotterdammerung)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A61",
+   "item": "Faction can pick a goal (`faction_can_select_goal`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`faction_detail.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A62",
+   "item": "Imports not fulfilled (`TRADE_IMPORT_UNFULFILLED`)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "trade routes `world_file.py:545`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A63",
+   "item": "Divisions without equipment (`DIVISION_NO_EQUIPMENT`)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "weekly `equip` lines, INDEX \"equipment short in the field\"",
+   "tests": [
+    "tests/test_observe_lines.py::test_the_brief_says_what_is_short_and_where"
+   ]
+  },
+  {
+   "id": "A64",
+   "item": "Operative ready to recruit (`OPERATIVE_READY_TO_RECRUIT`)",
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`spy_page` `operative_slot`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A65",
+   "item": "No cipher being decrypted / enemy cipher broken (crypto)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "A66",
+   "item": "Losing trains (`ALERT_LOSING_TRAINS`)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "A67",
+   "item": "Diplomatic requests waiting (the request icon stack)",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`dlc_page` `proposal` when the count rises between saves; `proposals` view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "B1",
+   "item": "War declared on us",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 1, urgent lane",
+   "tests": [
+    "tests/test_perception.py::test_priority_lanes_order_war_capitulation_and_relations"
+   ]
+  },
+  {
+   "id": "B2",
+   "item": "Wars declared between others (interest tags)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 1/21, world news",
+   "tests": [
+    "tests/test_391_world_news.py::test_391_a_war_between_others_is_a_key_event_as_soon_as_it_is_read",
+    "tests/test_391_world_news.py::test_391_the_state_of_the_war_lists_wars_between_other_countries"
+   ]
+  },
+  {
+   "id": "B3",
+   "item": "A country capitulates",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 2",
+   "tests": [
+    "tests/test_perception.py::test_priority_lanes_order_war_capitulation_and_relations",
+    "tests/test_world_public_visibility.py::test_a_new_capitulation_is_news"
+   ]
+  },
+  {
+   "id": "B4",
+   "item": "State lost / taken (ours, interest tags)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`ctl` lines `perception.py:620-805`",
+   "tests": [
+    "tests/test_perception.py::test_a_pocket_collapsing_is_one_alert_with_every_state_and_the_core_loss_first",
+    "tests/test_234_state_control.py::test_234_state_lines_read_as_sentences_and_a_lost_core_is_critical"
+   ]
+  },
+  {
+   "id": "B5",
+   "item": "Core state lost",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 27 urgent",
+   "tests": [
+    "tests/test_r6_world_news.py::test_r6_a_core_state_of_ours_lost_is_still_urgent"
+   ]
+  },
+  {
+   "id": "B6",
+   "item": "Enemy naval landing / paradrop in our state",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 30/32 urgent",
+   "tests": [
+    "tests/test_515_landing_alert.py::test_515_kind30_wakes_the_planner_through_perception",
+    "tests/test_857_perception_coverage.py::test_857_b6_a_paradrop_alert_names_who_and_the_state"
+   ]
+  },
+  {
+   "id": "B7",
+   "item": "Nuclear bomb dropped",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "elsewhere",
+   "where": "evt 36, no target state",
+   "tests": []
+  },
+  {
+   "id": "B8",
+   "item": "Peace conference opens / ends",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "evt 34/35/39, world news; contents save only (`peace.py`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "B9",
+   "item": "Annexed, puppeted, faction joined / left / created",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 23/24/25, `diplo` lines",
+   "tests": [
+    "tests/test_234_war_causes.py::test_234_world_events_read_as_sentences_and_pass_the_player_filter",
+    "tests/test_390_world_diplo.py::test_390_the_faction_lines_read_as_what_happened"
+   ]
+  },
+  {
+   "id": "B10",
+   "item": "Guarantee, NAP, access, lend-lease made",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`mod/.../llm_bridge_world.txt:214-327`, world news",
+   "tests": [
+    "tests/test_391_world_news.py::test_391_diplo_lines_read_as_started_or_ended"
+   ]
+  },
+  {
+   "id": "B11",
+   "item": "Government changed (party, coup, exile)",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 38, `dlc` coup/exiled",
+   "tests": [
+    "tests/test_446_world_lines.py::test_446_the_world_news_item_names_the_country_the_party_and_the_ideology"
+   ]
+  },
+  {
+   "id": "B12",
+   "item": "Civil war breaks out",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=civil_war` (#836): daily look for `has_civil_war`, World news for everyone, a wake for its own country and its interest",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_a_civil_war_is_world_news_for_all_and_wakes_its_own_and_its_allies"
+   ]
+  },
+  {
+   "id": "B13",
+   "item": "Focus completed",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "probe lines, `logtail` focus_complete",
+   "tests": [
+    "tests/test_logtail_probe.py::test_a_focus_that_stops_answering_is_focus_complete"
+   ]
+  },
+  {
+   "id": "B14",
+   "item": "Research completed",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "state-line counter `techs`",
+   "tests": [
+    "tests/test_logtail_probe.py::test_with_the_counter_one_event_names_the_technology"
+   ]
+  },
+  {
+   "id": "B15",
+   "item": "Construction completed",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "state-line counters `built_*`",
+   "tests": [
+    "tests/test_logtail_completions.py::test_construction_rises_are_summed_into_one_event"
+   ],
+   "untested": "the text does not say in which state the building finished"
+  },
+  {
+   "id": "B16",
+   "item": "Division deployed / ship or wing delivered",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "B17",
+   "item": "Our units encircled",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`front_alerts` `pocket_forming` (save)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "B18",
+   "item": "Land battle won / lost, casualties",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read",
+   "tests": [
+    "tests/test_830_battle_lines.py::test_830_a_lost_naval_battle_wakes_and_a_won_one_is_a_note",
+    "tests/test_830_battle_lines.py::test_830_land_losses_are_notes_until_a_day_has_several_then_one_wake",
+    "tests/test_830_battle_lines.py::test_830_own_battles_are_world_news_lines_counted_per_leader"
+   ],
+   "untested": "casualties per battle are not read"
+  },
+  {
+   "id": "B19",
+   "item": "General gains a trait, promotion, ace born",
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_leader_levels_and_aces_are_notes_and_news"
+   ],
+   "untested": "a trait gained has no hook and stays save-only (officer_view.py)"
+  },
+  {
+   "id": "B20",
+   "item": "Our operative captured / killed / operation done",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`spy_page` (spy on_actions)",
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_an_own_operative_captured_alerts_from_the_save_and_the_mod_line",
+    "tests/test_722_operative_killer.py::test_722_a_named_killer_is_kept"
+   ]
+  },
+  {
+   "id": "B21",
+   "item": "Enemy operative caught in our country",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "evt 37, `spy_page`",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_b21_an_enemy_operative_caught_names_whose_it_was"
+   ]
+  },
+  {
+   "id": "B22",
+   "item": "We are strategically bombed",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_state_whose_damage_rose_wakes_with_its_name_and_what_is_damaged"
+   ]
+  },
+  {
+   "id": "B23",
+   "item": "Event popup for our country (title, text, options)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`event_steer` `evopen` lines, INDEX strip",
+   "tests": [
+    "tests/test_437_answer_events_live.py::test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced"
+   ]
+  },
+  {
+   "id": "B24",
+   "item": "News events (world news)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`world_news.py`",
+   "tests": [
+    "tests/test_391_world_news.py::test_391_other_countries_news_windows_are_news_with_their_titles"
+   ]
+  },
+  {
+   "id": "B25",
+   "item": "Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "B26",
+   "item": "Election held",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_own_election_and_expired_war_goal_wake_and_are_own_news"
+   ]
+  },
+  {
+   "id": "B27",
+   "item": "Special project finished, MIO trait unlocked",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_mio_size_and_finished_project_wake_and_are_news"
+   ],
+   "untested": "a MIO trait unlocked stays save-only (dlc_page)"
+  },
+  {
+   "id": "B28",
+   "item": "Balance of power range entered",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`dlc` `k=bop`",
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_the_dlc_lines_become_alerts"
+   ]
+  },
+  {
+   "id": "B29",
+   "item": "Volunteers sent / recalled",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "dlc volunteers",
+   "tests": [
+    "tests/test_world_public.py::test_weekly_volunteer_watch_compiles_and_reads_as_news"
+   ]
+  },
+  {
+   "id": "B30",
+   "item": "World tension changes",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "weekly `tension` line, tension view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "C1",
+   "item": "Political power and daily gain",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "state line `pp`, `ppg`; `observation/render._pp_detail`",
+   "tests": [
+    "tests/test_453_state_line_extras.py::test_453_the_brief_shows_the_gain_the_maluses_and_the_manpower"
+   ]
+  },
+  {
+   "id": "C2",
+   "item": "Political power gain breakdown (tooltip)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "C3",
+   "item": "Stability, war support",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "state line",
+   "tests": [
+    "tests/test_453_state_line_extras.py::test_453_the_brief_shows_the_gain_the_maluses_and_the_manpower"
+   ]
+  },
+  {
+   "id": "C4",
+   "item": "Stability breakdown",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "C5",
+   "item": "War support breakdown",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`wsb`, `wsc`, `wsv` (`render._ws_detail`)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "C6",
+   "item": "Manpower and its breakdown",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`mpf_k`, `mp_k`, `mpdep_k`, `dep_k`",
+   "tests": [
+    "tests/test_517_manpower_top_bar.py::test_517_the_state_line_reports_the_top_bar_figure_with_the_pool_beside_it"
+   ]
+  },
+  {
+   "id": "C7",
+   "item": "Factories civ / mil / dock",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "state line",
+   "tests": [
+    "tests/test_234_brief_hygiene.py::test_the_headline_leaves_out_what_the_live_telemetry_lacks_instead_of_denying_it"
+   ]
+  },
+  {
+   "id": "C8",
+   "item": "Civilian factory use (consumer goods, trade, construction, free)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "Factories line: free (`avail_civ`) and free for a new construction (`civp`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ],
+   "untested": "consumer goods and the trade split have no script variable"
+  },
+  {
+   "id": "C9",
+   "item": "Fuel stock, capacity, gain",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "C10",
+   "item": "Command power and daily gain",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"command power N (+x/day)\" from `cp`, `cpg` (`command_power_daily`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "C11",
+   "item": "Army, navy, air experience",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"experience army, navy, air\" from `xpa`, `xpn`, `xpr` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "C12",
+   "item": "Convoys",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"convoys N\" from `convoys` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "C13",
+   "item": "Nuclear bombs held",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`projects_raids.py` nukes view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "C14",
+   "item": "World tension",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"world tension N%\" from daily `tension` (`global.threat`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "C15",
+   "item": "Date and speed",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "INDEX header",
+   "tests": [
+    "tests/test_world_file.py::test_every_file_says_where_it_came_from_and_the_index_lists_it"
+   ]
+  },
+  {
+   "id": "C16",
+   "item": "Resource shortfall icon",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "as A41",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once"
+   ]
+  },
+  {
+   "id": "C17",
+   "item": "Casualties (ledger shortcut)",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"casualties Nk\" from `cas_k` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
+  },
+  {
+   "id": "D1",
+   "item": "Owner and controller of any state",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`ctl` lines, `look view=now id=map`, `world_sight`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog",
+    "tests/test_496_live_sight.py::test_496_front_and_map_refresh_now"
+   ]
+  },
+  {
+   "id": "D2",
+   "item": "Terrain per province",
+   "sensed": "files",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`mapdata`, `look view=state`",
+   "tests": [
+    "tests/test_vis_own.py::test_gap11_any_state_shows_its_owner_from_the_save"
+   ]
+  },
+  {
+   "id": "D3",
+   "item": "Rivers and strait crossings",
+   "sensed": "files",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`rivers.py` in `odds` only",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D4",
+   "item": "State modifiers (own states)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "elsewhere",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "D5",
+   "item": "State category, building slots (own)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`production._state_line`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D6",
+   "item": "Cores and claims",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`diplomacy_claims.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D7",
+   "item": "Demilitarised zone",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "D8",
+   "item": "Victory points",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_full.view_occupation`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D9",
+   "item": "Resources per state (own)",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `r_*` (`resource@`), `world_sight._state_row`; save construction view",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_answers_the_resources_a_state_produces"
+   ]
+  },
+  {
+   "id": "D10",
+   "item": "Population / manpower per state",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `pop_k`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog"
+   ]
+  },
+  {
+   "id": "D11",
+   "item": "Infrastructure, railways, hubs",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `infra`, `rail`, `hub`",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_answers_every_building_level_of_a_foreign_state"
+   ]
+  },
+  {
+   "id": "D12",
+   "item": "Supply map: supply per province, hub flow",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "`supply.py` is a rail estimate",
+   "tests": []
+  },
+  {
+   "id": "D13",
+   "item": "Weather: mud, snow, rain, storms, temperature",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_public.weather_view`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D14",
+   "item": "Forts and coastal forts",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `fort`, `cfort`",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_answers_every_building_level_of_a_foreign_state"
+   ]
+  },
+  {
+   "id": "D15",
+   "item": "Air superiority per strategic region (game's figure)",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`airsup.py` estimate",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D16",
+   "item": "Naval dominance per sea region",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`an",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D17",
+   "item": "Sea danger, mines, convoy routes",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "D18",
+   "item": "Radar coverage, AA",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "building levels only",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "D19",
+   "item": "Enemy divisions spotted by recon, radar, allies",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "D20",
+   "item": "Strategic bombing damage on our states",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "daily `bomb` lines (`mod/.../llm_bridge_bombing.txt`), `bomb_alerts.BombWatch` via `responder.line_alerts`; sights `*_d`",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_state_whose_damage_rose_wakes_with_its_name_and_what_is_damaged",
+    "tests/test_829_state_damage.py::test_829_the_responder_wakes_on_a_bomb_line"
+   ]
+  },
+  {
+   "id": "D21",
+   "item": "Resistance and compliance of our occupied states",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `res`, `comp` (controller only)",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_enemy_divisions_deep_behind_the_line_are_unseen"
+   ]
+  },
+  {
+   "id": "D22",
+   "item": "Operative networks per state",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_full.read_networks`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "E1",
+   "item": "Owner, controller, cores",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog"
+   ]
+  },
+  {
+   "id": "E2",
+   "item": "Building levels: factories, dockyards, infra, air base, AA, radar, hub, rail, port, forts",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `civ` ... `port`",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_answers_every_building_level_of_a_foreign_state"
+   ]
+  },
+  {
+   "id": "E3",
+   "item": "Bombing damage to those buildings (damaged levels)",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `civ_d` ... `radar_d` (`damaged_building_level@`), `world_sight._state_row` `damaged`",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_at_any_state_answers_its_bombing_damage"
+   ]
+  },
+  {
+   "id": "E4",
+   "item": "Fallout and nuke damage",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "elsewhere",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "E5",
+   "item": "State modifiers",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "elsewhere",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "E6",
+   "item": "Resistance and compliance of states others occupy",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `res`, `comp` for every state; shown where the controller is not the owner",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_resistance_shows_for_a_state_another_country_occupies"
+   ]
+  },
+  {
+   "id": "E7",
+   "item": "Resources a foreign state produces",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `r_*` (`resource@`)",
+   "tests": [
+    "tests/test_829_state_damage.py::test_829_a_look_answers_the_resources_a_state_produces"
+   ]
+  },
+  {
+   "id": "E8",
+   "item": "State category and building slots of a foreign state",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "E9",
+   "item": "Divisions in a foreign state",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `foe`, `other`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog",
+    "tests/test_496_live_sight.py::test_496_enemy_divisions_deep_behind_the_line_are_unseen"
+   ]
+  },
+  {
+   "id": "E10",
+   "item": "Supply in a foreign state",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "E11",
+   "item": "Weather in a foreign state",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "weather view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "E12",
+   "item": "Victory points of a foreign state",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "map, occupation view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "E13",
+   "item": "Population",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `pop_k`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog"
+   ]
+  },
+  {
+   "id": "E14",
+   "item": "Country intel ledger (army, navy, air, civilian percent)",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "weekly `intelb`, `you/intel.md`, `fog.py`",
+   "tests": [
+    "tests/test_espionage.py::test_the_overview_shows_own_agency_operations_networks_and_ledger"
+   ]
+  },
+  {
+   "id": "E15",
+   "item": "Foreign country numbers at intel level (factories, divisions, manpower, stability, war support)",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`sightc` through `fog.show`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_country_look_fogs_foreign_numbers_through_intel"
+   ]
+  },
+  {
+   "id": "F1",
+   "item": "Own divisions: org, strength, supply, entrenchment, XP, equipment",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`condition.py`, divisions view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F2",
+   "item": "Own divisions weak or low org now",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "sights `own_weak`, `own_org`",
+   "tests": [
+    "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog"
+   ]
+  },
+  {
+   "id": "F3",
+   "item": "Training and deployment queue",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`training_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F4",
+   "item": "Armies, army groups, commanders, orders",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`armies_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F5",
+   "item": "Planning bonus per army",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "`avg_unit_planning_ratio` (unit leader scope)",
+   "tests": []
+  },
+  {
+   "id": "F6",
+   "item": "Average entrenchment, combat progress, acclimatisation per army",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "`avg_unit_entrenchment_ratio`, `avg_combat_status`, `avg_units_acclimation@`",
+   "tests": []
+  },
+  {
+   "id": "F7",
+   "item": "Encirclement and pockets",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`front_alerts` `pocket_forming`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F8",
+   "item": "Battles in progress",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`battles.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F9",
+   "item": "Battle odds, width, tactics, terrain and river penalties",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`frontodds.py` estimate",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F10",
+   "item": "Battle results and casualties per battle",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither)",
+   "tests": [
+    "tests/test_830_battle_lines.py::test_830_own_battles_are_world_news_lines_counted_per_leader"
+   ],
+   "untested": "no enemy, place or casualties: the hooks scope neither"
+  },
+  {
+   "id": "F11",
+   "item": "Retreat, overrun",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "F12",
+   "item": "Railway guns",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "railway_guns view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F13",
+   "item": "Air wings by region and mission, efficiency",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`air_navy.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F14",
+   "item": "Plane losses",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`an",
+   "tests": [
+    "tests/test_744_air_loss_wake.py::test_744_the_chat_news_still_names_each_hour"
+   ],
+   "untested": "the loss text does not say where the planes were lost"
+  },
+  {
+   "id": "F15",
+   "item": "Enemy air missions over us",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`air_page` `enemy_air_mission`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F16",
+   "item": "Aces",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`read_aces`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F17",
+   "item": "Fleets and task forces, missions",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`air_navy.py:792`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F18",
+   "item": "Ships lost",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`an",
+   "tests": [
+    "tests/test_246_sunk.py::test_brief_lines_cover_the_recent_window"
+   ]
+  },
+  {
+   "id": "F19",
+   "item": "Convoys sunk",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`navy_page` `convoy_losses`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F20",
+   "item": "Enemy fleets spotted",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`air_navy` spotted",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F21",
+   "item": "Mines",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "F22",
+   "item": "Trucks have / wanted",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "supply view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F23",
+   "item": "Trains have / wanted",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "stock only",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F24",
+   "item": "Supply hubs, out-of-supply divisions",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "supply view",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "F25",
+   "item": "Convoy use for supply and trade",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G1",
+   "item": "Ruling party, popularities, elections",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_full.read_politics`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G2",
+   "item": "Laws in force",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`read_politics`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G3",
+   "item": "Laws that can be taken, with costs",
+   "sensed": "files",
+   "reaches": "none",
+   "status": "gap",
+   "where": "refusals at order time only",
+   "tests": []
+  },
+  {
+   "id": "G4",
+   "item": "Advisors hired, with traits",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`leader_info.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G5",
+   "item": "Advisors that can be hired, with costs",
+   "sensed": "files",
+   "reaches": "none",
+   "status": "gap",
+   "where": "count only",
+   "tests": []
+  },
+  {
+   "id": "G6",
+   "item": "National spirits, effects, days left",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`spirits.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G7",
+   "item": "Country leader and traits",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`leader_info.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G8",
+   "item": "Balance of power value, range, trend",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "probe, `dlc_page`",
+   "tests": [
+    "tests/test_bop.py::test_the_brief_says_where_the_bar_stands_what_it_does_and_what_moves_it"
+   ]
+  },
+  {
+   "id": "G9",
+   "item": "Country modifier totals (tooltip sums)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G10",
+   "item": "Focus current, progress, days left",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "probe, `decisions.py:847`",
+   "tests": [],
+   "untested": "progress and days left are not asserted in rendered text"
+  },
+  {
+   "id": "G11",
+   "item": "Focus tree, exclusives, bypass, rewards",
+   "sensed": "files",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`focus_info.py`, `focus_bypass.py`",
+   "tests": [
+    "tests/test_focus_info.py::test_focus_view_lists_what_can_start_now_and_drops_closed_branches"
+   ]
+  },
+  {
+   "id": "G12",
+   "item": "Continuous focuses",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "surface probe",
+   "tests": [],
+   "untested": "no continuous focus name or state is asserted"
+  },
+  {
+   "id": "G13",
+   "item": "Decisions available now with cost",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`surface_page.py`",
+   "tests": [
+    "tests/test_surface_probe.py::test_427_page_on_the_mod_fixture_shows_what_the_screens_show"
+   ]
+  },
+  {
+   "id": "G14",
+   "item": "Timed decisions and missions, days left",
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`missions.py`, `dlc_page`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G15",
+   "item": "Research slots and progress",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "probe, `rslots`",
+   "tests": [
+    "tests/test_world_full.py::test_research_slots_points_doctrines_decisions_and_focus"
+   ]
+  },
+  {
+   "id": "G16",
+   "item": "Research days left",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "points only",
+   "tests": []
+  },
+  {
+   "id": "G17",
+   "item": "Research bonuses, doctrines, mastery",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`tech_view.py`, `read_doctrines`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G18",
+   "item": "Officer corps spirits",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G19",
+   "item": "Generals and admirals with traits",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`officer_view.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G20",
+   "item": "Production lines, efficiency, output, licences",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`production.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G21",
+   "item": "Stockpile and equipment needed",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "weekly `equip`",
+   "tests": [
+    "tests/test_observe_lines.py::test_the_brief_says_what_is_short_and_where"
+   ]
+  },
+  {
+   "id": "G22",
+   "item": "Resources produced, imported, exported",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "weekly `res` (six resources)",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G23",
+   "item": "Trade routes, who buys from us",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_file` trade routes",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G24",
+   "item": "International market contracts",
+   "sensed": "save",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`dlc/market.md`, `dlc_page` market",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G25",
+   "item": "MIOs: size, funds, traits",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`mio.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G26",
+   "item": "Special projects, scientists",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`projects_raids.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G27",
+   "item": "Construction queue and progress",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`production.py:152`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G28",
+   "item": "Energy and coal (Gotterdammerung)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G29",
+   "item": "Opinion and its modifiers",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_extras_view.py` opinions",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G30",
+   "item": "Guarantees, NAP, access, lend-lease of any country",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`diplo` lines, world news; save `public` view",
+   "tests": [
+    "tests/test_world_public_visibility.py::test_subjects_pacts_truces_expeditionaries_and_faction_leader",
+    "tests/test_391_world_news.py::test_391_diplo_lines_read_as_started_or_ended"
+   ]
+  },
+  {
+   "id": "G31",
+   "item": "Docking rights, licences, embargoes",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_public.py:45-51`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G32",
+   "item": "Truces",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_public.py:313`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G33",
+   "item": "War goals held and justified",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`diplomacy_claims.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G34",
+   "item": "Justification days left",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not in the save",
+   "tests": []
+  },
+  {
+   "id": "G35",
+   "item": "Puppets, autonomy",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`dlc` autonomy",
+   "tests": [
+    "tests/test_world_public_visibility.py::test_subjects_pacts_truces_expeditionaries_and_faction_leader"
+   ]
+  },
+  {
+   "id": "G36",
+   "item": "Collaboration government",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`dlc/occupation.md`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G37",
+   "item": "Attaches sent and received",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G38",
+   "item": "Wars, participants",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "war ledger",
+   "tests": [
+    "tests/test_371_war_ledger.py::test_371_index_names_every_war_fronts_and_majors_first_and_the_capitulation",
+    "tests/test_446_world_lines.py::test_446_the_ledger_lists_a_third_country_answering_a_call_to_arms"
+   ]
+  },
+  {
+   "id": "G39",
+   "item": "War score and its parts",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_full._war_item`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G40",
+   "item": "Surrender progress, own and enemies",
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`surr`, INDEX strip",
+   "tests": [
+    "tests/test_own_surrender.py::test_the_briefs_show_it_when_there_is_any"
+   ]
+  },
+  {
+   "id": "G41",
+   "item": "Peace conference contents",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`peace.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G42",
+   "item": "Conditional surrender options",
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`surrender.py`",
+   "tests": [
+    "tests/test_394_peace_surrender.py::test_394_c3_view_peace_checks_each_war_from_the_save"
+   ]
+  },
+  {
+   "id": "G43",
+   "item": "Faction members, influence, initiative, goals, rules",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`faction_detail.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G44",
+   "item": "Intel agency, operatives, operations, ciphers",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`espionage.py`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G45",
+   "item": "Occupation laws, resistance, garrisons",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`world_full.py:1184`",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G46",
+   "item": "Government in exile",
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`dlc` exile lines",
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_the_dlc_lines_become_alerts"
+   ]
+  },
+  {
+   "id": "G47",
+   "item": "Statistics: casualties by war and enemy",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "war casualties",
+   "tests": [],
+   "untested": "no test asserts the text the model is shown for this item yet"
+  },
+  {
+   "id": "G48",
+   "item": "Statistics: production and losses compared",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "-",
+   "tests": []
+  },
+  {
+   "id": "G49",
+   "item": "Game rules and difficulty",
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`game_rules_info.py`",
+   "tests": [
+    "tests/test_246_rules_line.py::test_difficulty_and_historical_rule"
+   ]
+  }
+ ]
+}

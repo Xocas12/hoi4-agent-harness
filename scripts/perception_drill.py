@@ -1,0 +1,189 @@
+"""Perception drill: fire each hookable event in a test game through the mod route and check that
+the LLM country was told, with the facts a human sees (docs/perception-coverage.md).
+
+For the rig only, on a scratch game the owner has freed: never on a game a person is playing.
+Nothing here sends a key, a click or a console line. Each drill posts its effect through the
+inbox (``inbox.Inbox``: a mod file the game reloads by itself, docs/inbox.md), waits for the
+game's acknowledgement in game.log, then looks for its expected facts where the model reads them:
+
+* ``log``: the mod line in game.log (the event was sensed at all);
+* ``timeline``: the responder's ``<run_dir>/timeline.jsonl`` marks (alert idents, wake reasons);
+* ``tree``: the world tree folder the prompt's INDEX comes from (``<run_dir>/.../INDEX.md`` and pages).
+
+A row passes when every check it names finds its pattern after the drill was posted. The result
+is one line per row and a JSON file (``--out``), so the coverage table's live column can be
+filled from it.
+
+Usage (on the rig, with the harness running for --tag in a scratch game):
+  python scripts/perception_drill.py --mod-dir <mod> --log <game.log> --run-dir <run> \
+      --tag GER --enemy POL --state 10 --enemy-state 85 [--rows B1,D20] [--dry-run]
+
+``--dry-run`` prints every drill's effect and checks and touches nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Drill:
+    row: str                       # the row of docs/perception-coverage.md
+    what: str
+    effects: tuple[str, ...]       # console-style lines the inbox converts (eval_effect TAG = {...})
+    checks: tuple[tuple[str, str], ...]   # (where, regex) with {tag} {enemy} {state} {enemy_state}
+    wait_s: float = 120.0
+    notes: str = field(default="")
+
+
+DRILLS: tuple[Drill, ...] = (
+    Drill("B1", "war declared on us",
+          ("eval_effect {enemy} = {{ declare_war_on = {{ target = {tag} type = annex_everything }} }}",),
+          (("log", r"LLMB\|v5\|evt\|.*kind=1\b"), ("timeline", r"evt\|1\|{enemy}\|{tag}"))),
+    Drill("B4", "a state of ours taken",
+          ("eval_effect {state} = {{ set_state_controller_to = {enemy} }}",),
+          (("log", r"LLMB\|v5\|ctl\|.*state={state}\b"), ("timeline", r"ctl\|{state}\b|lost"))),
+    Drill("D20", "our state bombed (#829)",
+          ("eval_effect {state} = {{ damage_building = {{ type = industrial_complex damage = 2 }} }}",),
+          (("log", r"LLMB\|v5\|bomb\|tag={tag}\|state={state}\|.*civ_d=[1-9]"),
+           ("timeline", r"bomb\|{state}\|")),
+          notes="damage_building does not set days_since_last_strategic_bombing: if the bomb line "
+                "stays silent, bomb the state with real bombers and drill again"),
+    Drill("E3", "a foreign state's damage in a look (#829)",
+          ("eval_effect {enemy_state} = {{ damage_building = {{ type = arms_factory damage = 1 }} }}",),
+          (("log", r"LLMB\|v5\|sights\|.*state={enemy_state}\|.*mil_d=[1-9]"),),
+          notes="needs a look at the state afterwards: ask the LLM country 'look at state {enemy_state}'"),
+    Drill("B7", "a nuke dropped on our state",
+          ("eval_effect {enemy} = {{ launch_nuke = {{ state = {state} }} }}",),
+          (("log", r"LLMB\|v5\|evt\|.*kind=36"), ("timeline", r"evt\|36\|")),
+          notes="the target state in the alert is the nukes agent's (#818)"),
+    Drill("B9", "a faction join",
+          ("eval_effect {enemy} = {{ add_to_faction = {enemy2} }}",),
+          (("log", r"LLMB\|v5\|(evt|diplo)\|"),)),
+    Drill("B10", "a guarantee",
+          ("eval_effect {enemy} = {{ give_guarantee = {tag} }}",),
+          (("log", r"LLMB\|v5\|diplo\|k=guarantee"),)),
+    Drill("A22", "a war goal justified against us",
+          ("eval_effect {enemy} = {{ create_wargoal = {{ type = annex_everything target = {tag} }} }}",),
+          (("log", r"LLMB\|v5\|"),),
+          notes="create_wargoal skips the justification pulse; the evt 22 line needs a real "
+                "justification, so this row may only show the war goal in the claims view"),
+)
+
+
+def _fill(text: str, values: dict[str, str]) -> str:
+    return text.format(**values)
+
+
+def plan(rows: set[str] | None, values: dict[str, str]) -> list[dict]:
+    out = []
+    for d in DRILLS:
+        if rows and d.row not in rows:
+            continue
+        out.append({"row": d.row, "what": d.what,
+                    "effects": [_fill(e, values) for e in d.effects],
+                    "checks": [(w, _fill(p, values)) for w, p in d.checks],
+                    "wait_s": d.wait_s, "notes": _fill(d.notes, values) if d.notes else ""})
+    return out
+
+
+def _read_from(path: Path, offset: int) -> str:
+    try:
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _tree_text(run_dir: Path, since: float) -> str:
+    parts = []
+    for p in run_dir.rglob("*.md"):
+        try:
+            if p.stat().st_mtime >= since:
+                parts.append(p.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return "\n".join(parts)
+
+
+def run(drills: list[dict], mod_dir: Path, log: Path, run_dir: Path) -> list[dict]:
+    from hoi4_harness.inbox import Inbox
+
+    inbox = Inbox(mod_dir=mod_dir, log_path=log)
+    timeline = run_dir / "timeline.jsonl"
+    results = []
+    for d in drills:
+        started = time.time()
+        offsets = {"log": _size(log), "timeline": _size(timeline)}
+        batches = inbox.post(d["effects"])
+        acked = inbox.wait([b.id for b in batches], timeout=d["wait_s"])
+        found: dict[str, bool] = {}
+        deadline = time.time() + d["wait_s"]
+        while time.time() < deadline:
+            texts = {"log": _read_from(log, offsets["log"]),
+                     "timeline": _read_from(timeline, offsets["timeline"]),
+                     "tree": _tree_text(run_dir, started)}
+            found = {f"{w}:{p}": bool(re.search(p, texts[w])) for w, p in d["checks"]}
+            if all(found.values()):
+                break
+            time.sleep(2.0)
+        results.append({"row": d["row"], "what": d["what"], "acked": acked,
+                        "pass": acked and all(found.values()), "checks": found,
+                        "notes": d["notes"]})
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--mod-dir", type=Path)
+    ap.add_argument("--log", type=Path)
+    ap.add_argument("--run-dir", type=Path)
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--enemy", required=True)
+    ap.add_argument("--enemy2", default="ROM", help="a third country for the faction drill")
+    ap.add_argument("--state", required=True, help="a state the drilled country controls")
+    ap.add_argument("--enemy-state", required=True, help="a state the enemy controls")
+    ap.add_argument("--rows", default="", help="comma list of rows (default: all)")
+    ap.add_argument("--out", type=Path, default=Path("perception-drill.json"))
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    values = {"tag": args.tag.upper(), "enemy": args.enemy.upper(), "enemy2": args.enemy2.upper(),
+              "state": str(args.state), "enemy_state": str(args.enemy_state)}
+    rows = {r.strip().upper() for r in args.rows.split(",") if r.strip()} or None
+    drills = plan(rows, values)
+    if args.dry_run:
+        for d in drills:
+            print(f"{d['row']}: {d['what']}")
+            for e in d["effects"]:
+                print(f"  post: {e}")
+            for w, p in d["checks"]:
+                print(f"  check {w}: {p}")
+            if d["notes"]:
+                print(f"  note: {d['notes']}")
+        return 0
+    if not (args.mod_dir and args.log and args.run_dir):
+        ap.error("--mod-dir, --log and --run-dir are needed unless --dry-run")
+    results = run(drills, args.mod_dir, args.log, args.run_dir)
+    for r in results:
+        print(f"{r['row']}: {'PASS' if r['pass'] else 'FAIL'} {r['what']}"
+              + ("" if r["acked"] else " (the inbox batch was never acknowledged)"))
+    args.out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    return 0 if all(r["pass"] for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
