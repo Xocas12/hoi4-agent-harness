@@ -79,15 +79,23 @@ class Event:
 _LEX = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*"|[{}]')
 
 
+#: ``_Doc(text, strict=EDGES)``: the end-of-file imbalances the game is seen to read (#914).
+EDGES = "edges"
+
+
 class _Doc:
     """One script file's brace structure, found in a single regex pass (comments and strings
     skipped), so blocks and values are looked up by depth instead of scanned character by
     character: the game's 127 event files took 45 s with focus_steer's scanner."""
 
-    def __init__(self, text: str, strict: bool = True):
+    def __init__(self, text: str, strict: bool | str = True):
         """``strict``: unbalanced braces raise (a file we write back must be understood whole);
-        otherwise, as the game reads, a stray ``}`` is skipped and an unclosed block ends at the
-        end of the file (vanilla common/ideas/SOV.txt has one ``{`` too many)."""
+        False: as the game reads, a stray ``}`` is skipped and an unclosed block ends at the
+        end of the file (vanilla common/ideas/SOV.txt has one ``{`` too many). :data:`EDGES`:
+        only the two cases where that reading is not a guess (#914), raising on any other: a
+        stray ``}`` with nothing after it but more of them and comments (vanilla
+        TSR_lingguang_incident_joint_branch.txt), and one top-level block left open at the end
+        of the file (vanilla navy_submarine_doctrines.txt), which the game closes there."""
         self.text = text
         self.close: dict[int, int] = {}
         self.depth_at: dict[int, int] = {}          # open brace -> depth inside it
@@ -95,6 +103,7 @@ class _Doc:
         self.after: list[int] = []                   # depth just after that brace
         self.comments: list[tuple[int, int]] = []
         stack: list[int] = []
+        edges = strict == EDGES
         for m in _LEX.finditer(text):
             tok = m.group()
             if tok == "{":
@@ -102,6 +111,8 @@ class _Doc:
                 self.depth_at[m.start()] = len(stack)
             elif tok == "}":
                 if not stack:
+                    if edges and _COMMENT.sub("", text[m.end():]).strip(" \t\r\n}\ufeff") == "":
+                        continue                     # a stray } at the very end: skipped
                     if strict:
                         raise ValueError("unbalanced braces")
                     continue
@@ -112,7 +123,7 @@ class _Doc:
                 continue
             self.marks.append(m.start())
             self.after.append(len(stack))
-        if stack and strict:
+        if stack and strict and not (edges and len(stack) == 1):
             raise ValueError("unbalanced braces")
         for left in stack:
             self.close[left] = len(text)

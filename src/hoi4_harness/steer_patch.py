@@ -52,7 +52,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .event_steer import _Doc
+from .event_steer import EDGES, _Doc
 
 # --- constants (frozen) ----------------------------------------------------------------------
 
@@ -399,7 +399,7 @@ def with_header(text: str) -> str:
 
 def scan(kind: str, text: str, rel: str = "", first_row: int = 1) -> list[Item]:
     """The items of one file's text, numbered from ``first_row``."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     out = []
     for n, entry in enumerate(_entries(kind, doc)):
         why = _verdict(kind, doc, entry)[0]
@@ -418,7 +418,7 @@ def patch_text(kind: str, text: str, rows: Mapping[str, int] | None = None) -> t
     :data:`DEFAULT_WEIGHT`). Entries are found by id, so it composes with another patcher's
     output (event_steer's option log lines). Returns the text and the number of entries
     gated."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     spec = KIND_SPECS[kind]
     inserts: list[tuple[int, str]] = []
     count = 0
@@ -521,7 +521,7 @@ def _event_scan(index, catalog: Catalog) -> dict[str, frozenset[str]]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key in EVENT_KINDS and (event := doc.value(a + 1, b, "id")):
                 out[event] = frozenset(m.group(1) for m in _TAG3.finditer(text, a, b)
@@ -542,7 +542,7 @@ def _shared_reach(index, catalog: Catalog, roots: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for entry in _entries("focus", doc):
             if entry.parent in ("shared", "joint"):
                 needs = set()
@@ -569,7 +569,7 @@ def _tree_roots(index, catalog: Catalog, tree_ids: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key == "focus_tree" and doc.value(a + 1, b, "id") in tree_ids:
                 for m in re.finditer(r"(?<![A-Za-z0-9_])shared_focus\s*=\s*([A-Za-z0-9_.\-]+)", text[a:b]):
@@ -835,10 +835,12 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     ``mb_ops.install_live``, under the same install lock, and before the game starts (the game
     reads these files at launch).
 
-    A file at a copy's path that another patcher wrote (event_steer's event copies, focus_steer's
-    tree) is left alone and named in ``refused``: two whole-file copies of one path cannot both
-    load, so the owner of that path must compose with :func:`patch_text` instead. A copy of ours
-    the new install does not produce (another set of tags, a changed playset) is removed."""
+    A file at a copy's path that another patcher wrote is left alone: two whole-file copies of
+    one path cannot both load, so the owner of that path composes with :func:`patch_text`.
+    ``events/*.txt`` is event_steer's (its copies carry these gates, ``event_steer.compose``);
+    such a copy is named in ``refused`` only when it lacks a gate this copy would have (#910).
+    A copy of ours the new install does not produce (another set of tags, a changed playset) is
+    removed."""
     tags = [str(t).upper() for t in tags]
     root = Path(mod_dir)
     files = generate_files(index, tags, kinds, refused=refused, plans=plans)
@@ -846,9 +848,11 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     for rel, text in files.items():
         path = root / rel
         if path.exists() and not owned(path):
-            if refused is not None:
-                refused.append(f"steer_patch: {rel} is another patcher's copy; it was left alone "
-                               "and its weights do not answer to wants")
+            missing = missing_gates(path, text)
+            if missing and refused is not None:
+                refused.append(f"steer_patch: {rel} is another patcher's copy without {missing} of "
+                               "its gates; it was left alone and those weights do not answer to "
+                               "wants until its owner composes it again")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="") as handle:
@@ -862,6 +866,20 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     bind_index(index)
     mark_installed(mod_dir)
     return written
+
+
+_GATE_VAR = re.compile(rf"\b{VAR_PREFIX}[a-z_]+?_\d+\b")
+
+
+def missing_gates(path: Path, text: str) -> int:
+    """How many of the gate variables in ``text`` (the copy this module would write) the file at
+    ``path`` does not carry; every one when it cannot be read (#910)."""
+    wanted = set(_GATE_VAR.findall(text))
+    try:
+        have = set(_GATE_VAR.findall(Path(path).read_text(encoding="utf-8-sig", errors="replace")))
+    except OSError:
+        return len(wanted) or 1
+    return len(wanted - have)
 
 
 def owned(path: Path) -> bool:
