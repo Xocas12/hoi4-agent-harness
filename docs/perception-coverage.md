@@ -56,7 +56,6 @@ run yet.
 
 | Item | Owner |
 |---|---|
-| Where a nuke landed, on whom, what it destroyed (`on_nuke_drop` logs only the dropper: `mod/.../llm_bridge_on_actions.txt:360`, `perception.py:938`) | nukes agent (#818, PR #821) |
 | Save reader speed (`adapters/savegame.py`, `world_public.py`, `world_full.py`, `WorldFile` build/render) | save-reader agent |
 | Chat reply speed | chat agent (#816, PR #820) |
 | Responder startup speed | startup agent |
@@ -144,7 +143,7 @@ run yet.
 | B4 | State lost / taken (ours, interest tags) | live | wake | `ctl` lines `perception.py:620-805` | covered |
 | B5 | Core state lost | live | wake | evt 27 urgent | covered |
 | B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | covered |
-| B7 | Nuclear bomb dropped | live | wake | evt 36, no target state | elsewhere (nukes agent) |
+| B7 | Nuclear bomb dropped | live | wake | `perception._event` evt 36 with dropper, state, owner, controller (`nuclear.py`, #818): urgent on us or an ally, wake in our wars or by an ally, a note and a World news line between others (#937) | covered (#818, #937) |
 | B8 | Peace conference opens / ends | live | push | evt 34/35/39, world news; contents save only (`peace.py`) | partial |
 | B9 | Annexed, puppeted, faction joined / left / created | live | wake | evt 23/24/25, `diplo` lines | covered |
 | B10 | Guarantee, NAP, access, lend-lease made | live | push | `mod/.../llm_bridge_world.txt:214-327`, world news | covered |
@@ -225,7 +224,7 @@ run yet.
 | E1 | Owner, controller, cores | live | pull | sights | covered |
 | E2 | Building levels: factories, dockyards, infra, air base, AA, radar, hub, rail, port, forts | live | pull | sights `civ` ... `port` | covered |
 | E3 | Bombing damage to those buildings (damaged levels) | live | pull | sights `civ_d` ... `radar_d` (`damaged_building_level@`), `world_sight._state_row` `damaged` | covered (#829) |
-| E4 | Fallout and nuke damage | none | none | - | elsewhere (nukes) |
+| E4 | Fallout and nuke damage | save | pull | what a bomb does (`nuclear.EFFECT`, in the alert text) and the states struck, read from the save on the nuclear page (#818); fallout days per state are a state modifier in view `state` (#824) | partial: the damage is the game's rule, not the per-state figures |
 | E5 | State modifiers | save | pull | `state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line | partial: from the save, up to a month old (#824) |
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
@@ -349,15 +348,15 @@ units, G 49 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 67 | 18 | 35 | 14 | 0 |
-| B Notifications | 30 | 20 | 9 | 0 | 1 |
+| B Notifications | 30 | 21 | 9 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 22 | 8 | 12 | 2 | 0 |
-| E Foreign states | 15 | 9 | 4 | 1 | 1 |
+| E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
 | G Screens | 49 | 17 | 31 | 1 | 0 |
-| **All** | **225** | **88** | **115** | **20** | **2** |
+| **All** | **225** | **89** | **116** | **20** | **0** |
 
-Sensed at all: 207 of 225. Reaching the model at all: 206. Pushed or waking: 102.
+Sensed at all: 208 of 225. Reaching the model at all: 207. Pushed or waking: 102.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
