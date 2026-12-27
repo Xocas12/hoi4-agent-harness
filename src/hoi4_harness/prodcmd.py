@@ -55,14 +55,19 @@ def whole(text: str) -> bool:
     mid-write ends anywhere else, or with braces still open."""
     if text.count("{") != text.count("}"):
         return False
-    end = text.rstrip()
-    if end.endswith("}"):
+    # Where the text ends without its trailing white space: found from its end, where
+    # ``text.rstrip()`` made a copy of the whole text to drop a line break (150 MB for a 1941
+    # save, #973).
+    end = len(text)
+    while end and text[end - 1].isspace():
+        end -= 1
+    if text.endswith("}", 0, end):
         return True
     # The checksum line is the save's last line, so it starts at the last line break (or the
     # text is that line alone). Looked for from there: from the text's first character the
     # pattern was tried at each of a 75 MB save's four million lines, 2 to 2.8 s for every
     # save read by the production ledger, the production route and the desk (#637).
-    return _CHECKSUM.search(end, max(end.rfind("\n"), 0)) is not None
+    return _CHECKSUM.search(text, max(text.rfind("\n", 0, end), 0), end) is not None
 
 
 class NotNow(RuntimeError):

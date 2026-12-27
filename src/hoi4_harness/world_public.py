@@ -1562,6 +1562,14 @@ class WorldWatch:
             path, world = self._path, self._world
         return self._make_context(path, world)
 
+    def context(self):
+        """A plugin context (hooks.ViewContext) over the save this watch holds, for a reader
+        outside the watch that would otherwise read the file again (the production ledger,
+        #973). Its text and the key that names it (``save_key``) are taken together and stay
+        that save's whatever the watch reads next; ``save_key`` is None before a save was
+        read."""
+        return self._context()
+
     def news(self) -> list[str]:
         with self._lock:
             out, self._news = self._news, []

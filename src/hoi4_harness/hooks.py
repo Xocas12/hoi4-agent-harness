@@ -66,6 +66,8 @@ PLUGINS: tuple[str, ...] = (
     "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
     "party_watch",         # other countries' party popularity and elections, live (G1)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
+    "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
+    "strategic_locations", # the map's strategic locations (D23)
     "state_facts",         # state category, building slots, demilitarised zones (#939)
     "production_templates",  # production lines no division template uses (#963)
     "focus_stall",         # a focus that stops progressing, live (#964)

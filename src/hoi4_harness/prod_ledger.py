@@ -60,6 +60,14 @@ PAGE_SHORT = 6
 EMPTY = 1.0
 #: Seconds between looks for a new save while the game runs.
 SAVE_POLL_S = 60.0
+#: Seconds between looks while the newest save is one the sight's watch has not read yet (#973):
+#: a look is a few file heads and no read, and the watch reads a save within seconds of it.
+WATCH_POLL_S = 5.0
+#: How long a save is left to the watch before the ledger reads it itself (a watch that cannot
+#: read it, or that has stopped), counted from when the ledger first saw it.
+WATCH_WAIT_S = 180.0
+#: Saves waited for at most (the game overwrites its autosave once a game month).
+WAITING_KEPT = 8
 #: A log date this many days before the newest one read is a save loaded: later months are dropped.
 RELOAD_DAYS = 1
 #: Notes kept per order (route reports, carried late, waits).
@@ -206,6 +214,45 @@ def lines_from(industry) -> dict:
             "totals": {k: {"active": v[0], "requested": v[1]} for k, v in totals.items()}}
 
 
+def watched(sight, tag: str) -> tuple | None:
+    """What a ledger of ``tag`` takes from the sight's watch in place of its own read of the
+    save (#973): ``(key, read)``. ``key`` names the file version the watch's save is, as
+    ``(path, mtime, size)``, and is None while the watch holds none or is in the middle of a
+    read. ``read()`` is the industry of ``tag`` in that save, the very one the country's own
+    line was made from in the watch's pass (industry_save.from_context), or None for a save
+    the ledger's own read leaves (not text, or not whole by prodcmd.whole).
+
+    None when the sight has no watch reading the save folder for this country: the ledger
+    then reads the newest save itself, as it always did.
+
+    The ledger's own read decoded the file a second time and parsed three of its blocks whole
+    on a text with no index: 3.8 s of the responder's CPU for a 1941 save, for every save."""
+    watch = getattr(sight, "watch", None)
+    context = getattr(watch, "context", None)
+    if context is None or not getattr(watch, "polling", False):
+        return None
+    if str(getattr(watch, "me", "") or "").upper() != str(tag).upper():
+        return None
+    seen = getattr(watch, "save_key", None)
+    ctx = context()
+    key = getattr(ctx, "save_key", None)
+    # the key of the bytes the context reads is set before the pass publishes the save: until
+    # the two agree the watch is still reading it, and its industry is the pass's to read
+    if not seen or not key or tuple(key) != tuple(seen) or not getattr(ctx, "save_path", None):
+        return None, None
+
+    def read():
+        from . import industry_save
+        from .prodcmd import whole
+
+        text = ctx.text()
+        if not text.startswith("HOI4txt") or not whole(text):
+            return None
+        return industry_save.from_context(ctx)
+
+    return tuple(key), read
+
+
 def newest_save(sight, game_date: str | None) -> Path | None:
     """The newest text save of this campaign (world.newest_save) in the sight's save folder."""
     folder = getattr(getattr(sight, "watch", None), "save_dir", None)
@@ -247,15 +294,19 @@ class Ledger:
     """One country's production record. ``feed(lines)`` takes game.log lines and returns the
     alerts they raise; ``read_orders()`` tails the session's deliver.jsonl and decisions.jsonl;
     ``observe(industry)`` takes a save; ``poll()`` looks for a new save (``save_fn``) on a thread.
+    ``held_fn`` (:func:`watched`) is the save the sight's watch has read: with one, the ledger
+    takes that read and makes none of its own (#973).
     Every public call takes the lock; the file is written after each change of substance."""
 
     def __init__(self, tag: str, run_dir: Path | None = None, *, tree_dir: Path | None = None,
                  save_fn: Callable[[], Path | None] | None = None, log=None,
-                 clock: Callable[[], float] | None = time.time, persist: bool = True):
+                 clock: Callable[[], float] | None = time.time, persist: bool = True,
+                 held_fn: Callable[[], tuple | None] | None = None):
         self.tag = tag.upper()
         self.run_dir = Path(run_dir) if run_dir else None
         self.tree_dir = Path(tree_dir) if tree_dir else None
         self.save_fn = save_fn
+        self.held_fn = held_fn
         self._log = log or (lambda message: None)
         self.clock = clock
         self.persist = persist and self.run_dir is not None
@@ -274,6 +325,8 @@ class Ledger:
         self.stamps: list[tuple[float, str]] = []   # (wall ts, game date): dates for rows with ts only
         self._save_key = None
         self._save_at = float("-inf")
+        #: file version -> when poll first saw it as the newest, for the ones left to the watch
+        self._waiting: dict[tuple, float] = {}
         self._save_thread: threading.Thread | None = None
         self._ready: list[alerts_mod.Alert] = []
         #: rule id -> the production targets the launch plan baked into it (:meth:`launch`)
@@ -409,6 +462,7 @@ class Ledger:
         self.alerted = {k: v for k, v in self.alerted.items() if v <= day}
         self.res = {k: v for k, v in self.res.items() if v.get("date", "") <= day}
         self._save_key = None
+        self._waiting = {}
 
     def _close_month(self, day: str) -> list[alerts_mod.Alert]:
         """A month begins: the newest equip and res lines are its sample; the fill thresholds
@@ -664,15 +718,31 @@ class Ledger:
             return []
         return self.observe(industry_save.read(text, self.tag))
 
+    def _held(self) -> tuple | None:
+        if self.held_fn is None:
+            return None
+        try:
+            return self.held_fn()
+        except Exception:  # noqa: BLE001 - a sight that cannot say: the save is read here
+            return None
+
     def poll(self) -> list[alerts_mod.Alert]:
         """Look for a new save at most every SAVE_POLL_S; a new one is read on a thread (a 70 MB
-        save takes seconds). The alerts of a read that finished since the last poll."""
+        save takes seconds). The alerts of a read that finished since the last poll.
+
+        With a watch reading the save folder for this country (``held_fn``, #973) the save is
+        not read here: the watch reads every save, and the ledger takes the industry its pass
+        read. Which save is still ``save_fn``'s to say. One the watch has not read yet is
+        looked for again WATCH_POLL_S later; it is read here only when the watch has still not
+        read it WATCH_WAIT_S after the ledger first saw it. A watch that is a save behind at
+        every look still gives the ledger each save it looked for, one look late."""
         with self.lock:
             out, self._ready = self._ready, []
         if self.save_fn is None or self.clock is None:
             return out
         now = time.monotonic()
-        if now - self._save_at < SAVE_POLL_S or (self._save_thread and self._save_thread.is_alive()):
+        every = WATCH_POLL_S if self._waiting else SAVE_POLL_S
+        if now - self._save_at < every or (self._save_thread and self._save_thread.is_alive()):
             return out
         self._save_at = now
         try:
@@ -682,14 +752,38 @@ class Ledger:
             return out
         if path is None or stat is None:
             return out
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        key = (str(path), stat.st_mtime, stat.st_size)
         if key == self._save_key:
+            self._waiting = {}
             return out
+        held = self._held()
+        read = None
+        if held is not None:
+            mark, read = held
+            if key not in self._waiting:
+                self._waiting[key] = now
+                for old in sorted(self._waiting, key=self._waiting.get)[:-WAITING_KEPT]:
+                    del self._waiting[old]
+            if mark is not None and mark in self._waiting and mark != self._save_key:
+                # a save this ledger looked for, and the watch has read it
+                since = self._waiting[mark]
+                self._waiting = {k: t for k, t in self._waiting.items() if t > since}
+                key = mark
+            elif now - min(self._waiting.values()) < WATCH_WAIT_S:
+                return out                  # the watch's to read: looked for again soon
+            else:
+                read = None                 # the watch has not read it in all that time
+        if read is None:
+            self._waiting = {}
         self._save_key = key
 
         def work():
             try:
-                found = self.observe_file(Path(path))
+                if read is None:
+                    found = self.observe_file(Path(path))
+                else:
+                    industry = read()
+                    found = self.observe(industry) if industry is not None else []
                 with self.lock:
                     self._ready = self._ready + found
             except Exception as exc:  # noqa: BLE001 - a save that cannot be read is skipped

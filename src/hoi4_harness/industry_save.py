@@ -32,6 +32,9 @@ from . import hooks
 
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|[<>]=?|=|[^\s{}="<>]+')
 _BRACE = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]')
+#: The first line of an entry of a container at the save's root: one tab, its key, its ``{``.
+_ENTRY = re.compile(r'\t([^\s{}="<>]+)=\{')
+_BLANK = re.compile(r"\s*")
 
 #: A parsed block: ``(key, value)`` pairs in file order (a bare value has key None), so repeated
 #: keys (``military_lines``) are all kept.
@@ -124,6 +127,39 @@ def close(text: str, open_at: int) -> int:
     return len(text)
 
 
+def entries(text: str, block: tuple[int, int]) -> list[tuple[str, int, int]] | None:
+    """The entries of a container at the save's root (``block``: where its two braces are), in
+    file order: ``(key, where its { is, where its } is)``. ``parse`` of the block is these and
+    nothing else, each as ``(key, parse of its body)``, so a reader that wants a few of them, or
+    that has read an entry with this very text before, need not parse the rest: ``equipments``,
+    ``states`` and ``provinces`` are 15 MB of a 1941 save, and parsing the three whole was a
+    second of every save's read.
+
+    None when that cannot be said for certain: the text has no index of its braces
+    (adapters.saveindex), or the block holds anything besides such entries and the white space
+    between them (a bare value, ``key=value``, a key in quotes, an entry that does not start its
+    line). The caller then parses the block whole, as before."""
+    from .adapters import savegame as sg
+
+    open_at, close_at = block
+    found = sg.line_matches(text, _ENTRY, "\t", open_at + 1, close_at)
+    if found is None:
+        return None
+    ends = sg.brace_closes(text, [m.end() - 1 for m in found])
+    if ends is None:
+        return None
+    out: list[tuple[str, int, int]] = []
+    at = open_at + 1
+    for m, end in zip(found, ends, strict=True):
+        if m.start() < at:
+            continue                         # a line one tab in, inside the entry before it
+        if end >= close_at or _BLANK.fullmatch(text, at, m.start()) is None:
+            return None
+        out.append((m.group(1), m.end() - 1, end))
+        at = end + 1
+    return out if _BLANK.fullmatch(text, at, close_at) is not None else None
+
+
 def find(text: str, key: str, indent: int, start: int = 0, end: int | None = None) -> tuple[int, int] | None:
     """``key={`` at the start of a line with ``indent`` tabs, in ``[start, end)``: (open, close)."""
     from .adapters import savegame as sg
@@ -175,6 +211,85 @@ _CACHE: dict[tuple, Industry] = hooks.per_save({}, lambda key: key[0])
 _DATE = re.compile(r'(?m)^date="?([0-9.]+)')
 _COUNTRIES_LINE = re.compile(r"(?m)^countries=\{")
 _COUNTRIES_BODY = re.compile(r"countries=\{")
+#: What an entry of ``equipments`` and of ``provinces`` read as, by the entry's own text: those
+#: of the save read last. A design does not change once it is made and a province's buildings
+#: seldom do, so the next save's read parses the entries that are new. Each read puts in a
+#: dict of its own; none is changed once it is here.
+_SEEN: dict[str, dict] = {"designs": {}, "buildings": {}}
+_UNSEEN = object()
+
+
+def _design(body) -> tuple[str, str, str] | None:
+    ident = ref(get(body, "id"))
+    if not ident:
+        return None
+    return ident, str(get(body, "name", "") or ""), str(get(body, "creator", "") or "")
+
+
+def _designs(text: str, block: tuple[int, int], out: Industry) -> None:
+    spans = entries(text, block)
+    if spans is None:
+        for kind, body in parse(text, block[0] + 1, block[1]):
+            if isinstance(body, list) and (found := _design(body)):
+                out.designs[found[0]] = (kind or "", found[1], found[2])
+        return
+    seen, now = _SEEN["designs"], {}
+    for kind, brace, end in spans:
+        body = text[brace:end + 1]
+        found = seen.get(body, _UNSEEN)
+        if found is _UNSEEN:
+            found = _design(parse(text, brace + 1, end))
+        now[body] = found
+        if found:
+            out.designs[found[0]] = (kind, found[1], found[2])
+    _SEEN["designs"] = now
+
+
+def _states(text: str, block: tuple[int, int], tag: str, out: Industry) -> None:
+    # A value that is a block reads as a list and is compared as its text, "[...]": a tag
+    # with a bracket in it could be one, so only a tag without is looked for in the text.
+    spans = entries(text, block) if "[" not in tag else None
+    if spans is None:
+        states = parse(text, block[0] + 1, block[1])
+    else:
+        # the state of an owner or a controller names it: the others are not parsed
+        states = [(ident, parse(text, brace + 1, end)) for ident, brace, end in spans
+                  if text.find(tag, brace, end) >= 0]
+    for ident, body in states:
+        if not isinstance(body, list):
+            continue
+        owner = str(get(body, "owner", ""))
+        controller = str(get(body, "controller", "") or owner)
+        if tag in (owner, controller):
+            out.states[str(ident)] = body
+
+
+def _levels(body) -> dict:
+    buildings = get(body, "buildings")
+    if not isinstance(buildings, list):
+        return {}
+    return {k: int(num(get(v, "level"))) for k, v in buildings if isinstance(v, list)}
+
+
+def _buildings(text: str, block: tuple[int, int], out: Industry) -> None:
+    spans = entries(text, block)
+    if spans is None:
+        for ident, body in parse(text, block[0] + 1, block[1]):
+            if levels := _levels(body):
+                out.province_buildings[str(ident)] = levels
+        return
+    seen, now = _SEEN["buildings"], {}
+    for ident, brace, end in spans:
+        if text.find("buildings", brace, end) < 0:
+            continue                         # no key of that name: nothing to read
+        body = text[brace:end + 1]
+        levels = seen.get(body)
+        if levels is None:
+            levels = _levels(parse(text, brace + 1, end))
+        now[body] = levels
+        if levels:
+            out.province_buildings[ident] = dict(levels)
+    _SEEN["buildings"] = now
 
 
 def read(text: str, tag: str, key: tuple | None = None) -> Industry:
@@ -197,29 +312,13 @@ def read(text: str, tag: str, key: tuple | None = None) -> Industry:
             _country(text, own, out)
     equipments = find(text, "equipments", 0)
     if equipments is not None:
-        for kind, body in parse(text, equipments[0] + 1, equipments[1]):
-            if isinstance(body, list):
-                ident = ref(get(body, "id"))
-                if ident:
-                    out.designs[ident] = (kind or "", str(get(body, "name", "") or ""),
-                                          str(get(body, "creator", "") or ""))
+        _designs(text, equipments, out)
     states = find(text, "states", 0)
     if states is not None:
-        for ident, body in parse(text, states[0] + 1, states[1]):
-            if not isinstance(body, list):
-                continue
-            owner = str(get(body, "owner", ""))
-            controller = str(get(body, "controller", "") or owner)
-            if tag in (owner, controller):
-                out.states[str(ident)] = body
+        _states(text, states, tag, out)
     provinces = find(text, "provinces", 0)
     if provinces is not None:
-        for ident, body in parse(text, provinces[0] + 1, provinces[1]):
-            buildings = get(body, "buildings")
-            if isinstance(buildings, list):
-                levels = {k: int(num(get(v, "level"))) for k, v in buildings if isinstance(v, list)}
-                if levels:
-                    out.province_buildings[str(ident)] = levels
+        _buildings(text, provinces, out)
     pos = text.find("owned_license={")
     while pos >= 0:
         end = close(text, pos + len("owned_license="))

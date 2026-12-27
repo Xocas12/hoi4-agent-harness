@@ -443,9 +443,60 @@ over the whole save or over everything the process holds:
   sequence lies across two pieces): the same text and the same index, with the lock let go
   between the pieces.
 
-What is left of that kind is in #957's table: the three block parses of `industry_save`, and
-`war_opponents`, `leader_skills` and `losses.read`, which the save worker (#930) takes out of
-the responder with the rest of the own country's read.
+What is left of that kind is in #957's table: `war_opponents`, `leader_skills` and
+`losses.read`, which the save worker (#930) takes out of the responder with the rest of the own
+country's read, and the three block parses of `industry_save`, which are gone (below).
+
+### The responder's own part of a save pass (#962)
+
+With the worker on, what the responder still does itself for a new save is the watch's own
+part of the pass: the government hooks and the pages of the tree that read the save's text.
+Three readers were most of it, and each now gives the result it gave with less work:
+
+- **The industry of the own country** (`industry_save.read`) parsed the `equipments`, `states`
+  and `provinces` blocks whole, 15 MB of a 1941 save, to keep the designs' names, the own
+  states and the buildings; the parse of `equipments` was the longest single call left in the
+  pass. The blocks are containers of entries, and the save's brace index names them without a
+  parse (`industry_save.entries`). A state that does not name the country is not parsed; a
+  design or a province whose text was read in the save before is not parsed again (a design
+  does not change once made, a province's buildings seldom do). When the entries cannot be
+  named for certain (no index, or anything in the block besides entries one tab in) the block
+  is parsed whole, as before.
+- **The peace page's facts** (`peace.read_save`) stepped through each war a character at a time
+  and ran four searches of the whole text through the patterns' own search. A block is now cut
+  by a count from brace to brace, and a pattern whose every match begins with a fixed string is
+  tried only where `str.find` finds that string (`peace._from`).
+- **Which lines begin with an indentation** (`saveindex.Index.lines`) was worked out for each
+  text of a save, and a responder holds two (the readers', CRLF made LF, and the plugin
+  views', CRLF kept). The bytes say which lines they are, so an index and its twin work it out
+  once between them.
+
+### The production ledger takes the watch's read (#973)
+
+Every responder keeps a production ledger (`prod_ledger.Ledger`, #570), and the ledger read each
+new save itself, on a thread of the responder: the file decoded a second time in one piece, and
+`industry_save.read` on a text with no index of its braces, so the three blocks were parsed
+whole. 4.4 s of the responder's CPU for a 1941 save and stretches of up to 1.2 s in which no
+other thread ran, for every save. No replay showed it, because the replays drive a sight and
+its looks and no `Responder`.
+
+The watch of the same responder has read that save by then, and its pass has read the
+country's industry from it for the government header (`production.industry_line`). So with a
+watch reading the save folder for the ledger's country (`prod_ledger.watched`, given to the
+ledger as `held_fn`) the ledger takes that industry and reads no file: 0.2 s, most of it
+`prodcmd.whole`'s two counts over the text.
+
+- Which save the ledger wants is still its own `save_fn`'s to say (`world.newest_save` with the
+  game's date), so a save of another campaign or of a timeline the game has left is not taken
+  because the watch happens to hold it.
+- A save the watch has not read yet is looked for again 5 s later (`WATCH_POLL_S`): a look is a
+  few file heads and no read. A watch that is one save behind at every look still gives the
+  ledger each save it looked for, one look late.
+- A save the watch has still not read 180 s after the ledger first saw it (`WATCH_WAIT_S`: a
+  watch that cannot read it, or has stopped) is read by the ledger itself, as before. So is
+  every save when the sight has no watch reading the folder, or the watch is another country's.
+- A save the ledger's own read left (not text, or not whole by `prodcmd.whole`) is left on
+  this path too.
 
 ## Rehearsal 9 check
 

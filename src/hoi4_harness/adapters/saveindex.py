@@ -112,7 +112,7 @@ class Index:
 
     __slots__ = ("pos", "raw", "mate", "opens", "level", "quotes", "count", "line_raw",
                  "line_text", "source", "_lines", "origin", "crlf", "multibyte", "quote_raw",
-                 "returns", "continued", "_twin", "__weakref__")
+                 "returns", "continued", "_twin", "_picked", "__weakref__")
 
     def __init__(self, pos, raw, mate, opens, level, quotes, line_raw, line_text, source):
         self.pos, self.raw, self.mate, self.opens = pos, raw, mate, opens
@@ -120,6 +120,11 @@ class Index:
         self.count = int(pos.size)
         self.line_raw, self.line_text, self.source = line_raw, line_text, source
         self._lines: dict = {}
+        #: indentation -> the numbers of the lines that begin with it (lines()). The bytes say
+        #: which they are, so an index and its twin share this: the plugin views' text and the
+        #: readers' text of one save each asked for the same indentations, a tenth of a second
+        #: of numpy apiece over five million lines.
+        self._picked: dict = {}
         #: The bytes this is the index of, and which text of them ``pos``, ``quotes`` and
         #: ``line_text`` are offsets in: the one with every CRLF made LF (``crlf``), decoded as
         #: UTF-8 (``multibyte``).
@@ -155,6 +160,7 @@ class Index:
                          in_text(self.quote_raw), self.line_raw, in_text(self.line_raw), self.source)
             held.origin, held.crlf, held.multibyte = self.origin, crlf, self.multibyte
             held.quote_raw, held.returns, held.continued = self.quote_raw, self.returns, self.continued
+            held._picked = self._picked
             held._twin = weakref.ref(self)
             self._twin = held
         return held
@@ -167,17 +173,20 @@ class Index:
         per indentation."""
         held = self._lines.get(indent)
         if held is None:
-            source, size = self.source, int(self.source.size)
-            keep = np.ones(self.line_raw.size, dtype=np.bool_)
-            for offset, byte in enumerate(indent.encode("ascii")):
-                at = self.line_raw + offset
+            picked = self._picked.get(indent)
+            if picked is None:
+                source, size = self.source, int(self.source.size)
+                keep = np.ones(self.line_raw.size, dtype=np.bool_)
+                for offset, byte in enumerate(indent.encode("ascii")):
+                    at = self.line_raw + offset
+                    keep &= at < size
+                    keep &= source[np.minimum(at, size - 1)] == byte
+                at = self.line_raw + len(indent)
                 keep &= at < size
-                keep &= source[np.minimum(at, size - 1)] == byte
-            at = self.line_raw + len(indent)
-            keep &= at < size
-            after = source[np.minimum(at, size - 1)]
-            keep &= (after != 0x09) & (after != 0x20)
-            held = self._lines[indent] = self.line_text[keep]
+                after = source[np.minimum(at, size - 1)]
+                keep &= (after != 0x09) & (after != 0x20)
+                picked = self._picked[indent] = np.flatnonzero(keep).astype(np.int32)
+            held = self._lines[indent] = self.line_text[picked]
         return held
 
     def lines_between(self, indent: str, start: int, end: int) -> list[int]:
@@ -213,6 +222,22 @@ class Index:
         if not self.opens[k]:
             return UNSURE                    # a closer first: the scan counts it its own way
         return int(self.pos[int(self.mate[k])]) + 1
+
+    def closes(self, opens: list[int]) -> list[int] | None:
+        """For each text offset of ``opens`` (ascending), where the ``}`` is that closes the
+        ``{`` there: one lookup for all of them, where one each is a step of numpy apiece.
+        None when one of them is not a ``{`` this index knows."""
+        if not opens:
+            return []
+        if opens[-1] > 2147483647:
+            return None
+        at = np.asarray(opens, dtype=np.int32)
+        k = self.pos.searchsorted(at)
+        if int(k.max()) >= self.count:
+            return None
+        if not bool(np.array_equal(self.pos[k], at)) or not bool(self.opens[k].all()):
+            return None
+        return self.pos[self.mate[k]].tolist()
 
     def raw_close(self, raw_open: int) -> int:
         """The byte offset of the ``}`` closing the ``{`` at byte offset ``raw_open``, -1 when
@@ -437,6 +462,9 @@ def export(index: Index) -> dict:
     (save_worker, #930): its arrays and how the text was decoded. Not the bytes."""
     out = {name: getattr(index, name) for name in _PARTS}
     out["crlf"], out["multibyte"] = bool(index.crlf), bool(index.multibyte)
+    # which lines begin with the indentations asked for so far (#962): the process that takes
+    # the index asks for the same ones, a tenth of a second each to work out again
+    out["picked"] = dict(index._picked)
     return out
 
 
@@ -464,6 +492,13 @@ def install(data: bytes, parts: dict) -> Index | None:
         index.origin, index.crlf, index.multibyte = data, bool(parts["crlf"]), bool(parts["multibyte"])
         index.quote_raw, index.returns = arrays["quote_raw"], arrays["returns"]
         index.continued = arrays["continued"]
+        picked = parts.get("picked")
+        lines = int(arrays["line_raw"].size)
+        for indent, rows in (picked.items() if isinstance(picked, dict) else ()):
+            # line numbers, ascending; anything else is left out and worked out here
+            if (isinstance(indent, str) and isinstance(rows, np.ndarray) and rows.dtype == np.int32
+                    and rows.ndim == 1 and (not rows.size or (int(rows[0]) >= 0 and int(rows[-1]) < lines))):
+                index._picked[indent] = rows
     except Exception:  # noqa: BLE001 - parts that cannot be read: no index is taken
         return None
     with _LOCK:

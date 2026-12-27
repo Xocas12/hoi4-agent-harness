@@ -1562,11 +1562,14 @@
   {
    "id": "D23",
    "item": "Strategic locations: the province icon and the building limits they raise",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "files",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`strategic_locations.py` view `strategic_locations`: each location (natural harbour, defensive chokepoint, defensible coastline, favourable approach) with its province, state and the max building levels it raises, from `common/strategic_locations` and the states' `strategic_province_location` in `history/states` (24 in 15 states in 1.20; no vanilla event or focus adds one later, so the files are the map); the icon is on every province, so no fog applies; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_d23_strategic_locations.py::test_d23_the_view_names_each_location_its_province_state_and_the_limits_it_raises",
+    "tests/test_d23_strategic_locations.py::test_d23_one_state_and_a_state_without_any"
+   ]
   },
   {
    "id": "D24",
@@ -2015,7 +2018,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: view `air_missions` has wings, missions and an estimated superiority band, no results (`strategicairview.gui air_combat_damage_received`, `AIR_VIEW_DAMAGE_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route built: no trigger or variable reads a strategic region's air results (the STRATEGIC_REGION scope has only hidden_trigger and meta_trigger); the save keeps them per country under `strategic_air.<TAG>.history.<region>.history_queue` as unlabelled 89-number records, monthly (12) and yearly (5) only, while the screen shows the last sortie and the last day; decoding the 89 fields against `AIR_VIEW_DAMAGE_*` needs a rig comparison with the strategic air view, and guessed fields would show the model wrong numbers; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2053,26 +2056,31 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: no trigger reads an active ability (`has_ability` is an unlocked one: vanilla's own `allowed = { has_ability = siege_artillery }`, common/abilities/generic_leader_abilities.txt:168), no variable counts them, and the save keeps no ability state on a unit leader (no `abilit*` key in the 1944-12 rig save); only a command-DLL memory read would see them; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
    "id": "F31",
    "item": "Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`naval_hq.py` view `naval_headquarters`: our headquarters from `naval_headquarter_status` (province, state, region), the admiral (`air_navy.read_admirals`), the task forces whose `naval_headquarter` names it, and the reach (its region and two rings, NAVAL_HEADQUARTER_ADJACENCY = 2); another country's roster refused; A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f31_the_roster_names_where_the_headquarters_stands_its_admiral_and_its_task_forces",
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f31_another_country_is_refused"
+   ]
   },
   {
    "id": "F32",
    "item": "Ship repair queue and repair priority",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`naval_hq.py` view `ship_repairs`: each naval base's dockyard repair priority (NAVY_DOCKYARD_REPAIR_POLICY_0..3; a base the save writes without one is on the default, which the save does not name) and the ships repairing there with class, task force and strength (`strategic_navy.naval_base.<province>.ships_in_repair`); ship names are not read; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f31_f32_naval_hq_repairs.py::test_f32_the_repair_queue_lists_each_bases_priority_and_the_ships_repairing"
+   ]
   },
   {
    "id": "G1",
@@ -2612,7 +2620,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: `diplo_live.py` steers the AI's answer, it does not read the odds (`countrydiplomacyview.gui diplomacy_action_info_window`, `DIPLOMACY_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
