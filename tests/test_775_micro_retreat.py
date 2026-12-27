@@ -37,7 +37,8 @@ def test_775_the_source_keeps_the_retreating_divisions_of_its_save(tmp_path):
     assert src.retreating == frozenset({"2:51"})
 
 
-def test_775_a_move_orders_retreating_divisions_after_the_others(tmp_path):
+def test_775_a_move_orders_the_standing_divisions_and_leaves_the_retreating_ones(tmp_path):
+    # #805 changed this: a retreating division is no longer ordered last, it is left out
     # four divisions at state 1; the two with the most organisation are retreating
     t = Transport()
     start = "1942.7.19.0"
@@ -48,13 +49,13 @@ def test_775_a_move_orders_retreating_divisions_after_the_others(tmp_path):
     desk.call({"action": "move", "state": 1, "to_state": 2, "divisions": 3})
     desk.tick()
     sent = [decode(m)["unit_id"] for m in t.sent]
-    assert sorted(sent[:2]) == [3, 4] and sent[2] == 1        # the standing ones first
+    assert sorted(sent) == [3, 4]                             # only the standing ones
     posted = {r["division"]: r for r in rows(tmp_path, "posted")}
-    assert posted["1:51"].get("retreating") is True
     assert "retreating" not in posted["3:51"] and "retreating" not in posted["4:51"]
 
 
-def test_775_the_plan_puts_retreating_divisions_last_and_still_orders_them_when_alone():
+def test_775_the_plan_leaves_retreating_divisions_out_even_when_alone():
+    # #805 changed this: alone, a retreating division waits for a save that shows it standing
     from test_530_front_intent import Layer
 
     intent = type("I", (), {})()
@@ -66,8 +67,8 @@ def test_775_the_plan_puts_retreating_divisions_last_and_still_orders_them_when_
     orders, _ = tactical.plan(intent, divs, Layer())
     assert [o.division for o in orders] == ["1:51"]
     intent.source = ["1:51"]
-    orders, _ = tactical.plan(intent, divs, Layer(), retreating={"1:51"})
-    assert [o.division for o in orders] == ["1:51"]
+    orders, why = tactical.plan(intent, divs, Layer(), retreating={"1:51"})
+    assert orders == [] and "retreating" in why
 
 
 def test_775_the_hold_leaves_a_retreating_stray_for_its_next_look(tmp_path):

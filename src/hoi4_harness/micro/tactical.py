@@ -245,25 +245,31 @@ def destination(divisions: Iterable, state: int, layer, avoid: Iterable[int] = (
 
 
 def target_of(divisions: Iterable, state: int, layer, kind: str,
-              battles: Iterable[int] = ()) -> tuple[int | None, str, str]:
+              battles: Iterable[int] = (), others: Iterable[int] = ()) -> tuple[int | None, str, str]:
     """``(province, kind, note)`` for a move into ``state``. The game refuses a strategic
     redeployment whose destination province has a land battle in it (#731: 0 of 5 such posts
     taken in the rig, 10 of 10 to provinces without one, front and enemy-owned ones included), and
     ``destination`` alone picks where most own divisions stand, which on a front is the province
     being fought over. So a redeployment goes to a province of the state with no battle in the
     save the divisions came from; when every province has one it goes as a ``CMoveCommand`` to the
-    usual province. A march (``MOVE``) keeps the usual province: its check does not test battles."""
+    usual province. A march (``MOVE``) keeps the usual province: its check does not test battles.
+
+    ``others``: provinces the save shows another country controlling (#805). Neither kind goes to
+    one: a player cannot march a division into an enemy-held province beyond the line, and the
+    rig's refused marches included marches into a state the enemy had taken since the order was
+    planned. When every province of the state is held by another the province is None."""
     divs = list(divisions)
+    lost = set(others)
     if kind != REDEPLOY:
-        return destination(divs, state, layer), kind, ""
-    fought = set(battles)
+        return destination(divs, state, layer, avoid=lost), kind, ""
+    fought = set(battles) | lost
     quiet = destination(divs, state, layer, avoid=fought)
     if quiet is not None:
-        usual = destination(divs, state, layer)
+        usual = destination(divs, state, layer, avoid=lost)
         note = (f"; to province {quiet}, not {usual}: a battle is fought there and the game refuses "
                 "a strategic redeployment into a battle" if usual != quiet and usual in fought else "")
         return quiet, REDEPLOY, note
-    usual = destination(divs, state, layer)
+    usual = destination(divs, state, layer, avoid=lost)
     if usual is None:
         return None, kind, ""
     return usual, MOVE, ("; as a march: every province of the state has a battle, and the game "
@@ -281,19 +287,19 @@ RETARGETS = 2
 
 
 def aim(divisions: Iterable, state: int, layer, kind: str, battles: Iterable[int] = (),
-        refused: Iterable[int] = ()) -> tuple[int | None, str, str]:
+        refused: Iterable[int] = (), others: Iterable[int] = ()) -> tuple[int | None, str, str]:
     """``target_of`` for an intent whose redeployments the game has refused at ``refused``
     (``Intent.refused_at``, #810): those provinces are avoided like the battles of the save, and
     once ``RETARGETS`` of them have been refused a redeployment goes as a ``CMoveCommand`` to the
     usual province instead."""
     refused = list(dict.fromkeys(int(p) for p in refused))
     if kind == REDEPLOY and len(refused) >= RETARGETS:
-        usual = destination(list(divisions), state, layer)
+        usual = destination(list(divisions), state, layer, avoid=others)
         if usual is None:
             return None, kind, ""
         return usual, MOVE, ("; as a march: the game refused strategic redeployments to provinces "
                              + ", ".join(str(p) for p in refused))
-    target, kind, note = target_of(divisions, state, layer, kind, set(battles) | set(refused))
+    target, kind, note = target_of(divisions, state, layer, kind, set(battles) | set(refused), others)
     if refused and kind == REDEPLOY:
         note += (f"; the game refused a strategic redeployment to province "
                  f"{', '.join(str(p) for p in refused)}")
@@ -315,7 +321,8 @@ def wanted(intent) -> int:
 
 
 def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
-         battles: Iterable[int] = (), retreating: Iterable[str] = ()) -> tuple[list[UnitOrder], str | None]:
+         battles: Iterable[int] = (), retreating: Iterable[str] = (),
+         others: Iterable[int] = ()) -> tuple[list[UnitOrder], str | None]:
     """``(orders, why_not)``: the unit orders still owed for ``intent``, or the reason it has
     none. Only the divisions of ``intent.source`` (``source_of``) are candidates. A move takes
     the divisions with the most organisation (they are going to fight); a pull back takes the
@@ -324,7 +331,10 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
     gives the same orders. ``taken``: divisions another intent has ordered, which this one leaves
     alone (two intents never pull one division two ways). ``battles``: provinces with a land
     battle in the save (``target_of``, #731). ``retreating``: divisions the save shows retreating,
-    which cannot be given orders until they stand; they go behind the others (#775)."""
+    which cannot be given orders until they stand: they are left out until a save shows them
+    standing (#775; #805: two of the five refused marches whose same-hour save the rig kept were
+    of retreating divisions). ``others``: provinces the save shows another country controlling,
+    which no order goes to (``target_of``)."""
     if intent.action not in UNIT_ACTIONS:
         return [], f"{intent.action} is carried out by the game's AI under the front order"
     if intent.to_state is None:
@@ -338,14 +348,23 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
         return [], DONE
     kind = MOVE if touching(layer, intent.state, intent.to_state) else REDEPLOY
     target, kind, note = aim(divs, intent.to_state, layer, kind, battles,
-                             getattr(intent, "refused_at", None) or ())
+                             getattr(intent, "refused_at", None) or (), others)
     if target is None:
+        if others and _provinces(layer, intent.to_state):
+            return [], (f"every province of state {intent.to_state} is held by another country: "
+                        "a division cannot march into it; an attack intent can take it back")
         return [], f"state {intent.to_state} has no province on this map"
     busy = set(taken) - already
     source = set(intent.source)
     tries = intent.tries
+    falling_back = set(retreating)
     pool = [d for d in divs if d.key in source and d.key not in already and d.key not in busy
             and tries.get(d.key, 0) < MAX_TRIES]
+    standing = [d for d in pool if d.key not in falling_back]
+    if pool and not standing:
+        return [], (f"the {len(pool)} division(s) left to order are retreating: a retreating "
+                    "division cannot be given orders until it stands")
+    pool = standing
     if not pool:
         return [], DONE
 
@@ -357,8 +376,7 @@ def plan(intent, divisions: Iterable, layer, taken: Iterable[str] = (),
         return int(kind or 0), int(ident)
 
     strongest_first = intent.action == "move"
-    falling_back = set(retreating)
-    pool.sort(key=lambda d: (tries.get(d.key, 0), d.key in falling_back,
+    pool.sort(key=lambda d: (tries.get(d.key, 0),
                              (-org(d) if strongest_first else org(d)), handle(d)))
     reason = (f"{intent.action} from state {intent.state} to state {intent.to_state} "
               f"(intent {intent.id}){note}")
@@ -631,11 +649,13 @@ class Controller:
         battles = frozenset(getattr(self.divisions, "battles", None) or ())
         retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
         rails = frozenset(getattr(self.divisions, "redeploying", None) or ())
+        # the provinces another country controls, from the same save (#805)
+        others = frozenset(getattr(self.divisions, "others", None) or ())
         rows: list[dict] = []
         for intent in work:
             # a finished intent's divisions too: the save may still show them at the source
             taken = {key for other in everyone if other is not intent for key in other.ordered}
-            orders, why = plan(intent, divisions, layer, taken, battles, retreating)
+            orders, why = plan(intent, divisions, layer, taken, battles, retreating, others)
             if not orders:
                 if why == DONE:
                     rows.append(self._finish(hour, intent))
@@ -721,7 +741,8 @@ class Controller:
                 rows.append(self._row(hour, "deferred", intent=intent.id, waiting=waiting,
                                       reason=f"{self.budget.per_hour} unit orders an hour, one per "
                                              f"division: {waiting} wait for a later hour"))
-            if not waiting and plan(intent, divisions, layer, taken, battles, retreating)[1] == DONE:
+            if not waiting and plan(intent, divisions, layer, taken, battles, retreating,
+                                    others)[1] == DONE:
                 rows.append(self._finish(hour, intent))
                 self.saved()
         return rows
@@ -765,6 +786,7 @@ class Controller:
         headings = getattr(self.divisions, "headings", None) or {}
         retreating = frozenset(getattr(self.divisions, "retreating", None) or ())
         rails = frozenset(getattr(self.divisions, "redeploying", None) or ())
+        others = frozenset(getattr(self.divisions, "others", None) or ())
         rows: list[dict] = []
         for intent in due:
             since = getattr(intent, "checked_hour", None)
@@ -790,7 +812,7 @@ class Controller:
                 kind = MOVE if d.state is not None and touching(layer, d.state, intent.to_state) \
                     else REDEPLOY
                 target, kind, note = aim(divisions, intent.to_state, layer, kind, battles,
-                                         getattr(intent, "refused_at", None) or ())
+                                         getattr(intent, "refused_at", None) or (), others)
                 if target is None:
                     break
                 order = UnitOrder(d.key, target, kind, intent.id,
