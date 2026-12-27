@@ -398,11 +398,11 @@ units, G 56 screens). As of the newest change to this file:
 | E Foreign states | 15 | 8 | 6 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 26 | 5 | 0 | 2 |
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
-| **All** | **251** | **101** | **130** | **18** | **0** | **2** |
+| **All** | **251** | **100** | **131** | **18** | **0** | **2** |
 
 Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 123.
 
-Covered with fresh saves on: 143 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 42.
+Covered with fresh saves on: 162 of 251. Covered at the defaults (a person playing, --fresh-save off): 100. Rows held back only by the save's age: 62.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
