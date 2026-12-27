@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from . import hooks
 from . import savescan as SC
@@ -160,6 +161,14 @@ def _refusal(p: Pick) -> str:
 
 def _probe(p: Pick) -> list[str]:
     from .modcontext import script as S
+
+    if p.kind == "i":
+        # An office (idea_slots): only the holder is logged in the daily pass, so a conversion
+        # with thousands of ministers adds a few lines a day, not one per idea. Who else the
+        # screen offers is read on demand, one slot at a time (idea_slots check_office_slot).
+        line = f"LLMB|v5|pick|tag=[ROOT.GetTag]|k=i|id={p.id}|s=2"
+        return [f'\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}" '
+                "add_to_temp_variable = { llmb_pk_n = 1 } }"]
 
     drawn = " ".join(S.inline(p.conditions.get(k) or []) for k in ("allowed", "visible")).strip()
     available = S.inline(p.conditions.get("available") or []).strip()
@@ -494,6 +503,7 @@ def view(index, me: str, ident: str | None) -> dict:
             _office_row(index, ident_, row)
         groups.setdefault(label, {}).setdefault(pick.group, []).append(row)
     _advisor_traits(index, groups)
+    _office_checks(index, me, groups, probe)
     out: dict = {"view": "picks", "country": me, "live_as_of": probe.date, "funds": probe.funds}
     if ident:
         key = ident.strip().lower()
@@ -510,6 +520,38 @@ def view(index, me: str, ident: str | None) -> dict:
                    "base costs; a cost modifier is not applied. "
                    "id=laws|advisors|spirits|offices|<category or slot>")
     return out
+
+
+def _office_checks(index, me: str, groups: dict, probe) -> None:
+    """Offices: the daily pass logs only holders. A slot the country checked on demand
+    (check_office_slot) adds the screen's other rows from that check, dated."""
+    from . import idea_slots
+
+    if index is None or not idea_slots.offices(index):
+        return
+    offices = groups.setdefault("office", {})
+    for slot, (date, states) in sorted(idea_slots.checks_for(me).items()):
+        rows = [r for r in offices.get(slot, []) if r.get("state") == "held"]
+        held = {r["id"] for r in rows}
+        for ident, s in sorted(states.items()):
+            if ident in held or s == 2:
+                continue
+            pick = Pick("i", ident, slot, (idea_slots.offices(index).get(ident) or
+                                           SimpleNamespace(cost=None)).cost, "pp")
+            row = {"id": ident, "name": SC.clean(SC.name_of(index, ident, ident)),
+                   "state": ("can take" if s == 1 and probe.affordable(pick) is not False
+                             else "available, not enough to pay" if s == 1 else "greyed out"),
+                   "checked": date}
+            if pick.cost is not None:
+                row.update(cost=pick.cost, cost_in="political power")
+            _office_row(index, ident, row)
+            rows.append(row)
+        offices[slot] = rows
+    for slot in sorted(idea_slots.checkable_slots(index)):
+        if slot not in idea_slots.checks_for(me):
+            offices.setdefault(slot, []).append(
+                {"note": f"only the holder is read daily: send check_office_slot slot={slot}, "
+                         "then look again, for who else the screen offers"})
 
 
 def _office_row(index, ident: str, row: dict) -> None:

@@ -177,3 +177,46 @@ def test_1164_kaiserredux_chiefs_and_manufacturers_are_offices():
     assert staff
     [line] = I.set_lines(kx, "GER", staff[0].id)
     assert "llmb_GER_office_can_free_chief_of_staff = yes" in line
+
+
+def test_1164_the_daily_pass_logs_only_holders_and_slots_are_read_on_demand(index):
+    """V1-B: the daily pass must stay small, so an office adds one has_idea test and a line only
+    when held; who else a slot offers is a check the LLM asks for, one slot at a time."""
+    minister = next(p for p in picks.catalog(index) if p.kind == "i" and p.id == "GER_chancellor_tot")
+    [line] = picks._probe(minister)
+    assert line.count("log =") == 1 and "|s=2" in line and "else" not in line
+    texts = I.mod_texts(index, "GER")[I.effects_file("GER")]
+    assert "llmb_GER_office_check_staff_head = {" in texts
+    assert "llmb_GER_office_check_head_of_government" not in texts      # nothing to pick there
+    assert I.check_lines(index, "GER", "staff_head") == ["llmb_GER_office_check_staff_head = yes"]
+    with pytest.raises(I.OfficeError):
+        I.check_lines(index, "GER", "head_of_government")
+    I.reset()
+    try:
+        stamp = "[12:00:00][1936.01.02.12][effectimplementation.cpp:1]"
+        lines = [f"{stamp} LLMB|v5|office|tag=GER|slot=staff_head|id=GER_staff_new|s=1",
+                 f"{stamp} LLMB|v5|office|tag=GER|slot=staff_head|id=GER_staff_old|s=2",
+                 f"{stamp} LLMB|v5|officeend|tag=GER|slot=staff_head|n=3"]
+        for line in lines:
+            I.news(line, "GER")
+        assert I.checks_for("GER") == {}                                 # n=3 but 2 lines: dropped
+        for line in lines[:2] + [lines[2].replace("n=3", "n=2")]:
+            I.news(line, "GER")
+        assert I.checks_for("GER") == {"staff_head": ("1936-01-02", {"GER_staff_new": 1,
+                                                                    "GER_staff_old": 2})}
+        groups = {"office": {"staff_head": [{"id": "GER_staff_old", "state": "held"}]}}
+        probe = SimpleNamespace(affordable=lambda pick: True)
+        picks._office_checks(index, "GER", groups, probe)
+        rows = groups["office"]["staff_head"]
+        assert [r["id"] for r in rows] == ["GER_staff_old", "GER_staff_new"]
+        assert rows[1]["state"] == "can take" and rows[1]["checked"] == "1936-01-02"
+        assert any("check_office_slot slot=tank_maker" in r.get("note", "")
+                   for r in groups["office"]["tank_maker"])
+    finally:
+        I.reset()
+    politics_live.bind_index(index)
+    try:
+        assert I.OfficeOp("check_office_slot").args_schema["slot"]["enum"] == [
+            "staff_head", "tank_maker", "treasurer"]
+    finally:
+        politics_live.bind_index(None)
