@@ -7,7 +7,8 @@
 # The save shows the same once a month; this line keeps it current for the countries that matter:
 # the majors, the neighbours, the enemies and the faction members of the harness country.
 #
-#   LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=1|d=52|c=8|f=11|n=29|el=412
+#   LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=1|d=52|c=8|f=11|n=29|el=412|name=France
+# name= is last: the game's own name for the country, as its screens show it
 #
 #   rul: the ruling party's ideology, 1 democratic, 2 communism, 3 fascism, 4 neutrality, 0 other
 #   d c f n: party_popularity_100@<ideology>, rounded to whole points (the pie's labels)
@@ -62,7 +63,7 @@ llm_bridge_emit_party_watch = {
 			set_variable = { llmb_pw_last_f = llmb_pw_f }
 			set_variable = { llmb_pw_last_n = llmb_pw_n }
 			set_variable = { llmb_pw_last_r = llmb_pw_r }
-			log = "LLMB|v5|pw|tag=[ROOT.GetTag]|of=[THIS.GetTag]|maj=[?llmb_pw_maj]|rul=[?llmb_pw_r]|d=[?llmb_pw_d]|c=[?llmb_pw_c]|f=[?llmb_pw_f]|n=[?llmb_pw_n]|el=[?llmb_pw_el]"
+			log = "LLMB|v5|pw|tag=[ROOT.GetTag]|of=[THIS.GetTag]|maj=[?llmb_pw_maj]|rul=[?llmb_pw_r]|d=[?llmb_pw_d]|c=[?llmb_pw_c]|f=[?llmb_pw_f]|n=[?llmb_pw_n]|el=[?llmb_pw_el]|name=[THIS.GetName]"
 		}
 	}
 }

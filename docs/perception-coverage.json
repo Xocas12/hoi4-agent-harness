@@ -2093,7 +2093,9 @@
     "tests/test_970_party_watch.py::test_970_a_government_change_in_a_major_wakes_with_the_pie",
     "tests/test_970_party_watch.py::test_970_half_the_country_and_an_election_are_notes_for_a_minor",
     "tests/test_970_party_watch.py::test_970_nothing_for_small_moves_the_own_country_or_an_unexpanded_line",
-    "tests/test_970_party_watch.py::test_970_the_parties_view_gives_the_newest_pie_with_its_date_and_next_election"
+    "tests/test_970_party_watch.py::test_970_the_parties_view_gives_the_newest_pie_with_its_date_and_next_election",
+    "tests/test_1007_party_names.py::test_1007_a_government_change_names_italy_not_ita",
+    "tests/test_1007_party_names.py::test_1007_no_name_or_an_unexpanded_name_falls_back_to_the_tag"
    ]
   },
   {

@@ -9,7 +9,8 @@ a month. This module keeps them current:
 
 * the mod (scripted_effects/llm_bridge_party_watch.txt) logs, once a game day, the pie of each
   major, neighbour, enemy and faction member of a harness country, only when a rounded share or
-  the ruling party changed: ``LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=1|d=52|c=8|f=11|n=29|el=412``;
+  the ruling party changed: ``LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=1|d=52|c=8|f=11|n=29|el=412|name=France``
+  (the alerts name the country as the game does, from ``name``);
 * the view ``parties`` lists the newest pie of each such country (or one, ``id=TAG``) with its
   game date and the next election;
 * :func:`detect` (responder.line_alerts) tells the model of what a human would notice on that
@@ -71,7 +72,10 @@ def parse(line: str) -> dict | None:
         major = f.get("maj") == "1"
     except (KeyError, ValueError):
         return None
-    return {"of": of, "major": major, "ruling": RULING.get(ruling, "another ideology"),
+    name = f.get("name", "").strip()
+    if not name or "[" in name:
+        name = of                                    # an older line, or the name did not expand
+    return {"of": of, "name": name, "major": major, "ruling": RULING.get(ruling, "another ideology"),
             "shares": shares, "election_days": election, "date": _date(line)}
 
 
@@ -98,8 +102,8 @@ def news(line: str, tag: str) -> str | None:
 
 
 def _entry(r: dict) -> dict:
-    out = {"country": r["of"], "as_of": r["date"], "ruling_party": r["ruling"],
-           "popularity_percent": dict(r["shares"]), "major": r["major"]}
+    out = {"country": r["of"], "name": r.get("name", r["of"]), "as_of": r["date"],
+           "ruling_party": r["ruling"], "popularity_percent": dict(r["shares"]), "major": r["major"]}
     days = r.get("election_days")
     if days is not None and days >= 0:
         out["next_election"] = _plus_days(r["date"], days) or f"in {days} days"
@@ -152,25 +156,25 @@ class Watch:
             if before is None:
                 continue                             # the first pie read: nothing has changed yet
             sev = A.WAKE if now["major"] else A.NOTE
-            who, date = now["of"], now["date"]
+            tag, who, date = now["of"], now.get("name") or now["of"], now["date"]
             if now["ruling"] != before["ruling"]:
-                out.append(A.Alert("parties", sev, who,
+                out.append(A.Alert("parties", sev, tag,
                                    f"{who}'s government changed: the {now['ruling']} party now rules "
                                    f"(was {before['ruling']}); support: {pie(now)}",
-                                   date, f"pw|rul|{who}|{now['ruling']}", own=False))
+                                   date, f"pw|rul|{tag}|{now['ruling']}", own=False))
                 continue
             for _k, name in IDEOLOGIES:
                 if (name != now["ruling"] and now["shares"][name] > 50
                         and before["shares"][name] <= 50):
-                    out.append(A.Alert("parties", sev, who,
+                    out.append(A.Alert("parties", sev, tag,
                                        f"In {who} the {name} party now has {now['shares'][name]}% "
                                        f"support while the {now['ruling']} party rules; support: "
-                                       f"{pie(now)}", date, f"pw|half|{who}|{name}", own=False))
+                                       f"{pie(now)}", date, f"pw|half|{tag}|{name}", own=False))
             was, days = before.get("election_days"), now.get("election_days")
             if was is not None and days is not None and was >= 0 and days > was:
-                out.append(A.Alert("parties", A.NOTE, who,
+                out.append(A.Alert("parties", A.NOTE, tag,
                                    f"{who} held elections: the {now['ruling']} party rules; support: "
-                                   f"{pie(now)}", date, f"pw|el|{who}|{date}", own=False))
+                                   f"{pie(now)}", date, f"pw|el|{tag}|{date}", own=False))
         return out
 
 
