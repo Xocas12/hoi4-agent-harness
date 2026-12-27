@@ -3,7 +3,7 @@
 # is one a player of that country reads on its own screens. Temp variables and log lines only:
 # nothing here changes the game.
 #
-#   LLMB|v5|cw|tag=GER|energy=87.5|coal=-3|coalp=12|cthr=14.2|mthr=3.0|ndiv=121|nships=88|trains=410|coup=0
+#   LLMB|v5|cw|tag=GER|energy=87.5|coal=-3|coalp=12|cthr=14.2|mthr=3.0|ndiv=121|nships=88|trains=410|coup=0|trainsw=520
 #   LLMB|v5|cwinv|tag=GER|by=ENG|state=29|name=Normandie   (an enemy invasion landing under way)
 #   LLMB|v5|cwmine|tag=GER|on=ENG|n=500     (our mines on ENG's coast: at least n)
 #   LLMB|v5|cwmine|tag=GER|by=ENG|n=100     (ENG's mines on our coast: at least n)
@@ -19,6 +19,10 @@
 #   num_divisions, num_ships                :560, :684: a rise is a division deployed, a ship launched
 #   num_equipment@train_equipment           :564 (the archetype, as vanilla ITA.txt:963 reads
 #                         num_equipment@small_plane_airframe): trains, "Losing Trains" when it drops
+#   get_supply_vehicles_temp = { var type = train need = yes }   triggers_documentation.md:3016,
+#                         vanilla common/ribbons/00_ribbons.txt:413 (a trigger that sets a temp
+#                         variable, so it runs in a limit): the trains needed, trainsw (#1143);
+#                         -1 when it did not run
 #   is_target_of_coup     triggers_documentation.md:6372: "External political influences"
 #   has_naval_invasion_against_state = { state activated = yes }   triggers :4444, vanilla
 #                         common/raids/paratrooper_raids.txt:339 (state = var:...): the alert
@@ -28,7 +32,7 @@
 #   has_mined = { target value }   triggers :4268, vanilla achievements.txt:2216: the mines map mode
 #   received_expeditionary_forces = { sender value }   triggers :7407, achievements.txt:1889
 #   total_equipment_produced_<archetype>    dynamic_variables_documentation.md:862: statistics
-# VERIFY LIVE: energy matches the energy tooltip, trains the logistics screen, cthr/mthr the
+# VERIFY LIVE: energy matches the energy tooltip, trains and trainsw the logistics screen, cthr/mthr the
 # convoy and mine danger, cwinv appears the day an enemy invasion is launched at one of our states.
 
 llm_bridge_emit_country_watch = {
@@ -43,9 +47,11 @@ llm_bridge_emit_country_watch = {
 	set_temp_variable = { llmb_cw_ndiv = num_divisions }
 	set_temp_variable = { llmb_cw_nships = num_ships }
 	set_temp_variable = { llmb_cw_trains = num_equipment@train_equipment }
+	set_temp_variable = { llmb_cw_trainsw = -1 }
+	if = { limit = { get_supply_vehicles_temp = { var = llmb_cw_trainsw type = train need = yes } } }
 	set_temp_variable = { llmb_cw_coup = 0 }
 	if = { limit = { is_target_of_coup = yes } set_temp_variable = { llmb_cw_coup = 1 } }
-	log = "LLMB|v5|cw|tag=[THIS.GetTag]|energy=[?llmb_cw_energy]|coal=[?llmb_cw_coal]|coalp=[?llmb_cw_coalp]|cthr=[?llmb_cw_cthr]|mthr=[?llmb_cw_mthr]|ndiv=[?llmb_cw_ndiv]|nships=[?llmb_cw_nships]|trains=[?llmb_cw_trains]|coup=[?llmb_cw_coup]"
+	log = "LLMB|v5|cw|tag=[THIS.GetTag]|energy=[?llmb_cw_energy]|coal=[?llmb_cw_coal]|coalp=[?llmb_cw_coalp]|cthr=[?llmb_cw_cthr]|mthr=[?llmb_cw_mthr]|ndiv=[?llmb_cw_ndiv]|nships=[?llmb_cw_nships]|trains=[?llmb_cw_trains]|coup=[?llmb_cw_coup]|trainsw=[?llmb_cw_trainsw]"
 
 	every_enemy_country = {
 		every_state = {
