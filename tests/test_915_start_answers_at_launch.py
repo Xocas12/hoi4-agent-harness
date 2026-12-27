@@ -43,6 +43,7 @@ def test_915_the_desk_writes_its_start_answers_for_the_launch_files(tmp_path, ta
     got = json.loads((tmp_path / start_answers.FILE).read_text(encoding="utf-8"))
     assert got["done"] is True and got["events"] == {"ger.2": 1, "ger.1": 2}
     assert got["rows"] == [[2, 101, 4], [2, 102, 1], [2, 201, 1], [2, 202, 4]]
+    assert got["settled"] == 1                  # #1154: play-ai's wait ends on a first answer
 
 
 def test_915_nothing_asked_at_the_start_is_done_at_once(tmp_path, table, monkeypatch):  # noqa: F811
