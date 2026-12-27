@@ -357,9 +357,15 @@ on_actions = {
 			}
 		}
 	}
+	# #818: ROOT the dropping country, FROM the state hit. The game's _documentation.md lists no
+	# scopes; vanilla's own uses fix them (00_on_actions.txt: global.nukecountry = ROOT,
+	# goto_state = FROM, FROM = { state = 378 }). No province is passed on. ``other`` is the
+	# state's controller and ``owner`` its owner, so a bomb on the player or an ally is told
+	# apart; ``left`` is the dropper's bombs after this one (num_of_nukes), shown to the dropper only.
 	on_nuke_drop = {
 		effect = {
-			log = "LLMB|v5|evt|tag=[ROOT.GetTag]|kind=36|detail=nuke"
+			set_temp_variable = { llmb_nk_left = num_of_nukes }
+			log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.Controller.GetTag]|owner=[FROM.Owner.GetTag]|kind=36|state=[FROM.GetID]|detail=[FROM.GetName]|left=[?llmb_nk_left]"
 		}
 	}
 	on_operative_captured = {
