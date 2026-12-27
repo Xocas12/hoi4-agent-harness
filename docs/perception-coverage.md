@@ -201,7 +201,7 @@ run yet.
 | D4 | State modifiers (own states) | save | push | `state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line "State modifiers since the previous save" (own and border states, every prompt) | partial: from the save, up to a month old (#824) |
 | D5 | State category, building slots (own) | save | pull | `production._state_line` | partial |
 | D6 | Cores and claims | save | pull | `diplomacy_claims.py` | partial |
-| D7 | Demilitarised zone | none | none | - | gap |
+| D7 | Demilitarised zone | save | push | `state_facts.py`: the save's `demilitarized` per state; the header lists the demilitarised zones on the map, view `state` says it per state | partial: from the save, up to a month old (#939) |
 | D8 | Victory points | save | pull | `world_full.view_occupation` | partial |
 | D9 | Resources per state (own) | live | pull | sights `r_*` (`resource@`), `world_sight._state_row`; save construction view | covered (#829) |
 | D10 | Population / manpower per state | live | pull | sights `pop_k` | covered |
@@ -229,7 +229,7 @@ run yet.
 | E5 | State modifiers | save | pull | `state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line | partial: from the save, up to a month old (#824) |
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
-| E8 | State category and building slots of a foreign state | none | none | - | gap |
+| E8 | State category and building slots of a foreign state | save | pull | `state_facts.py`: view `state` for any state: `state_category`, slots from `common/state_category` + `extra_shared_slots`, used by `shares_slots` buildings | partial: from the save; slots added by technology and laws are not in the state block (#939) |
 | E9 | Divisions in a foreign state | live | pull | sights `foe`, `other` | covered; fog: whole-state count (F1) |
 | E10 | Supply in a foreign state | none | none | - | gap |
 | E11 | Weather in a foreign state | save | pull | weather view | partial |
@@ -351,13 +351,13 @@ units, G 49 screens). As of the newest change to this file:
 | A Alert strip | 67 | 18 | 34 | 15 | 0 |
 | B Notifications | 30 | 20 | 9 | 0 | 1 |
 | C Top bar | 17 | 12 | 3 | 2 | 0 |
-| D Map, own | 22 | 8 | 11 | 3 | 0 |
-| E Foreign states | 15 | 9 | 3 | 2 | 1 |
+| D Map, own | 22 | 8 | 12 | 2 | 0 |
+| E Foreign states | 15 | 9 | 4 | 1 | 1 |
 | F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
 | G Screens | 49 | 17 | 31 | 1 | 0 |
-| **All** | **225** | **88** | **110** | **25** | **2** |
+| **All** | **225** | **88** | **112** | **23** | **2** |
 
-Sensed at all: 203 of 225. Reaching the model at all: 201. Pushed or waking: 101.
+Sensed at all: 205 of 225. Reaching the model at all: 203. Pushed or waking: 102.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

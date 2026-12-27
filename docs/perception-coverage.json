@@ -1295,11 +1295,14 @@
   {
    "id": "D7",
    "item": "Demilitarised zone",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`state_facts.py`: the save's `demilitarized` per state; the header lists the demilitarised zones on the map, view `state` says it per state",
+   "tests": [
+    "tests/test_939_state_facts.py::test_939_a_demilitarised_zone_is_on_the_state_view_and_in_the_header"
+   ],
+   "untested": "a remilitarisation reaches the model with the next save"
   },
   {
    "id": "D8",
@@ -1538,11 +1541,15 @@
   {
    "id": "E8",
    "item": "State category and building slots of a foreign state",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`state_facts.py`: view `state` for any state: `state_category`, slots from `common/state_category` + `extra_shared_slots`, used by `shares_slots` buildings",
+   "tests": [
+    "tests/test_939_state_facts.py::test_939_view_state_names_category_slots_and_use_of_a_foreign_state",
+    "tests/test_939_state_facts.py::test_939_own_state_counts_extra_slots_and_only_shared_buildings"
+   ],
+   "untested": "modifier-added slots (technology, laws) are not counted"
   },
   {
    "id": "E9",
