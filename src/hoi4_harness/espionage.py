@@ -941,7 +941,8 @@ ROUTED: set[str] = set()
 COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (found it, queue "
              "upgrades), hire_operative (from recruitable, by id, into free_slots), "
              "set_operative_mission (by id; an operative with no mission is idle), run_decryption "
-             "(choose the cipher, use a decrypted one)")
+             "(choose the cipher, use a decrypted one), prepare_operation (then launch_operation "
+             "when it is ready)")
 
 
 def _carried(name: str, tag: str, args: dict) -> list[str]:
@@ -1055,6 +1056,72 @@ def set_operative_mission(args: dict, tag: str, index) -> list[str]:
 def run_decryption(args: dict, tag: str, index) -> list[str]:
     _target(args, tag, index)
     return _carried("run_decryption", tag, args)
+
+
+_CREW = {"type": "array", "items": {"type": "integer"}, "maxItems": 10,
+         "description": "Operative ids (intelligence_agency view)."}
+_OPERATION = {"operation": {"type": "integer", "minimum": 1,
+                            "description": "The id of your operation (intelligence_agency view)."}}
+
+
+@hooks.order("prepare_operation",
+             "Prepare an operation against a country, by the operations screen's own command (DLL). "
+             "It needs your network there at the operation's strength; preparing takes its civilian "
+             "factories, days and equipment, and holds the operatives you name (as many as it "
+             "asks). When ready it waits for launch_operation (the game drops it after 60 days "
+             "ready), or starts by itself with auto_launch. state: only for an operation that "
+             "aims at a place (resistance contacts and the like). Refused with the screen's reason; "
+             "you are told its id and what it still lacks.",
+             {"type": "object", "properties": {
+                 "operation": {"type": "string",
+                               "description": "The operation id (intelligence_agency, "
+                                              "id=operations)."},
+                 "target": _TARGET, "operatives": _CREW,
+                 "state": {"type": "integer", "description": "The target's state to aim at."},
+                 "auto_launch": {"type": "boolean"},
+                 "repeat": {"type": "boolean", "description": "Prepare it again when done."}},
+              "required": ["operation", "target"]})
+def prepare_operation(args: dict, tag: str, index) -> list[str]:
+    ident = str(args.get("operation") or "")
+    if not _ID.match(ident):
+        raise hooks.OrderError("operation is an operation id")
+    known = catalog(index).operations if index is not None else {}
+    if known and ident not in known:
+        raise hooks.OrderError(f"there is no operation {ident!r}; one of "
+                               + ", ".join(sorted(known)))
+    _target(args, tag, index)
+    if args.get("operatives"):
+        _numbers(args, "operatives")
+    return _carried("prepare_operation", tag, args)
+
+
+@hooks.order("crew_operation",
+             "Put operatives of yours in an operation you are preparing, by the operations screen's "
+             "own command (DLL): empty slots first, then in place of those you do not name. Not "
+             "once it has started.",
+             {"type": "object", "properties": {**_OPERATION, "operatives": {**_CREW, "minItems": 1}},
+              "required": ["operation", "operatives"]})
+def crew_operation(args: dict, tag: str, index) -> list[str]:
+    if not _numbers(args, "operatives"):
+        raise hooks.OrderError("operatives is a list of operative ids")
+    return _carried("crew_operation", tag, args)
+
+
+@hooks.order("launch_operation",
+             "Launch an operation of yours that is ready, by the operations screen's own command "
+             "(DLL). Its operatives are away until it ends, and it cannot be cancelled. If it is "
+             "not ready you are told what is missing.",
+             {"type": "object", "properties": _OPERATION, "required": ["operation"]})
+def launch_operation(args: dict, tag: str, index) -> list[str]:
+    return _carried("launch_operation", tag, args)
+
+
+@hooks.order("cancel_operation",
+             "Cancel an operation of yours that has not started, by the operations screen's own "
+             "command (DLL): its equipment goes back to the stockpile and its operatives are free.",
+             {"type": "object", "properties": _OPERATION, "required": ["operation"]})
+def cancel_operation(args: dict, tag: str, index) -> list[str]:
+    return _carried("cancel_operation", tag, args)
 
 
 # --- the save ------------------------------------------------------------------------------------

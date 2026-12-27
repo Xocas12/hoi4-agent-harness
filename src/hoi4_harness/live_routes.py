@@ -87,7 +87,8 @@ HIDDEN: dict[str, Hidden] = {
     **{k: Hidden("only the command DLL carries it (the intelligence screen's own command: "
                  "intelligence=command with --command-dll), and this game has no such route")
        for k in ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
-                 "run_decryption")},
+                 "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
+                 "cancel_operation")},
 }
 
 #: The op name of a kind a command route carries in this process (:func:`carry_by_command`).

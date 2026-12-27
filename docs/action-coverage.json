@@ -1934,15 +1934,15 @@
     "CSetOperationAutoRepeatCommand",
     "CSetCountryOperationsPriorityCommand"
    ],
-   "grade": "steer",
-   "proof": "live",
-   "route": "spy_operation",
-   "where": "espionage.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command)",
+   "where": "spycmd.py, spy_ops.py",
    "tests": [
-    "tests/test_espionage.py"
+    "tests/test_1076_operations.py"
    ],
-   "key": "spy_operation",
-   "note": "steer-only lever in the owner's next priority"
+   "key": "prepare_operation",
+   "note": "retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",

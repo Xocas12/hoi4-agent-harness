@@ -36,7 +36,7 @@ tests on, since they carry handles.
 An operative, a recruit on offer and a running operation are handles `{type, id}`; the save writes
 `id={ id=7372 type=4713 }`. Type 4713 for all three in the saves read.
 
-## The orders (#1075)
+## The orders (#1075, #1076)
 
 At `intelligence=command`, with the command DLL and `--command-route intelligence-unproven` until
 the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
@@ -47,6 +47,9 @@ the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
 | `hire_operative`, `dismiss_operative` | `CRecruitOperativeCommand`, `CDismissOperativeCommand` |
 | `set_operative_mission` | `CSetOperativeMissionCommand` |
 | `run_decryption` start, stop, use | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` |
+| `prepare_operation` | `CCreateOperationCommand`, then one `CReserveOperativeForOperationCommand` per operative |
+| `crew_operation` | `CReserveOperativeForOperationCommand` |
+| `launch_operation`, `cancel_operation` | `CLaunchOperationCommand`, `CDeleteOperationCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -73,6 +76,26 @@ that is not a capital in that save; why it stands is not known. Not checked befo
 coverage. Two rules are the harness's own, not read from the
 screen's code: the quiet network needs a network of ours in the state, and an operative who is
 captured, in hiding, on an operation or being dismissed takes no new mission.
+
+**Operations (#1076, `spy_ops.py`).** The order of things is the screen's: preparing starts the
+civilian factory work and collects the equipment; operatives can be assigned from then on; launch
+when all is there; one that has started cannot be cancelled. `prepare_operation` creates the
+operation, finds its id in the next save and then fills its slots, so it takes three saves. The
+reserve command says nothing when it fails: an operative the last save does not show in its slot is
+reported as not assigned, and `crew_operation` tries again.
+
+| Checked in the save before posting | The game asks it too, at |
+| --- | --- |
+| the operation is one of the country's and may aim at the target (`allowed`, `visible`) | 0x1231870, 0xad39f0 |
+| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength` | 0xad3820 |
+| enough operatives: at most one more than the country employs | 0xad3820 |
+| the tokens (`required_tokens`), and a target state with active resistance where the operation asks for one | the operation's file |
+| for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |
+
+An operation's script conditions (`available`, `requirements`) and its equipment at launch are left
+to the game's own check, whose no is passed on. Not covered: moving an operation to another target
+(`CSetOperationTargetCommand`), the equipment priority, and switching auto launch or repeat after
+the start. Against real saves: both operations GER had in the 1941 rig save pass these checks.
 
 ## Fields that point at game objects
 
