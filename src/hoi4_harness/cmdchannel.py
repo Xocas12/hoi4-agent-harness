@@ -59,6 +59,9 @@ FLAG_NAMED = 256
 #: ``CCreateRaidCommand`` (``"mode": "raid"``, #1022): a raid planned as the raids screen plans it,
 #: its type, target and source found in the game by the DLL. See ``_raid_recipe``.
 FLAG_RAID = 512
+#: No command: hold one country's raid AI by pointing the one call that runs it at the DLL
+#: (``call_holds`` in the layouts, #1120). See ``call_hold``.
+FLAG_CALL_HOLD = 4096
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -561,6 +564,41 @@ def _factory_recipe(name: str, cmd: dict, values: dict, flags: int = 0) -> Recip
                                 (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
     return Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
                                appends=tuple(appends))
+
+
+def call_hold(what: str, country: int, seconds: int, *, layouts: dict | None = None,
+              allow_static: bool = False) -> Recipe:
+    """The recipe that holds the AI behind the call ``what`` (a key of the layouts'
+    ``call_holds``: "raids") for the country with tag index ``country`` for ``seconds``, or lets it
+    go (0) (#1120). Nothing is posted. The DLL patches the call only when the call site calls that
+    function and the function starts with the layout's bytes, writes it back when no country is
+    held any longer, and answers with an ack: ``callhold=1|patched=1|skipped=N``."""
+    lay = layouts if layouts is not None else load_layouts()
+    hold = (lay.get("call_holds") or {}).get(what)
+    if hold is None:
+        raise ValueError(f"no call hold known for {what}")
+    if hold["status"] != "confirmed" and not (allow_static and hold["status"] == "static"):
+        raise ValueError(f"the {what} call hold is {hold['status']}, not confirmed in the rig")
+    if not (0 < country < 2048 and 0 <= seconds <= 86400):
+        raise ValueError(f"country {country} or {seconds} seconds is out of range")
+    sig = bytes.fromhex(hold["target_sig"])
+    if len(sig) != 8:
+        raise ValueError(f"the {what} call hold's target_sig is not 8 bytes")
+    where = int(hold["site_rva"], 16) | int(hold["target_rva"], 16) << 32
+    return Recipe(0, 0x28, (country, seconds, where, int(hold["tag_offset"], 16)), sig,
+                  FLAG_CALL_HOLD, name=f"hold {what} ai")
+
+
+def call_hold_ack(line: str) -> dict | None:
+    """``{"held", "patched", "skipped"}`` from a call hold's ack line, else None."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if "callhold" not in kv:
+        return None
+    try:
+        return {"held": kv["callhold"] == "1", "patched": kv.get("patched") == "1",
+                "skipped": int(kv.get("skipped", "0"))}
+    except ValueError:
+        return None
 
 
 def recipe_version(transport) -> int:

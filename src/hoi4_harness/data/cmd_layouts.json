@@ -1114,5 +1114,17 @@
       "status": "static",
       "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
     }
+  },
+  "call_holds": {
+    "raids": {
+      "site_rva": "0x11536ab",
+      "target_rva": "0x1b0f360",
+      "target_sig": "4c8bdc574883ec50",
+      "tag_offset": "0x8",
+      "caller": "CAIMilitaryMinister vtable 0x2a11da0 slot 13 (0x1153510), the hourly update",
+      "status": "static",
+      "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire."
+    }
   }
 }

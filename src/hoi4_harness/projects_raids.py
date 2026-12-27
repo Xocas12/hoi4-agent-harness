@@ -561,6 +561,21 @@ AI_SIDE = ("the game's raid AI still runs for your country: it may launch a prep
            "yours when its success chance is high enough, cancel one it scores at zero or one "
            "left launchable too long (RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE), and plan its own "
            "(raid_priority weights those). Check your raids' phase in this view")
+#: Tags whose raid AI the command DLL holds now (#1120): deskcmd.RaidRoute.keep_hold adds a tag
+#: on an ack and drops it on a refusal.
+HELD: set[str] = set()
+#: Days the game's raid AI leaves a prepared raid before cancelling it (defines
+#: RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE). Only the raid AI reads it (0x1b0f148).
+CANCEL_AFTER_DAYS_LAUNCHABLE = 60
+HELD_SIDE = ("the game's raid AI is held for your country (#1120): it does not cancel, launch or "
+             "plan your raids, and spends none of your command power on raids. Nothing launches "
+             "a prepared raid for you: launch_raid it yourself. A prepared raid then waits for "
+             "you; the game still drops a raid whose target, unit or base is lost. If the hold "
+             "lapses (the harness stopped), the game's AI takes your raids back")
+
+
+def ai_side(me: str) -> str:
+    return HELD_SIDE if me.upper() in HELD else AI_SIDE
 
 
 def raid_orders(me: str) -> dict:
@@ -571,7 +586,7 @@ def raid_orders(me: str) -> dict:
                          "game's check and costs apply",
             "launch_raid": "launch a prepared raid of yours by id (at war with the target)",
             "cancel_raid": "cancel a raid of yours by id before it is under way",
-            "ai": AI_SIDE})
+            "ai": ai_side(me)})
     else:
         out.update({k: "not in this game: raids are carried only by the command DLL (raids="
                        "command with --command-dll)" for k in raid_plan.ORDERS})
@@ -618,7 +633,7 @@ def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
         ready.append(row)
     return {"command_power": round(w.command_power, 1), "bombs": w.nukes,
             "types_with_a_unit_of_yours": ready[:25],
-            "raid_ai": AI_SIDE}
+            "raid_ai": ai_side(me)}
 
 
 def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
@@ -705,11 +720,48 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
                                  f"ending in {_outcome(row)} (raids view)", date,
                                  f"{me}:got_raided:{rid}"))
+        elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
+            out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
+                             f"{me}:raid_ready:{rid}"))
         elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
                              "(raids view)", date, f"{me}:raid_completed:{rid}"))
     return out
+
+
+def _days_later(date: str, days: int) -> str:
+    """``date`` (a save's y.m.d) plus ``days``; the game's calendar has no leap days."""
+    month_days = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    try:
+        y, m, d = (int(x) for x in date.split(".")[:3])
+    except ValueError:
+        return ""
+    d += days
+    while d > month_days[m - 1]:
+        d -= month_days[m - 1]
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    return f"{y}.{m}.{d}"
+
+
+def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
+    """#1120: our raid is prepared. Nothing launches it while the raid AI is held; say until when
+    it waits."""
+    text = (f"your {row['type']} raid {rid} on {row['target']} is prepared: launch_raid raid={rid} "
+            "launches it (launching needs what the type's launchable asks, most often a war with "
+            f"{row['victim'] or 'the target'})")
+    if me in HELD:
+        later = _days_later(date, CANCEL_AFTER_DAYS_LAUNCHABLE)
+        return (text + ". The game's raid AI is held for you, so no one launches it for you and it "
+                "does not expire; the game still drops it if its target, unit or base is lost. If "
+                "the hold lapses, the game's AI cancels it " + str(CANCEL_AFTER_DAYS_LAUNCHABLE)
+                + " days after it was prepared" + (f" (about {later})" if later else ""))
+    later = _days_later(date, CANCEL_AFTER_DAYS_LAUNCHABLE)
+    return (text + ". The game's raid AI may launch it when its success chance is high enough, and "
+            f"cancels it {CANCEL_AFTER_DAYS_LAUNCHABLE} days after it was prepared"
+            + (f" (about {later})" if later else ""))
 
 
 @detector

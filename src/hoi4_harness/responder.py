@@ -1615,6 +1615,31 @@ class Responder:
         thread.start()
         return thread
 
+    def raid_hold_tick(self) -> threading.Thread | None:
+        """#1120: renew the command DLL's hold on this country's raid AI, on a side thread (the
+        post waits for its ack). The DLL lets the country go by itself when renewals stop."""
+        from . import deskcmd
+
+        keep = deskcmd.RAID_HOLDS.get(self.tag.upper())
+        if keep is None:
+            return None
+        last = getattr(self, "_raid_hold_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                said = keep()
+                if said:
+                    self._log(f"responder {self.tag}: {said}")
+            except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
+                self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"raidhold-{self.tag}")
+        self._raid_hold_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -4459,6 +4484,10 @@ class Responder:
             self.fronts_tick()
         except Exception as exc:  # noqa: BLE001 - the front intents must never stop the tick
             self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
+        try:
+            self.raid_hold_tick()
+        except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
+            self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

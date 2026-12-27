@@ -146,7 +146,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        FLAG_NAMED = 256,
        /* CCreateRaidCommand (#1022): a raid planned as the raids screen plans it, its type,
         * target and source found in the game here, as the command's Read slot finds them */
-       FLAG_RAID = 512 };
+       FLAG_RAID = 512,
+       /* no command: one country's raid AI stands still while the LLM runs its raids (#1120).
+        * 1024 and 2048 are kept for the object fields and the module hold (#1073, #1074). */
+       FLAG_CALL_HOLD = 4096 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -156,7 +159,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x3ffu
+#define KNOWN_FLAGS 0x13ffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -726,6 +729,161 @@ static void *build_raid(const cmd_t *c, const char **why) {
     return obj;
 }
 
+/* FLAG_CALL_HOLD (#1120): one country's raid AI stands still while the LLM runs its raids.
+ *
+ * The raid AI (0x1b0f360 in 1.20.2.1) is not a module with a vtable slot of its own: the
+ * military minister's hourly update (CAIMilitaryMinister slot 13, 0x1153510) calls it directly,
+ * at 0x11536ab, for every AI country, and an LLM country is one to the engine. Once a day it
+ * cancels a raid it scores at zero, cancels raids to make room for one it likes better, launches
+ * a prepared raid on its own, and plans raids of its own with the country's command power. None
+ * of that may happen to an LLM's raids. So that one call is pointed at ours, through a jump
+ * placed within reach of the call: ours returns at once when the country the raid AI works for is
+ * held, else calls the game's own function. Every other country's raid AI runs as before, and
+ * nothing else of the held country's AI changes.
+ *   arg0 the country (tag index)      arg1 seconds to hold it (0: let go now)
+ *   arg2 the call site (RVA, low half) and the function it calls (RVA, high half)
+ *   arg3 where the callee's first argument keeps its country's tag
+ *   blob the callee's first 8 bytes, as read from the executable
+ * Nothing is patched unless the call site is a call to that function and the function starts
+ * with those bytes. The original call is written back when no country is held any longer:
+ * on a release, when the last hold lapses (a harness that is gone gives the raids back to the
+ * game's AI), and when the DLL is unloaded. The jump is never freed: a call that took it just
+ * before the call was written back still finds it. */
+#define CALL_TAGS 2048
+#define CALL_SIG 8
+typedef void (*callee_t)(void *self);
+static struct {
+    SRWLOCK lock;
+    uint8_t *site;              /* the call instruction, once checked */
+    callee_t target;
+    int32_t orig_rel;
+    uint32_t site_rva, target_rva, tag_off;
+    uint8_t *jump;
+    volatile LONG patched;
+    volatile LONG64 until[CALL_TAGS];   /* GetTickCount64 at which the hold ends, per tag */
+    volatile LONG skipped[CALL_TAGS];
+} g_ch;                         /* static: zero, so the lock starts as SRWLOCK_INIT */
+
+static int call_any_held(LONG64 now) {
+    for (int i = 1; i < CALL_TAGS; i++) if (now < g_ch.until[i]) return 1;
+    return 0;
+}
+
+/* The call's operand, written whole (4 bytes, aligned: a thread running the call sees the old
+ * or the new target, never half of each). */
+static int call_write(int32_t rel) {
+    int32_t *at = (int32_t *)(g_ch.site + 1);
+    DWORD old, unused;
+    if (!VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    InterlockedExchange((volatile LONG *)at, rel);
+    if (!VirtualProtect(at, 4, old, &unused))
+        llmb_log("VirtualProtect could not restore the raid AI call's protection: %lu", GetLastError());
+    FlushInstructionCache(GetCurrentProcess(), g_ch.site, 5);
+    return 1;
+}
+
+/* Write the original call back, if it is ours now. */
+static void call_restore(const char *why) {
+    AcquireSRWLockExclusive(&g_ch.lock);
+    if (g_ch.patched && call_write(g_ch.orig_rel)) {
+        InterlockedExchange(&g_ch.patched, 0);
+        llmb_log("LLMB|v5|dll|note|the raid AI call is the game's own again (%s)", why);
+    }
+    ReleaseSRWLockExclusive(&g_ch.lock);
+}
+
+static void call_held(void *self) {
+    int32_t tag = 0;
+    if (self) memcpy(&tag, (char *)self + g_ch.tag_off, 4);
+    const LONG64 now = (LONG64)GetTickCount64();
+    if (tag > 0 && tag < CALL_TAGS && now < g_ch.until[tag]) {
+        InterlockedIncrement(&g_ch.skipped[tag]);
+        return;
+    }
+    g_ch.target(self);
+    if (!call_any_held(now)) call_restore("every hold lapsed");
+}
+
+/* A page within a rel32 of the call site, holding `mov rax, call_held; jmp rax`. */
+static uint8_t *call_jump(uint8_t *site) {
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    const uintptr_t gran = si.dwAllocationGranularity, base = (uintptr_t)site & ~(gran - 1);
+    for (uintptr_t d = gran; d < 0x70000000u; d += gran)
+        for (int side = 0; side < 2; side++) {
+            if (!side && base < d) continue;
+            uint8_t *p = VirtualAlloc((void *)(side ? base + d : base - d), si.dwPageSize,
+                                      MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (!p) continue;
+            const uint64_t to = (uint64_t)(uintptr_t)call_held;
+            p[0] = 0x48; p[1] = 0xb8; memcpy(p + 2, &to, 8); p[10] = 0xff; p[11] = 0xe0;
+            DWORD old;
+            if (!VirtualProtect(p, si.dwPageSize, PAGE_EXECUTE_READ, &old)) {
+                VirtualFree(p, 0, MEM_RELEASE); return NULL;
+            }
+            FlushInstructionCache(GetCurrentProcess(), p, 12);
+            return p;
+        }
+    return NULL;
+}
+
+/* Check the call site against the recipe once, under the lock; NULL when it may be patched. */
+static const char *call_check(uint32_t site, uint32_t target, uint32_t tag_off, const uint8_t *sig) {
+    if (g_ch.site)
+        return site != g_ch.site_rva || target != g_ch.target_rva || tag_off != g_ch.tag_off
+            ? "another call is held already" : NULL;
+    uint8_t *at = RVA(site);
+    if (memcmp(RVA(target), sig, CALL_SIG) != 0)
+        return "the called function's first bytes are not the recipe's (another game build?)";
+    if (at[0] != 0xe8) return "the call site is not a call (another game build?)";
+    int32_t rel; memcpy(&rel, at + 1, 4);
+    if ((uintptr_t)(at + 5) + (intptr_t)rel != (uintptr_t)RVA(target))
+        return "the call site does not call that function (another game build?)";
+    if ((uintptr_t)(at + 1) & 3) return "the call's operand is not 4-byte aligned";
+    uint8_t *jump = g_ch.jump ? g_ch.jump : call_jump(at);
+    if (!jump) return "no page within reach of the call";
+    const intptr_t to = (intptr_t)jump - (intptr_t)(at + 5);
+    if (to != (int32_t)to) return "no page within reach of the call";
+    g_ch.jump = jump; g_ch.orig_rel = rel; g_ch.target = (callee_t)RVA(target);
+    g_ch.site_rva = site; g_ch.target_rva = target; g_ch.tag_off = tag_off;
+    g_ch.site = at;
+    return NULL;
+}
+
+static void hold_call(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    const uint32_t site = (uint32_t)r->arg[2], target = (uint32_t)(r->arg[2] >> 32);
+    if (r->flags != FLAG_CALL_HOLD || c->wire != 4 || r->argc != 4 || !r->arg[0]
+        || r->arg[0] >= CALL_TAGS || r->arg[1] > 86400 || r->arg[3] > 0x1000)
+        why = "bad call hold recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad call hold recipe";
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    else if (!why && (!in_text(site) || !in_text(target) || site + 5 > g_text_hi
+                      || target + CALL_SIG > g_text_hi))
+        why = "the call site or its function is not in the game's code";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    const uint32_t tag = (uint32_t)r->arg[0];
+    AcquireSRWLockExclusive(&g_ch.lock);
+    why = call_check(site, target, (uint32_t)r->arg[3], r->blob);
+    if (!why) {
+        InterlockedExchange64(&g_ch.until[tag], r->arg[1]
+                              ? (LONG64)(GetTickCount64() + r->arg[1] * 1000) : 0);
+        if (r->arg[1] && !g_ch.patched) {
+            const int32_t to = (int32_t)((intptr_t)g_ch.jump - (intptr_t)(g_ch.site + 5));
+            if (call_write(to)) InterlockedExchange(&g_ch.patched, 1);
+            else why = "the call site could not be written";
+        }
+    }
+    ReleaseSRWLockExclusive(&g_ch.lock);
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    if (!r->arg[1] && !call_any_held((LONG64)GetTickCount64())) call_restore("released");
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=1|guard=0|callhold=%d|patched=%ld|skipped=%ld"
+             "|check=%s|lax=%d|us=0|paused=%d|speed=%d", r->seq, r->arg[1] ? 1 : 0, g_ch.patched,
+             g_ch.skipped[tag], CHECK_NAME[check_path()], class_byte(), paused, speed);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -736,6 +894,10 @@ static void post_command(cmd_t *c) {
     if (c->wire != 0 && (r->flags & FLAG_STATE)) {
         llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|state=1|check=%s|lax=%d|us=0"
              "|paused=%d|speed=%d", r->seq, CHECK_NAME[check_path()], class_byte(), paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_CALL_HOLD) && !(r->flags & ~KNOWN_FLAGS)) {
+        hold_call(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
@@ -932,6 +1094,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     llmb_log("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
     /* The raid mode (#1022). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd raids (pid %lu)", GetCurrentProcessId());
+    /* The raid AI hold (#1120). A DLL built before it refuses that flag as malformed. */
+    llmb_log("llmb_cmd raid ai hold (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER
     /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
      * each ack, and a state read, names the path. */
@@ -944,11 +1108,13 @@ static DWORD WINAPI init_thread(LPVOID unused) {
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
-    (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = inst;
         DisableThreadLibraryCalls(inst);
         CreateThread(NULL, 0, init_thread, NULL, 0, NULL);
+    } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        /* unloaded while the game runs on: the raid AI call goes back to the game's own */
+        call_restore("unloaded");
     }
     return TRUE;
 }

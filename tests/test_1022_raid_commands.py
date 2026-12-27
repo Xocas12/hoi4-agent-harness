@@ -6,6 +6,7 @@ the executable and ``static``: nothing here is posted into a game."""
 
 import copy
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -167,5 +168,6 @@ def test_1022_the_dll_builds_a_raid_from_names_and_numbers_and_refuses_what_it_c
 def test_1022_the_dll_says_it_has_the_raid_mode():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
     assert 'llmb_log("llmb_cmd raids (pid %lu)"' in src
-    assert "FLAG_RAID = 512" in src and "#define KNOWN_FLAGS 0x3ffu" in src
+    known = re.search(r"#define KNOWN_FLAGS (0x[0-9a-f]+)u", src)
+    assert "FLAG_RAID = 512" in src and known and int(known.group(1), 16) & 0x3FF == 0x3FF
     assert cmdchannel.FLAG_RAID == 512
