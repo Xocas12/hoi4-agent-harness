@@ -1373,6 +1373,31 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
+def _ranged(low: float, high: float, what: str):
+    """An argparse type: a number from ``low`` to ``high``, refused with the range otherwise
+    (#889: pace.from_env drops a value out of range, and the person would never know)."""
+
+    def parse(text: str) -> float:
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"{value:g} is outside {low:g} to {high:g} ({what})")
+        return value
+
+    return parse
+
+
+def _hold_cap_type(text: str) -> float:
+    from .clock import MAX_HOLD_S
+
+    return _ranged(1.0, MAX_HOLD_S, "seconds one hold may last")(text)
+
+
+_hold_share_type = _ranged(0.0, 1.0, "the share of wall time, 0.05 is 5%")
+
+
 def _plan_gather(flag, environ, paced: bool) -> float:
     """The planner's gather in seconds: ``--plan-gather``, else HOI4_PLAN_GATHER_S, else under a
     paced hold the gather the passing soak ran with (#647 d: a paced hold with every wake a turn
@@ -1778,10 +1803,20 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
     me, ais = (args.me or "").upper(), [t.strip().upper() for t in (args.ai or "").split(",") if t.strip()]
-    if args.no_person and ais:
+    if args.no_person and not ais:
+        # #889: nobody plays, so there is no country to ask the person for
+        print("Cannot start: --no-person needs the LLM countries in --ai (e.g. --ai GER,SOV)",
+              file=sys.stderr)
+        return 1
+    if args.no_person:
         me = None
     elif not me or not ais:
-        me, ais = play_session.ask_countries(load_countries(game_dir))
+        try:
+            me, ais = play_session.ask_countries(load_countries(game_dir))
+        except EOFError:
+            print("Cannot start: no countries given and no terminal to ask in: pass --me and --ai "
+                  "(e.g. --me POL --ai GER)", file=sys.stderr)
+            return 1
     if not args.user_dir:
         if not args.runs:
             # A session kept by an earlier play-ai (under the folder it ran in, or the checkout the
@@ -3761,9 +3796,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "of the wall time; everything else is answered with the game running), "
                           "pause (every planning turn and desk question holds it), slow (the "
                           "same at speed 1) or off")
-    play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    play_ai.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    play_ai.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     play_ai.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
@@ -3955,9 +3991,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how a harness-owned clock is held while a country decides: urgent "
                           "(the default: only for an urgent wake, capped; docs/speed5.md), pause, "
                           "slow (speed 1) or off")
-    baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    baked.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    baked.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     baked.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
