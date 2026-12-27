@@ -1,6 +1,18 @@
 # Setting up AI countries: `hoi4-harness setup`
 
-## For everyone: the window
+## For everyone: Play
+
+The desktop shortcut **Play HOI4 vs AI** (or `hoi4-harness setup`) opens on the Play tab: choose
+your country and the AI's, press **Play**. It runs `play-ai` ([play-ai.md](play-ai.md)); **More
+options** holds everything else. What a PC is missing is listed at the top, each with its fix.
+Choices are kept in `~/.hoi4-harness/play_window.json`, and each session's output in
+`~/.hoi4-harness/logs/`. Cancel, while the AI is still planning, stops it and puts your settings
+back; once the game is up, quit the game instead.
+
+## Developer settings: the native mode window
+
+**More options**, then **Developer settings**, adds the tabs for the older native mode (an AI
+beside your game through the console, and paid API keys). The rest of this page is about them.
 
 You play Hearts of Iron IV as usual. One or more other countries are played by an AI, in the background, while you play. This window is where you choose which countries, and what the AI thinks with.
 

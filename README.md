@@ -34,7 +34,8 @@ From download to playing, on Windows:
    `%LOCALAPPDATA%\HOI4 vs AI` (and offers to install Python if there is none), copies the
    harness into it, checks the PC and puts **Play HOI4 vs AI** on the desktop. Fix what it marks
    PROBLEM. The downloaded folder can be deleted afterwards.
-5. Double-click **Play HOI4 vs AI**.
+5. Double-click **Play HOI4 vs AI**, choose your country and the AI's, and press **Play**.
+6. In the game, start a new single player game (or Continue) as your country. Quit when done.
 
 `hoi4-harness check` repeats the checks. To remove it, delete that folder and the shortcut; your
 sessions are kept in `%USERPROFILE%\.hoi4-harness`. To update, download again and run
