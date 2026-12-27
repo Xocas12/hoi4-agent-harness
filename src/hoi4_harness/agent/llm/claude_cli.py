@@ -277,8 +277,7 @@ class ClaudeCliClient(LLMClient):
         usage = Usage(input_tokens=uncached + read + write, output_tokens=int(raw.get("output_tokens") or 0),
                       cached_input_tokens=read, cache_write_input_tokens=write)
         if getattr(self, "on_usage", None) is not None:
-            by_model = envelope.get("modelUsage")
-            model_id = next(iter(by_model), "") if isinstance(by_model, dict) and by_model else ""
+            model_id = _main_model(envelope.get("modelUsage"), self.model)
             try:
                 self.on_usage(usage, cost, model_id)
             except Exception:  # noqa: BLE001 - accounting must not break a call
@@ -307,3 +306,21 @@ class ClaudeCliClient(LLMClient):
         return LLMResponse(text=str(data.get("text") or ""), tool_calls=calls,
                            stop_reason="tool_use" if calls else "end_turn", usage=usage,
                            model=self.model)
+
+
+def _main_model(by_model, asked: str) -> str:
+    """The ``modelUsage`` key of the model the call asked for (#924): the CLI may run a helper
+    model for its own side work, and the first key is then not the one that answered. The key
+    naming ``asked``'s family, else the one with the most output tokens, else ''."""
+    if not isinstance(by_model, dict) or not by_model:
+        return ""
+    family = str(asked or "").lower()
+    for word in ("opus", "sonnet", "haiku", "fable"):
+        if word in family:
+            named = [k for k in by_model if word in str(k).lower()]
+            if named:
+                return named[0]
+    def out(key):
+        row = by_model.get(key)
+        return float(row.get("outputTokens") or 0) if isinstance(row, dict) else 0.0
+    return max(by_model, key=out)

@@ -43,6 +43,17 @@ building toward, and what would change your mind. Your notes come back to you.
 - If an action is rejected, the reason is in the result. Fix the argument or \
 choose a different action; do not repeat the same call."""
 
+#: #853: the owner, 12-27: "they dont need to be so stiff, they can do whatever they want". Said in
+#: every default prompt of a country the LLM plays (the play-ai responder's roles, the baked plan,
+#: build_system when not advising), right after who it is. The limits are the ones that stand.
+LATITUDE = (
+    "You do not have to be stiff or play it by the book. Play the way you want: loose or careful, "
+    "bold or odd. Take risks, go for unusual or ahistorical goals, change your mind and your goals "
+    "whenever you like, and talk in the chat the way you would naturally talk. Anything a human "
+    "player in your seat could do in the game is fair game. What stays fixed: no cheats or debug "
+    "tools unless this run allows them, no console, state as fact only what the game shows you, "
+    "and everyone reads public chat, so keep your war plans out of it unless you want them known.")
+
 ADVISOR = """Advisor mode. You are not playing this campaign; a person is. Every tool \
 call you make is shown to them as a recommendation, and none of them are \
 executed -- the harness cannot act, so the game will never change because you \
@@ -351,6 +362,9 @@ def build_system(
     parts = [MECHANICS,
              describe_map(control_map, hands, campaign_hands) if modular
              else describe(operational_control, campaign=independent, hands=hands)]
+    if not advisor:
+        # an advisor plays nothing: "do whatever you want" is not its to hear (#853)
+        parts.append(LATITUDE)
     if contested:
         parts.append(CONTESTED)
     if contested_focus:
