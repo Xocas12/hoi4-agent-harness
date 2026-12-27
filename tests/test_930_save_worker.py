@@ -405,6 +405,28 @@ def test_930_a_cut_save_is_refused_with_the_error_the_read_here_gives(game, work
     assert stats["pid"] is not None                  # the child said so and goes on
 
 
+def test_930_a_binary_save_and_one_that_cannot_be_opened_are_refused_as_they_are_here(game, worker):
+    binary = game["saves"] / "binary.hoi4"
+    binary.write_bytes(b"HOI4bin" + bytes(4096))
+    shut = game["saves"] / "shut.hoi4"
+    shut.mkdir()                                     # opening it fails, as a file the game holds
+    for path in (binary, shut):
+        said = []
+        for read in (lambda p=path: world_public.read(p),
+                     lambda p=path: W.read_world(p, "SWE", layer=game["layer"])):
+            with pytest.raises((OSError, ValueError, world_public.SaveUnreadable)) as caught:
+                read()
+            said.append(f"{type(caught.value).__name__}: {caught.value}")
+            fresh()
+        assert worker.public(path) is None
+        assert worker.stats()["error"] == said[0]    # the child's words are the read's own
+        assert worker.own(path, "SWE", layer=game["layer"]) is None
+        assert worker.stats()["error"] == said[1]
+    stats = worker.stats()
+    assert stats["fallback"] == 4 and stats["public"] == stats["own"] == 0
+    assert stats["starts"] == 1 and stats["pid"] is not None     # one child, and it goes on
+
+
 def test_930_the_switch_the_size_and_a_reader_that_never_turned_it_on_keep_the_read_here(
         game, monkeypatch):
     spawned = counted(monkeypatch, save_worker, "_spawn")

@@ -36,10 +36,11 @@ from pathlib import Path
 
 #: ``0`` (or off, no, false) keeps every read in the asking process.
 ENV = "HOI4_SAVE_WORKER"
-#: Seconds one answer may take before the child is given up (a parse takes three to five
-#: seconds alone and several times that beside a running game), and the child's first word.
+#: Seconds one answer may take before the child is given up and the read is made here (a parse
+#: takes three to five seconds alone and several times that beside a running game), and the
+#: seconds its first word may take.
 TIMEOUT_ENV = "HOI4_SAVE_WORKER_TIMEOUT"
-TIMEOUT_S = 300.0
+TIMEOUT_S = 180.0
 HELLO_S = 60.0
 #: A save smaller than this is read where it is asked for: a test's save, a hand-made one.
 MIN_BYTES = 4 << 20

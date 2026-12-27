@@ -490,6 +490,30 @@ entry) were a third to two thirds of the pass. The picture of the own country is
 look thread at a time (`WorldObserver._pic_lock`): the looks that waited for a save's read are
 let go together, and each used to build its own.
 
+The save's two parses do not run in the responder (#930). `save_worker` keeps one child process
+per responder (`python -m hoi4_harness.save_worker`: no window, and it ends when its pipe
+closes, which is when the responder ends, however it ends). The watch asks it for the public
+world and the own reader asks it for the own country; the asking thread waits on a pipe, so the
+chat thread, the looks and the live channel do not share the interpreter lock with a parse. The
+answer carries the save's bytes and the index of its braces: the pages and views that read the
+save's text afterwards find in the responder what a parse there would have left, with no second
+read of the file and no second pass for the index. The own world comes back pointing into the
+responder's own text of those bytes. Whatever the child cannot do is done in the responder as
+before: a child that cannot be started, one that died or gave no answer in
+`HOI4_SAVE_WORKER_TIMEOUT` seconds (180), an answer that cannot be read, and a save the child
+refuses, which the responder's own read then refuses in the same words. `GameSight.start` turns
+the worker on, `HOI4_SAVE_WORKER=0` keeps every read in the responder, and a save under 4 MB is
+read where it is asked for.
+
+What a new save still costs the responder itself: taking the two answers (about half a second
+of CPU for a 75 MB save, against close to six for the two parses), the tree's render and the
+rest of the watch's pass. A look of the own country that arrives during the read waits for it,
+as before: the own reader's lock is held while the child parses (#949).
+
+A set inside a parsed world (`World.enemies`) comes back equal but is not walked in the order
+the read in the responder would walk it. That order was never the same from one process to the
+next either (strings hash differently in each), and every page sorts before it writes.
+
 ## 9. The sample
 
 `docs/world-file-sample/` is the tree after three builds on real data, cut to 28 files: the
