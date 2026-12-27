@@ -1904,11 +1904,12 @@
    "item": "Air wings by region and mission, efficiency",
    "sensed": "save",
    "reaches": "pull",
-   "status": "covered",
+   "status": "partial",
    "where": "`air_navy.py` / `air_page.py`: air.md lists own wings by strategic region with planes, type, mission and mission efficiency (\"Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)\"), idle planes, bases against capacity",
    "tests": [
     "tests/test_t9a_navy_air.py::test_air_page_shows_wings_bases_contacts_and_fog"
-   ]
+   ],
+   "untested": "save age: the page header states the save's date (\"Air force (GER, save 1939-09-01)\"); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "F14",

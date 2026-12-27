@@ -45,6 +45,12 @@ DLC this install does not own is **not applicable**: nothing can be sensed here,
 and line of the gate, and it says that the harness does not support the surface for a player who owns
 that DLC.
 
+**Save age (#1082).** A row read from the save counts as covered only if the text says how old
+the number is (the save's date) and the route gives it within a game week. Unattended, the harness
+asks the game for a fresh save before it plans on one more than a week old. With a person playing,
+`--fresh-save` decides, and it is off by default, so the save can be up to a month old: such a row
+is **partial: save age**, even when its text is tested.
+
 Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 
 ## Keeping it honest (#857)
@@ -272,7 +278,7 @@ run yet.
 | F10 | Battle results and casualties per battle | live | push | `event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither) | partial |
 | F11 | Retreat, overrun | none | none | no route: 1.20 has no on_action or trigger for a division retreating or being overrun (common/on_actions/_documentation.md, triggers_documentation.md) | gap (no route, round 2) |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
-| F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` / `air_page.py`: air.md lists own wings by strategic region with planes, type, mission and mission efficiency ("Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)"), idle planes, bases against capacity | covered (#1110) |
+| F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` / `air_page.py`: air.md lists own wings by strategic region with planes, type, mission and mission efficiency ("Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)"), idle planes, bases against capacity | partial: save age (text tested, #1110) |
 | F14 | Plane losses | live | wake | `an | air | lost`, `air_page.LossTally` | partial: no text test |
 | F15 | Enemy air missions over us | save | wake | `air_page` `enemy_air_mission` | partial |
 | F16 | Aces | save | pull | `read_aces` | partial |
@@ -390,9 +396,9 @@ units, G 56 screens). As of the newest change to this file:
 | C Top bar | 17 | 12 | 5 | 0 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 | 0 |
-| F Units, air, navy, logistics | 37 | 5 | 22 | 8 | 0 | 2 |
+| F Units, air, navy, logistics | 37 | 4 | 23 | 8 | 0 | 2 |
 | G Screens | 56 | 18 | 31 | 7 | 0 | 0 |
-| **All** | **251** | **101** | **121** | **27** | **0** | **2** |
+| **All** | **251** | **100** | **122** | **27** | **0** | **2** |
 
 Sensed at all: 222 of 251. Reaching the model at all: 222. Pushed or waking: 116.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
