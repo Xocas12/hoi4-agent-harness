@@ -2,7 +2,8 @@
 
 (a) The game's check refused every CStrategicRedeploymentCommand (its strategic path search found
 no route to a target on the front); the controller now asks the division again in a later hour as
-a CMoveCommand to the same province, its own row, inside the caps. (b) An intent whose queued
+a CMoveCommand, its own row, inside the caps. Since #810 it first tries another province of the
+state as a redeployment, and marches after tactical.RETARGETS refused provinces. (b) An intent whose queued
 steering was replaced by the very same order at the same state (another intent's identical post)
 waits for the item that carries it on, instead of going to the mod route. (c) Front orders go
 ahead of the other queued orders. Fakes only: the command DLL of test_530, the live queue and
@@ -48,7 +49,7 @@ def sent(t):
 
 # --- (a) a refused redeployment is asked again as a march -----------------------------------------
 
-def test_660_a_redeploy_the_guard_refuses_is_retried_as_a_cmove_to_the_same_province(tmp_path):
+def test_660_a_redeploy_the_guard_refuses_is_retried_as_a_cmove_after_the_retargets(tmp_path):
     t = NoRail()
     desk, _, clock = make_desk(tmp_path, [div(1, 10, org=90)], transport=t)
     desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 1})   # 1 and 3 do not touch
@@ -56,42 +57,52 @@ def test_660_a_redeploy_the_guard_refuses_is_retried_as_a_cmove_to_the_same_prov
     assert sent(t) == [(1, "redeploy", 30)]
     (refused,) = rows(tmp_path, "refused by the game")
     assert refused["command"] == "CStrategicRedeploymentCommand" and refused["division"] == "1:51"
-    assert "CMoveCommand to province 30 in a later hour" in refused["then"]
     assert desk.book.at(1).march == ["1:51"] and desk.book.at(1).ordered == []
     desk.tick()
     assert len(t.sent) == 1                          # one order per division per hour: not this hour
     clock["hour"] += 1
+    desk.tick()                                      # #810: another province first
+    assert sent(t) == [(1, "redeploy", 30), (1, "redeploy", 31)]
+    assert "CMoveCommand in a later hour" in rows(tmp_path, "refused by the game")[1]["then"]
+    clock["hour"] += 1
     desk.tick()
-    assert sent(t) == [(1, "redeploy", 30), (1, "move", 30)]   # the same division, the same province
+    assert sent(t) == [(1, "redeploy", 30), (1, "redeploy", 31), (1, "move", 30)]
     (posted,) = rows(tmp_path, "posted")
     assert posted["command"] == "CMoveCommand" and posted["retry"] is True
     assert posted["instead_of"] == "CStrategicRedeploymentCommand" and posted["province"] == 30
-    assert "as a march: the game refused it as a strategic redeployment" in posted["reason"]
+    assert "as a march: the game refused strategic redeployments to provinces 30, 31" in posted["reason"]
     intent = desk.book.at(1)
     assert intent.ordered == ["1:51"] and intent.status == "done"
     # kept across a restart
     assert front_intent.Book(tmp_path).at(1).march == ["1:51"]
 
 
-def test_660_after_one_refusal_the_rest_of_the_intent_goes_as_marches_inside_the_caps(tmp_path):
+def test_660_after_the_retargets_the_rest_of_the_intent_goes_as_marches_inside_the_caps(tmp_path):
     t = NoRail()
     divisions = [div(n, 10 + n % 3, org=n) for n in range(1, 16)]
     desk, _, clock = make_desk(tmp_path, divisions, transport=t)
     desk.call({"action": "move", "state": 1, "to_state": 3, "divisions": 12})
     desk.tick()
-    first = sent(t)
-    # the strongest is refused as a redeployment; the other nine of the hour march at once
-    assert first[0] == (15, "redeploy", 30)
-    assert [k for _, k, _ in first[1:]] == ["move"] * 9 and len(first) == tactical.PER_HOUR
+    # the strongest is refused as a redeployment; the rest of the pass was aimed there (#810)
+    assert sent(t) == [(15, "redeploy", 30)]
+    clock["hour"] += 1
+    desk.tick()
+    assert sent(t)[1:] == [(14, "redeploy", 31)]     # the next strongest, another province
+    clock["hour"] += 1
+    desk.tick()
+    first = sent(t)[2:]
+    # two provinces refused: the hour's ten go as marches at once
+    assert [k for _, k, _ in first] == ["move"] * tactical.PER_HOUR
     assert len({u for u, _, _ in first}) == len(first)         # one order per division an hour
     clock["hour"] += 1
     desk.tick()
-    second = sent(t)[len(first):]
-    # the next hour: the three still owed (12 - 9), as marches; the refused one went behind the
+    second = sent(t)[2 + len(first):]
+    # the next hour: the two still owed (12 - 10), as marches; the refused ones went behind the
     # divisions not tried yet, as every refused division does
-    assert [k for _, k, _ in second] == ["move"] * 3 and 15 not in {u for u, _, _ in second}
+    assert [k for _, k, _ in second] == ["move"] * 2 and not {14, 15} & {u for u, _, _ in second}
     intent = desk.book.at(1)
-    assert len(intent.ordered) == 12 and intent.status == "done" and intent.march == ["15:51"]
+    assert len(intent.ordered) == 12 and intent.status == "done"
+    assert intent.march == ["15:51", "14:51"] and intent.refused_at == [30, 31]
     assert all(r["command"] == "CMoveCommand" and r["instead_of"] == "CStrategicRedeploymentCommand"
                for r in rows(tmp_path, "posted"))
 
@@ -104,7 +115,8 @@ def test_660_a_division_refused_both_ways_is_still_given_up_after_max_tries(tmp_
     for _ in range(8):
         desk.tick()
         clock["hour"] += 1
-    assert sent(t) == [(1, "redeploy", 30)] + [(1, "move", 30)] * (tactical.MAX_TRIES - 1)
+    assert sent(t) == [(1, "redeploy", 30), (1, "redeploy", 31)] + \
+        [(1, "move", 30)] * (tactical.MAX_TRIES - tactical.RETARGETS)
     done = rows(tmp_path, "done")
     assert len(done) == 1 and done[0]["short"] == 1
 

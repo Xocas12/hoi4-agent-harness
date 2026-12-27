@@ -472,21 +472,59 @@ def _book(path: Path) -> dict[str, dict[str, int]]:
     return book
 
 
-def install(mod_dir: Path, index, tag: str, answers: dict[str, int], refused: list[str]) -> list[Path]:
+@dataclass
+class Prepared:
+    """The event files composed outside every lock (:func:`prepare`), from a copy of the answers
+    book; :func:`install` uses them when the book is still that copy."""
+    book: dict
+    texts: dict[str, str]
+    refused: list[str]
+
+
+def _answered(book: dict) -> dict[str, set[str]]:
+    answered: dict[str, set[str]] = {}
+    for who, chosen in book.items():
+        for event in chosen:
+            answered.setdefault(event, set()).add(who)
+    return answered
+
+
+def _with(book: dict, tag: str, answers: dict[str, int]) -> dict:
+    book = dict(book)
+    book[tag.upper()] = {k: int(v) for k, v in answers.items()}
+    return book
+
+
+def prepare(mod_dir: Path, index, tag: str, answers: dict[str, int]) -> Prepared | None:
+    """Compose the event files for ``install`` without holding a lock. Composing every event
+    file of the playset is pure Python and took 36 s offline and over 8 minutes inside a busy
+    responder (12-27 rig run), so done under the mod's shared install lock it held every other
+    country's live install (a restarted responder) that long. None when the book cannot be read
+    (install then reads it under its lock and says why)."""
+    try:
+        book = _with(_book(Path(mod_dir) / ANSWERS_FILE), tag, answers)
+    except BookError:
+        return None
+    refused: list[str] = []
+    return Prepared(book, mod_files(index, _answered(book), refused, tags=book.keys()), refused)
+
+
+def install(mod_dir: Path, index, tag: str, answers: dict[str, int], refused: list[str],
+            prepared: Prepared | None = None) -> list[Path]:
     """Write the patched event files for every AI country's answers: ``tag``'s new ones and those
     the other countries' plans left in ``ANSWERS_FILE``. Files of ours no longer produced go; a
     file whose bytes are unchanged is not rewritten; every write is atomic, under a lock that
-    holds across processes."""
+    holds across processes. ``prepared`` (:func:`prepare`) is used when the book under the lock
+    is the one it was composed from; else the files are composed again here."""
     mod_dir = Path(mod_dir)
     with _locked(mod_dir):
         book_path = mod_dir / ANSWERS_FILE
-        book = _book(book_path)
-        book[tag.upper()] = {k: int(v) for k, v in answers.items()}
-        answered: dict[str, set[str]] = {}
-        for who, chosen in book.items():
-            for event in chosen:
-                answered.setdefault(event, set()).add(who)
-        texts = mod_files(index, answered, refused, tags=book.keys())
+        book = _with(_book(book_path), tag, answers)
+        if prepared is not None and prepared.book == book:
+            texts = prepared.texts
+            refused.extend(prepared.refused)
+        else:
+            texts = mod_files(index, _answered(book), refused, tags=book.keys())
         if not texts:
             return []
         event_dir = mod_dir / "events"
