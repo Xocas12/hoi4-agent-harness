@@ -514,6 +514,16 @@ def brace_close(text: str, open_at: int) -> int | None:
     return end - 1 if isinstance(end, int) else None
 
 
+def brace_closes(text: str, opens: list[int]) -> list[int] | None:
+    """brace_close for each offset of ``opens`` (ascending), in one lookup. None when the text
+    has no index or one of the offsets is not a brace the index knows (inside a string, not a
+    ``{``): the caller then asks one at a time, or counts."""
+    index = saveindex.of(text)
+    if index is None:
+        return None
+    return index.closes(opens)
+
+
 _ASSIGNS_BLOCK = re.compile(r"[ \t]*=[ \t]*\{")
 
 

@@ -161,9 +161,25 @@ _CONFERENCE_LINE = re.compile(r"(?m)^peace_conference=\{")
 _CONFERENCE_BODY = re.compile(r"peace_conference=\{")
 
 
+_BRACES = re.compile(r"[{}]")
+
+
 def _block(text: str, start: int) -> str:
-    """The body of the block whose ``{`` is at or after ``start``."""
+    """The body of the block whose ``{`` is at or after ``start``: up to where a count of
+    every ``{`` and ``}`` from there comes back to zero."""
     open_at = text.find("{", start)
+    if open_at >= 0:
+        # from brace to brace, not from character to character: the 292 wars of a 1941 save
+        # are 5 MB, and a step of Python for each character of them was a third of a second
+        depth = 0
+        for m in _BRACES.finditer(text, open_at):
+            if text[m.start()] == "{":
+                depth += 1
+            else:
+                depth -= 1
+                if depth == 0:
+                    return text[open_at + 1:m.start()]
+        return text[open_at + 1:]
     depth, i = 0, open_at
     while i < len(text):
         c = text[i]
@@ -220,7 +236,8 @@ _STATE_LINE = re.compile(r'\n\t(?:(\d+)=\{|\t(owner|controller)="([A-Z0-9]{3})")
 _COUNTRY_LINE = re.compile(r"\n\t(?:([A-Z][A-Z0-9]{2})=\{|\t(cores|claims)=\{([^}]*)\})")
 #: _COUNTRY_LINE's three kinds of line, each with all three groups so a match reads the same.
 _COUNTRY_HEAD = re.compile(r"\t([A-Z][A-Z0-9]{2})=\{()()")
-_COUNTRY_SETS = tuple(re.compile(rf"\n\t\t()({kind})=\{{([^}}]*)\}}") for kind in ("cores", "claims"))
+_COUNTRY_SETS = tuple((f"\n\t\t{kind}={{", re.compile(rf"\n\t\t()({kind})=\{{([^}}]*)\}}"))
+                      for kind in ("cores", "claims"))            # how each begins, and all of it
 
 
 def _country_lines(text: str, start: int):
@@ -233,8 +250,8 @@ def _country_lines(text: str, start: int):
     if heads is None:
         return _COUNTRY_LINE.finditer(text, start)
     found = [(m.start() - 1, m) for m in heads]
-    for pattern in _COUNTRY_SETS:
-        found.extend((m.start(), m) for m in pattern.finditer(text, start))
+    for begins, pattern in _COUNTRY_SETS:
+        found.extend((m.start(), m) for m in _from(pattern, begins, text, start))
     found.sort(key=lambda pair: pair[0])
     out, resume = [], start
     for begin, m in found:
@@ -247,6 +264,22 @@ def _country_lines(text: str, start: int):
 _WARGOAL = re.compile(r'wargoaldata_actor="([A-Z0-9]{3})"\s+wargoaldata_recipient="([A-Z0-9]{3})"'
                       r'(?:\s+states=\{([^}]*)\})?\s+type=([A-Za-z0-9_]+)')
 
+
+def _from(pattern: re.Pattern, literal: str, text: str, start: int = 0):
+    """``pattern.finditer(text, start)``, for a pattern whose every match begins with
+    ``literal``. Where the literal is, ``str.find`` says, several times as fast over a save as
+    the pattern's own search; the pattern is tried only there, and after a match from its end
+    on, as finditer goes on."""
+    at = text.find(literal, start)
+    while at >= 0:
+        m = pattern.match(text, at)
+        if m is None:
+            at = text.find(literal, at + 1)
+        else:
+            yield m
+            at = text.find(literal, max(m.end(), at + 1))
+
+_WAR = "war_relation={"
 #: save (hooks.save_stamp) -> its facts, for hooks.SAVES_KEPT saves.
 _CACHE: dict[tuple, SaveFacts] = hooks.per_save({})
 
@@ -259,11 +292,13 @@ def read_save(text: str) -> SaveFacts:
     m = sg.line_search(text, _CONFERENCE_BODY, _CONFERENCE_LINE)
     facts.conference = _block(text, m.end() - 1).strip() if m else ""
     seen = set()
-    for m in re.finditer(r"war_relation=\{", text):
-        war = _war(_block(text, m.end() - 1))
+    at = text.find(_WAR)
+    while at >= 0:
+        war = _war(_block(text, at + len(_WAR) - 1))
         if war and (war.first, war.second) not in seen:
             seen.add((war.first, war.second))
             facts.wars.append(war)
+        at = text.find(_WAR, at + len(_WAR))
     state = None
     for m in _STATE_LINE.finditer(_section(text, "states")):
         if m.group(1):
@@ -287,7 +322,7 @@ def read_save(text: str) -> SaveFacts:
             target = facts.cores if m.group(2) == "cores" else facts.claims
             target[tag] = set(m.group(3).split())
     found = set()
-    for m in _WARGOAL.finditer(text):
+    for m in _from(_WARGOAL, 'wargoaldata_actor="', text):
         goal = Wargoal(m.group(1), m.group(2), m.group(4), tuple((m.group(3) or "").split()))
         key = (goal.actor, goal.recipient, goal.kind, goal.states)
         if key not in found:
