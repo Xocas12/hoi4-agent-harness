@@ -152,3 +152,30 @@ def test_516_a_live_rule_that_fires_records_what_went_live_repeating_or_not(tmp_
     assert [o["arguments"]["equipment"] for o in by_id["once"]["do"]] == ["convoy"]
     assert by_id["weekly"]["done"][0]["name"] == "set_front_order"
     assert by_id["weekly"]["do"] == [HOLD]                 # a repeating rule keeps its orders
+
+
+def test_516_a_newer_focus_path_replaces_the_older_one_in_force():
+    """Rehearsal 9: own_path listed three set_focus_path orders as in force, two of them replaced
+    (a new path clears the earlier one in the game, #439 live)."""
+    ok = type("R", (), {"channel": "live", "text": "set_focus_path delivered live"})()
+    rule: dict = {"id": "own_path"}
+    for i, path in enumerate((["GER_a", "GER_b"], ["GER_c"], ["GER_d", "GER_e"])):
+        plan_readback.record(rule, [{"name": "set_focus_path", "arguments": {"focuses": path}}], [ok],
+                             f"1940.{i + 1}.1")
+    assert [d["arguments"]["focuses"] for d in rule["done"]] == [["GER_d", "GER_e"]]
+    # and across rules: a path set by another rule later replaces this one
+    other: dict = {"id": "late", "done": []}
+    plan_readback.record(other, [{"name": "set_focus_path", "arguments": {"goal": "GER_x"}}], [ok],
+                         "1940.5.1")
+    other["done"][0]["ts"] = rule["done"][0]["ts"] + 1
+    plan_readback.dedupe([rule, other])
+    assert rule["done"] == [] and len(other["done"]) == 1
+    text = tools.ToolHost("GER", lambda tag, p: {}, plan={"rules": [rule, other]})._plan({}).text
+    assert text.count("in force: set_focus_path") == 1
+
+
+def test_516_other_orders_on_different_targets_still_stand_side_by_side():
+    ok = type("R", (), {"channel": "live", "text": "ok"})()
+    rule: dict = {"id": "p"}
+    plan_readback.record(rule, [AT, RIFLES], [ok, ok], "1943.1.1")
+    assert len(rule["done"]) == 2
