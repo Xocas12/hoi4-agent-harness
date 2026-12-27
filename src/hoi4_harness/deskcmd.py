@@ -920,6 +920,9 @@ class DoctrineRoute(_Route):
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
 RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+#: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
+#: responder calls it on every tick (cli._command_routes registers it).
+RAID_HOLDS: dict[str, Callable[[], str]] = {}
 
 
 class RaidRoute(_Route):
@@ -971,9 +974,12 @@ class RaidRoute(_Route):
             text = self._save(channel)
             world = raid_plan.world(text, self.tag)
             known = {r.id for r in world.raids if r.tag == self.tag}
+            note = ""
             if name == "plan_raid":
-                values = raid_plan.plan(args, world, self._types(), self.index, self._air(), self._index)
+                types = self._types()
+                values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
+                note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
@@ -1017,10 +1023,49 @@ class RaidRoute(_Route):
             self._log(f"raids {self.tag}: the game's own check refused {name} {what}")
             return Delivered("live", False, guard=True,
                              text=f"{name} {what} refused by the game's own check")
-        after = self._after(channel, name, raid, known)
+        after = self._after(channel, name, raid, known) + (f". Note: {note}" if note else "")
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
                                             f"command; {after}")
+
+    #: The raid AI hold's lease (#1120): the DLL lets the country go by itself this long after the
+    #: last renewal, and the responder renews it every HOLD_RENEW_S.
+    HOLD_LEASE_S, HOLD_RENEW_S = 180, 60
+
+    def keep_hold(self) -> str:
+        """Renew the raid AI hold for this country (cmdchannel.call_hold), at most every
+        HOLD_RENEW_S. Only for a route whose raids go by command with static layouts allowed
+        (raids-unproven) while the hold itself is static. What happened, '' when nothing was due."""
+        from . import projects_raids
+
+        now = self._clock()
+        if now < getattr(self, "_held_at", float("-inf")) + self.HOLD_RENEW_S:
+            return ""
+        self._held_at = now
+        try:
+            recipe = cmdchannel.call_hold("raids", self._index(self.tag), self.HOLD_LEASE_S,
+                                          layouts=self.layouts, allow_static=self.unproven)
+        except (ValueError, KeyError) as exc:
+            projects_raids.HELD.discard(self.tag)
+            return f"raid AI hold not posted: {exc}"
+        channel = self.channel()
+        if channel is None:
+            projects_raids.HELD.discard(self.tag)
+            return "raid AI hold not posted: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            projects_raids.HELD.discard(self.tag)
+            return f"raid AI hold not sent: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return "raid AI hold sent, no answer from the command DLL yet"
+        got = cmdchannel.call_hold_ack(ack.line) if not ack.refused else None
+        if not got or not got["held"]:
+            projects_raids.HELD.discard(self.tag)
+            return f"raid AI hold refused: {ack.refused or ack.line}"
+        fresh = self.tag not in projects_raids.HELD
+        projects_raids.HELD.add(self.tag)
+        return (f"raid AI held ({got['skipped']} daily runs skipped so far)" if fresh else "")
 
     def _after(self, channel, name: str, raid, known: set[int]) -> str:
         """What the next save shows: the new raid (plan) or the raid's phase (launch, cancel)."""
