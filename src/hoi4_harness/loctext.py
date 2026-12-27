@@ -22,6 +22,20 @@ _COLOUR = re.compile(r"§.?")
 _ICON = re.compile(r"£\w*(?:\|\d+)?£?")
 _SCRIPTED = re.compile(r"\[[^\]\n]*\]")
 _KEY = re.compile(r"\$[^$\s]*\$")
+_LINE = re.compile(r'^\s*([\w.]+):\d*\s*"(.*)"', re.M)
+
+
+def file_keys(path) -> list[tuple[str, str]]:
+    """One localisation file's ``key: "text"`` lines, in the file's order.
+
+    From the generated-files cache where the file is as an earlier read found it (#1005): the
+    path choice and the save scan each read the game's 215 English files once per process, 0.3
+    to 0.4 s each. A file that cannot be read is an ``OSError``, as without the cache, and
+    nothing of it is kept."""
+    from . import gencache
+
+    return gencache.of_file("loc_keys", path, lambda: _LINE.findall(
+        path.read_text(encoding="utf-8-sig", errors="replace")))
 
 
 def fold(text: str) -> str:

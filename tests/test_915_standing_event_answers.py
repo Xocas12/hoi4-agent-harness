@@ -148,13 +148,15 @@ def test_915_the_shipped_seed_is_built_from_real_runs():
 
 
 def test_915_a_war_involving_the_country_asks_another_batch_once_a_month(tmp_path, table):
-    desk, _, bulk, _ = _desk(tmp_path, [], [{"answers": []}] * 5)
+    # no answer at all (None): the events can be asked again (an empty answers list is the
+    # model leaving them all to the game's AI, and they are not, test_915_start_after_a_load)
+    desk, _, bulk, _ = _desk(tmp_path, [], [None] * 5)
     desk.feed([line("1939-09-01", "focus|tag=ITA|id=q")])
     desk.feed([line("1939-09-02", "evt|tag=ITA|other=ETH|kind=1")])       # not ours
     assert desk.pending() == []
     desk.feed([line("1939-09-03", "evt|tag=GER|other=POL|kind=1")])
     assert len(desk.pending()) == 1 and desk.pending()[0].startswith("events-ahead:")
-    desk.step()                     # no usable answer: the events can be asked again
+    desk.step()                     # no answer: the events can be asked again
     assert "a war involving you began" in bulk[0]
     desk.feed([line("1939-09-05", "evt|tag=ENG|other=GER|kind=1")])       # within 30 days
     assert desk.pending() == []

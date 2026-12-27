@@ -434,6 +434,27 @@ def of_file(kind: str, path: Path, compute, *parts):
     return _bundle(kind).get(key, compute)
 
 
+class Skip(Exception):
+    """A per-file read raises this for a file it cannot use: :func:`of_files` leaves the file
+    out, and nothing about it is kept, so the next call tries the file again."""
+
+
+def of_files(kind: str, paths, read) -> list:
+    """``read(path)`` of each file in order: from the kind's bundle where the file is as an
+    earlier call found it (:func:`of_file`), computed otherwise, and the new ones written at
+    the end. For the readers that loop over a folder of the game's files (#1005). A file whose
+    read raises :class:`Skip` is left out of the answer and not kept; any other error is the
+    caller's, as it is without the cache."""
+    out = []
+    for path in paths:
+        try:
+            out.append(of_file(kind, path, lambda path=path: read(path)))
+        except Skip:
+            continue
+    flush()
+    return out
+
+
 def flush() -> None:
     """Write every bundle's new entries (the end of a loop over the playset's files)."""
     with _BUNDLES_LOCK:

@@ -90,4 +90,25 @@ whoever planned it (0x1b0f010, called from 0x1b0f360 after the `RAIDS_ENABLE_AI`
 to free command power, launches a prepared raid whose success chance reaches the type's
 `ai_min_success_chance` (or `RAIDS_MIN_SUCCESS_FOR_LAUNCH`), and cancels one left launchable
 longer than `RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE`. What that does to a raid the LLM planned is
-#1024's rig question.
+#1024's rig question. Until a rig run answers it, the raids view says plainly what the AI may
+still do (`projects_raids.AI_SIDE`, shown as `raid_ai` and with the raid orders), and every order
+returns the phase the next save shows, so a raid the AI launched or cancelled is seen.
+
+## The LLM's orders (#1023)
+
+At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRoute`):
+
+| order | arguments | the screen's checks made from the save before posting |
+|---|---|---|
+| `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a bomb of its `nuke_type` in stock; the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
+| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a bomb in stock for a nuclear type |
+| `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED |
+
+The raids view (`raids`) lists the country's command power and bombs, the types it has a
+qualifying unit for (with what it is short of), and per type (`id=<type>`) the target kinds, the
+sources it can start from and the units that qualify. Everything else is the engine's check, as
+for a click. Without the route the three orders are refused with the reason; while the layouts
+are `static` they post only with `unproven=raids` (`--command-route raids-unproven`). The raid
+phases are the executable's (0x2a0b1a0): NONE, ASSEMBLING, PREPARING, PREPARED, IN_PROGRESS,
+ENDED. A captured general's rescue is not carried yet: the leader's handle is not read from the
+save.
