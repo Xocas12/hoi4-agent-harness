@@ -427,6 +427,41 @@ def test_930_a_binary_save_and_one_that_cannot_be_opened_are_refused_as_they_are
     assert stats["starts"] == 1 and stats["pid"] is not None     # one child, and it goes on
 
 
+@pytest.mark.skipif(os.name != "nt", reason="a sharing lock is a Windows matter")
+def test_930_a_save_the_game_still_holds_is_refused_as_it_is_here_and_read_once_it_is_let_go(
+        game, worker):
+    """The game writes the autosave with no sharing: until it lets go, nobody can open it. The
+    child cannot either; the observer has what it had before and reads on its next poll."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                     ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                     ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    # GENERIC_READ, share with nobody, OPEN_EXISTING
+    handle = kernel32.CreateFileW(str(game["save"]), 0x80000000, 0, None, 3, 0, None)
+    assert handle not in (None, ctypes.c_void_p(-1).value), ctypes.get_last_error()
+    try:
+        with pytest.raises(OSError) as caught:
+            world_public.read(game["save"])
+        said = f"{type(caught.value).__name__}: {caught.value}"
+        assert worker.public(game["save"]) is None
+        assert worker.stats()["error"] == said       # the child could not open it either
+        observer = W.WorldObserver("SWE", game["saves"], layer=game["layer"])
+        assert observer.refresh(state()) is None     # no picture while the game holds the file
+        worker.enable(False)
+        here = W.WorldObserver("SWE", game["saves"], layer=game["layer"])
+        assert here.refresh(state()) is None and here.error == observer.error
+        worker.enable()
+    finally:
+        kernel32.CloseHandle(handle)
+    world = observer.refresh(state())                # the next poll: the game has let go
+    assert world is not None and observer.error is None
+    assert worker.stats()["own"] == 1 and worker.stats()["starts"] == 1
+
+
 def test_930_the_switch_the_size_and_a_reader_that_never_turned_it_on_keep_the_read_here(
         game, monkeypatch):
     spawned = counted(monkeypatch, save_worker, "_spawn")
