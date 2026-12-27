@@ -44,7 +44,7 @@ class SetupController:
         self.install = setup_model.find_install(self.setup.game_dir or None, environ)
         if countries is None:
             try:
-                countries = setup_model.load_countries(self.install)
+                countries = setup_model.load_countries(self.install, self._playset(), cached_only=True)
             except OSError:
                 countries = []
         self.countries = countries
@@ -136,7 +136,18 @@ class SetupController:
                 raise KeyError(key)
             setattr(self.setup, key, value)
         self.install = setup_model.find_install(self.setup.game_dir or None, self.environ)
-        self.countries = setup_model.load_countries(self.install)
+        self.countries = setup_model.load_countries(self.install, self._playset(), cached_only=True)
+
+    def _playset(self):
+        """The launcher's enabled mods for the install (playset_names), so the country list
+        names a mod's countries as the mod does; None when it cannot be read."""
+        try:
+            from . import paths, playset_names
+
+            user = next((d for d in paths.game_dirs() if (d / "dlc_load.json").is_file()), None)
+            return playset_names.user_playset(self.install, user)
+        except Exception:  # noqa: BLE001 - the base game's list stands
+            return None
 
     # --- save / start / status ----------------------------------------------
 
@@ -494,7 +505,7 @@ class SetupWindow:                                              # pragma: no cov
     def _chat(self) -> None:
         from .chat_gui import ChatModel, ChatWindow, default_model
 
-        model: ChatModel = default_model()
+        model: ChatModel = default_model(background=True)
         ChatWindow(model, master=self.root)
 
     def _tick(self) -> None:

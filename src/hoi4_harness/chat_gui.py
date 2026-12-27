@@ -130,6 +130,11 @@ class ChatModel:
         self.factions = factions or Factions(base / "factions.json")
         self.alert_feed = alerts or AlertFeed(base / "alerts.jsonl")
         self.colours = dict(colours or {})
+        #: The names the game shows now, from the responders' reading of the save (playset_names.
+        #: CountryNames, beside the chat file): a country under another ideology or a cosmetic tag.
+        from .playset_names import LIVE_NAME, CountryNames
+
+        self.live_names = CountryNames(self.log.path.parent / LIVE_NAME)
         #: The session's LLM countries (None: not a session, read the registry and the chat).
         self.session_llms = None if session_llms is None else \
             [t.strip().upper() for t in session_llms if t and t.strip()]
@@ -155,12 +160,13 @@ class ChatModel:
     # --- channels -----------------------------------------------------------
 
     def _label(self, tag: str) -> str:
-        name = self.names.get(tag)
+        name = self.name(tag)
+        name = None if name == tag else name
         return f"{tag} {name}" if name and name != tag else tag
 
     def name(self, tag: str) -> str:
         """The country's game name ("Soviet Union"), or its tag."""
-        return self.names.get(tag, tag)
+        return self.live_names.all().get(tag) or self.names.get(tag, tag)
 
     def llm_tags(self) -> list[str]:
         """Every LLM country: the registry's, and anyone who wrote or was written to in the chat
@@ -366,7 +372,7 @@ def spectate_from_env(environ=None) -> bool:
 
 def default_model(chat_path: Path | None = None, spectate: bool | None = None,
                   seen_name: str | None = None, me: str | None = None,
-                  ais=None) -> ChatModel:
+                  ais=None, session_dir: Path | None = None, background: bool = False) -> ChatModel:
     """The model the real window uses: the shared chat file, the registry, the human country from
     the saved setup (or the game log), and country names and colours when a game folder is found.
     ``seen_name``: the read-marker file in the harness home (``overlay_seen.json`` for the
@@ -375,12 +381,16 @@ def default_model(chat_path: Path | None = None, spectate: bool | None = None,
     ``me``/``ais`` (a session's overlay, play-ai passes both): the person's country and the
     session's LLM countries, used as they are. The saved setup's country and game.log are not
     read for the person (game.log is the game before this one until the game starts), and the
-    registry is read only for the session's own countries' status."""
+    registry is read only for the session's own countries' status.
+
+    Names and colours are the playset's (playset_names): the session's mods when
+    ``session_dir`` names a play-ai session, else the launcher's enabled mods, else the base
+    game. ``background``: read them on a thread and fill the model when done (a total
+    conversion's names take tens of seconds the first time), tags shown until then."""
     from . import setup_model
 
     session = me is not None or ais is not None
     human: list[str] = [me.strip().upper()] if me and me.strip() else []
-    names: dict[str, str] = {}
     try:
         saved = setup_model.Setup.load()
         if saved.my_country and not session:
@@ -391,16 +401,41 @@ def default_model(chat_path: Path | None = None, spectate: bool | None = None,
     for tag in [] if session else human_tags_from_log():
         if tag not in human:
             human.append(tag)
-    try:
-        names = dict(setup_model.load_countries(game_dir))
-    except OSError:
-        pass
     log = ChatLog(chat_path)
     seen = log.path.parent / seen_name if seen_name else None
-    return ChatModel(log, PlayersRegistry(), human, names,
-                     spectate=spectate_from_env() if spectate is None else spectate,
-                     seen_path=seen, colours=country_colours(game_dir),
-                     session_llms=list(ais or []) if session else None)
+    model = ChatModel(log, PlayersRegistry(), human, {},
+                      spectate=spectate_from_env() if spectate is None else spectate,
+                      seen_path=seen, colours={},
+                      session_llms=list(ais or []) if session else None)
+
+    def fill() -> None:
+        try:
+            names, colours = playset_names_and_colours(game_dir, session_dir)
+        except Exception:  # noqa: BLE001 - names are a courtesy: the tags stand
+            return
+        model.names.update(names)
+        model.colours.update(colours)
+
+    if background:
+        import threading
+
+        threading.Thread(target=fill, name="playset-names", daemon=True).start()
+    else:
+        fill()
+    return model
+
+
+def playset_names_and_colours(game_dir: Path | None, session_dir: Path | None = None):
+    """``({tag: name}, {tag: colour})`` for the playset the chat is about (see default_model)."""
+    from . import paths, playset_names
+    from .home import home_dir
+
+    playset = playset_names.session_playset(session_dir, game_dir) if session_dir else None
+    if playset is None:
+        user = paths.user_dir_override() or next(
+            (d for d in paths.game_dirs() if (d / "dlc_load.json").is_file()), None)
+        playset = playset_names.user_playset(game_dir, user)
+    return playset_names.names(playset, home_dir()), playset_names.colours(playset)
 
 
 class ChatWindow:                                               # pragma: no cover - needs a display
@@ -510,7 +545,7 @@ def run(chat_path: Path | None = None) -> int:                  # pragma: no cov
     import tkinter
 
     try:
-        window = ChatWindow(default_model(chat_path))
+        window = ChatWindow(default_model(chat_path, background=True))
     except tkinter.TclError as exc:
         print(f"chat-gui: no display to open a window on ({exc}). "
               "Use `hoi4-harness chat` in a terminal.")
