@@ -780,9 +780,13 @@
    "item": "Nuclear bomb dropped",
    "sensed": "live",
    "reaches": "wake",
-   "status": "elsewhere",
-   "where": "evt 36, no target state",
-   "tests": []
+   "status": "covered",
+   "where": "`perception._event` evt 36 with dropper, state, owner, controller (`nuclear.py`, #818): urgent on us or an ally, wake in our wars or by an ally, a note and a World news line between others (#937)",
+   "tests": [
+    "tests/test_818_nuke_visibility.py::test_818_a_bomb_on_the_country_itself_is_urgent_and_names_the_state",
+    "tests/test_937_nuke_oversight.py::test_937_a_bomb_between_others_is_a_note_with_who_where_and_whose",
+    "tests/test_937_nuke_oversight.py::test_937_a_bomb_in_our_war_wakes_and_one_on_us_is_urgent"
+   ]
   },
   {
    "id": "B8",
@@ -1508,11 +1512,15 @@
   {
    "id": "E4",
    "item": "Fallout and nuke damage",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "what a bomb does (`nuclear.EFFECT`, in the alert text) and the states struck, read from the save on the nuclear page (#818); fallout days per state are a state modifier in view `state` (#824)",
+   "tests": [
+    "tests/test_818_nuke_visibility.py::test_818_the_save_names_the_states_struck",
+    "tests/test_818_nuke_visibility.py::test_818_a_bomb_on_the_country_itself_is_urgent_and_names_the_state"
+   ],
+   "untested": "the strength and organisation each division lost are not read"
   },
   {
    "id": "E5",
