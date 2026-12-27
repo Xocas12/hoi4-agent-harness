@@ -1983,7 +1983,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "doctrines-unproven": ("doctrines", True), "projects": ("projects", False),
              "projects-unproven": ("projects", True), "raids": ("raids", False),
              "raids-unproven": ("raids", True), "research": ("research", False),
-             "research-unproven": ("research", True)}
+             "research-unproven": ("research", True), "intelligence": ("intelligence", False),
+             "intelligence-unproven": ("intelligence", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1992,7 +1993,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research")
+                         "raids", "research", "intelligence")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2121,7 +2122,41 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_research is not offered until it is, or until --command-route names "
                 "research-unproven")
         built = [k for k in built if k != "research"]      # not a desk kind: no desk route
+    if "intelligence" in built:
+        _intelligence_route(tag, delivery, link, autosave, indexes, index,
+                            unproven["intelligence"], say)
+        built = [k for k in built if k != "intelligence"]  # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
+
+
+def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index, unproven: bool,
+                        say) -> None:
+    """The intelligence screens' orders by command (#1075) and the hold on the AI's spies (#1074),
+    when their layouts may be posted; otherwise the agency stays with the AI and its steers."""
+    from . import espionage, live_routes, spycmd
+
+    command_routes = getattr(delivery, "command_routes", None)
+    if not isinstance(command_routes, dict):
+        return
+
+    def on_hold(held: bool) -> None:
+        live_routes.replace_by_command(spycmd.STEERS, spycmd.STEERS_OFF if held else None)
+
+    route = spycmd.SpyRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes, index,
+                            unproven=unproven, log=say, on_hold=on_hold)
+    if not route.usable():
+        say("decisions: the intelligence commands' layouts are not confirmed, so nothing is posted: "
+            "the game's AI runs the agency and the steering orders stand, until they are confirmed "
+            "or --command-route names intelligence-unproven")
+        return
+    for name in spycmd.ORDERS:
+        command_routes[name] = route
+    espionage.ROUTED.add(tag.upper())
+    live_routes.carry_by_command(spycmd.ORDERS)
+    route.holder.start()
+    say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
+        "screen's own commands; no effect does it at a player's cost, so there is no mod route), "
+        "and the game's AI is held off this country's spies while the harness runs")
 
 
 def cmd_play_ai(args: argparse.Namespace) -> int:
@@ -4288,6 +4323,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
                           "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), intelligence (#1075, docs/intelligence-commands.md: the agency, "
+                          "operatives, missions and ciphers by command only, with the game's AI "
+                          "held off that country's spies; intelligence-unproven posts its layouts "
                           "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
@@ -4488,6 +4526,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
                           "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), intelligence (#1075, docs/intelligence-commands.md: the agency, "
+                          "operatives, missions and ciphers by command only, with the game's AI "
+                          "held off that country's spies; intelligence-unproven posts its layouts "
                           "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "

@@ -932,6 +932,131 @@ def mod_files(index, tag: str, plan: dict, refused: list) -> dict[str, str]:
     return out
 
 
+# --- the intelligence screen's own commands (#1075) ------------------------------------------------
+
+#: Tags whose intelligence orders go through the command DLL in this process (cli._command_routes
+#: puts a tag here once spycmd.SpyRoute is built and may post).
+ROUTED: set[str] = set()
+#: What the view tells such a country.
+COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (found it, queue "
+             "upgrades), hire_operative (from recruitable, by id, into free_slots), "
+             "set_operative_mission (by id; an operative with no mission is idle), run_decryption "
+             "(choose the cipher, use a decrypted one)")
+
+
+def _carried(name: str, tag: str, args: dict) -> list[str]:
+    """The order goes by command (spycmd.SpyRoute); in a plan the game reads it only logs."""
+    if tag.upper() not in ROUTED:
+        raise hooks.OrderError(
+            f"{name} is carried only by the command DLL (the intelligence screen's own command): "
+            "this game has no such route (intelligence=command and --command-dll). "
+            "steer_intelligence, spy_mission and agency_upgrade weight the game's AI instead")
+    from .projects_raids import _marker
+
+    return [_marker(name, args)]
+
+
+_OPERATIVE = {"operative": {"type": "integer", "minimum": 1,
+                            "description": "The operative's id (intelligence_agency view)."}}
+
+
+@hooks.order("run_agency",
+             "Run your intelligence agency yourself, by the intelligence screen's own command "
+             "(DLL). action: found (5 civilian factories for 30 days), cancel_founding, "
+             "queue_upgrade (30 days each, one at a time, its civilian factories held meanwhile), "
+             "unqueue_upgrade, cancel_upgrade (the one under way), become_spy_master (of your "
+             "faction: at least 3 upgrades, and political power or faction initiative). The game's "
+             "own check decides, and you are told what the next save shows.",
+             {"type": "object", "properties": {
+                 "action": {"type": "string", "enum": ["found", "cancel_founding", "queue_upgrade",
+                                                       "unqueue_upgrade", "cancel_upgrade",
+                                                       "become_spy_master"]},
+                 "upgrade": {"type": "string",
+                             "description": "The upgrade id (intelligence_agency, id=upgrades)."}},
+              "required": ["action"]})
+def run_agency(args: dict, tag: str, index) -> list[str]:
+    if str(args.get("action") or "") in ("queue_upgrade", "unqueue_upgrade"):
+        upgrade = str(args.get("upgrade") or "")
+        if not _ID.match(upgrade):
+            raise hooks.OrderError("upgrade is an agency upgrade id")
+        known = catalog(index).upgrades if index is not None else {}
+        if known and upgrade not in known:
+            raise hooks.OrderError(f"there is no agency upgrade {upgrade!r}; one of "
+                                   + ", ".join(sorted(known)))
+    return _carried("run_agency", tag, args)
+
+
+@hooks.order("hire_operative",
+             "Hire an operative on offer into a free slot, by the intelligence screen's own command "
+             "(DLL). The view intelligence_agency lists who is on offer with skill, traits and "
+             "nationalities (an operative works better where its nationality fits), and the free "
+             "slots.", {"type": "object", "properties": _OPERATIVE, "required": ["operative"]})
+def hire_operative(args: dict, tag: str, index) -> list[str]:
+    return _carried("hire_operative", tag, args)
+
+
+@hooks.order("dismiss_operative",
+             "Dismiss an operative of yours for good, by the intelligence screen's own command "
+             "(DLL). Not one who is captured or on an operation.",
+             {"type": "object", "properties": _OPERATIVE, "required": ["operative"]})
+def dismiss_operative(args: dict, tag: str, index) -> list[str]:
+    return _carried("dismiss_operative", tag, args)
+
+
+@hooks.order("set_operative_mission",
+             "Give operatives of yours a mission, by the intelligence screen's own command (DLL). "
+             "Each keeps it until you change it. build_intel_network, quiet_network (keeps the "
+             "network, less risk), boost_ideology and propaganda take a state: the first in a state "
+             "with a large city (victory points 15 or more) or a capital of a country that is not "
+             "your ally, the others where your network reaches. root_out_resistance takes a state "
+             "you control with active resistance. counter_intelligence takes a country, yours or an "
+             "ally's (yours when left out); control_trade and diplomatic_pressure take a country "
+             "that is no enemy. none leaves them idle. Refused with the screen's reason when it "
+             "would not offer it; you are told what the next save shows.",
+             {"type": "object", "properties": {
+                 "operatives": {"type": "array", "items": {"type": "integer"}, "minItems": 1,
+                                "maxItems": 10,
+                                "description": "Operative ids (intelligence_agency view)."},
+                 "mission": {"type": "string",
+                             "enum": ["build_intel_network", "quiet_network",
+                                      "counter_intelligence", "root_out_resistance",
+                                      "boost_ideology", "control_trade", "diplomatic_pressure",
+                                      "propaganda", "none"]},
+                 "state": {"type": "integer", "description": "The state id."},
+                 "target": {"type": "string", "description": "A country tag, e.g. GER."},
+                 "ideology": {"type": "string",
+                              "description": "For boost_ideology: an ideology group; your own when "
+                                             "left out (another needs a rule that allows it)."}},
+              "required": ["operatives", "mission"]})
+def set_operative_mission(args: dict, tag: str, index) -> list[str]:
+    from .spy_plan import MISSIONS
+
+    ids, name = args.get("operatives"), str(args.get("mission") or "")
+    if not isinstance(ids, list) or not _numbers(args, "operatives"):
+        raise hooks.OrderError("operatives is a list of operative ids")
+    if name not in MISSIONS:
+        raise hooks.OrderError(f"mission is one of {', '.join(MISSIONS)}")
+    kind = MISSIONS[name][1]
+    if kind == "state" and not str(args.get("state") or "").isdigit():
+        raise hooks.OrderError(f"{name} needs state, a state id")
+    if kind == "country" and name != "counter_intelligence":
+        _target(args, tag, index)
+    return _carried("set_operative_mission", tag, args)
+
+
+@hooks.order("run_decryption",
+             "Work on a country's cipher, by the intelligence screen's own command (DLL). action: "
+             "start, stop, or use (spend a fully decrypted cipher for its 30 days of combat and "
+             "naval bonuses; the enemy then changes it and you start again).",
+             {"type": "object", "properties": {
+                 "target": _TARGET,
+                 "action": {"type": "string", "enum": ["start", "stop", "use"]}},
+              "required": ["target", "action"]})
+def run_decryption(args: dict, tag: str, index) -> list[str]:
+    _target(args, tag, index)
+    return _carried("run_decryption", tag, args)
+
+
 # --- the save ------------------------------------------------------------------------------------
 
 
@@ -966,7 +1091,8 @@ def read_operatives(agency: dict) -> list[dict]:
     for op in _items(agency.get("operative")):
         if not isinstance(op, dict):
             continue
-        one = {"name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
+        one = {**({"id": int(ident)} if (ident := _ref(op.get("id")) or "").isdigit() else {}),
+               "name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
                "traits": [str(t).replace("operative_", "") for t in _items(op.get("traits"))],
                "status": str(op.get("state") or "?").replace("_", " ")}
         mission = op.get("mission")
@@ -1051,10 +1177,10 @@ def read_agency(block: dict) -> dict:
         if t.get("decryption") == "yes":
             one["selected"] = True
         ciphers.append(one)
-    pool = [{"name": _name(op.get("name")), "skill": int(_f(op.get("skill"))),
-             "traits": [str(t).replace("operative_", "") for t in _items(op.get("traits"))]}
-            for op in _items((agency.get("recruitment") or {}).get("recruitable_operatives"))
-            if isinstance(op, dict)]
+    offered = [op for op in _items((agency.get("recruitment") or {}).get("recruitable_operatives"))
+               if isinstance(op, dict)]
+    pool = [{k: v for k, v in one.items() if k != "status"}
+            for one in read_operatives({"operative": offered})]
     captured = [{"country": c.get("country"), "intel": {k: round(_f(v), 1) for k, v in
                                                          (c.get("intel") or {}).items()}}
                 for c in _items(agency.get("captured")) if isinstance(c, dict)]
@@ -1166,10 +1292,13 @@ def _overview(ctx, pic: Picture) -> dict:
            "drill_down": "id=TAG: your intel, network, operatives and operations on that country; "
                          "id=operations / id=upgrades / id=missions: what the playset offers; "
                          "id=<operation or upgrade id>: one in full",
-           "orders": "spy_mission, spy_operation, agency_upgrade, decrypt_cipher steer your agency's "
+           "orders": COMMANDED if ctx.tag in ROUTED else
+                     "spy_mission, spy_operation, agency_upgrade, decrypt_cipher steer your agency's "
                      "AI (the game charges the cost), live while the game runs; recruit_operative "
                      "recruits into free slots; founding the agency cannot be ordered"}
-    if not pic.agency.get("founded"):
+    if not pic.agency.get("founded") and ctx.tag in ROUTED:
+        out["note"] = "no agency yet: found it with run_agency (30 days, 5 civilian factories)"
+    elif not pic.agency.get("founded"):
         out["note"] = ("no agency yet: the game's AI founds it (30 days, 5 civilian factories) once "
                        "it has the factories to spare")
     return _fit({k: v for k, v in out.items() if v not in (None, [], {})})
