@@ -58,6 +58,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "signatures.h"
@@ -142,7 +143,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        FLAG_EVENT = 64, FLAG_ACTION = 128,
        /* a command whose constructor takes game objects the DLL finds by name, as the network
         * layer reads the same command (#725): a focus, a grand doctrine, a subdoctrine */
-       FLAG_NAMED = 256 };
+       FLAG_NAMED = 256,
+       /* CCreateRaidCommand (#1022): a raid planned as the raids screen plans it, its type,
+        * target and source found in the game here, as the command's Read slot finds them */
+       FLAG_RAID = 512 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -152,7 +156,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x1ffu
+#define KNOWN_FLAGS 0x3ffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -569,6 +573,159 @@ static void *build_named(const cmd_t *c, const char **why) {
     return obj;
 }
 
+/* FLAG_RAID (#1022): CCreateRaidCommand, built by its constructor (1bccbf0 in 1.20.2.1) as the
+ * game's raid planner builds it (1b0f7d2): ctor(obj, &country, raid type, &target, &source,
+ * &unit, risk level, auto launch). The constructor copies all four structs into the command, so
+ * they are locals here. Everything is plain numbers and names; the live objects are found here on
+ * the game's main thread, the way the command's Read slot finds them:
+ *   arg0  the country (tag index)
+ *   arg1  target kind (bits 0-7: 0 province, 1 state, 2 building, 3 leader), source type (8-15:
+ *         air_base 0, rocket_site 1, naval_base 2, carrier 3, submarine 4, building 5), risk
+ *         level (16-23), auto launch (24-31), the source's tag index (32-63)
+ *   arg2  the target's province, state, building province or leader province
+ *   arg3  the source's province (air base, rocket site, naval base) or building province
+ *   arg4  a carrier's or submarine's handle   arg5 an army's handle   arg6 an air wing's
+ *   arg7  a leader's handle (a leader target)
+ *   arg8  the symbol lookup (low half) and the raid type table's global (high), RVAs
+ *   arg9  the raid type lookup (low) and the building descriptor's constructor (high), RVAs
+ *   arg10 the building resolver (RVA, low half), the state array's offset in the game state
+ *         (bits 32-47) and its count's (48-63)
+ *   arg11 the province getter's vtable slot for a target (bits 0-7) and for a source (8-15),
+ *         on the object at game+8
+ *   blob  the raid type's id, the target building's template, the source building's template,
+ *         each NUL-terminated (the last two empty when not a building)
+ * Refused by name, nothing built: a name or object not found, an air base, rocket site or naval
+ * base with no province (the engine's source check reads it without a null test, 1634edf and
+ * 16359c1), a carrier or submarine with no ship. The command's own check decides the rest. */
+typedef struct { void *building, *province, *state; uint64_t leader; void *leader_province; } raid_target_t;
+typedef struct { void *vtable; int32_t location; uint32_t template_sym; int32_t tag; int32_t pad; } building_desc_t;
+typedef struct {
+    int32_t type; uint8_t set, pad[3]; void *province; uint64_t ship; int32_t tag, pad2;
+    building_desc_t building;
+} raid_source_t;
+typedef struct { uint64_t army, air_wing; } raid_unit_t;
+_Static_assert(sizeof(raid_target_t) == 0x28, "a raid target is 0x28 bytes (+0x38..+0x5f)");
+_Static_assert(sizeof(building_desc_t) == 0x18, "a building descriptor is 0x18 bytes");
+_Static_assert(sizeof(raid_source_t) == 0x38 && offsetof(raid_source_t, building) == 0x20,
+               "a raid source is 0x38 bytes, its building descriptor at +0x20");
+_Static_assert(sizeof(raid_unit_t) == 0x10, "a raid unit is two handles");
+
+static void *province_of(char *game, uint32_t slot, uint32_t id) {
+    typedef void *(*getter_t)(void *self, uint32_t id);
+    void *self = game + 8;
+    void **vt = *(void ***)self;
+    if (!vt || !id) return NULL;
+    return ((getter_t)vt[slot])(self, id);
+}
+
+static void *build_raid(const cmd_t *c, const char **why) {
+    typedef uint32_t *(*symfind_t)(uint32_t *out, const char *name, uint32_t fallback);
+    typedef void *(*lookup_t)(void *table, uint32_t sym);
+    typedef void *(*init_t)(building_desc_t *d);
+    typedef void *(*resolve_t)(building_desc_t *d);
+    typedef void *(*raid_ctor_t)(void *, int32_t *, void *, raid_target_t *, raid_source_t *,
+                                 raid_unit_t *, int32_t, uint8_t);
+    const recipe3_t *r = &c->r;
+    if (c->wire != 4 || r->argc != 12) { *why = "a raid recipe has twelve arguments"; return NULL; }
+    for (int i = 0; i < 12; i++)
+        if (r->kind[i] != ARG_IMM) { *why = "a raid recipe has plain arguments"; return NULL; }
+    const uint32_t tkind = r->arg[1] & 0xff, skind = (r->arg[1] >> 8) & 0xff;
+    const uint32_t risk = (r->arg[1] >> 16) & 0xff, autol = (r->arg[1] >> 24) & 0xff;
+    const uint32_t stag = (uint32_t)(r->arg[1] >> 32);
+    const uint64_t symfind = r->arg[8] & 0xffffffffu, table = r->arg[8] >> 32;
+    const uint64_t lookup = r->arg[9] & 0xffffffffu, init = r->arg[9] >> 32;
+    const uint64_t resolve = r->arg[10] & 0xffffffffu;
+    const uint32_t arr = (uint32_t)(r->arg[10] >> 32) & 0xffff, cnt = (uint32_t)(r->arg[10] >> 48);
+    const uint32_t tslot = r->arg[11] & 0xff, sslot = (r->arg[11] >> 8) & 0xff;
+    if (r->arg[0] == 0 || r->arg[0] > 0x7fffffff || tkind > 3 || skind > 5 || autol > 1
+        || stag == 0 || stag > 0x7fffffff || r->arg[2] == 0 || r->arg[2] > 0x7fffffff
+        || r->arg[3] > 0x7fffffff || tslot > 1 || sslot > 1 || (r->arg[11] >> 16)
+        || !in_text(symfind) || !in_text(lookup) || !in_text(init) || !in_text(resolve)
+        || in_text(table) || table < 0x1000 || table + 8 > g_image_size
+        || arr < 0x28 || arr > 0x4000 || cnt < 0x28 || cnt > 0x4000) {
+        *why = "bad raid recipe"; return NULL;
+    }
+    /* the names: the raid type, then the two templates, each ended inside the blob */
+    const char *names[3]; size_t at = 0;
+    for (int i = 0; i < 3; i++) {
+        const void *nul = at < c->blob_len ? memchr(r->blob + at, 0, c->blob_len - at) : NULL;
+        if (!nul) { *why = "a raid recipe carries three names"; return NULL; }
+        names[i] = (const char *)r->blob + at;
+        at = (size_t)((const char *)nul - (const char *)r->blob) + 1;
+    }
+    if (!*names[0]) { *why = "a raid recipe names its raid type"; return NULL; }
+    if ((tkind == 2) != (*names[1] != 0) || (skind == 5) != (*names[2] != 0)) {
+        *why = "a building target or source, and only that, names its template"; return NULL;
+    }
+    if ((skind == 3 || skind == 4) ? !r->arg[4] : !r->arg[3]) {
+        *why = "the raid source has no province or ship"; return NULL;
+    }
+    if (tkind == 3 && !r->arg[7]) { *why = "a leader target has no leader"; return NULL; }
+    if (r->arg[5] && r->arg[6]) { *why = "a raid takes one unit"; return NULL; }
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) { *why = "no game yet"; return NULL; }
+    void *types = *(void **)RVA(table);
+    if (!types) { *why = "no raid types yet"; return NULL; }
+    uint32_t sym = NO_SYMBOL;
+    ((symfind_t)RVA(symfind))(&sym, names[0], NO_SYMBOL);
+    void *rtype = sym == NO_SYMBOL ? NULL : ((lookup_t)RVA(lookup))(types, sym);
+    if (!rtype) { *why = "the raid type finds nothing in the game"; return NULL; }
+
+    raid_target_t target; memset(&target, 0, sizeof target);
+    const uint32_t tid = (uint32_t)r->arg[2];
+    if (tkind == 0 || tkind == 3) {
+        void *p = province_of(game, tslot, tid);
+        if (!p) { *why = "the target province finds nothing in the game"; return NULL; }
+        if (tkind == 0) target.province = p;
+        else { target.leader_province = p; target.leader = r->arg[7]; }
+    } else if (tkind == 1) {
+        int32_t count; memcpy(&count, game + cnt, sizeof count);
+        void **states = *(void ***)(game + arr);
+        if (!states || (int32_t)tid >= count || !states[tid]) {
+            *why = "the target state finds nothing in the game"; return NULL;
+        }
+        target.state = states[tid];
+    } else {
+        building_desc_t d; memset(&d, 0, sizeof d);
+        ((init_t)RVA(init))(&d);
+        uint32_t tsym = NO_SYMBOL;
+        ((symfind_t)RVA(symfind))(&tsym, names[1], NO_SYMBOL);
+        if (tsym == NO_SYMBOL) { *why = "the target building finds nothing in the game"; return NULL; }
+        d.location = (int32_t)tid; d.template_sym = tsym;
+        target.building = ((resolve_t)RVA(resolve))(&d);
+        if (!target.building) { *why = "the target building finds nothing in the game"; return NULL; }
+    }
+
+    raid_source_t source; memset(&source, 0, sizeof source);
+    ((init_t)RVA(init))(&source.building);
+    source.type = (int32_t)skind; source.set = 1; source.tag = (int32_t)stag;
+    if (skind == 3 || skind == 4) {
+        source.ship = r->arg[4];
+    } else if (skind == 5) {
+        uint32_t ssym = NO_SYMBOL;
+        ((symfind_t)RVA(symfind))(&ssym, names[2], NO_SYMBOL);
+        if (ssym == NO_SYMBOL) { *why = "the source building finds nothing in the game"; return NULL; }
+        source.building.location = (int32_t)r->arg[3]; source.building.template_sym = ssym;
+        source.building.tag = (int32_t)stag;
+    } else {
+        source.province = province_of(game, sslot, (uint32_t)r->arg[3]);
+        if (!source.province) { *why = "the source province finds nothing in the game"; return NULL; }
+    }
+    raid_unit_t unit = {r->arg[5], r->arg[6]};
+    void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
+    if (!obj) { *why = "operator_new null"; return NULL; }
+    /* #709: the country goes by reference; the constructor copies it (1bccc2e: mov eax, [rdx]),
+     * but as for the other builders it is 4 bytes from the game's heap, never freed */
+    int32_t *tag = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(sizeof *tag);
+    if (!tag) { *why = "operator_new null"; return NULL; }
+    *tag = (int32_t)r->arg[0];
+    memset(obj, 0, r->size);
+    ((raid_ctor_t)RVA(r->ctor_rva))(obj, tag, rtype, &target, &source, &unit, (int32_t)risk,
+                                    (uint8_t)autol);
+    return obj;
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -607,12 +764,14 @@ static void post_command(cmd_t *c) {
         return;
     }
     void *obj;
-    if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED)) {
-        const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_FACTORY);
-        const char *why = "one of event, action or named, and not a factory";
+    if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID)) {
+        const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID
+                                         | FLAG_FACTORY);
+        const char *why = "one of event, action, named or raid, and not a factory";
         obj = how == FLAG_EVENT ? build_event(c, &why)
             : how == FLAG_ACTION ? build_action(c, &why)
-            : how == FLAG_NAMED ? build_named(c, &why) : NULL;
+            : how == FLAG_NAMED ? build_named(c, &why)
+            : how == FLAG_RAID ? build_raid(c, &why) : NULL;
         if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
     } else if (r->flags & FLAG_FACTORY) {
         obj = ((factory_t)RVA(r->ctor_rva))();
@@ -771,6 +930,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     llmb_log("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
     /* The by-name mode (#725). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
+    /* The raid mode (#1022). A DLL built before it refuses that flag as malformed. */
+    llmb_log("llmb_cmd raids (pid %lu)", GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER
     /* The wrapper is compiled in. Whether a post takes it is decided per post, by the thread:
      * each ack, and a state read, names the path. */
