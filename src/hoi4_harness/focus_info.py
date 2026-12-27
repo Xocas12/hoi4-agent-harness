@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import gencache
 from .event_steer import _Doc, _flat
 
 DAYS_PER_COST = 7
@@ -43,32 +44,45 @@ def _inner(doc: _Doc, start: int, end: int, key: str) -> str:
     return " ".join(_flat(doc.text[a + 1:b], 2500) for a, b in found)
 
 
+def _file_raw(path) -> list[tuple[str, Raw]]:
+    """One focus file's focuses, in the file's order. A file that cannot be read or cut is
+    skipped (``gencache.Skip``)."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        consts = {name: float(v) for name, v in _CONST.findall(text)}
+        doc = _Doc(text, strict=False)
+    except (OSError, ValueError) as exc:
+        raise gencache.Skip(str(path)) from exc
+    blocks = []
+    for a, b in doc.blocks(0, len(text), "focus_tree"):
+        blocks += doc.blocks(a + 1, b, "focus")
+    blocks += doc.blocks(0, len(text), "shared_focus")
+    found = []
+    for a, b in blocks:
+        ident = doc.value(a + 1, b, "id")
+        if ident:
+            found.append((ident, Raw(_cost_days(doc.value(a + 1, b, "cost"), consts),
+                                     _inner(doc, a + 1, b, "completion_reward"),
+                                     _inner(doc, a + 1, b, "available"),
+                                     _inner(doc, a + 1, b, "bypass"))))
+    return found
+
+
 def raw(index) -> dict[str, Raw]:
-    """Every focus of the playset's focus files, from the text (a later file of a name wins)."""
+    """Every focus of the playset's focus files, from the text (a later file of a name wins).
+
+    Each file's focuses are kept in the generated-files cache (#1005): cutting the game's
+    10,911 took 4.7 s of every responder's first read of a save, and the files are the same
+    ones from one start to the next."""
     if index is None or not hasattr(index, "playset"):
         return {}
     cached = getattr(index, "_focus_raw", None)
     if cached is not None:
         return cached
     out: dict[str, Raw] = {}
-    for path in index.playset.layered("common/national_focus"):
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            consts = {name: float(v) for name, v in _CONST.findall(text)}
-            doc = _Doc(text, strict=False)
-        except (OSError, ValueError):
-            continue
-        blocks = []
-        for a, b in doc.blocks(0, len(text), "focus_tree"):
-            blocks += doc.blocks(a + 1, b, "focus")
-        blocks += doc.blocks(0, len(text), "shared_focus")
-        for a, b in blocks:
-            ident = doc.value(a + 1, b, "id")
-            if ident:
-                out[ident] = Raw(_cost_days(doc.value(a + 1, b, "cost"), consts),
-                                 _inner(doc, a + 1, b, "completion_reward"),
-                                 _inner(doc, a + 1, b, "available"),
-                                 _inner(doc, a + 1, b, "bypass"))
+    files = index.playset.layered("common/national_focus")
+    for found in gencache.of_files("focus_raw", files, _file_raw):
+        out.update(found)
     try:
         index._focus_raw = out    # on the index: an id() key could be reused by a later index
     except AttributeError:
