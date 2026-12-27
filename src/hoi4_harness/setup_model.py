@@ -297,9 +297,28 @@ _TAG_LINE = re.compile(r"^\s*([A-Z0-9]{3})\s*=", re.M)
 _NAME_LINE = re.compile(r'^\s*([A-Z0-9]{3}):\d*\s+"(.*)"\s*(?:#.*)?$')
 
 
-def load_countries(game_dir: Path | None) -> list[tuple[str, str]]:
+def load_countries(game_dir: Path | None, playset=None,
+                   cached_only: bool = False) -> list[tuple[str, str]]:
     """``[(tag, name)]`` from a game folder (country_tags and the English country names), sorted by
-    name. Empty when there is no folder: the window then takes a tag as free text."""
+    name. Empty when there is no folder: the window then takes a tag as free text.
+
+    ``playset`` with mods (playset_names): the playset's tags and names instead, cached; a tag
+    with no name of the playset's own is listed by its tag, never by the base game's name for
+    another country (KaiserreduX's RUS is not Reichskommissariat Nordamerika). ``cached_only``:
+    the playset's names only when they are cached (a window that must not wait), else the base
+    game's list less the tags the playset's mods point at another country."""
+    named = None
+    if playset is not None and getattr(playset, "mods", None):
+        from . import playset_names
+        from .home import home_dir
+
+        named = playset_names.names(playset, home_dir(), cached_only=cached_only)
+    if named is not None:
+        from . import world_public
+
+        tags = world_public._tag_files(playset.layered("common/country_tags"))
+        return sorted(((tag, named.get(tag, tag)) for tag in tags),
+                      key=lambda kv: (kv[1].lower(), kv[0]))
     if game_dir is None:
         return []
     game_dir = Path(game_dir)
@@ -314,9 +333,14 @@ def load_countries(game_dir: Path | None) -> list[tuple[str, str]]:
             match = _NAME_LINE.match(line)
             if match:
                 names.setdefault(match.group(1), match.group(2))
+    redefined = set()
+    if playset is not None and getattr(playset, "mods", None):
+        from .world_public import redefined_tags
+
+        redefined = redefined_tags(playset)
     seen: dict[str, str] = {}
     for tag in tags:
-        seen.setdefault(tag, names.get(tag, tag))
+        seen.setdefault(tag, tag if tag in redefined else names.get(tag, tag))
     return sorted(seen.items(), key=lambda kv: (kv[1].lower(), kv[0]))
 
 

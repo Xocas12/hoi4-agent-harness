@@ -1339,7 +1339,9 @@ def run(tag: str | None = None, chat_path: Path | None = None,
             return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
                               alive=windowing.Alive(), channel=start_channel(tag),
                               pid_file=pid_file)
-    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
+    # names off the UI thread: the panel opens at once, tags until the playset is read
+    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais,
+                          session_dir=Path(pid_file).parent if pid_file else None, background=True)
     if pid_file:
         model.connection = _connection(pid_file)
     parent_alive = None
@@ -1408,7 +1410,9 @@ def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
 
         try:
             model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json",
-                                  me=me, ais=ais)
+                                  me=me, ais=ais,
+                                  session_dir=Path(pid_file).parent if pid_file else None,
+                                  background=True)
             if pid_file:
                 model.connection = _connection(pid_file)
             window = ChatWindow(model)
