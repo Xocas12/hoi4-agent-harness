@@ -1,0 +1,39 @@
+# LLM Bridge -- bombing damage in the LLM country's states (#829).
+#
+# A person sees a bombed factory turn red in the state view and the war support malus in the top
+# bar; the model saw neither the damage nor where. Once a day, for a harness country only, every
+# state it controls that was strategically bombed in the last two days logs one line with each
+# building's damaged level next to its level. The harness wakes the model when a state's damage
+# rose (src/hoi4_harness/bomb_alerts.py), so a state bombed for days wakes it once per rise.
+#
+# Tokens (documentation/):
+#   every_controlled_state: COUNTRY scope, effects_documentation.md:3801
+#   days_since_last_strategic_bombing: STATE scope trigger, triggers_documentation.md:2541; vanilla
+#     uses it in common/factions/goals/faction_goals_long_term.txt:902
+#   damaged_building_level@<building>: STATE dynamic variable, dynamic_variables_documentation.md:1125;
+#     vanilla reads it with set_temp_variable (common/occupation_laws/occupation_laws.txt:388)
+#   building_level@<building>, industrial_complex_level, arms_factory_level, infrastructure_level:
+#     STATE dynamic variables, as llm_bridge_sight.txt reads them
+# VERIFY LIVE: a state of ours under enemy bombers logs a bomb line with civ_d or mil_d above 0
+# within a game day, and nothing is logged for a state left alone.
+
+llm_bridge_bomb_sweep = {
+	every_controlled_state = {
+		limit = { days_since_last_strategic_bombing < 2 }
+		set_temp_variable = { llmb_b_civ = industrial_complex_level }
+		set_temp_variable = { llmb_b_civ_d = damaged_building_level@industrial_complex }
+		set_temp_variable = { llmb_b_mil = arms_factory_level }
+		set_temp_variable = { llmb_b_mil_d = damaged_building_level@arms_factory }
+		set_temp_variable = { llmb_b_dock = building_level@dockyard }
+		set_temp_variable = { llmb_b_dock_d = damaged_building_level@dockyard }
+		set_temp_variable = { llmb_b_infra = infrastructure_level }
+		set_temp_variable = { llmb_b_infra_d = damaged_building_level@infrastructure }
+		set_temp_variable = { llmb_b_air = building_level@air_base }
+		set_temp_variable = { llmb_b_air_d = damaged_building_level@air_base }
+		set_temp_variable = { llmb_b_aa = building_level@anti_air_building }
+		set_temp_variable = { llmb_b_aa_d = damaged_building_level@anti_air_building }
+		set_temp_variable = { llmb_b_radar = building_level@radar_station }
+		set_temp_variable = { llmb_b_radar_d = damaged_building_level@radar_station }
+		log = "LLMB|v5|bomb|tag=[ROOT.GetTag]|state=[THIS.GetID]|owner=[THIS.Owner.GetTag]|civ=[?llmb_b_civ]|civ_d=[?llmb_b_civ_d]|mil=[?llmb_b_mil]|mil_d=[?llmb_b_mil_d]|dock=[?llmb_b_dock]|dock_d=[?llmb_b_dock_d]|infra=[?llmb_b_infra]|infra_d=[?llmb_b_infra_d]|air=[?llmb_b_air]|air_d=[?llmb_b_air_d]|aa=[?llmb_b_aa]|aa_d=[?llmb_b_aa_d]|radar=[?llmb_b_radar]|radar_d=[?llmb_b_radar_d]"
+	}
+}

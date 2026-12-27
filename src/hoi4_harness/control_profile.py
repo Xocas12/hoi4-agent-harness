@@ -177,12 +177,14 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         COMMAND: "a front intent that moves or pulls back divisions also orders them, one by one, "
                  "through the command DLL, with the front steering beside it"},
        route=("fronts",)),
-    _D("timing", "game speed and pauses", (AI, COMMAND), {
+    _D("timing", "game speed and pauses", (AI, STEER, COMMAND), {
         AI: "you have no clock tool; the harness holds the clock while you decide, or the person "
             "owns it",
+        STEER: "you may read the clock and set the game's speed, not pause it (game_clock, through "
+               "the command DLL; only when the harness owns the clock)",
         COMMAND: "you may pause the game or set its speed (game_clock, through the command DLL; "
-                 "only when the harness owns the clock)"},
-       {COMMAND: ("game_clock",)}),
+                 "only when the harness owns the clock and the pause setting allows it)"},
+       {STEER: ("game_clock",)}),
 )}
 
 #: Tools (not order kinds) that belong to a domain.
@@ -275,6 +277,8 @@ class Profile:
     #: unit orders posted once, with no hold pass after them (#798: the benchmark's arm that
     #: tells a tug of war with the game's AI from orders that hurt by themselves)
     nohold: bool = False
+    #: who may pause the game (pausing.py, #854): auto, off, urgent, own, all or slow
+    pause: str = "auto"
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -369,6 +373,8 @@ class Profile:
             parts.append("unpaired=micro")
         if self.nohold:
             parts.append("nohold=micro")
+        if self.pause != "auto":
+            parts.append(f"pause={self.pause}")
         return ",".join(parts)
 
     def table(self) -> list[tuple[str, str, str]]:
@@ -426,9 +432,11 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
-          unknown_routes: Iterable[str] = (), nohold: bool = False) -> Profile:
+          unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto") -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
-    ``unpaired=micro`` and ``nohold=micro`` are the options)."""
+    ``unpaired=micro``, ``nohold=micro`` and ``pause=<mode>`` are the options)."""
+    from . import pausing
+
     name = (preset or DEFAULT_PRESET).lower()
     if name not in PRESETS:
         raise ControlError(f"unknown preset {preset!r}; the presets are {', '.join(PRESETS)}")
@@ -442,6 +450,11 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             unpaired = True
         elif k == "nohold":
             nohold = True
+        elif k == "pause":
+            try:
+                pause = pausing.word(value)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
         else:
             domain = _domain(key)
             levels[domain] = _level(domain, value)
@@ -449,8 +462,12 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
     bad = unproven_set - set(UNPROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
+    try:
+        pause = pausing.word(pause)
+    except ValueError as exc:
+        raise ControlError(str(exc)) from None
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
-                   bool(nohold))
+                   bool(nohold), pause)
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -474,12 +491,12 @@ def from_mapping(data: Mapping) -> Profile:
         raise ControlError("levels: an object of domain -> level")
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
-              if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "comment")]
+              if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "comment", "pause")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
-                 nohold=bool(data.get("nohold")))
+                 nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto")
 
 
 def load_file(path: str | Path) -> Profile:
@@ -531,7 +548,8 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         if base is not None and preset is None:
             preset, pairs = base.preset, [*base.levels.items(), *pairs]
         profile = build(preset, pairs, base.unproven if base else (),
-                        base.unpaired if base else False, nohold=base.nohold if base else False)
+                        base.unpaired if base else False, nohold=base.nohold if base else False,
+                        pause=base.pause if base else "auto")
     elif base is not None:
         profile = base
     elif decide or command_route or environ.get(decisions.ENV):
@@ -576,7 +594,8 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         elif option == "nohold":
             nohold = True
     _check(levels)
-    return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold)
+    return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold,
+                   profile.pause)
 
 
 def save(run_dir: Path, profile: Profile) -> Path:
@@ -585,7 +604,8 @@ def save(run_dir: Path, profile: Profile) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                                 "unproven": sorted(profile.unproven),
-                                "unpaired": profile.unpaired, "nohold": profile.nohold}, indent=1),
+                                "unpaired": profile.unpaired, "nohold": profile.nohold,
+                                "pause": profile.pause}, indent=1),
                     encoding="utf-8")
     return path
 
@@ -598,4 +618,7 @@ def describe(profile: Profile) -> list[str]:
     out += [f"  {n.ljust(width)}  {lv.ljust(7)}  {does}" for n, lv, does in profile.table()]
     out += [f"  --command-route: {w} has no command route; it stays on the mod route"
             for w in profile.unknown_routes]
+    from . import pausing
+
+    out += ["  " + line for line in pausing.describe(profile.pause, profile.levels["timing"])]
     return out

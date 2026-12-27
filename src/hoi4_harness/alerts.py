@@ -31,6 +31,9 @@ class Alert:
     text: str            # one line a person would read
     game_date: str       # ISO date it is true as of
     key: str = ""        # what makes two alerts "the same" for debouncing; default kind|tag
+    #: The alert is about the country itself (its war, its state, its capitulation), not about an
+    #: ally or a third country: what ``pause=own`` holds the clock for (pausing.py, #854).
+    own: bool = True
 
     @property
     def ident(self) -> str:

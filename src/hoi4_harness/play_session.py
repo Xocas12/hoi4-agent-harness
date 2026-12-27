@@ -432,7 +432,7 @@ class Session:
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
-                 arm: str = "llm", control: str | None = None):
+                 arm: str = "llm", control: str | None = None, pause: str | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -466,6 +466,9 @@ class Session:
         #: A built llmb_cmd.dll (play-ai --command-dll), or None: no command route, no clock hold.
         self.command_dll = Path(command_dll) if command_dll else None
         self.clock_hold = clock_hold
+        #: The pause setting as play-ai resolved it (pausing.py, #854): what each responder is
+        #: given; None (an older caller): ``clock_hold`` is passed as it is.
+        self.pause = pause
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
@@ -659,7 +662,7 @@ class Session:
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
-             "clock_owner": self.clock_owner, "clock_hold": self.clock_hold,
+             "clock_owner": self.clock_owner, "clock_hold": self.clock_hold, "pause": self.pause,
              "user_dir": str(self.user_dir),
              "command_dll": str(self.command_dll) if self.command_dll else None,
              "continue_save": self.continue_save,
@@ -892,7 +895,7 @@ class Session:
                     + (["--live-channel"] if self.live_channel else [])
                     + (["--talk", self.talk] if self.talk != "normal" else [])
                     + ["--decide", decisions_text(self.decide)]
-                    + ["--clock", self.clock_owner, "--clock-hold", self.clock_hold]
+                    + ["--clock", self.clock_owner, "--clock-hold", self.pause or self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
                     + (["--control", self.control] if self.control else [])
