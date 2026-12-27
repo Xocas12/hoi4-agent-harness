@@ -1670,18 +1670,41 @@ def start_text(start: str | None) -> str:
     return STARTS[key]
 
 
+#: The playset's country names and mod (playset_names.from_index), set once per process by
+#: make_plan: every prompt names a country as the playset does, "Russian Republic (RUS)", and
+#: says which mod the game runs. Until then (and in vanilla without names) the tag alone.
+PLAYSET: dict = {"names": {}, "mod": None}
+
+
+def set_playset(names: dict[str, str] | None, mod: str | None) -> None:
+    PLAYSET["names"], PLAYSET["mod"] = dict(names or {}), mod
+
+
+def who(tag: str) -> str:
+    """``Russian Republic (RUS)`` from the playset's names, else the tag."""
+    from .playset_names import label
+
+    return label(PLAYSET["names"].get(str(tag).upper()), tag)
+
+
+def game_text() -> str:
+    mod = PLAYSET.get("mod")
+    return "Hearts of Iron IV 1.20" + (f" with the mod {mod}" if mod else "")
+
+
 def framing(tag: str, start: str | None = None) -> str:
     """Who the model is (#467): the country, in full control, doing as it pleases. Nothing about
-    how to sound or what to tell anyone."""
-    return (f"You are {tag} in Hearts of Iron IV 1.20, {start_text(start)}. You are in full "
+    how to sound or what to tell anyone. The country is named as the playset names it, and the
+    mod is said: a tag alone in KaiserreduX is another country than in the base game."""
+    return (f"You are {who(tag)} in {game_text()}, {start_text(start)}. You are in full "
             f"control of {tag} and do as you please.")
 
 
 def others_text(tag: str, player: str, person: bool = True) -> str:
     """The other side of the game, as a fact."""
     if person:
-        return f"A person plays {player}."
-    return f"No person plays in this game; {player} is played by another LLM, as you are."
+        return f"A person plays {who(player)}."
+    return f"No person plays in this game; {who(player)} is played by another LLM, as you are."
 
 
 def system_prompt(tag: str, player: str, instructions: str | None = None, sheet: str = "", *,
@@ -1919,6 +1942,10 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     plan carries them. ``brief``: the person's brief (situation.py), read before the goals and
     kept in the prompt."""
     watch = (player,) if person else ()
+    if not PLAYSET["names"] and PLAYSET["mod"] is None:
+        from .playset_names import from_index
+
+        set_playset(*from_index(getattr(channel, "index", None)))
     chosen = None
     if not (instructions and instructions.strip()):
         chosen = set_goals(client, channel, tag, player, world=world, lookup=lookup,
@@ -2973,6 +3000,7 @@ class GameSight:
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {_where(exc)}"
         self._write_factions()
+        self._write_names()
         for listener in list(self.save_listeners):
             try:
                 listener(path)
@@ -2993,6 +3021,30 @@ class GameSight:
 
             longlived.settle()
         except Exception:  # noqa: BLE001 - the collector stays as it was
+            pass
+
+    def _write_names(self) -> None:
+        """The names the game shows now (cosmetic tag, ruling ideology, the playset's own), for
+        the chat panel (playset_names.CountryNames). A tag with no name of the playset's own is
+        left out: the panel shows the tag, never the base game's name for another country."""
+        world = getattr(self.watch, "world", None)
+        names = getattr(self.watch, "names", None)
+        if world is None or names is None or not getattr(world, "countries", None):
+            return
+        from .playset_names import CountryNames
+        from .world_public import display_name
+
+        rows = {}
+        for tag in world.countries:
+            try:
+                shown = display_name(world, names, tag)
+            except Exception:  # noqa: BLE001 - one country's name never costs the others
+                continue
+            if shown and shown != tag and "$" not in shown:
+                rows[tag] = shown
+        try:
+            CountryNames().write(rows)
+        except OSError:
             pass
 
     def _write_factions(self) -> None:

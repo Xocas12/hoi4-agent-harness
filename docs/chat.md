@@ -24,6 +24,16 @@ Which countries are AIs comes from `~/.hoi4-harness/players.json`, which every `
 
 Multiplayer is different: see [multiplayer.md](multiplayer.md) (talking to the other player).
 
+## Country names (`playset_names.py`, #1048)
+
+The panel, the chat window, play-ai's country question, the setup window and the LLM prompts name countries as the session's playset does, never from the base game alone. Live 12-27 in KaiserreduX the panel called Russia "Reichskommissariat Nordamerika": the base game's name for RUS, a tag the mod gives to Russia.
+
+- The playset is the play-ai session's (`session.json` "mods"), else the launcher's enabled mods, else the base game. Mods load in order and `replace_path` holds (`Playset.layered`).
+- A tag a mod points at another country file than the base game does (`world_public.redefined_tags`) keeps none of the base game's names. It shows the mod's own name, or the tag.
+- Each country is named in its start ideology's form when the playset has one (`RUS_totalist` "Russian Republic", `FRA_syndicalist` "Commune of France"). Once a responder reads a save, the name the game shows now (cosmetic tag, ruling ideology) is written to `country_names.json` beside the chat file, and the panel prefers it.
+- A total conversion's names take tens of seconds to read the first time (KaiserreduX about 30 s), so they are cached in the harness home (`country_names_cache.json`, by the mod folders and their dates). The panel reads them off its UI thread and shows tags until they arrive. The setup window reads the cache only.
+- The prompts say "You are Russian Republic (RUS) in Hearts of Iron IV 1.20 with the mod KaiserreduX", and name the person's country and the other LLM countries the same way.
+
 ## Channels and fog (multi-LLM)
 
 | `to` | Meaning | LLMs that read it | The person reads it |
@@ -78,7 +88,7 @@ Measured on the 12-27 live checks (three LLM countries, 52 person turns), the wa
 
 A HOI4-styled panel (olive, brass, parchment, Georgia) owned by the game window, placed at its lower left until you move it, hidden whenever the game is not in front, and never typing into the game. It reads `chat_gui.ChatModel`, the same model as the chat window:
 
-- **Channel column:** Everyone; each country with its map colour (`common/countries/colors.txt`), its game name (`setup_model.load_countries`), an `AI · <model>` badge and status from players.json, and an unread count; the person's faction; Overheard (spectate only). Click to read; what you type goes to the selected channel. Overheard is read-only, the person's own country is not messageable.
+- **Channel column:** Everyone; each country with its map colour and its game name, both from the session's playset (`playset_names`, #1048), an `AI · <model>` badge and status from players.json, and an unread count; the person's faction; Overheard (spectate only). Click to read; what you type goes to the selected channel. Overheard is read-only, the person's own country is not messageable.
 - **Unread** counts persist in `~/.hoi4-harness/overlay_seen.json`.
 - **Typing:** "Soviet Union is typing..." comes from `~/.hoi4-harness/typing.json`, which each responder writes while its call runs (`chat.Typing.set(tag, to)` / `.clear(tag)`, atomic). A row older than 10 minutes is a crashed responder's and is ignored. The gap between `since` and the reply's `ts` is the latency the person feels.
 - **Long messages** fold after 6 wrapped lines under a "more" link; an opened one shows "less", which folds it again. Opening one keeps the view where it is (#1015).
