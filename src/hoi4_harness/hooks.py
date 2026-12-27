@@ -82,6 +82,9 @@ class ViewContext:
     #: world.WorldObserver that already read this save for the own country (baked.OwnView), so a
     #: plugin can use its picture instead of reading the save again; None outside a WorldWatch.
     observer: object = None
+    #: ``(path, mtime, size)`` of the read ``text()`` came from, when the maker of the context
+    #: knows it (the save watch, the world tree): what save_stamp answers with. None: the file.
+    save_key: tuple | None = None
 
     def text(self) -> str:
         """The newest save as text ('' without one); a zipped save is opened."""
@@ -90,12 +93,90 @@ class ViewContext:
         return self._text
 
 
+def save_stamp(ctx) -> tuple | None:
+    """What names the save a context's text is: the key of the read the text came from when the
+    context carries one (``save_key``), else the save file as it is on disk now; None with no
+    save. A reader that keeps a save's facts keeps them under this and never under the file's
+    stat alone (#905): the game writes the next autosave over the same file while the watch
+    still holds the last one, and facts parsed from the old text were kept under the new
+    file's stat, where they answered for a month."""
+    key = getattr(ctx, "save_key", None)
+    if key:
+        return tuple(key)
+    path = getattr(ctx, "save_path", None)
+    if not path:
+        return None
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return (str(path), stat.st_mtime, stat.st_size)
+
+
+#: How many saves a reader keeps the facts of: the one the watch holds and the one the game
+#: wrote after it. Until the watch has read that one (and for as long as a busy watch is behind
+#: a save the own reader has caught up with, #612) the world tree's pages are the new save's
+#: while the looks are still the old one's. With room for one save, each side parsed its save
+#: again at every turn (2.7 s of CPU a turn on a 75 MB save).
+SAVES_KEPT = 2
+#: The caches registered with per_save, each with the function that gives a key's save.
+_PER_SAVE: list[tuple[dict, object]] = []
+_ROOM = threading.Lock()
+
+
+def per_save(cache: dict, of=None) -> dict:
+    """Register a reader's cache of facts per save and return it. Its keys are save stamps
+    (save_stamp), or ``of(key)`` is the stamp of a key. make_room keeps SAVES_KEPT saves in it;
+    settle lets the saves before the current one go."""
+    _PER_SAVE.append((cache, of))
+    return cache
+
+
+def make_room(cache: dict, stamp, of=None) -> None:
+    """Before a reader stores the facts of the save ``stamp`` in ``cache``: the entries of the
+    saves stored longest ago go until, with this one, SAVES_KEPT saves are left."""
+    with _ROOM:
+        others: list = []
+        for key in list(cache):
+            save = of(key) if of is not None else key
+            if save != stamp and save not in others:
+                others.append(save)
+        gone = others[:len(others) - (SAVES_KEPT - 1)] if len(others) >= SAVES_KEPT else []
+        for key in [k for k in list(cache) if (of(k) if of is not None else k) in gone]:
+            cache.pop(key, None)
+
+
+def settle(stamp) -> None:
+    """The save ``stamp`` is the one the looks answer from now (the watch has read it; a world
+    tree with no watch beside it has): every registered reader lets go of the saves before it,
+    and of the text some of them hold with the facts. A save written after it (the same file,
+    a later time: the tree's own reader can be ahead of a busy watch) stays."""
+    def before(save) -> bool:
+        try:
+            return not (len(save) == 3 and save[0] == stamp[0] and save[1] >= stamp[1])
+        except (TypeError, IndexError):
+            return True
+
+    with _ROOM:
+        for cache, of in _PER_SAVE:
+            for key in list(cache):
+                if before(of(key) if of is not None else key):
+                    cache.pop(key, None)
+
+
 def save_text(path: Path) -> str:
-    data = Path(path).read_bytes()
+    """The save at ``path`` as text. The bytes come from the read every reader of a save shares
+    (savegame.save_bytes), which refuses a save cut short (#891)."""
+    from .adapters.savegame import SaveCutShort, cut_short, save_bytes
+
+    data = save_bytes(Path(path))
     if data[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = [n for n in archive.namelist() if not n.endswith("meta")] or archive.namelist()
             data = archive.read(names[0])
+        why = cut_short(data)
+        if why:
+            raise SaveCutShort(Path(path).name, why)
     return data.decode("utf-8", errors="replace")
 
 

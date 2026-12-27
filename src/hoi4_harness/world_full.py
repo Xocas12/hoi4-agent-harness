@@ -103,8 +103,14 @@ def top(text: str, spans: dict, key: str) -> dict | None:
 # --- characters: advisors, scientists, leaders ----------------------------------------------------
 
 
-_AFTER_CHARACTERS = re.compile(r"^(?:rail_way|power_balance|entity|equipment_market|raids|faction_system|"
-                               r"doctrine|countries)[ \t]*=[ \t]*\{", re.M)
+_AFTER_CHARACTERS_LINE = (r"(?:rail_way|power_balance|entity|equipment_market|raids|faction_system|"
+                          r"doctrine|countries)[ \t]*=[ \t]*\{")
+_AFTER_CHARACTERS = re.compile("^" + _AFTER_CHARACTERS_LINE, re.M)
+_AFTER_CHARACTERS_BODY = re.compile(_AFTER_CHARACTERS_LINE)
+#: A character's own id line, from its last tab on: the literal start lets the search skip to
+#: each one, where ``^\t+id=`` tried every line of the block (#637).
+_CHARACTER_ID = re.compile(r"\tid=\{ id=(\d+) type=73 \}[ \t]*$", re.M)
+
 
 
 class Characters:
@@ -119,17 +125,20 @@ class Characters:
         self._at: dict[int, int] = {}
         self._tokens: dict[str, int] = {}
         self._cache: dict[int, dict] = {}
-        match = re.search(r"^character_manager[ \t]*=[ \t]*\{", text, re.M)
-        if not match:
+        found = sg._root_blocks(text, "character_manager")
+        if not found:
             return
+        start, opened = found[0][0], found[0][1] + 1
         # the block ends where the next known top-level key starts (see _AFTER_COUNTRIES for why the
         # layout scan's own spans are not trusted); brace matching is the fallback
-        after = _AFTER_CHARACTERS.search(text, match.end())
-        start = match.start()
-        end = after.start() if after else sg.matching_brace(text, match.end() - 1)
+        after = sg.line_search(text, _AFTER_CHARACTERS_BODY, _AFTER_CHARACTERS, opened)
+        end = after.start() if after else sg.matching_brace(text, opened - 1)
         self._start, self._end = start, end
-        for m in re.finditer(r"^\t+id=\{ id=(\d+) type=73 \}[ \t]*$", text[start:end], re.M):
-            self._at[int(m.group(1))] = start + m.start()
+        # ``^\t+id={ id=N type=73 }``: the id line of a character, with nothing but tabs before it
+        for m in _CHARACTER_ID.finditer(text, start, end):
+            line = text.rfind("\n", start, m.start()) + 1 or start
+            if text.count("\t", line, m.start()) == m.start() - line:
+                self._at[int(m.group(1))] = line
         self._ids = sorted(self._at, key=self._at.get)
         self._offsets = [self._at[i] for i in self._ids]
 
@@ -749,8 +758,10 @@ def read_country(block: dict, tag: str, *, names: dict[str, str], chars: Charact
 #: What follows ``countries={ ... }`` at the top level of a save. The layout scan cannot find the
 #: end of ``countries`` by itself: a real save writes some nested blocks at column 0 (``CAN={``
 #: inside ENG's), which that scan reads as top-level keys and cuts the block short at.
-_AFTER_COUNTRIES = re.compile(r"^(?:faction|strategic_air|peace_conference|unit_leader|weather|"
-                              r"supply_system_2|threat|all_playthrough_data)[ \t]*=", re.M)
+_AFTER_COUNTRIES_LINE = (r"(?:faction|strategic_air|peace_conference|unit_leader|weather|"
+                         r"supply_system_2|threat|all_playthrough_data)[ \t]*=")
+_AFTER_COUNTRIES = re.compile("^" + _AFTER_COUNTRIES_LINE, re.M)
+_AFTER_COUNTRIES_BODY = re.compile(_AFTER_COUNTRIES_LINE)
 
 
 def country_order(text: str, spans: dict | None = None) -> list[str]:
@@ -761,17 +772,20 @@ def country_order(text: str, spans: dict | None = None) -> list[str]:
 
 
 def _country_order(text: str) -> list[str]:
-    match = re.search(r"^countries[ \t]*=[ \t]*\{", text, re.M)
-    if not match:
+    containers = sg._root_blocks(text, "countries")
+    if not containers:
         return []
-    begin = match.end()
-    after = _AFTER_COUNTRIES.search(text, begin)
+    begin = containers[0][1] + 1
+    after = sg.line_search(text, _AFTER_COUNTRIES_BODY, _AFTER_COUNTRIES, begin)
     end = after.start() if after else sg.matching_brace(text, begin - 1)
     first = re.compile(r"^([ \t]*)[A-Za-z0-9_\-]+[ \t]*=", re.M).search(text, begin)
     if not first:
         return []
-    pattern = re.compile(rf"^{re.escape(first.group(1))}([A-Za-z0-9_]{{3}})[ \t]*=[ \t]*\{{", re.M)
-    return [m.group(1) for m in pattern.finditer(text, begin, end)]
+    body = rf"{re.escape(first.group(1))}([A-Za-z0-9_]{{3}})[ \t]*=[ \t]*\{{"
+    found = sg.line_matches(text, re.compile(body), first.group(1), begin, end)
+    if found is None:
+        found = re.compile("^" + body, re.M).finditer(text, begin, end)
+    return [m.group(1) for m in found]
 
 
 def read_factions(text: str, spans: dict | None = None) -> list[dict]:
