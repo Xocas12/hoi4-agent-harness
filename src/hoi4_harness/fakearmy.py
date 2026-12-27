@@ -281,10 +281,31 @@ class FakeArmy:
                 continue
             if not own and not foe:
                 continue
-            rows.append({"state": sid, "ctl": self.control.get(sid, "---"), "own": len(own),
-                         "own_weak": sum(d.strength < WEAK for d in own), "foe": len(foe),
-                         "foe_weak": sum(d.strength < WEAK for d in foe), "cont": 0})
+            row = {"state": sid, "ctl": self.control.get(sid, "---"), "own": len(own),
+                   "own_weak": sum(d.strength < WEAK for d in own), "foe": len(foe),
+                   "foe_weak": sum(d.strength < WEAK for d in foe), "cont": 0}
+            if sid in enemy_held and foe:
+                row.update(self.border_count(sid, foe))
+            rows.append(row)
         return rows
+
+    def border_count(self, sid: int, foe: list) -> dict:
+        """#1150: what llm_bridge_border_count prints: per state of ours next to ``sid``, the
+        enemy divisions in ``sid``'s provinces that touch it; the largest (bfoe) and the sum
+        (bsum); bfoe -1 when no state of ours is next to it. No cap here."""
+        layer = self.layer
+        per = []
+        for other, ctl in sorted(self.control.items()):
+            if ctl != self.country or other == sid:
+                continue
+            ours = set(layer.states[other].provinces)
+            edge = {p for p in layer.states[sid].provinces
+                    if any(n in ours for n in layer.neighbours(p, straits=False))}
+            if edge:
+                per.append(sum(1 for d in foe if d.province in edge))
+        if not per:
+            return {"bfoe": -1, "bsum": -1, "bcap": 0}
+        return {"bfoe": max(per), "bsum": sum(per), "bcap": 0}
 
     def sight_reading(self, hour: int | None, date: str | None = None):
         """#1150: what micro/foe_sight.read would make of a save taken now: the foreign

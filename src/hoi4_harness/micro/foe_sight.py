@@ -164,44 +164,73 @@ def gate(state: int, controller: str | None, own: int, ally: int, foe: int,
 class Fogged:
     """An enemy count as a player in the seat sees it (#1150).
 
-    ``count``: the number the harness may use (never above the live count; 1 for presence only).
-    ``basis``: exact (every province in sight, or a state we hold outright), seen (a fresh save
+    ``count``: the number the harness may use, the conservative end of what is known (the high
+    end of a range), never above the mod's whole-state count; None when no number is visible
+    (``present``): code that weighs forces must then skip the state, not guess.
+    ``basis``: exact (a state we control, or every province in sight at a fresh save read),
+    border (live: the enemy divisions on the border with our states, #1150), seen (a fresh save
     read: enemies in provinces next to ours), intel (the ledger's range for the controller),
-    present (the counter is there, its size is not known), none (the mod saw none).
+    present (the mod saw some, how many is not visible), none (the mod saw none).
     ``shown``: the text for the model."""
 
-    count: int
+    count: int | None
     basis: str
     shown: str
 
 
 #: The words for a state whose count is not visible (#1150).
 PRESENT = "enemy divisions are present in this state (how many is not visible from here)"
+#: The words for a state the mod saw no enemy in.
+NONE_SEEN = "none seen from here"
 
 
-def _low(text: str) -> int | None:
-    m = re.match(r"\D*(\d+)", text or "")
-    return int(m.group(1)) if m else None
+def _numbers(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", text or "")]
+
+
+def border_fields(fields) -> tuple[int, int, int] | None:
+    """``(bfoe, bsum, bcap)`` of a div or sights line, or None when the line has no border count
+    (an older mod, a state not counted, a token the game did not expand)."""
+    try:
+        low, high = int(float(fields.get("bfoe"))), int(float(fields.get("bsum")))
+        cap = int(float(fields.get("bcap") or 0))
+    except (TypeError, ValueError):
+        return None
+    if low < 0 or high < 0:
+        return None
+    return low, max(low, high), cap
 
 
 def fog_count(state: int, controller: str | None, foe: int, reading: Reading | None, *,
               me: str, cont: int | None = None, enemies=None, intel=None,
-              seed: str = "") -> Fogged:
+              seed: str = "", border: tuple[int, int, int] | None = None) -> Fogged:
     """``foe``, the mod's whole-state count of enemy divisions in ``state``, cut to what ``me``
-    sees (#1150). In order: exact where every province is in sight (a state we hold outright,
-    ``cont`` 0, or one the fresh ``reading`` saw whole); else the reading's enemies in seen
-    provinces (``enemies``: the tags at war with us; None counts every foreign division); else
-    the intel ledger's divisions range for the controller (``intel``: its four values); else
-    presence only. A count is never raised."""
+    sees (#1150). In order: exact for a state we control (enemy divisions in it stand in or next
+    to our provinces) or one a fresh ``reading`` saw whole; the live border count (``border``,
+    from the div/sights line: low = the largest count on one of our neighbouring states, high =
+    their sum, cap = a count reached the script's cap); the reading's enemies in seen provinces
+    (``enemies``: the tags at war with us; None counts every foreign division); the intel
+    ledger's divisions range for the controller; else presence only, with no number. A count is
+    never above the mod's."""
     foe = max(0, int(foe or 0))
     if enemies is None:
         enemies = enemies_of(me)
     mine = (controller or "").upper() == (me or "").upper()
-    if mine and cont == 0:
+    if mine:
         return Fogged(foe, "exact", str(foe))
+    if reading is not None and int(state) in reading.full:
+        return Fogged(foe, "exact", str(foe))
+    if border is not None:
+        low, high, cap = border
+        low, high = min(low, foe), min(high, foe)
+        if cap:
+            text = f"at least {low} on the border with your lines (live)"
+        elif low == high:
+            text = f"{low} on the border with your lines (live)"
+        else:
+            text = f"{low}-{high} on the border with your lines (live)"
+        return Fogged(high, "border", text)
     if reading is not None:
-        if int(state) in reading.full:
-            return Fogged(foe, "exact", str(foe))
         by = reading.seen_by.get(int(state))
         if enemies is not None and by is not None:
             wanted = {str(t).upper() for t in enemies}
@@ -212,37 +241,66 @@ def fog_count(state: int, controller: str | None, foe: int, reading: Reading | N
         return Fogged(count, "seen", f"{count} seen next to your lines" + (
             f" (save read of {reading.date})" if reading.date else ""))
     if foe == 0:
-        # The mod saw none in the whole state; a player would see none on the border. The text
-        # does not claim more than that.
-        return Fogged(0, "none", "none seen")
-    if intel is not None and controller and not mine:
+        # The mod saw none in the whole state; the text claims no more than a player could.
+        return Fogged(0, "none", NONE_SEEN)
+    if intel is not None and controller:
         from .. import fog
 
         shown = fog.show("divisions", foe, controller, intel, seed)
         if fog.untag(shown) != fog.HIDDEN:
-            low = _low(fog.untag(shown))
-            return Fogged(min(foe, low if low is not None else foe) or 1, "intel",
-                          f"{shown} (your intel on {controller})")
-    return Fogged(1, "present", PRESENT)
+            nums = _numbers(fog.untag(shown))
+            high = max(nums) if nums else foe
+            return Fogged(min(foe, high), "intel", f"{shown} (your intel on {controller})")
+    return Fogged(None, "present", PRESENT)
 
 
 def words(row) -> str:
     """A row's enemy count as the model is shown it (#1150): the number where it is exact or
-    seen, else the intel range or the presence words."""
+    seen, else the border count, the intel range or the presence words."""
     basis = getattr(row, "foe_basis", None)
-    if basis in ("intel", "present") and getattr(row, "foe_shown", None):
+    if basis in ("border", "intel", "present", "none") and getattr(row, "foe_shown", None):
         return row.foe_shown
     return str(row.foe)
 
 
 def counted(rows) -> bool:
-    """Whether every row's count is a number a player has (exact or seen), so a sum means
-    something."""
-    return all(getattr(r, "foe_basis", None) in (None, "exact", "seen", "none") for r in rows)
+    """Whether every row's count is a single number a player has, so a sum means something."""
+    return all(getattr(r, "foe_basis", None) in (None, "exact", "seen", "none")
+               or (getattr(r, "foe_basis", None) == "border"
+                   and "-" not in (r.foe_shown or "") and "least" not in (r.foe_shown or ""))
+               for r in rows)
+
+
+def present(row) -> bool:
+    """Enemy divisions are there as far as the player can tell: a count above 0, or no number
+    but the mod saw some. The test a danger or contact check uses, so an unknown count never
+    reads as an empty state."""
+    foe = getattr(row, "foe", None)
+    return foe is None or foe > 0
+
+
+def total_words(rows) -> str:
+    """A sum of enemy counts for the model (#1150): the plain number when every row has one, else
+    the sum of what is visible (ranges at their high end) and how many states have no number."""
+    rows = list(rows)
+    total = known(rows)
+    unknown = sum(1 for r in rows if getattr(r, "foe", None) is None)
+    if counted(rows) and not unknown:
+        return str(total)
+    text = f"{total}" + ("" if counted([r for r in rows if r.foe is not None])
+                         else " (ranges at their high end)")
+    if unknown:
+        text += f", plus {unknown} state(s) where how many is not visible"
+    return text
+
+
+def known(rows) -> int:
+    """The sum of the counts a player has; rows without a number add nothing (callers say so)."""
+    return sum(r.foe for r in rows if getattr(r, "foe", None) is not None)
 
 
 def live(tag: str, date, state: int, controller: str | None, foe: int, *, cont: int | None = None,
-         enemies=None) -> Fogged:
+         enemies=None, border: tuple[int, int, int] | None = None) -> Fogged:
     """:func:`fog_count` for a live line of ``date`` (any game stamp): the fresh reading, the
     published intel ledger and its seed day are looked up here, so every reader of the mod's
     ``div`` lines cuts the count the same way (#1150)."""
@@ -257,7 +315,7 @@ def live(tag: str, date, state: int, controller: str | None, foe: int, *, cont: 
     intel = fog.intel_for(tag).get((controller or "").upper())
     seed = fog.seed_date(tag, fog.day(date) if date else "")
     return fog_count(state, controller, foe, reading, me=tag, cont=cont, enemies=enemies,
-                     intel=intel, seed=seed)
+                     intel=intel, seed=seed, border=border)
 
 
 # --- the published reading ------------------------------------------------------------------------

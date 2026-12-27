@@ -172,12 +172,12 @@ def front_lines(front, labels: Mapping[int, str]) -> list[str]:
         out.append(f"vs {enemy}: {yours} yours, {theirs} theirs, {contested} contested")
     if any(home):
         out.append(f"on your own land: {home[0]} states, {home[2]} contested")
-    from .micro.foe_sight import counted
+    from .micro.foe_sight import present, total_words
     from .micro.foe_sight import words as foe_words
 
-    ranked = sorted(states, key=lambda f: (-f.foe, -f.own, f.state))
+    ranked = sorted(states, key=lambda f: (not present(f), -(f.foe or 0), -f.own, f.state))
     for f in ranked[:FRONT_STATES_SHOWN]:
-        if not f.foe:
+        if not present(f):
             break
         who = f.controller + (f"/{f.owner}" if f.owner and f.owner != f.controller else "")
         flags = (" core" if f.core else "") + (" contested" if f.contested else "")
@@ -186,9 +186,8 @@ def front_lines(front, labels: Mapping[int, str]) -> list[str]:
                    + f", foe {foe_words(f)}" + (f" ({f.foe_weak} weak)" if f.foe_weak else ""))
     rest = ranked[FRONT_STATES_SHOWN:]
     if rest:
-        rest_foe = sum(f.foe for f in rest)
         out.append(f"  ... {len(rest)} more states: own {sum(f.own for f in rest)}, "
-                   f"foe {rest_foe if counted(rest) else f'at least {rest_foe} seen'}")
+                   f"foe {total_words(rest)}")
     return out
 
 

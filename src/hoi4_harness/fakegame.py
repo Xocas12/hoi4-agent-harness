@@ -729,7 +729,8 @@ class FakeGame:
             foe_sight.publish(self.army.sight_reading(game_hour(self.date), self.date))
         lines = [self._llmb("div", tag=self.country, state=r["state"], ctl=r["ctl"], own=r["own"],
                             own_weak=r["own_weak"], foe=r["foe"], foe_weak=r["foe_weak"],
-                            cont=r.get("cont", 0))
+                            cont=r.get("cont", 0),
+                            **{k: r[k] for k in ("bfoe", "bsum", "bcap") if k in r})
                  for r in rows]
         lines.append(self._llmb("divend", tag=self.country, n=len(rows)))
         self._write(*lines)

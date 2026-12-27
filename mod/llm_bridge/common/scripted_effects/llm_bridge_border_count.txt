@@ -1,0 +1,103 @@
+# LLM Bridge -- enemy divisions on the border, as a player sees them (#1150)
+#
+# The div and sights lines count every enemy division in a state (every_state_division). A
+# player sees only the counters in the provinces next to their line. divisions_in_border_state
+# (documentation/triggers_documentation.md:2665, COUNTRY scope) counts the scope country's
+# divisions in `state` on the border with `border_state`: vanilla's WTT border conflicts check
+# the attacker's divisions in its own state on the border with the defender's
+# (common/decisions/WTT_border_conflicts.txt:373-377, state and border_state from variables),
+# BUL's IMRO decisions its divisions in Sofia on the Macedonian border (common/decisions/
+# BUL.txt:4298-4312). It is a comparison (size > N), so the count is stepped up to a cap.
+#
+# Called in an enemy-held STATE scope (THIS) with ROOT the player. For each neighbouring state
+# ROOT controls (O), the divisions of every country at war with ROOT standing in THIS on the
+# border with O are summed; the temp variables say:
+#   llmb_f_bmax  the largest such sum over our neighbouring states (a lower bound of what a
+#                player sees: a province touching two of our states is counted for each)
+#   llmb_f_bsum  the sum over our neighbouring states (an upper bound)
+#   llmb_f_bcap  1 when a single country's count reached the cap (then both are at least)
+#   -1 in llmb_f_bmax: no neighbouring state of ROOT's (nothing to see across)
+#
+# Cost: per enemy-held state with an enemy division in it, every country is checked once per
+# neighbouring state of ours (has_war_with first), and a country with divisions there is
+# stepped at most CAP+1 times. On a 40-state front with three of our states beside each and 70
+# countries: about 8,400 has_war_with checks a day and a few hundred size checks.
+#
+# VERIFY IN A LIVE GAME (RIG_QUEUE P11): PREV and PREV.PREV resolve as the state arguments
+# inside every_country (vanilla writes `state = PREV.PREV` in divisions_in_state); the count is
+# the divisions in the border provinces only, not the whole state; the fields print numbers.
+
+
+llm_bridge_border_count = {
+	set_temp_variable = { llmb_f_bmax = -1 }
+	set_temp_variable = { llmb_f_bsum = 0 }
+	set_temp_variable = { llmb_f_bcap = 0 }
+	every_neighbor_state = {
+		limit = { is_controlled_by = ROOT }
+		if = {
+			limit = { check_variable = { llmb_f_bmax < 0 } }
+			set_temp_variable = { llmb_f_bmax = 0 }
+		}
+		set_temp_variable = { llmb_bo = 0 }
+		every_country = {
+			limit = {
+				has_war_with = ROOT
+				divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 0 }
+			}
+			add_to_temp_variable = { llmb_bo = 1 }
+			if = {
+				limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 1 } }
+				add_to_temp_variable = { llmb_bo = 1 }
+				if = {
+					limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 2 } }
+					add_to_temp_variable = { llmb_bo = 1 }
+					if = {
+						limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 3 } }
+						add_to_temp_variable = { llmb_bo = 1 }
+						if = {
+							limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 4 } }
+							add_to_temp_variable = { llmb_bo = 1 }
+							if = {
+								limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 5 } }
+								add_to_temp_variable = { llmb_bo = 1 }
+								if = {
+									limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 6 } }
+									add_to_temp_variable = { llmb_bo = 1 }
+									if = {
+										limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 7 } }
+										add_to_temp_variable = { llmb_bo = 1 }
+										if = {
+											limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 8 } }
+											add_to_temp_variable = { llmb_bo = 1 }
+											if = {
+												limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 9 } }
+												add_to_temp_variable = { llmb_bo = 1 }
+												if = {
+													limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 10 } }
+													add_to_temp_variable = { llmb_bo = 1 }
+													if = {
+														limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 11 } }
+														add_to_temp_variable = { llmb_bo = 1 }
+														if = {
+															limit = { divisions_in_border_state = { state = PREV.PREV border_state = PREV size > 12 } }
+															set_temp_variable = { llmb_f_bcap = 1 }
+														}
+													}
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		add_to_temp_variable = { llmb_f_bsum = llmb_bo }
+		if = {
+			limit = { check_variable = { llmb_bo > llmb_f_bmax } }
+			set_temp_variable = { llmb_f_bmax = llmb_bo }
+		}
+	}
+}

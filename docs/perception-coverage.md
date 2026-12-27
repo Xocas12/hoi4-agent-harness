@@ -254,7 +254,7 @@ run yet.
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
 | E8 | State category and building slots of a foreign state | save | pull | `state_facts.py`: view `state` for any state: `state_category`, slots from `common/state_category` + `extra_shared_slots`, used by `shares_slots` buildings | partial: save age (the save's date is on every look, #1140; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); slots added by technology and laws are not in the state block (#939) |
-| E9 | Divisions in a foreign state | live | pull | sights `foe`, `other`, cut by `micro/foe_sight.fog_count` (#1150): exact only for a state in full sight (ours outright, or every province in sight at the last save read); else the enemies in provinces next to ours from a save read at most 3 game days old, with its date; else the intel ledger's divisions range for the controller; else "present" only | partial: the province-level count needs a save read within 3 game days (with --fresh-save off the look shows the intel range or presence only), and recon, radar and allies' sight are not added (D19) |
+| E9 | Divisions in a foreign state | live | pull | sights `foe`, `other`, cut by `micro/foe_sight.fog_count` (#1150): in a state we control, the count; in an enemy state next to ours, the live border count (`divisions_in_border_state` per state of ours beside it, llm_bridge_border_count.txt), one number or a range; else a save read at most 3 game days old, the intel range, or "present" with no number | partial: the border count is not yet checked live (RIG_QUEUE P11); a state that borders only an ally's line, and recon, radar and allies' sight, are not added (D19) |
 | E10 | Supply in a foreign state | none | none | no route: as D12, no supply figure per state for any country Static work, unverified and not wired: [supply-memory.md](supply-memory.md) | gap (no route, round 2) |
 | E11 | Weather in a foreign state | save | pull | weather view | partial |
 | E12 | Victory points of a foreign state | save | pull | map, occupation view | partial |
@@ -370,8 +370,9 @@ run yet.
 - **F1 (fog, fixed #1150).** `look view=now` counts a state as visible when it borders one of ours
   or a faction member's, and the mod gives the enemy and neutral division count for the whole state
   (`mod/llm_bridge/common/scripted_effects/llm_bridge_sight.txt:106-142`). Since #1150 the answer
-  cuts it (`micro/foe_sight.fog_count`): exact only where every province is in sight, else the
-  enemies next to our lines from a fresh save read, else the intel range, else presence only.
+  cuts it (`micro/foe_sight.fog_count`): the count for a state we control; for an enemy state
+  next to ours the live border count (`llm_bridge_border_count.txt`); else a fresh save read, the
+  intel range, or presence with no number (the harness never treats that as one or none).
 - **F2 (fog, fixed #1150).** The daily `div` lines give the `foe` count for every enemy-held state
   that borders ours (`llm_bridge_divisions.txt:43-48`). logtail and live_front cut it the same way
   before any reader sees it, so the brief, the delta, tier A, the look, the order refusals and the

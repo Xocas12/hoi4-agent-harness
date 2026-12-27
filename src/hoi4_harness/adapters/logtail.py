@@ -397,6 +397,12 @@ def _drop_after(seen: dict, day: str) -> bool:
     return bool(gone)
 
 
+def _border(fields: dict[str, str]):
+    from ..micro.foe_sight import border_fields
+
+    return border_fields(fields)
+
+
 def _seen(tag: str, rows: list[StateForces], date, enemies=None) -> list[StateForces]:
     """#840/#1150: the enemy counts a player sees. The mod counts a whole state; every row is cut
     by micro/foe_sight.fog_count: exact only for a state in full sight, else the newest fresh
@@ -408,9 +414,11 @@ def _seen(tag: str, rows: list[StateForces], date, enemies=None) -> list[StateFo
         foe_sight.note_enemies(tag, enemies)
     for row in rows:
         got = foe_sight.live(tag, date, row.state, row.controller, row.foe, cont=row.cont,
-                             enemies=enemies)
+                             enemies=enemies, border=row.foe_border)
         row.foe, row.foe_basis, row.foe_shown = got.count, got.basis, got.shown
         row.foe_weak = min(row.foe_weak, row.foe) if got.basis in ("exact", "seen") else 0
+        # #1150: the contact weak count is the mod's whole-state one; only where the count itself
+        # is exact or seen is it kept
     return rows
 
 
@@ -751,7 +759,7 @@ class LogTailAdapter(GameAdapter):
                     state=int(fields["state"]), controller=fields.get("ctl", "").strip().upper() or None,
                     own=int(fields["own"]), own_weak=int(fields.get("own_weak", 0)),
                     foe=int(fields["foe"]), foe_weak=int(fields.get("foe_weak", 0)),
-                    cont=_int(fields.get("cont"))))
+                    cont=_int(fields.get("cont")), foe_border=_border(fields)))
             except (KeyError, ValueError):
                 pass          # a token that did not expand: leave the line out, the count will not match
             return

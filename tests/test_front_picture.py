@@ -42,9 +42,9 @@ def read(tmp_path, *lines):
 def test_a_complete_run_becomes_the_picture(tmp_path):
     s = read(tmp_path, state_line(3), div(3, 64, "GER", 3, 5, own_weak=1, foe_weak=2),
              div(3, 66, "SWE", 2, 0), divend(3, 2))
-    # #1150: GER-held 64 with no save read and no intel: presence only (1, no weak count)
+    # #1150: GER-held 64 with no border count, save read or intel: no number (None), no weak count
     assert [(f.state, f.controller, f.own, f.own_weak, f.foe, f.foe_weak) for f in s.state_forces] == [
-        (64, "GER", 3, 1, 1, 0), (66, "SWE", 2, 0, 0, 0)]
+        (64, "GER", 3, 1, None, 0), (66, "SWE", 2, 0, 0, 0)]
     assert s.state_forces_date == "1939-09-03"
 
 
@@ -119,7 +119,8 @@ def test_the_mod_prints_what_the_reader_parses():
     fields = re.findall(r"\|(\w+)=\[", div_log)
     # owner, core and cont are the live front tier's additive fields (live_front.py); logtail
     # reads the first seven and ignores the rest.
-    assert fields == ["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont"]
+    assert fields == ["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont",
+                      "bfoe", "bsum", "bcap"]
     assert f"LLMB|v{SCHEMA_VERSION}|divend|tag=" in text
     # Nothing here may rely on a location the division scope does not have.
     code = " ".join(line.split("#", 1)[0] for line in text.splitlines())

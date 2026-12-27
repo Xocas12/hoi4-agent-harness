@@ -72,7 +72,7 @@ def test_840_c_the_front_picture_is_gated_with_a_fresh_reading_and_presence_only
     rows = [StateForces(2, "SOV", own=0, foe=3), StateForces(3, "SOV", own=1, foe=2, foe_weak=1),
             StateForces(1, "GER", own=4, foe=0, cont=0)]
     same = logtail._seen("GER", [StateForces(**vars(r)) for r in rows], "1942.7.20.0")
-    assert [(r.foe, r.foe_basis) for r in same] == [(1, "present"), (1, "present"), (0, "exact")]
+    assert [(r.foe, r.foe_basis) for r in same] == [(None, "present"), (None, "present"), (0, "exact")]
     foe_sight.publish(foe_sight.Reading("GER", HOUR, {2: 1}))
     got = logtail._seen("GER", [StateForces(**vars(r)) for r in rows], "1942.7.20.0")
     assert [(r.foe, r.foe_weak) for r in got] == [(1, 0), (0, 0), (0, 0)]

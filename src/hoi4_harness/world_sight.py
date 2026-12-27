@@ -860,8 +860,9 @@ class LiveSight:
             intel = None
         got = foe_sight.fog_count(int(sid), ctl, int(foe), getattr(self, "_reading", None),
                                   me=self.tag, cont=_num(f.get("cont")), intel=intel,
-                                  seed=fog.seed_date(self.tag, ""))
-        if got.basis in ("exact", "none"):
+                                  seed=fog.seed_date(self.tag, ""),
+                                  border=foe_sight.border_fields(f))
+        if got.basis == "exact":
             out[key] = got.count
         elif got.basis == "seen":
             out[key] = got.count
@@ -888,7 +889,7 @@ class LiveSight:
             foes = foe_sight.enemies_of(self.tag) or frozenset()
             by = reading.seen_by.get(int(sid), {})
             return min(other, sum(n for t, n in by.items() if t.upper() not in foes))
-        return 0 if other == 0 else "present (how many is not visible from here)"
+        return foe_sight.NONE_SEEN if other == 0 else "present (how many is not visible from here)"
 
     def _state_row(self, f: dict) -> dict:
         sid = _num(f.get("state"))

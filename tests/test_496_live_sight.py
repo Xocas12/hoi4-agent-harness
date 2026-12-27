@@ -18,6 +18,13 @@ SIGHT = (MOD / "common" / "scripted_effects" / "llm_bridge_sight.txt").read_text
 #: world); stubbed with lines of their shape, so the test checks the op reaches them and the block
 #: is read whole.
 STUBS = """
+llm_bridge_border_count = {
+	if = {
+		limit = { any_neighbor_state = { is_controlled_by = ROOT } }
+		set_temp_variable = { llmb_f_bmax = 2 }
+		set_temp_variable = { llmb_f_bsum = 2 }
+	}
+}
 llm_bridge_emit_front = {
 	log = "LLMB|v5|div|tag=GER|state=206|ctl=SOV|own=4|own_weak=1|foe=9|foe_weak=2|owner=SOV|core=0|cont=1"
 	log = "LLMB|v5|div|tag=GER|state=207|ctl=GER|own=6|own_weak=0|foe=3|foe_weak=0|owner=SOV|core=0|cont=0"
@@ -128,13 +135,10 @@ def test_496_a_state_look_answers_with_control_divisions_and_fog(game):
     assert row["contested"] is True and row["your_core"] is False
     d = row["divisions"]
     assert (d["yours"], d["yours_weak"], d["yours_low_org"], d["allied"]) == (2, 1, 1, 1)
-    # #1150: no fresh save read and no intel on SOV: the whole-state count (3) is not shown,
-    # only that enemy divisions are there; with full army intel the ledger shows the number
-    assert (d["enemy"], d["neutral"]) == (foe_sight.PRESENT, 0)
+    # #1150: the mod's live border count (stubbed here: the fake has no provinces) is what the
+    # look shows, never the whole state's 3; no contact weak count goes with it
+    assert (d["enemy"], d["neutral"]) == ("2 on the border with your lines (live)", "none seen from here")
     assert str(d["enemy_weak"]).startswith("unknown")
-    full = sight_for(g, s, intel={"SOV": {"civilian": 1.0, "army": 1.0, "navy": 1, "air": 1}})
-    (row,) = full.look("Minsk")["states"]
-    assert row["divisions"]["enemy"] == "3 (your intel on SOV)"
     assert row["buildings"] == {"infra": 3, "fort": 2} and row["population_k"] == 1102
     assert "resistance" not in row                     # SOV controls it: not our occupation view
     assert g.vm.unknown == [], g.vm.unknown[:5]

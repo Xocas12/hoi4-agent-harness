@@ -390,9 +390,12 @@ def plan_order(layer: MapLayer, call: ActionCall, state: GameState) -> OrderPlan
     own_tag = (state.country or "").upper()
     there = forces.get(dst)
 
+    from ..micro.foe_sight import present, words
+
     to_province = args.get("to_province")
     if attack:
-        enemy = there is not None and (there.foe > 0 or (there.controller not in (None, own_tag)))
+        # #1150: an enemy count no one can see (None) still means enemies are there
+        enemy = there is not None and (present(there) or (there.controller not in (None, own_tag)))
         if not enemy:
             raise OrderRefused(f"nothing hostile is shown in state {dst} (no enemy division, not "
                                "enemy-controlled): use move_division")
@@ -415,11 +418,11 @@ def plan_order(layer: MapLayer, call: ActionCall, state: GameState) -> OrderPlan
                     counts[n] = counts.get(n, 0) + 1
             to_province = sorted(counts, key=lambda n: (-counts[n], n))[0]
     else:
-        if there is not None and there.foe > 0 and to_province is None:
-            from ..micro.foe_sight import words
-
-            seen = ("enemy divisions" if there.foe_basis == "present"
+        if there is not None and present(there) and to_province is None:
+            seen = ("enemy divisions" if there.foe_basis in ("present", "border", "intel")
                     else f"{words(there)} enemy division(s)")
+            if there.foe_basis in ("border", "intel"):
+                seen += f" ({words(there)})"
             raise OrderRefused(f"the front picture shows {seen} in state "
                                f"{dst}: use attack_province, or name the to_province you know is clear")
         if to_province is not None:
@@ -559,7 +562,7 @@ class PendingOrder:
     issued: str                       # in-game date
     from_own: int
     to_own: int
-    to_foe: int
+    to_foe: int | None
     to_controller: str | None = None
     status: str = "sent"
     settled: str | None = None        # in-game date it was last reported settled
@@ -619,7 +622,7 @@ class OrderLedger:
         own_to = there.own if there else 0
         foe_to = there.foe if there else 0
         age = _days(order.issued, state.date)
-        held = order.to_foe > 0 or order.to_controller not in (None, plan.own_tag)
+        held = (order.to_foe is None or order.to_foe > 0) or order.to_controller not in (None, plan.own_tag)
         if plan.action == "attack_province" and held and there is not None and (
                 there.controller == plan.own_tag):
             order.status = f"taken: state {plan.to_state} is now yours"
@@ -628,7 +631,8 @@ class OrderLedger:
             order.status = (f"arrived: your divisions in state {plan.to_state} went "
                             f"{order.to_own} -> {own_to}")
             order.settled = state.date
-        elif plan.action == "attack_province" and foe_to < order.to_foe:
+        elif (plan.action == "attack_province" and foe_to is not None and order.to_foe is not None
+              and foe_to < order.to_foe):
             order.status = (f"landing: enemy divisions in state {plan.to_state} went "
                             f"{order.to_foe} -> {foe_to}")
         elif own_from < order.from_own:

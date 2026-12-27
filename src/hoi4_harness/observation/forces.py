@@ -8,7 +8,7 @@ capped like the fronts are: a handful of lines, the rest folded into one.
 
 from __future__ import annotations
 
-from ..micro.foe_sight import counted, words
+from ..micro.foe_sight import present, total_words, words
 from ..types import GameState, StateForces
 
 #: Days a picture may lag the state line before the brief says it is old.
@@ -28,11 +28,11 @@ def _line(f: StateForces) -> str:
     parts = []
     if f.own:
         parts.append(f"own {_count(f.own, f.own_weak)}")
-    if f.foe:
+    if present(f):
         # #1150: a count the player cannot see is shown as the intel range or presence only
         parts.append(f"foe {_count(f.foe, f.foe_weak)}" if words(f) == str(f.foe)
                      else f"foe {words(f)}")
-    tag = "CONTACT " if f.own and f.foe else ""
+    tag = "CONTACT " if f.own and present(f) else ""
     return f"  {tag}{where}: " + " | ".join(parts)
 
 
@@ -52,24 +52,23 @@ def forces_lines(state: GameState, limit: int = 5) -> list[str]:
     if not picture:
         return []
     own = sum(f.own for f in picture)
-    foe = sum(f.foe for f in picture)
     age = _days_between(state.state_forces_date, state.date)
     stale = f", {age} days old" if age is not None and age > STALE_DAYS else ""
     head = f"Front picture ({state.state_forces_date or state.date}{stale}): "
-    foe_total = f"{foe}" if counted(picture) else f"at least {foe} seen"
+    foe_total = total_words(picture)
     head += f"own {own} vs foe {foe_total} in {len(picture)} state(s)"
     if not own:
         # The picture lists only enemy-held ground and your states beside it, so "own 0"
         # means no division of yours is on or next to it, not that you have none (#128).
         head += " (no division of yours is in or beside these states; the rest of your army is not listed)"
     # Contact first (both sides present), then by the size of what is there.
-    ranked = sorted(picture, key=lambda f: (not (f.own and f.foe), -(f.own + f.foe), f.state))
+    ranked = sorted(picture, key=lambda f: (not (f.own and present(f)), -(f.own + (f.foe or 0)),
+                                            f.state))
     lines = [head, *(_line(f) for f in ranked[:limit])]
     rest = ranked[limit:]
     if rest:
-        rest_foe = sum(f.foe for f in rest)
         lines.append(f"  ... {len(rest)} more state(s): own {sum(f.own for f in rest)}, "
-                     f"foe {rest_foe if counted(rest) else f'at least {rest_foe} seen'}")
+                     f"foe {total_words(rest)}")
     return lines
 
 
