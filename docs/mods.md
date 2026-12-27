@@ -54,6 +54,12 @@ decisions are ordinary decisions.
 modifiers and decision category; the probe logs the active bar's value, and the brief
 shows where it stands, the band it is in and what moves it.
 
+## What the play guide says in a mod
+
+The guide's numbers, opinions and country openings are vanilla's. In a total conversion none of them
+is loaded; in a smaller mod they come with a note of what the mod changes. The rule and how a
+playset is judged are in [guidance.md](guidance.md) ("Mods").
+
 ## Taking a decision headless
 
 `take_decision(decision_id, target?)` is a console action. The console effect

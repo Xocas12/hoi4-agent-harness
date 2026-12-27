@@ -13,8 +13,7 @@ def test_246_energy_buildings_and_coal_are_known():
 
 
 def test_246_the_sheet_explains_energy():
-    sheet = guidance.load("strategy")
-    vanilla = sheet.split("# Part 2: vanilla 1.20")[1]
-    assert "**Energy [files] (1.17+).**" in vanilla
+    sheet = guidance.full_guide()
+    vanilla = next(s.body for s in guidance.sections("intermediate") if s.title.startswith("Energy and coal"))
     assert "A powered civilian factory gives 5 (military 4.5, dockyard 2.5), an unpowered one 4" in vanilla
     assert "chromium or coal" in sheet

@@ -2045,8 +2045,8 @@
    "item": "Army HQs: templates, which armies have one deployed, an HQ in combat",
    "sensed": "none",
    "reaches": "none",
-   "status": "gap",
-   "where": "no route found yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and none of the rig saves has an HQ deployed (no template with a `character=`, no `army_hq` key), so where the save keeps one is unknown; next: a rig save with an army HQ deployed, then a save reader like F31 (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`, `common/units/hq_support.txt`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "status": "not applicable",
+   "where": "gated: every headquarters unit has `required_dlc = { \"Thunder at Our Gates\" }` (common/units/hq_support.txt:32, 18 units), which this install does not own, so no army here can have one; for an owner of that DLC the harness has no route yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and no rig save has one deployed (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)), gate checked for #1033, issue #996",
    "tests": []
   },
   {
@@ -2092,6 +2092,51 @@
    "tests": [
     "tests/test_f31_f32_naval_hq_repairs.py::test_f32_the_repair_queue_lists_each_bases_priority_and_the_ships_repairing"
    ]
+  },
+  {
+   "id": "F33",
+   "item": "Task force orders: engagement rule, repair rule, carrier defensive stance",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read yet; the save has the first two per task force (`mission.navy_engagement_rule` and `repair_mode` on the 1944-12 rig save) and `air_navy.py` `task_forces` shows only the mission, the regions and the fleet's home base; no key for the carrier stance was found in that save (`NAVY_CARRIER_DEFENSIVE_STANCE`, localisation/english/core_l_english.yml:1555; `CARRIER_OFFENSIVE_STANCE_DEFAULT_INDEX`, common/defines/00_defines.lua:1555); found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "F34",
+   "item": "Pride of the fleet: which ship, and when the last one was lost",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read yet; the save has it per country (`pride_of_the_fleet={ id= type=51 }`, `pride_of_the_fleet_date_lost`) and `world_full.read_fleets` already walks every ship (`PRIDE_OF_THE_FLEET_COUNTRY_BONUS`, localisation/english/unit_l_english.yml:178); found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "F35",
+   "item": "Ship captains and their medals (Thunder at Our Gates)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "not applicable",
+   "where": "the pack's own description sells them (`DLC_DESCRIPTION_dlc052`, localisation/english/subscription_l_english.yml:116) and the gate is in the engine, not in script; the harness does not read or award them for an owner of that DLC; found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "F36",
+   "item": "Saved task force compositions",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "no route found: the 1944-12 rig save has only the AI's `ai_taskforce_composition`, and none of the rig saves had a player's template to look for (`TASK_FORCE_COMPOSITION_*`, localisation/english/unit_l_english.yml:134); found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "F37",
+   "item": "Ship refits under way: the ship, the design it is getting, progress",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read yet; the save has a detached task force with `detached_activity=moving_to_refit` and `refit_equipment_variant` (1944-12 rig save), and F32 reads repairs only (`NAVY_REFIT_PROGRESS_LIST_ENTRY`, localisation/english/core_l_english.yml:1500); found against the 1.20.2.1 install (#1033)",
+   "tests": []
   },
   {
    "id": "G1",
@@ -2618,7 +2663,7 @@
   },
   {
    "id": "G50",
-   "item": "Equipment designs and variants with their stats (tank and plane designers, equipment overview, upgrade designer)",
+   "item": "Equipment designs and variants with their stats (tank, ship and plane designers, equipment overview, upgrade designer)",
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
@@ -2652,6 +2697,33 @@
    "reaches": "none",
    "status": "gap",
    "where": "no route: no trigger or on_action fires on a resistance attack, the save keeps no garrison log (its `log={` blocks are statistics under `country_reports`), and the command DLL reads none; G45 has resistance per state (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": []
+  },
+  {
+   "id": "G54",
+   "item": "Automatic Importing: on or off, factory budget, oil first",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read yet; the save has it per country (`auto_import_enabled`, `max_factories_for_auto_import`, `auto_import_prioritize_fuel`, `auto_import_fuel_topping`); while it is on, imports cannot be set by hand (`TRADE_AUTO_IMPORT_DESC`, localisation/english/trade_l_english.yml:160), so a trade the model wants would be refused without it knowing why; found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "G55",
+   "item": "Automatic responses to foreign diplomatic requests (always accept, always decline)",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "no route found: no key for them in the 1944-12 rig save, no trigger reads them (`DIPLOMACY_AUTO_ACCEPT`, localisation/english/diplomacy_l_english.yml:17); found against the 1.20.2.1 install (#1033)",
+   "tests": []
+  },
+  {
+   "id": "G56",
+   "item": "Naval treaty: who is in it",
+   "sensed": "none",
+   "reaches": "none",
+   "status": "gap",
+   "where": "not read yet; the window lists `global.MTG_naval_treaty_members` (common/scripted_guis/MTG_naval_treaty_scripted_gui.txt), and the rig saves write how many signed (global flag `MTG_naval_treaty_signatories`) and a `MTG_naval_treaty_abandoned` flag on each country that left; the treaty decisions themselves come with the other decisions (G13); active here because the game ships Man the Guns to everybody (`integrated_dlc/dlc023_man_the_guns`); found against the 1.20.2.1 install (#1033)",
    "tests": []
   }
  ]

@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1937-01-01
 ---
-# Playbook: Japan (vanilla 1.20)
+# Playbook: Japan (vanilla 1.20.2.1 only)
 
 **Plan.** Win China with encirclements, not frontal pushes, and prepare the navy for the Pacific without fighting the Americans before the resources are secured.
 
