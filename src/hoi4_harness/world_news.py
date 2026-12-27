@@ -110,6 +110,7 @@ KIND_NAMES = {
     "war": "wars", "faction": "faction changes", "peace": "peace conferences",
     "treaty": "guarantees and pacts", "access": "access and lend-lease", "government":
     "government changes", "news": "news windows", "own": "events of yours", "supply": "supply news",
+    "civil": "civil wars", "border": "border wars",
     "nuke": "nuclear strikes", "note": "other news", "transfer": "states handed over", "side": "sides",
 }
 #: A line stamped this many days before the newest one read is a save loaded: what came after the

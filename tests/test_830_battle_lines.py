@@ -23,6 +23,8 @@ def _hooks() -> dict:
     for key, _, value in parse(ON_ACTIONS.read_text(encoding="utf-8-sig")):
         if key == "on_actions":
             for on, _, body in value:
+                if not on.startswith(("on_army_leader_", "on_navy_leader_")):
+                    continue        # the file's other hooks (#836, #837)
                 effect = next(v for k, _, v in body if k == "effect")
                 branch = next(v for k, _, v in effect if k == "if")
                 out[on] = {k: v for k, _, v in branch}

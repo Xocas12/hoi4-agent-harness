@@ -21,6 +21,14 @@ a won battle is a note; a lost naval battle wakes the model (a fleet is a few sh
 loss a player stops for); a lost land battle is a note, and the day's losses wake the model once
 they reach LAND_LOSSES_WAKE, again at each further multiple (a front giving way, not one division
 pushed back). The hooks name neither the enemy nor the place (llm_bridge_events2_on_actions.txt).
+
+Politics (#836): an election held in the country (``k=election``) and a war goal of its own
+expiring unused (``k=wargoal_expired``, ``other`` the target when the game names it) are its own
+news and wake it. A civil war (``k=civil_war``, ``on`` 1 or 0) and a border war (``k=border_war``
+``on`` 1 or 0, ``k=border_war_with`` naming the other side, ``k=border_war_lost`` the state it was
+over) are on every player's map: a World news line for every country, a wake for the countries
+in it (a civil war also for the countries in the reader's interest: its allies, the other LLM
+countries).
 """
 
 from __future__ import annotations
@@ -91,18 +99,77 @@ class BattleTally:
         return list(dict.fromkeys(x for x in self.lost.get(f"{tag}|{day}", []) if x))
 
 
-def detect_lines(lines, tag: str, date: str = "", tally: BattleTally | None = None) -> list[Alert]:
-    """The alerts the ``happen`` lines make for the country ``tag``."""
+def detect_lines(lines, tag: str, date: str = "", tally: BattleTally | None = None,
+                 interest=None) -> list[Alert]:
+    """The alerts the ``happen`` lines make for the country ``tag``; ``interest`` the countries
+    whose civil war wakes it besides its own (its allies, the other LLM countries)."""
     tag = (tag or "").upper()
+    near = {t.upper() for t in (interest or ())} | {tag}
     out: list[Alert] = []
     for line in lines or []:
         row = parse_line(line)
-        if not row or row.get("tag") != tag:
+        if not row:
             continue
         day = row.get("day") or (date or "")[:10]
-        if row.get("k") == "battle":
+        k = row.get("k")
+        if k == "battle" and row.get("tag") == tag:
             out += _battle_alerts(row, tag, day, tally)
+        elif k == "civil_war" and row.get("tag") in near:
+            text = _civil_war_text(row, tag)
+            out.append(Alert("civil_war", WAKE, tag, text, day,
+                             f"{tag}:civil_war:{row['tag']}:{row.get('on', '1')}:{day}"))
+        elif k in ("border_war", "border_war_with", "border_war_lost") and tag in _border_tags(row):
+            out.append(Alert(k, WAKE, tag, _border_text(row, tag), day,
+                             f"{tag}:{k}:{row.get('tag')}:{row.get('other', row.get('state', ''))}:"
+                             f"{row.get('on', '')}:{day}"))
+        elif k == "election" and row.get("tag") == tag:
+            out.append(Alert("election", WAKE, tag, ELECTION, day, f"{tag}:election:{day}"))
+        elif k == "wargoal_expired" and row.get("tag") == tag:
+            out.append(Alert("wargoal_expired", WAKE, tag, _wargoal_text(row), day,
+                             f"{tag}:wargoal_expired:{row.get('other', '')}:{day}"))
     return out
+
+
+#: An election held in the country (on_new_term_election). The result is the party line's (evt
+#: 38, world_news' government item) when the government changes.
+ELECTION = "your country held an election (a new term; a change of government, if any, follows)"
+
+
+def _who(tag: str, me: str) -> str:
+    return "you" if tag == me else tag
+
+
+def _civil_war_text(row: dict, me: str) -> str:
+    a = row.get("tag", "")
+    if row.get("on", "1") == "0":
+        return "your civil war is over" if a == me else f"{a}'s civil war is over"
+    return "a civil war is being fought in your country" if a == me else f"a civil war is being fought in {a}"
+
+
+def _border_tags(row: dict) -> set[str]:
+    if row.get("k") == "border_war_lost":
+        return {row.get("tag", ""), row.get("ctl", "")} - {""}
+    return {row.get("tag", ""), row.get("other", "")} - {""}
+
+
+def _border_text(row: dict, me: str) -> str:
+    k, a, b = row.get("k"), row.get("tag", ""), row.get("other", "")
+    if k == "border_war_lost":
+        state, ctl = row.get("state", "?"), row.get("ctl", "")
+        held = f", held by {_who(ctl, me)}" if ctl and ctl != a else ""
+        return (f"a border war over state {state} ({'yours' if a == me else a + chr(39) + 's'}{held}) "
+                "was decided")
+    if k == "border_war_with":
+        return f"{_who(a, me)} {'are' if a == me else 'is'} in a border war with {_who(b, me)}"
+    if row.get("on", "1") == "0":
+        return "your border war is over" if a == me else f"{a}'s border war is over"
+    return f"{_who(a, me)} {'are' if a == me else 'is'} in a border war"
+
+
+def _wargoal_text(row: dict) -> str:
+    b = row.get("other", "")
+    return (f"your war goal against {b} expired unused" if _TAG.match(b)
+            else "a war goal of yours expired unused")
 
 
 def _battle_alerts(row: dict, tag: str, day: str, tally: BattleTally | None) -> list[Alert]:
@@ -126,18 +193,39 @@ def _battle_alerts(row: dict, tag: str, day: str, tally: BattleTally | None) -> 
 
 
 def news_items(line: str, me: str) -> list:
-    """The World news items of one ``happen`` line for the country ``me`` ([] for another
-    country's line: a human is not told of it)."""
-    from .world_news import R_OWN, Item
+    """The World news items of one ``happen`` line for the country ``me``: its own battles,
+    election and war goals; every country's civil wars and border wars (the map shows them to
+    every player); [] for what a human in ``me``'s seat is not told."""
+    from .world_news import MAJORS, R_FACTION, R_NEWS, R_OWN, R_WAR_MAJOR, Item
 
     row = parse_line(line)
     me = (me or "").upper()
-    if not row or row.get("tag") != me or not _TAG.match(me):
+    if not row or not _TAG.match(me):
         return []
-    day = row.get("day", "")
-    if row.get("k") == "battle":
+    day, k, a = row.get("day", ""), row.get("k"), row.get("tag", "")
+    if k == "battle" and a == me:
         dom, text = _battle_words(row)
         verb = "won" if row.get("won") == "1" else "lost"
         # One item per leader and result: the same again is counted (x2) and dated by the newest.
         return [Item(day, "own", text, R_OWN, f"battle|{me}|{dom}|{verb}|{row.get('leader', '')}", (me,))]
+    if k == "election" and a == me:
+        return [Item(day, "own", ELECTION, R_OWN, f"election|{me}|{day}", (me,))]
+    if k == "wargoal_expired" and a == me:
+        return [Item(day, "own", _wargoal_text(row), R_OWN, f"wargoal|{me}|{row.get('other', '')}|{day}",
+                     (me,))]
+    if k == "civil_war" and _TAG.match(a):
+        rank = R_WAR_MAJOR if a == me or a in MAJORS else R_FACTION
+        # The war's latest state: its end replaces its start.
+        return [Item(day, "civil", _civil_war_text(row, me), rank, f"civil|{a}", (a,), state=True,
+                     on=row.get("on", "1") != "0")]
+    if k in ("border_war", "border_war_with") and _TAG.match(a):
+        b = row.get("other", "")
+        tags = (a, b) if _TAG.match(b) else (a,)
+        rank = R_FACTION if me in tags or any(t in MAJORS for t in tags) else R_NEWS
+        return [Item(day, "border", _border_text(row, me), rank, f"border|{a}", tags, state=True,
+                     on=row.get("on", "1") != "0")]
+    if k == "border_war_lost" and row.get("state"):
+        tags = tuple(sorted(_border_tags(row)))
+        rank = R_FACTION if me in tags else R_NEWS
+        return [Item(day, "border", _border_text(row, me), rank, f"border_lost|{row['state']}|{day}", tags)]
     return []

@@ -3962,7 +3962,8 @@ class Responder:
             from . import event_lines
 
             out += event_lines.detect_lines(
-                lines, self.tag, date, tally=self.__dict__.setdefault("_battles", event_lines.BattleTally()))
+                lines, self.tag, date, tally=self.__dict__.setdefault("_battles", event_lines.BattleTally()),
+                interest=self.interest())
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
         ledger = getattr(self, "production", None)

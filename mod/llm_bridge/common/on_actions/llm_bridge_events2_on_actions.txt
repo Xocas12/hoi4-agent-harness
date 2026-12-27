@@ -16,7 +16,76 @@
 # leader and the owner only. Logged only when the owner is a harness country (a human player's
 # included): others' battles are nobody's message, and a world war fires these hooks hundreds of
 # times a day.
+#
+# Politics (#836), _documentation.md "Politics", "Diplomacy/War", "Wargoals":
+#   on_new_term_election    ROOT the country holding it (00_on_actions.txt:214 "# country", the
+#                           usa.6-12 election events it sends are country events of ROOT)
+#   on_border_war_lost      ROOT a state (00_on_actions.txt:502-508 sends `owner` china.14/16);
+#                           FROM is not documented, so the line names the state, its owner and
+#                           its controller
+#   on_wargoal_expire       ROOT the country whose war goal expired (00_on_actions.txt:378 sends
+#                           it war_justification.301, WarJustification.txt:824, "Wargoal
+#                           Expired"); FROM, the target, is not documented: the line carries it
+#                           and the harness drops it when the game leaves it unexpanded
+# 1.20 has no on_action for a civil war or a border war starting (none in _documentation.md or
+# among the exe's on_ strings), so a harness country's on_daily looks for them: has_civil_war and
+# has_border_war (COUNTRY scope, triggers_documentation.md:3474, :3330), has_border_war_with
+# (:3348, used by vanilla JAP.txt:3560 with a country). A country flag marks what was told, so
+# each start and end prints once whichever harness country looked first; a war already on when
+# the harness starts prints once, as on.
 on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				every_country = {
+					limit = { has_civil_war = yes NOT = { has_country_flag = llmb_ev2_civil_war } }
+					set_country_flag = llmb_ev2_civil_war
+					log = "LLMB|v5|happen|k=civil_war|tag=[THIS.GetTag]|on=1"
+				}
+				every_country = {
+					limit = { has_country_flag = llmb_ev2_civil_war has_civil_war = no }
+					clr_country_flag = llmb_ev2_civil_war
+					log = "LLMB|v5|happen|k=civil_war|tag=[THIS.GetTag]|on=0"
+				}
+				every_country = {
+					limit = { has_border_war = yes NOT = { has_country_flag = llmb_ev2_border_war } }
+					set_country_flag = llmb_ev2_border_war
+					log = "LLMB|v5|happen|k=border_war|tag=[THIS.GetTag]|on=1"
+					every_country = {
+						limit = { has_border_war_with = PREV }
+						log = "LLMB|v5|happen|k=border_war_with|tag=[PREV.GetTag]|other=[THIS.GetTag]"
+					}
+				}
+				every_country = {
+					limit = { has_country_flag = llmb_ev2_border_war has_border_war = no }
+					clr_country_flag = llmb_ev2_border_war
+					log = "LLMB|v5|happen|k=border_war|tag=[THIS.GetTag]|on=0"
+				}
+			}
+		}
+	}
+	on_new_term_election = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=election|tag=[ROOT.GetTag]"
+			}
+		}
+	}
+	on_border_war_lost = {
+		effect = {
+			log = "LLMB|v5|happen|k=border_war_lost|state=[ROOT.GetID]|tag=[ROOT.Owner.GetTag]|ctl=[ROOT.Controller.GetTag]"
+		}
+	}
+	on_wargoal_expire = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=wargoal_expired|tag=[ROOT.GetTag]|other=[FROM.GetTag]"
+			}
+		}
+	}
 	on_army_leader_won_combat = {
 		effect = {
 			if = {
