@@ -27,6 +27,10 @@ Or type `hoi4-harness play-ai` in a terminal. It asks two questions:
 1. Which country will you play? (e.g. `GER` or `Germany`)
 2. Which countries should the AI play? (e.g. `SOV`, or `SOV, ENG`)
 
+A tag the playset does not define (a typo, or a mod's country under `--vanilla`) is refused
+before anything is changed, with the closest tags it knows (#887). A mod's own countries are
+accepted when the mod is in your playset.
+
 Then it:
 
 - backs up your game settings and adds the AI mod to your playset, after your own mods (your
