@@ -32,6 +32,16 @@ def driver(check, dry_run=False, **config):
     return InputDriverAdapter(InputConfig(**config), dry_run=dry_run, focus_check=check)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_foreground_process(monkeypatch):
+    """These tests fake the title only; the process behind it is unknown (#534).
+
+    Without this the real foreground window (a terminal on a CI runner) would be
+    asked for its process, and a faked game title would be refused as not the game.
+    """
+    monkeypatch.setattr("hoi4_harness.adapters.window.foreground_image", lambda: None)
+
+
 # --- title matching ---------------------------------------------------------
 
 @pytest.mark.parametrize(
