@@ -250,13 +250,15 @@ def test_418_a_steer_is_one_variable_on_the_target_so_answers_replace_each_other
 def test_418_the_strategy_file_has_one_block_per_answer_action_and_country():
     text = diplo_live.strategy_text("GER", ("POL", "GER", "SOV"))
     blocks = re.findall(r"^(llmb_dl_\w+) = \{", text, re.M)
-    assert len(blocks) == len(set(blocks)) == 3 * len(diplo_live.STEER_ACTIONS) * 2   # not GER
+    # send, accept, refuse per action we send; accept and refuse per request we only answer (#1028)
+    per_country = 3 * len(diplo_live.STEER_ACTIONS) + 2 * len(diplo_live.REQUESTS)
+    assert len(blocks) == len(set(blocks)) == per_country * 2   # not GER
     assert "llmb_dl_GER_s_non_aggression_pact_POL = {\n\tallowed = { original_tag = GER }\n" \
            "\tenable = { country_exists = POL POL = { check_variable = { " \
            "llmb_dl_GER_non_aggression_pact = 1 } } }\n\tabort_when_not_enabled = yes\n" \
            '\tai_strategy = { type = diplo_action_desire id = "POL" target = non_aggression_pact ' \
            "value = 300 }" in text
-    assert 'type = diplo_action_acceptance id = "SOV" target = send_attache value = -1000' in text
+    assert 'type = diplo_action_acceptance id = "SOV" target = send_attache value = -1000000' in text
     assert diplo_live.files in hooks.MOD_FILES
     assert set(diplo_live.files(None, "GER", None, [])) == {"common/ai_strategy/llmb_GER_diplo.txt"}
 
@@ -329,7 +331,7 @@ def test_418_a_steer_carries_action_and_answer_in_the_numbers_its_tree_reads(fre
     tables = _tables(ops)
     tree = diplo_live.steer_tree("GER")
     assert tree.count("every_other_country") == 0
-    assert tree.count("LLMB|v5|click") == len(diplo_live.STEER_ACTIONS)     # one per branch
+    assert tree.count("LLMB|v5|click") == len(diplo_live.ANSWERABLE)     # one per branch
     for action in ("improve_relation", "request_foreign_manpower"):
         for answer in diplo_live.ANSWERS:
             _n, cells = mb_ops.encode("diplo_live.diplomacy_steer",
