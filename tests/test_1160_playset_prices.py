@@ -77,6 +77,8 @@ def test_1160_the_guarantee_and_its_end_cost_what_the_playset_asks(modded):
 
 def test_1160_the_kick_and_the_faction_terms_are_the_playsets(modded, tmp_path):
     assert faction_detail.kick_days(tmp_path / "game", modded) == 45
+    trigger = faction_detail.mod_texts(tmp_path / "game", modded)[faction_detail.TRIGGERS_FILE]
+    assert "days < 45 }" in trigger and "days < 90 }" not in trigger
     assert faction_detail.take_lead_also()[0] == "80 political power"
 
 
