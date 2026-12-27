@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+GAME_CURSOR = Path(r"C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV/gfx/cursors/normal.cur")
 
 SCRIPT = r'''
 import ctypes, json, os, sys, types
@@ -80,6 +81,7 @@ out = {"awareness": awareness, "game": game_hwnd, "dpi": win.dpi(game_hwnd) if g
 pump(overlay)
 outer = win.outer(overlay.root)
 out["owner"] = int(user32.GetWindow(outer, 4)) == game_hwnd          # GW_OWNER
+out["layered"] = bool(user32.GetWindowLongW(outer, -20) & 0x80000)  # WS_EX_LAYERED (#1010)
 out["folded_rect"], out["folded_box"] = rect(outer), list(vars(overlay.box).values())
 overlay.set_folded(False)
 pump(overlay)
@@ -105,6 +107,14 @@ real_geometry = overlay.root.geometry
 overlay.root.geometry = lambda *a: geometry_calls.append(a) or real_geometry(*a)
 pump(overlay, 20)
 out["geometry_calls_unmoved"] = len(geometry_calls)
+# one pointer over every widget: the game's own when the install is found (#1010)
+spec = overlay.root.cget("cursor")
+seen, stack = set(), list(overlay.root.winfo_children())
+while stack:
+    w = stack.pop()
+    seen.add(str(w.cget("cursor")))
+    stack.extend(w.winfo_children())
+out["cursor"], out["cursors"] = str(spec), sorted(seen)
 # the conversation and the keyboard on real widgets (the hand-off itself is recorded, not made)
 handed = []
 win.activate = lambda hwnd: handed.append(hwnd) or True
@@ -144,6 +154,10 @@ def test_1011_real_panel_on_a_hidden_desktop_moves_sizes_and_follows(tmp_path):
         pytest.skip(out["skip"])
     assert out["game"], "the stand-in was not found as the game window"
     assert out["owner"], "the panel is not owned by the game window"
+    assert not out["layered"], "the panel is a layered window by default"           # #1010
+    assert out["cursors"] == [out["cursor"]], out["cursors"]                         # #1010
+    if (GAME_CURSOR).is_file():
+        assert "gfx/cursors/normal.cur" in out["cursor"], out["cursor"]
     # what the panel asked for is what Windows gave its window
     for name in ("folded", "open", "moved"):
         assert out[f"{name}_rect"] == out[f"{name}_box"], name

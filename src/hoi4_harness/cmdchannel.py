@@ -1063,6 +1063,23 @@ def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path
     return dll if dll.is_file() else None
 
 
+def compiler(environ=None) -> str | None:
+    """The C compiler build.py would use (its ``locate_cc``: $LLMB_CC, clang on PATH, a common
+    llvm-mingw or MSYS2 install), or None: why a build failed, said in one line."""
+    import importlib.util
+
+    script = DLL_SOURCE / "build.py"
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("llmb_dll_build", script)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        return module.locate_cc(None, environ)
+    except Exception:  # noqa: BLE001 - the reason line only
+        return None
+
+
 def dll_sources() -> list[Path]:
     """Every file the built DLL depends on besides the executable. ``cmdmap.py`` is one:
     gen_signatures.py derives each address through it, so a fix there must rebuild (#707)."""

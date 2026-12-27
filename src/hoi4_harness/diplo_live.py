@@ -520,7 +520,7 @@ hooks.order(
     "asked for is in force. It covers countries the game's AI runs only: a request from a "
     "human-played country is answered by your AI on its own reasons, because a standing answer "
     "would show on that player's diplomacy screen (answer_request, where this game carries it, "
-    "answers a person). A call to arms that the faction's rules accept "
+    "answers those). A call to arms that the faction's rules accept "
     "on their own is not covered. One answer per country and action: a new one replaces the "
     "last. Actions you send: "
     + "; ".join(f"{a} ({w})" for a, (w, _p) in STEER_ACTIONS.items())

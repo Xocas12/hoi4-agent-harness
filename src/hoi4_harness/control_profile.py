@@ -97,7 +97,7 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you lean the AI's diplomacy (diplomacy_steer, faction rules, peace aims)",
         DECIDE: "you also take exact acts (guarantee, embargo, recalls) and answer requests",
         COMMAND: "as decide, and a send is posted as the diplomacy screen's command (DLL); "
-                 "answer_request answers a person's requests by that screen's commands"},
+                 "answer_request answers a human player's requests by that screen's commands"},
        {STEER: ("diplomacy_steer", "grant_license", "set_faction_rule",
                 "faction_initiative_priority", "add_faction_goal", "peace_aims"),
         DECIDE: ("diplomacy_act", "revoke_guarantee", "trade_embargo", "recall_attache",
@@ -233,8 +233,13 @@ PRESETS: dict[str, dict[str, str]] = {
     # every domain at the most it can take, unit micro included
     "commander": {name: d.levels[-1] for name, d in DOMAINS.items()},
 }
-#: the LLM controls everything unless told otherwise (#814)
+#: the preset a spec of pairs alone applies over (``--control focus=steer``), and the default's
+#: own preset (#814)
 DEFAULT_PRESET = "commander"
+#: what play-ai runs with no --control, --control-file or $HOI4_CONTROL: the LLM keeps every
+#: domain, but the game's AI moves single divisions (micro=ai). ``--control commander`` still
+#: gives the LLM unit micro; a saved session's recorded profile names its own micro level.
+DEFAULT_SPEC = "commander,micro=ai"
 #: what --decide / --command-route alone apply over (play-ai before profiles)
 LEGACY_PRESET = "standard"
 
@@ -537,9 +542,9 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
 
 def parse(spec: str | Mapping | None) -> Profile:
     """A profile from ``"commander"``, ``"general,micro=command"``, ``"focus=steer"`` (over
-    ``commander``, the default), a mapping (:func:`from_mapping`) or None (``commander``, #814)."""
+    ``commander``), a mapping (:func:`from_mapping`) or None (:data:`DEFAULT_SPEC`)."""
     if spec is None or spec == "":
-        return build()
+        return build(*_pairs(DEFAULT_SPEC))
     if isinstance(spec, Mapping):
         return from_mapping(spec)
     preset, pairs = _pairs(str(spec))
@@ -624,7 +629,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         # over ``standard``, as they always did, not over the commander default (#814)
         profile = build(LEGACY_PRESET)
     else:
-        profile = build()
+        profile = build(*_pairs(DEFAULT_SPEC))
     levels = dict(profile.levels)
     if decide is None and not (control_file or spec):
         decide = environ.get(decisions.ENV)
