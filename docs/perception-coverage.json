@@ -90,10 +90,11 @@
    "item": "No national focus (`no_goal`)",
    "sensed": "live",
    "reaches": "push",
-   "status": "partial",
-   "where": "probe `mod/.../llm_bridge_probe.txt`; INDEX \"no national focus selected\"",
-   "tests": [],
-   "untested": "the INDEX line 'no national focus selected' is not asserted in any test"
+   "status": "covered",
+   "where": "probe `mod/.../llm_bridge_probe.txt`; INDEX alert strip \"no national focus selected\" (`world_file.alerts`) when the day's probe shows no focus",
+   "tests": [
+    "tests/test_1052_partials_batch1.py::test_1052_a9_the_index_says_no_national_focus_selected_only_when_none_runs"
+   ]
   },
   {
    "id": "A10",
@@ -499,10 +500,13 @@
    "item": "Autonomy gained or lost, ours or a subject's (`*_autonomy`)",
    "sensed": "live",
    "reaches": "wake",
-   "status": "partial",
-   "where": "`dlc_page` `autonomy`",
-   "tests": [],
-   "untested": "the autonomy alert text (subject, overlord, new level) is not asserted"
+   "status": "covered",
+   "where": "`autonomy_watch.py`: on_action written with the plan from the playset's `common/autonomous_states` (`on_subject_autonomy_level_change`, `has_autonomy_state` per state, either side a harness country) -> wake \"Autonomy level changed: Slovakia, your subject, is now at level Reichskommissariat\" or \"... you are now German Reich's subject at level Puppet\", names as the game gives them, the level by its English name",
+   "tests": [
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_overlord_hears_the_subject_and_the_level_by_their_names",
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_subject_hears_its_overlord_and_the_cleaned_id_without_an_index",
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_mod_logs_the_new_autonomy_state_for_either_side_and_passes_the_static_check"
+   ]
   },
   {
    "id": "A48",

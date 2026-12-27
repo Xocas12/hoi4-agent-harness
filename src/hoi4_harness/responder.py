@@ -4076,6 +4076,10 @@ class Responder:
             from . import doctrine_watch
 
             out += doctrine_watch.detect(self, lines, date)    # mastery rewards, milestones (B32)
+            # partial rows (#1051)
+            from . import autonomy_watch
+
+            out += autonomy_watch.detect(self, lines)     # autonomy level changed, named (A47, #1052)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)
