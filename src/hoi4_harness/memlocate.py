@@ -66,6 +66,7 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
     out["cells"] = {str(s): c.to_json() for s, c in sorted(loc.found.items())}
     out["notes"] = [n for n in notes if n.get("kind") != "locate"]
     out["rejected"] = {str(s): why for s, (_t, why) in loc.rejected.items()}
+    out["rejected_at"] = {str(s): a for s, a in loc.rejected_at.items()}
     out["error"] = loc.error
     out["reports"] = loc.reports
     print(json.dumps(out, default=str))
