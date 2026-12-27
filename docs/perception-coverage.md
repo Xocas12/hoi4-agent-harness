@@ -291,7 +291,7 @@ run yet.
 
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
-| G1 | Ruling party, popularities, elections | save | pull | `world_full.read_politics` | partial |
+| G1 | Ruling party, popularities, elections | live | wake | `party_watch.py`: mod `llm_bridge_party_watch.txt` `pw` (party_popularity_100 per ideology, has_government, days_until_next_election) daily on change for majors, neighbours, enemies and faction members -> view `parties` with next election date; wake (major) or note on a government change, a non-ruling party past 50%, an election; other countries from the save via `world_full.read_politics` (view `politics`). Fog: none, the pie and ruling party show at any intel (INTEL_TO_SHOW_IDEAS 0) | partial: four vanilla ideologies only; countries outside the watch list are monthly from the save; the `pw` line is not yet seen live |
 | G2 | Laws in force | save | pull | `read_politics` | partial |
 | G3 | Laws that can be taken, with costs | live | pull | `picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs | covered (rig drill 2026-12-27: the `pick` law lines and `pickend` expand live; owner to compare with the politics screen, #851; costs are base costs, no cost_factor) |
 | G4 | Advisors hired, with traits | save | pull | `leader_info.py` | partial |
@@ -380,7 +380,7 @@ units, G 53 screens). As of the newest change to this file:
 | G Screens | 53 | 17 | 32 | 4 | 0 |
 | **All** | **243** | **92** | **121** | **30** | **0** |
 
-Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 109.
+Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 110.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
