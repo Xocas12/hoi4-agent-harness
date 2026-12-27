@@ -61,13 +61,18 @@ NAVY = {
                                  {"task_forces": 0x28}),
 }
 ALL = {**AIR, **NAVY}
+# Posted in the P1b rig run (2026-12-27) and read back from a later save.
+CONFIRMED = {"CStratAirDayNightCommand", "CStratAirChangeAggressivnessCommand",
+             "CStratAirSetMissionCommand", "CStratAirTransferCommand",
+             "CNavalMissionSetTypeCommand", "CSetNavyEngagementCommand", "CNavyRepairModeCommand"}
 
 
 @pytest.mark.parametrize("name", sorted(ALL))
-def test_1058_each_layout_is_static_factory_class_tests_with_its_offsets(name):
+def test_1058_each_layout_is_a_factory_with_class_tests_and_its_offsets(name):
     factory, ctor, size, fields, arrays = ALL[name]
     cmd = LAY["commands"][name]
-    assert (cmd["mode"], cmd["status"], cmd["needs"]) == ("factory", "static", "class_tests")
+    status = "confirmed" if name in CONFIRMED else "static"
+    assert (cmd["mode"], cmd["status"], cmd["needs"]) == ("factory", status, "class_tests")
     assert (cmd["factory_rva"], cmd["ctor_rva"], cmd["size"]) == (factory, ctor, size)
     assert {f["name"]: int(f["offset"], 16) for f in cmd["fields"]} == fields
     assert {a["name"]: int(a["offset"], 16) for a in cmd["appends"]} == arrays
@@ -132,8 +137,9 @@ def test_1058_region_lists_append_four_byte_ids():
 
 @pytest.mark.parametrize("name", sorted(ALL))
 def test_1058_each_is_refused_unless_static_is_allowed_and_class_tests_are_on(name):
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.recipe_for(name)
+    if name not in CONFIRMED:
+        with pytest.raises(ValueError, match="static, not confirmed"):
+            cmdchannel.recipe_for(name)
     with pytest.raises(ValueError, match="class tests on"):
         cmdchannel.recipe_for(name, allow_static=True)
 
@@ -143,3 +149,12 @@ def test_1058_the_doc_names_each_command_and_what_is_unconfirmed():
     for name in ALL:
         assert f"`{name}`" in text, name
     assert "not confirmed" in text and "#1058" in text
+
+
+def test_1058_p1b_confirms_seven_layouts_and_says_why_two_stay_static():
+    for name in CONFIRMED:
+        assert "P1b" in LAY["commands"][name]["evidence"], name
+    enable = LAY["commands"]["CStratAirEnableMissionCommand"]
+    assert enable["status"] == "static" and "mission went from 4 to 0" in enable["evidence"]
+    add = LAY["commands"]["CNavalMissionAddRegionCommand"]
+    assert add["status"] == "static" and "posted=0 guard=1" in add["evidence"]
