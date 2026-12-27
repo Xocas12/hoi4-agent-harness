@@ -76,12 +76,14 @@
   {
    "id": "A8",
    "item": "Idle research slot (`no_research`)",
-   "sensed": "save",
-   "reaches": "push",
-   "status": "partial",
-   "where": "INDEX \"N research slot(s) idle\" (`world_file.py:1453`); live `rslots` on the state line not used for it",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`idle_research.py`: the state line's `rslots` against the probe's `research` lines, each game day -> wake with idle and running, and when it clears; the save's INDEX line stays",
+   "tests": [
+    "tests/test_946_idle_research.py::test_946_an_empty_slot_wakes_with_how_many_and_what_runs",
+    "tests/test_946_idle_research.py::test_946_it_clears_when_every_slot_is_busy"
+   ]
   },
   {
    "id": "A9",

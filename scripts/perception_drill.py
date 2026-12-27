@@ -109,6 +109,9 @@ DRILLS: tuple[Drill, ...] = (
           (("log", r"LLMB\|v5\|pick\|tag={tag}\|k=l\|id=[a-z_0-9]+\|s=[0-3]"),
            ("log", r"LLMB\|v5\|pickend\|tag={tag}\|n=" + NUM + r"\|pp=" + NUM)),
           notes="owner: compare the law states with the politics screen"),
+    Drill("A8", "research slots and the technologies running expand (#946)", (),
+          (("log", r"LLMB\|v5\|state\|.*\|tag={tag}\|.*\|rslots=[1-9]"),
+           ("log", r"LLMB\|v5\|research\|tag={tag}\|id=[A-Za-z0-9_]+"))),
     Drill("D4", "a state modifier added to our state reaches the brief after the next save (#824)",
           ("eval_effect {state} = {{ add_dynamic_modifier = {{ modifier = kurdish_agitation "
            "days = 90 }} }}",),
