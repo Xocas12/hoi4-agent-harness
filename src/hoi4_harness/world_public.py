@@ -1900,7 +1900,8 @@ class WorldWatch:
                 taken = None
                 try:
                     taken = self._take_turn()
-                    if self.check():
+                    # stopped while it waited for its turn: a closing responder reads no save
+                    if not self._stop.is_set() and self.check():
                         self.prewarm()
                 except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
                     self.error = f"{type(exc).__name__}: {exc}"

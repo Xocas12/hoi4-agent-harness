@@ -63,8 +63,10 @@ PRIORITY_ENV = "HOI4_SAVE_WORKER_PRIORITY"
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 NORMAL_PRIORITY_CLASS = 0x00000020
 #: Seconds one answer may take below normal before the child is put back to normal for the
-#: rest of it (at most half of what the answer may take at all).
-PATIENCE_S = 30.0
+#: rest of it (at most half of what the answer may take at all). Short on purpose: on a PC
+#: with every core busy a process below normal gets next to nothing, and a save's two parses
+#: must not cost the responders' save turn (save_turn.WAIT_S) its minute.
+PATIENCE_S = 10.0
 
 _HEAD = struct.Struct("<Q")
 _NAME = "hoi4_harness.save_worker"

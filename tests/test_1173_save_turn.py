@@ -693,6 +693,35 @@ def test_1173_a_watch_reads_anyway_once_its_wait_is_over(game, turn_file):
         polling.close()
 
 
+def test_1173_a_watch_that_is_stopped_while_it_waits_for_its_turn_reads_no_save(game, turn_file):
+    """A responder that is closing must not start a save pass of tens of seconds on its way
+    out: the wait ends at once and the save is left unread."""
+    watch = read_once(game)
+    quick(turn_file, "FRA", 4242).take()                 # another responder is reading, for long
+    watch.turn = turn = quick(turn_file, "SWE", os.getpid(), wait_s=600.0)
+    asked, real_take = threading.Event(), turn.take
+
+    def take(stop=None):
+        asked.set()
+        return real_take(stop)
+
+    turn.take = take
+    old_text, old_key = watch.text, watch.save_key
+    next_save(game)
+    polling = Polling(watch)
+    try:
+        assert asked.wait(30)
+        time.sleep(0.4)                                  # the watch's thread is waiting for its turn
+        assert watch.last_turn is None and holder_of(turn_file)[0] == "4242"
+        began = time.monotonic()
+    finally:
+        polling.close()                                  # stop: the thread ends, and soon
+    assert time.monotonic() - began < 10
+    assert watch.last_turn.how == "stopped" and not watch.last_turn.held
+    assert watch.save_key == old_key and watch.text == old_text and watch.reading is None
+    assert holder_of(turn_file)[0] == "4242"
+
+
 class Spy:
     """A turn that counts its asks."""
 

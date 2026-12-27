@@ -5,12 +5,13 @@ for every game day: 29 to 38 % of each responder's time. With the fast path the 
 starts no sooner after the last one's start than four times what that one took, never sooner
 than a second and never later than ten.
 
-What must not get worse for it: an answer. A line from the person, and an urgent wake (a war,
-a nuke, a capitulation), ask for the lines that are held back, and the prompt of the turn they
-start reads the tree after them. The tick makes that pass; a prompt built on another thread
-waits for it, for at most ``TREE_WAIT_S``, and not at all for a tick that is already that long
-inside one pass. For ``TREE_FRESH_S`` after such a line or wake the tick holds no line back.
-And with no line held back nothing is asked for and no prompt waits for anything.
+What must not get worse for it: an answer. The prompt of any turn has every line the tick has
+read, as it had before there was a pace: lines that are held back when a prompt is built are
+passed first. A line from the person, and an urgent wake (a war, a nuke, a capitulation), ask
+for them sooner, when the turn begins, so the pass is made while it takes its looks. The tick
+makes that pass; a prompt built on another thread waits for it, for at most ``TREE_WAIT_S``,
+and not at all for a tick that is already that long inside one pass. And with no line held
+back nothing is asked for and no prompt waits for anything.
 
 The sight here is a stand-in whose tree index lists every log line a pass was given, so a
 prompt shows which lines its pages had.
@@ -237,7 +238,9 @@ def test_1173_a_line_from_the_person_makes_the_held_back_pass_before_its_prompt_
     assert sight.batches() == [["line 0"], ["line 1", "line 2"]]
 
 
-def test_1173_a_line_from_another_llm_country_leaves_the_pass_to_its_time(tmp_path, monkeypatch):
+def test_1173_a_line_from_another_llm_country_has_the_held_back_lines_in_its_prompt_too(
+        tmp_path, monkeypatch):
+    """No turn's prompt is built on pages that lack lines the tick has read."""
     w, r, news, sight = world(tmp_path, monkeypatch, llm=("SOV", "ITA"),
                               chat=lambda *a, **k: {"messages": [{"to": "ITA", "text": "agreed"}],
                                                     "wants_plan_change": False})
@@ -247,8 +250,8 @@ def test_1173_a_line_from_another_llm_country_leaves_the_pass_to_its_time(tmp_pa
     w.log.post("ITA", "SOV", "shall we split the balkans?")
     out = tick(r, news, "line 2")
     assert [s.message.to for s in out["chat"].sent] == ["ITA"]
-    assert "pages have: line 0." in r.chat_session.prompts[-1]
-    assert sight.batches() == [["line 0"]]               # the pass waits for its time
+    assert "pages have: line 0, line 1, line 2." in r.chat_session.prompts[-1]
+    assert sight.batches() == [["line 0"], ["line 1", "line 2"]]
 
 
 def test_1173_the_chat_thread_waits_for_the_tick_to_make_the_pass_and_reads_the_tree_after_it(
@@ -406,25 +409,24 @@ def test_1173_with_no_line_held_back_nothing_is_asked_for_and_the_prompt_waits_f
         r.close()
 
 
-def test_1173_no_line_is_held_back_while_the_turn_of_a_line_from_the_person_gets_under_way(
+def test_1173_the_lines_the_tick_reads_while_a_turn_takes_its_looks_are_in_its_prompt(
         tmp_path, monkeypatch):
-    """The tick goes on reading the log while a chat turn takes its looks. What it reads then
-    is in the turn's prompt, as it was before there was a pace, and nothing waits for it."""
+    """The tick goes on reading the log while a chat turn takes its looks, and holds what it
+    reads back. Those lines are in the turn's prompt, as they were before there was a pace:
+    the prompt asks for what is held back when it is built."""
     w, r, news, sight = world(tmp_path, monkeypatch)
     tick(r, news, "line 0")
     hold_back(monkeypatch)
     r.tree_now()                                         # as chat_turn does for a line from the person
     assert r._tree_asked == 0                            # no line was held back: nothing asked for
-    assert 29.0 < r._tree_free_until - time.monotonic() <= responder_mod.TREE_FRESH_S == 30.0
     tick(r, news, "line 1")
     tick(r, news, "line 2")
-    assert sight.batches() == [["line 0"], ["line 1"], ["line 2"]]      # each one at once
+    assert sight.batches() == [["line 0"]]               # held back, tick after tick
     assert "pages have: line 0, line 1, line 2." in r._tree_text("chat")
-    r._tree_free_until = time.monotonic()                # TREE_FRESH_S on
-    tick(r, news, "line 3")
-    assert sight.batches() == [["line 0"], ["line 1"], ["line 2"]]      # the pace is back
+    assert sight.batches() == [["line 0"], ["line 1", "line 2"]] and r._tree_asked == 1
+    passes = len(sight.passes)
     assert "pages have: line 0, line 1, line 2." in r._tree_text("chat")
-    assert r._tree_asked == 0
+    assert len(sight.passes) == passes and r._tree_asked == 1     # nothing held back: no pass, no ask
 
 
 def test_1173_a_responder_that_is_closing_does_not_wait(tmp_path, monkeypatch):
@@ -463,13 +465,15 @@ def test_1173_an_urgent_wake_makes_the_held_back_pass_before_the_plan_job_reads_
     assert sight.batches() == [["line 0"]]
     woke = lost_kiev(r)
     assert [a.kind for a in woke] == ["core_lost", "control"] and r.kick.is_set()
+    assert r._tree_asked == 1                            # asked for with the wake, not later
     r.run_pending_job()
     prompt = r.plan_session.prompts[-1]
     assert "GER took Kiev" in prompt and "pages have: line 0, line 1." in prompt
     assert sight.batches() == [["line 0"], ["line 1"]]
 
 
-def test_1173_a_wake_that_is_not_urgent_leaves_the_pass_to_its_time(tmp_path, monkeypatch):
+def test_1173_a_wake_that_is_not_urgent_does_not_bring_the_pass_on_and_its_prompt_has_the_lines(
+        tmp_path, monkeypatch):
     w, r, news, sight = world(tmp_path, monkeypatch)
     tick(r, news, "line 0")
     hold_back(monkeypatch)
@@ -477,9 +481,32 @@ def test_1173_a_wake_that_is_not_urgent_leaves_the_pass_to_its_time(tmp_path, mo
     r.perception.feed([ctl(402, "GER", "SOV")])          # a state that is not a core: a wake, not urgent
     woke = r.fast_wake(r.perception.take())
     assert [a.kind for a in woke] == ["control"] and r._urgent == []
+    assert r._tree_asked == 0 and sight.batches() == [["line 0"]]    # the wake asked for nothing
     r.run_pending_job()
-    assert "pages have: line 0." in r.plan_session.prompts[-1]
-    assert sight.batches() == [["line 0"]]
+    assert "pages have: line 0, line 1." in r.plan_session.prompts[-1]    # its prompt did
+    assert sight.batches() == [["line 0"], ["line 1"]] and r._tree_asked == 1
+
+
+def test_1173_a_prompt_built_on_another_thread_waits_for_the_tick_to_pass_the_lines_held_back(
+        tmp_path, monkeypatch):
+    """Any turn: here the plan job of a wake that is not urgent, which asked for nothing."""
+    w, r, news, sight = world(tmp_path, monkeypatch)
+    tick(r, news, "line 0")
+    hold_back(monkeypatch)
+    news.pending = ["line 1"]
+    loop = Loop(r)                                       # the tick on its own thread
+    try:
+        assert _wait_for(lambda: not news.pending)
+        time.sleep(0.3)
+        assert sight.batches() == [["line 0"]]
+        r.perception.feed([ctl(402, "GER", "SOV")])
+        r.fast_wake(r.perception.take())
+        assert r._tree_asked == 0
+        r.run_pending_job()                              # this thread: the prompt asks, and waits
+        assert "pages have: line 0, line 1." in r.plan_session.prompts[-1]
+        assert sight.made_by[-1] is loop.thread          # the tick made the pass
+    finally:
+        loop.close()
 
 
 def test_1173_a_wake_on_the_fast_path_thread_waits_for_the_tick_to_make_the_pass(tmp_path,

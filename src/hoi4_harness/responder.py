@@ -220,12 +220,9 @@ TREE_MIN_S = 1.0
 #: pages are at most that far behind the log, plus a pass.
 TREE_SHARE = 4.0
 TREE_MAX_S = 10.0
-#: The longest a prompt waits for a tree pass of lines that were held back (``Responder.tree_now``:
-#: a line from the person, an urgent wake) before it reads the pages as they are.
+#: The longest a prompt waits for the tree pass of lines that are held back when it is built
+#: (``Responder._tree_settle``) before it reads the pages as they are.
 TREE_WAIT_S = 3.0
-#: And for this long after such a line or wake the tick holds no line back: what the turn it
-#: starts reads, in its prompt and after, is what it would have read without the pace.
-TREE_FRESH_S = 30.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
@@ -850,9 +847,8 @@ class Responder:
         self._tree_took = 0.0                       # what the last tree pass with lines took, seconds
         self._tree_began: float | None = None       # when the pass being made now began (monotonic)
         self._tree_carrying = False                 # that pass has lines an earlier tick held back
-        self._tree_free_until = float("-inf")       # no line is held back before this (tree_now)
-        #: #1173: the passes asked for (tree_now: lines were held back) and the ones the tick
-        #: has made of them; a prompt that reads the tree waits on the condition for its own.
+        #: #1173: the passes asked for (lines were held back: tree_now, _tree_settle) and the
+        #: ones the tick has made of them; a prompt that reads the tree waits on the condition.
         self._tree_cv = threading.Condition()
         self._tree_asked = 0
         self._tree_served = 0
@@ -4655,8 +4651,8 @@ class Responder:
 
     def _tree_pass(self, lines: list[str]) -> list:
         """The world tree's log pass; with the fast path at most every ``_tree_gap()`` seconds
-        (its lines wait, none is skipped). At once when the lines held back were asked for, and
-        for TREE_FRESH_S after a line from the person or an urgent wake (``tree_now``)."""
+        (its lines wait, none is skipped), and at once when the lines held back were asked for
+        (``tree_now``, ``_tree_settle``)."""
         if self.sight is None:
             return []
         if self.perception is None:
@@ -4668,8 +4664,7 @@ class Responder:
                 asked = self._tree_asked
             wanted = asked != self._tree_served
             now = time.monotonic()
-            if (self._tree_lines and not wanted and now >= self._tree_free_until
-                    and now - self._tree_at < self._tree_gap()):
+            if self._tree_lines and not wanted and now - self._tree_at < self._tree_gap():
                 # Throttled: the tree's alerts are those that stand. [] here would read as
                 # "every condition ended" and re-wake each one on the next pass.
                 self._tree_count[2] += 1
@@ -4703,20 +4698,16 @@ class Responder:
         return list(found) if isinstance(found, list) else list(self._tree_last)
 
     def tree_now(self) -> None:
-        """A line from the person, or an urgent wake (#1173). From now and for TREE_FRESH_S
-        the tick holds no line back, so what the turn this starts reads is what it would have
-        read without the pace. Lines that are held back now are asked for: the tick, which
-        this brings on, passes them at its next turn, and a prompt built from here on waits
-        for that pass before it reads the tree (``_tree_settle``). With no line held back
-        nothing is asked for and no prompt waits. Without the fast path every tick passes its
-        lines and none is ever held back."""
+        """A line from the person, or an urgent wake (#1173): the lines the tree's pace holds
+        back are asked for now, so the tick, which this brings on, passes them while the turn
+        this starts is still getting under way, and its prompt finds them passed. (A prompt
+        asks for what is held back when it is built in any case: ``_tree_settle``.) With no
+        line held back nothing is asked for. Without the fast path every tick passes its lines
+        and none is ever held back."""
         cv = getattr(self, "_tree_cv", None)
         if cv is None or getattr(self, "sight", None) is None or getattr(self, "perception", None) is None:
             return
         with cv:
-            # the window first: a tick that decides after this passes its lines, and one that
-            # decided before it has left them where the next line sees them
-            self._tree_free_until = time.monotonic() + TREE_FRESH_S
             if not self._tree_lines:
                 return
             if self._tree_served >= self._tree_asked:
@@ -4724,24 +4715,28 @@ class Responder:
         self.kick.set()
 
     def _tree_settle(self) -> None:
-        """Before a prompt reads the tree: the lines the pace held back are passed first, when
-        a line from the person or an urgent wake asked for them (``tree_now``), or when the
-        pass that carries them is being made as such a turn builds its prompt. The tick makes
-        the pass; this waits for it, at most TREE_WAIT_S, then the prompt reads the pages as
-        they are and the log says so. With no line held back there is nothing to wait for and
-        this returns at once. A tick that has been inside one pass for TREE_WAIT_S already (a
-        save's build beside it) is not waited for at all, nor is one of a responder that is
-        closing. In the tick's own thread, and where no tick runs, the pass is made here. A
-        chat turn's row says what this took (``tree_wait_s``, in its stages)."""
+        """Before a prompt reads the tree: the lines the pace holds back are passed first, so
+        the prompt of any turn has every line the tick has read, as it had before there was a
+        pace. Lines held back now are asked for here (a line from the person and an urgent
+        wake asked sooner: ``tree_now``), and a pass that is carrying held-back lines is
+        waited for. The tick makes the pass; this waits for it, at most TREE_WAIT_S, then the
+        prompt reads the pages as they are and the log says so. With no line held back there
+        is nothing to wait for and this returns at once. A tick that has been inside one pass
+        for TREE_WAIT_S already (a save's build beside it) is not waited for at all, nor is
+        one of a responder that is closing. In the tick's own thread, and where no tick runs,
+        the pass is made here. A chat turn's row says what this took (``tree_wait_s``, in its
+        stages)."""
         cv = getattr(self, "_tree_cv", None)
         if cv is None:
             return
         at = time.monotonic()
         try:
             with cv:
+                if self._tree_lines and self._tree_served >= self._tree_asked:
+                    self._tree_asked += 1           # held back: wanted now
                 asked = self._tree_asked
                 behind = self._tree_served < asked
-                carried = self._tree_carrying and at < self._tree_free_until
+                carried = self._tree_carrying
                 if not behind and not carried:
                     return                          # no line is held back: nothing to wait for
             tick = self._tick_thread
@@ -4753,6 +4748,8 @@ class Responder:
                     self._log(f"responder {self.tag}: world tree: the pass asked for failed: "
                               f"{type(exc).__name__}: {exc}")
                 return
+            if behind:
+                self.kick.set()                     # the tick's next turn is now
             began = self._tree_began
             if began is not None and at - began >= TREE_WAIT_S:
                 self._log(f"responder {self.tag}: world tree: the tick has been in one pass for "
@@ -4765,13 +4762,16 @@ class Responder:
             def waiting() -> bool:
                 return self._tree_served < asked or (carried and self._tree_carrying)
 
+            def closing() -> bool:
+                return stopping is not None and stopping.is_set()
+
             with cv:
-                while waiting() and not (stopping is not None and stopping.is_set()):
+                while waiting() and not closing():
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
                     cv.wait(min(left, 0.25))
-                late = waiting()
+                late = waiting() and not closing()
             if late:
                 self._log(f"responder {self.tag}: world tree: the lines held back were not "
                           f"passed within {time.monotonic() - at:.1f} s; this prompt reads the "

@@ -546,20 +546,21 @@ measure; nothing here was timed beside a game.
   held. A responder's first read and a one-off reader take no turn, and a responder started
   without a session's pid file has nobody to take turns with.
 * The save worker's child runs below normal priority on Windows; the responder itself keeps
-  its priority. An answer that has not come after 30 s (or half the answer's timeout, if that
+  its priority. An answer that has not come after 10 s (or half the answer's timeout, if that
   is less) puts the child back to normal until it has answered.
   `HOI4_SAVE_WORKER_PRIORITY=normal` leaves it at the responder's priority.
 * The tree's log pass starts no sooner after the last one's start than four times what that
   one took, never sooner than 1 s and never later than 10 s (`responder.TREE_SHARE`,
-  `TREE_MIN_S`, `TREE_MAX_S`). No line is skipped: the lines wait for the pass. A line from the
-  person and an urgent wake ask for the lines that are held back (`Responder.tree_now`): the
-  tick passes them at once, and the prompt of the turn they start reads the tree after that.
-  For 30 s from then (`TREE_FRESH_S`) the tick holds no line back, so what that turn reads is
-  what it would have read without the pace. A prompt built on another thread waits for the
-  pass of the held-back lines for at most 3 s (`TREE_WAIT_S`), and not at all for a tick that
-  has been inside one pass for that long (a save's build beside it). With no line held back
-  nothing is asked for and no prompt waits. The log says when a prompt went on without the
-  lines, and a chat turn's row has the wait as `tree_wait_s` in its stages.
+  `TREE_MIN_S`, `TREE_MAX_S`). No line is skipped: the lines wait for the pass. The prompt of
+  any turn still has every line the tick has read: lines that are held back when a prompt is
+  built are asked for, the tick passes them at once, and the prompt reads the tree after that
+  (`Responder._tree_settle`). A line from the person and an urgent wake ask sooner, when the
+  turn begins (`Responder.tree_now`), so the pass is made while the turn takes its looks. A
+  prompt built on another thread than the tick's waits for the pass for at most 3 s
+  (`TREE_WAIT_S`), and not at all for a tick that has been inside one pass for that long (a
+  save's build beside it). With no line held back nothing is asked for and no prompt waits.
+  The log says when a prompt went on without the lines, and a chat turn's row has the wait as
+  `tree_wait_s` in its stages.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked

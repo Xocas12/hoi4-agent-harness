@@ -213,7 +213,7 @@ def test_1173_an_answer_that_takes_too_long_lifts_the_child_and_puts_it_back(
 def test_1173_patience_is_at_most_half_of_what_an_answer_may_take(game, worker, calls, monkeypatch):
     assert worker.public(game["save"]) is not None
     pid = worker.stats()["pid"]
-    monkeypatch.setenv(save_worker.TIMEOUT_ENV, "3.0")           # PATIENCE_S is still 30 s
+    monkeypatch.setenv(save_worker.TIMEOUT_ENV, "3.0")           # PATIENCE_S is still 10 s
     slow_answers(monkeypatch, 2.0)
 
     assert worker.public(game["save"]) is not None
