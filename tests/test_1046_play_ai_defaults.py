@@ -219,3 +219,16 @@ def test_1046_bench_soak_and_rehearsal_launchers_name_their_control(tmp_path):
     sc = next(iter(r10_scenarios.SCENARIOS.values()))
     argv = r10_scenarios.launch_args(sc, me="HAI", save_name="x.hoi4", rig=tmp_path, dll="x.dll")
     assert argv[argv.index("--control") + 1] == "commander"
+
+
+# --- 5. one place for the defaults ---------------------------------------------------------------
+
+def test_1046_the_defaults_live_in_one_module_a_setup_window_can_import():
+    from hoi4_harness import play_defaults as D
+
+    assert D.CONTROL == CP.DEFAULT_SPEC == "commander,micro=ai"
+    assert CP.parse(D.CONTROL).levels == CP.resolve(environ={}).levels
+    assert D.DLL_ENV == cmdchannel.ENV and cli.DLL_LOST is D.DLL_LOST and cli.DLL_OFF is D.DLL_OFF
+    assert D.dll_request(environ={}, windows=True) == ("build", True)
+    assert D.dll_request(environ={}, windows=True, no_launch=True) == (None, False)
+    assert D.dll_request(no_command_dll=True, environ={}, windows=True) == (None, False)

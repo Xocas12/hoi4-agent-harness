@@ -1502,31 +1502,17 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
-#: $HOI4_COMMAND_DLL words that turn the command DLL off (--no-command-dll)
-DLL_OFF = frozenset({"off", "0", "no", "none", "false"})
-#: what a session loses without the DLL (the one line a failed default build prints)
-DLL_LOST = ("the harness cannot hold the game clock while an LLM country decides, and unit orders "
-            "and the command routes fall back to the mod's route")
+from .play_defaults import DLL_LOST, DLL_OFF  # noqa: E402,F401 - play-ai's defaults (#1046)
 
 
 def _dll_request(args, environ=None, windows: bool | None = None) -> tuple[str | None, bool]:
-    """What play-ai's command DLL should be: ``(asked, by_default)``. ``--no-command-dll`` or
-    $HOI4_COMMAND_DLL=off: none. ``--command-dll [PATH]`` or $HOI4_COMMAND_DLL: that. Otherwise
-    ``build``, by default, on Windows when the session launches the game; else none, as before."""
-    from . import cmdchannel, plat
+    """play_defaults.dll_request from play-ai's arguments."""
+    from . import play_defaults
 
-    environ = os.environ if environ is None else environ
-    if getattr(args, "no_command_dll", False):
-        return None, False
-    asked = getattr(args, "command_dll", None) or environ.get(cmdchannel.ENV) or None
-    if asked and asked.strip().lower() in DLL_OFF:
-        return None, False
-    if asked:
-        return asked, False
-    windows = plat.is_windows() if windows is None else windows
-    if windows and not getattr(args, "no_launch", False):
-        return "build", True
-    return None, False
+    return play_defaults.dll_request(getattr(args, "command_dll", None),
+                                     no_command_dll=getattr(args, "no_command_dll", False),
+                                     no_launch=getattr(args, "no_launch", False),
+                                     environ=environ, windows=windows)
 
 
 class _DllBuild:
