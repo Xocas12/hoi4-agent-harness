@@ -2560,6 +2560,291 @@
       "needs": "class_tests",
       "domain": "navy",
       "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CMergeNaviesCommand": {
+      "class": "CMergeNaviesCommand",
+      "mode": "factory",
+      "factory_rva": "0x1403780",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "merge_to_first",
+          "offset": "0x40",
+          "width": 1,
+          "default": 1,
+          "note": "1 merges the others into the first listed"
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "merges the listed task forces into one, as the navy screen's merge button does",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x140ccd0: merge_to_first (0x3c73) +0x40, navy (0x289e) handles at +0x28. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CNavyDetachShipsAndMergeCommand": {
+      "class": "CNavyDetachShipsAndMergeCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec5b0",
+      "size": 72,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x40",
+          "width": 4,
+          "default": 61,
+          "note": "the task force the ships join"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x44",
+          "width": 4
+        }
+      ],
+      "appends": [
+        {
+          "name": "ships",
+          "offset": "0x28",
+          "fields": [
+            "ship_type",
+            "ship_id"
+          ]
+        }
+      ],
+      "effect": "moves the listed ships out of their task force into another one",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fbae0: navy (0x289e) handle +0x40, ships (0x2fe5) handles at +0x28 (ship type 51 in every save read). No poster found in the command map. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetFleetLeaderCommand": {
+      "class": "CSetFleetLeaderCommand",
+      "mode": "factory",
+      "factory_rva": "0x18d8f70",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "leader_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the admiral's unit leader handle: its type is not read from a save yet"
+        },
+        {
+          "name": "leader_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "fleet_type",
+          "offset": "0x30",
+          "width": 4,
+          "default": 61
+        },
+        {
+          "name": "fleet_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "appends": [],
+      "effect": "makes an admiral the fleet's commander",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x18f1770: leader (0x28b7) handle +0x28, fleet (0x3b34) handle +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CAssignAdmiralToNavyHeadquarter": {
+      "class": "CAssignAdmiralToNavyHeadquarter",
+      "mode": "factory",
+      "factory_rva": "0x18d7b30",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "hq_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 4713,
+          "note": "the naval headquarters handle: the save's naval_headquarter={ id type } (4713)"
+        },
+        {
+          "name": "hq_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "leader_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the admiral's unit leader handle"
+        },
+        {
+          "name": "leader_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "appends": [],
+      "effect": "assigns an admiral to a naval headquarters (a task force's commander)",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x18eff30: building (0x284f) handle +0x28, unit_leader (0x3042) handle +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetTaskForceAutoReinforcementCommand": {
+      "class": "CSetTaskForceAutoReinforcementCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ece10",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "auto_reinforcement",
+          "offset": "0x40",
+          "width": 1,
+          "default": 1
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "turns automatic reinforcement of the listed task forces on or off",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fc4b0: task_force (0x3b35) handles at +0x28, auto_reinforcement (0x3b41) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CStratAirConsolidateCommand": {
+      "class": "CStratAirConsolidateCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7f30",
+      "size": 64,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "merges the listed air wings at one base into fewer, fuller wings",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df360: air_wings (0x2fb5) handles at +0x28; nothing else. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetWingReinforcementPriorityCommand": {
+      "class": "CSetWingReinforcementPriorityCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7e10",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "priority",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the save's air wing priority= (1 on the wings read); values not confirmed"
+        }
+      ],
+      "appends": [],
+      "effect": "sets an air wing's reinforcement priority",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df270: air_wing (0x3369) handle +0x28, priority (0x8d) +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetWingReinforcementPreferenceCommand": {
+      "class": "CSetWingReinforcementPreferenceCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7db0",
+      "size": 72,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "setting",
+          "offset": "0x40",
+          "width": 1,
+          "note": "the save's reinforcement_setting= (1 on the wings read); values not confirmed"
+        }
+      ],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "sets which planes reinforce the listed wings (the reinforcement setting)",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df230: air_wings (0x2fb5) handles at +0x28, reinforcement_setting (0x4bd7) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
     }
   },
   "ai_modules": {
