@@ -36,7 +36,7 @@ WRONG = [
 ]
 
 
-def test_there_are_68_kinds_and_every_one_is_a_tool():
+def test_there_are_69_kinds_and_every_one_is_a_tool():
     # 53 + Track 9a's coast_defense, naval_blockade, navy_reflex + Track 9b's
     # prefer_special_project + wave 1d's prefer_prototype_option. air_mission (9a) and
     # recruit_operative, unlock_mio_trait, attach_mio_policy (9b) left CANNOT_DO when they became
@@ -48,8 +48,9 @@ def test_there_are_68_kinds_and_every_one_is_a_tool():
     # #418: diplomacy_steer, recall_attache, revoke_guarantee (diplo_live): 64; steer_air left
     # (#412, it duplicated air_mission): 63. #459: release_subject left (no 1.20 button frees a
     # subject; baked.INSTEAD refuses it): 62. #641: steer_doctrine: 63. #1023: plan_raid,
-    # launch_raid, cancel_raid: 66. #1084: wing_order, fleet_order: 68.
-    assert len(tools.kinds(include_refused=True)) == 68
+    # launch_raid, cancel_raid: 66. #1020: start_special_project: 67.
+    # #1084: wing_order, fleet_order: 69.
+    assert len(tools.kinds(include_refused=True)) == 69
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

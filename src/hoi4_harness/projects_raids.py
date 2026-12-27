@@ -71,10 +71,6 @@ REFUSED = {
     "start_raid": (
         "no effect creates a raid; plan_raid posts the raids screen's own command (type, "
         "target, source, unit), launch_raid and cancel_raid its buttons"),
-    "start_special_project": (
-        "no effect starts a project in a facility (complete_special_project finishes one at "
-        "once, skipping the prototype time); prefer_special_project makes the AI start it in "
-        "the next free facility of its kind"),
     "choose_prototype_reward": (
         "complete_prototype_reward_option grants an option and, by its documentation, checks "
         "only the reward's fire_only_once and allowed, not that the reward rolled (#554): a "
@@ -336,7 +332,8 @@ def _scientists(scan: S.SaveScan, index, me: str, facilities: list[dict],
         char = chars.get(cid) if cid else None
         if not char:
             continue
-        one = {"name": S.name_of(index, str(char.get("name", "")), person(char.get("token"))),
+        one = {"id": int(cid) if str(cid).isdigit() else cid,
+               "name": S.name_of(index, str(char.get("name", "")), person(char.get("token"))),
                **_scientist(char)}
         at = assigned.get(str(cid))
         one["works_on"] = (f"{facilities[at]['facility']}: {facilities[at].get('project') or 'no project'}"
@@ -437,11 +434,14 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
                     "id=<project id> shows what one needs and gives",
             "orders": {**PROJECT_ORDERS,
                        **{k: f"refused: {v}" for k, v in REFUSED.items()
-                          if k in ("start_special_project", "choose_prototype_reward")}}}
+                          if k == "choose_prototype_reward"}}}
 
 
-#: What the special projects screen lets a player do, as the orders that do it (steered).
+#: What the special projects screen lets a player do, as the orders that do it.
 PROJECT_ORDERS = {
+    "start_special_project": "exact, with the command DLL (projects=command): starts the project "
+                             "in a free facility of its kind with the scientist you give, as the "
+                             "screen does",
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
     "prefer_prototype_option": "exact once the reward rolls, not yet verified in a game (#554): "
@@ -1309,6 +1309,28 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
         return [f"clr_country_flag = {PROJECT_FLAG}{project}"]
     # as the live pick: a project already completed or running is not steered (#419)
     return [f"if = {{ limit = {{ {startable(project)} }} set_country_flag = {PROJECT_FLAG}{project} }}"]
+
+
+@hooks.order("start_special_project",
+             "Start a special project now, as the projects screen does: in a free facility of its "
+             "specialisation (facility: a province id from the special_projects view, or the first "
+             "free one), with a lead scientist (scientist: a character id of the view; needed when "
+             "the facility has none, as the screen asks for one). The game's own start check runs "
+             "and charges what the screen charges (breakthrough points where the project costs "
+             "them). Only with the command DLL and projects at command; otherwise use "
+             "prefer_special_project, which steers the AI.",
+             {"type": "object", "properties": {"project": {"type": "string"},
+                                               "facility": {"type": "integer"},
+                                               "scientist": {"type": "integer"}},
+              "required": ["project"]})
+def start_special_project(args: dict, tag: str, index) -> list[str]:
+    # The mod has no route: no effect starts a project at a player's price. The command route
+    # (projectcmd.ProjectRoute) carries the order; this body is reached only without it.
+    raise hooks.OrderError(
+        "start_special_project goes only through the projects screen's own command (the command "
+        "DLL, projects=command); no effect starts a project at a player's price "
+        "(complete_special_project skips the prototype time). prefer_special_project steers the "
+        "AI to start it in the next free facility of its kind")
 
 
 @hooks.order("prefer_prototype_option",

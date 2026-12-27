@@ -1,6 +1,6 @@
 # Action coverage: every action a player or the game's AI takes, and how the LLM takes it
 
-Written 2026-12-27 against `origin/main` 47ba262c, HOI4 1.20.2.1 (PE timestamp 1797266916), with the DLC owned on the rig: La Resistance, Battle for the Bosporus, No Step Back, By Blood Alone, Arms Against Tyranny, Gotterdammerung, No Compromise No Surrender, Poland: United and Ready. Not owned: Man the Guns, Waking the Tiger and the rest. Issue #1027.
+Written 2026-12-27 against `origin/main` 47ba262c, HOI4 1.20.2.1 (PE timestamp 1797266916), with the DLC owned on the rig: La Resistance, Battle for the Bosporus, No Step Back, By Blood Alone, Arms Against Tyranny, Gotterdammerung, No Compromise No Surrender, Poland: United and Ready. The game also ships Together for Victory, Death or Dishonor, Waking the Tiger and Man the Guns to everybody (`integrated_dlc/` of the install), so those are active too. Not owned: Thunder at Our Gates and the rest. Issue #1027.
 
 The owner's rule: the LLM can take every action that a human player, or the game's own AI, can take for its country, at the same cost and no more. This page lists those actions bottom-up and grades how the LLM takes each one today. It mirrors [perception-coverage.md](perception-coverage.md), which does the same for what the LLM sees.
 
@@ -27,12 +27,12 @@ The owner's rule: the LLM can take every action that a human player, or the game
 
 | Area | Rows | Exact | Costlier | Steer | None | Excluded |
 |---|---|---|---|---|---|---|
-| Production | 13 | 6 | 2 | 0 | 4 | 1 |
+| Production | 13 | 6 | 2 | 0 | 5 | 0 |
 | Construction | 7 | 2 | 0 | 0 | 5 | 0 |
 | Research and doctrines | 5 | 2 | 0 | 2 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
 | Politics | 11 | 4 | 0 | 2 | 5 | 0 |
-| Diplomacy and factions | 33 | 8 | 0 | 17 | 8 | 0 |
+| Diplomacy and factions | 34 | 8 | 0 | 17 | 9 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
 | Battle plans | 8 | 0 | 0 | 7 | 1 | 0 |
@@ -41,12 +41,12 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Air | 10 | 0 | 0 | 1 | 9 | 0 |
 | Intelligence | 8 | 1 | 0 | 5 | 2 | 0 |
 | Supply | 4 | 0 | 0 | 1 | 3 | 0 |
-| Special projects and MIOs | 9 | 2 | 0 | 2 | 5 | 0 |
+| Special projects and MIOs | 9 | 3 | 0 | 1 | 5 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **156** | **38** | **3** | **45** | **68** | **2** |
+| **All** | **157** | **39** | **3** | **44** | **70** | **1** |
 
-Of the exact rows, 26 are proven live, 10 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 11 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -54,7 +54,7 @@ The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer o
 
 Owner's priorities first, then what matters most to winning and is used most:
 
-1. **X1 Start a special project** (steer): `CStartProjectCommand` with `CAttachScientistCommand`, read static (#1020).
+1. **X1 Start a special project** (exact, static until a rig run): `CStartProjectCommand` with `CAttachScientistCommand` (#1020).
 2. **D24 Answer requests** (steer): the AI answers in its foreign minister update with `CIncomingDiplomaticActionActingCommand`, the same command the request popup's buttons build; a pre-emptive post of it, or a standing answer, is the route (#1028).
 3. **R1 Research** (steer): `CSetResearchCommand`, the research screen's command.
 4. **N1 Naval missions** and **AR2 air missions** (steer): `CNavalMissionSetTypeCommand` and family, `CStratAirSetMissionCommand`; then **AR1** wing bases.
@@ -76,10 +76,10 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | PR7 | Convert equipment on a line (conversion line) | `CSetProductionLineConvertCommand` | none | none | - | the AI posts it; no layout read, no effect |
 | PR8 | Line placement and a carrier line's air wing composition | `CSetProductionLinePlacementCommand`, `CSetNavalProductionLineAirWingCompositionCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetProductionLinePlacementCommand |
 | PR9 | Delete stockpiled equipment | `CStockpiledEquipmentDeleteCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStockpiledEquipmentDeleteCommand |
-| PR10 | Design an equipment variant (tank, plane designer; the upgrade designer) | `CCreateEquipmentVariantCommand`, `CUpdateEquipmentVariantCommand` | costlier | offline | design_equipment: the variant effect with the designer's experience charged as an upper bound | can charge more than the designer asks; no command route |
+| PR10 | Design an equipment variant (tank, ship, plane designer; the upgrade designer) | `CCreateEquipmentVariantCommand`, `CUpdateEquipmentVariantCommand` | costlier | offline | design_equipment: the variant effect with the designer's experience charged as an upper bound | can charge more than the designer asks; no command route |
 | PR11 | Mark a variant obsolete, auto-upgrade, dynamic version | `CSetObsoleteEquipmentVariantCommand`, `CSetAutoUpgradedEquipmentVariantCommand`, `CSetUseDynamicVersionPositioningVariantCommand` | costlier | offline | design_equipment obsolete_older (older variants only, at design time) | no route for a standalone obsolete or auto-upgrade toggle |
 | PR12 | Assign an MIO (manufacturer) to a production line | `CSetIndustrialManufacturerCommand` | none | none | - | NOT_FAITHFUL 'MIO assignment to a line or research'; the AI posts it |
-| PR13 | Ship refit lines and the ship designer | `CRemoveShipRefitProductionLineCommand`, `CSetShipRefitDeploymentTargetCommand` | excluded | none | - | Man the Guns, not owned |
+| PR13 | Ship refit lines (refit ships to a newer design, their deployment target) | `CRemoveShipRefitProductionLineCommand`, `CSetShipRefitDeploymentTargetCommand` | none | none | - | Man the Guns is active here: the game ships it to everybody in integrated_dlc/ (dlc023_man_the_guns, with Together for Victory, Death or Dishonor and Waking the Tiger). No route today: no script effect refits a ship and the harness offers no order (tools.NOT_FAITHFUL 'Refit, repair'); the way in is the command DLL posting the refit line's command. The ship designer itself is PR10 |
 
 ## Construction
 
@@ -160,7 +160,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D21 | Ask for or give control of a state | - | steer | offline | diplomacy_steer ask_for_state_control, give_state_control | - |
 | D22 | Raise our autonomy, reduce a subject's | `CPromoteAutonomyCommand`, `CRemoveAutonomyCommand` | steer | offline | diplomacy_steer increase_autonomy, reduce_autonomy | - |
 | D23 | Transfer spymaster or an agency head to an ally | - | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL |
-| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand`, `CSetAutoDiplomaticResponseCommand` | steer | offline | diplomacy_steer accept / refuse; accept_requests, refuse_requests (diplo_action_acceptance +300 / -1000) | owner priority 2: the AI answers in its foreign minister update (CAIForeignMinister +0x68 -> 0x1387a20) |
+| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand` | steer | offline | diplomacy_steer accept / refuse; accept_requests, refuse_requests (diplo_action_acceptance +300 / -1000) | owner priority 2: the AI answers in its foreign minister update (CAIForeignMinister +0x68 -> 0x1387a20) |
 | D25 | Naval blockade (Battle for the Bosporus action) | - | steer | offline | naval_blockade (at launch, not live) | - |
 | D26 | Peace conference bids and turns | `CEndTurnPeaceConferenceCommand`, `CPassPeaceConferenceCommand`, `CDonePeaceConferenceCommand` | steer | live | peace_aims: the AI bids for the LLM's aims at the conference's price | - |
 | D27 | Offer or accept peace (surrender) | - | steer | offline | accept_surrender / refuse_surrender directives | - |
@@ -170,6 +170,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D31 | Faction programs, upgrades and research | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand`, `NFactions::CSetFactionUpgradeCommand`, `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | steer | offline | faction_initiative_priority program | - |
 | D32 | Faction theaters and the faction commander | `NFactions::CCreateFactionTheater`, `NFactions::CModifyFactionTheater`, `NFactions::CClearFactionTheater`, `NFactions::CFactionSetCommanderCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CCreateFactionTheater |
 | D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand |
+| D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | none | none | - | the diplomacy screen's Auto Responses (DIPLOMACY_CLICK_TO_AUTO_ACCEPT / _DECLINE / _ALL, countrydiplomacyview.gui). The command's Execute (0x11917a0) writes the country's map of responses by action type (diplomacy data +0x360 via 0xdaf520; saved under token 0x4bc7); where the answer reads it, and whether it applies to a country the AI runs, is not yet found. No route today; it is the human's own standing answer, per kind and not per sender, and a candidate for answering a person's requests (#1028, #1042) |
 
 ## Trade and the market
 
@@ -281,7 +282,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| X1 | Start a special project in a facility | `CStartProjectCommand` | steer | offline | prefer_special_project: the AI starts it in the next free facility of its kind | owner priority 1 |
+| X1 | Start a special project in a facility | `CStartProjectCommand` | exact | static | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers | owner priority 1; rig run pending |
 | X2 | Attach or remove a scientist | `CAttachScientistCommand`, `CUnattachScientistCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand |
 | X3 | Stop a special project | `CStopProjectCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand |
 | X4 | Pick a prototype reward option | `CPrototypeRewardOptionCommand` | exact | offline | prefer_prototype_option: the reward can only come with the picked option when the game rolls it | not verified in a game |

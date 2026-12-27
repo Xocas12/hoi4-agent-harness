@@ -119,11 +119,12 @@ def test_641b_standard_is_what_play_ai_did_before():
     p = CP.resolve("standard", environ={})
     assert p.decide() == decisions.default()
     assert p.route_words() == []
-    # the raid commands (#1023) and the air and navy orders (#1084) need command: standard
-    # keeps the steering kinds only
-    assert p.offered_kinds() == (set(tools.kinds()) - {"plan_raid", "launch_raid", "cancel_raid",
-                                                     "wing_order", "fleet_order"}) \
-        | {"front_intent", "game_clock"}
+    # command-only kinds need their domain at command, which standard is not: the raid commands
+    # (#1023, raids=command), start_special_project (#1020, projects=command) and the air and
+    # navy orders (#1084, air=command, navy=command)
+    command_only = {"plan_raid", "launch_raid", "cancel_raid", "start_special_project",
+                    "wing_order", "fleet_order"}
+    assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}
 
 
 # --- (c) every order and tool has a domain; ai gets none ----------------------------------------

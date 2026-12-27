@@ -89,7 +89,9 @@ def play_ai_argv(plan: Plan, save_name: str, rig: BL.RigPaths, runs: Path, *, fi
             "--ai", ",".join(plan.ais), "--clock", "harness", "--clock-hold", plan.clock_hold,
             "--command-dll", str(Path(rig.dll).resolve()), "--continue-save", save_name,
             "--user-dir", str(Path(rig.user_dir).resolve()), "--hook-docs", "--vanilla",
-            "--runs", str(Path(runs).resolve()), "--talk", "quiet", "--no-debrief"]
+            "--runs", str(Path(runs).resolve()), "--talk", "quiet", "--no-debrief",
+            # named, not play-ai's default (commander,micro=ai): a soak runs as it always did
+            "--control", BL.PINNED_CONTROL]
     if plan.plan_gather_s > 0:
         argv += ["--plan-gather", f"{plan.plan_gather_s:g}"]
     if rig.game_dir:

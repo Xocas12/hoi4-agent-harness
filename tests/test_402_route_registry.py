@@ -52,6 +52,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("plan_raid", "launch_raid", "cancel_raid")})
+    # #1020: carried only by the command DLL's project route, never by a mailbox op
+    expected["start_special_project"] = ["Hidden", live_routes.HIDDEN["start_special_project"].reason]
     # #1084: so do the air and navy orders (the command DLL's air and navy route)
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("wing_order", "fleet_order")})
