@@ -775,6 +775,8 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
         builders = set(cls["builders"])
         if "ctor_rva" in lay and _leaf_builds(img, int(lay["ctor_rva"], 16), cls["vtable"]):
             builders.add(int(lay["ctor_rva"], 16))
+        if "factory_rva" in lay and _calls_builder(img, int(lay["factory_rva"], 16), builders):
+            builders.add(int(lay["factory_rva"], 16))
         sizes = {b: _factory_size(img, b, opnew) for b in builders} if opnew is not None else {}
         factories = {b: n for b, n in sizes.items() if n is not None}
         for key in ("ctor_rva", "factory_rva"):
@@ -796,6 +798,117 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_actions(img, data, name, lay, opnew)
         elif lay.get("mode") == "raid":
             out += _check_raid(img, name, lay, cls, text, tva)
+        for obj in lay.get("objects") or () if lay.get("mode") == "factory" else ():
+            out += _check_object(img, name, obj, cls, text, tva)
+    for what, mod in sorted((layouts.get("ai_modules") or {}).items()):
+        out += _check_modules(img, data, what, mod)
+    return out
+
+
+def _calls_builder(img: Image, rva: int, builders: set[int], limit: int = 0x30) -> bool:
+    """Whether ``rva`` is a factory that leaves the building to one of the class's constructors: a
+    function whose first bytes call or jump to one (#1073: CSetOperativeMissionCommand's, which
+    the command map does not list because it never loads the vtable itself)."""
+    f = img.func_of(rva)
+    if f is None or f[0] != rva:
+        return False
+    o = img.off(rva)
+    body = img.data[o:o + min(limit, f[1] - rva)]
+    return any(body[i] in (0xE8, 0xE9)
+               and rva + i + 5 + struct.unpack_from("<i", body, i + 1)[0] in builders
+               for i in range(len(body) - 4))
+
+
+def _calls(img: Image, rva: int) -> set[int]:
+    """The targets of the direct calls in the function at ``rva``."""
+    f, o = img.func_of(rva), img.off(rva)
+    if f is None or o is None:
+        return set()
+    body = img.data[o:o + f[1] - rva]
+    return {rva + i + 5 + struct.unpack_from("<i", body, i + 1)[0]
+            for i in range(len(body) - 4) if body[i] == 0xE8}
+
+
+#: ``mov reg, [rip+global]``, any register.
+_LOAD_GLOBAL = re.compile(rb"[\x48\x4c]\x8b[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)", re.S)
+
+
+def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva: int) -> list[str]:
+    """How a factory layout's object field is found (#1073): a state array read at the offsets
+    given; a finder's getter and find both called by the class's Read slot; a map global that the
+    function ``read_by`` loads and then probes at the offsets and entry size given."""
+    what, kind = f"{name}: {obj.get('name')}", obj.get("kind")
+    if kind == "state":
+        arr, cnt = int(obj["array_offset"], 16), int(obj["count_offset"], 16)
+        if re.search(re.escape(b"\x3b\x83" + struct.pack("<I", cnt)) + b"\\x7d.\\x48\\x63\\xc8\\x48\\x8b\\x83"
+                     + re.escape(struct.pack("<I", arr)), text, re.S) is None:
+            return [f"{what}: no state lookup reads game+{arr:#x} below game+{cnt:#x}"]
+        return []
+    if kind == "province":
+        slots = _slots(img, cls["vtable"])
+        o = img.off(slots[23]) if len(slots) > 23 else None
+        read = img.data[o:o + 0x300] if o is not None else b""
+        call = {0: b"\xff\x10", 1: b"\xff\x50\x08"}.get(obj.get("slot"))
+        if call is None or b"\x48\x83\xc1\x08\x48\x8b\x01" + call not in read:
+            return [f"{what}: slot {obj.get('slot')!r} is not the province getter's its Read slot calls"]
+        return []
+    if kind not in ("symbol", "mapped", "found"):
+        return [f"{what}: kind {kind!r} is not one the DLL finds"]
+    out = []
+    if not img.in_text(int(obj["symbol_rva"], 16)):
+        out.append(f"{what}: symbol_rva {obj['symbol_rva']} is not code")
+    if kind == "found":
+        slots = _slots(img, cls["vtable"])
+        called = _calls(img, slots[23]) if len(slots) > 23 else set()
+        for key in ("getter_rva", "find_rva"):
+            if int(obj[key], 16) not in called:
+                out.append(f"{what}: {key} {obj[key]} is not called by the class's Read slot")
+    elif kind == "mapped":
+        table = int(obj["table_rva"], 16)
+        want = [bytes([int(obj[k], 16)]) for k in ("map_offset", "mask_offset", "longest_offset")]
+        step = int(obj["entry_size"], 16)
+        f = img.func_of(int(obj["read_by"], 16))
+        lo, hi = (f[0] - tva, f[1] - tva) if f else (0, 0)
+        for m in _LOAD_GLOBAL.finditer(text, lo, hi):
+            if tva + m.end() + struct.unpack("<i", m.group(1))[0] != table:
+                continue
+            body = text[m.end():m.end() + 0x100]
+            if all(re.search(rb"\x8b[\x40-\x7f]" + re.escape(w) + rb"|\x63[\x40-\x7f]" + re.escape(w)
+                             + rb"|\xb6[\x40-\x7f]" + re.escape(w), body, re.S) for w in want) \
+                    and re.search(rb"\x6b." + re.escape(bytes([step])), body, re.S):
+                break
+        else:
+            out.append(f"{what}: {obj['read_by']} does not probe a map at [{table:#x}] with these offsets")
+    return out
+
+
+def _check_modules(img: Image, data: bytes, what: str, mod: dict) -> list[str]:
+    """An ``ai_modules`` entry (#1074): each class has the vtable given and each slot the function
+    given, and that function (or the one it hands on to) asks for its country as the DLL does:
+    the owner at ``owner_offset`` of the module, passed to ``country_rva``."""
+    out = []
+    country, owner = int(mod["country_rva"], 16), int(mod["owner_offset"], 16)
+    for row in mod["slots"]:
+        where = f"ai_modules {what}: {row['class']} slot {row['slot']}"
+        vt = class_vtable(data, f".?AV{row['class']}@@")
+        if vt != int(row["vtable_rva"], 16):
+            out.append(f"{where}: vtable {row['vtable_rva']} is not the class's "
+                       f"({vt if vt is None else hex(vt)})")
+            continue
+        got = _slots(img, vt)
+        if not 13 <= row["slot"] <= 17 or row["slot"] >= len(got) \
+                or got[row["slot"]] != int(row["calls"], 16):
+            out.append(f"{where}: does not hold {row['calls']}")
+    ask = re.compile(rb"\x48\x8b[\x48-\x4f]" + re.escape(bytes([owner])) + rb"\xe8(....)", re.S)
+    askers = 0
+    for row in mod["slots"]:
+        o, f = img.off(int(row["calls"], 16)), img.func_of(int(row["calls"], 16))
+        body = data[o:o + f[1] - f[0]] if o is not None and f else b""
+        askers += any(int(row["calls"], 16) + m.end() + struct.unpack("<i", m.group(1))[0] == country
+                      for m in ask.finditer(body))
+    if not askers:
+        out.append(f"ai_modules {what}: none of its functions asks {country:#x} for the country at "
+                   f"+{owner:#x}")
     return out
 
 

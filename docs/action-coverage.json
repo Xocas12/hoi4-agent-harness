@@ -896,15 +896,15 @@
    "classes": [
     "CIncomingDiplomaticActionActingCommand"
    ],
-   "grade": "steer",
-   "proof": "offline",
-   "route": "diplomacy_steer accept / refuse; accept_requests, refuse_requests (diplo_action_acceptance +300 / -1000)",
-   "where": "diplo_live.py, modgen.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34; unproven=diplomacy, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "where": "person_requests.py, deskcmd.py, diplo_live.py",
    "tests": [
-    "tests/test_418_diplo_live.py"
+    "tests/test_1028_person_requests.py"
    ],
-   "key": "diplomacy_steer",
-   "note": "owner priority 2: the AI answers in its foreign minister update (CAIForeignMinister +0x68 -> 0x1387a20)"
+   "key": "answer_request",
+   "note": "owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md); rig run pending"
   },
   {
    "id": "D25",
@@ -1039,9 +1039,15 @@
    "classes": [
     "CSetAutoDiplomaticResponseCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "the diplomacy screen's Auto Responses (DIPLOMACY_CLICK_TO_AUTO_ACCEPT / _DECLINE / _ALL, countrydiplomacyview.gui). The command's Execute (0x11917a0) writes the country's map of responses by action type (diplomacy data +0x360 via 0xdaf520; saved under token 0x4bc7); where the answer reads it, and whether it applies to a country the AI runs, is not yet found. No route today; it is the human's own standing answer, per kind and not per sender, and a candidate for answering a person's requests (#1028, #1042)"
+   "grade": "exact",
+   "proof": "static",
+   "note": "the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender; rig run pending",
+   "route": "diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute; unproven=diplomacy, #1028)",
+   "where": "person_requests.py, deskcmd.py",
+   "tests": [
+    "tests/test_1028_person_requests.py"
+   ],
+   "key": "answer_request"
   },
   {
    "id": "T1",

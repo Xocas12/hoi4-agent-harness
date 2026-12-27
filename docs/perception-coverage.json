@@ -90,10 +90,11 @@
    "item": "No national focus (`no_goal`)",
    "sensed": "live",
    "reaches": "push",
-   "status": "partial",
-   "where": "probe `mod/.../llm_bridge_probe.txt`; INDEX \"no national focus selected\"",
-   "tests": [],
-   "untested": "the INDEX line 'no national focus selected' is not asserted in any test"
+   "status": "covered",
+   "where": "probe `mod/.../llm_bridge_probe.txt`; INDEX alert strip \"no national focus selected\" (`world_file.alerts`) when the day's probe shows no focus",
+   "tests": [
+    "tests/test_1052_partials_batch1.py::test_1052_a9_the_index_says_no_national_focus_selected_only_when_none_runs"
+   ]
   },
   {
    "id": "A10",
@@ -499,10 +500,13 @@
    "item": "Autonomy gained or lost, ours or a subject's (`*_autonomy`)",
    "sensed": "live",
    "reaches": "wake",
-   "status": "partial",
-   "where": "`dlc_page` `autonomy`",
-   "tests": [],
-   "untested": "the autonomy alert text (subject, overlord, new level) is not asserted"
+   "status": "covered",
+   "where": "`autonomy_watch.py`: on_action written with the plan from the playset's `common/autonomous_states` (`on_subject_autonomy_level_change`, `has_autonomy_state` per state, either side a harness country) -> wake \"Autonomy level changed: Slovakia, your subject, is now at level Reichskommissariat\" or \"... you are now German Reich's subject at level Puppet\", names as the game gives them, the level by its English name",
+   "tests": [
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_overlord_hears_the_subject_and_the_level_by_their_names",
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_subject_hears_its_overlord_and_the_cleaned_id_without_an_index",
+    "tests/test_1052_partials_batch1.py::test_1052_a47_the_mod_logs_the_new_autonomy_state_for_either_side_and_passes_the_static_check"
+   ]
   },
   {
    "id": "A48",
@@ -637,11 +641,15 @@
   {
    "id": "A59",
    "item": "Admiral missing at a naval HQ (`headquarter_admiral`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no route: 1.20 documentation has no trigger or variable for a naval headquarters or its admiral slot (`is_deployed` is a general's HQ)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`hq_admiral_alert.detect` (a tree detector, `alerts.run`): a naval headquarters of ours without an admiral (`naval_headquarter_status.buildings` with no `navy_leader_building_module.character`) that the previous save did not have wakes \"Alert strip: An admiral can be assigned to the naval headquarters: <province (state)>\" (`alert_headquarter_admiral_instant`); view `naval_headquarters` (F31) lists them; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a59_hq_admiral_alert.py::test_a59_a_headquarters_without_an_admiral_wakes_with_the_alert_text",
+    "tests/test_a59_hq_admiral_alert.py::test_a59_a_new_headquarters_with_an_admiral_says_nothing",
+    "tests/test_a59_hq_admiral_alert.py::test_a59_another_countrys_headquarters_say_nothing"
+   ]
   },
   {
    "id": "A60",
@@ -1118,11 +1126,15 @@
   {
    "id": "B33",
    "item": "A focus completed for us by another country (`notifications/externally_completed_focus.gui`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no route built: no on_action fires on a focus completion; B13 sees our in-progress focus vanish (`llm_bridge_probe.txt`), and a focus completed for us never had progress, so it is missed; a daily `has_completed_focus` scan over our tree would see the completion but not the originator the notification shows (`externally_completed_focus.gui` `originator`), could not tell it from our own events' `complete_national_focus`, and would be a second probe-sized file (2.4 MB) or need country flags; left for a decision; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`focus_external.py`: mod `llm_bridge_b33_focus_done.txt` (generated with the probe from the playset's focus trees by `modgen.write_probe`) counts our completed focuses daily and logs them all when the count moved; `responder.line_alerts` wakes \"Notification: Focus completed for us: <focus>, without our own focus work\" for a new one that was not the focus the probe saw us working on; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b33_focus_external.py::test_b33_a_focus_completed_without_our_work_wakes_with_the_notification",
+    "tests/test_b33_focus_external.py::test_b33_the_focus_we_were_working_on_is_left_to_b13",
+    "tests/test_b33_focus_external.py::test_b33_another_countrys_lines_say_nothing"
+   ]
   },
   {
    "id": "B34",
@@ -2096,20 +2108,26 @@
   {
    "id": "F33",
    "item": "Task force orders: engagement rule, repair rule, carrier defensive stance",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read yet; the save has the first two per task force (`mission.navy_engagement_rule` and `repair_mode` on the 1944-12 rig save) and `air_navy.py` `task_forces` shows only the mission, the regions and the fleet's home base; no key for the carrier stance was found in that save (`NAVY_CARRIER_DEFENSIVE_STANCE`, localisation/english/core_l_english.yml:1555; `CARRIER_OFFENSIVE_STANCE_DEFAULT_INDEX`, common/defines/00_defines.lua:1555); found against the 1.20.2.1 install (#1033)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`fleet_details.py` view `task_force_orders`: each of our task forces with its fleet, ship count, mission and engagement rule (`mission.navy_engagement_rule` 0..4 as the engagement button's five settings, `SHIP_ENGAGEMENT_BUTTON_AGGRESSIVENESS_1..5`); another country refused; as the game names them: (`NAVY_CARRIER_DEFENSIVE_STANCE`, localisation/english/core_l_english.yml:1555), (`CARRIER_OFFENSIVE_STANCE_DEFAULT_INDEX`, common/defines/00_defines.lua:1555); found against the 1.20.2.1 install (#1033)",
+   "tests": [
+    "tests/test_f33_f34_f37_fleet_details.py::test_f33_task_forces_show_their_mission_and_engagement_rule",
+    "tests/test_f33_f34_f37_fleet_details.py::test_f33_f34_another_country_is_refused"
+   ]
   },
   {
    "id": "F34",
    "item": "Pride of the fleet: which ship, and when the last one was lost",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read yet; the save has it per country (`pride_of_the_fleet={ id= type=51 }`, `pride_of_the_fleet_date_lost`) and `world_full.read_fleets` already walks every ship (`PRIDE_OF_THE_FLEET_COUNTRY_BONUS`, localisation/english/unit_l_english.yml:178); found against the 1.20.2.1 install (#1033)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`fleet_details.py` view `pride_of_the_fleet`: the ship (`pride_of_the_fleet`), its class, design and task force, and when the last one was lost (`pride_of_the_fleet_date_lost`); checked on the 1944-12 rig save (GER: the Graf Zeppelin carrier, the last lost 1942.11.24); as the game names them: (`PRIDE_OF_THE_FLEET_COUNTRY_BONUS`, localisation/english/unit_l_english.yml:178); found against the 1.20.2.1 install (#1033)",
+   "tests": [
+    "tests/test_f33_f34_f37_fleet_details.py::test_f34_the_pride_of_the_fleet_and_when_the_last_was_lost",
+    "tests/test_f33_f34_f37_fleet_details.py::test_f33_f34_another_country_is_refused"
+   ]
   },
   {
    "id": "F35",
@@ -2132,11 +2150,13 @@
   {
    "id": "F37",
    "item": "Ship refits under way: the ship, the design it is getting, progress",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read yet; the save has a detached task force with `detached_activity=moving_to_refit` and `refit_equipment_variant` (1944-12 rig save), and F32 reads repairs only (`NAVY_REFIT_PROGRESS_LIST_ENTRY`, localisation/english/core_l_english.yml:1500); found against the 1.20.2.1 install (#1033)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`fleet_details.py` view `task_force_orders`, `refits`: each ship detached to refit (`detached_activity` moving_to_refit or refitting), named by its detached task force, the design it is getting (`refit_equipment_variant`) and the progress of its refit line (`refit_production_line`: produced of cost); checked on the 1944-12 rig save (CAN: HMCS St. Laurent to Basic Destroyer, 87%); as the game names them: (`NAVY_REFIT_PROGRESS_LIST_ENTRY`, localisation/english/core_l_english.yml:1500); found against the 1.20.2.1 install (#1033)",
+   "tests": [
+    "tests/test_f33_f34_f37_fleet_details.py::test_f37_a_ship_refitting_shows_the_new_design_and_the_progress"
+   ]
   },
   {
    "id": "G1",
@@ -2702,11 +2722,14 @@
   {
    "id": "G54",
    "item": "Automatic Importing: on or off, factory budget, oil first",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read yet; the save has it per country (`auto_import_enabled`, `max_factories_for_auto_import`, `auto_import_prioritize_fuel`, `auto_import_fuel_topping`); while it is on, imports cannot be set by hand (`TRADE_AUTO_IMPORT_DESC`, localisation/english/trade_l_english.yml:160), so a trade the model wants would be refused without it knowing why; found against the 1.20.2.1 install (#1033)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`trade_treaty.py` view `auto_importing`: on or off, the factory budget, \"Prioritize oil when fuel is low\" and, while on, whether oil goes first now and that manual trades are blocked (`resources.auto_import_*`); own country only; as the game names them: (`TRADE_AUTO_IMPORT_DESC`, localisation/english/trade_l_english.yml:160); found against the 1.20.2.1 install (#1033)",
+   "tests": [
+    "tests/test_g54_g56_trade_treaty.py::test_g54_automatic_importing_on_with_its_budget_and_oil_first",
+    "tests/test_g54_g56_trade_treaty.py::test_g54_another_countrys_trade_screen_is_refused"
+   ]
   },
   {
    "id": "G55",
@@ -2720,11 +2743,13 @@
   {
    "id": "G56",
    "item": "Naval treaty: who is in it",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read yet; the window lists `global.MTG_naval_treaty_members` (common/scripted_guis/MTG_naval_treaty_scripted_gui.txt), and the rig saves write how many signed (global flag `MTG_naval_treaty_signatories`) and a `MTG_naval_treaty_abandoned` flag on each country that left; the treaty decisions themselves come with the other decisions (G13); active here because the game ships Man the Guns to everybody (`integrated_dlc/dlc023_man_the_guns`); found against the 1.20.2.1 install (#1033)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`trade_treaty.py` view `naval_treaty`: the members the window lists (`global.MTG_naval_treaty_members`, which vanilla fills with every country meeting `has_naval_treaty_trigger`: one of the four `MTG_naval_treaty_*` ideas, read from each country's `politics`) and the signatories flag; open to every country, so no fog; found against the 1.20.2.1 install (#1033)",
+   "tests": [
+    "tests/test_g54_g56_trade_treaty.py::test_g56_the_treaty_window_lists_every_country_with_a_treaty_idea"
+   ]
   }
  ]
 }

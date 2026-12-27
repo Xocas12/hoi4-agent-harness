@@ -1703,8 +1703,11 @@ class Desk:
                   "it may send: accept or refuse (a request you leave out is judged by the game's "
                   "AI). The game gives your answer when the request arrives, and it stands until "
                   "you change it; an acceptance is spent once what they asked for is in force. A "
-                  "human-played country is not covered: your AI answers it on its own "
-                  "reasons.\nCountries: "
+                  "human-played country is not covered: "
+                  + ("the answer_request order answers it"
+                     if getattr(self.routes.get("diplomacy"), "requests", None) is not None
+                     else "your AI answers it on its own reasons")
+                  + ".\nCountries: "
                   + ", ".join(countries)
                   + (f"\nYour answers standing now: {json.dumps(standing)}" if standing else "")
                   + ("\nYou can also send one of these to a country now, as the diplomacy screen "

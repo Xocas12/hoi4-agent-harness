@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from . import bundle
+
 #: struct recipe2_t in llmb_cmd.c: magic, seq, ctor_rva, size, argc, flags (uint32 each), kind[4]
 #: (uint8), pad, arg[4] (uint64), blob[64]. 128 bytes, one pipe message per command.
 _RECIPE = struct.Struct("<6I4B4x4Q64s")
@@ -59,6 +61,13 @@ FLAG_NAMED = 256
 #: ``CCreateRaidCommand`` (``"mode": "raid"``, #1022): a raid planned as the raids screen plans it,
 #: its type, target and source found in the game by the DLL. See ``_raid_recipe``.
 FLAG_RAID = 512
+#: A factory recipe some of whose fields point at game objects, which the DLL finds by id or name
+#: (#1073: the state of a spy's mission, an agency upgrade). See ``_with_objects``.
+FLAG_OBJECTS = 1024
+#: Not a command: hold some of one country's own AI modules for a while (#1074). See ``hold``.
+FLAG_HOLD = 2048
+OBJ_STATE, OBJ_PROVINCE, OBJ_MAPPED, OBJ_FOUND, OBJ_SYMBOL = 1, 2, 3, 4, 5
+OBJECTS_MAX = 3
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -500,6 +509,10 @@ class Ack:
     line: str = ""
     check: str = ""
     lax: int | None = None
+    #: A hold's answer (#1074): how many module slots are held, and how many calls of this
+    #: country's modules were held back since the game started. None on any other ack.
+    held: int | None = None
+    skipped: int | None = None
 
 
 def parse_ack(line: str) -> Ack | None:
@@ -527,7 +540,8 @@ def parse_ack(line: str) -> Ack | None:
                paused=None if paused is None or paused < 0 else bool(paused),
                speed=None if speed is None or speed < 0 else speed, line=line.strip(),
                check=check if check in VALIDATION_PATHS else "",
-               lax=None if lax is None or lax < 0 else lax)
+               lax=None if lax is None or lax < 0 else lax,
+               held=num("hold"), skipped=num("skipped"))
 
 
 #: How the DLL asks a command whether it is valid (#542).
@@ -559,8 +573,85 @@ def _factory_recipe(name: str, cmd: dict, values: dict, flags: int = 0) -> Recip
             else:                                       # a handle: {type, id}, the type in the low half
                 appends.append((int(a["offset"], 16), 8,
                                 (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
-    return Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
-                               appends=tuple(appends))
+    recipe = Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
+                                 appends=tuple(appends))
+    return _with_objects(name, cmd, values, recipe) if cmd.get("objects") else recipe
+
+
+def _with_objects(name: str, cmd: dict, values: dict, recipe: Recipe) -> Recipe:
+    """The factory ``recipe`` with the layout's ``objects`` (#1073): fields that hold a pointer to
+    a game object, or a name's symbol, which the DLL finds on the game's main thread before it
+    calls the factory (llmb_cmd.c build_objects). An object's value is a state's or province's id
+    or a game id (a name). One marked ``optional`` and not given stays empty, as the factory
+    leaves it."""
+    from dataclasses import replace
+
+    entries = len(recipe.blob) // _FIELD.size
+    blob, args = recipe.blob, []
+    for obj in cmd["objects"]:
+        key, kind = obj["name"], obj["kind"]
+        value = values.get(key)
+        if value is None or value == "":
+            if obj.get("optional"):
+                continue
+            raise ValueError(f"{name} needs {key}")
+        head = int(obj["offset"], 16) << 8
+        if kind in ("state", "province"):
+            ident = _whole(name, values, key, 1)
+            if kind == "state":
+                code, where = OBJ_STATE, (int(obj["array_offset"], 16)
+                                          | int(obj["count_offset"], 16) << 16)
+            else:
+                code, where = OBJ_PROVINCE, int(obj["slot"])
+            args += [code | head | ident << 32, 0, where]
+            continue
+        text = str(value)
+        if not _NAME.match(text):
+            raise ValueError(f"{name}: {key} {text!r} is not a game id")
+        at = len(blob)
+        blob += text.encode("ascii") + b"\0"
+        symbol = int(obj["symbol_rva"], 16)
+        if kind == "symbol":
+            args += [OBJ_SYMBOL | head | at << 32, symbol, 0]
+        elif kind == "mapped":
+            shape = [int(obj[k], 16) for k in ("map_offset", "mask_offset", "longest_offset",
+                                               "entry_size")]
+            args += [OBJ_MAPPED | head | at << 32, symbol | int(obj["table_rva"], 16) << 32,
+                     sum(v << 16 * i for i, v in enumerate(shape))]
+        elif kind == "found":
+            args += [OBJ_FOUND | head | int(obj.get("real_offset", "0x0"), 16) << 24 | at << 32,
+                     int(obj["getter_rva"], 16) | int(obj["find_rva"], 16) << 32, symbol]
+        else:
+            raise ValueError(f"{name}: no way to find {key!r} ({kind!r})")
+    if not args:
+        return recipe
+    if len(args) > 3 * OBJECTS_MAX:
+        raise ValueError(f"{name}: a recipe carries at most {OBJECTS_MAX} objects")
+    if len(blob) > BLOB3_BYTES:
+        raise ValueError(f"{name}: the fields and names take {len(blob)} bytes, more than {BLOB3_BYTES}")
+    return replace(recipe, args=(entries, *args), blob=blob, flags=recipe.flags | FLAG_OBJECTS)
+
+
+def hold(what: str, country: int, seconds: int, *, layouts: dict | None = None,
+         pe_timestamp: int | None = None, allow_static: bool = False) -> Recipe:
+    """The recipe that holds the AI modules ``what`` (a key of the layouts' ``ai_modules``) of the
+    country with tag index ``country`` for ``seconds``, or lets them go (0) (#1074). Nothing is
+    posted: the DLL answers with an ack whose line counts the module calls it held back."""
+    lay = layouts if layouts is not None else load_layouts()
+    want = lay["image"]["pe_timestamp"]
+    if pe_timestamp is not None and pe_timestamp != want:
+        raise ValueError(f"the layouts are for PE timestamp {want}, not {pe_timestamp}")
+    mod = (lay.get("ai_modules") or {}).get(what)
+    if mod is None:
+        raise ValueError(f"no AI modules known for {what}")
+    if mod["status"] != "confirmed" and not (allow_static and mod["status"] == "static"):
+        raise ValueError(f"the {what} AI modules are {mod['status']}, not confirmed in the rig")
+    if not (0 < country < 2048 and 0 <= seconds <= 86400):
+        raise ValueError(f"country {country} or {seconds} seconds is out of range")
+    how = (int(mod["country_rva"], 16) | int(mod["owner_offset"], 16) << 32
+           | int(mod["tag_offset"], 16) << 48)
+    slots = [int(s["vtable_rva"], 16) | int(s["slot"]) << 32 for s in mod["slots"]]
+    return Recipe(0, 0x28, (country, seconds, how, *slots), b"", FLAG_HOLD, name=f"hold {what}")
 
 
 def recipe_version(transport) -> int:
@@ -1006,19 +1097,27 @@ class WindowsTransport:
 #: Set to a built llmb_cmd.dll, or to ``build`` to compile one for the installed game on demand.
 #: Unset (the default): the command route is off and nothing is injected.
 ENV = "HOI4_COMMAND_DLL"
-DLL_SOURCE = Path(__file__).resolve().parents[2] / "mod" / "command_dll"
+DLL_SOURCE = bundle.root() / "mod" / "command_dll"
 
 
 def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path | None:
-    """The DLL for ``exe``, built under ``root`` (never the game install) and reused while the
-    executable and the DLL's source are unchanged. None when it cannot be built here (no source
-    tree, no compiler, or the build failed): the caller stays on the mod route."""
+    """The DLL for ``exe`` under ``root`` (never the game install): the ready-made one when it was
+    built for this exact executable (shipped_dll.py; not when a compiler is named in ``cc``), else
+    one built here and reused while the executable and the DLL's source are unchanged. None when it
+    cannot be built here (no source tree, no compiler, or the build failed): the caller stays on
+    the mod route."""
     import hashlib
     import shutil
     import subprocess
     import sys
 
     exe, script = Path(exe), DLL_SOURCE / "build.py"
+    if exe.is_file() and cc is None:
+        from . import shipped_dll
+
+        ready = shipped_dll.install(exe, Path(root))
+        if ready is not None:
+            return ready
     if not exe.is_file() or not script.is_file():
         return None
     stat = exe.stat()
