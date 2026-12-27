@@ -316,10 +316,24 @@ class Source:
             except Exception as exc:  # noqa: BLE001 - reported by the caller
                 box["error"] = f"{type(exc).__name__}: {exc}"
             box["s"] = self.clock() - started
+            self._publish_sight(key[0], box.get("got"))
 
         thread = threading.Thread(target=run, daemon=True, name=f"own-units-{self.tag}")
         self._worker = (thread, key, box)
         thread.start()
+
+    def _publish_sight(self, path, got) -> None:
+        """#840: the enemy divisions a player sees, from the same save, for the live readers."""
+        layer = self.layer
+        if not got or layer is None or not hasattr(layer, "neighbours"):
+            return
+        try:
+            from . import foe_sight
+
+            data = Path(path).read_bytes()
+            foe_sight.publish(foe_sight.read(data, self.tag, layer, _hour(got[0])))
+        except Exception as exc:  # noqa: BLE001 - the gate is a help; a failed reading is logged
+            self.log(f"micro {self.tag}: the fog-of-war reading failed ({type(exc).__name__}: {exc})")
 
     def _collect(self, wait_s: float) -> None:
         if self._worker is None:

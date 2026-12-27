@@ -674,6 +674,14 @@ def generate_reserves(index: IdentifierIndex) -> GeneratedFile:
     return GeneratedFile(front_orders.RESERVES_FILE, front_orders.reserves(ids))
 
 
+def generate_demand(index: IdentifierIndex) -> GeneratedFile:
+    """The theatre demand blocks (front_orders.demand, #825), one per state of the playset."""
+    from . import front_orders
+
+    ids = [s for s in index.states if str(s).isdigit()]
+    return GeneratedFile(front_orders.DEMAND_FILE, front_orders.demand(ids))
+
+
 def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
     """The playset-specific files: the focus/research/bop probe and the reserve blocks."""
     from . import regions
@@ -684,7 +692,8 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         pc_file = [generate_pc(index)]
     except Exception:  # noqa: BLE001 - a playset without readable history/states keeps the stub
         pc_file = []
-    for item in (generate_probe(index), generate_reserves(index), generate_research(index),
+    for item in (generate_probe(index), generate_reserves(index), generate_demand(index),
+                 generate_research(index),
                  generate_regions(index), region_file, *pc_file):
         out = mod_dir / item.path
         out.parent.mkdir(parents=True, exist_ok=True)
