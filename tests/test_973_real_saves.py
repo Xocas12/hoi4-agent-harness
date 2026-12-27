@@ -14,7 +14,9 @@ save.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +26,7 @@ from hoi4_harness import hooks, industry_save, prod_ledger
 from hoi4_harness.adapters import savegame as sg
 from hoi4_harness.adapters import saveindex
 from hoi4_harness.prod_ledger import Ledger
+from test_570_production_ledger import _line, _sent
 
 try:
     import numpy as np
@@ -75,12 +78,30 @@ def same_industry(a, b) -> bool:
             and a.licences_given == b.licences_given)
 
 
-def looked(led) -> None:
+def looked(led) -> list:
+    """One look for a new save, the read it starts waited for: the alerts of that read."""
     led._save_at = float("-inf")
     led.poll()
     if led._save_thread is not None:
         led._save_thread.join(600)
         assert not led._save_thread.is_alive()
+    return led.poll()
+
+
+def ordered(led, save: Path) -> None:
+    """An order of 500 factories of rifles acked two months before the save's month, the
+    model's own limit of 45 days for an order to take effect, and the log at the save's day:
+    the save shows the order not in effect, which is an alert."""
+    with save.open("rb") as handle:
+        dated = re.search(rb'date="?(\d+)\.(\d+)\.(\d+)', handle.read(4096))
+    year, month, day = (int(n) for n in dated.groups())
+    months = year * 12 + month - 1 - 2
+    _sent(led.run_dir, 100.0, "a1", "infantry_equipment", 500, 30)
+    led.feed([_line(f"{months // 12:04d}-{months % 12 + 1:02d}-01",
+                    f"mb|ack|tag={led.tag}|seq=1|op=21|a0=30|a1=500|a2=0|a3=0|ok=1")])
+    led.read_orders()
+    assert led.tool({"order_days": 45})[0]
+    led.feed([_line(f"{year:04d}-{month:02d}-{day:02d}", f"state|tag={led.tag}")])
 
 
 @pytest.mark.parametrize("save", real_saves(), ids=lambda p: p.stem)
@@ -119,13 +140,20 @@ def test_973_the_month_the_ledger_keeps_is_the_same(save, tmp_path, monkeypatch)
         sight = SimpleNamespace(watch=watch)
         taken = Ledger(tag, runs[1], save_fn=lambda: save,
                        held_fn=lambda sight=sight, tag=tag: prod_ledger.watched(sight, tag))
+        ordered(own, save)
+        ordered(taken, save)
         before = len(reads)
-        looked(own)
+        alerts = looked(own)
         assert len(reads) == before + 1
-        looked(taken)
+        again = looked(taken)
         assert len(reads) == before + 1, "the ledger read the save itself beside a watch that holds it"
         assert own.months and own.months == taken.months, (save.name, tag)
-        files = [(run / prod_ledger.LEDGER_FILE).read_bytes() for run in runs]
-        assert files[0] == files[1], (save.name, tag)
+        assert alerts == again and len(alerts) == 1 and "is not in effect" in alerts[0].text, (save.name, tag)
+        assert own.judge() == taken.judge(), (save.name, tag)
+        # the files the two ledgers wrote, but for the wall clock times of the log's dates
+        files = [json.loads((run / prod_ledger.LEDGER_FILE).read_text(encoding="utf-8")) for run in runs]
+        for kept in files:
+            assert kept.pop("stamps", None) is not None
+        assert files[0] == files[1] and files[0]["months"], (save.name, tag)
         industry_save._CACHE.clear()
         saveindex.forget()

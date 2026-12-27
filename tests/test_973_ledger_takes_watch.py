@@ -24,7 +24,7 @@ from hoi4_harness.adapters import savegame as sg
 from hoi4_harness.adapters import saveindex
 from hoi4_harness.prod_ledger import Ledger
 from hoi4_harness.world_public import WorldWatch
-from test_570_production_ledger import _line, _sent
+from test_570_production_ledger import R9_SAVE, _line, _sent
 from test_world_file import game as world_game
 from test_world_file import new_save
 from test_world_full import full_save
@@ -181,14 +181,14 @@ def test_973_the_watch_gives_out_a_context_of_the_save_it_holds(game):
 
 # --- the same month and the same alerts -----------------------------------------------------------
 
-def ordered(led, tmp_path):
-    """An order of 20 factories of rifles acked on 1936-01-05, and the model's own limit of 45
-    days for an order to take effect."""
-    _sent(led.run_dir, 100.0, "a1", "infantry_equipment", 20, 30)
-    led.feed([_line("1936-01-05", f"mb|ack|tag={led.tag}|seq=1|op=21|a0=30|a1=20|a2=0|a3=0|ok=1")])
+def ordered(led, tmp_path, ack="1936-01-05", day="1936-03-01", factories=20):
+    """An order of rifle factories acked on ``ack``, the model's own limit of 45 days for an
+    order to take effect, and the log at ``day``."""
+    _sent(led.run_dir, 100.0, "a1", "infantry_equipment", factories, 30)
+    led.feed([_line(ack, f"mb|ack|tag={led.tag}|seq=1|op=21|a0=30|a1={factories}|a2=0|a3=0|ok=1")])
     led.read_orders()
     assert led.tool({"order_days": 45})[0]
-    led.feed([_line("1936-03-01", f"state|tag={led.tag}")])
+    led.feed([_line(day, f"state|tag={led.tag}")])
 
 
 def test_973_the_month_and_the_alerts_are_those_of_the_ledgers_own_read(game, tmp_path, monkeypatch):
@@ -205,6 +205,32 @@ def test_973_the_month_and_the_alerts_are_those_of_the_ledgers_own_read(game, tm
     assert own.months == taken.months and own.months[MARCH]["save"]["totals"]["military"]["active"] == 3
     assert alerts == again and [a.kind for a in alerts] == ["production"]
     assert len(alerts) == 1 and "not in effect 55 days later" in alerts[0].text
+    assert own.judge() == taken.judge()
+
+
+def test_973_the_same_month_on_the_fixture_save_of_rehearsal_9(tmp_path, monkeypatch):
+    # fixtures/r9_autosave: rehearsal 9's 1941-11-01 save, cut to GER's production and designs
+    save = tmp_path / "autosave.hoi4"
+    save.write_bytes(R9_SAVE.read_bytes())
+    data = save.read_bytes()
+    text = data.decode("utf-8")                  # as the watch decodes it: CRLF kept
+    saveindex.adopt(text, data, crlf=False, multibyte=True)
+    stat = save.stat()
+    mark = (str(save), stat.st_mtime, stat.st_size)
+    ctx = hooks.ViewContext(tag="GER", save_path=save, save_key=mark)
+    ctx._text = text
+    watch = SimpleNamespace(polling=True, me="GER", save_key=mark, save_dir=tmp_path, context=lambda: ctx)
+    counts = Counts(monkeypatch)
+    own = ledger(tmp_path, None, tag="GER", folder=tmp_path)
+    own.save_fn = lambda: save
+    taken = ledger(tmp_path, watch, tag="GER")
+    taken.save_fn = lambda: save
+    for led in (own, taken):
+        ordered(led, tmp_path, ack="1941-09-03", day="1941-11-01", factories=500)
+    alerts, again = look(own), look(taken)
+    assert counts.own == 1 and len(counts.seen) == 2
+    assert own.months == taken.months and own.months["1941-11"]["save"]["families"]
+    assert alerts == again and len(alerts) == 1 and "not in effect 59 days later" in alerts[0].text
     assert own.judge() == taken.judge()
 
 
