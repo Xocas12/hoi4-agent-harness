@@ -57,7 +57,6 @@ run yet.
 | Item | Owner |
 |---|---|
 | Where a nuke landed, on whom, what it destroyed (`on_nuke_drop` logs only the dropper: `mod/.../llm_bridge_on_actions.txt:360`, `perception.py:938`) | nukes agent (#818, PR #821) |
-| State modifiers on individual states, own and foreign (no reader today: `world_public.py:445` keeps owner and controller only) | state-modifiers agent |
 | Save reader speed (`adapters/savegame.py`, `world_public.py`, `world_full.py`, `WorldFile` build/render) | save-reader agent |
 | Chat reply speed | chat agent (#816, PR #820) |
 | Responder startup speed | startup agent |
@@ -86,7 +85,7 @@ run yet.
 | A17 | Idle civilian factories (`free_civilian_factories`) | live | wake | state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line "civilian factories free N" (#831) | covered |
 | A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
 | A19 | Idle dockyards (`free_naval_dockyards`) | live | wake | state line `avail_doc`; as A18 | covered |
-| A20 | Advisor or law can be picked (`pick_new_idea`) | none | none | hireable advisors are a count only (`modcontext/prompt.py:102`) | gap |
+| A20 | Advisor or law can be picked (`pick_new_idea`) | live | note | `picks.py`: per-country probe written at install, daily; chat note "you can now take: ..." when a pick becomes available and affordable | partial: a note, not a wake |
 | A21 | A war goal is available (`available_wargoal`) | save | pull | `diplomacy_claims.py` | partial |
 | A22 | An enemy justifies against us (`enemy_generate_wargoal`) | live | wake | evt 22, `perception._event` | covered |
 | A23 | A faction member is being justified against (`faction_generate_wargoal`) | live | none | evt 22 woken only when we are a side (`perception.py:946`) | gap |
@@ -199,7 +198,7 @@ run yet.
 | D1 | Owner and controller of any state | live | pull | `ctl` lines, `look view=now id=map`, `world_sight` | covered |
 | D2 | Terrain per province | files | pull | `mapdata`, `look view=state` | covered |
 | D3 | Rivers and strait crossings | files | pull | `rivers.py` in `odds` only | partial |
-| D4 | State modifiers (own states) | none | none | - | elsewhere |
+| D4 | State modifiers (own states) | save | push | `state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line "State modifiers since the previous save" (own and border states, every prompt) | partial: from the save, up to a month old (#824) |
 | D5 | State category, building slots (own) | save | pull | `production._state_line` | partial |
 | D6 | Cores and claims | save | pull | `diplomacy_claims.py` | partial |
 | D7 | Demilitarised zone | none | none | - | gap |
@@ -227,7 +226,7 @@ run yet.
 | E2 | Building levels: factories, dockyards, infra, air base, AA, radar, hub, rail, port, forts | live | pull | sights `civ` ... `port` | covered |
 | E3 | Bombing damage to those buildings (damaged levels) | live | pull | sights `civ_d` ... `radar_d` (`damaged_building_level@`), `world_sight._state_row` `damaged` | covered (#829) |
 | E4 | Fallout and nuke damage | none | none | - | elsewhere (nukes) |
-| E5 | State modifiers | none | none | - | elsewhere (state modifiers) |
+| E5 | State modifiers | save | pull | `state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line | partial: from the save, up to a month old (#824) |
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
 | E8 | State category and building slots of a foreign state | none | none | - | gap |
@@ -247,8 +246,8 @@ run yet.
 | F2 | Own divisions weak or low org now | live | pull | sights `own_weak`, `own_org` | covered |
 | F3 | Training and deployment queue | save | pull | `training_view.py` | partial |
 | F4 | Armies, army groups, commanders, orders | save | pull | `armies_view.py` | partial |
-| F5 | Planning bonus per army | none | none | `avg_unit_planning_ratio` (unit leader scope) | gap |
-| F6 | Average entrenchment, combat progress, acclimatisation per army | none | none | `avg_unit_entrenchment_ratio`, `avg_combat_status`, `avg_units_acclimation@` | gap |
+| F5 | Planning bonus per army | live | push | `army_cards.py`: mod `llm_bridge_armies_live.txt` (on_daily, every army leader) -> view `army_cards`; the war block of every prompt names each army in combat with its planning | covered (live check open, #838) |
+| F6 | Average entrenchment, combat progress, acclimatisation per army | live | push | `army_cards.py` as F5: entrenchment, combat progress (attack/defence), acclimatisation in view `army_cards`; entrenchment and combat progress in the war block | covered (live check open, #838) |
 | F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: monthly |
 | F8 | Battles in progress | save | pull | `battles.py` | partial: monthly |
 | F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial |
@@ -275,22 +274,22 @@ run yet.
 |---|---|---|---|---|---|
 | G1 | Ruling party, popularities, elections | save | pull | `world_full.read_politics` | partial |
 | G2 | Laws in force | save | pull | `read_politics` | partial |
-| G3 | Laws that can be taken, with costs | files | none | refusals at order time only | gap |
+| G3 | Laws that can be taken, with costs | live | pull | `picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs | covered (live check open, #851; costs are base costs, no cost_factor) |
 | G4 | Advisors hired, with traits | save | pull | `leader_info.py` | partial |
-| G5 | Advisors that can be hired, with costs | files | none | count only | gap |
+| G5 | Advisors that can be hired, with costs | live | pull | `picks.py` view `picks`: advisors by slot with cost, traits and state | covered (live check open, #851; costs are base costs, no cost_factor) |
 | G6 | National spirits, effects, days left | save | pull | `spirits.py` | partial |
 | G7 | Country leader and traits | save | pull | `leader_info.py` | partial |
 | G8 | Balance of power value, range, trend | live | wake | probe, `dlc_page` | covered |
-| G9 | Country modifier totals (tooltip sums) | none | none | - | gap |
+| G9 | Country modifier totals (tooltip sums) | live | pull | `country_screens.py`: mod `llm_bridge_screens_live.txt` (`modifier@` by category, daily) -> view `modifiers` | covered (live check open, #847) |
 | G10 | Focus current, progress, days left | live | push | probe, `decisions.py:847` | partial: no text test |
 | G11 | Focus tree, exclusives, bypass, rewards | files | pull | `focus_info.py`, `focus_bypass.py` | covered |
 | G12 | Continuous focuses | live | pull | surface probe | partial: no text test |
 | G13 | Decisions available now with cost | live | pull | `surface_page.py` | covered |
 | G14 | Timed decisions and missions, days left | save | wake | `missions.py`, `dlc_page` | partial |
 | G15 | Research slots and progress | live | push | probe, `rslots` | covered |
-| G16 | Research days left | none | none | points only | gap |
+| G16 | Research days left | save | push | `country_screens.py` view `research_slots`; brief line with days left per slot | partial: from the save, an estimate at the save's points a day |
 | G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py`, `read_doctrines` | partial |
-| G18 | Officer corps spirits | none | none | - | gap |
+| G18 | Officer corps spirits | live | pull | `country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks` | partial: doctrines and mastery from the save |
 | G19 | Generals and admirals with traits | save | pull | `officer_view.py` | partial |
 | G20 | Production lines, efficiency, output, licences | save | pull | `production.py` | partial |
 | G21 | Stockpile and equipment needed | live | push | weekly `equip` | covered |
@@ -309,7 +308,7 @@ run yet.
 | G34 | Justification days left | none | none | not in the save | gap |
 | G35 | Puppets, autonomy | live | wake | `dlc` autonomy | covered |
 | G36 | Collaboration government | save | pull | `dlc/occupation.md` | partial |
-| G37 | Attaches sent and received | none | none | - | gap |
+| G37 | Attaches sent and received | live | note | `country_screens.py`: `has_attache_from` both ways, daily -> view `attaches`; a chat note when one arrives or goes | covered (live check open, #847) |
 | G38 | Wars, participants | live | push | war ledger | covered |
 | G39 | War score and its parts | save | pull | `world_full._war_item` | partial |
 | G40 | Surrender progress, own and enemies | live | push | `surr`, INDEX strip | covered |
@@ -344,16 +343,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 18 | 33 | 16 | 0 |
+| A Alert strip | 67 | 18 | 34 | 15 | 0 |
 | B Notifications | 30 | 20 | 9 | 0 | 1 |
 | C Top bar | 17 | 12 | 3 | 2 | 0 |
-| D Map, own | 22 | 8 | 10 | 3 | 1 |
-| E Foreign states | 15 | 9 | 2 | 2 | 2 |
-| F Units, air, navy, logistics | 25 | 2 | 19 | 4 | 0 |
-| G Screens | 49 | 13 | 29 | 7 | 0 |
-| **All** | **225** | **82** | **105** | **34** | **4** |
+| D Map, own | 22 | 8 | 11 | 3 | 0 |
+| E Foreign states | 15 | 9 | 3 | 2 | 1 |
+| F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
+| G Screens | 49 | 17 | 31 | 1 | 0 |
+| **All** | **225** | **88** | **110** | **25** | **2** |
 
-Sensed at all: 194 of 225. Reaching the model at all: 190. Pushed or waking: 97.
+Sensed at all: 203 of 225. Reaching the model at all: 201. Pushed or waking: 101.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

@@ -206,11 +206,14 @@
   {
    "id": "A20",
    "item": "Advisor or law can be picked (`pick_new_idea`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "hireable advisors are a count only (`modcontext/prompt.py:102`)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`picks.py`: per-country probe written at install, daily; chat note \"you can now take: ...\" when a pick becomes available and affordable",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_chat_hears_what_has_become_possible_to_take"
+   ],
+   "untested": "the note does not wake the model as the alert icon would catch a player's eye"
   },
   {
    "id": "A21",
@@ -1259,11 +1262,15 @@
   {
    "id": "D4",
    "item": "State modifiers (own states)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`state_modifiers.py`: view `state` (name, effects, days left, scope) and the brief line \"State modifiers since the previous save\" (own and border states, every prompt)",
+   "tests": [
+    "tests/test_824_model_text.py::test_824_view_state_text_names_the_modifier_its_effects_scope_and_days",
+    "tests/test_824_model_text.py::test_824_the_brief_line_names_state_change_and_modifier"
+   ],
+   "untested": "read from the newest save where a player hovers the live state"
   },
   {
    "id": "D5",
@@ -1496,11 +1503,15 @@
   {
    "id": "E5",
    "item": "State modifiers",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "elsewhere",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`state_modifiers.py`: view `state` for any state (dynamic and scripted modifiers; another country's resistance and intel networks hidden); border states in the brief line",
+   "tests": [
+    "tests/test_824_model_text.py::test_824_view_state_text_names_the_modifier_its_effects_scope_and_days",
+    "tests/test_824_model_text.py::test_824_view_state_text_keeps_other_countries_occupation_and_networks_hidden"
+   ],
+   "untested": "read from the newest save where a player hovers the live state"
   },
   {
    "id": "E6",
@@ -1651,20 +1662,27 @@
   {
    "id": "F5",
    "item": "Planning bonus per army",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`avg_unit_planning_ratio` (unit leader scope)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`army_cards.py`: mod `llm_bridge_armies_live.txt` (on_daily, every army leader) -> view `army_cards`; the war block of every prompt names each army in combat with its planning",
+   "tests": [
+    "tests/test_838_army_cards.py::test_838_the_view_joins_the_live_cards_with_the_saves_armies",
+    "tests/test_838_army_cards.py::test_838_the_war_block_of_every_prompt_names_the_armies_in_combat"
+   ]
   },
   {
    "id": "F6",
    "item": "Average entrenchment, combat progress, acclimatisation per army",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`avg_unit_entrenchment_ratio`, `avg_combat_status`, `avg_units_acclimation@`",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`army_cards.py` as F5: entrenchment, combat progress (attack/defence), acclimatisation in view `army_cards`; entrenchment and combat progress in the war block",
+   "tests": [
+    "tests/test_838_army_cards.py::test_838_the_reading_is_what_the_card_shows",
+    "tests/test_838_army_cards.py::test_838_the_view_joins_the_live_cards_with_the_saves_armies",
+    "tests/test_838_army_cards.py::test_838_the_war_block_of_every_prompt_names_the_armies_in_combat"
+   ]
   },
   {
    "id": "F7",
@@ -1884,11 +1902,13 @@
   {
    "id": "G3",
    "item": "Laws that can be taken, with costs",
-   "sensed": "files",
-   "reaches": "none",
-   "status": "gap",
-   "where": "refusals at order time only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`picks.py` view `picks`: every law by category with cost, effects, held / can take / not enough to pay / greyed out with what it needs",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ]
   },
   {
    "id": "G4",
@@ -1903,11 +1923,13 @@
   {
    "id": "G5",
    "item": "Advisors that can be hired, with costs",
-   "sensed": "files",
-   "reaches": "none",
-   "status": "gap",
-   "where": "count only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`picks.py` view `picks`: advisors by slot with cost, traits and state",
+   "tests": [
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ]
   },
   {
    "id": "G6",
@@ -1943,11 +1965,13 @@
   {
    "id": "G9",
    "item": "Country modifier totals (tooltip sums)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "covered",
+   "where": "`country_screens.py`: mod `llm_bridge_screens_live.txt` (`modifier@` by category, daily) -> view `modifiers`",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
+   ]
   },
   {
    "id": "G10",
@@ -2015,11 +2039,15 @@
   {
    "id": "G16",
    "item": "Research days left",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "points only",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_screens.py` view `research_slots`; brief line with days left per slot",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_research_slots_with_days_left",
+    "tests/test_847_country_screens.py::test_847_the_brief_carries_the_research_slots_and_the_experience"
+   ],
+   "untested": "days left are estimated from the save's points_factor, not the game's own number"
   },
   {
    "id": "G17",
@@ -2034,11 +2062,15 @@
   {
    "id": "G18",
    "item": "Officer corps spirits",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks`",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
+    "tests/test_851_picks.py::test_851_the_view_lists_each_category_and_slot_with_cost_effects_and_state"
+   ],
+   "untested": "doctrines and mastery are read from the save"
   },
   {
    "id": "G19",
@@ -2228,11 +2260,13 @@
   {
    "id": "G37",
    "item": "Attaches sent and received",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "covered",
+   "where": "`country_screens.py`: `has_attache_from` both ways, daily -> view `attaches`; a chat note when one arrives or goes",
+   "tests": [
+    "tests/test_847_country_screens.py::test_847_attaches_sent_and_received_and_a_note_when_they_change"
+   ]
   },
   {
    "id": "G38",
