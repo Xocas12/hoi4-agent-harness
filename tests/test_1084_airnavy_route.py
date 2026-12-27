@@ -302,3 +302,14 @@ def test_1084_a_real_1942_save_reads_germanys_wings_and_task_forces():
     assert len(w.wings) >= 5 and len(w.task_forces) >= 5
     assert all(x.base in w.usable_bases for x in w.wings.values())
     assert w.task_forces[7156].fleet == 7157
+
+
+def test_1084_a_region_order_is_followed_by_the_mission_it_resets():
+    """P1b: EnableMission applied the region and reset the wing's mission to 0. Until that is
+    understood, the route posts SetMission with the wing's mission right after it."""
+    mod = []
+    r, ch = route([save(mission=4), save(mission=4, region=8)], mod)
+    got = r({"name": "wing_order", "arguments": {"action": "region", "wing": 28, "region": 8}})
+    assert got.ok, got.text
+    assert [x.ctor_rva for x in ch.recipes][:2] == [0x19d7ff0, 0x19d8150]
+    assert "the mission was set again after the region" in got.text

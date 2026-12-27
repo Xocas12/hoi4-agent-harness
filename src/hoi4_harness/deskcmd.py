@@ -916,6 +916,38 @@ class AirNavyRoute(_Route):
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{plan.command}: {type(exc).__name__}: {exc}") from exc
 
+    #: P1b (#1058): CStratAirEnableMissionCommand applied the region and reset the wing's mission
+    #: to 0. Until that is understood it is always followed by SetMission with the mission each
+    #: wing had (or the LLM's own mission claim).
+    ENABLE, SET_MISSION = "CStratAirEnableMissionCommand", "CStratAirSetMissionCommand"
+
+    def _follow(self, channel, command: str, values: dict, world) -> str:
+        """After an EnableMission: SetMission again for each mission its wings fly; what it says."""
+        from . import airnavy_cmd as anc
+
+        if command != self.ENABLE:
+            return ""
+        by_mission: dict[int, list[int]] = {}
+        for ident in values.get("wing_id") or []:
+            claim = self.book.claims.get(("wing", ident, "mission"))
+            mission = claim.values.get("mission") if claim else getattr(world.wings.get(ident),
+                                                                         "mission", 0)
+            if mission:
+                by_mission.setdefault(int(mission), []).append(ident)
+        if not by_mission:
+            return ""
+        done = 0
+        for mission, ids in sorted(by_mission.items()):
+            plan = anc.Plan(self.SET_MISSION, {"wing_type": [anc.WING_TYPE] * len(ids),
+                                               "wing_id": ids, "mission": mission}, "")
+            try:
+                ack = self._send(channel, plan)
+            except NotNow:
+                continue
+            done += bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
+        return ("; the mission was set again after the region (it resets it)" if done == len(by_mission)
+                else "; the mission could not be set again after the region: check the wings")
+
     def __call__(self, order: dict, rule: str | None = None):
         from . import airnavy_cmd as anc
         from .baked import Delivered
@@ -956,15 +988,15 @@ class AirNavyRoute(_Route):
         if not ack.posted:
             return Delivered("live", False, guard=True,
                              text=f"{name} {plan.what} refused by the game's own check")
-        steered = ""
+        steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:
                 got = self.mod(plan.steer, rule)
-                steered = ("; the AI is steered the same way (" + plan.steer["name"] + ")"
-                           if getattr(got, "ok", False) else
-                           f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
+                steered += ("; the AI is steered the same way (" + plan.steer["name"] + ")"
+                            if getattr(got, "ok", False) else
+                            f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
             except Exception as exc:  # noqa: BLE001 - the order stands without it
-                steered = f"; the agreeing steering failed ({type(exc).__name__})"
+                steered += f"; the agreeing steering failed ({type(exc).__name__})"
         self.book.claim(plan, world.hour)
         after = self._after(channel, plan)
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
@@ -1006,8 +1038,9 @@ class AirNavyRoute(_Route):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
+                follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
                 out.append(f"{claim.what}: undone by the AI ({claim.undone} of {anc.MAX_UNDONE}), "
-                           + ("posted again" if ok else "could not be posted again"))
+                           + ("posted again" if ok else "could not be posted again") + follow)
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")
         except Exception as exc:  # noqa: BLE001 - a pass must never stop the tick
