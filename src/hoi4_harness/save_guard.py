@@ -264,7 +264,8 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
     path to read it from; else the rest runs on a thread and the path is None."""
     autosave = Path(autosave) if autosave else _CONFIG["autosave"]
     person = _CONFIG["person"] if person is None else bool(person)
-    if autosave is None or not person:
+    # no saves folder yet: no autosave of the person's to lose (and nowhere for the lock)
+    if autosave is None or not person or not autosave.parent.is_dir():
         if not wait or autosave is None:
             return Saved(post(), None)
         before = _stamp(autosave)

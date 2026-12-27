@@ -208,6 +208,12 @@ def test_1090_a_lock_left_by_a_dead_process_is_taken_over(tmp_path, monkeypatch)
     assert saved.path is not None and not (auto.parent / G.LOCK_NAME).exists()
 
 
+def test_1090_no_saves_folder_yet_posts_straight_through(tmp_path):
+    auto = tmp_path / "user" / "save games" / "autosave.hoi4"
+    saved = G.guarded(lambda: True, autosave=auto, person=True, wait=False, **_fast())
+    assert saved.ack is True and not auto.parent.exists()
+
+
 def test_1090_nobody_playing_posts_straight_through(tmp_path):
     auto = _person_save(tmp_path)
     saved = G.guarded(_game(auto), autosave=auto, person=False, **_fast())
