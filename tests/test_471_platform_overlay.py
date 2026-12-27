@@ -505,27 +505,28 @@ print("hidden behind another program")
 backend.activate(window)
 assert wait(lambda: backend.foreground() == window)
 ticks()
-assert overlay.visible and not overlay.typing
+assert overlay.visible and not overlay.keys.typing
 # The person's Ctrl+Enter. No key is sent, even to this test server (#568: nothing in the
 # repository can send one): the backend's reading of the keyboard is stood in for.
 read_keys = backend.chat_key
 backend.chat_key = lambda: True
+overlay.poll_key()                          # the chat key's own poll (#1014)
 ticks(1)
 backend.chat_key = read_keys
 assert not backend.chat_key()               # and the real keyboard of the test server is idle
-assert overlay.typing and not overlay.folded
+assert overlay.keys.typing and not overlay.folded
 assert wait(lambda: overlay.root.update() or overlay.root.focus_get() is not None), "no keyboard focus"
 print("ctrl+enter opened the panel for typing")
-overlay.back_to_game()                      # sending a line gives the keyboard back
-assert wait(lambda: backend.foreground() == window) and not overlay.typing
+overlay.escape()                            # Esc (like sending a line) gives the keyboard back
+assert wait(lambda: backend.foreground() == window) and not overlay.keys.typing
 
 overlay.open_for_typing()                   # typing, and the person switches to another program
 ticks(1)
-assert overlay.typing and overlay.visible
+assert overlay.keys.typing and overlay.visible
 backend.activate(elsewhere)
 assert wait(lambda: backend.foreground() == elsewhere)
 ticks()
-assert not overlay.typing and not overlay.visible, "the panel stayed over another program"
+assert not overlay.keys.typing and not overlay.visible, "the panel stayed over another program"
 print("OK")
 """
 
