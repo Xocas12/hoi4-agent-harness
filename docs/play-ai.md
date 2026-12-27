@@ -71,6 +71,8 @@ hoi4-harness play-ai --new                          # a new game: fresh plans, l
 hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
 hoi4-harness play-ai --continue-save                # the game loads its Continue save by itself
 hoi4-harness play-ai --control general              # how much the AI takes over from the game's AI
+hoi4-harness play-ai --control commander            # all of it, unit micro too (default: commander,micro=ai)
+hoi4-harness play-ai --no-command-dll               # the mod route only (default: the DLL is built and loaded)
 hoi4-harness play-ai --talk quiet                   # how much the AIs say on their own (quiet, normal, chatty)
 hoi4-harness play-ai --spectate                     # also see what the AIs say to each other
 hoi4-harness play-ai --vanilla                      # vanilla plus the AI mod, not your playset
@@ -126,10 +128,18 @@ hoi4-harness play-ai --no-person --ai GER,SOV --command-dll     # only LLM count
 hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehearsal: HAI is nobody
 ```
 
-- `--command-dll [PATH]` loads `llmb_cmd.dll` into the game this session starts (a built one, or
-  with no value one built for your game under the sessions folder; that needs clang). The
-  environment variable `HOI4_COMMAND_DLL` (a path, or `build`) does the same. With neither,
-  nothing here happens.
+- The command DLL is on by default (#1046): on Windows, when play-ai launches the game, it builds
+  `llmb_cmd.dll` for your game under the sessions folder (about 10 s, while the countries plan, so
+  it adds no start-up time) and reuses it until the game or the DLL's source changes. The compiler
+  is clang from llvm-mingw: `LLMB_CC` names it, else clang on PATH, else a common unpacked install
+  (`llvm-mingw*` under the system drive, its `tools`, `dev` or `dev/tools` folders, your home
+  folder, `%LOCALAPPDATA%/Programs`, scoop, or MSYS2's clang64 and ucrt64). With no compiler, or
+  a build that fails, the game still starts on the mod route and one line says what is lost (the
+  clock hold, unit orders, the command routes) and how to fix it.
+- `--command-dll PATH` loads a built one instead; `HOI4_COMMAND_DLL` (a path, or `build`) does the
+  same. `--no-command-dll` or `HOI4_COMMAND_DLL=off` turns it off. On Linux and macOS, and with
+  `--no-launch`, nothing is built unless asked, as before. No route marked unproven is turned on
+  by this: those still need `unproven=` in `--control`.
 - `--command-route production` also has the LLM's production answers edit the country's
   production lines through that DLL, beside the mod's minimum ([llm-decisions.md](llm-decisions.md)).
   It does not depend on who owns the clock. It asks the game for an autosave when a production

@@ -3,7 +3,8 @@
     python mod/command_dll/build.py --exe "<install>/hoi4.exe" --out <dir> [--cc <clang>]
 
 Generates signatures.h from the executable (read-only), then compiles the free-standing DLL. The
-compiler is found from --cc, $LLMB_CC, or clang on PATH. Nothing is written to the game install.
+compiler is found from --cc, $LLMB_CC, clang on PATH, or a common unpacked install (llvm-mingw
+or MSYS2, :func:`common_installs`). Nothing is written to the game install.
 """
 
 from __future__ import annotations
@@ -18,11 +19,48 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def find_cc(explicit: str | None) -> str:
-    for cand in (explicit, os.environ.get("LLMB_CC"), "clang"):
+def common_installs(environ=None) -> list[Path]:
+    """clang.exe where llvm-mingw or MSYS2 is commonly unpacked and not put on PATH, newest
+    llvm-mingw release first: ``llvm-mingw*/bin`` under the system drive, its ``tools``, ``dev``
+    and ``dev/tools`` folders, the home folder, its ``tools``, ``%LOCALAPPDATA%/Programs`` and
+    scoop; MSYS2's clang64 and ucrt64. Windows only (elsewhere clang is on PATH or named)."""
+    environ = os.environ if environ is None else environ
+    if os.name != "nt":
+        return []
+    drive = Path((environ.get("SystemDrive") or "C:") + "/")
+    home = Path(environ.get("USERPROFILE") or Path.home())
+    bases = [drive, drive / "tools", drive / "dev", drive / "dev" / "tools", home, home / "tools"]
+    if environ.get("LOCALAPPDATA"):
+        bases.append(Path(environ["LOCALAPPDATA"]) / "Programs")
+    found: list[Path] = []
+    for base in bases:
+        try:
+            found += sorted(base.glob("llvm-mingw*/bin/clang.exe"), reverse=True)
+        except OSError:
+            continue
+    for fixed in (home / "scoop" / "apps" / "llvm-mingw" / "current" / "bin" / "clang.exe",
+                  drive / "msys64" / "clang64" / "bin" / "clang.exe",
+                  drive / "msys64" / "ucrt64" / "bin" / "clang.exe"):
+        if fixed.is_file():
+            found.append(fixed)
+    return [p for p in found if p.is_file()]
+
+
+def locate_cc(explicit: str | None = None, environ=None) -> str | None:
+    """The compiler: --cc, $LLMB_CC, clang on PATH, then :func:`common_installs`; None if none."""
+    environ = os.environ if environ is None else environ
+    for cand in (explicit, environ.get("LLMB_CC"), "clang"):
         if cand and shutil.which(cand):
             return shutil.which(cand)
-    raise SystemExit("no C compiler found (pass --cc, set LLMB_CC, or put clang on PATH)")
+    found = common_installs(environ)
+    return str(found[0]) if found else None
+
+
+def find_cc(explicit: str | None) -> str:
+    cc = locate_cc(explicit)
+    if cc is None:
+        raise SystemExit("no C compiler found (pass --cc, set LLMB_CC, or put clang on PATH)")
+    return cc
 
 
 # The warnings the DLL is held to (#709, #685): CI builds it with these and -Werror.
