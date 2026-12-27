@@ -60,6 +60,7 @@ PLUGINS: tuple[str, ...] = (
     "officer_view",
     "tech_view",
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
+    "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
 )
 
 

@@ -1,0 +1,540 @@
+"""What the country can pick on the politics and officer-corps screens, live (view ``picks``, #851):
+the laws of each law category, the advisors of each slot, and the officer-corps spirits, each with
+its cost, what it does, and whether the game would let the country take it now.
+
+A player sees on the politics screen every law of each category the country may have, the one in
+force, and the others greyed out with the reason when their ``available`` fails; each advisor slot
+with the candidates the country may see, their cost and traits; and in the officer corps the
+spirits with their experience cost. The alert strip shows ``pick_new_idea`` when something can be
+taken (rows A20, G3, G5, G18). Before this the model had a count of advisor candidates and learnt
+that a law was not available from a refusal after it ordered it.
+
+Where it comes from:
+
+* the catalog (game files): every law (an idea in a ``common/ideas`` category with ``law = yes``),
+  every advisor role (``common/characters``, read as politics_live reads it) and every officer-corps
+  spirit (an idea in a category whose ``common/idea_tags`` type is army_spirit, navy_spirit or
+  air_spirit), with its ``allowed``, ``visible`` and ``available`` blocks and its cost (the idea's
+  ``cost``, else its category's in ``common/idea_tags``, else the group that holds its slot);
+* live, once a game day: the mod effect this module writes with the plan at install
+  (``llmb_<TAG>_picks.txt``, ``@hooks.mod_files``) runs, in the country, each item's own
+  ``allowed`` and ``visible`` blocks and logs it only when both hold (what the screen draws),
+  with ``s=2`` held, ``s=1`` its ``available`` holds, ``s=0`` drawn but greyed.
+  The end line carries the political power and the three experience pools, so the view can say
+  what the country can afford. An item whose conditions read the character itself, FROM or PREV,
+  or script the game's documentation does not list, has no probe and is not shown.
+
+The costs are the definitions' base costs: modifiers that change a category's cost (the tooltip's
+``<category>_cost_factor``) are not applied.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass, field
+
+from . import hooks
+from . import savescan as SC
+
+SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
+_WORD = re.compile(r"^[A-Za-z0-9_]+$")
+#: Kinds as the lines carry them.
+KINDS = {"l": "law", "a": "advisor", "s": "spirit"}
+
+
+@dataclass
+class Pick:
+    kind: str                  # l, a, s
+    id: str                    # the idea (law, spirit) or the advisor's idea token
+    group: str                 # law category, advisor slot, spirit category
+    cost: float | None
+    currency: str              # pp, army_xp, navy_xp, air_xp
+    conditions: dict = field(default_factory=dict)
+    character: str = ""
+
+
+# --- the catalog ------------------------------------------------------------------------------------
+
+
+def _idea_tags(index) -> tuple[dict[str, dict], dict[str, float]]:
+    """(category -> {type, cost}, slot -> the cost of the group that lists it)."""
+    from .modcontext import script as S
+
+    cats: dict[str, dict] = {}
+    slot_cost: dict[str, float] = {}
+    for path in index.playset.layered("common/idea_tags"):
+        for key, _op, body in S.parse(path.read_text(encoding="utf-8-sig", errors="replace")):
+            if key != "idea_categories" or not isinstance(body, list):
+                continue
+            for cat, _o, spec in body:
+                if not cat or not isinstance(spec, list):
+                    continue
+                cost = S.number(S.text(spec, "cost"))
+                cats[cat] = {"type": S.text(spec, "type"), "cost": cost}
+                for k, _o2, v in spec:
+                    if k == "slot" and isinstance(v, str) and cost is not None:
+                        slot_cost[v] = cost
+    return cats, slot_cost
+
+
+def _ideas(index, cats: dict[str, dict], slot_cost: dict[str, float]) -> list[Pick]:
+    from .modcontext import script as S
+
+    out: dict[str, Pick] = {}
+    for path in index.playset.layered("common/ideas"):
+        for key, _op, body in S.parse(path.read_text(encoding="utf-8-sig", errors="replace")):
+            if key != "ideas" or not isinstance(body, list):
+                continue
+            for cat, _o, spec in body:
+                if not cat or not isinstance(spec, list):
+                    continue
+                law = S.text(spec, "law") == "yes"
+                kind = (cats.get(cat) or {}).get("type")
+                if not law and kind not in SPIRIT_TYPES:
+                    continue
+                for ident, _o2, idea in spec:
+                    if not ident or not isinstance(idea, list) or not _WORD.match(ident):
+                        continue
+                    cost = S.number(S.text(idea, "cost"))
+                    if cost is None:
+                        cost = (cats.get(cat) or {}).get("cost")
+                    if cost is None:
+                        cost = slot_cost.get(cat)
+                    currency = "pp" if law else kind.replace("_spirit", "_xp")
+                    out[ident] = Pick("l" if law else "s", ident, cat, cost, currency,
+                                      {k: S.block(idea, k) or []
+                                       for k in ("allowed", "visible", "available")})
+    return list(out.values())
+
+
+def _advisors(index) -> list[Pick]:
+    from .adapters.console import default_advisor_cost
+    from .politics_live import _advisor_map, _role_conditions
+
+    roles, _tokens = _advisor_map(index)
+    conditions = _role_conditions(index)
+    default: dict = {}
+    out = []
+    for char in sorted(roles):
+        for r in roles[char]:
+            if not r.token or not r.slot or not _WORD.match(r.token):
+                continue
+            if r.cost is None and r.slot not in default:
+                default[r.slot] = default_advisor_cost(index, r.slot)
+            cost = r.cost if r.cost is not None else default[r.slot]
+            out.append(Pick("a", r.token, r.slot, cost, "pp",
+                            conditions.get((char, r.slot, r.token)) or {}, character=char))
+    return out
+
+
+def catalog(index) -> list[Pick]:
+    cats, slot_cost = _idea_tags(index)
+    return _ideas(index, cats, slot_cost) + _advisors(index)
+
+
+# --- the mod ----------------------------------------------------------------------------------------
+
+
+def _refusal(p: Pick) -> str:
+    from .modcontext import script as S
+    from .policy_effects import _UNSCOPED, CHARACTER_TRIGGERS
+
+    blocks = [p.conditions.get(k) or [] for k in ("allowed", "visible", "available")]
+    if any(S.mentions(b, _UNSCOPED) for b in blocks):
+        return "its conditions read FROM/PREV"
+    if any(S.mentions(b, CHARACTER_TRIGGERS) for b in blocks):
+        return "its conditions test the character itself"
+    return ""
+
+
+def _probe(p: Pick) -> list[str]:
+    from .modcontext import script as S
+
+    drawn = " ".join(S.inline(p.conditions.get(k) or []) for k in ("allowed", "visible")).strip()
+    available = S.inline(p.conditions.get("available") or []).strip()
+    line = f"LLMB|v5|pick|tag=[ROOT.GetTag]|k={p.kind}|id={p.id}"
+    return [f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}",
+            f'\t\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}|s=2" }}',
+            f'\t\telse_if = {{ limit = {{ {available or "always = yes"} }} log = "{line}|s=1" }}',
+            f'\t\telse = {{ log = "{line}|s=0" }}',
+            "\t\tadd_to_temp_variable = { llmb_pk_n = 1 }",
+            "\t}"]
+
+
+def effect_name(tag: str) -> str:
+    return f"llmb_{tag.upper()}_emit_picks"
+
+
+def effect_file(tag: str) -> str:
+    return f"common/scripted_effects/llmb_{tag.upper()}_picks.txt"
+
+
+def on_actions_file(tag: str) -> str:
+    return f"common/on_actions/llmb_{tag.upper()}_picks.txt"
+
+
+def _catalog_cached(index) -> list[Pick]:
+    return SC.cached(index, "picks_catalog", catalog)
+
+
+def _defined(index) -> set[str]:
+    """The scripted triggers and effects the playset defines (vanilla's ITA_is_italian_tag...): a
+    condition may call them, as the game's own files do."""
+    def build(index):
+        names: set[str] = set()
+        for folder in ("common/scripted_effects", "common/scripted_triggers"):
+            for path in index.playset.layered(folder):
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+                names.update(m.group(1) for m in re.finditer(r"(?m)^([A-Za-z_][\w.]*)\s*=\s*\{", text))
+        return names
+
+    return SC.cached(index, "picks_defined", build)
+
+
+def mod_texts(index, tag: str) -> dict[str, str]:
+    """The country's pick probe and the on_daily hook that runs it, written with the plan at install
+    (``@hooks.mod_files``): every law and officer-corps spirit, and the advisor roles whose
+    ``allowed`` block holds for ``tag`` (an advisor of another country is on no screen of its)."""
+    from . import mod_docs
+    from .modcontext import script as S
+
+    tag = tag.upper()
+    dlcs = getattr(getattr(index, "playset", None), "dlcs", None)
+    snapshot = mod_docs.load_snapshot()
+    defined = _defined(index)
+
+    def unknown(text: str) -> list[str]:
+        checker = mod_docs.Checker(snapshot, defined)
+        checker.file(effect_file(tag), f"llmb_probe = {{ {text} }}")
+        return sorted({k for _rel, k, _w in checker.missing})
+
+    body: list[str] = []
+    left_out: list[str] = []
+    for p in sorted(_catalog_cached(index), key=lambda x: (x.kind, x.group, x.id)):
+        allowed = S.tag_truth(p.conditions.get("allowed") or [], tag, dlcs)
+        # An advisor when its allowed block holds for the country outright (ModContext.advisors, the
+        # hire_advisor op's set), or may hold and the character is the country's by its id
+        # (ITA_is_italian_tag = yes): the game then runs the block. A law or spirit unless the
+        # block rules the country out.
+        if allowed is False or (p.kind == "a" and allowed is not True
+                                and not p.character.upper().startswith(f"{tag}_")):
+            continue
+        refused = _refusal(p)
+        if refused:
+            left_out.append(f"{p.id}: {refused}")
+            continue
+        lines = _probe(p)
+        words = unknown("\n".join(lines))
+        if words:
+            left_out.append(f"{p.id}: its conditions use {', '.join(words)}, which the game's "
+                            "documentation does not list")
+            continue
+        body += lines
+    head = [f"# GENERATED by hoi4-harness (hooks:picks) tag={tag}, from the playset's common/ideas,",
+            "# common/idea_tags and common/characters, at install. Do not edit by hand.",
+            "#",
+            "# What the politics and officer-corps screens draw for the country, once a game day (#851):",
+            "# every law, advisor role and officer-corps spirit whose own allowed and visible blocks",
+            "# hold, with s=2 held (has_idea), s=1 its available block holds, s=0 drawn but greyed out.",
+            "# The end line counts the pick lines (the reader keeps a run only when it saw all of them)",
+            "# and carries the political power and the three experience pools (country dynamic",
+            "# variables political_power, army_experience, navy_experience, air_experience). has_idea,",
+            "# else_if: triggers_documentation.md, effects_documentation.md. Temp variables and log",
+            "# lines only.",
+            "#",
+            "#   LLMB|v5|pick|tag=GER|k=l|id=war_economy|s=1        (k: l law, a advisor, s spirit)",
+            "#   LLMB|v5|pickend|tag=GER|n=84|pp=120.5|army=78.3|navy=33.0|air=500.0",
+            "",
+            f"{effect_name(tag)} = {{",
+            "\tset_temp_variable = { llmb_pk_n = 0 }"]
+    tail = ["\tset_temp_variable = { llmb_pk_pp = political_power }",
+            "\tset_temp_variable = { llmb_pk_army = army_experience }",
+            "\tset_temp_variable = { llmb_pk_navy = navy_experience }",
+            "\tset_temp_variable = { llmb_pk_air = air_experience }",
+            '\tlog = "LLMB|v5|pickend|tag=[THIS.GetTag]|n=[?llmb_pk_n]|pp=[?llmb_pk_pp]|army=[?llmb_pk_army]|'
+            'navy=[?llmb_pk_navy]|air=[?llmb_pk_air]"',
+            "}", "",
+            "# Left out (no probe, not shown):", *[f"# {line}" for line in left_out], ""]
+    on_actions = [f"# GENERATED by hoi4-harness (hooks:picks) tag={tag}. Do not edit by hand.",
+                  "#",
+                  f"# The pick probe, once a day for {tag} (#851). on_daily fires once per country with",
+                  "# ROOT that country (common/on_actions/_documentation.md:9). A file of its own:",
+                  "# on_actions blocks of the same hook in several files all run.",
+                  "",
+                  "on_actions = {",
+                  "\ton_daily = {",
+                  "\t\teffect = {",
+                  "\t\t\tif = {",
+                  f"\t\t\t\tlimit = {{ tag = {tag} llm_bridge_is_harness = yes }}",
+                  f"\t\t\t\t{effect_name(tag)} = yes",
+                  "\t\t\t}",
+                  "\t\t}",
+                  "\t}",
+                  "}", ""]
+    return {effect_file(tag): "\n".join(head + body + tail), on_actions_file(tag): "\n".join(on_actions)}
+
+
+@hooks.mod_files
+def files(index, tag: str, plan, refused) -> dict[str, str]:
+    """Written with every plan: the probe is the country's own."""
+    if not re.match(r"^[A-Z][A-Z0-9]{2}$", str(tag).upper()) or not hasattr(index, "playset"):
+        return {}
+    return mod_texts(index, tag)
+
+
+# --- the live lines ---------------------------------------------------------------------------------
+
+_LINE = re.compile(r"LLMB\|v5\|(pick|pickend)\|(.*)$")
+_STAMP = re.compile(r"^\[[^\]]*\]\[(?P<y>\d{4})\.(?P<m>\d{1,2})\.(?P<d>\d{1,2})")
+
+
+def parse_line(line: str) -> dict | None:
+    m = _LINE.search(line.rstrip("\r\n"))
+    if not m:
+        return None
+    out: dict = {}
+    for part in m.group(2).split("|"):
+        key, sep, value = part.partition("=")
+        if sep:
+            out[key] = value
+    if any("[" in v for v in out.values()):
+        return None
+    out["_line"] = m.group(1)
+    stamp = _STAMP.match(line)
+    if stamp:
+        out["_date"] = f"{int(stamp['y']):04d}-{int(stamp['m']):02d}-{int(stamp['d']):02d}"
+    return out
+
+
+def _float(raw) -> float | None:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+class Probe:
+    """The pick lines of one country: the run being read and the last complete one."""
+
+    def __init__(self, tag: str):
+        self.tag = tag.upper()
+        self._rows: list[dict] = []
+        #: (kind, id) -> 2 held, 1 can be taken, 0 greyed out
+        self.state: dict[tuple[str, str], int] = {}
+        self.funds: dict[str, float] = {}
+        self.date: str | None = None
+        self.runs = 0
+
+    def feed(self, row: dict) -> bool:
+        if row.get("tag", "").upper() != self.tag:
+            return False
+        if row["_line"] == "pick":
+            self._rows.append(row)
+            return False
+        rows, self._rows = self._rows, []
+        try:
+            n = int(float(row.get("n", "")))
+        except ValueError:
+            return False
+        if n != len(rows):
+            return False
+        state = {}
+        for r in rows:
+            try:
+                state[(r.get("k", "?"), r.get("id", "?"))] = int(r.get("s", "0"))
+            except ValueError:
+                continue
+        self.state = state
+        self.funds = {k: v for k in ("pp", "army", "navy", "air") if (v := _float(row.get(k))) is not None}
+        self.date = row.get("_date") or self.date
+        self.runs += 1
+        return True
+
+    def affordable(self, pick: Pick) -> bool | None:
+        have = self.funds.get(pick.currency.replace("_xp", ""))
+        if have is None or pick.cost is None:
+            return None
+        return have >= pick.cost
+
+    def takeable(self, catalog_by_id: dict[tuple[str, str], Pick]) -> set[tuple[str, str]]:
+        """What can be taken now: drawn, available and affordable."""
+        return {key for key, s in self.state.items() if s == 1 and key in catalog_by_id
+                and self.affordable(catalog_by_id[key]) is not False}
+
+
+_STATES: dict[str, Probe] = {}
+_LOCK = threading.RLock()
+_CATALOG: dict[int, tuple[object, dict]] = {}
+
+
+def probe_for(tag: str) -> Probe:
+    tag = tag.upper()
+    with _LOCK:
+        if tag not in _STATES:
+            _STATES[tag] = Probe(tag)
+        return _STATES[tag]
+
+
+def reset() -> None:
+    with _LOCK:
+        _STATES.clear()
+
+
+def catalog_by_id(index) -> dict[tuple[str, str], Pick]:
+    if index is None:
+        return {}
+    held = _CATALOG.get(id(index))
+    if held is None or held[0] is not index:
+        held = (index, {(p.kind, p.id): p for p in catalog(index)})
+        _CATALOG[id(index)] = held
+    return held[1]
+
+
+#: The index the news hook names new picks by (bound by the view's first call).
+_INDEX: list = [None]
+
+
+def _index():
+    """The playset index: the one the view was opened with, else the live politics ops' (bound at
+    install, politics_live._index)."""
+    if _INDEX[0] is not None:
+        return _INDEX[0]
+    try:
+        from .politics_live import _index as bound
+
+        return bound()
+    except Exception:  # noqa: BLE001 - no index: no names, no note
+        return None
+
+
+@hooks.news
+def news(line: str, tag: str) -> str | None:
+    """Gather the pick lines; at the end of a run, name what has become possible to take (the
+    alert strip's pick_new_idea)."""
+    if "LLMB|v5|pick" not in line:
+        return None
+    row = parse_line(line)
+    if row is None:
+        return None
+    with _LOCK:
+        probe = probe_for(str(tag))
+        known = catalog_by_id(_index())
+        before = probe.takeable(known) if probe.runs else None
+        if not probe.feed(row) or before is None:
+            return None
+        new = sorted(probe.takeable(known) - before)
+    if not new:
+        return None
+    names = [f"{KINDS[k]} {i}" for k, i in new[:6]]
+    more = f" and {len(new) - 6} more" if len(new) > 6 else ""
+    return "you can now take: " + ", ".join(names) + more + " (look view=picks)"
+
+
+# --- the view ---------------------------------------------------------------------------------------
+
+
+def _effects(index, pick: Pick, ideas: dict) -> str:
+    if pick.kind == "a":
+        return ""
+    idea = ideas.get(pick.id)
+    return idea.effects if idea is not None and idea.effects else ""
+
+
+def view(index, me: str, ident: str | None) -> dict:
+    probe = probe_for(me)
+    if not probe.runs:
+        return {"view": "picks", "country": me,
+                "note": "no live pick line has arrived yet (they come once a game day while the game "
+                        "runs)"}
+    known = catalog_by_id(index)
+    from .spirits import _ideas
+
+    ideas = SC.cached(index, "spirit_ideas", _ideas) if index is not None else {}
+    groups: dict[str, dict[str, list]] = {}
+    for (kind, ident_), state in sorted(probe.state.items()):
+        pick = known.get((kind, ident_))
+        if pick is None:
+            continue
+        label = KINDS.get(kind, kind)
+        row: dict = {"id": ident_,
+                     "name": SC.clean(SC.name_of(index, ident_, ident_)) if index is not None else ident_}
+        if pick.character:
+            row["character"] = pick.character
+        if pick.cost is not None:
+            row["cost"] = pick.cost
+            row["cost_in"] = {"pp": "political power", "army_xp": "army experience",
+                              "navy_xp": "navy experience", "air_xp": "air experience"}[pick.currency]
+        effects = _effects(index, pick, ideas)
+        if effects:
+            row["effects"] = effects
+        if state == 2:
+            row["state"] = "held"
+        elif state == 1:
+            row["state"] = ("can take" if probe.affordable(pick) is not False
+                            else "available, not enough to pay")
+        else:
+            from .modcontext import script as S
+
+            row["state"] = "greyed out"
+            why = S.readable(pick.conditions.get("available") or [], limit=4)
+            if why:
+                row["needs"] = why
+        groups.setdefault(label, {}).setdefault(pick.group, []).append(row)
+    _advisor_traits(index, groups)
+    out: dict = {"view": "picks", "country": me, "live_as_of": probe.date, "funds": probe.funds}
+    if ident:
+        key = ident.strip().lower()
+        picked = {k: v for k, v in groups.items() if k == key.rstrip("s")}
+        if not picked:
+            picked = {k: {g: rows for g, rows in v.items() if g.lower() == key} for k, v in groups.items()}
+            picked = {k: v for k, v in picked.items() if v}
+        if not picked:
+            return {"error": f"no {ident!r}: laws, advisors, spirits, or a category or slot name"}
+        groups = picked
+    out.update({f"{k}s": v for k, v in groups.items()})
+    out["note"] = ("what the politics and officer-corps screens draw for you now: held, can take, "
+                   "available but not enough to pay, or greyed out with what it needs. Costs are the "
+                   "base costs; a cost modifier is not applied. id=laws|advisors|spirits|<category or slot>")
+    return out
+
+
+def _advisor_traits(index, groups: dict) -> None:
+    """Each advisor row gets its traits with what they do (leader_info's reading of
+    common/country_leader), from the character's role in common/characters."""
+    if index is None or "advisor" not in groups:
+        return
+    from .leader_info import _effects
+    from .modcontext import script as S
+
+    wanted = {row["character"] for rows in groups["advisor"].values() for row in rows if row.get("character")}
+    found: dict[str, list[str]] = {}
+    for path in index.playset.layered("common/characters"):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        if not any(c in text for c in wanted):
+            continue
+        for key, _op, body in S.parse(text):
+            if key != "characters" or not isinstance(body, list):
+                continue
+            for char, _o, spec in body:
+                if char in wanted and isinstance(spec, list):
+                    for advisor in S.blocks(spec, "advisor"):
+                        token = S.text(advisor, "idea_token")
+                        found[f"{char}:{token}"] = S.bare(S.block(advisor, "traits") or [])
+    for rows in groups["advisor"].values():
+        for row in rows:
+            names = found.get(f"{row.get('character')}:{row['id']}") or []
+            if names:
+                row["traits"] = _effects(index, names)
+
+
+@hooks.view("picks", "what you can take on the politics and officer-corps screens, live: every law of "
+                     "each category, the advisors of each slot and the officer-corps spirits, with cost, "
+                     "effects or traits, and held / can take / greyed out (and what it needs); "
+                     "id=laws|advisors|spirits|<category or slot>")
+def picks_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    _INDEX[0] = ctx.index if ctx.index is not None else _INDEX[0]
+    me = str(ctx.tag).upper()
+    if ident and len(ident.strip()) == 3 and ident.strip().isupper() and ident.strip() != me:
+        return {"error": "another country's politics screen is not yours to read"}
+    return view(ctx.index, me, ident)
