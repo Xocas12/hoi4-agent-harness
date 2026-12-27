@@ -24,20 +24,27 @@ Of the 134 issues open on 2026-12-27:
 | rig | 67 |
 | owner | 20 |
 
+Filed since: #873 (CLI help, PR #875) and #876 (hold span, pause-setting agent). Of the 8 offline
+items, 5 have a PR (#487, #516, #527/#543, #534, #873); #564 and #876 went to the pause-setting
+agent; #486 and #246 item 28 stay offline at low priority, neither on a player's path. Nothing
+offline is left that blocks v1: what remains is rig runs and owner rulings.
+
 ## Offline (fixed here, one PR each)
 
 | Issue | What | State |
 |---|---|---|
 | #487 | hire_advisor guard and charge use the nominal cost, not the cost after the slot's cost factor | PR #871 |
 | #486 | add_faction_goal ignores a faction's extra goal slots (stricter than the screen, never looser) | offline, low priority: needs a capacity cell on the live op and capacity-ranked triggers |
-| #534 | the focus check matches any window whose title has the game's name | offline, low priority: since #568 it only feeds `doctor` and the fake-game input paths |
+| #534 | the focus check matches any window whose title has the game's name | PR #883 (the check now asks the window's process) |
 | #516 | `tool plan` lists a set_focus_path a later one replaced as still in force (rehearsal 9) | PR #870; clause (c) stays rig |
-| #527, #543, #508 | macOS/Linux test flakes: the localisation read count still counts every `read_text` | offline (then 20 CI loops) |
-| #564 | the apply phase still runs at speed 1 | offline code, rig clause after |
+| #527, #543 | macOS/Linux test flakes: the localisation read count still counts every `read_text` | PR #879 counts only the test's own files; closing wants CI loops after merge |
+| #564 | the apply phase still runs at speed 1 | left to the pause-setting agent (same code, clock.py and pace.py, PR #868) |
 | #481b (grader) | 92 of 213 turns "decided on another date than plan_start's" under `--clock-hold urgent`, where a turn that is not held runs with the game going by design; the clause should count held turns only | owner (#481 is an epic) |
-| hold span (livechecks A #644b) | ENG's urgent hold has 37.5 s between its begin and end rows while the game advanced 105 game hours; either the cap released the pause without an end row, or the span is not paused time | filed, needs a reading of clock.ClockHold with the pause-setting agent |
-| #246 item 28 | sensing audit leftovers (guarantors of directive targets, energy under 100%, own states lost) | offline, low priority |
-| README / CLI | first-run path: install, play-ai, error messages, `--help` | offline, audit in progress |
+| #876 (livechecks A #644b) | ENG's urgent hold has 37.5 s between its begin and end rows while the game advanced 105 game hours; either the cap released the pause without an end row, or the span is not paused time | filed as #876; overlaps the pause-setting PR #868, left to that agent |
+| #246 item 28 | sensing audit leftovers (guarantors of directive targets, energy under 100%, own states lost) | offline, low priority: a developer audit tool, not on a player's path |
+| #873 | `hoi4-harness --help` listed fake-game-only commands as if they worked on a real game; `calibrate` crashed without a terminal; a missing game dir said nothing about `--game-dir` | PR #875 |
+| docs/play-ai.md | said a revised plan applies at the next launch (the live channel applies it now) and left out five options | PR #885 |
+| first run | fresh venv, `pip install -e .`, `hoi4-harness play --turns 20` offline, `hoi4-harness platform`: all work | checked 2026-12-27, nothing to fix |
 
 ## Owned by another agent
 
@@ -50,6 +57,8 @@ Of the 134 issues open on 2026-12-27:
 | #831 (PR #848), #832, #829 (PR #842), #830 (PR #841), #835 (PR #843), #836, #837, #838 (PR #845), #844, #847 (PR #850), perception coverage (PR #826) | perception packages P1-P7 |
 | #734, #798, #805, #833 (PR #839), #840 | front micro and its bench |
 | #827 (PR #846), #849, #725, #783, #782, #673, #699 | live checks / probe session P |
+| #861, #864, #865, #866, #877, #878, #880, #884 (PRs #867, #881) | end-to-end audit agent |
+| #854 (PR #868), #876, #564; PR #859 | prompt tone and the pause setting |
 | prompt tone, pause setting | prompt tone agent |
 
 ## Rig (a running game)
@@ -93,15 +102,15 @@ Each issue is open only on the live clause named. Most map onto a grader clause
 | #515 | an enemy landing logs kind=30 and an urgent alert |
 | #530, #540 | rear move, withdraw, S11; fronts vs fronts-unpaired arms |
 | #533, #563 | looks under a `--clock-hold pause` hold |
-| #535 | quote the `not loaded into PID ... yet` line from a rehearsal log |
+| #535 | live evidence posted on the issue (livechecks A, ger/chat.out, llmb_cmd.log acks, no crash folder); needs the negative-control quote, then close |
 | #537, #542 | nonexistent group handle refused; wrong-class probe |
 | #544 | a production answer posted by command and seen in the next save |
 | #545 | a person chats during a harness hold |
-| #614 | no `speak looks` line above the cap in a live run |
+| #614 | no `speak looks` line above the cap in a live run: livechecks A had speak looks up to 33.6 s and chat looks 40.1 s against the 10 s cap (commented; chat agent) |
 | #558 | the first tree build dated the start save's day (new log line) |
 | #570, #577, #595 | rehearsal checks of the ledger, coasts, cycle report |
 | #574 | memsight scanner fixes, then another calibration round |
-| #586 | quote a `--continue-save` + `clock resume` session log |
+| #586 | `--continue-save` shown live (comment on the issue); the resume clause still needs a CLI `clock resume` log |
 | #629 | a run from a save with a focus in progress |
 | #764 | no diplomacy burst after a live load |
 | #769 | a three-LLM session with a `when` goal review |
