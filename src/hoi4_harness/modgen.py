@@ -692,7 +692,10 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         pc_file = [generate_pc(index)]
     except Exception:  # noqa: BLE001 - a playset without readable history/states keeps the stub
         pc_file = []
-    for item in (generate_probe(index), generate_reserves(index), generate_demand(index),
+    from . import focus_external
+
+    b33 = GeneratedFile(focus_external.FILE, focus_external.generate(index, SCHEMA_VERSION))
+    for item in (generate_probe(index), b33, generate_reserves(index), generate_demand(index),
                  generate_research(index),
                  generate_regions(index), region_file, *pc_file):
         out = mod_dir / item.path
