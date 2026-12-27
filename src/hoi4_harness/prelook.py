@@ -213,7 +213,10 @@ def state_line(row: dict, me: str) -> str:
         parts.append("the line runs through it")
     d = row.get("divisions") or {}
     if d:
-        parts.append(f"divisions: yours {d.get('yours')}, allied {d.get('allied')}, enemy {d.get('enemy')}")
+        enemy = d.get("enemy")
+        # #1150: a count the player cannot see comes as words (presence, an intel range)
+        enemy = f"enemy {enemy}" if not isinstance(enemy, str) else f"enemy: {enemy}"
+        parts.append(f"divisions: yours {d.get('yours')}, allied {d.get('allied')}, {enemy}")
     return "; ".join(str(p) for p in parts)
 
 

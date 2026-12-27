@@ -34,7 +34,9 @@ def test_496_a_question_about_a_named_state_is_answered_from_a_look_of_the_same_
     result = r.tick()["chat"]
     assert [s.message.text for s in result.sent] == ["soviets hold minsk, 3 of their divs sit there"]
     block = seen[0].split("What the game shows now", 1)[1]
-    assert "Minsk (state 206): controlled by SOV" in block and "enemy 3" in block
+    assert "Minsk (state 206): controlled by SOV" in block
+    # #1150: no save read and no intel on SOV, so the look shows presence, not the state's 3
+    assert "enemy: enemy divisions are present" in block and "enemy 3" not in block
     assert "live: asked the game" in block                             # the as-of of this turn's look
     looks = [line for line in logged if "chat looks (" in line]
     assert looks and "states 206 (live," in looks[0]                    # the log names the look
