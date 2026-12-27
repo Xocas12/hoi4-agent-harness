@@ -330,3 +330,14 @@ def _no_fog_reading_carried_over():
     foe_sight.clear()
     yield
     foe_sight.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_sight_reading_left_over():
+    """#1150: a fog-of-war reading or war list published by one test (the fake game publishes
+    one on every front tick) must not cut another test's enemy counts."""
+    from hoi4_harness.micro import foe_sight
+
+    foe_sight.clear()
+    yield
+    foe_sight.clear()

@@ -8,6 +8,7 @@ capped like the fronts are: a handful of lines, the rest folded into one.
 
 from __future__ import annotations
 
+from ..micro.foe_sight import counted, words
 from ..types import GameState, StateForces
 
 #: Days a picture may lag the state line before the brief says it is old.
@@ -28,7 +29,9 @@ def _line(f: StateForces) -> str:
     if f.own:
         parts.append(f"own {_count(f.own, f.own_weak)}")
     if f.foe:
-        parts.append(f"foe {_count(f.foe, f.foe_weak)}")
+        # #1150: a count the player cannot see is shown as the intel range or presence only
+        parts.append(f"foe {_count(f.foe, f.foe_weak)}" if words(f) == str(f.foe)
+                     else f"foe {words(f)}")
     tag = "CONTACT " if f.own and f.foe else ""
     return f"  {tag}{where}: " + " | ".join(parts)
 
@@ -53,7 +56,8 @@ def forces_lines(state: GameState, limit: int = 5) -> list[str]:
     age = _days_between(state.state_forces_date, state.date)
     stale = f", {age} days old" if age is not None and age > STALE_DAYS else ""
     head = f"Front picture ({state.state_forces_date or state.date}{stale}): "
-    head += f"own {own} vs foe {foe} in {len(picture)} state(s)"
+    foe_total = f"{foe}" if counted(picture) else f"at least {foe} seen"
+    head += f"own {own} vs foe {foe_total} in {len(picture)} state(s)"
     if not own:
         # The picture lists only enemy-held ground and your states beside it, so "own 0"
         # means no division of yours is on or next to it, not that you have none (#128).
@@ -63,8 +67,9 @@ def forces_lines(state: GameState, limit: int = 5) -> list[str]:
     lines = [head, *(_line(f) for f in ranked[:limit])]
     rest = ranked[limit:]
     if rest:
+        rest_foe = sum(f.foe for f in rest)
         lines.append(f"  ... {len(rest)} more state(s): own {sum(f.own for f in rest)}, "
-                     f"foe {sum(f.foe for f in rest)}")
+                     f"foe {rest_foe if counted(rest) else f'at least {rest_foe} seen'}")
     return lines
 
 
@@ -77,8 +82,8 @@ def forces_changes(previous: GameState, current: GameState, limit: int = 4) -> l
     out = []
     for sid in sorted(set(before) | set(after)):
         was, now = before.get(sid), after.get(sid)
-        a = (was.own, was.foe) if was else (0, 0)
-        b = (now.own, now.foe) if now else (0, 0)
+        a = (was.own, words(was)) if was else (0, "0")
+        b = (now.own, words(now)) if now else (0, "0")
         if a == b:
             continue
         ref = now or was

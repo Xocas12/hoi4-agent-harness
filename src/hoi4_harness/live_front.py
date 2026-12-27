@@ -124,6 +124,9 @@ class FrontState:
     own_weak: int
     foe: int
     foe_weak: int
+    #: #1150: how ``foe`` was cut to what a player sees (micro/foe_sight.fog_count) and its text.
+    foe_basis: str | None = None
+    foe_shown: str | None = None
 
 
 @dataclass(frozen=True)
@@ -589,12 +592,26 @@ class LiveFrontReader:
             expected = _int(fields.get("n"))
             lines, self._divs = self._divs, []
             if expected is not None and len(lines) >= expected:
-                self._front = tuple(sorted(lines[len(lines) - expected:], key=lambda f: f.state))
+                picture = [self._fogged(f, iso or self._date) for f in lines[len(lines) - expected:]]
+                self._front = tuple(sorted(picture, key=lambda f: f.state))
                 self._front_date = iso or self._date
             # The front closes the tick (emit_state, then emit_front): its wars are all in.
             if self._wars is not None:
                 self._enemies = tuple(self._wars)
                 self._wars = None
+
+    def _fogged(self, f: FrontState, date) -> FrontState:
+        """#1150: the mod's whole-state enemy count cut to what a player in the seat sees."""
+        from dataclasses import replace
+
+        from .micro import foe_sight
+
+        wars = self._wars if self._wars is not None else self._enemies
+        enemies = {w.tag for w in wars or ()} or None
+        got = foe_sight.live(self.tag, date, f.state, f.controller, f.foe,
+                             cont=None if f.contested is None else int(f.contested), enemies=enemies)
+        weak = min(f.foe_weak, got.count) if got.basis in ("exact", "seen") else 0
+        return replace(f, foe=got.count, foe_weak=weak, foe_basis=got.basis, foe_shown=got.shown)
 
     def _numbers(self) -> KeyNumbers | None:
         f = self._state_fields

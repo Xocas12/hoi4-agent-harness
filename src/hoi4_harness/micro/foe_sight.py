@@ -36,16 +36,23 @@ _ENTRY = re.compile(rb"\n\t(\d+)=\{")
 _CONTROLLER = re.compile(rb'\n\t\tcontroller="([A-Z0-9]{3})"')
 _OWNER = re.compile(rb'\n\t\towner="([A-Z0-9]{3})"')
 _TOP = re.compile(rb"\n[a-z_][a-z_0-9]*=")
+_DATE = re.compile(rb'date="([0-9.]+)"')
 
 
 @dataclass
 class Reading:
-    """What one save shows ``tag``: foreign divisions in seen provinces, by state."""
+    """What one save shows ``tag``: foreign divisions in seen provinces, by state.
+
+    ``seen_by``: the same by owner (#1150), so a count of enemies leaves out allied and neutral
+    divisions standing next to the border. ``full``: states whose every province was in sight."""
 
     tag: str
     hour: int | None
     seen: dict[int, int] = field(default_factory=dict)
     provinces: int = 0
+    seen_by: dict[int, dict[str, int]] = field(default_factory=dict)
+    full: frozenset[int] = frozenset()
+    date: str | None = None
 
 
 def _section(data: bytes, name: bytes) -> tuple[int, int]:
@@ -123,6 +130,7 @@ def read(data: bytes, tag: str, layer, hour: int | None = None) -> Reading:
     for p in eyes:
         seen_provinces.update(layer.neighbours(p))
     seen: dict[int, int] = {}
+    seen_by: dict[int, dict[str, int]] = {}
     for who, places in units.items():
         if who == me:
             continue
@@ -131,19 +139,125 @@ def read(data: bytes, tag: str, layer, hour: int | None = None) -> Reading:
                 sid = layer.state_of(p)
                 if sid is not None:
                     seen[int(sid)] = seen.get(int(sid), 0) + 1
-    return Reading(me, hour, seen, len(seen_provinces))
+                    by = seen_by.setdefault(int(sid), {})
+                    by[who] = by.get(who, 0) + 1
+    full = frozenset(int(sid) for sid in getattr(layer, "states", {})
+                     if _state_provinces(layer, sid)
+                     and all(p in seen_provinces for p in _state_provinces(layer, sid)))
+    m = _DATE.search(data[:400])
+    return Reading(me, hour, seen, len(seen_provinces), seen_by, full,
+                   m.group(1).decode() if m else None)
 
 
 def gate(state: int, controller: str | None, own: int, ally: int, foe: int,
          reading: Reading | None) -> tuple[int, bool]:
-    """``(count, gated)``: the enemy count a player sees in ``state``. A state with our or an
-    ally's division in it, or one we control, keeps the live count; otherwise it is capped at the
-    reading's seen count. Without a reading the live count stands, ``gated`` False."""
+    """``(count, gated)``, kept for older callers: :func:`fog_count`'s number, with ``gated``
+    True when a fresh reading narrowed it. Without a reading the live count stands, ``gated``
+    False (the callers that show text use :func:`fog_count`, which never passes it on)."""
     if reading is None:
         return foe, False
-    if (own or 0) > 0 or (ally or 0) > 0 or (controller or "").upper() == reading.tag:
-        return foe, True
-    return min(foe, reading.seen.get(int(state), 0)), True
+    got = fog_count(state, controller, foe, reading, me=reading.tag)
+    return got.count, True
+
+
+@dataclass(frozen=True)
+class Fogged:
+    """An enemy count as a player in the seat sees it (#1150).
+
+    ``count``: the number the harness may use (never above the live count; 1 for presence only).
+    ``basis``: exact (every province in sight, or a state we hold outright), seen (a fresh save
+    read: enemies in provinces next to ours), intel (the ledger's range for the controller),
+    present (the counter is there, its size is not known), none (the mod saw none).
+    ``shown``: the text for the model."""
+
+    count: int
+    basis: str
+    shown: str
+
+
+#: The words for a state whose count is not visible (#1150).
+PRESENT = "enemy divisions are present in this state (how many is not visible from here)"
+
+
+def _low(text: str) -> int | None:
+    m = re.match(r"\D*(\d+)", text or "")
+    return int(m.group(1)) if m else None
+
+
+def fog_count(state: int, controller: str | None, foe: int, reading: Reading | None, *,
+              me: str, cont: int | None = None, enemies=None, intel=None,
+              seed: str = "") -> Fogged:
+    """``foe``, the mod's whole-state count of enemy divisions in ``state``, cut to what ``me``
+    sees (#1150). In order: exact where every province is in sight (a state we hold outright,
+    ``cont`` 0, or one the fresh ``reading`` saw whole); else the reading's enemies in seen
+    provinces (``enemies``: the tags at war with us; None counts every foreign division); else
+    the intel ledger's divisions range for the controller (``intel``: its four values); else
+    presence only. A count is never raised."""
+    foe = max(0, int(foe or 0))
+    if enemies is None:
+        enemies = enemies_of(me)
+    mine = (controller or "").upper() == (me or "").upper()
+    if mine and cont == 0:
+        return Fogged(foe, "exact", str(foe))
+    if reading is not None:
+        if int(state) in reading.full:
+            return Fogged(foe, "exact", str(foe))
+        by = reading.seen_by.get(int(state))
+        if enemies is not None and by is not None:
+            wanted = {str(t).upper() for t in enemies}
+            seen = sum(n for t, n in by.items() if t.upper() in wanted)
+        else:
+            seen = reading.seen.get(int(state), 0)
+        count = min(foe, seen)
+        return Fogged(count, "seen", f"{count} seen next to your lines" + (
+            f" (save read of {reading.date})" if reading.date else ""))
+    if foe == 0:
+        # The mod saw none in the whole state; a player would see none on the border. The text
+        # does not claim more than that.
+        return Fogged(0, "none", "none seen")
+    if intel is not None and controller and not mine:
+        from .. import fog
+
+        shown = fog.show("divisions", foe, controller, intel, seed)
+        if fog.untag(shown) != fog.HIDDEN:
+            low = _low(fog.untag(shown))
+            return Fogged(min(foe, low if low is not None else foe) or 1, "intel",
+                          f"{shown} (your intel on {controller})")
+    return Fogged(1, "present", PRESENT)
+
+
+def words(row) -> str:
+    """A row's enemy count as the model is shown it (#1150): the number where it is exact or
+    seen, else the intel range or the presence words."""
+    basis = getattr(row, "foe_basis", None)
+    if basis in ("intel", "present") and getattr(row, "foe_shown", None):
+        return row.foe_shown
+    return str(row.foe)
+
+
+def counted(rows) -> bool:
+    """Whether every row's count is a number a player has (exact or seen), so a sum means
+    something."""
+    return all(getattr(r, "foe_basis", None) in (None, "exact", "seen", "none") for r in rows)
+
+
+def live(tag: str, date, state: int, controller: str | None, foe: int, *, cont: int | None = None,
+         enemies=None) -> Fogged:
+    """:func:`fog_count` for a live line of ``date`` (any game stamp): the fresh reading, the
+    published intel ledger and its seed day are looked up here, so every reader of the mod's
+    ``div`` lines cuts the count the same way (#1150)."""
+    from .. import fog
+    from ..watch import game_hour
+
+    try:
+        hour = game_hour(date) if date else None
+    except Exception:  # noqa: BLE001 - no hour, no fresh reading
+        hour = None
+    reading = current(tag, hour)
+    intel = fog.intel_for(tag).get((controller or "").upper())
+    seed = fog.seed_date(tag, fog.day(date) if date else "")
+    return fog_count(state, controller, foe, reading, me=tag, cont=cont, enemies=enemies,
+                     intel=intel, seed=seed)
 
 
 # --- the published reading ------------------------------------------------------------------------
@@ -166,6 +280,22 @@ def current(tag: str, now_hour: int | None) -> Reading | None:
     return got if 0 <= now_hour - got.hour <= FRESH_HOURS else None
 
 
+_enemies: dict[str, frozenset[str]] = {}
+
+
+def note_enemies(tag: str, enemies) -> None:
+    """The tags at war with ``tag`` as the live wars last said (logtail), for readers that have
+    no war list of their own (the look answer)."""
+    with _lock:
+        _enemies[(tag or "").upper()] = frozenset(str(t).upper() for t in enemies or ())
+
+
+def enemies_of(tag: str) -> frozenset[str] | None:
+    with _lock:
+        return _enemies.get((tag or "").upper()) or None
+
+
 def clear() -> None:
     with _lock:
         _published.clear()
+        _enemies.clear()

@@ -397,24 +397,20 @@ def _drop_after(seen: dict, day: str) -> bool:
     return bool(gone)
 
 
-def _seen(tag: str, rows: list[StateForces], date) -> list[StateForces]:
-    """#840: the enemy counts a player sees. A state with our division in it or held by us keeps
-    the live count; the rest is capped at the foreign divisions in provinces we can see, from the
-    newest save read (micro/foe_sight.py). Without a fresh reading the rows are as the mod gave
-    them."""
+def _seen(tag: str, rows: list[StateForces], date, enemies=None) -> list[StateForces]:
+    """#840/#1150: the enemy counts a player sees. The mod counts a whole state; every row is cut
+    by micro/foe_sight.fog_count: exact only for a state in full sight, else the newest fresh
+    save read's enemies next to our lines, else the intel ledger's range for the controller,
+    else presence only. Every reader of ``foe`` gets the cut value, not the mod's."""
     from ..micro import foe_sight
-    from ..watch import game_hour
 
-    try:
-        hour = game_hour(date) if date else None
-    except Exception:  # noqa: BLE001 - no hour, no gate
-        hour = None
-    reading = foe_sight.current(tag, hour)
-    if reading is None:
-        return rows
+    if enemies:
+        foe_sight.note_enemies(tag, enemies)
     for row in rows:
-        row.foe, _ = foe_sight.gate(row.state, row.controller, row.own, 0, row.foe, reading)
-        row.foe_weak = min(row.foe_weak, row.foe)
+        got = foe_sight.live(tag, date, row.state, row.controller, row.foe, cont=row.cont,
+                             enemies=enemies)
+        row.foe, row.foe_basis, row.foe_shown = got.count, got.basis, got.shown
+        row.foe_weak = min(row.foe_weak, row.foe) if got.basis in ("exact", "seen") else 0
     return rows
 
 
@@ -754,7 +750,8 @@ class LogTailAdapter(GameAdapter):
                 lines.append(StateForces(
                     state=int(fields["state"]), controller=fields.get("ctl", "").strip().upper() or None,
                     own=int(fields["own"]), own_weak=int(fields.get("own_weak", 0)),
-                    foe=int(fields["foe"]), foe_weak=int(fields.get("foe_weak", 0))))
+                    foe=int(fields["foe"]), foe_weak=int(fields.get("foe_weak", 0)),
+                    cont=_int(fields.get("cont"))))
             except (KeyError, ValueError):
                 pass          # a token that did not expand: leave the line out, the count will not match
             return
@@ -768,8 +765,9 @@ class LogTailAdapter(GameAdapter):
         lines.clear()
         if not complete:
             return
+        enemies = {w.against for w in self._state.wars or [] if w.against} or None
         self._state.state_forces = sorted(_seen(tag, picture, fields.get("_engine_date")
-                                                or self._state.date), key=lambda f: f.state)
+                                                or self._state.date, enemies), key=lambda f: f.state)
         self._state.state_forces_date = fields.get("_engine_date") or self._state.date
         # A complete run is a real answer, n=0 included: the front is known from here on.
         if "fronts" in self._state.unknown_fields:

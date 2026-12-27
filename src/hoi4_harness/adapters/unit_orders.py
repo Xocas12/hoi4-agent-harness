@@ -416,7 +416,11 @@ def plan_order(layer: MapLayer, call: ActionCall, state: GameState) -> OrderPlan
             to_province = sorted(counts, key=lambda n: (-counts[n], n))[0]
     else:
         if there is not None and there.foe > 0 and to_province is None:
-            raise OrderRefused(f"the front picture shows {there.foe} enemy division(s) in state "
+            from ..micro.foe_sight import words
+
+            seen = ("enemy divisions" if there.foe_basis == "present"
+                    else f"{words(there)} enemy division(s)")
+            raise OrderRefused(f"the front picture shows {seen} in state "
                                f"{dst}: use attack_province, or name the to_province you know is clear")
         if to_province is not None:
             to_province = int(to_province)

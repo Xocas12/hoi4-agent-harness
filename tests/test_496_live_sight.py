@@ -9,6 +9,7 @@ import pytest
 
 from hoi4_harness import fog, mb_ops, world_sight
 from hoi4_harness.fakememgame import Country, FakeDivision, FakeGame, FakeState
+from hoi4_harness.micro import foe_sight
 from memgame_helpers import session, session_ready
 
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
@@ -127,7 +128,13 @@ def test_496_a_state_look_answers_with_control_divisions_and_fog(game):
     assert row["contested"] is True and row["your_core"] is False
     d = row["divisions"]
     assert (d["yours"], d["yours_weak"], d["yours_low_org"], d["allied"]) == (2, 1, 1, 1)
-    assert (d["enemy"], d["enemy_weak"], d["neutral"]) == (3, 1, 0)
+    # #1150: no fresh save read and no intel on SOV: the whole-state count (3) is not shown,
+    # only that enemy divisions are there; with full army intel the ledger shows the number
+    assert (d["enemy"], d["neutral"]) == (foe_sight.PRESENT, 0)
+    assert str(d["enemy_weak"]).startswith("unknown")
+    full = sight_for(g, s, intel={"SOV": {"civilian": 1.0, "army": 1.0, "navy": 1, "air": 1}})
+    (row,) = full.look("Minsk")["states"]
+    assert row["divisions"]["enemy"] == "3 (your intel on SOV)"
     assert row["buildings"] == {"infra": 3, "fort": 2} and row["population_k"] == 1102
     assert "resistance" not in row                     # SOV controls it: not our occupation view
     assert g.vm.unknown == [], g.vm.unknown[:5]
@@ -172,7 +179,9 @@ def test_496_front_and_map_refresh_now(game):
     g, s = game
     front = sight_for(g, s).look("front")
     assert [r["state"] for r in front["front_states"]] == [206, 207] and "complete" not in front
-    assert front["front_states"][0]["enemy_weak"] == 2
+    # #1150: no count is visible for SOV-held Minsk, so no weak count either
+    assert front["front_states"][0]["enemy"] == foe_sight.PRESENT
+    assert "enemy_weak" not in front["front_states"][0]
     world = sight_for(g, s).look("map")
     assert world["states_on_the_map"] == 3 and world["complete"] is True
     assert world["occupied_involving_you"] == [{"state": 207, "name": "Vitebsk", "owner": "SOV",

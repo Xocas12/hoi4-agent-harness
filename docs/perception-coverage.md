@@ -254,7 +254,7 @@ run yet.
 | E6 | Resistance and compliance of states others occupy | live | pull | sights `res`, `comp` for every state; shown where the controller is not the owner | covered (#829) |
 | E7 | Resources a foreign state produces | live | pull | sights `r_*` (`resource@`) | covered (#829) |
 | E8 | State category and building slots of a foreign state | save | pull | `state_facts.py`: view `state` for any state: `state_category`, slots from `common/state_category` + `extra_shared_slots`, used by `shares_slots` buildings | partial: save age (the save's date is on every look, #1140; a fresh save within a game week when the harness plays unattended or with --fresh-save on, #1082); slots added by technology and laws are not in the state block (#939) |
-| E9 | Divisions in a foreign state | live | pull | sights `foe`, `other` | partial: fog is per state, not per province: in a state that borders us or a faction member, every division is counted, while a player sees only the provinces in sight (recon, radar and allies add more); no trigger gives a division's province (llm_bridge_divisions.txt header), so the count cannot be narrowed by script (#1140) |
+| E9 | Divisions in a foreign state | live | pull | sights `foe`, `other`, cut by `micro/foe_sight.fog_count` (#1150): exact only for a state in full sight (ours outright, or every province in sight at the last save read); else the enemies in provinces next to ours from a save read at most 3 game days old, with its date; else the intel ledger's divisions range for the controller; else "present" only | partial: the province-level count needs a save read within 3 game days (with --fresh-save off the look shows the intel range or presence only), and recon, radar and allies' sight are not added (D19) |
 | E10 | Supply in a foreign state | none | none | no route: as D12, no supply figure per state for any country Static work, unverified and not wired: [supply-memory.md](supply-memory.md) | gap (no route, round 2) |
 | E11 | Weather in a foreign state | save | pull | weather view | partial |
 | E12 | Victory points of a foreign state | save | pull | map, occupation view | partial |
@@ -367,13 +367,16 @@ run yet.
 
 ## Where the model sees more than a human
 
-- **F1 (fog).** `look view=now` counts a state as visible when it borders one of ours or a
-  faction member's, then gives the exact enemy and neutral division count for the whole state
-  (`mod/llm_bridge/common/scripted_effects/llm_bridge_sight.txt:106-142`). A human sees the units in
-  contact and what recon, radar and intel show.
-- **F2 (fog).** The daily `div` lines give an exact `foe` count for every enemy-held state that
-  borders ours (`llm_bridge_divisions.txt:43-48`); they feed the front pages, `look view=now
-  id=front` and `war_ledger.with_fronts`.
+- **F1 (fog, fixed #1150).** `look view=now` counts a state as visible when it borders one of ours
+  or a faction member's, and the mod gives the enemy and neutral division count for the whole state
+  (`mod/llm_bridge/common/scripted_effects/llm_bridge_sight.txt:106-142`). Since #1150 the answer
+  cuts it (`micro/foe_sight.fog_count`): exact only where every province is in sight, else the
+  enemies next to our lines from a fresh save read, else the intel range, else presence only.
+- **F2 (fog, fixed #1150).** The daily `div` lines give the `foe` count for every enemy-held state
+  that borders ours (`llm_bridge_divisions.txt:43-48`). logtail and live_front cut it the same way
+  before any reader sees it, so the brief, the delta, tier A, the look, the order refusals and the
+  harness's own readers (micro, tactics, front intent, alerts) all get the cut value
+  (`tests/test_1150_fog_state_counts.py`).
 - **F3 (settled, not over-sight, #937).** `view_politics` for another country lists its ideas,
   advisors among them, at any intel level (`world_full.py`), as the game does:
   `INTEL_TO_SHOW_IDEAS = { 0.0, 0.0, 0.0, 0.0 }` (`common/defines/00_defines.lua`). `leader_info.py`
@@ -398,11 +401,11 @@ units, G 56 screens). As of the newest change to this file:
 | E Foreign states | 15 | 8 | 6 | 1 | 0 | 0 |
 | F Units, air, navy, logistics | 37 | 4 | 26 | 5 | 0 | 2 |
 | G Screens | 56 | 18 | 33 | 5 | 0 | 0 |
-| **All** | **251** | **101** | **130** | **18** | **0** | **2** |
+| **All** | **251** | **100** | **131** | **18** | **0** | **2** |
 
 Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 121.
 
-Covered with fresh saves on: 118 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 17.
+Covered with fresh saves on: 137 of 251. Covered at the defaults (a person playing, --fresh-save off): 100. Rows held back only by the save's age: 37.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.

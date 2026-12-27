@@ -55,28 +55,31 @@ def test_840_a_the_seen_count_is_the_foreign_divisions_next_to_what_we_hold_or_s
     assert got.provinces == 4                                      # 10, 11, 12, 20
 
 
-def test_840_b_contact_and_own_states_keep_the_live_count_the_rest_is_capped_never_raised():
+def test_840_b_every_state_not_in_full_sight_is_capped_never_raised():
+    # #1150 changed this: our or an ally's divisions in a state no longer pass its whole count
     reading = foe_sight.Reading("GER", HOUR, {2: 1})
     assert foe_sight.gate(2, "SOV", 0, 0, 3, reading) == (1, True)   # 3 in the state, 1 seen
     assert foe_sight.gate(3, "SOV", 0, 0, 1, reading) == (0, True)   # nothing seen there
-    assert foe_sight.gate(2, "SOV", 2, 0, 3, reading) == (3, True)   # our divisions in it
-    assert foe_sight.gate(2, "SOV", 0, 1, 3, reading) == (3, True)   # an ally's
-    assert foe_sight.gate(1, "GER", 0, 0, 2, reading) == (2, True)   # our own state
+    assert foe_sight.gate(2, "SOV", 2, 0, 3, reading) == (1, True)   # our divisions in it
+    assert foe_sight.gate(2, "SOV", 0, 1, 3, reading) == (1, True)   # an ally's
     assert foe_sight.gate(2, "SOV", 0, 0, 0, foe_sight.Reading("GER", HOUR, {2: 5})) == (0, True)
     assert foe_sight.gate(2, "SOV", 0, 0, 3, None) == (3, False)
+    whole = foe_sight.Reading("GER", HOUR, {2: 1}, full=frozenset({2}))
+    assert foe_sight.gate(2, "SOV", 0, 0, 3, whole) == (3, True)     # every province in sight
 
 
-def test_840_c_the_front_picture_is_gated_with_a_fresh_reading_and_left_alone_without():
+def test_840_c_the_front_picture_is_gated_with_a_fresh_reading_and_presence_only_without():
     rows = [StateForces(2, "SOV", own=0, foe=3), StateForces(3, "SOV", own=1, foe=2, foe_weak=1),
-            StateForces(1, "GER", own=4, foe=0)]
+            StateForces(1, "GER", own=4, foe=0, cont=0)]
     same = logtail._seen("GER", [StateForces(**vars(r)) for r in rows], "1942.7.20.0")
-    assert [r.foe for r in same] == [3, 2, 0]                       # nothing published
+    assert [(r.foe, r.foe_basis) for r in same] == [(1, "present"), (1, "present"), (0, "exact")]
     foe_sight.publish(foe_sight.Reading("GER", HOUR, {2: 1}))
     got = logtail._seen("GER", [StateForces(**vars(r)) for r in rows], "1942.7.20.0")
-    assert [(r.foe, r.foe_weak) for r in got] == [(1, 0), (2, 1), (0, 0)]
+    assert [(r.foe, r.foe_weak) for r in got] == [(1, 0), (0, 0), (0, 0)]
     # a reading more than FRESH_HOURS old is not used
     late = logtail._seen("GER", [StateForces(**vars(r)) for r in rows], "1942.7.25.0")
-    assert [r.foe for r in late] == [3, 2, 0] and foe_sight.FRESH_HOURS == 72
+    assert [r.foe_basis for r in late] == ["present", "present", "exact"]
+    assert foe_sight.FRESH_HOURS == 72
 
 
 def test_840_c_the_look_answer_is_gated_and_says_so():
@@ -85,7 +88,7 @@ def test_840_c_the_look_answer_is_gated_and_says_so():
     sight._reading = None
     out: dict = {}
     sight._foe({"foe": "3", "own": "0", "ctl": "SOV"}, 2, out)
-    assert out["enemy"] == 3 and "not narrowed" in out["enemy_note"]
+    assert out == {"enemy": foe_sight.PRESENT}
     foe_sight.publish(foe_sight.Reading("GER", HOUR, {2: 1}))
     sight._reading = sight._reading_for("1942.7.19.12")
     out = {}
@@ -94,7 +97,7 @@ def test_840_c_the_look_answer_is_gated_and_says_so():
         out["enemy_note"]
     out = {}
     sight._foe({"foe": "3", "own": "2", "ctl": "SOV"}, 2, out)
-    assert out == {"enemy": 3}
+    assert out["enemy"] == 1
 
 
 def test_840_d_the_units_source_publishes_the_reading_from_its_save(tmp_path):

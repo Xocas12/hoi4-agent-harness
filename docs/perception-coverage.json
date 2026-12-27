@@ -1739,10 +1739,14 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "sights `foe`, `other`",
+   "where": "sights `foe`, `other`, cut by `micro/foe_sight.fog_count` (#1150): exact only for a state in full sight; else enemies next to our lines from a save read at most 3 game days old; else the intel range; else presence only",
    "tests": [
     "tests/test_496_live_sight.py::test_496_a_state_look_answers_with_control_divisions_and_fog",
-    "tests/test_496_live_sight.py::test_496_enemy_divisions_deep_behind_the_line_are_unseen"
+    "tests/test_496_live_sight.py::test_496_enemy_divisions_deep_behind_the_line_are_unseen",
+    "tests/test_1150_fog_state_counts.py::test_1150_presence_only_without_a_save_read_or_intel",
+    "tests/test_1150_fog_state_counts.py::test_1150_a_fresh_save_read_shows_only_the_divisions_next_to_our_lines",
+    "tests/test_1150_fog_state_counts.py::test_1150_the_intel_ledger_gives_a_range_not_the_count",
+    "tests/test_1150_fog_state_counts.py::test_1150_exact_where_every_province_is_in_sight_or_the_state_is_ours_outright"
    ]
   },
   {

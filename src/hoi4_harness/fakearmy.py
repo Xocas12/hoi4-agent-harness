@@ -283,8 +283,36 @@ class FakeArmy:
                 continue
             rows.append({"state": sid, "ctl": self.control.get(sid, "---"), "own": len(own),
                          "own_weak": sum(d.strength < WEAK for d in own), "foe": len(foe),
-                         "foe_weak": sum(d.strength < WEAK for d in foe)})
+                         "foe_weak": sum(d.strength < WEAK for d in foe), "cont": 0})
         return rows
+
+    def sight_reading(self, hour: int | None, date: str | None = None):
+        """#1150: what micro/foe_sight.read would make of a save taken now: the foreign
+        divisions in provinces next to the ones the player controls or stands in, by state and
+        owner, and the states in full sight. Control is per state here (no ``cont``)."""
+        from .micro.foe_sight import Reading
+
+        layer = self.layer
+        eyes = {p for sid, who in self.control.items() if who == self.country
+                for p in layer.states[sid].provinces}
+        eyes |= {d.province for d in self.divisions.values() if d.owner == self.country}
+        sight = set(eyes)
+        for p in eyes:
+            sight.update(layer.neighbours(p))
+        seen: dict[int, int] = {}
+        seen_by: dict[int, dict[str, int]] = {}
+        for d in self.divisions.values():
+            if d.owner == self.country or d.province not in sight:
+                continue
+            sid = layer.state_of(d.province)
+            if sid is None:
+                continue
+            seen[sid] = seen.get(sid, 0) + 1
+            by = seen_by.setdefault(sid, {})
+            by[d.owner] = by.get(d.owner, 0) + 1
+        full = frozenset(sid for sid, info in layer.states.items()
+                         if info.provinces and all(p in sight for p in info.provinces))
+        return Reading(self.country, hour, seen, len(sight), seen_by, full, date)
 
 
 def true_camera_factory(layer: MapLayer, base, fit_province: int, rule: str) -> Callable[[int], object]:

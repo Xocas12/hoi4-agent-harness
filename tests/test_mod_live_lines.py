@@ -293,7 +293,9 @@ def test_logtail_reads_the_extended_div_line(tmp_path):
     adapter, state = _state(BASE + [
         "LLMB|v5|div|tag=GER|state=242|ctl=GER|own=12|own_weak=1|foe=4|foe_weak=0|owner=SOV|core=0|cont=1",
         "LLMB|v5|divend|tag=GER|n=1"], tmp_path, "d.log")
-    assert [(f["state"], f["own"], f["foe"]) for f in state["state_forces"]] == [(242, 12, 4)]
+    # #1150: a state of ours partly held by another (cont=1), no save read: presence only
+    assert [(f["state"], f["own"], f["foe"], f["foe_basis"]) for f in state["state_forces"]] == [
+        (242, 12, 1, "present")]
 
 
 def test_fronts_known_after_a_complete_divend_run(tmp_path):

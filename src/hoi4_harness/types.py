@@ -98,6 +98,13 @@ class StateForces:
     foe_weak: int = 0
     #: Display name, filled in by a reader that has the playset's localisation.
     name: str | None = None
+    #: #1150: how ``foe`` was cut to what a player sees (micro/foe_sight.fog_count): exact,
+    #: seen, intel, present or none; None for a row no gate has seen (fakes, tests).
+    foe_basis: str | None = None
+    #: The count as the model is shown it ("4-9 (your intel on SOV)", presence words).
+    foe_shown: str | None = None
+    #: The mod's cont= field: 1 when part of the state is held by another than its controller.
+    cont: int | None = None
 
 
 @dataclass

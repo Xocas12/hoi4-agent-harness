@@ -244,7 +244,7 @@ HEAD = "[x][1943.9.2.14]: LLMB|v5|sight|k={k}"
 def front_lines(args):
     return [HEAD.format(k="front"),
             "LLMB|v5|div|tag=GER|state=2|ctl=GER|own=0|own_weak=0|foe=0|foe_weak=0",
-            "LLMB|v5|div|tag=GER|state=7|ctl=GER|own=6|own_weak=0|foe=1|foe_weak=0",
+            "LLMB|v5|div|tag=GER|state=7|ctl=GER|own=6|own_weak=0|foe=1|foe_weak=0|cont=0",
             "LLMB|v5|div|tag=GER|state=3|ctl=SOV|own=4|own_weak=0|foe=37|foe_weak=0",
             "LLMB|v5|divend|tag=GER|n=3"]
 
@@ -254,7 +254,7 @@ def country_lines(args):
 
 
 def states_lines(args):
-    rows = {5: "own=0|foe=2|vis=1", 6: "own=3|foe=0|vis=1", 8: "own=0|foe=0|vis=1"}
+    rows = {5: "own=0|foe=2|vis=1|cont=0", 6: "own=3|foe=0|vis=1", 8: "own=0|foe=0|vis=1"}
     out = [HEAD.format(k="states")]
     for sid in args.values():
         ctl = "ENG" if sid == 8 else "GER"

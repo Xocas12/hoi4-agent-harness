@@ -153,7 +153,8 @@ def war_lines(enemies: Iterable, intel: Mapping | None, date: str | None,
 
 def front_lines(front, labels: Mapping[int, str]) -> list[str]:
     """Per enemy, the states on the line (yours, theirs, contested), then the states with the
-    most enemy divisions. The foe count is the live brief's whole-state count, shown as it is."""
+    most enemy divisions. The foe count is the live reader's, already cut to what a player sees
+    (#1150: live_front.LiveFrontReader._fogged); a count that is not visible shows as words."""
     me = front.tag
     states = list(front.front)
     if not states:
@@ -171,6 +172,9 @@ def front_lines(front, labels: Mapping[int, str]) -> list[str]:
         out.append(f"vs {enemy}: {yours} yours, {theirs} theirs, {contested} contested")
     if any(home):
         out.append(f"on your own land: {home[0]} states, {home[2]} contested")
+    from .micro.foe_sight import counted
+    from .micro.foe_sight import words as foe_words
+
     ranked = sorted(states, key=lambda f: (-f.foe, -f.own, f.state))
     for f in ranked[:FRONT_STATES_SHOWN]:
         if not f.foe:
@@ -179,11 +183,12 @@ def front_lines(front, labels: Mapping[int, str]) -> list[str]:
         flags = (" core" if f.core else "") + (" contested" if f.contested else "")
         out.append(f"  {labels.get(f.state, 'state')}({f.state}) {who}{flags}: own {f.own}"
                    + (f" ({f.own_weak} weak)" if f.own_weak else "")
-                   + f", foe {f.foe}" + (f" ({f.foe_weak} weak)" if f.foe_weak else ""))
+                   + f", foe {foe_words(f)}" + (f" ({f.foe_weak} weak)" if f.foe_weak else ""))
     rest = ranked[FRONT_STATES_SHOWN:]
     if rest:
+        rest_foe = sum(f.foe for f in rest)
         out.append(f"  ... {len(rest)} more states: own {sum(f.own for f in rest)}, "
-                   f"foe {sum(f.foe for f in rest)}")
+                   f"foe {rest_foe if counted(rest) else f'at least {rest_foe} seen'}")
     return out
 
 
