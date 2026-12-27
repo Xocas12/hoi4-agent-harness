@@ -733,6 +733,11 @@ class Desk:
         self._restored_ids: set[str] = set()
         self._asked_now: set[str] = set()
         self._answered_now: set[str] = set()
+        #: start questions not answered or failed yet (#915): their answers also go into the
+        #: files the game reads at launch (start_answers.py), done once this is back to 0
+        self._start_open = 0
+        #: the events this launch's start effect answers (start_answers.applied), once read
+        self._launch_answers: dict[str, int] | None = None
         #: ``(event id, date)`` of the last firing recorded (#827)
         self._last_firing: tuple[str, str] | None = None
         #: kind of change -> the game day a bulk question was last asked for it (#915)
@@ -837,6 +842,10 @@ class Desk:
             self._ask_focus("the game has started")
         self.month(first=True)
         self.preanswer("the game has started", PREANSWER_START_BATCHES)
+        if self._start_open == 0 and self._launch_window():
+            from . import start_answers
+
+            start_answers.record(self.run_dir, done=True)       # nothing for the launch files
 
     # --- lines --------------------------------------------------------------------------------
 
@@ -1190,6 +1199,9 @@ class Desk:
             if posted is not None:
                 self.record("events", f"{ident}: option {n} taken", event=ident, option=n,
                             llm=posted, followed=posted == n, **extra)
+            elif waiting is not None and self._launched(ident) == waiting:
+                self.record("events", f"{ident}: option {n} taken", event=ident, option=n,
+                            llm=waiting, followed=waiting == n, via="launch files", **extra)
             elif waiting is not None:
                 self.record("events", f"{ident}: option {n} taken by the game's AI (the LLM's "
                             f"answer {waiting} was still in the live queue)", event=ident,
@@ -1530,19 +1542,54 @@ class Desk:
         except Exception:  # noqa: BLE001
             events = None
         put = 0
+        start = self._launch_window()
         for i in range(batches):
             batch = dict(ranked[i * PREANSWER_PER_QUESTION:(i + 1) * PREANSWER_PER_QUESTION])
             if not batch:
                 break
-            self._ask_ahead(batch, reason, events)
+            self._ask_ahead(batch, reason, events, start=start)
             put += 1
         self.record("events", f"asked ahead: {put} question{'s' if put != 1 else ''}",
                     why=reason, candidates=len(ranked))
         return put
 
-    def _ask_ahead(self, batch: dict[str, str], reason: str, events) -> None:
+    def _launched(self, ident: str) -> int | None:
+        """The option this launch's start effect set for ``ident`` (#915), or None."""
+        if not self._launch_answers:
+            from . import start_answers
+
+            self._launch_answers = start_answers.applied(self.run_dir)
+        return self._launch_answers.get(ident)
+
+    def _launch_window(self) -> bool:
+        """The game has not run yet (no dated line): an answer now can still go into the files the
+        game reads at launch (#915, start_answers.py)."""
+        return not self.date and self.run_dir is not None
+
+    def _start_answered(self, chosen: dict[str, int] | None) -> None:
+        """One start question settled: its answers' rows into start_answers.json (#915)."""
+        from . import start_answers
+
+        rows = []
+        for ident, n in (chosen or {}).items():
+            try:
+                from . import event_steer, steer_patch
+
+                posts, _ = event_steer.live_orders(
+                    {"name": "answer_events", "arguments": {"events": {ident: n}}}, self.index, self.tag)
+                rows += [(a["kind"], a["row"], steer_patch.step_number(a["step"]))
+                         for a in (p["arguments"] for p in posts)]
+            except Exception:  # noqa: BLE001 - not answerable live: not in the launch files either
+                continue
+        self._start_open = max(0, self._start_open - 1)
+        start_answers.record(self.run_dir, rows, {k: v for k, v in (chosen or {}).items()},
+                             done=self._start_open == 0)
+
+    def _ask_ahead(self, batch: dict[str, str], reason: str, events, start: bool = False) -> None:
         self.asked_events.update(batch)
         self._asked_now.update(batch)
+        if start:
+            self._start_open += 1
         self._keep_events()
         parts = []
         for ident, why in batch.items():
@@ -1586,8 +1633,12 @@ class Desk:
                     # were refused 9 times in B4 and the same ten events asked each time)
                     self.record("events", "left to the game's AI", events=sorted(batch))
                     self._keep_events()
+                    if start:
+                        self._start_answered({})
                     return []
-                raise DecisionError("no usable answer")
+                raise DecisionError("no usable answer")     # failed() settles a start question
+            if start:
+                self._start_answered(chosen)
             self._keep_events()
             # one order per event: an event that cannot go live does not stop the others
             return [("events", {"name": "answer_events", "arguments": {"events": {k: v}}},
@@ -1596,6 +1647,8 @@ class Desk:
         def failed(_why: str) -> None:
             self.asked_events.difference_update(batch)
             self._keep_events()
+            if start:
+                self._start_answered(None)
 
         self._put("events", "events-ahead:" + ",".join(sorted(batch)), prompt, handle, failed,
                   hold=False, bulk=True, priority=PREANSWER_PRIORITY)
@@ -2134,6 +2187,12 @@ class Desk:
 
     def start(self, tail: LogTail | None = None, poll_s: float = 0.5) -> Desk:
         self._tail = tail
+        if self.on("events") and self._launch_window():
+            from . import start_answers
+
+            # before "chat open": play-ai waits (a few seconds at most) for a country that has
+            # this file, for the start answers to go into the launch files (#915)
+            start_answers.record(self.run_dir)
 
         def run() -> None:
             try:
