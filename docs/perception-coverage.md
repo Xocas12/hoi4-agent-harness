@@ -174,7 +174,7 @@ run yet.
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
-| B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | none | none | not read: no reader of a leader's wounded, ill or captured state (`NOTIFICATION_OUR_GENERAL_*`, `NOTIFICATION_WE_CAPTURED_GENERAL`, `unitleaderwindow.gui capturedarmyleaderwindow`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | live | wake | `generals_watch.py`: mod `llm_bridge_generals.txt` daily (`gn` per army leader with the `wounded` or `sick` trait or `is_general_captured`, `gnby` per captor from `has_any_general_captured_by`, `gncap` for enemy generals we hold) -> `responder.line_alerts` wakes: wounded, fallen ill, captured (captor named when it settles), released, an enemy general captured (named only when no other country holds that country's generals); recovery as a note; the captured generals window as view `captured_generals`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; whether a captured general is still in its owner's `every_army_leader` and `[THIS.GetName]` expands there is unseen) |
 | B32 | Doctrine milestone or mastery reward unlocked (notification) | none | none | the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | B33 | A focus completed for us by another country (`notifications/externally_completed_focus.gui`) | none | none | not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 | B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | none | none | not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
@@ -372,15 +372,15 @@ units, G 53 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 68 | 21 | 38 | 9 | 0 |
-| B Notifications | 34 | 21 | 9 | 4 | 0 |
+| B Notifications | 34 | 22 | 9 | 3 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 24 | 8 | 12 | 4 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **92** | **121** | **30** | **0** |
+| **All** | **243** | **93** | **121** | **29** | **0** |
 
-Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 110.
+Sensed at all: 214 of 243. Reaching the model at all: 214. Pushed or waking: 111.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

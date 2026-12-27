@@ -4071,6 +4071,9 @@ class Responder:
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)
+            from . import generals_watch
+
+            out += generals_watch.detect(self, lines, date)    # generals wounded, ill, captured (B31)
             from . import idle_research
 
             out += idle_research.detect(self, lines)           # an idle research slot, live (#946)

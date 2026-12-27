@@ -1,0 +1,15 @@
+# LLM Bridge -- our generals wounded, ill or captured and the enemy generals we hold, once a day for
+# a harness country (B31, scripted_effects/llm_bridge_generals.txt). on_daily:
+# common/on_actions/_documentation.md, ROOT the ticking country. Several files may define the same
+# on_action; the game runs every block.
+#   llm_bridge_is_harness: scripted_triggers/llm_bridge_triggers.txt
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_generals = yes
+			}
+		}
+	}
+}
