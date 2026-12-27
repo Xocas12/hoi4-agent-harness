@@ -1426,16 +1426,19 @@ class WorldWatch:
                 decoded = self._decoded
             if decoded is not None and decoded[0] == data[0]:
                 return decoded[1]
-            try:
-                from .adapters import saveindex
+            from .adapters import saveindex
 
-                text = data[1].decode("utf-8")
+            # A few megabytes at a time (#957): the same text as one decode of the whole save,
+            # with the interpreter lock let go between the pieces.
+            try:
+                text = "".join(piece.decode("utf-8") for piece in saveindex.pieces(data[1]))
                 # #637: the views and pages that scan this text look blocks and lines up in
                 # the index of the bytes it came from (one character per UTF-8 sequence, CRLF
                 # kept)
                 saveindex.adopt(text, data[1], crlf=False, multibyte=True)
             except UnicodeDecodeError:
-                text = data[1].decode("utf-8", errors="replace")
+                text = "".join(piece.decode("utf-8", errors="replace")
+                               for piece in saveindex.pieces(data[1]))
             with self._lock:
                 if self._data is not None and self._data[0] == data[0]:
                     self._decoded = (data[0], text)

@@ -2805,6 +2805,10 @@ class GameSight:
         #: Set once the first read of the newest save has finished (or failed, or found none).
         self.ready = threading.Event()
         self._started = False
+        #: ``start`` is past its first read and that read's screens; and what the process holds
+        #: was set aside from the collector's full passes after the first save read (_settle).
+        self._warm = False
+        self._settled = False
         #: The fog-correct world tree (world_file.WorldFile, Track 1), built from this sight's
         #: own readers (wire_tree); None until the first save is read.
         self.tree = None
@@ -2955,6 +2959,22 @@ class GameSight:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.tree_error = f"listener: {_where(exc)}"
+        if getattr(self, "_warm", False):
+            self._settle()              # there was no save when the sight started: after this one
+
+    def _settle(self) -> None:
+        """Once a started sight has read a save: what its process holds for good (the map, the
+        names, the game's catalogues, the sight) goes out of the collector's full passes, which
+        stop every thread for as long as they walk it (longlived.settle, #957)."""
+        if getattr(self, "_settled", False) or getattr(self.watch, "text", None) is None:
+            return
+        self._settled = True
+        try:
+            from . import longlived
+
+            longlived.settle()
+        except Exception:  # noqa: BLE001 - the collector stays as it was
+            pass
 
     def _write_factions(self) -> None:
         world = getattr(self.watch, "world", None)
@@ -3068,6 +3088,8 @@ class GameSight:
                         self.watch.prewarm()
                 except Exception as exc:  # noqa: BLE001 - the chat answers without the save
                     self.watch.error = f"{type(exc).__name__}: {exc}"
+            self._warm = True
+            self._settle()
             self.watch.start()
 
         threading.Thread(target=run, name="first-read", daemon=True).start()
