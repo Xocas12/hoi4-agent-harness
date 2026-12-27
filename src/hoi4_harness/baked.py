@@ -517,6 +517,11 @@ class Delivery:
         except event_steer.LiveRefused as exc:
             return self._done(order, self._plan(name, str(exc)), str(exc))
         start = len(self.history)
+        weights = len(posts)
+        if self._rows_live():
+            from .steer_patch import batch
+
+            posts = batch(posts)        # one post per event's options, not one per option (#929)
         results = [self.deliver(post, rule) for post in posts]
         if any(r.channel == "plan" for r in results):
             why = next((row.get("why") for row in self.history[start:]
@@ -529,16 +534,30 @@ class Delivery:
         queued = [r for r in results if r.channel == "queued"]
         if queued:
             out = Delivered("queued", True, text=f"{name} queued: goes live when the channel is ready "
-                                                 f"({len(posts)} option weights){note}",
+                                                 f"({weights} option weights){note}",
                             item=queued[-1].item)
         else:
             pending = any(r.pending for r in results)
             out = Delivered("live", all(r.ok for r in results), pending=pending,
                             text=f"{name} delivered live: the game's AI will take the option you "
-                                 f"chose when the window opens ({len(posts)} option weights set; "
+                                 f"chose when the window opens ({weights} option weights set; "
                                  f"spent when the event is answered){note}")
         event_steer.record_answer(self.tag, order, self.index)
         return self._done(order, out, "")
+
+    def _rows_live(self) -> bool:
+        """The installed op table of this country carries steer_patch.want_rows (#929): a mod
+        installed before it took one post per option, and still does."""
+        from .steer_patch import ROWS_OP_NAME
+
+        tables_for = getattr(self.session, "tables_for", None)
+        if tables_for is None:
+            return False
+        try:
+            table = (tables_for(self.tag) or (None, None))[1]
+        except Exception:  # noqa: BLE001 - no table: as before
+            return False
+        return isinstance(table, dict) and ROWS_OP_NAME in table
 
     # --- the queue (#349) ----------------------------------------------------------------------
 

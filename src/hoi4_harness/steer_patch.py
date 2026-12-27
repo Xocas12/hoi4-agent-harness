@@ -1022,6 +1022,78 @@ def pick_body(tag: str, args: dict) -> str:
     return " ".join(branches) + " else = { set_variable = { llmb_mb_ok = 2 } }"
 
 
+#: The live op that sets up to :data:`ROWS_SLOTS` consecutive rows of one kind in one post (#929):
+#: a0 the kind, a1 the first row, a2..a7 the steps of rows a1, a1+1, ... as step + 1 (0: that row
+#: is left as it is). An event's option weights were one post each, 2 to 8 per answer, and the
+#: queue drained them at about 0.8 s a post (livechecks B3).
+ROWS_OP_NAME = "steer_patch.want_rows"
+ROWS_SLOTS = 6
+_ROW_SLOTS = tuple(f"s{i}" for i in range(ROWS_SLOTS))
+
+
+def rows_body(tag: str, args: dict) -> str:
+    """The want_rows op's one leaf: each slot with a step runs :data:`DISPATCH_EFFECT` on its row,
+    through the cells the want op reads (a1 the row, a2 the step), which are put back after, so
+    the ack line echoes the post as it was sent. A row outside the tree sets ok=2, as for want.
+    ValueError (no leaf) while unbound."""
+    if not bound():
+        raise ValueError("steer_patch: not installed for this playset (install / bind_index)")
+    out = ["set_temp_variable = { llmb_wr_row = llmb_mb_a1 }",
+           "set_temp_variable = { llmb_wr_a2 = llmb_mb_a2 }"]
+    out += [f"set_temp_variable = {{ llmb_wr_s{i} = llmb_mb_a{i + 2} }}" for i in range(ROWS_SLOTS)]
+    for i in range(ROWS_SLOTS):
+        step = ["set_variable = { llmb_mb_a1 = llmb_wr_row }"]
+        if i:
+            step.append(f"add_to_variable = {{ llmb_mb_a1 = {i} }}")
+        step += [f"set_variable = {{ llmb_mb_a2 = llmb_wr_s{i} }}",
+                 "subtract_from_variable = { llmb_mb_a2 = 1 }", f"{DISPATCH_EFFECT} = yes"]
+        out.append(f"if = {{ limit = {{ check_variable = {{ llmb_wr_s{i} > 0 }} }} {' '.join(step)} }}")
+    out += ["set_variable = { llmb_mb_a1 = llmb_wr_row }", "set_variable = { llmb_mb_a2 = llmb_wr_a2 }"]
+    return " ".join(out)
+
+
+def batch(posts: list[dict]) -> list[dict]:
+    """Single-row want posts (``{"kind", "row", "step"}`` arguments, as event_steer.live_orders
+    makes them) as few posts as they fit (#929): the rows of one kind in runs of consecutive rows,
+    at most :data:`ROWS_SLOTS` a post, each run one want_rows post (``{"kind", "row", "s0"..}``),
+    a run of one row the want post it was. Each row keeps its step: the result is the same in
+    the game, in one post per event instead of one per option."""
+    singles, others = [], []
+    for post in posts:
+        args = post.get("arguments") or {}
+        (singles if {"kind", "row", "step"} <= set(args) else others).append(post)
+    out = []
+    ordered = sorted(singles, key=lambda p: (p["arguments"]["kind"], p["arguments"]["row"]))
+    run: list[dict] = []
+
+    def flush():
+        if len(run) == 1:
+            out.append(run[0])
+        elif run:
+            first = run[0]["arguments"]
+            args = {"kind": first["kind"], "row": first["row"]}
+            args.update({slot: 0 for slot in _ROW_SLOTS})
+            for post in run:
+                a = post["arguments"]
+                args[f"s{a['row'] - first['row']}"] = step_number(a["step"]) + 1
+            out.append({"name": run[0].get("name"), "arguments": args})
+        run.clear()
+
+    for post in ordered:
+        a = post["arguments"]
+        if run and (a["kind"], a["row"]) == (run[-1]["arguments"]["kind"], run[-1]["arguments"]["row"]):
+            run[-1] = post                       # the same row twice: the later step stands
+            continue
+        if run:
+            first = run[0]["arguments"]
+            if (a["kind"] != first["kind"] or a["row"] != run[-1]["arguments"]["row"] + 1
+                    or a["row"] - first["row"] >= ROWS_SLOTS):
+                flush()
+        run.append(post)
+    flush()
+    return out + others
+
+
 def _live_ops():
     from .mb_ops import VALUE_TABLE, Arg, LiveOp
 
@@ -1031,7 +1103,11 @@ def _live_ops():
             # #477: named after "want" so it sorts after it and no earlier op number moves
             LiveOp("want_pick", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
                                  Arg("hold", VALUE_TABLE, 1)),
-                   pick_body, routes=(PICK_ORDER,))]
+                   pick_body, routes=(PICK_ORDER,)),
+            # #929: sorts after want_pick, so neither of the earlier two op numbers moves
+            LiveOp("want_rows", (Arg("kind", VALUE_TABLE, len(KINDS)), Arg("row", VALUE_TABLE, ROW_LIMIT),
+                                 *(Arg(s, VALUE_TABLE, len(STEPS)) for s in _ROW_SLOTS)),
+                   rows_body, routes=())]
 
 
 LIVE_OPS = _live_ops()

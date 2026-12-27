@@ -208,6 +208,21 @@ The live op is `steer_patch.want`. 2b (`set_focus_path`), 2c (`answer_events`) a
 makes its kind live it adds that kind to the op's `routes` (one line in `_live_ops`).
 `set_focus_path` is there (2b, #439).
 
+`steer_patch.want_rows` (#929) sets up to 6 consecutive rows of one kind in one post: a0 the kind,
+a1 the first row, a2..a7 the steps of rows a1, a1+1, ... as step + 1 (0 leaves that row). Its leaf
+runs the want dispatch once per slot through the cells want reads and puts a1 and a2 back, so
+the ack echoes the post as sent. `batch(posts)` turns an answer's single-row wants into these
+(`answer_events`: one post per event instead of one per option; livechecks B3 posted 184 to 194
+option weights per country at about 0.8 s each). Delivery batches only where the country's
+installed op table has the op, so a mod installed before it still gets one want per option.
+
+`steer_make.py` (#929) writes, per harness country, an effect that makes every variable of its
+`tag_rows` at once with `add_to_variable = { <var> = 0 }` (a missing one becomes 0, which every
+gate reads as no variable; one the save holds keeps its value) and an `on_daily` hook that runs
+it once per save (`llmb_steer_made` holds the catalog's stamp). In B3, 29 of GER's 31 channel
+re-finds came within a second of a want post: making a new country variable can move the
+mailbox cells, and each re-find cost about 10 s.
+
 ## The focus path live (2b, #439)
 
 - **Install.** `baked.install_live_for` (every LLM country's responder in play-ai / baked) runs
