@@ -344,16 +344,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 7 | 34 | 26 | 0 |
+| A Alert strip | 67 | 13 | 32 | 22 | 0 |
 | B Notifications | 30 | 18 | 7 | 4 | 1 |
-| C Top bar | 17 | 5 | 8 | 4 | 0 |
+| C Top bar | 17 | 12 | 3 | 2 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
 | F Units, air, navy, logistics | 25 | 2 | 17 | 6 | 0 |
 | G Screens | 49 | 12 | 28 | 9 | 0 |
-| **All** | **225** | **61** | **105** | **55** | **4** |
+| **All** | **225** | **74** | **98** | **49** | **4** |
 
-Sensed at all: 178 of 225. Reaching the model at all: 171. Pushed or waking: 69.
+Sensed at all: 179 of 225. Reaching the model at all: 175. Pushed or waking: 83.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

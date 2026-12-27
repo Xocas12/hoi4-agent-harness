@@ -163,28 +163,41 @@
    "id": "A17",
    "item": "Idle civilian factories (`free_civilian_factories`)",
    "sensed": "live",
-   "reaches": "none",
-   "status": "gap",
-   "where": "mod logs `avail_civ`; the responder path drops it (`tiers.top_bar` only in baked plans)",
-   "tests": []
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line \"civilian factories free N\" (#831)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
   },
   {
    "id": "A18",
    "item": "Idle military factories (`free_military_factories`)",
-   "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "`production.py` lines",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line \"IDLE N military factories\"",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_an_icon_already_up_at_the_first_reading_is_said",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
   },
   {
    "id": "A19",
    "item": "Idle dockyards (`free_naval_dockyards`)",
-   "sensed": "save",
-   "reaches": "pull",
-   "status": "gap",
-   "where": "as A18",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "state line `avail_doc`; as A18",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
   },
   {
    "id": "A20",
@@ -240,11 +253,13 @@
    "id": "A25",
    "item": "Low manpower (`few_manpower`)",
    "sensed": "live",
-   "reaches": "push",
-   "status": "partial",
-   "where": "situation tracked numbers (`perception.TRACKED`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "wake",
+   "status": "covered",
+   "where": "live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once"
+   ]
   },
   {
    "id": "A26",
@@ -397,11 +412,14 @@
    "id": "A41",
    "item": "Lack of resources (`lack_of_resources`)",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "weekly `res` lines (`mod/.../llm_bridge_observe.txt:46`), `you/now.md` past the pushed lines",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "wake",
+   "status": "covered",
+   "where": "daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line \"SHORT OF oil -12\"",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
   },
   {
    "id": "A42",
@@ -493,11 +511,13 @@
    "id": "A51",
    "item": "Not enough garrison (`not_enough_garrison`)",
    "sensed": "live",
-   "reaches": "pull",
+   "reaches": "push",
    "status": "partial",
-   "where": "weekly `garrison` line, `you/now.md`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "daily `gneed_k` (`garrison_manpower_need`) on the Factories line (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ],
+   "untested": "the need is pushed; the shortfall the alert names has no script variable"
   },
   {
    "id": "A52",
@@ -559,11 +579,16 @@
   {
    "id": "A58",
    "item": "Out of fuel: army, air, navy (`out_of_fuel`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "fuel stock save only (`world_full.read_economy`)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "daily `fuel_k`, `max_fuel_k`, `fuelr`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): urgent at empty, a wake under 25% kept open until over 35% (`FUEL_PENALTY_START_RATIO` and buffer)",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_low_fuel_opens_under_25_and_stays_open_until_over_35",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once",
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ]
   },
   {
    "id": "A59",
@@ -1050,50 +1075,61 @@
    "id": "C8",
    "item": "Civilian factory use (consumer goods, trade, construction, free)",
    "sensed": "live",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`avail_civ` logged, dropped on the responder path",
-   "tests": []
+   "reaches": "push",
+   "status": "partial",
+   "where": "Factories line: free (`avail_civ`) and free for a new construction (`civp`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut"
+   ],
+   "untested": "consumer goods and the trade split have no script variable"
   },
   {
    "id": "C9",
    "item": "Fuel stock, capacity, gain",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "`fuel_k` parsed by `live_front` only; save `fuel_status` in economy view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "C10",
    "item": "Command power and daily gain",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "`cp` dropped; save `read_economy`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"command power N (+x/day)\" from `cp`, `cpg` (`command_power_daily`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "C11",
    "item": "Army, navy, air experience",
-   "sensed": "save",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "`world.read_xp`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"experience army, navy, air\" from `xpa`, `xpn`, `xpr` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "C12",
    "item": "Convoys",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "dropped live; save economy view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"convoys N\" from `convoys` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "C13",
@@ -1109,11 +1145,13 @@
    "id": "C14",
    "item": "World tension",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "weekly `tension`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"world tension N%\" from daily `tension` (`global.threat`) (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "C15",
@@ -1130,20 +1168,25 @@
    "id": "C16",
    "item": "Resource shortfall icon",
    "sensed": "live",
-   "reaches": "pull",
-   "status": "partial",
-   "where": "`res` net weekly",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "reaches": "wake",
+   "status": "covered",
+   "where": "as A41",
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon",
+    "tests/test_832_topbar_alerts.py::test_832_each_alert_appears_once_and_clears_once"
+   ]
   },
   {
    "id": "C17",
    "item": "Casualties (ledger shortcut)",
    "sensed": "live",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`cas_k` dropped",
-   "tests": []
+   "reaches": "push",
+   "status": "covered",
+   "where": "Factories line \"casualties Nk\" from `cas_k` (#831)",
+   "tests": [
+    "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
+    "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
+   ]
   },
   {
    "id": "D1",

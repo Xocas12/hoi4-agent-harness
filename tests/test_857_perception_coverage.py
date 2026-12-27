@@ -145,3 +145,33 @@ def test_857_b21_an_enemy_operative_caught_names_whose_it_was():
     line = "[x][1940.03.02.10]: LLMB|v5|spy|date= 10:00, 2 March, 1940|tag=GER|k=caught|other=ENG"
     (alert,) = spy_page.detect_lines([line], "GER")
     assert alert.text == "you caught an operative of ENG" and alert.severity == 2
+
+
+def test_857_the_top_bar_alerts_name_the_numbers_a_human_reads_on_the_icon():
+    """A17-A19, A25, A41, A58 (#848): the wake text carries the counts the tooltip shows, not only
+    the alert's name."""
+    from types import SimpleNamespace
+
+    from hoi4_harness import topbar_alerts
+    from hoi4_harness.responder import Responder
+
+    head = "[12:00:00][1940.6.{d}.12]: LLMB|v5|state|date=x|tag=GER|pp=120|stab=72|ws=64|civ=40|mil=60|doc=10"
+    calm = {"fuel_k": "400", "max_fuel_k": "800", "fuelr": "50", "avail_civ": "0", "avail_mil": "0",
+            "avail_doc": "0", "mpf_k": "500", "dep_k": "1000", "mpf_over": "0",
+            **{f"rs_{r}": "5" for r in topbar_alerts.RESOURCES}}
+
+    def line(day, **change):
+        fields = {**calm, **{k: str(v) for k, v in change.items()}}
+        return head.format(d=day) + "".join(f"|{k}={v}" for k, v in fields.items())
+
+    me = SimpleNamespace(tag="GER", _date=lambda: "1940-06-01", interest=lambda: {"GER"},
+                         _push=lambda *a, **k: None, _log=lambda *a: None)
+    Responder.line_alerts(me, [line(1)])
+    bad = line(2, avail_civ=3, avail_mil=2, avail_doc=1, mpf_k=100, rs_oil=-12, fuel_k=0, fuelr=0)
+    said = {a.ident: a.text for a in Responder.line_alerts(me, [bad]) if a.kind == "topbar"}
+    assert "3 civilian factories idle" in said["topbar|idle_civ|on"]
+    assert "2 military factories idle" in said["topbar|idle_mil|on"]
+    assert "1 dockyards idle" in said["topbar|idle_doc|on"]
+    assert "free manpower 100k against 1,000k" in said["topbar|few_manpower|on"]
+    assert "oil balance -12 a day" in said["topbar|short_oil|on"]
+    assert "fuel 0k of 800k" in said["topbar|out_of_fuel|on"]
