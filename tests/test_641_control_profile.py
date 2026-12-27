@@ -119,7 +119,9 @@ def test_641b_standard_is_what_play_ai_did_before():
     p = CP.resolve("standard", environ={})
     assert p.decide() == decisions.default()
     assert p.route_words() == []
-    assert p.offered_kinds() == set(tools.kinds()) | {"front_intent", "game_clock"}
+    # #1020: start_special_project exists only at projects=command, which standard is not
+    offered = set(tools.kinds()) - {"start_special_project"}
+    assert p.offered_kinds() == offered | {"front_intent", "game_clock"}
 
 
 # --- (c) every order and tool has a domain; ai gets none ----------------------------------------

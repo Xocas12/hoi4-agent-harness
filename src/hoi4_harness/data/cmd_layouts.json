@@ -868,6 +868,89 @@
       "effect": "as read from the executable, not posted: puts a subdoctrine into a track of the country's grand doctrine, as the officer corps screen does, its experience charged",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#725). Class NDoctrines::CUnlockSubDoctrineCommand, vtable 0x2ab7fa8, factory 0x1b184a0 (operator_new(0x40)). Constructor 0x1b182d0: [rsp+0x28] -> +0x28 (the folder), r9 -> +0x30 (the subdoctrine), r8d -> +0x38 (the track index), [rdx] -> +0x3c (the tag). Callers: the officer corps screen at 0x1d5c588 (stack = the window's [+0x608] folder, r8d = its [+0x644] track, never -1, r9 the subdoctrine, then session_post with forced 0) and the game's AI at 0x1157c27 (from its candidate {subdoctrine, track, folder}). Read slot (vtable +0xb8, 0x1b19230): token 0x418a is the subdoctrine's name, looked up as the grand doctrine's is but in the database at the global 0x33edc70; token 0x2e61 the folder's, in the database at 0x33edc60; token 0x8b the track. Validity (vtable +0x48, 0x1b18aa0), each refusal a tooltip line: '#~ invalid subdoctrine', '#~ invalid folder', '#~ invalid country tag', then 0x146fe20(country doctrines, sub, folder, track, cost 0x146ed80, 0, 0) '#~ conditions for assigning subdoctrine are not met' (through 0x146fcd0, which calls 0x146f950: the experience and the conditions, as for a grand doctrine), '#~ cannot assign a subdoctrine without a grand doctrine', '#~ invalid track index for subdoctrine selection' (track < 0 or past [grand+0x324]), '#~ subdoctrine does not match the track' (0xa34640), '#~ track active conditions fail' (0xa34b40). Execute (vtable +0x50, 0x1b186b0): cost 0x146ed80, charged by 0x133d360 as the grand doctrine's is, then 0x1471c50."
+    },
+    "CAttachScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74f10",
+      "ctor_rva": "0x1f74140",
+      "size": 64,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "lead",
+          "offset": "0x30",
+          "width": 1,
+          "default": 1,
+          "note": "1 = the lead scientist (the screen's picker passes 1, 0x1c3cc3b and 0x1cbfbb4); 0 = a supporting scientist, capped by a define"
+        },
+        {
+          "name": "scientist_type",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x38",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The UI builds it with the constructor 0x1f74140 and r9b=1 at 0x1c3cc48 and 0x1cbfbc0, then posts it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+    },
+    "CStartProjectCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75110",
+      "ctor_rva": "0x1f74630",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "project_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the project's handle in this country's project_pool (type 86 in 1.20.2.1); ids are per country and project"
+        },
+        {
+          "name": "project_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "starts a special project in a facility, as the projects screen's start button does",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
     }
   }
 }

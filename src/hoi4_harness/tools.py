@@ -511,12 +511,14 @@ def _meta_specs(tag: str, live: bool = False, profile=None) -> list[ToolSpec]:
         # #349: while the live channel is configured, the kinds that cannot reach a running game
         # are not offered (the list does not change while the channel locates: config, not state).
         # #641: nor the kinds of a domain the control profile leaves to the game's AI.
-        offered = [k for k in _profile_kinds(profile) if not live or live_routes.is_live(k)]
+        offered = [k for k in _profile_kinds(profile)
+                   if not live or live_routes.is_live(k) or _command_only(k, profile)]
         item = copy.deepcopy(ORDER_ITEM)
         item["properties"]["name"] = {"type": "string", "enum": offered,
                                       "description": "The order kind."}
         if live:
-            note = hidden_text(live_routes.hidden(_profile_kinds(profile)))
+            note = hidden_text(live_routes.hidden(
+                [k for k in _profile_kinds(profile) if not _command_only(k, profile)]))
     return [
         ToolSpec("add_rule",
                  f"Add a rule to {tag}'s plan, or replace the rule with this id: when the condition "
@@ -631,6 +633,16 @@ CHECK_ORDER = ToolSpec(
      "required": ["name"], "additionalProperties": False})
 
 
+def _command_only(kind: str, profile) -> bool:
+    """A kind only a command route carries (live_routes.COMMAND_ONLY), offered while live when the
+    profile has its domain at ``command``."""
+    from . import live_routes
+
+    domain = live_routes.COMMAND_ONLY.get(kind)
+    return bool(domain and profile is not None
+                and getattr(profile, "levels", {}).get(domain) == "command")
+
+
 def order_specs(tag: str, live: bool = False, clock: bool = False, profile=None) -> list[ToolSpec]:
     """The planner's tools: add_rule, drop_rule, plan, look, say, check_order, the goal reviews
     (goal_review, #510), and one per order kind (which checks and compiles the order; it does not
@@ -650,7 +662,7 @@ def order_specs(tag: str, live: bool = False, clock: bool = False, profile=None)
              + ([WATCH, *fronts] if live else [])
              + ([GAME_CLOCK] if clock and wanted(GAME_CLOCK.name) else []))
     for kind in _profile_kinds(profile):
-        if live and not live_routes.is_live(kind):
+        if live and not live_routes.is_live(kind) and not _command_only(kind, profile):
             continue
         offer = surface_ops.offer_text(tag) if kind == surface_ops.ORDER else ""
         specs.append(ToolSpec(kind, _description(kind, live) + offer + " Checks the order and returns what "

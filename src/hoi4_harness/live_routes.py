@@ -71,7 +71,15 @@ HIDDEN: dict[str, Hidden] = {
     "grant_license": Hidden(_PER_TAG),
     "set_doctrine": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
+    # carried only by the command DLL (Delivery.command_routes); no mailbox op does it
+    "start_special_project": Hidden("it goes only through the projects screen's own command (the "
+                                    "command DLL, projects=command)"),
 }
+
+#: Order kinds a command route carries in place of a mailbox op: kind -> its control domain. They
+#: are offered while the live channel is on when the profile has that domain at ``command``
+#: (tools.order_specs); without the route the order is refused with the reason above.
+COMMAND_ONLY: dict[str, str] = {"start_special_project": "projects"}
 
 
 class RouteConflict(ValueError):

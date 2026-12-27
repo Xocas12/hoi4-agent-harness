@@ -1859,7 +1859,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
-             "doctrines-unproven": ("doctrines", True)}
+             "doctrines-unproven": ("doctrines", True), "projects": ("projects", False),
+             "projects-unproven": ("projects", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1867,7 +1868,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines") if k in unproven]
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects")
+             if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
         say(f"--command-route: no command DLL in this session (--command-dll); {', '.join(built)} "
@@ -1931,6 +1933,19 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                    "is posted until they are, or until --command-route names doctrines-unproven")
                 + ")")
         built = [k for k in built if k != "doctrines"]     # not a desk kind: no desk route
+    if "projects" in built:
+        from . import projectcmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            command_routes[projectcmd.ORDER] = projectcmd.ProjectRoute(
+                tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
+                unproven=unproven["projects"], log=say)
+            say("decisions: start_special_project goes through the projects screen's own commands "
+                "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
+                             "so nothing is posted until they are, or until --command-route "
+                             "names projects-unproven"))
+        built = [k for k in built if k != "projects"]      # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
