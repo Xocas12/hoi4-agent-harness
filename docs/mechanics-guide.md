@@ -270,9 +270,11 @@ No new issue.
 
 | Sensed | In brief | Act g / i / s | Guidance | Fake game |
 |---|---|---|---|---|
-| save: own bomb count (`world_full.py:570`); reactors under projects | pull (`view=economy`, `view=projects`) | - / - / - (no tool; the AI's own decision under `game_ai`) | not taught | absent |
+| live: every drop (`on_nuke_drop`, evt kind 36: dropper, state id and name, owner, controller, the dropper's bombs left); own bomb count on the telemetry state line (`nukes`, `num_of_nukes`). save: own bombs, reactors, nuclear projects (`nukes` view) | push: a world line for every LLM country naming who dropped it on which state and whose it is, with the effect; urgent for a bomb on the country itself or an ally (owner or controller), or one a harness country dropped, a wake otherwise; own bombs in "Your numbers" once there are any. Pull: `world/nuclear.md` (own bombs, countries seen dropping one, every drop) | - / - / - (no tool; the AI's own decision under `game_ai`) | the effect is stated on each drop line (#818) | absent |
 
-**Issues.** No mode can drop a bomb or fire a missile, and nothing tells the model an enemy has the bomb. `on_nuke_drop` is unhooked. Late-game only: low priority. The wiki's Missile page had no archived copy.
+**What the game exposes (#818).** `on_nuke_drop`: ROOT the dropper, FROM the state hit (no scopes in `_documentation.md`; vanilla's own uses fix them: `global.nukecountry = ROOT`, `goto_state = FROM`, `FROM = { state = 378 }`, `00_on_actions.txt:384`). No province is passed on, so the model is told the state, not the province. In 1.20 every bomb goes through a raid (`nuclear_strike`, `nuclear_missile_strike` from a rocket site, `nuclear_missile_strike_submarine`), each ending in `launch_nuke` plus a `fallout_atomic` state modifier for 180/365/730 days: a nuclear missile reports as a drop, and nothing reports a missile as such. Another country's bomb count is on no screen, so the model is told only who has dropped one.
+
+**Issues.** No mode can drop a bomb or fire a missile (the raid is the AI's own). Whether `launch_nuke` from a raid fires `on_nuke_drop` with the new fields has not been seen in a running game yet (#818, live clause); the old line (`detail=nuke`, dropper only) was seen live on 1.20 (HAI, 1940-07-07).
 
 ## 21. Raids (Gotterdammerung)
 
@@ -701,7 +703,7 @@ One row per mechanic, at its best channel. `Act i/s` is yes when a non-simulator
 | 17 | Naval warfare | save | push | steer | no | ok | none |
 | 18 | Convoys, trade interdiction | save | push | steer | no | ok | none |
 | 19 | Naval invasion, paradrop | none | no | steer | no | ok | none |
-| 20 | Nuclear weapons, missiles | save | pull | none | no | missing | none |
+| 20 | Nuclear weapons, missiles | live | push | none | no | thin | none |
 | 21 | Raids | none | no | none | no | missing | none |
 | 22 | Production | live | push | steer | yes | ok | own rule |
 | 23 | Energy and coal | none | no | none | no | missing | none |
@@ -745,11 +747,11 @@ One row per mechanic, at its best channel. `Act i/s` is yes when a non-simulator
 
 **Counts over 58 mechanics.**
 
-- Sensed: live 17, save only 34, not at all 7.
-- Brief: pushed 37, pull only 13, absent 8.
+- Sensed: live 18, save only 33, not at all 7.
+- Brief: pushed 38, pull only 12, absent 8.
 - Actable under `game_ai`: faithful act 8, steer only 32, nothing 18.
 - Actable in independent or sovereign mode: 22 yes, 2 uncertain, 34 no.
-- Guidance: right 41, thin 4, wrong in at least one statement 7, missing 4, not applicable 2.
+- Guidance: right 41, thin 5, wrong in at least one statement 7, missing 3, not applicable 2.
 - Fake game: game numbers 4 (all in `tactics/`), its own rule 26, nothing 28.
 
 **Decision-critical quantities that no channel senses** (inside mechanics the matrix counts as sensed): energy ratio and coal; air superiority per region; naval dominance per region; ships and convoys sunk; army, navy and air XP; planning bonus; fort levels; weather on a front; truces; justification days left; the peace conference; faction influence and initiative; MIO traits and funds; international market contracts; the surrender limit itself; which option the AI took in an event; game rules and difficulty.

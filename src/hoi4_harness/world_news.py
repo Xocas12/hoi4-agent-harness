@@ -499,8 +499,15 @@ def parse(line: str, me: str, events=None) -> list[Item]:
         return [Item(day, "peace", f"peace conference {what}: {_who(a, me)} (a winner) and {_who(b, me)} "
                                    "(a loser)", R_FACTION, f"peace|{code}|{a}|{b}|{day}", (a, b))]
     if code == "36":
-        return [Item(day, "nuke", f"{_who(a, me)} dropped a nuclear bomb", R_WAR_MAJOR,
-                     f"nuke|{a}|{day}", (a,))]
+        # #818: the dropper, the state hit and whose it is, for every LLM country.
+        from . import nuclear
+
+        drop = nuclear.from_fields(f)
+        if drop is None:
+            return []
+        tags = tuple(dict.fromkeys(t for t in (a, drop.owner, drop.controller) if t))
+        return [Item(day, "nuke", nuclear.text(drop, me, short=True), R_WAR_MAJOR,
+                     f"nuke|{a}|{drop.state if drop.state is not None else drop.name}|{day}", tags)]
     if code == "38":
         rank = R_TREATY if _major(a) else R_GOVERNMENT
         return [Item(day, "government", f"{_who(a, me)} changed its ruling party (a new government)", rank,

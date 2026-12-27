@@ -1,0 +1,239 @@
+"""Nuclear bombs as every player sees them (#818): a drop as it happens, who has dropped one,
+and the country's own bombs.
+
+**What the game gives** (1.20, read from the install):
+
+* ``on_nuke_drop`` fires once a bomb lands. Its ``_documentation.md`` entry lists no scopes;
+  vanilla's own uses fix them: ROOT is the dropping country (``global.nukecountry = ROOT``) and
+  FROM the state hit (``goto_state = FROM``, ``FROM = { state = 378 }``, 00_on_actions.txt). No
+  province is passed on, so the line names a state, never a province.
+* Every bomb goes through a raid (common/raids/nuclear_raids.txt: ``nuclear_strike`` by air,
+  ``nuclear_missile_strike`` from a rocket site, ``nuclear_missile_strike_submarine``); each
+  outcome ends in ``launch_nuke`` and puts ``fallout_atomic`` on the state for 180, 365 or 730
+  days. A nuclear missile therefore reports as a drop; nothing reports a missile as such.
+* The damage (defines NUCLEAR_BOMB_*): units in the province lose 10-90% of strength and
+  organisation (thermonuclear 60-90%); the country hit loses up to 20% war support, scaled by the
+  province's infrastructure and victory points.
+
+**The mod's line** (mod/llm_bridge/common/on_actions/llm_bridge_on_actions.txt)::
+
+    LLMB|v5|evt|tag=<dropper>|other=<controller>|owner=<owner>|kind=36|state=<id>|detail=<name>|left=<n>
+
+It extends the older ``evt|tag=<dropper>|kind=36|detail=nuke`` line (still read: a drop with
+no target). ``left`` is the dropper's bombs after this one: shown to the dropper only (no screen
+shows another country's stock). The telemetry state line carries the country's own ``nukes``.
+
+Fog: who dropped a bomb on which state is public (the game announces it to everyone); a state's
+owner and controller are on the map. Another country's bomb count is never shown.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass
+
+#: The evt kind the mod logs for a drop (adapters/logtail.EVENT_CODES).
+KIND = "36"
+
+#: What a drop does, from the game's own files, for the model's line.
+EFFECT = ("units in the province lose 10-90% of strength and organisation (thermonuclear 60-90%), "
+          "the country hit loses up to 20% war support (more for a province with high "
+          "infrastructure and victory points), and the state takes fallout for 180-730 days "
+          "(army defence -25%, speed -30%, dig-in -50%, repairs, resources and building -40%)")
+#: The same, short, for a line every country gets.
+EFFECT_SHORT = "units there lose 10-90% strength and organisation; the country hit loses war support"
+
+_TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+
+
+@dataclass(frozen=True)
+class Drop:
+    dropper: str
+    state: int | None = None
+    name: str = ""
+    owner: str = ""
+    controller: str = ""
+    #: The dropper's bombs after this one, as the mod read them; None when not read.
+    left: int | None = None
+
+    def hits(self, tag: str) -> bool:
+        """The bomb fell on a state ``tag`` owns or holds."""
+        return bool(tag) and tag in (self.owner, self.controller)
+
+    def targeted(self) -> bool:
+        return self.state is not None or bool(self.name)
+
+    def where(self) -> str:
+        """``Paris (state 16)``, or what is known of it."""
+        if self.name and self.state is not None:
+            return f"{self.name} (state {self.state})"
+        if self.name:
+            return self.name
+        return f"state {self.state}" if self.state is not None else "an unnamed state"
+
+
+def _tag(value: str | None) -> str:
+    value = (value or "").strip().upper()
+    return value if _TAG.match(value) else ""
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return int(float((value or "").strip()))
+    except ValueError:
+        return None
+
+
+def from_fields(f: dict[str, str]) -> Drop | None:
+    """The drop an evt line's fields tell, or None when it is not a drop or names no dropper.
+    The old mod line (``detail=nuke``, no state) still gives a drop with no target."""
+    if f.get("kind", "").strip() != KIND:
+        return None
+    dropper = _tag(f.get("tag"))
+    if not dropper:
+        return None
+    name = (f.get("detail") or "").strip()
+    if name in ("nuke", "0") or name.startswith("["):
+        name = ""
+    return Drop(dropper, _int(f.get("state")), name, _tag(f.get("owner")), _tag(f.get("other")),
+                _int(f.get("left")))
+
+
+def _whose(d: Drop, me: str) -> str:
+    owner, ctl = d.owner, d.controller
+    if not owner and not ctl:
+        return ""
+    if owner and ctl and owner != ctl:
+        return (f"owned by {'you' if owner == me else owner}, "
+                f"held by {'you' if ctl == me else ctl}")
+    tag = owner or ctl
+    return "yours" if tag == me else f"{tag}'s"
+
+
+def text(d: Drop, me: str, *, short: bool = False) -> str:
+    """The line a country reads about a drop: who, on which state, whose it is, what it does."""
+    me = (me or "").upper()
+    who = "you" if d.dropper == me else d.dropper
+    if not d.targeted():
+        out = f"{who} dropped a nuclear bomb (the line names no target: an older mod)"
+    else:
+        whose = _whose(d, me)
+        out = f"{who} dropped a nuclear bomb on {d.where()}" + (f", {whose}" if whose else "")
+    if d.dropper == me and d.left is not None:
+        out += f"; you have {d.left} bomb{'s' if d.left != 1 else ''} left"
+    if d.targeted():
+        out += f" ({EFFECT_SHORT if short else EFFECT})"
+    return out
+
+
+def lane(d: Drop, me: str, interest=(), on_our_side=None) -> str:
+    """``urgent`` for a bomb on us or an ally (owner or controller), or one a harness country
+    dropped; ``wake`` for one anywhere else: a bomb is never only a note."""
+    me = (me or "").upper()
+    if d.hits(me) or d.dropper in interest:
+        return "urgent"
+    side = on_our_side or (lambda t: t == me)
+    for tag in (d.owner, d.controller):
+        if tag and tag != d.dropper and side(tag):
+            return "urgent"
+    return "wake"
+
+
+# --- the page ---------------------------------------------------------------------------------
+
+_LINE = re.compile(r"LLMB\|v5\|evt\|(?P<rest>[^\r\n]*)")
+_STATE = re.compile(r"LLMB\|v5\|state\|(?P<rest>[^\r\n]*)")
+_DAY = re.compile(r"\[(\d{3,4})\.(\d{1,2})\.(\d{1,2})(?:\.\d{1,2})?\]")
+
+#: Drops seen in this process, (day, dropper, state, name) -> Drop: the tree keeps only its newest
+#: LLMB lines, so a drop from early in a long game would otherwise leave the page.
+_SEEN: dict[tuple, Drop] = {}
+_LOCK = threading.Lock()
+
+
+def _fields(rest: str) -> dict[str, str]:
+    out = {}
+    for part in rest.split("|"):
+        key, sep, value = part.partition("=")
+        if sep and not value.startswith("["):
+            out[key] = value.strip()
+    return out
+
+
+def _day(line: str) -> str:
+    m = _DAY.search(line)
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else ""
+
+
+def drops_in(lines) -> list[tuple[str, Drop]]:
+    """``(day, Drop)`` for every drop line among ``lines``, oldest first."""
+    out = []
+    for line in lines or []:
+        m = _LINE.search(line or "")
+        if not m:
+            continue
+        d = from_fields(_fields(m.group("rest")))
+        if d is not None:
+            out.append((_day(line), d))
+    return out
+
+
+def own_bombs(lines, me: str) -> int | None:
+    """The newest ``nukes`` of ``me``'s telemetry state line; None when no line carries one."""
+    me = (me or "").upper()
+    for line in reversed(list(lines or [])):
+        m = _STATE.search(line or "")
+        if not m:
+            continue
+        f = _fields(m.group("rest"))
+        if _tag(f.get("tag")) != me:
+            continue
+        n = _int(f.get("nukes"))
+        if n is not None:
+            return n
+    return None
+
+
+def remember(lines) -> list[tuple[str, Drop]]:
+    """File the drops among ``lines`` and return every drop seen, oldest first."""
+    with _LOCK:
+        for day, d in drops_in(lines):
+            _SEEN.setdefault((day, d.dropper, d.state, d.name), d)
+        return sorted(((k[0], d) for k, d in _SEEN.items()), key=lambda e: e[0])
+
+
+def page(tag: str, lines) -> str:
+    me = (tag or "").upper()
+    seen = remember(lines)
+    out = ["# Nuclear weapons", ""]
+    mine = own_bombs(lines, me)
+    out.append("## Your bombs")
+    if mine is None:
+        out.append("- not read yet (the telemetry state line carries them with a current mod; "
+                   "the `nukes` view reads them from the save)")
+    else:
+        out.append(f"- {mine} nuclear bomb{'s' if mine != 1 else ''} in stock (the top bar's count)")
+    out += ["", "## Countries that have dropped a bomb this game"]
+    count: dict[str, int] = {}
+    for _when, d in seen:
+        count[d.dropper] = count.get(d.dropper, 0) + 1
+    if count:
+        out += [f"- {'you' if t == me else t}: {n} bomb{'s' if n != 1 else ''} dropped"
+                for t, n in sorted(count.items(), key=lambda e: (-e[1], e[0]))]
+        out.append("A country that has dropped one has the bomb; no screen shows how many it holds.")
+    else:
+        out.append("- none seen in the log")
+    out += ["", "## Drops, newest first"]
+    if seen:
+        out += [f"- {day or '?'}: {text(d, me, short=True)}" for day, d in reversed(seen[-40:])]
+    else:
+        out.append("- none")
+    out += ["", "## What a bomb does", f"- {EFFECT}.",
+            "- The game names the state hit, not the province."]
+    return "\n".join(out)
+
+
+def nuclear_page(ctx) -> str:
+    """``world/nuclear.md`` (world tree)."""
+    return page(str(getattr(ctx, "tag", "") or ""), getattr(ctx, "log_lines", None) or [])
