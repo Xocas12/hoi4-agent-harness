@@ -1,0 +1,8 @@
+# Fixture: the vanilla 1.20 hook the mod's world file reads (16_taog_on_actions.txt:1007-1008).
+on_actions = {
+	# 	ROOT is the country which called, FROM is the country that joined.  Trigger the following commands whenever a country accepts the call to war. 
+	on_call_allies = {
+		effect = {
+		}
+	}
+}

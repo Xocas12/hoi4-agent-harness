@@ -514,7 +514,7 @@ or `console`, and every result records which one it used in `changed.channel`.
 | --- | --- | --- |
 | `queue_construction` | console | `add_building_construction`, one level per block, in the state |
 | `set_production` | console | `add_equipment_production` with `requested_factories` |
-| `hire_advisor` | console | `activate_advisor` and `add_political_power = -cost` |
+| `hire_advisor` | console | `activate_advisor` and the price taken: the base cost times one plus the slot's `<slot>_cost_factor` (#487) |
 | `set_ai_directive`, `set_ai_posture` (incl. theater), `clear_ai_directives` | console | the mod's own scripted effects (below) |
 | `set_national_focus`, `start_research` | ui | none: their only effects (`complete_national_focus`, `set_technology`) skip the time and cost, which is a different game |
 | `delegate_army_to_ai` | ui | the mod has no delegation effect |
@@ -581,8 +581,8 @@ action writes no file and sends no input; the result says which check failed.
 
 Not observable by any reader today, so **unchecked** (listed in
 `changed.unchecked`, never guessed): state ownership, a free building slot, an
-advisor's `allowed`/`available` conditions, and cost modifiers (the base cost is
-charged). Where script can test it, the effect carries its own `limit`
+advisor's `allowed`/`available` conditions, and cost modifiers other than an
+advisor slot's own `<slot>_cost_factor`, which the hire applies (#487). Where script can test it, the effect carries its own `limit`
 (`is_owned_by`, `free_building_slots`, `has_political_power`), so the game itself
 declines; verification then reports the change did not happen.
 `console_guards = false` drops those limits.
