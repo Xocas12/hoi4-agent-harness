@@ -76,6 +76,7 @@ from pathlib import Path
 from . import bench_live as BL
 from . import speed5
 from .play_session import matchup_name
+from .soak_channel import FIRST_S, LIMIT_S, ChannelHealth, describe, stretch_lines
 
 STATE_FILE, REPORT_FILE, RATE_FILE, WATCH_FILE = "soak.json", "report.md", "rate.jsonl", "watch.jsonl"
 DONE, STOPPED, FAILED = "done", "stopped", "failed"
@@ -114,6 +115,8 @@ class Timing:
     warm_poll_s: float = 5.0
     watch_s: float = 60.0           # between two watch.jsonl rows
     disk_floor_gb: float = 10.0     # free space under this ends the run
+    channel_s: float = LIMIT_S      # offline this long, the clock running: "LLM online" is lost
+    first_attach_s: float = FIRST_S  # the same, before a leg's first attach
     offline_s: float = 1800.0       # a country with no timeline row this long, the date moving: offline
 
 
@@ -430,7 +433,9 @@ def offline_lines(run_dir: Path) -> list[str]:
 V1_CRITERIA = {
     "no crash": "one leg, ended by the end date: any restart from an autosave fails this",
     "end date": "the game date reached the end date",
-    "LLM online": "no responder ended, and no country went offline_s without a timeline row "
+    "LLM online": "no country's live channel offline channel_s with the clock running (or "
+                  "unacknowledged orders that long), no responder ended, and no country went "
+                  "offline_s without a timeline row "
                   "while the date moved",
     "nobody stepped in": "no chat line from a person, and no other game started",
     "disk": "free space never under the floor",
@@ -466,8 +471,12 @@ def v1_verdict(state: dict, rows: list[dict], run_dir: Path, timing: Timing) -> 
         for tag in moved[-1]["countries"]:
             if all((r["countries"].get(tag) or {}).get("timeline_age_s") is None for r in moved):
                 gaps.append(f"{tag} never wrote a timeline row")
-    put("LLM online", not ended and not gaps,
-        "; ".join(ended[:5] + gaps[:5]) or "no responder ended; no country went silent")
+    drops = state.get("channel") or []
+    down = [describe(r)[:300] for r in drops if r["failed"]]
+    put("LLM online", not down and not ended and not gaps,
+        "; ".join(down[:4] + ended[:5] + gaps[:5])
+        or f"no channel lost for long ({len(drops)} short drop(s)); no responder ended; "
+           "no country went silent")
     person = max([int((r.get("chat") or {}).get("person", 0)) for r in rows] + [0])
     stranger = [w for w in whys if w.startswith("another game started")]
     put("nobody stepped in", person == 0 and not stranger,
@@ -516,6 +525,7 @@ class Soak:
         self.session = self.runs / matchup_name(plan.seat, plan.ais)
         self.state: dict = {"plan": asdict(plan), "legs": [], "status": "", "why": ""}
         self.now_at: dict | None = None             # the running leg, for the partial report
+        self.channels: ChannelHealth | None = None
 
     # --- the record ---------------------------------------------------------------------------
 
@@ -638,6 +648,10 @@ class Soak:
         # how often each country's channel has been ready so far: this leg's is one more
         before = {tag: channel_state(self.session, tag)[0] for tag in self.plan.ais}
         acks = AckCount(Path(self.rig.dll).resolve().parent / "llmb_cmd.log")
+        mono = getattr(d, "mono", time.monotonic)
+        self.channels = ChannelHealth(self.session, self.plan.ais, self.state.setdefault("channel", []),
+                                      limit_s=t.channel_s, first_s=t.first_attach_s)
+        self.channels.start_leg(n, mono())
         proc = d.spawn(argv, self.run_dir / f"play-ai-leg{n}.out")
         t0 = d.now()
         pid = None
@@ -691,7 +705,9 @@ class Soak:
                            for tag, (ready, _w) in zip(self.plan.ais, states, strict=True)):
                         why = "every live channel ready"
                         break
-                    self._rate(n, pid, read_date(self.session, took), warm=True)
+                    seen = read_date(self.session, took)
+                    self._rate(n, pid, seen, warm=True)
+                    self._look(mono(), seen)
                     d.sleep(t.warm_poll_s)
                 d.clock(**clock, args=["speed", str(self.plan.speed)])
                 leg["warm_s"], leg["warm_why"] = round(d.now() - began, 1), why
@@ -721,6 +737,7 @@ class Soak:
                 if proc.poll() is not None:
                     return done(f"play-ai exited at {date or leg['start_date']}", kill=True)
                 got = read_date(self.session, took)
+                self._look(mono(), got)
                 if got and got != date:
                     date, changed, nudged = got, d.now(), False
                     leg["end_date"] = date
@@ -750,6 +767,18 @@ class Soak:
             BL._copy_logs(self.rig, self.run_dir)
             if (self.run_dir / "game.log").is_file():   # the next leg's game starts a new log
                 shutil.copyfile(self.run_dir / "game.log", self.run_dir / f"game-leg{n}.log")
+
+    def _look(self, now: float, date: str | None) -> None:
+        """The live channels, every poll: a loss is logged and put in the report at once."""
+        try:
+            lost = self.channels.sample(now, date)
+        except Exception as exc:  # noqa: BLE001 - the run goes on; the report says what it has
+            self.log(f"soak: channels not read ({type(exc).__name__}: {exc})")
+            return
+        for row in lost:
+            self.log(f"soak {self.plan.name}: LLM online LOST: {describe(row)[:400]}")
+        if lost:
+            self._write()
 
     def _rate(self, n: int, pid: int, date: str | None, warm: bool = False) -> None:
         """One row of rate.jsonl (never raises: a sample is a note)."""
@@ -812,7 +841,8 @@ class Soak:
                            f"{self.state['legs'][-1]['why']}")
         return [f"Running: leg {at['leg']} at {at['date'] or 'no date yet'}, written {at['at']} "
                 "(a minute or two old at most while the runner lives).",
-                "So far: " + ("FAIL, " + "; ".join(lost) if lost else "no criterion lost") + ".", ""]
+                "So far: " + ("FAIL, " + "; ".join(lost) if lost else "no criterion lost") + ".", "",
+                *(self.channels.table() + [""] if self.channels else [])]
 
     def report(self) -> str:
         s = self.state
@@ -844,6 +874,9 @@ class Soak:
                       "| criterion | held | evidence |", "|---|---|---|"]
             lines += [f"| {name} | {'yes' if c['ok'] else 'NO'} | {c['detail']} |"
                       for name, c in verdict["checks"].items()]
+        drops = stretch_lines(s.get("channel") or [])
+        if drops:
+            lines += [""] + drops
         watched = watch_summary(speed5.read_jsonl(self.run_dir / WATCH_FILE))
         if watched:
             lines += [""] + watched

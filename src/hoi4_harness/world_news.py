@@ -66,8 +66,9 @@ import re
 import threading
 from dataclasses import dataclass, field
 
-from . import game_calendar
+from . import game_calendar, playset_text
 from .loctext import strip_codes
+from .playset_countries import majors
 from .war_ledger import MAJORS, ago
 
 #: The section's title. No date in it, so the tier A diff resends it only when it changed.
@@ -280,7 +281,7 @@ def _whose(tag: str, me: str) -> str:
 
 
 def _major(*tags) -> bool:
-    return any(t in MAJORS for t in tags)
+    return any(t in majors(MAJORS) for t in tags)
 
 
 def _faction_rank(me: str, *tags) -> int:
@@ -312,7 +313,7 @@ def _names_major(title: str) -> bool:
     """A news title names a major by its English name ("Germany Breaks Molotov-Ribbentrop Pact")."""
     from .chat_facts import mentions
 
-    return any(t in MAJORS for _w, tags in mentions(title) for t in tags)
+    return any(t in majors(MAJORS) for _w, tags in mentions(title) for t in tags)
 
 
 # --- event titles ---------------------------------------------------------------------------
@@ -373,14 +374,15 @@ def event_item(ident: str, n: int, tag: str, me: str, events=None, day: str = ""
         return Item(day, "war", f"war: {tag} capitulated", R_WAR_MAJOR if _major(tag) else R_FACTION,
                     f"cap|{tag}", (tag,))
     title = _title(events, ident, tag)
-    if ident == "news.289":
+    ours = not playset_text.current().conversion     # a conversion's news.N is its own event
+    if ours and ident == "news.289":
         words = (NEWS_289_MINE if tag == me else {}).get(n) or NEWS_289.get(n, NEWS_289[4])
         text = words.format(t=tag) + f" (news.289{': ' + repr(title) if title else ''})"
         # Options 2 and 4 are a join that touches neither the country nor its friends. The line's
         # country is whoever answered first (see below), so only the harness country's own counts.
         rank = R_FACTION if n in (1, 3, 5) and tag == me else R_TREATY
         return Item(day, "faction", text, rank, f"ev|{ident}|{tag}|{day}", (tag,))
-    if ident in FACTION_JOIN_NEWS:
+    if ours and ident in FACTION_JOIN_NEWS:
         joiner, leader = FACTION_JOIN_NEWS[ident]
         return Item(day, "faction", f"{_who(joiner, me)} joined {_whose(leader, me)} faction ({ident})",
                     _faction_rank(me, joiner, leader), f"join|{joiner}|{leader}", (joiner, leader))
@@ -476,7 +478,7 @@ def parse(line: str, me: str, events=None) -> list[Item]:
             # Others' lend-lease is churn: 8 of the 14 lines at 1939-09-20 in rehearsal 6.
             rank = R_NEWS
         elif group == "treaty":
-            rank = (R_FACTION if mine else R_WAR_MAJOR if a in MAJORS and b in MAJORS
+            rank = (R_FACTION if mine else R_WAR_MAJOR if _major(a) and _major(b)
                     else R_FACTION if _major(a, b) else R_TREATY)
         elif group == "faction":
             rank = _faction_rank(me, a, b)
@@ -773,7 +775,7 @@ class WorldNews:
             if it.on and (it.ally or self._allied(*it.tags)) and not self._guaranteed(*it.tags, it.day):
                 self._muted.add(it.key)
                 a, b = it.tags
-                if a in MAJORS and b in MAJORS and self.tag not in it.tags:
+                if _major(a) and _major(b) and self.tag not in it.tags:
                     # Rehearsal 7 (12-24): ENG and SOV, at war with GER, logged as a pact with
                     # ally=1 and muted, and GER told the person "no pact or faction between them
                     # that i've seen". Two majors on one side is the news, said as what it is.

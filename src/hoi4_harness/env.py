@@ -25,6 +25,7 @@ from .handover import PASS_THROUGH, HandoverQueue, HandoverReport
 from .identifiers import IdentifierIndex
 from .observation import ObservationBuilder
 from .observation.directives import DirectiveTracker
+from .playset_text import Fitter
 from .types import ActionCall, ActionResult, GameEvent, GameState, Observation
 
 #: Calls the per-turn action cap does not count: a note only writes to the
@@ -617,9 +618,14 @@ class HOI4Env:
 
     def _invasion_preflight(self, ident: str) -> str:
         """#246 item 23: what a naval invasion at a state needs (common/defines: 60 days to plan,
-        4 divisions per invasion, one planned at a time, before techs and doctrines), and whether
-        the state has a coast at all (the map's province table)."""
-        text = ("Naval invasion: about 60 days to prepare, at most 4 divisions and one invasion "
+        4 divisions per invasion, one planned at a time, before techs and doctrines; a mod's own
+        values where it sets them), and whether the state has a coast at all (the map's province
+        table)."""
+        rules = Fitter(getattr(getattr(self, "index", None), "playset", None))
+        plans = rules.define("NAVAL_INVASION_PLAN_CAP")
+        text = (f"Naval invasion: about {rules.define('NAVAL_INVASION_PREPARE_DAYS'):g} days to prepare, "
+                f"at most {rules.define('BASE_NAVAL_INVASION_DIVISION_CAP'):g} divisions and "
+                f"{'one invasion' if plans == 1 else f'{plans:g} invasions'} "
                 "planned at a time (more with transport techs and doctrine), convoys to carry them "
                 "and naval superiority over the crossing, or the landing fails at sea.")
         state = self.adapter.read_state()

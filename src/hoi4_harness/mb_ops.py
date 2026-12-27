@@ -1589,9 +1589,11 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
     op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
     session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
+    from . import playset_text
     from .modgen import write_live_config, write_playset_tags
 
     index = channel.index
+    playset_text.use(getattr(index, "playset", None))    # the leaves charge this playset's prices (#1160)
     if getattr(index, "playset", None) is not None and getattr(index, "tags", None):
         # the slot table and the directive targets for the playset's country tags (#703), so the
         # ai.targets rows below have their blocks and every harness country has a slot

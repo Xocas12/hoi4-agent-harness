@@ -161,10 +161,8 @@ def scope_note(scope: Scope) -> str:
     mods = ", ".join(scope.mods)
     if scope.kind == "conversion":
         text = (f"This game is not vanilla: {mods} replaces the base game's countries, focus trees and "
-                "history. A country with a familiar tag or name is another country here, with another "
-                "tree. The guide's vanilla numbers, opinions and country openings are left out. What "
-                "is left is how the engine works. For this game's own content, read its files through "
-                "your tools and the brief, and do not fill gaps from memory of vanilla.")
+                "history. The guide's vanilla numbers, opinions and country openings are left out. What "
+                "is left is how the engine works.")
         gone = left_out(scope)
         if gone:
             text += (" Also left out, because the mod changes the files they describe: "

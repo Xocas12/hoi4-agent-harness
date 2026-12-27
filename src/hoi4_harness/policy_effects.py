@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from .modcontext import script as S
 from .modcontext.gui import CONSOLE_LINE, INBOX_LINE, marker
 from .modcontext.script import COST_MODIFIER_NOTE
+from .playset_text import DEFINES, define
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.\-]+$")
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
@@ -520,6 +521,7 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
         return _refuse("a country cannot guarantee itself")
     before, guard_price, charge, after = guarantee_price(country)
     tension, other = GUARANTEE_RULE_VARS
+    cost = define("GUARANTEE_COST")
     # #673: the screen's two rules on who may guarantee whom. World tension at least the
     # guarantor's guarantee_tension (its ideology's, e.g. 0.25 democratic and 0.4 neutral in
     # 00_ideologies.txt, plus its spirits'), and a target of its own ruling ideology unless it has
@@ -535,10 +537,10 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
                  "(GUARANTEE_TENSION_DESC) and a target of another ruling ideology unless the "
                  "guarantor can_guarantee_other_ideologies; its script form (global.threat and "
                  "modifier@ read into variables) awaits a live probe",
-                 f"the price is {GUARANTEE_COST} political power for each guarantee held plus this "
+                 f"the price is {cost:g} political power for each guarantee held plus this "
                  "one (GUARANTEE_COST, \"each guarantee increases the cost\"); the exact scaling is "
                  "the engine's and unverified in a live game; cost modifiers are not applied"]
-    return _finish(country, guard, f"{charge} give_guarantee = {tag}", float(GUARANTEE_COST),
+    return _finish(country, guard, f"{charge} give_guarantee = {tag}", cost,
                    unchecked, f"{country} now guarantees {tag}", effect_command, console,
                    before=before, after=after)
 
@@ -547,7 +549,7 @@ def plan_diplomacy(action: str, target: str | None, country: str, *,
 #: 15, -- Scale with the number of already guaranteed countries.``). The screen's tooltip:
 #: "We currently guarantee $COUNT$ nations, and guaranteeing $NAME$ will then cost $COST$, as each
 #: guarantee increases the cost" (diplomacy_l_english.yml:708, GUARANTEEE_COST2).
-GUARANTEE_COST = 15
+GUARANTEE_COST = DEFINES["GUARANTEE_COST"]
 #: The country variables the price is worked out in.
 GUARANTEE_VARS = ("llmb_gq_n", "llmb_gq_left")
 #: The country variables the screen's rules are read into (#673): world tension minus the
@@ -560,6 +562,15 @@ GUARANTEE_RULES = ("world tension at least the guarantor's guarantee_tension (it
                    "can_guarantee_other_ideologies (democracies in vanilla)",
                    f"the political power price ({GUARANTEE_COST} for each guarantee held plus this "
                    "one)", "not at war with the target and not guaranteeing it already")
+
+
+def guarantee_refused() -> str:
+    """Why the game's guard refused a guarantee, in the playset's terms (#673, #1159)."""
+    from .playset_text import fit
+
+    return fit("the game's guard said no; a guarantee needs " + "; ".join(GUARANTEE_RULES))
+
+
 #: The committed mod file with the two shared effects (guarantee_text): every guarantee leaf of
 #: the live op calls them, so the price costs each per-country op file a few bytes a target, not
 #: the whole count (the op files have a 12 MB budget, test_349_mod_static).
@@ -568,7 +579,7 @@ GUARANTEE_PRICE = "llm_bridge_guarantee_price"
 GUARANTEE_PAY = "llm_bridge_guarantee_pay"
 
 
-def guarantee_effects() -> dict[str, str]:
+def guarantee_effects(cost: float | None = None) -> dict[str, str]:
     """The two shared effects, name -> body, in the acting country's scope. ``price`` counts the
     countries it guarantees now (every_other_country, PREV the acting country as in vanilla
     SWI_scripted_effects.txt:701-704) plus this one, times GUARANTEE_COST, and leaves its political
@@ -579,13 +590,14 @@ def guarantee_effects() -> dict[str, str]:
     effects_documentation.md; is_guaranteed_by: triggers_documentation.md."""
     n, left = GUARANTEE_VARS
     tension, other = GUARANTEE_RULE_VARS
+    cost = define("GUARANTEE_COST") if cost is None else cost
     # #673: global.threat is world tension 0..1 (dynamic_variables_documentation.md, scope
     # global; vanilla reads global.countries and global.majors the same way), and
     # modifier@<name> a country's modifier total (vanilla SWE_scripted_effects.txt:824).
     return {
         GUARANTEE_PRICE: (f"set_variable = {{ {n} = 1 }} every_other_country = {{ limit = {{ "
                           f"is_guaranteed_by = PREV }} PREV = {{ add_to_variable = {{ {n} = 1 }} }} }} "
-                          f"multiply_variable = {{ {n} = {GUARANTEE_COST} }} "
+                          f"multiply_variable = {{ {n} = {cost:g} }} "
                           f"set_variable = {{ {left} = political_power }} "
                           f"subtract_from_variable = {{ {left} = {n} }} "
                           f"set_variable = {{ {tension} = global.threat }} "
@@ -597,14 +609,15 @@ def guarantee_effects() -> dict[str, str]:
     }
 
 
-def guarantee_text() -> str:
-    """The committed ``GUARANTEE_FILE`` (a test checks it matches)."""
+def guarantee_text(cost: float = GUARANTEE_COST) -> str:
+    """The committed ``GUARANTEE_FILE`` (a test checks it matches); an install writes it with the
+    playset's GUARANTEE_COST (playset_static, #1160)."""
     out = ["# GENERATED by hoi4-harness policy_effects.guarantee_text(): do not edit (a test checks it).",
-           f"# The price of a guarantee (#459): GUARANTEE_COST = {GUARANTEE_COST} political power for "
+           f"# The price of a guarantee (#459): GUARANTEE_COST = {cost:g} political power for "
            "each country guaranteed now",
            "# plus this one (common/defines/00_defines.lua:169; GUARANTEEE_COST2, "
            "diplomacy_l_english.yml:708).", ""]
-    for name, body in guarantee_effects().items():
+    for name, body in guarantee_effects(cost).items():
         out += [f"{name} = {{", f"\t{body}", "}", ""]
     return "\n".join(out)
 

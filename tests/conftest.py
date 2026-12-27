@@ -237,6 +237,16 @@ def _no_real_display(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_playset_text_left_over():
+    """The playset the model's texts are fitted to is process-wide (playset_text.use, #1159)."""
+    from hoi4_harness import playset_text
+
+    playset_text.use(None)
+    yield
+    playset_text.use(None)
+
+
+@pytest.fixture(autouse=True)
 def _no_playset_lists_left_over():
     """An install sets the playset's country tags and the installed faction file process-wide
     (modgen.use_playset_tags, faction_detail.bind_mod_dir, #1099); a test that installs a small
@@ -338,6 +348,17 @@ def _fresh_fog_ledger():
 def _no_fog_reading_carried_over():
     """The fog-of-war reading (micro/foe_sight.py, #840) is process-wide, published by any units
     source that reads a save. One test's reading must not gate the next test's front picture."""
+    from hoi4_harness.micro import foe_sight
+
+    foe_sight.clear()
+    yield
+    foe_sight.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_sight_reading_left_over():
+    """#1150: a fog-of-war reading or war list published by one test (the fake game publishes
+    one on every front tick) must not cut another test's enemy counts."""
     from hoi4_harness.micro import foe_sight
 
     foe_sight.clear()

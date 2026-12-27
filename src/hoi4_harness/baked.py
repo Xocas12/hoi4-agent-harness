@@ -33,6 +33,7 @@ rest in the plan, and says which happened.
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import hashlib
 import json
@@ -46,9 +47,10 @@ import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import hooks, reflex_conditions, war_ledger, world_news
+from . import hooks, playset_countries, playset_text, reflex_conditions, war_ledger, world_news
 from .actions import catalog
 from .inbox import InboxError, to_script
+from .playset_countries import majors
 from .types import ActionCall, GameState
 
 _logger = logging.getLogger(__name__)
@@ -610,10 +612,10 @@ class Delivery:
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
             args = (order or {}).get("arguments") or {}
             if result.ok == 2 and name == "diplomacy_act" and args.get("action") == "guarantee":
-                from .policy_effects import GUARANTEE_RULES
+                from .policy_effects import guarantee_refused
 
                 # #673: which rules the guard checks, so the model can tell which one failed
-                why = "the game's guard said no; a guarantee needs " + "; ".join(GUARANTEE_RULES)
+                why = guarantee_refused()
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
@@ -1336,7 +1338,8 @@ def volunteer_watch(tag: str, watch: tuple[str, ...] = ()) -> str:
     nested ROOT/PREV scopes and the game crashed (deep recursion) right after them. This one has no
     scope changes but the one every_country, a constant sender tag, and a guard that the sender
     exists. Bands, not counts: the trigger only compares."""
-    senders = [t.upper() for t in dict.fromkeys([*watch, tag, *VOLUNTEER_SENDERS]) if _TAG.match(t.upper())]
+    named = dict.fromkeys([*watch, tag, *majors(VOLUNTEER_SENDERS, live=False)])
+    senders = [t.upper() for t in named if _TAG.match(t.upper())]
     from .event_steer import WATCH_FLAG
 
     lines = [f"llm_bridge_plan_watch_{tag.upper()} = {{",
@@ -1690,6 +1693,16 @@ def start_text(start: str | None) -> str:
     key = str(start or "1936")
     if key not in STARTS:
         raise ValueError(f"start {start!r}: the game's bookmarks are {', '.join(STARTS)}")
+    game = playset_text.current()
+    if game.conversion:                 # its own bookmark's date; the base game's history is not its
+        from types import SimpleNamespace
+
+        from .situation import start_bookmark
+
+        year, month, day = start_bookmark(SimpleNamespace(playset=game.playset), key)[0]
+        return f"starting {day} {calendar.month_name[month]} {year}"
+    if key == "1939" and game.scope.kind == "modded":
+        return STARTS[key].replace("The game sets up", "The base game sets up")
     return STARTS[key]
 
 
@@ -1762,6 +1775,7 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
                  "event's options first. Events you leave out are answered by the game's AI. You "
                  "hear of every event window the moment it is answered."
                  '\n  arguments: {"events": {"event id": "option number or name"}}')
+    specs = [playset_text.fit(spec) for spec in specs]
     conditions = "\n".join(f"- {k}: {v}" for k, v in CONDITIONS.items())
     giver = "Instructions from the person, given before the game:" if person else \
         "Instructions given before the game:"
@@ -1965,10 +1979,12 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     plan carries them. ``brief``: the person's brief (situation.py), read before the goals and
     kept in the prompt."""
     watch = (player,) if person else ()
+    playset_text.use(getattr(getattr(channel, "index", None), "playset", None))
     if not PLAYSET["names"] and PLAYSET["mod"] is None:
         from .playset_names import from_index
 
         set_playset(*from_index(getattr(channel, "index", None)))
+        playset_countries.lexicon()     # a conversion's names are read once here, not in a chat turn
     chosen = None
     if not (instructions and instructions.strip()):
         chosen = set_goals(client, channel, tag, player, world=world, lookup=lookup,
@@ -2959,6 +2975,7 @@ class GameSight:
             from . import tools
             from .world_file import WorldFile
 
+            playset_text.use(getattr(args["index"], "playset", None))
             me = (getattr(self.watch, "me", None) or observer.me).upper()
             other = getattr(self.watch, "other", "") or ""
             self.tree = WorldFile(args["out_dir"], me, other, save_dir=args["save_dir"],

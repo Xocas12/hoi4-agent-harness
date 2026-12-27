@@ -408,6 +408,8 @@ class FakeGame:
         self.world.on_built = self._built
         #: Divisions on a map (fakearmy.py); None: no front, the mod prints n=0.
         self.army = army
+        #: #1150: publish the fresh sight reading a real run gets from its save reads.
+        self.publish_sight = True
         # A game loads paused.
         self.paused = True
         #: The console's ``human_ai`` toggle: the game's AI runs the player's country.
@@ -718,8 +720,17 @@ class FakeGame:
         division of either side on the front, then ``divend`` with the count. At
         peace (nobody at war with the player) only the ``divend`` is printed."""
         rows = self.army.front_rows() if self.army is not None and self.army.at_war else []
+        if rows and self.publish_sight:
+            # #1150: the fresh save read own_units.Source publishes in a real run, so the front
+            # counts are cut to the provinces in sight rather than shown as presence only
+            from .micro import foe_sight
+            from .watch import game_hour
+
+            foe_sight.publish(self.army.sight_reading(game_hour(self.date), self.date))
         lines = [self._llmb("div", tag=self.country, state=r["state"], ctl=r["ctl"], own=r["own"],
-                            own_weak=r["own_weak"], foe=r["foe"], foe_weak=r["foe_weak"])
+                            own_weak=r["own_weak"], foe=r["foe"], foe_weak=r["foe_weak"],
+                            cont=r.get("cont", 0),
+                            **{k: r[k] for k in ("bfoe", "bsum", "bcap") if k in r})
                  for r in rows]
         lines.append(self._llmb("divend", tag=self.country, n=len(rows)))
         self._write(*lines)

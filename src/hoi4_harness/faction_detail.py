@@ -41,15 +41,16 @@ from . import bundle, hooks
 from . import savescan as S
 from .baked_effects import _marker
 from .event_steer import _Doc
+from .playset_text import DEFINES, define
 from .spirits import _children
 
 SOURCES = {"0": "war score", "1": "events and effects", "2": "industrial capacity",
            "3": "contribution", "4": "faction leader default"}
 #: NFactions.BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD in common/defines/00_defines.lua (1.20).
-TAKE_LEAD_SHARE = 0.4
+TAKE_LEAD_SHARE = DEFINES["BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD"]
 #: NDiplomacy.ASSUME_FACTION_LEADERSHIP_PP_COST and _COOLDOWN_DAYS (00_defines.lua:248, 251, 1.20).
-TAKE_LEAD_PP = 200
-TAKE_LEAD_COOLDOWN_DAYS = 180
+TAKE_LEAD_PP = DEFINES["ASSUME_FACTION_LEADERSHIP_PP_COST"]
+TAKE_LEAD_COOLDOWN_DAYS = DEFINES["ASSUME_FACTION_LEADERSHIP_COOLDOWN_DAYS"]
 #: What the screen's "Take over faction" asks besides the share (diplomacy_l_english.yml,
 #: DIPLOMACY_ASSUME_FACTION_LEADERSHIP_*, 1.20 install; #722).
 TAKE_LEAD_ALSO = (f"{TAKE_LEAD_PP} political power",
@@ -58,11 +59,20 @@ TAKE_LEAD_ALSO = (f"{TAKE_LEAD_PP} political power",
                   "not a subject of another country",
                   f"{TAKE_LEAD_COOLDOWN_DAYS} days since the faction formed or its leader last changed",
                   "whatever the faction's change-leader rule asks (rules above)")
+
+
+def take_lead_also() -> list[str]:
+    """:data:`TAKE_LEAD_ALSO` with this playset's price and wait (#1160)."""
+    pp, days = (define(f"ASSUME_FACTION_LEADERSHIP_{k}") for k in ("PP_COST", "COOLDOWN_DAYS"))
+    return [f"{pp:g} political power", *TAKE_LEAD_ALSO[1:4],
+            f"{days:g} days since the faction formed or its leader last changed", TAKE_LEAD_ALSO[5]]
+
+
 #: The ids the game's AI spends faction initiative on (common/factions/_documentation.md,
 #: "AI Faction Initiative Spending"; used in common/ai_strategy/default.txt).
 INITIATIVE_IDS = ("program", "unlock_doctrine_sharing", "unlock_faction_commander")
 #: NFactions.FACTION_INITIATIVE_CHANGE_RULE_COST (1.20): what a rule change costs the faction.
-RULE_COST = 1.0
+RULE_COST = DEFINES["FACTION_INITIATIVE_CHANGE_RULE_COST"]
 #: The weights faction_initiative_priority takes (the live op's table: one leaf each).
 WEIGHTS = (-50, -10, -5, -2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 50)
 
@@ -218,9 +228,10 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     mine = next(r for r in rows if r["tag"] == me)
     out["influence"] = rows[:12] + ([mine] if mine not in rows[:12] else [])
     out["you"] = {"rank": mine["rank"], "share_pct": mine["share_pct"], "lead": members[0] == me,
-                  "take_lead_needs_share_pct": round(100 * TAKE_LEAD_SHARE)}
+                  "take_lead_needs_share_pct": round(
+                      100 * define("BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD"))}
     if members[0] != me:
-        out["you"]["take_lead_also_needs"] = list(TAKE_LEAD_ALSO)
+        out["you"]["take_lead_also_needs"] = take_lead_also()
     out["orders"] = {
         "faction_initiative_priority": "weights what the game's AI spends your faction "
                                        "initiative on: " + ", ".join(INITIATIVE_IDS),
@@ -229,7 +240,8 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
         "dismantle_faction": ("as leader, dismantles a faction that holds nobody but you "
                               "and your subjects (live; confirm: true)"),
         "set_faction_rule": "as leader, makes the game's AI change a rule, at its price of "
-                            f"{RULE_COST:g} faction initiative (steered, live)",
+                            f"{define('FACTION_INITIATIVE_CHANGE_RULE_COST'):g} "
+                            "faction initiative (steered, live)",
         **{k: f"refused: {v}" for k, v in REFUSED.items()}}
     return out
 
@@ -300,9 +312,9 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
 # The live per-country file has a 12 MB budget (#349) and was at 11.8 MB, so the conditions shared
 # by every leaf (a term's slot is free, a member may be dismissed) are scripted triggers in the
 # committed mod (mod_texts, llm_bridge_faction_triggers.txt), and the leaves only call them. The
-# mailbox's tables are fixed when this module is imported, before any playset is known, so they
-# are the 1.20 ids below; a goal or rule a mod adds stays plan-only. A test compares them with the
-# install when it is there.
+# mailbox's tables start with the 1.20 ids below (their rows never move); a goal or rule a mod
+# adds follows them, read from the installed effects file when the ops are collected
+# (FactionListOp, #1099 audit). A test compares the 1.20 ids with the install when it is there.
 
 #: The 1.20 goals the faction screen offers, by term (common/factions/goals; a test compares them
 #: with the install when it is there).
@@ -424,6 +436,22 @@ RULES_120 = (
     "war_declaration_threat_25", "war_declaration_threat_50", "war_declaration_threat_75")
 GOALS_120 = tuple(sorted(g for goals in GOAL_TERMS_120.values() for g in goals))
 _TERM_OF = {g: term for term, goals in GOAL_TERMS_120.items() for g in goals}
+
+
+def playset_goals(defs: dict) -> tuple[str, ...]:
+    """The goals the effects file covers: the 1.20 ones, then the playset's other goals of a term
+    the screen offers, sorted (KaiserreduX adds 7, #1099 audit; vanilla adds none, so its rows and
+    file stay as they were)."""
+    extra = sorted(g for g, d in defs["goals"].items()
+                   if d["category"] in GOAL_TERMS_120 and g not in _TERM_OF)
+    return (*GOALS_120, *extra)
+
+
+def playset_rules(defs: dict) -> tuple[str, ...]:
+    """The rules the effects file steers: the 1.20 ones, then the playset's other rules with an
+    ai_will_do, sorted (KaiserreduX adds 17)."""
+    extra = sorted(r for r, d in defs["rules"].items() if d["ai"] and r not in RULES_120)
+    return (*RULES_120, *extra)
 #: set_faction_rule levels: what the leader's variable holds (the rule's ai_will_do reads it).
 RULE_LEVELS = {"prefer": 1, "avoid": -1, "clear": 0}
 #: Added to a preferred rule's ai_will_do (vanilla's own terms are 1-10).
@@ -446,12 +474,19 @@ DISMISS_TRIGGER = "llm_bridge_faction_may_dismiss"
 JOINED_FLAG = "llmb_wd_joined"
 #: NDiplomacy.NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION, common/defines/00_defines.lua:45
 #: (1.20); read from the install when it has the define (kick_days).
-KICK_DAYS_120 = 90
+KICK_DAYS_120 = DEFINES["NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION"]
 _KICK_DEFINE = re.compile(r"\bNUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION\s*=\s*(\d+)")
 
 
-def kick_days(game_dir: Path) -> int:
-    """How long a new member is safe from a kick: the install's define, else the 1.20 value."""
+def kick_days(game_dir: Path, playset=None) -> int:
+    """How long a new member is safe from a kick: the playset's define when a mod sets it (#1160),
+    the install's, else the 1.20 value."""
+    if playset is not None and getattr(playset, "mods", None):
+        from .playset_text import Fitter
+
+        set_by_mod = Fitter(playset).changed.get("NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION")
+        if set_by_mod is not None:
+            return int(float(set_by_mod))
     path = Path(game_dir) / "common" / "defines" / "00_defines.lua"
     if not path.exists():
         return KICK_DAYS_120
@@ -557,8 +592,10 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     for term, goals in GOAL_TERMS_120.items():
         trig.append(f"# No unfinished {term} goal (NFactions.MAX_NUM_{term.upper()}_GOALS = 1).")
         trig.append(f"{term_trigger(term)} = {{")
+        extra = sorted(g for g, d in defs["goals"].items()
+                       if playset is not None and d["category"] == term and g not in _TERM_OF)
         trig += [f"\tNOT = {{ has_faction_goal = {g} NOT = {{ has_completed_faction_goal = {g} }} }}"
-                 for g in goals if playset is None or g in defs["goals"]]
+                 for g in (*goals, *extra) if playset is None or g in defs["goals"]]
         trig += ["}", ""]
     dismissal = {r: d["dismiss"] for r, d in sorted(defs["rules"].items())
                  if d["type"] == "dismissal_rules"}
@@ -568,7 +605,7 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
                 "leader, is ROOT).")
     trig.append("# Also refused on the diplomacy screen: a subject (DIPLOMACY_KICK_FROM_FACTION_IS_A_SUBJECT)"
                 " and the game rule")
-    days = kick_days(game_dir)
+    days = kick_days(game_dir, playset)
     trig.append("# allow_kick_faction = BLOCKED, and a member of fewer than "
                 f"{days} days (NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION,")
     trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
@@ -587,9 +624,9 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     trig += ["\t}", "}", ""]
     eff = list(head)
     left_out = []
-    for goal in GOALS_120:
+    for goal in (playset_goals(defs) if playset is not None else GOALS_120):
         d = defs["goals"].get(goal)
-        term = _TERM_OF[goal]
+        term = _TERM_OF.get(goal) or d["category"]
         if d is None or d["category"] != term:
             left_out.append(f"{goal}: not a {term} goal in the install")
             continue
@@ -628,7 +665,7 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
                 "}", ""]
     eff += ["# Steer a rule (set_faction_rule): the variable the patched ai_will_do reads; the mailbox",
             "# answer is 1 only where the steer can act now (leader, and for prefer: not active yet)."]
-    for rule in RULES_120:
+    for rule in (playset_rules(defs) if playset is not None else RULES_120):
         if rule not in defs["rules"] or not defs["rules"][rule]["ai"]:
             continue
         for level, value in RULE_LEVELS.items():
@@ -904,6 +941,42 @@ def _live_rule(tag: str, args: dict) -> str:
     return f"{rule_effect(rule, level)} = yes"
 
 
+def _live_goal_list() -> tuple[str, ...]:
+    """The goal table: the 1.20 rows first (their numbers never move), then the goals the installed
+    effects file adds for the playset (bind_mod_dir)."""
+    extra = sorted(g for g in live_goals() if g not in _TERM_OF)
+    return (*GOALS_120, *extra)
+
+
+def _live_rule_list() -> tuple[str, ...]:
+    steered = {k.split("_", 1)[1] for k in _committed(RULE_EFFECT) if k.startswith("prefer_")}
+    return (*RULES_120, *sorted(r for r in steered if r not in RULES_120))
+
+
+class FactionListOp:
+    """A LiveOp-shaped op whose goal or rule table is read when mb_ops collects the ops (install
+    time, after the installed faction file is bound), not frozen at import (#1099 audit: in
+    KaiserreduX 7 goals and 17 rules were plan-only)."""
+
+    repeat = None
+    routes = None
+    raw = False
+    tables: tuple = ()
+    cost = None
+
+    def __init__(self, name: str, arg: str, values, body, more: dict | None = None):
+        self.name = self.order = name
+        self._arg, self._values, self._more = arg, values, dict(more or {})
+        self.effect_body = body
+
+    @property
+    def args_schema(self) -> dict:
+        return {self._arg: {"type": "string", "enum": [str(v) for v in self._values()]}, **self._more}
+
+    def __repr__(self) -> str:
+        return f"FactionListOp({self.name!r})"
+
+
 def _live_ops():
     from .mb_ops import Arg, LiveOp
 
@@ -914,15 +987,15 @@ def _live_ops():
         LiveOp("faction_initiative_priority",
                {"spend_on": enum(INITIATIVE_IDS), "value": enum(WEIGHTS)},
                _live_initiative, order="faction_initiative_priority"),
-        LiveOp("add_faction_goal", {"goal": enum(GOALS_120)}, _live_goal, order="add_faction_goal"),
+        FactionListOp("add_faction_goal", "goal", _live_goal_list, _live_goal),
         # the countries the directives can name (modgen.DEFAULT_TAGS and the session's): every tag
         # of the playset made the per-country file 0.5 MB bigger
         LiveOp("kick_from_faction", (Arg("target", "ai.targets"),), _live_kick,
                order="kick_from_faction"),
         LiveOp("dismantle_faction", {"confirm": {"type": "boolean"}}, _live_dismantle,
                order="dismantle_faction"),
-        LiveOp("set_faction_rule", {"rule": enum(RULES_120), "level": enum(RULE_LEVELS)},
-               _live_rule, order="set_faction_rule"),
+        FactionListOp("set_faction_rule", "rule", _live_rule_list, _live_rule,
+                      {"level": enum(RULE_LEVELS)}),
     ]
 
 

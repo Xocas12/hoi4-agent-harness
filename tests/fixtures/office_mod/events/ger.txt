@@ -1,0 +1,4 @@
+country_event = {
+	id = ger.1
+	option = { add_ideas = GER_chancellor_tot }
+}

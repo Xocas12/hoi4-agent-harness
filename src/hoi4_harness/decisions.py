@@ -1583,7 +1583,7 @@ class Desk:
                 continue
         self._start_open = max(0, self._start_open - 1)
         start_answers.record(self.run_dir, rows, {k: v for k, v in (chosen or {}).items()},
-                             done=self._start_open == 0)
+                             done=self._start_open == 0, settled=True)
 
     def _ask_ahead(self, batch: dict[str, str], reason: str, events, start: bool = False) -> None:
         self.asked_events.update(batch)
@@ -1691,9 +1691,10 @@ class Desk:
 
     def _diplo_countries(self) -> list[str]:
         from .diplo_live import targets
+        from .playset_countries import majors as first
 
         known = [t for t in targets() if t != self.tag]
-        majors = [t for t in ("GER", "ENG", "FRA", "ITA", "SOV", "USA", "JAP") if t in known]
+        majors = [t for t in first(("GER", "ENG", "FRA", "ITA", "SOV", "USA", "JAP")) if t in known]
         out: list[str] = []
         for t in [*[o for o in self.others if o in known], *majors, *known]:
             if t not in out:
@@ -2190,7 +2191,7 @@ class Desk:
         if self.on("events") and self._launch_window():
             from . import start_answers
 
-            # before "chat open": play-ai waits (a few seconds at most) for a country that has
+            # before "chat open": play-ai waits (start_answers.WAIT_S at most) for a country that has
             # this file, for the start answers to go into the launch files (#915)
             start_answers.record(self.run_dir)
 

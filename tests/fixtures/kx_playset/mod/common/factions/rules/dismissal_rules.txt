@@ -3,3 +3,8 @@ dismissal_rule_ideology_not_totalist = {
 	dismiss_member_trigger = { NOT = { has_government = totalist } }
 	ai_will_do = { base = 1 }
 }
+
+call_to_war_rule_any_country = {
+	type = call_to_war_rules
+	ai_will_do = { base = 1 }
+}

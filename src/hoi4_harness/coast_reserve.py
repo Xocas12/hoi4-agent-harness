@@ -501,10 +501,18 @@ def live_look(sight, fallback=None) -> dict:
         return sight._not_live(front.why, VIEW, None, fallback)
     me = sight.tag
     rows = []
+    # #1150: enemy counts cut to what a player sees, as in the front look
+    sight._reading = sight._reading_for(front.block.get("date"))
+
+    def seen_foe(f, sid):
+        out: dict = {}
+        sight._foe(f, sid, out)
+        return out.get("enemy") or 0
+
     for f in front.block["front"]:
         sid = WS._num(f.get("state"))
         rows.append({"state": sid, "controller": str(f.get("ctl") or "").upper(),
-                     "own": WS._num(f.get("own")) or 0, "foe": WS._num(f.get("foe")) or 0})
+                     "own": WS._num(f.get("own")) or 0, "foe": seen_foe(f, sid)})
     on_line = sum(r["own"] for r in rows)
     yours = sorted((r for r in rows if r["controller"] == me), key=lambda r: (r["own"], r["state"] or 0))
     thin = []
@@ -558,7 +566,7 @@ def live_look(sight, fallback=None) -> dict:
                     now_held.append({"state": sid, "your_divisions": own})
                 else:
                     still.append({"state": sid, **({"name": sight._name(sid)} if sight._name(sid) else {}),
-                                  **({"enemy_divisions_in_it": WS._num(f.get("foe"))}
+                                  **({"enemy_divisions_in_it": seen_foe(f, sid)}
                                      if WS._num(f.get("vis")) == 1 and WS._num(f.get("foe")) else {})})
         if answered:
             body["coast_with_none_of_your_divisions_now"] = still

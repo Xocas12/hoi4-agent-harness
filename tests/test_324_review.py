@@ -330,10 +330,11 @@ def test_324_a_relaunch_written_after_the_link_found_no_live_game_is_attached_wi
     assert getattr(link.session, "mem", None) is procs[200]
 
 
-def test_324_two_countries_whose_mailboxes_sit_side_by_side_are_rejected_without_a_write(tmp_path):
+def test_324_two_countries_whose_mailboxes_sit_side_by_side_each_attach_to_their_own(tmp_path):
     """Two harness countries set up in the same pass: their nodes are interleaved, every name has
-    two nodes near each beacon. The channel refuses to guess (it never writes) and says why; the
-    orders go through the plan. (Not seen live: 12-18's countries were 1.2 GB apart.)"""
+    two nodes near each beacon. Until #1136 the channel refused to guess and never attached; the
+    discovery values now tell each country's nodes apart, so both attach to their own nodes and
+    every write lands in the writer's own mailbox."""
     game = FakeGame(("GER", "POL"), seed=23, rate=2.0, shared_arena=True)
     game.advance(3)
     beacons = [game.cells(t)[varnodes.BEACON] for t in ("GER", "POL")]
@@ -343,6 +344,6 @@ def test_324_two_countries_whose_mailboxes_sit_side_by_side_are_rejected_without
     for _ in range(400):
         s.poll()
         sleep(0.05)
-    assert not s.ready("GER") and not s.ready("POL")
-    assert game.mem.writes == []
-    assert "backing off" in s.status("GER") and "slot" in s.status("GER")
+    assert s.ready("GER") and s.ready("POL")
+    own = {a for t in ("GER", "POL") for a in game.cells(t).values()}
+    assert game.mem.writes and all(addr in own for addr, _ in game.mem.writes)

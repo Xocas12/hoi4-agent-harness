@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import plan_readback
+from . import plan_readback, playset_text
 from .actions.registry import ToolSpec
 
 __all__ = [
@@ -224,7 +224,7 @@ def order_schema(kind: str) -> dict:
         prop = schema["properties"].get(arg)
         if isinstance(prop, dict) and "enum" in prop:
             prop["enum"] = [v for v in prop["enum"] if v not in removed]
-    return schema
+    return playset_text.current().schema(schema)
 
 
 #: What the model is told about a kind while the live channel is on (#349).
@@ -254,7 +254,7 @@ def _description(kind: str, live: bool = False) -> str:
                         "game's AI declare through set_ai_directive.)")
     if kind == "dismantle_faction":
         description += " Permanent: confirm must be true."
-    return description
+    return playset_text.fit(description)
 
 
 # --- validation ------------------------------------------------------------------------------

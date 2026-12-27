@@ -42,6 +42,7 @@ PLUGINS: tuple[str, ...] = (
     "designs",
     "template_designer",
     "air_navy",
+    "airnavy_cmd",         # wing_order / fleet_order through the command DLL (#1084)
     "espionage",
     "faction_detail",
     "politics_live",       # the occupation law files a plan's set_occupation_law needs (#416)
@@ -64,6 +65,7 @@ PLUGINS: tuple[str, ...] = (
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
+    "idea_slots",          # offices held by ideas: a mod's ministers, chiefs, manufacturers
     "army_cards",          # the army cards live: planning, entrenchment, combat progress (#838)
     "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
     "division_honours",    # the unit medals each division holds, from the save (F29)
@@ -72,6 +74,7 @@ PLUGINS: tuple[str, ...] = (
     "trade_treaty",        # Automatic Importing, the naval treaty's members (G54, G56)
     "hq_admiral_alert",    # a naval headquarters without an admiral, the alert (A59)
     "outdated_alert",      # a production line on an outdated design, the alert (A44)
+    "air_idle_alert",      # planes in reserve and idle wings, the alerts (A34, A35)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
     "strategic_locations", # the map's strategic locations (D23)
@@ -284,8 +287,10 @@ def load() -> None:
 
 
 def view_descriptions() -> str:
+    from .playset_text import fit
+
     load()
-    return ", ".join(f"{v.name} ({v.description})" for v in VIEWS.values())
+    return ", ".join(f"{v.name} ({fit(v.description)})" for v in VIEWS.values())
 
 
 def notes(line: str, tag: str) -> list[str]:

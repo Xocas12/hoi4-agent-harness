@@ -441,9 +441,14 @@ def _fill_foe(sec: Sector, contact_by_state, live_front, fog, inp: FrontInputs, 
                            for st in sec.all_states())
     rows = [live_front[st] for st in sec.foe_states if st in live_front]
     if rows:
-        total = sum(fs.foe for fs in rows)
+        # #1150: the rows are already cut to what a player sees; a state with no visible number
+        # adds nothing to the total and is named, never counted as empty or as one
+        total = sum(fs.foe for fs in rows if fs.foe is not None)
+        unknown = sum(1 for fs in rows if fs.foe is None)
         sec.foe_live = FC.fog_show(fog, FC.FOG_DIVISIONS, total, sec.enemy,
                                    (inp.intel or {}).get(sec.enemy), seed_date)
+        if unknown:
+            sec.foe_live = f"{sec.foe_live} (plus {unknown} state(s) where how many is not visible)"
 
 
 def _fill_odds(sec: Sector, odds) -> None:

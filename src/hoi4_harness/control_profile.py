@@ -110,7 +110,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: "you change laws, hire and fire advisors, take decisions and press buttons"},
        {STEER: ("steer_spending",),
         DECIDE: ("change_law", "hire_advisor", "fire_advisor", "take_decision", "press",
-                 "click_gui_button", "set_occupation_law")},
+                 "click_gui_button", "set_occupation_law", "set_idea_slot", "clear_idea_slot",
+                 "check_office_slot")},
        patch=("decision",)),
     _D("research", "research", (AI, STEER, COMMAND), {
         AI: "the game's AI picks every technology",
@@ -176,16 +177,27 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                   "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
                   "cancel_operation")},
        route=("intelligence",)),
-    _D("navy", "navy", (AI, STEER), {
+    _D("navy", "navy", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the fleets",
-        STEER: "you weigh where and how the navy fights; the AI assigns the fleets"},
+        STEER: "you weigh where and how the navy fights; the AI assigns the fleets",
+        COMMAND: "as steer, and you order your own task forces yourself (fleet_order: mission, "
+                 "sea regions, engagement, repair, home base, moves), posted as the navy "
+                 "screen's own commands (DLL); the game's AI still runs the fleets you leave to "
+                 "it, and an order it undoes is given again a few times, then reported"},
        {STEER: ("steer_navy", "naval_blockade", "naval_invasion_priority",
                 "naval_mission_priority", "invasion_sea_control", "coast_defense", "navy_reflex",
-                "set_region_order")}),
-    _D("air", "air force", (AI, STEER), {
+                "set_region_order"),
+        COMMAND: ("fleet_order",)},
+       route=("navy",)),
+    _D("air", "air force", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the air wings",
-        STEER: "you weigh air missions by region"},
-       {STEER: ("air_mission", "set_region_order")}),
+        STEER: "you weigh air missions by region",
+        COMMAND: "as steer, and you order your own air wings yourself (wing_order: mission, "
+                 "region, rebase, day or night, aggressiveness, split, disband), posted as the "
+                 "air screen's own commands (DLL); the game's AI still runs the wings you leave "
+                 "to it, and an order it undoes is given again a few times, then reported"},
+       {STEER: ("air_mission", "set_region_order"), COMMAND: ("wing_order",)},
+       route=("air",)),
     _D("raids", "raids and nuclear strikes", (AI, STEER, COMMAND), {
         AI: "the game's AI plans, launches and cancels raids, nuclear strikes too",
         STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
@@ -271,11 +283,13 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "research": ("research", None), "research-unproven": ("research", "unproven"),
     "intelligence": ("intelligence", None),
     "intelligence-unproven": ("intelligence", "unproven"),
+    "air": ("air", None), "air-unproven": ("air", "unproven"),
+    "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence")
+            "intelligence", "air", "navy")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}

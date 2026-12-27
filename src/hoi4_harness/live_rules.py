@@ -57,6 +57,8 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from .playset_countries import majors
+
 RULES_FILE = "live_rules.json"
 #: The shape of a country tag (front_with); ``refusal`` also checks it against the playset's tags.
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
@@ -99,7 +101,7 @@ def pair_tags(tag: str, targets: Iterable[str], first: Iterable[str] = ()) -> li
     targets = [t.upper() for t in targets]
     have = set(targets)
     out: list[str] = []
-    for t in (tag, *first, *MAJORS, *DEFAULT_TAGS, *sorted(targets)):
+    for t in (tag, *first, *majors(MAJORS, live=False), *DEFAULT_TAGS, *sorted(targets)):
         t = str(t or "").upper()
         if t in have and t not in out:
             out.append(t)
@@ -416,6 +418,25 @@ class LiveRules:
             self.rules[rid] = {**rule, "do": [dict(o) for o in orders]}
             self.state[rid] = {**self.state.get(rid, {}), "fired": False,
                                "not_before": None if hour is None else hour + RETRY_HOURS}
+            self.save()
+            return True
+
+    def hold(self, rid: str, order: dict) -> bool:
+        """Stop posting ``order`` for rule ``rid`` (#1172: the game's guard refused it twice for
+        the same reason). A rule left with no orders is dropped. False: not held here."""
+        from .plan_readback import _order_key
+
+        with self._lock:
+            rule = self.rules.get(rid)
+            if rule is None:
+                return False
+            key = _order_key(order)
+            rest = [o for o in rule.get("do") or [] if not (isinstance(o, dict) and _order_key(o) == key)]
+            if rest:
+                self.rules[rid] = {**rule, "do": rest}
+            else:
+                self.rules.pop(rid)
+                self.state.pop(rid, None)
             self.save()
             return True
 

@@ -33,6 +33,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import game_calendar, surrender
+from .playset_countries import majors
 
 #: Listed first in a list of countries, so ENG never hides among thirteen dominions.
 MAJORS = ("ENG", "FRA", "SOV", "USA", "GER", "ITA", "JAP")
@@ -85,8 +86,8 @@ FRONTS_MAX_AGE_DAYS = 62
 
 
 def _order(tags) -> list[str]:
-    tags = sorted(set(tags))
-    return [t for t in MAJORS if t in tags] + [t for t in tags if t not in MAJORS]
+    tags, first = sorted(set(tags)), majors(MAJORS)
+    return [t for t in first if t in tags] + [t for t in tags if t not in first]
 
 
 def _names(tags) -> str:
@@ -163,8 +164,9 @@ def _by_since(tags, since: dict[str, str], today: str | None = None,
 def _world_line(world: list[tuple[str, str]], today: str | None) -> str:
     """Lately elsewhere: WORLD_SHOWN of the map changes, a major's first, then the newest; shown
     oldest first, the rest counted."""
+    first = majors(MAJORS)
     ranked = sorted(enumerate(world), key=lambda iw: (
-        not any(t in iw[1][1].split() for t in MAJORS), -iw[0]))
+        not any(t in iw[1][1].split() for t in first), -iw[0]))
     chosen = sorted(ranked[:WORLD_SHOWN], key=lambda iw: iw[0])
     text = "; ".join(f"{with_age(day, today)} {what}" for _i, (day, what) in chosen)
     more = len(world) - len(chosen)
@@ -191,7 +193,7 @@ def _others_line(others, capitulated: dict[str, str], today: str | None) -> str:
             text = f"{a} at war with {_names(targets)} ({a} on the attacking side)"
         fallen = [t for t in [a, *targets] if t in capitulated and capitulated[t] >= day]
         extra = "".join(f", {t} has since capitulated" for t in _order(fallen)[:3])
-        major = any(t in MAJORS for t in [a, *targets])
+        major = any(t in majors(MAJORS) for t in [a, *targets])
         entries.append((not major, how != "declared", _neg_day(day),
                         f"{text} (began {with_age(day, today)}{extra})"))
     entries.sort()
@@ -553,7 +555,7 @@ def front_lines(history, fighting: dict, today: str) -> list[str]:
             if since:
                 text += f"; the line last moved on {since}"
             rows.append((0, text))
-        elif m.get("unchanged_days") is not None and (fighting.get(tag) or tag in MAJORS):
+        elif m.get("unchanged_days") is not None and (fighting.get(tag) or tag in majors(MAJORS)):
             rows.append((1, f"  - vs {tag}: no province changed hands in {m['unchanged_days']} days"
                             + (" (a stalled front)" if fighting.get(tag) else "")))
     rows.sort(key=lambda r: r[0])
