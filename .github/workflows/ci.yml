@@ -125,6 +125,8 @@ jobs:
           $link = Join-Path $env:USERPROFILE "Desktop\Play HOI4 vs AI.lnk"
           if (-not (Test-Path $link)) { throw "no desktop shortcut" }
           if (-not (Test-Path "$env:HOI4_HARNESS_HOME\play\start.cmd")) { throw "no launcher" }
+      - name: the Play window at 100 to 200 percent scaling
+        run: python scripts/window_shot.py --scale 1 1.5 2
       - name: check the installed copy
         shell: pwsh
         run: python scripts/clean_install.py --python "$env:RUNNER_TEMP\an install folder\venv\Scripts\python.exe"

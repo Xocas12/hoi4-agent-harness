@@ -4556,8 +4556,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--quiet", action="store_true", help="no per-turn progress line on stderr")
     start.set_defaults(func=cmd_start)
 
-    sub.add_parser("setup", help="open the setup window: who plays which country, with which "
-                                 "model (docs/setup.md)").set_defaults(func=cmd_setup)
+    sub.add_parser("setup", help="open the Play window: choose your country and the AI's, press "
+                                 "Play (docs/setup.md)").set_defaults(func=cmd_setup)
     overlay = sub.add_parser("chat-overlay", help="the chat drawn on the game window: HOI4-styled, "
                              "shown only while the game is in front, Ctrl+Enter to write")
     overlay.add_argument("--to", default="global", metavar="TAG|global",

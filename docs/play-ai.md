@@ -17,11 +17,11 @@ Nothing is ever typed into your game.
 
 ## Start a game
 
-Double-click **Play HOI4 vs AI** on your desktop. To create that shortcut, run this once:
-
-```
-hoi4-harness play-ai --shortcut
-```
+Double-click **Play HOI4 vs AI** on your desktop (`Install.cmd` makes it; so does
+`hoi4-harness play-ai --shortcut`). A window opens: choose your country and the AI's, press
+**Play**. **More options** holds the start date, the mods, the models, how much it talks, pausing,
+an instruction per country and what the AI handles. It runs the same `play-ai` as the command
+line, and remembers your choices. It goes on if you close it.
 
 Or type `hoi4-harness play-ai` in a terminal. It asks two questions:
 

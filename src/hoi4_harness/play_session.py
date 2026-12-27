@@ -1470,7 +1470,8 @@ def shortcut_script(link: Path, workdir: Path, python: str | None = None,
     def quoted(value) -> str:
         return str(value).replace("'", "''")          # O'Brien's desktop
 
-    target = (f"$s.TargetPath='{quoted(launcher)}';" if launcher else
+    # 7: minimised, so the launcher's console does not flash over the screen
+    target = (f"$s.TargetPath='{quoted(launcher)}';$s.WindowStyle=7;" if launcher else
               f"$s.TargetPath='{quoted(python or sys.executable)}';"
               f"$s.Arguments='-m hoi4_harness.cli {SHORTCUT_COMMAND}';")
     return (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{quoted(link)}');" + target
@@ -1483,16 +1484,18 @@ BROKEN = "HOI4 vs AI cannot start: its installation is broken or was deleted."
 
 
 def launcher_script(python: str) -> str:
-    """The small batch file the Windows shortcut runs: it starts the harness with the install's
+    """The small batch file the Windows shortcut runs: it opens the Play window with the install's
     own Python, and says in plain words when that install is gone instead of closing on a
     traceback."""
+    windowless = Path(python).with_name("pythonw.exe")
+    window = str(windowless if windowless.is_file() else python).replace("%", "%%")
     python = str(python).replace("%", "%%")
     return "\r\n".join([
         "@echo off",
         "chcp 65001 >nul",                                  # a user name with accents
         f'if not exist "{python}" goto broken',
-        f'"{python}" -c "import hoi4_harness.cli" >nul 2>&1 || goto broken',
-        f'"{python}" -m hoi4_harness.cli {SHORTCUT_COMMAND}',
+        f'"{python}" -c "import hoi4_harness.cli, tkinter" >nul 2>&1 || goto broken',
+        f'start "" "{window}" -m hoi4_harness.cli setup',
         "exit /b",
         ":broken",
         f"echo {BROKEN}",
@@ -1503,7 +1506,7 @@ def launcher_script(python: str) -> str:
 
 
 def make_shortcut(target_dir: Path | None = None) -> Path:  # pragma: no cover - Windows shell
-    """A desktop shortcut that opens play-ai in a console window (it asks the two questions)."""
+    """A desktop shortcut that opens the Play window (off Windows: play-ai in a terminal)."""
     from . import plat
 
     workdir = default_runs_root().parent
