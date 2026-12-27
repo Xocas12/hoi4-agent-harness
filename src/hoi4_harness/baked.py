@@ -47,9 +47,10 @@ import types
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import hooks, playset_text, reflex_conditions, war_ledger, world_news
+from . import hooks, playset_countries, playset_text, reflex_conditions, war_ledger, world_news
 from .actions import catalog
 from .inbox import InboxError, to_script
+from .playset_countries import majors
 from .types import ActionCall, GameState
 
 _logger = logging.getLogger(__name__)
@@ -1337,7 +1338,8 @@ def volunteer_watch(tag: str, watch: tuple[str, ...] = ()) -> str:
     nested ROOT/PREV scopes and the game crashed (deep recursion) right after them. This one has no
     scope changes but the one every_country, a constant sender tag, and a guard that the sender
     exists. Bands, not counts: the trigger only compares."""
-    senders = [t.upper() for t in dict.fromkeys([*watch, tag, *VOLUNTEER_SENDERS]) if _TAG.match(t.upper())]
+    named = dict.fromkeys([*watch, tag, *majors(VOLUNTEER_SENDERS, live=False)])
+    senders = [t.upper() for t in named if _TAG.match(t.upper())]
     from .event_steer import WATCH_FLAG
 
     lines = [f"llm_bridge_plan_watch_{tag.upper()} = {{",
@@ -1982,6 +1984,7 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
         from .playset_names import from_index
 
         set_playset(*from_index(getattr(channel, "index", None)))
+        playset_countries.lexicon()     # a conversion's names are read once here, not in a chat turn
     chosen = None
     if not (instructions and instructions.strip()):
         chosen = set_goals(client, channel, tag, player, world=world, lookup=lookup,

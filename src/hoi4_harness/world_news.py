@@ -68,6 +68,7 @@ from dataclasses import dataclass, field
 
 from . import game_calendar, playset_text
 from .loctext import strip_codes
+from .playset_countries import majors
 from .war_ledger import MAJORS, ago
 
 #: The section's title. No date in it, so the tier A diff resends it only when it changed.
@@ -280,7 +281,7 @@ def _whose(tag: str, me: str) -> str:
 
 
 def _major(*tags) -> bool:
-    return any(t in MAJORS for t in tags)
+    return any(t in majors(MAJORS) for t in tags)
 
 
 def _faction_rank(me: str, *tags) -> int:
@@ -312,7 +313,7 @@ def _names_major(title: str) -> bool:
     """A news title names a major by its English name ("Germany Breaks Molotov-Ribbentrop Pact")."""
     from .chat_facts import mentions
 
-    return any(t in MAJORS for _w, tags in mentions(title) for t in tags)
+    return any(t in majors(MAJORS) for _w, tags in mentions(title) for t in tags)
 
 
 # --- event titles ---------------------------------------------------------------------------
@@ -477,7 +478,7 @@ def parse(line: str, me: str, events=None) -> list[Item]:
             # Others' lend-lease is churn: 8 of the 14 lines at 1939-09-20 in rehearsal 6.
             rank = R_NEWS
         elif group == "treaty":
-            rank = (R_FACTION if mine else R_WAR_MAJOR if a in MAJORS and b in MAJORS
+            rank = (R_FACTION if mine else R_WAR_MAJOR if _major(a) and _major(b)
                     else R_FACTION if _major(a, b) else R_TREATY)
         elif group == "faction":
             rank = _faction_rank(me, a, b)
@@ -774,7 +775,7 @@ class WorldNews:
             if it.on and (it.ally or self._allied(*it.tags)) and not self._guaranteed(*it.tags, it.day):
                 self._muted.add(it.key)
                 a, b = it.tags
-                if a in MAJORS and b in MAJORS and self.tag not in it.tags:
+                if _major(a) and _major(b) and self.tag not in it.tags:
                     # Rehearsal 7 (12-24): ENG and SOV, at war with GER, logged as a pact with
                     # ally=1 and muted, and GER told the person "no pact or faction between them
                     # that i've seen". Two majors on one side is the news, said as what it is.
