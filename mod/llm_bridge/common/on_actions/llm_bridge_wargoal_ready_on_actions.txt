@@ -1,0 +1,59 @@
+# LLM Bridge -- a war goal of ours becomes available (A21). The alert strip's "Available war goal"
+# (alert_available_wargoal_instant, ALERT_AVAILABLE_WARGOAL "$TARGET$: $WARGOAL$ ($DESC$)",
+# localisation/english/alerts_l_english.yml:55,71) shows a war goal we hold and have not used.
+# While a harness country justifies, the pulse puts the target in the country's array
+# llmb_wg_pending. Each day, for a harness country with targets pending, every target it now holds
+# a war goal against (and is not at war with) is logged once and leaves the array:
+#
+#   LLMB|v5|wgr|tag=GER|other=POL|name=Poland
+#
+# Tokens (documentation/, 1.20):
+#   on_justifying_wargoal_pulse  common/on_actions/_documentation.md:72; ROOT the justifier, FROM
+#                                the target (vanilla 00_on_actions.txt:351)
+#   on_daily                     common/on_actions/_documentation.md:9, ROOT the ticking country
+#   is_in_array, has_wargoal_against, has_war_with   triggers_documentation.md:5750, :5134, :5100
+#   add_to_array, add_to_temp_array, remove_from_array, for_each_scope_loop
+#                                effects_documentation.md:2279, :2313, :6017, :4297
+#   has_wargoal_against = PREV   vanilla common/ai_strategy/FRA.txt:464
+#   llm_bridge_is_harness        scripted_triggers/llm_bridge_triggers.txt
+# Not read: the war goal's type and expiry (no trigger gives them); the save has them.
+# A war goal granted by an event or focus without a justification is not seen here.
+# VERIFY LIVE: a wgr line the day a justification completes.
+on_actions = {
+	on_justifying_wargoal_pulse = {
+		effect = {
+			if = {
+				limit = {
+					llm_bridge_is_harness = yes
+					NOT = { is_in_array = { llmb_wg_pending = FROM } }
+				}
+				add_to_array = { llmb_wg_pending = FROM }
+			}
+		}
+	}
+	on_daily = {
+		effect = {
+			if = {
+				limit = {
+					llm_bridge_is_harness = yes
+					check_variable = { llmb_wg_pending^num > 0 }
+				}
+				for_each_scope_loop = {
+					array = llmb_wg_pending
+					if = {
+						limit = { ROOT = { has_wargoal_against = PREV } }
+						if = {
+							limit = { ROOT = { NOT = { has_war_with = PREV } } }
+							log = "LLMB|v5|wgr|tag=[ROOT.GetTag]|other=[THIS.GetTag]|name=[THIS.GetName]"
+						}
+						add_to_temp_array = { llmb_wg_done = THIS }
+					}
+				}
+				for_each_scope_loop = {
+					array = llmb_wg_done
+					ROOT = { remove_from_array = { llmb_wg_pending = PREV } }
+				}
+			}
+		}
+	}
+}
