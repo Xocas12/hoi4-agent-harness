@@ -1360,8 +1360,19 @@ def install(compiled: Compiled, mod_dir: Path, tag: str | None = None) -> list[P
     are removed. The event files are written for every AI country's answers at once
     (event_steer.install); installs are serialised, since play sessions plan AIs in threads."""
 
+    prepared = None
+    if compiled.index is not None:
+        from . import event_steer
+
+        # composed before the shared lock: it is the slow part, and other countries' live
+        # installs wait on that lock (a restarted responder waited 8+ minutes, 12-27)
+        try:
+            prepared = event_steer.prepare(Path(mod_dir), compiled.index,
+                                           (tag or _tag_of(compiled)).upper(), compiled.answers)
+        except OSError:
+            prepared = None
     with _INSTALL_LOCK, install_lock(mod_dir):
-        return _install(compiled, mod_dir, tag)
+        return _install(compiled, mod_dir, tag, prepared)
 
 
 _INSTALL_LOCK = threading.Lock()
@@ -1382,7 +1393,7 @@ def install_lock(mod_dir: Path):
     return OwnedLock(path, stale_s=30.0, wait_s=INSTALL_WAIT_S)
 
 
-def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
+def _install(compiled: Compiled, mod_dir: Path, tag: str | None, prepared=None) -> list[Path]:
     tag = (tag or _tag_of(compiled)).upper()
     focus_dir = Path(mod_dir) / "common" / "national_focus"
     for old in sorted(focus_dir.glob("*.txt")) if focus_dir.exists() else []:
@@ -1427,7 +1438,7 @@ def _install(compiled: Compiled, mod_dir: Path, tag: str | None) -> list[Path]:
         # so the plan, its run dir and the reply already sent stay one story (review 12-16).
         try:
             out += event_steer.install(Path(mod_dir), compiled.index, tag, compiled.answers,
-                                       compiled.refused)
+                                       compiled.refused, prepared)
         except (OSError, TimeoutError, event_steer.BookError) as exc:
             compiled.refused.append(f"events: the event files were not updated ({exc}); the "
                                     "answers in force are those of the last install")
