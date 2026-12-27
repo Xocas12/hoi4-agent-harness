@@ -169,7 +169,7 @@ No new issue.
 |---|---|---|---|---|
 | live: `fuel_k`, `max_fuel_k`, `fuelr` (`fuel_ratio`) and `convoys` on the daily state line, kept by the reader since #831 (`logtail.FIELDS`, `topbar_alerts.update`); save: `fuel_status` stock, max, gain, cost (`world_full.py:567-576`) | push, live: "fuel Nk of Mk (r%, +x.xk/day)" on the brief's Factories line, which the INDEX Now block carries (`topbar_alerts.bits`); from the save: "Fuel X of Y; convoys N" (`world_full.py:963-967`) | steer `steer_army fuel`, `steer_production building synthetic_refinery` / `queue_construction synthetic_refinery` / same | right (`strategy.md:57`, `:408`) | "Oil is displayed but inert -- the mock has no fuel consumption" (`mock.py:373`) |
 
-**Issues.** (a) Closed by #831: fuel is live (the state line's `fuel_k`, `max_fuel_k`, `fuelr`), with the daily change taken between two days' readings. (b) "Days to empty" is still not printed; the live daily change is the number it would come from. (c) The fuel change covers one day, not a trend.
+**Issues.** (a) Closed by #831: fuel is live (the state line's `fuel_k`, `max_fuel_k`, `fuelr`), with the daily change taken between two days' readings. (b) "Days to empty" is still not printed; the live daily change is the number it would come from. (c) The fuel change covers one day, not a trend. (d) The alert strip's "Out of fuel" wakes the model (urgent at empty, a wake under 25% that stays open until over 35%, the defines' `FUEL_PENALTY_START_RATIO` and its buffer) and wakes it again when it clears (#832, `topbar_alerts.Watch`); the country's stock stands in for each army's.
 
 ## 12. Division design, templates, equipment designers
 
@@ -666,7 +666,7 @@ Numbers in `strategy.md:412` match `defines:3622-3632`. Network gain 0.4 a day p
 
 ## 57. Alerts, map modes, tooltips, the ledger
 
-A player's alert strip (idle factories, free slot, low supply, unassigned divisions, mission expiring, energy short) and map modes (supply, air, naval, resistance, weather) have no direct channel. The harness rebuilds some alerts from data: no focus, free research slot (`policy.py:226-231`), idle military factories (`render.py:194-198`), army without a front and division in no army in sovereign mode (`policy.py:345`).
+A player's alert strip (idle factories, free slot, low supply, unassigned divisions, mission expiring, energy short) and map modes (supply, air, naval, resistance, weather) have no direct channel. The harness rebuilds some alerts from data: no focus, free research slot (`policy.py:226-231`), idle military factories (`render.py:194-198`), army without a front and division in no army in sovereign mode (`policy.py:345`). Since #832 the top-bar alerts come live from the state line and wake the model when an icon would appear and when it clears (`topbar_alerts.Watch`, called from `responder.line_alerts`): out of fuel and low fuel, free civilian and military factories and dockyards, low manpower (free under 15% of the army in the field, `MIN_MANPOWER_RATIO`) and each resource in shortfall.
 
 **Issues.** Not rebuilt: unused building slots, unassigned air wings and ships in reserve, divisions without a leader, equipment-starved training queue, an expiring mission, low energy.
 

@@ -3950,7 +3950,7 @@ class Responder:
         out = []
         date = self._date() or ""
         try:
-            from . import air_page, dlc_page, navy_page, spy_page
+            from . import air_page, dlc_page, navy_page, spy_page, topbar_alerts
 
             # small hourly plane losses are summed, not a wake each (rehearsal 10)
             tally = self.__dict__.setdefault("_air_losses", air_page.LossTally())
@@ -3959,6 +3959,7 @@ class Responder:
                 out += air_page.alerts_from_line(line, self.tag, date, tally=tally)
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
+            out += topbar_alerts.detect(self, lines, date)      # the alert strip (#832)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
         ledger = getattr(self, "production", None)
