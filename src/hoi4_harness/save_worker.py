@@ -32,6 +32,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 #: ``0`` (or off, no, false) keeps every read in the asking process.
@@ -220,11 +221,15 @@ def _serve(inp, out) -> None:
         if ask is None:
             return                      # the parent closed the pipe, or is gone
         kind, meta, blobs = ask
+        began, cpu = time.perf_counter(), time.process_time()
         try:
             reply, parts = _OPS[kind](state, meta, blobs)
             said = "ok"
         except Exception as exc:  # noqa: BLE001 - the asker reads the save itself and gets the error
             reply, parts, said = {"type": type(exc).__name__, "text": str(exc)[:2000]}, [], "error"
+        # what the answer cost here, for the asker's books (stats)
+        reply["took"] = round(time.perf_counter() - began, 3)
+        reply["cpu"] = round(time.process_time() - cpu, 3)
         try:
             _send(out, said, reply, parts)
         except Exception:  # noqa: BLE001 - nobody is listening
@@ -297,6 +302,10 @@ class _Child:
         self.sent: set[int] = set()
         self.numbered = 0
         self.counts = {"public": 0, "own": 0, "fallback": 0}
+        #: kind -> the last answer's seconds: ``wait`` (the asker, from question to answer),
+        #: ``child`` and ``child_cpu`` (the child's own clock and CPU for it), ``take`` (the
+        #: asker, to make the answer its own).
+        self.last: dict[str, dict] = {}
         self._tail = b""
 
     # -- the process ---------------------------------------------------------------------------
@@ -496,6 +505,12 @@ def _failed(child: _Child, why: str | None = None) -> None:
         child.error = why
 
 
+def _note(child: _Child, kind: str, began: float, answered: float, meta: dict) -> None:
+    child.counts[kind] += 1
+    child.last[kind] = {"wait": round(answered - began, 3), "child": meta.get("took"),
+                        "child_cpu": meta.get("cpu"), "take": round(time.perf_counter() - answered, 3)}
+
+
 def public(path):
     """``world_public.read(path)`` done by the child, with the save's bytes riding along as
     ``_bytes`` (as under world_public._KEEP_BYTES); None when the caller is to read itself."""
@@ -505,7 +520,9 @@ def public(path):
     from .adapters import savegame as sg
 
     held = sg.held_bytes()
+    began = time.perf_counter()
     answer = child.ask("public", {"path": str(path), "have": held[0] if held else None})
+    answered = time.perf_counter()
     if answer is None:
         _failed(child)
         return None
@@ -516,7 +533,7 @@ def public(path):
     except Exception as exc:  # noqa: BLE001 - an answer that cannot be taken: read here
         _failed(child, f"{type(exc).__name__}: {exc}")
         return None
-    child.counts["public"] += 1
+    _note(child, "public", began, answered, meta)
     return world
 
 
@@ -529,8 +546,10 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
     from .adapters import savegame as sg
 
     held = sg.held_bytes()
+    began = time.perf_counter()
     answer = child.ask_own(layer, division_names, {"path": str(path), "me": me, "also": tuple(also),
                                                    "have": held[0] if held else None})
+    answered = time.perf_counter()
     if answer is None:
         _failed(child)
         return None
@@ -544,18 +563,20 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
     except Exception as exc:  # noqa: BLE001
         _failed(child, f"{type(exc).__name__}: {exc}")
         return None
-    child.counts["own"] += 1
+    _note(child, "own", began, answered, meta)
     return world
 
 
 def stats() -> dict:
     """What the child has done for this process: answers by kind, reads that fell back to this
-    process, children started, the last reason for no answer."""
+    process, children started, the last reason for no answer, and the seconds of the last
+    answer of each kind (``_Child.last``)."""
     child = _CHILD
     out = {"on": enabled(), "starts": 0, "public": 0, "own": 0, "fallback": 0, "error": None,
-           "pid": None}
+           "pid": None, "last": {}}
     if child is not None:
         out.update(child.counts)
+        out["last"] = {kind: dict(row) for kind, row in child.last.items()}
         out["starts"], out["error"] = child.starts, child.error
         out["pid"] = child.proc.pid if child._alive() else None
     return out

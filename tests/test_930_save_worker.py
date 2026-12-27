@@ -199,6 +199,20 @@ def test_930_the_child_gives_what_the_read_here_gives_and_neither_parse_runs_her
     assert stats["pid"] and stats["pid"] != os.getpid()
 
 
+def test_930_the_books_say_what_the_last_answer_of_each_kind_cost(game, worker):
+    assert worker.stats()["last"] == {}
+    assert worker.public(game["save"]) is not None
+    assert worker.own(game["save"], "SWE", layer=game["layer"], also=("GER",)) is not None
+    last = worker.stats()["last"]
+    assert set(last) == {"public", "own"}
+    for row in last.values():
+        assert set(row) == {"wait", "child", "child_cpu", "take"}
+        assert all(isinstance(value, float) and value >= 0 for value in row.values()), row
+        assert row["child"] <= row["wait"] + 0.05       # the child's clock runs inside the wait
+    last["own"]["wait"] = -1.0                          # a copy: the books stay the worker's
+    assert worker.stats()["last"]["own"]["wait"] >= 0
+
+
 def test_930_the_own_world_points_into_this_process_text_and_the_file_is_not_read_again(
         game, worker):
     public = worker.public(game["save"])
