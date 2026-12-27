@@ -35,6 +35,23 @@ sensed only from the save where the human sees it live, or pulled where the huma
 
 Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 
+## Keeping it honest (#857)
+
+[perception-coverage.json](perception-coverage.json) holds every row below with its `sensed`,
+`reaches` and `status`, and the `tests` that prove it: for a covered row, tests that assert the text
+the model is shown (an alert's text, a prompt block, a look answer, a world-tree page) holds the
+facts a human sees: who, where, what, how much. A test that only checks a mod hook exists or a line
+parses does not count. A partial row names a test or says what is `untested`.
+`tests/test_857_perception_coverage.py` fails when the doc and the JSON disagree, when a covered row
+has no test or names one that does not exist, or when the Counts table is not the rows' counts
+(`python scripts/perception_counts.py --write` rewrites it), and prints the counts in CI.
+
+A row moves to covered only with such a test. Live proof is the drill: `scripts/perception_drill.py`
+fires each hookable event in a scratch game through the inbox (no input, no console), then looks for
+the expected facts in game.log, the responder's `timeline.jsonl` and the world tree, and writes
+pass/fail per row (`--dry-run` lists the drills). It needs the rig with a scratch game; it has not
+run yet.
+
 ## In progress elsewhere (not built here)
 
 | Item | Owner |
@@ -58,7 +75,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | A6 | Very low supply (`very_low_supply`) | save | push | as A5 | partial: monthly |
 | A7 | Air or naval base low supply (`base_low_supply`, `base_very_low_supply`) | none | none | - | gap |
 | A8 | Idle research slot (`no_research`) | save | push | INDEX "N research slot(s) idle" (`world_file.py:1453`); live `rslots` on the state line not used for it | partial: the alert reads the save |
-| A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX "no national focus selected" | covered |
+| A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX "no national focus selected" | partial: no text test |
 | A10 | Divisions ready to deploy (`deployment_ready`) | save | pull | `training_view.py` | partial |
 | A11 | Production line with no template / equipment (`production_no_template`) | none | none | - | gap |
 | A12 | Licence not paid (`non_payed_license`) | save | pull | `production.py` licences | partial |
@@ -96,7 +113,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | A44 | Outdated equipment (`outdated_equipment`) | none | none | - | gap |
 | A45 | Not training divisions (`not_training_divisions`) | save | pull | `training_view.py` | partial |
 | A46 | Port strike results (`port_strike_results`) | none | none | - | gap |
-| A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | covered |
+| A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | partial: no text test |
 | A48 | Border conflict (`border_conflict`) | none | none | - | gap |
 | A49 | At war (`is_at_war`) | live | push | war ledger (`war_ledger.py`) | covered |
 | A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | none | none | volunteers only | gap |
@@ -127,7 +144,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B3 | A country capitulates | live | wake | evt 2 | covered |
 | B4 | State lost / taken (ours, interest tags) | live | wake | `ctl` lines `perception.py:620-805` | covered |
 | B5 | Core state lost | live | wake | evt 27 urgent | covered |
-| B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | covered |
+| B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | partial: no text test |
 | B7 | Nuclear bomb dropped | live | wake | evt 36, no target state | elsewhere (nukes agent) |
 | B8 | Peace conference opens / ends | live | push | evt 34/35/39, world news; contents save only (`peace.py`) | partial |
 | B9 | Annexed, puppeted, faction joined / left / created | live | wake | evt 23/24/25, `diplo` lines | covered |
@@ -136,13 +153,13 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | B12 | Civil war breaks out | none | none | only `on_civil_war_end` is hooked | gap |
 | B13 | Focus completed | live | push | probe lines, `logtail` focus_complete | covered |
 | B14 | Research completed | live | push | state-line counter `techs` | covered |
-| B15 | Construction completed | live | push | state-line counters `built_*` | covered |
+| B15 | Construction completed | live | push | state-line counters `built_*` | partial: no text test |
 | B16 | Division deployed / ship or wing delivered | none | none | - | gap |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
 | B18 | Land battle won / lost, casualties | none | none | `combat.history` unread | gap |
 | B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
-| B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
+| B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | partial: no text test |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
@@ -239,7 +256,7 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | F11 | Retreat, overrun | none | none | - | gap |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
 | F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` | partial (no efficiency) |
-| F14 | Plane losses | live | wake | `an|air|lost`, `air_page.LossTally` | covered |
+| F14 | Plane losses | live | wake | `an | air | lost`, `air_page.LossTally` | partial: no text test |
 | F15 | Enemy air missions over us | save | wake | `air_page` `enemy_air_mission` | partial |
 | F16 | Aces | save | pull | `read_aces` | partial |
 | F17 | Fleets and task forces, missions | save | pull | `air_navy.py:792` | partial |
@@ -265,9 +282,9 @@ Paths are relative to `src/hoi4_harness/` unless they start with `mod/`.
 | G7 | Country leader and traits | save | pull | `leader_info.py` | partial |
 | G8 | Balance of power value, range, trend | live | wake | probe, `dlc_page` | covered |
 | G9 | Country modifier totals (tooltip sums) | none | none | - | gap |
-| G10 | Focus current, progress, days left | live | push | probe, `decisions.py:847` | covered |
+| G10 | Focus current, progress, days left | live | push | probe, `decisions.py:847` | partial: no text test |
 | G11 | Focus tree, exclusives, bypass, rewards | files | pull | `focus_info.py`, `focus_bypass.py` | covered |
-| G12 | Continuous focuses | live | pull | surface probe | covered |
+| G12 | Continuous focuses | live | pull | surface probe | partial: no text test |
 | G13 | Decisions available now with cost | live | pull | `surface_page.py` | covered |
 | G14 | Timed decisions and missions, days left | save | wake | `missions.py`, `dlc_page` | partial |
 | G15 | Research slots and progress | live | push | probe, `rslots` | covered |
@@ -327,14 +344,14 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 9 | 32 | 26 | 0 |
-| B Notifications | 30 | 19 | 6 | 4 | 1 |
+| A Alert strip | 67 | 7 | 34 | 26 | 0 |
+| B Notifications | 30 | 16 | 9 | 4 | 1 |
 | C Top bar | 17 | 5 | 8 | 4 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
-| F Units, air, navy, logistics | 25 | 3 | 16 | 6 | 0 |
-| G Screens | 49 | 14 | 26 | 9 | 0 |
-| **All** | **225** | **67** | **99** | **55** | **4** |
+| F Units, air, navy, logistics | 25 | 2 | 17 | 6 | 0 |
+| G Screens | 49 | 12 | 28 | 9 | 0 |
+| **All** | **225** | **59** | **107** | **55** | **4** |
 
 Sensed at all: 178 of 225. Reaching the model at all: 171. Pushed or waking: 69.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
@@ -342,7 +359,8 @@ the human gets an alert icon. Recount with `python scripts/perception_counts.py`
 
 History: 2026-12-27 audit at 4ac871bf: 61 covered, 101 partial, 59 gap, 4 elsewhere (sensed 174,
 reaching 167, pushed or waking 68). #829 (bombing damage, resources, occupation): D9, D20, E3, E6,
-E7, B22 to covered.
+E7, B22 to covered. #857 (enforcement): A9, A47, B6, B15, B21, F14, G10, G12 back to partial,
+because no test asserts the text the model is shown for them.
 
 ## Gaps ranked by how much a player leans on them in war
 
