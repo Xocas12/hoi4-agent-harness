@@ -33,11 +33,12 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-ROLES = ("planner", "goal_review", "chat", "quick", "speak", "decide", "fact_guard", "urgent",
-         "judge", "debrief")
+ROLES = ("planner", "goal_review", "chat", "quick", "speak", "decide", "preanswer", "fact_guard",
+         "urgent", "judge", "debrief")
 #: The session role names the responder uses, mapped to the role a person configures.
 SESSION_ROLE = {"plan": "planner", "chat": "chat", "quick": "quick", "speak": "speak",
-                "decide": "decide", "goal_review": "goal_review", "fact_guard": "fact_guard",
+                "decide": "decide", "preanswer": "preanswer", "goal_review": "goal_review",
+                "fact_guard": "fact_guard",
                 "urgent": "urgent",
                 "debrief": "debrief", "judge": "judge"}
 #: Which of the two base models (--plan-model, --chat-model) a role uses by default.
@@ -47,7 +48,8 @@ ENV = "HOI4_ROLE_MODELS"
 _MODEL = re.compile(r"^(haiku|sonnet|opus|fable|claude-[a-z0-9.\-]+)$")
 _ALIASES = {"plan": "planner", "review": "goal_review", "goals": "goal_review",
             "factguard": "fact_guard", "fact-guard": "fact_guard", "goal-review": "goal_review",
-            "decisions": "decide", "desk": "decide"}
+            "decisions": "decide", "desk": "decide", "pre_answer": "preanswer",
+            "pre-answer": "preanswer", "ahead": "preanswer"}
 
 
 class RoleModelError(ValueError):

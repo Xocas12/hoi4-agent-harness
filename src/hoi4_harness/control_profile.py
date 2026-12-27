@@ -388,14 +388,41 @@ class Profile:
     def table(self) -> list[tuple[str, str, str]]:
         return [(n, self.levels[n], DOMAINS[n].does[self.levels[n]]) for n in DOMAINS]
 
-    def prompt_text(self, base_ai: str | None = None) -> str:
-        """The system prompt's block: what the LLM owns, what the game's AI owns."""
+    def route_gap(self, domain: str, dll: bool | None) -> str:
+        """Why a domain at ``command`` does not go through the command DLL in this game ('' when
+        it does, or when ``dll`` is None: not known). #892: the routes fall back to the mod route
+        by themselves, and the prompt must say so."""
+        if dll is None or self.levels[domain] != COMMAND:
+            return ""
+        if not dll:
+            return "no command DLL is loaded in this game"
+        if domain in UNPROVEN and domain not in self.unproven:
+            return "its command layout is not confirmed yet, so nothing is posted through the DLL"
+        return ""
+
+    def _does(self, name: str, dll: bool | None) -> str:
+        d, level = DOMAINS[name], self.levels[name]
+        gap = self.route_gap(name, dll)
+        if not gap:
+            return d.does[level]
+        if DECIDE in d.levels:
+            return f"{d.does[DECIDE]} (by the mod's route: {gap})"
+        if name == "timing":
+            return f"you have no clock tool in this game ({gap})"
+        if name == "micro":
+            return (f"no unit order is given ({gap}): the AI moves every division; your front "
+                    "intents still steer the fronts")
+        return f"{d.does[d.levels[0]]} ({gap})"
+
+    def prompt_text(self, base_ai: str | None = None, dll: bool | None = None) -> str:
+        """The system prompt's block: what the LLM owns, what the game's AI owns. ``dll``: whether
+        the command DLL is in this session (None: not known, every level as written)."""
         who = base_ai or "the game's AI"
         mine = [n for n in DOMAINS if self.owns(n)]
         theirs = [n for n in DOMAINS if not self.owns(n) and n != "timing"]
         lines = [f"Who runs what (the {self.preset} control profile). Underneath you, {who} runs "
                  "the country; you take over from it only where this says so:"]
-        lines += [f"- {DOMAINS[n].title} ({n}={self.levels[n]}): {DOMAINS[n].does[self.levels[n]]}"
+        lines += [f"- {DOMAINS[n].title} ({n}={self.levels[n]}): {self._does(n, dll)}"
                   for n in mine]
         if theirs:
             names = ", ".join(DOMAINS[n].title for n in theirs)

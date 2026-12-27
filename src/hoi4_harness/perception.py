@@ -87,6 +87,15 @@ RELATION_KINDS = frozenset({"21", "23", "24", "25"})
 JUSTIFYING = "22"
 #: Game days without a pulse after which a pair's justification is told again (#835).
 JUSTIFY_QUIET_DAYS = 30
+#: Game days a relation given to or by us (access, lend-lease, a guarantee) must be gone before
+#: its return wakes the model again (#844).
+RELATION_QUIET_DAYS = 90
+#: Requests touching a harness country (#844): a faction offer, a call to arms answered.
+FACTION_OFFER, CALL_ANSWERED = "60", "61"
+#: How the LLM's country answers another's requests: the game's AI does, and these lean it (#844).
+ANSWERS_FOR_YOU = ("your country's AI answers {x}'s requests for you (military access, docking, "
+                   "air bases, calls to arms): lean it with set_ai_directive accept_requests or "
+                   "refuse_requests, target {x}")
 #: Lines for the world feed (world_news.py) and the ledger's wars between others.
 _WORLD_KINDS = (b"declare", b"event", b"diplo", b"happen")  # happen: event_lines.py
 #: The map's ownership readings and control changes, for the world feed's transfers (#494).
@@ -551,8 +560,9 @@ class Perception:
         self._front_said: dict[object, str] = {}
         #: Country -> the last date it held land on the line (front_opened, #515).
         self._front_seen: dict[str, str] = {}
-        #: (justifier, target) -> the last day a justification pulse named the pair (#835).
-        self._pulse_seen: dict[tuple[str, str], str] = {}
+        #: (justifier, target), or a relation line's (k, tag, other) -> the last day it was seen
+        #: (#835, #844).
+        self._pulse_seen: dict[tuple, str] = {}
 
     # -- interest -----------------------------------------------------------------------------
 
@@ -679,6 +689,9 @@ class Perception:
                         events.append(got)
                 elif kind in _WORLD_KINDS:
                     self._world_line(raw, kind, kend, _iso(line_stamp or stamp or self._last_stamp))
+                    if kind == b"diplo" and (got := self._granted(_fields(raw, kend + 1),
+                                                                  line_stamp or stamp)) is not None:
+                        events.append(got)
                 elif kind in _MAP_KINDS:
                     self._world_text(raw)       # the map's ownership readings (#494)
                 elif kind == b"focus":
@@ -987,11 +1000,13 @@ class Perception:
             text = {"21": WAR_SIDES.format(a=a, b=b), "23": f"{a} annexed {b}",
                     "24": f"{a} became a subject of {b}", "25": f"{a} joined {b}'s faction"}[kind]
             return ("wake", Alert("relations", WAKE, me, text, iso, f"evt|{kind}|{a}|{b}"))
+        if kind in (FACTION_OFFER, CALL_ANSWERED) and me in (a, b) and a and b and a != b:
+            return ("wake", self._request(kind, a, b, iso))
         if kind == JUSTIFYING and a and b and a != b:
             # A pulse, daily while the justification runs: told once per pair, again only after
             # JUSTIFY_QUIET_DAYS without a pulse (a new justification, #835).
             if me in (a, b):
-                if not self._pulse_new(a, b, iso):
+                if not self._pulse_new((a, b), iso, JUSTIFY_QUIET_DAYS):
                     return None
                 return ("wake", Alert("relations", WAKE, me, f"{a} is justifying a war goal against {b}",
                                       iso, f"evt|22|{a}|{b}"))
@@ -999,7 +1014,7 @@ class Perception:
             # human in the faction sees "$COUNTRY is justifying against $TARGET"). The mod logs
             # these for every harness country's faction; ours only, as the lines tell it.
             if self._in_our_faction(b) and not self._in_our_faction(a):
-                if not self._pulse_new(a, b, iso):
+                if not self._pulse_new((a, b), iso, JUSTIFY_QUIET_DAYS):
                     return None
                 return ("wake", Alert("relations", WAKE, me,
                                       f"{a} is justifying a war goal against {b}, a member of your "
@@ -1007,18 +1022,64 @@ class Perception:
                                       iso, f"evt|22|{a}|{b}"))
         return None
 
-    def _pulse_new(self, a: str, b: str, iso: str) -> bool:
-        """The first pulse of a justification (none from ``a`` against ``b`` in the last
-        JUSTIFY_QUIET_DAYS); every pulse moves the pair's last-seen day."""
-        last = self._pulse_seen.get((a, b))
+    def _request(self, kind: str, a: str, b: str, iso: str) -> Alert:
+        """A faction offer (``a`` the leader, ``b`` the invitee) or a call to arms ``b`` answered
+        (``a`` the caller), told the way a human hears of it: who asked what of whom, whether it
+        was answered, and how the LLM's own answer is given (#844)."""
+        me = self.tag
+        if kind == FACTION_OFFER:
+            joined = self.world._lead(b) == a
+            if b == me:
+                text = (f"{a} invited you into its faction; your country's AI answered for you and "
+                        + ("you joined it (the diplomacy action leave_faction takes you out)"
+                           if joined else "you are not in it (yet): a faction_join line follows "
+                                          "if it accepts; set_ai_directive ally, target "
+                                          f"{a}, leans it towards an alliance"))
+            else:
+                text = (f"you offered {b} a place in your faction: "
+                        + ("it joined" if joined else "no answer yet (a faction_join line follows "
+                                                       "if it accepts)"))
+            return Alert("request", WAKE, me, text, iso, f"evt|60|{a}|{b}|{'in' if joined else 'offer'}")
+        if a == me:
+            text = f"{b} answered your call to arms and joined your war"
+        else:
+            text = (f"{a} called you to arms and you joined its war: "
+                    + ANSWERS_FOR_YOU.format(x=a))
+        return Alert("request", WAKE, me, text, iso, f"evt|61|{a}|{b}|{iso}")
+
+    def _granted(self, f: dict[str, str], stamp) -> tuple[str, Alert] | None:
+        """A ``diplo`` line (the daily relation poll, llm_bridge_world.txt) of something another
+        country got from us or gave us: what a human is asked or told in a popup (#844)."""
+        me = self.tag
+        k, a, b = f.get("k", ""), f.get("tag", "").upper(), f.get("other", "").upper()
+        if f.get("on") != "1" or not a or not b or a == b or me not in (a, b):
+            return None
+        if k == "access" and b == me:
+            text = f"{a} got military access through your country: " + ANSWERS_FOR_YOU.format(x=a)
+        elif k == "access":
+            text = f"{b} gave you military access through its country"
+        elif k == "lendlease" and b == me:
+            text = f"{a} is sending you lend-lease"
+        elif k == "guarantee" and b == me:
+            text = f"{a} now guarantees your independence"
+        else:
+            return None
+        # Lend-lease and access come and go with the AI's renewals (rehearsals: JOR to ENG 24
+        # times in one game, some a week apart): one wake while the relation keeps coming back.
+        iso = _iso(stamp)
+        if not self._pulse_new((k, a, b), iso, RELATION_QUIET_DAYS):
+            return None
+        return ("wake", Alert("request", WAKE, me, text, iso, f"diplo|{k}|{a}|{b}|{iso}"))
+
+    def _pulse_new(self, key: tuple, iso: str, quiet: int = 30) -> bool:
+        """The first sight of ``key`` (a justification pulse, a relation line that comes and goes)
+        in the last ``quiet`` game days; every sight moves its last-seen day."""
+        last = self._pulse_seen.get(key)
         if iso:
-            self._pulse_seen[(a, b)] = iso
+            self._pulse_seen[key] = iso
         if not iso or not last:
             return not last
-        try:
-            return abs(_days_between(last, iso)) > JUSTIFY_QUIET_DAYS
-        except ValueError:
-            return False
+        return abs(_days_between(last, iso)) > quiet
 
     def _in_our_faction(self, tag: str) -> bool:
         """``tag`` is in the faction we are in (the world feed's faction lines), not us."""
