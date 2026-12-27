@@ -206,7 +206,7 @@ def table_for(index) -> Table:
     at the start or in a later bookmark: what DEFAULT_TAGS is in vanilla."""
     playset = getattr(index, "playset", None)
     base = base_table()
-    if playset is None or playset.is_vanilla:
+    if playset is None or getattr(playset, "is_vanilla", True):
         return base
     have = {t for t in (str(t).upper() for t in getattr(index, "tags", None) or ()) if _TAG.match(t)}
     extra = sorted(have - base.steer)
