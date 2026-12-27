@@ -7,6 +7,8 @@ temp copy of a user folder, without starting the game (see "What was checked" at
 
 ## Before you start (once)
 
+`Install.cmd` (README) does this for a new PC. `hoi4-harness check` says what is missing.
+
 1. **Use current code.** `hoi4-harness` runs the checkout it was installed from
    (`C:/Users/joaqu/OneDrive/Desktop/hoi4-agent-harness`, an editable install). Bring it up to
    date; nothing needs reinstalling:

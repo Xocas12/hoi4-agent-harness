@@ -10,7 +10,8 @@ Nothing is ever typed into your game.
 - Hearts of Iron IV on Steam (version 1.20).
 - **Claude Code**, signed in once with your Claude account: https://claude.com/claude-code.
   The AI runs on your Claude subscription; there is no API key to set up.
-- This project, installed once (`pip install -e .` in its folder), so `hoi4-harness` works.
+- This project, installed once: double-click `Install.cmd` (see the README), which also makes the
+  desktop shortcut. From a clone for development: `pip install -e .`.
 - The game in **borderless** or **windowed** mode (Settings > Video), so the chat panel can sit
   on top of it.
 
