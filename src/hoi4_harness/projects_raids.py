@@ -1404,9 +1404,10 @@ def live_mod_files(index, tag: str) -> dict[str, str]:
 def mod_texts(tags=None) -> dict[str, str]:
     """The static live-channel files of this module, relative to mod/llm_bridge. ``tags``: the
     playset's country tags (#1099); the ladder names only targets the playset defines."""
-    from .modgen import default_tags
+    from .modgen import DEFAULT_TAGS, default_tags
 
-    return {RAID_LADDER_FILE: raid_ladder_text(default_tags(tags)),
+    # no tags given: the committed (vanilla) ladder, whatever playset this process installed last
+    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS if tags is None else default_tags(tags)),
             PICK_FILE: pick_text(VANILLA_PROJECTS, {r: list(o) for r, o in VANILLA_CHOICES.items()},
                                 raid_targets())}
 

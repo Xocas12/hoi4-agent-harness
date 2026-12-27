@@ -700,6 +700,8 @@ def write_probe(mod_dir: Path, index: IdentifierIndex) -> Path:
         out.write_text(item.text, encoding="utf-8", newline="\n")
     if index.tags:
         write_playset_tags(mod_dir, index.tags)      # the slot table and directive targets (#703)
+    else:
+        use_playset_tags(None)
     from . import playset_static
 
     # the diplomacy, raid, politics, faction, navy/air and party-watch files: the playset's tags,
@@ -839,8 +841,9 @@ def load_slot_tags(mod_dir: Path) -> bool:
         return False
     use_slot_tags(tags)
     targets = data.get("targets")
-    if isinstance(targets, list) and targets:
-        use_playset_tags(targets)       # the playset's tags, as the install wrote its files (#1099)
+    # the playset's tags, as the install wrote its files (#1099); an install from before #1099
+    # wrote vanilla's files, so a table left by another playset must not stay
+    use_playset_tags(targets if isinstance(targets, list) and targets else None)
     return True
 
 

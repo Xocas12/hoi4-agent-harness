@@ -11,6 +11,7 @@ Workshop copy and HOI4_REAL_FILES=1 (both read only).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -119,7 +120,7 @@ def test_1099_numbers_stay_where_vanilla_put_them(fixture_playset):
 def test_1099_pick_file_calls_only_ladders_that_exist(fixture_playset):
     tags = sorted(V.tags(fixture_playset))
     modgen.use_playset_tags(tags)
-    ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
+    ladder = projects_raids.mod_texts(tags)[projects_raids.RAID_LADDER_FILE]
     pick = projects_raids.pick_text((), {}, ("FRA", "SOV", "GER"))
     called = {w for w in pick.split() if w.startswith("llm_bridge_raid_ladder_")}
     assert called == {"llm_bridge_raid_ladder_FRA", "llm_bridge_raid_ladder_GER"}
@@ -175,3 +176,35 @@ def test_1099_kaiserredux_install_names_nothing_it_lacks(tmp_path):
         faction_detail.bind_mod_dir(None)
     problems = V.check(mod, V.of(index.playset), V.of(Playset(GAME, [])))
     assert problems == [], "\n".join(map(str, problems[:40]))
+
+
+def test_1099_a_second_install_does_not_inherit_the_first_playsets_lists(fixture_playset, tmp_path):
+    """One process may install a conversion mod and then vanilla (setup window, play again, soak
+    legs): the second install's session files are what a fresh process writes for it."""
+    vanilla_tags = sorted(V.tags(Playset(FIX / "game", [])))
+    modgen.write_playset_tags(tmp_path / "fresh", vanilla_tags)
+    fresh = (diplo_live.strategy_text("GER"), projects_raids.pick_text((), {}, ("FRA", "SOV", "YUG")),
+             modgen.default_tags())
+    modgen.write_playset_tags(tmp_path / "kx", sorted(V.tags(fixture_playset)))
+    faction_detail.bind_mod_dir(_generated(fixture_playset, tmp_path / "kx"))
+    assert "YUG" not in modgen.default_tags()
+    modgen.write_playset_tags(tmp_path / "vanilla", vanilla_tags)
+    again = (diplo_live.strategy_text("GER"), projects_raids.pick_text((), {}, ("FRA", "SOV", "YUG")),
+             modgen.default_tags())
+    assert again == fresh
+    # the committed files never depend on what this process installed last
+    assert diplo_live.index_text() == (MOD / diplo_live.INDEX_PATH).read_text(encoding="utf-8")
+
+
+@needs_game
+def test_1099_vanilla_after_a_conversion_mod_is_byte_identical(tmp_path):
+    kx_like = IdentifierIndex.build(Playset(GAME, [Mod.load(FIX / "mod")]))
+    playset_static.write(tmp_path / "kx", kx_like)
+    vanilla = IdentifierIndex.build(Playset(GAME, []))
+    mod = tmp_path / "vanilla"
+    playset_static.write(mod, vanilla)
+    for rel, text in playset_static.texts(vanilla).items():
+        assert (mod / rel).read_text(encoding="utf-8") == text, rel
+        assert text == (MOD / rel).read_text(encoding="utf-8"), rel
+    committed = (MOD / faction_detail.EFFECTS_FILE).read_text(encoding="utf-8")
+    assert faction_detail.live_goals() == set(re.findall(r"^llm_bridge_add_(\w+) = \{", committed, re.M))

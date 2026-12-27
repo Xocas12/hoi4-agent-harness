@@ -1605,8 +1605,8 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     from .faction_detail import EFFECTS_FILE as FACTION_FILE
     from .faction_detail import bind_mod_dir
 
-    if (Path(mod_dir) / FACTION_FILE).exists():
-        bind_mod_dir(mod_dir)           # the leaves call the effects the installed file defines (#1099)
+    # the leaves call the effects the installed file defines (#1099), not a previous install's
+    bind_mod_dir(mod_dir if (Path(mod_dir) / FACTION_FILE).exists() else None)
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
