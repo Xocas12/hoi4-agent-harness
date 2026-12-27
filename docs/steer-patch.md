@@ -143,9 +143,12 @@ unbranched (`value` tables), so its leaf in every country's op file is one line,
 `llmb_steer_want = yes`, and the 12 MB per-country budget (docs/live-channel.md) is untouched.
 
 `install` never overwrites a file at a copy's path that another patcher wrote (event_steer's
-event copies, focus_steer's tree copy): it leaves it, names it in `refused`, and that file's
-weights do not answer to wants. Two whole-file copies of one path cannot both load, so the
-owner of a path composes instead. `install` also removes its own copies that the new install
+event copies, focus_steer's tree copy). Two whole-file copies of one path cannot both load, so
+the owner of a path composes instead. `events/*.txt` is event_steer's: its copies carry these
+gates (`event_steer.compose`, the option lines and plan answers first, the gates last, which is
+what forbid needs, #783), and it takes over a copy `install` wrote. `install` checks that a
+copy it leaves carries a gate for every row its own copy would have, and names it in `refused`
+only when some are missing: only those weights do not answer to wants (#910). `install` also removes its own copies that the new install
 does not produce. It takes no lock: call it under the caller's install lock.
 
 The dispatch file's second line is `# catalog <fingerprint>` (`fingerprint(catalog)`: 12 hex

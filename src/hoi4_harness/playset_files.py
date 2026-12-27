@@ -161,6 +161,12 @@ def enabled_mod_dirs(user_dir: Path) -> tuple[list[str], list[Path]]:
     from .baseai import enabled_mods
 
     entries = [e for e in (enabled_mods(user_dir) or []) if OWN not in e]
+    return entries, mod_folders_of(user_dir, entries)
+
+
+def mod_folders_of(user_dir: Path, entries) -> list[Path]:
+    """The folders the ``.mod`` files ``entries`` (``mod/x.mod``, relative to ``user_dir``) load
+    from, in order; an entry that cannot be read or names no path is skipped."""
     folders = []
     for entry in entries:
         try:
@@ -174,7 +180,7 @@ def enabled_mod_dirs(user_dir: Path) -> tuple[list[str], list[Path]]:
         if not folder.is_absolute():
             folder = Path(user_dir) / folder
         folders.append(folder)
-    return entries, folders
+    return folders
 
 
 def regenerate(installed_mod: Path, user_dir: Path, game_dir: Path) -> str:

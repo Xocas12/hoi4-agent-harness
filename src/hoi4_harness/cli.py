@@ -791,6 +791,50 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
 
 
+def _user_of_mod_dir(mod_dir) -> Path | None:
+    """The user folder an installed mod is in (``<user>/mod/<name>``), or None (#909)."""
+    if not mod_dir:
+        return None
+    folder = Path(mod_dir).resolve()
+    if folder.parent.name.lower() != "mod" or not (folder.parent.parent / "dlc_load.json").exists():
+        return None
+    return folder.parent.parent
+
+
+def _user_from_mod_dir(mod_dir) -> Path | None:
+    """Make the user folder the one ``mod_dir`` is installed in (#909), for this process and every
+    lookup in it (HOI4_USER_DIR): a responder started by hand without HOI4_USER_DIR otherwise
+    read another folder's dlc_load.json, saves and game.log. Says so when another was named."""
+    from . import paths
+
+    named = _user_of_mod_dir(mod_dir)
+    override = paths.user_dir_override()
+    if named is None or (override is not None and override.resolve() == named):
+        return named
+    was = paths.find_game_dir()
+    if was is not None and was.resolve() != named:
+        print(f"baked: the user folder is {named} (the one --mod-dir is in), not {was}", flush=True)
+    os.environ[paths.USER_DIR_ENV] = str(named)
+    return named
+
+
+def _session_mods(run_dir: Path, user: Path | None) -> list[Path]:
+    """The mods of the playset the session's game loads (#909): the ones play-ai recorded in
+    session.json when it set the game up (one folder up from a country's run dir), else the ones
+    ``user``'s dlc_load.json enables now. A responder started again later reads the same playset
+    as the first one did, whatever dlc_load.json holds by then."""
+    try:
+        session = json.loads((Path(run_dir).parent / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        session = None
+    entries = session.get("mods") if isinstance(session, dict) else None
+    if user is None or not isinstance(entries, list):
+        return _playset_mods(user)
+    from .playset_files import mod_folders_of
+
+    return [f for f in mod_folders_of(user, [str(e) for e in entries]) if f.is_dir()]
+
+
 def _playset_mods(user: Path | None) -> list[Path]:
     """The mod folders ``user``'s dlc_load.json enables that are on disk, in load order."""
     if user is None:
@@ -858,6 +902,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
     if refused:
         print(f"baked: {refused}", file=sys.stderr)
         return 2
+    _user_from_mod_dir(args.mod_dir)
     user = paths.find_game_dir()
     mod_dir = Path(args.mod_dir) if args.mod_dir else (user / "mod" / "llm_bridge" if user else None)
     if args.remove:
@@ -887,7 +932,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
                 print(f"could not be moved (in use): {', '.join(aside.failed)}", flush=True)
     # The playset the game will load (wave 3d): the mods dlc_load.json enables, in order, so the
     # index and every table built from it are the merged playset's (llm_bridge is not among them).
-    mod_folders = _playset_mods(user)
+    mod_folders = _session_mods(run_dir, user)
     channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
                else baked.offline_channel(Path(args.game_dir), tag))
     clock.mark("playset index")
