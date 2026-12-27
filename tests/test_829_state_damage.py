@@ -129,3 +129,16 @@ def test_829_the_responder_wakes_on_a_bomb_line():
     found = Responder.line_alerts(fake, [_line(50, 3)])
     bombed = [a for a in found if a.kind == "bombed"]
     assert len(bombed) == 1 and bombed[0].text.startswith("Westfalen (50) was bombed")
+
+
+def test_829_a_look_answers_every_building_level_of_a_foreign_state(tmp_path):
+    """Perception rows D11, D14, E2: every building type the sights line carries reaches the answer."""
+    g, s = _bombed_game(tmp_path)
+    g.vm.states[300].dynamic.update({
+        "infrastructure_level": 5, "building_level@dockyard": 2, "building_level@bunker": 1,
+        "building_level@coastal_bunker": 3, "building_level@air_base": 4,
+        "building_level@anti_air_building": 2, "building_level@radar_station": 1,
+        "building_level@supply_node": 1, "building_level@rail_way": 2, "building_level@naval_base": 6})
+    (row,) = sight_for(g, s).look("300")["states"]
+    assert row["buildings"] == {"infra": 5, "civ": 9, "mil": 12, "dock": 2, "fort": 1, "cfort": 3,
+                                "air": 4, "aa": 2, "radar": 1, "hub": 1, "rail": 2, "port": 6}
