@@ -391,9 +391,9 @@ def _other(ident: str | None, me: str) -> bool:
 
 
 @hooks.view("modifiers", "your country's modifier totals as its tooltips sum them, live: politics "
-                         "(PP gain, stability, war support, command power), economy (consumer goods, "
-                         "construction, factory output and efficiency, research speed), manpower, army, "
-                         "air and navy, occupation; id=category")
+                         "(political power gain, stability, war support, command power), economy "
+                         "(consumer goods, construction, factory output and efficiency, research "
+                         "speed), manpower, army, air and navy, occupation; id=category")
 def modifiers_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     me = str(ctx.tag).upper()
     if _other(ident, me):
