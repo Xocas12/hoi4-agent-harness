@@ -144,7 +144,7 @@ run yet.
 | B3 | A country capitulates | live | wake | evt 2 | covered |
 | B4 | State lost / taken (ours, interest tags) | live | wake | `ctl` lines `perception.py:620-805` | covered |
 | B5 | Core state lost | live | wake | evt 27 urgent | covered |
-| B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | partial: no text test |
+| B6 | Enemy naval landing / paradrop in our state | live | wake | evt 30/32 urgent | covered |
 | B7 | Nuclear bomb dropped | live | wake | evt 36, no target state | elsewhere (nukes agent) |
 | B8 | Peace conference opens / ends | live | push | evt 34/35/39, world news; contents save only (`peace.py`) | partial |
 | B9 | Annexed, puppeted, faction joined / left / created | live | wake | evt 23/24/25, `diplo` lines | covered |
@@ -159,7 +159,7 @@ run yet.
 | B18 | Land battle won / lost, casualties | none | none | `combat.history` unread | gap |
 | B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
-| B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | partial: no text test |
+| B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
@@ -345,13 +345,13 @@ units, G 49 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 67 | 7 | 34 | 26 | 0 |
-| B Notifications | 30 | 16 | 9 | 4 | 1 |
+| B Notifications | 30 | 18 | 7 | 4 | 1 |
 | C Top bar | 17 | 5 | 8 | 4 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
 | F Units, air, navy, logistics | 25 | 2 | 17 | 6 | 0 |
 | G Screens | 49 | 12 | 28 | 9 | 0 |
-| **All** | **225** | **59** | **107** | **55** | **4** |
+| **All** | **225** | **61** | **105** | **55** | **4** |
 
 Sensed at all: 178 of 225. Reaching the model at all: 171. Pushed or waking: 69.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
@@ -359,8 +359,8 @@ the human gets an alert icon. Recount with `python scripts/perception_counts.py`
 
 History: 2026-12-27 audit at 4ac871bf: 61 covered, 101 partial, 59 gap, 4 elsewhere (sensed 174,
 reaching 167, pushed or waking 68). #829 (bombing damage, resources, occupation): D9, D20, E3, E6,
-E7, B22 to covered. #857 (enforcement): A9, A47, B6, B15, B21, F14, G10, G12 back to partial,
-because no test asserts the text the model is shown for them.
+E7, B22 to covered. #857 (enforcement): A9, A47, B15, F14, G10, G12 back to partial, because no test asserts the
+text the model is shown for them; B6 and B21 kept covered with new text tests.
 
 ## Gaps ranked by how much a player leans on them in war
 

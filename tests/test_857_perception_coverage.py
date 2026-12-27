@@ -128,3 +128,20 @@ def test_857_the_drill_dry_run_lists_effects_through_the_inbox_and_never_a_conso
     text = (ROOT / "scripts" / "perception_drill.py").read_text(encoding="utf-8")
     for banned in ("pyautogui", "SendInput", "keybd_event", "console.py", "click_gui"):
         assert banned not in text
+
+
+def test_857_b6_a_paradrop_alert_names_who_and_the_state():
+    from hoi4_harness.perception import URGENT, Perception
+
+    p = Perception(None, "GER")
+    alerts = p.feed(["[x][1943.08.31.06]: LLMB|v5|evt|tag=USA|other=GER|kind=32|detail=Zeeland"])
+    assert [(a.kind, a.severity) for a in alerts] == [("landing", URGENT)]
+    assert alerts[0].text == "USA dropped paratroopers in your state Zeeland"
+
+
+def test_857_b21_an_enemy_operative_caught_names_whose_it_was():
+    from hoi4_harness import spy_page
+
+    line = "[x][1940.03.02.10]: LLMB|v5|spy|date= 10:00, 2 March, 1940|tag=GER|k=caught|other=ENG"
+    (alert,) = spy_page.detect_lines([line], "GER")
+    assert alert.text == "you caught an operative of ENG" and alert.severity == 2

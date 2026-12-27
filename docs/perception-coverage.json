@@ -716,12 +716,12 @@
    "item": "Enemy naval landing / paradrop in our state",
    "sensed": "live",
    "reaches": "wake",
-   "status": "partial",
+   "status": "covered",
    "where": "evt 30/32 urgent",
    "tests": [
-    "tests/test_515_landing_alert.py::test_515_kind30_wakes_the_planner_through_perception"
-   ],
-   "untested": "the paradrop alert text is not asserted (the sea landing is)"
+    "tests/test_515_landing_alert.py::test_515_kind30_wakes_the_planner_through_perception",
+    "tests/test_857_perception_coverage.py::test_857_b6_a_paradrop_alert_names_who_and_the_state"
+   ]
   },
   {
    "id": "B7",
@@ -874,10 +874,11 @@
    "item": "Enemy operative caught in our country",
    "sensed": "live",
    "reaches": "wake",
-   "status": "partial",
+   "status": "covered",
    "where": "evt 37, `spy_page`",
-   "tests": [],
-   "untested": "the 'caught an operative of X' text is not asserted"
+   "tests": [
+    "tests/test_857_perception_coverage.py::test_857_b21_an_enemy_operative_caught_names_whose_it_was"
+   ]
   },
   {
    "id": "B22",
