@@ -564,6 +564,15 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
     return values
 
 
+def launch_note(d: dict, victim: str, w: World) -> str:
+    """#1120: what a plan cannot tell by itself. A player may prepare a raid without a war; the
+    launch then needs one when the type's launchable asks for it."""
+    if victim and "has_war_with" in str(d.get("launchable") or "") and victim not in w.enemies:
+        return (f"you are not at war with {victim}: preparing is allowed, but launching this raid "
+                f"needs a war with {victim} (the type's launchable: has_war_with)")
+    return ""
+
+
 def _target_text(args: dict) -> str:
     if args.get("target_building"):
         return f"{args.get('target_building')} at province {args.get('target_province')}"
