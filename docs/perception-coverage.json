@@ -319,8 +319,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page.detect` `naval_battle`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A29",
@@ -329,8 +331,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `enemy_fleet_spotted`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A30",
@@ -408,8 +412,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `naval_battle`; live ship losses `an",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A38",
@@ -418,8 +424,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `convoy_losses`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "A39",
@@ -858,8 +866,10 @@
    "reaches": "push",
    "status": "partial",
    "where": "evt 34/35/39, world news; contents save only (`peace.py`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "B9",
@@ -962,8 +972,11 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`front_alerts` `pocket_forming` (save)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "B18",
@@ -1809,8 +1822,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`condition.py`, divisions view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F2",
@@ -1878,8 +1893,11 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`front_alerts` `pocket_forming`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "F8",
@@ -1888,8 +1906,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`battles.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F9",
@@ -1898,8 +1918,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`frontodds.py` estimate",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F10",
@@ -2004,8 +2026,10 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`navy_page` `convoy_losses`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_the_save_read_wakes_carry_the_saves_date_in_the_line"
+   ]
   },
   {
    "id": "F20",
@@ -2014,8 +2038,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`air_navy` spotted",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "F21",
@@ -2585,8 +2611,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_public.py:313`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G33",
@@ -2595,8 +2623,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`diplomacy_claims.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G34",
@@ -2658,8 +2688,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_full._war_item`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G40",
@@ -2679,8 +2711,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`peace.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G42",
@@ -2700,8 +2734,10 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`faction_detail.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_1130_save_age_war_rows.py::test_1130_a_fresh_save_is_due_within_a_game_week",
+    "tests/test_1130_save_age_war_rows.py::test_1130_every_look_the_rows_use_names_the_save_it_is_from"
+   ]
   },
   {
    "id": "G44",
