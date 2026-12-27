@@ -57,7 +57,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1201,6 +1201,36 @@ class Responder:
 
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
+
+    def ask_owner_sweep(self) -> bool:
+        """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
+        channel is attached, and again after each reload this responder sees. The game's stored
+        token makes it one sweep however many responders, or restarts, ask. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_owner_sweep", None)
+        if requester is None:
+            from .owner_sweep import Requester
+
+            requester = self._owner_sweep = Requester()
+        rewinds = 0
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds)
+        except Exception as exc:  # noqa: BLE001 - a sweep request never stops the tick
+            self._log(f"responder {self.tag}: owner sweep request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("owner_sweep_asked", token=requester.sent[0], rewinds=rewinds)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
 
     def probe_after_reload(self) -> bool:
         """#427: an earlier save was loaded (the probe's ``surfbegin`` date went back, so
@@ -4536,6 +4566,7 @@ class Responder:
                     except Exception:  # noqa: BLE001
                         pass
         self.probe_after_reload()
+        self.ask_owner_sweep()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
@@ -4868,8 +4899,12 @@ class LiveLink:
     def __init__(self, tag: str, *, pid_files, save_dir: Path, game_log: Path, mod_dir: Path,
                  run_dir: Path, save: Path | None = None, poll_s: float = 0.05,
                  starter=None, log: Callable[[str], None] | None = None,
-                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic):
+                 quiet_s: float = 60.0, clock: Callable[[], float] = time.monotonic,
+                 peers: Sequence[str] = ()):
         self.tag = tag.upper()
+        #: The session's other LLM countries (#1145): the locate looks for their slots too, so
+        #: one pass per game serves every responder through the shared cache.
+        self.peers = [p.upper() for p in peers if p and p.upper() != self.tag]
         self.pid_files = [Path(p) for p in pid_files]
         self.save_dir, self.game_log = Path(save_dir), Path(game_log)
         self.mod_dir, self.run_dir = Path(mod_dir), Path(run_dir)
@@ -4938,6 +4973,8 @@ class LiveLink:
         self._waiting_since, self._said_waiting = None, False
         starter = self._starter or memchannel.Session.start
         extra = {} if self._starter else {"cache_dir": self.cache_dir()}
+        if self.peers:
+            extra["peers"] = list(self.peers)
         # newest PID first; a row still marked live for a game that has exited is skipped
         for pid in reversed(pids):
             try:

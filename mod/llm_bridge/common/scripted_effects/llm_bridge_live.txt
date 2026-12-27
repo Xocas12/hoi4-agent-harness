@@ -39,11 +39,14 @@
 # country to tick after the flag is set prints the sweep and clears the flag: one sweep per
 # trigger, about 1,081 own lines on vanilla 1.20, however many harness countries there are.
 #
-# llm_bridge_emit_owner_sweep runs while llmb_owner_sweep is set, and once on a save that has
-# never been swept (no llmb_owner_swept yet; the flag is kept in the save): on_startup is not
-# seen to fire on a load (llm_bridge_on_actions.txt), so the first tick of a campaign that
-# installs this mod sweeps regardless. A reload to a save that was swept before is not detected
-# here; the reader (live_front.py) then keeps the save with every change since the reload on top.
+# llm_bridge_emit_owner_sweep runs while llmb_owner_sweep is set. After a load nothing in the
+# game sets it (on_startup is not seen to fire on a load, llm_bridge_on_actions.txt), so the
+# harness asks (#1169, src/hoi4_harness/owner_sweep.py): every responder posts the live op
+# owner_sweep with its game process's token once its channel is attached, and the op sets the
+# flag only when global.llmb_sweep_token differs, storing it. One sweep per session however many
+# harness countries ask; a save from another session carries another token (or none) and is
+# swept once after it is loaded. The old one-off path (a save without llmb_owner_swept) swept a
+# fresh game a second time once the harness asked, and never swept a save swept before.
 # llm_bridge_emit_owner_sweep_now prints unconditionally; nothing calls it but the effect above.
 #
 # Tokens beyond the list above: OR documentation/triggers_documentation.md:7043 and NOT
@@ -58,14 +61,8 @@
 
 llm_bridge_emit_owner_sweep = {
 	if = {
-		limit = {
-			OR = {
-				has_global_flag = llmb_owner_sweep
-				NOT = { has_global_flag = llmb_owner_swept }
-			}
-		}
+		limit = { has_global_flag = llmb_owner_sweep }
 		clr_global_flag = llmb_owner_sweep
-		set_global_flag = llmb_owner_swept
 		llm_bridge_emit_owner_sweep_now = yes
 	}
 }
