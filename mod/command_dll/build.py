@@ -69,7 +69,9 @@ WARNINGS = ("-Wall", "-Wextra")
 
 def compile_command(cc: str, include: Path, dll: Path, extra: tuple[str, ...] = ()) -> list[str]:
     """The one compile line of llmb_cmd.dll: `include` holds signatures.h."""
+    # no link time in the file: the same sources give the same bytes, which CI checks
     return [cc, "--target=x86_64-w64-windows-gnu", "-O2", "-shared", "-municode", *WARNINGS, *extra,
+            "-Wl,--no-insert-timestamp",
             "-I", str(include), str(HERE / "llmb_cmd.c"),
             "-o", str(dll), "-static-libgcc", "-lkernel32", "-luser32", "-ld3d11", "-ldxgi"]
 

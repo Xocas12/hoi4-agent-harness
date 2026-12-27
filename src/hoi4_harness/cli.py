@@ -1555,6 +1555,9 @@ class _DllBuild:
                    f"the build with {cc} failed (python mod/command_dll/build.py --exe "
                    f"\"{Path(game_dir) / 'hoi4.exe'}\" --out <folder> shows why)")
             off = "; --no-command-dll turns it off" if self.by_default else ""
+            from . import shipped_dll
+
+            why = f"{shipped_dll.find(Path(game_dir) / 'hoi4.exe')[1]}, and {why}"
             self._lines = [f"Command DLL: could not be built: {why}. The game starts on the mod "
                            f"route: {DLL_LOST}{off}."]
 
@@ -4108,8 +4111,8 @@ def build_parser() -> argparse.ArgumentParser:
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
-                          "to build it for the installed game (needs clang: $LLMB_CC, PATH, or a "
-                          "common llvm-mingw install). Default: $HOI4_COMMAND_DLL, else on: built "
+                          "to use the ready-made one, or build one for another build of the game "
+                          "(that needs clang: $LLMB_CC, PATH, or a common llvm-mingw install). Default: $HOI4_COMMAND_DLL, else on: built "
                           "once while the countries plan and reused; on Windows when the session "
                           "launches the game only. Without a compiler the game starts on the mod "
                           "route and one line says what is lost")

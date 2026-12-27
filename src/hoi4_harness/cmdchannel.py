@@ -1010,15 +1010,23 @@ DLL_SOURCE = Path(__file__).resolve().parents[2] / "mod" / "command_dll"
 
 
 def build_dll(exe: Path, root: Path, *, cc: str | None = None, run=None) -> Path | None:
-    """The DLL for ``exe``, built under ``root`` (never the game install) and reused while the
-    executable and the DLL's source are unchanged. None when it cannot be built here (no source
-    tree, no compiler, or the build failed): the caller stays on the mod route."""
+    """The DLL for ``exe`` under ``root`` (never the game install): the ready-made one when it was
+    built for this exact executable (shipped_dll.py; not when a compiler is named in ``cc``), else
+    one built here and reused while the executable and the DLL's source are unchanged. None when it
+    cannot be built here (no source tree, no compiler, or the build failed): the caller stays on
+    the mod route."""
     import hashlib
     import shutil
     import subprocess
     import sys
 
     exe, script = Path(exe), DLL_SOURCE / "build.py"
+    if exe.is_file() and cc is None:
+        from . import shipped_dll
+
+        ready = shipped_dll.install(exe, Path(root))
+        if ready is not None:
+            return ready
     if not exe.is_file() or not script.is_file():
         return None
     stat = exe.stat()

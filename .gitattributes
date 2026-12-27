@@ -1,0 +1,2 @@
+# The shipped command DLL and its signatures are byte-compared (docs: mod/command_dll/README.md).
+*.dll binary
