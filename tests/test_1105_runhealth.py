@@ -56,7 +56,7 @@ def test_1105_calls_gaps_channel_orders_and_restarts_per_country(tmp_path):
     assert "11.0 real min, 60 game days" in fra
     assert "last chat reply: " in fra and "game 1936-03-01" in fra
     assert "attached 1 time(s), ready 1 time(s), dropped from ready 1 time(s)" in fra
-    assert "posted 3, acknowledged ok=1 1, ok=2 1, no ack 1" in fra
+    assert "posted 3, acknowledged ok=1 1, refused by the game (ok=2) 1, no ack 1" in fra
     assert "(restarts 1;" in fra and "responder ending 1" in fra
 
 

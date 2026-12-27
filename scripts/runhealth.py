@@ -131,19 +131,36 @@ def channel_lines(found: list[dict], chat_out: str, tag: str) -> list[str]:
     return out
 
 
+#: The condition question (mb_ops.OP_COND, live_rules): its ok=2 is the answer "no", not a refusal.
+COND_OP = 25
+
+
 def order_lines(folder: Path, found: list[dict]) -> list[str]:
     posted = [r for r in found if r.get("kind") == "post" and not r.get("echo")]
     acks = [r for r in found if r.get("kind") == "ack" and not r.get("echo")]
+    asked = [r for r in acks if r.get("op") == COND_OP]
+    asked_posts = [r for r in posted if r.get("op") == COND_OP]
+    posted = [r for r in posted if r.get("op") != COND_OP]
+    acks = [r for r in acks if r.get("op") != COND_OP]
     by_ok = Counter(r.get("ok") for r in acks)
+    answers = Counter(r.get("ok") for r in asked)
     delivered = Counter(str(r.get("channel")) for r in rows(folder / "deliver.jsonl"))
     waiting = one(folder / "live_queue_stats.json").get("waiting")
-    other = ", ".join(f"ok={k} {v}" for k, v in sorted(by_ok.items(), key=str) if k != 1)
+    names = {2: "refused by the game (ok=2)", 0: "unknown op or argument (ok=0)"}
+    other = ", ".join(f"{names.get(k, f'ok={k}')} {v}" for k, v in sorted(by_ok.items(), key=str)
+                      if k != 1)
+    cond = []
+    if asked_posts or asked:
+        # #1171: a rule's condition asked of the game: ok=1 is "yes", ok=2 "no"; neither is an order
+        cond = [f"conditions asked: {len(asked_posts)}, answered yes {answers[1]}, no {answers[2]}"
+                + (f", other {sum(v for k, v in answers.items() if k not in (1, 2))}"
+                   if any(k not in (1, 2) for k in answers) else "")]
     return [f"orders: posted {len(posted)}, acknowledged ok=1 {by_ok[1]}"
             + (f", {other}" if other else "")
             + f", no ack {max(0, len(posted) - len(acks))}; still queued "
             f"{'unknown' if waiting is None else waiting}",
             "  deliver.jsonl rows by channel: "
-            + (", ".join(f"{k} {v}" for k, v in sorted(delivered.items())) or "none")]
+            + (", ".join(f"{k} {v}" for k, v in sorted(delivered.items())) or "none")] + cond
 
 
 def country_report(session: Path, tag: str, dates: Dates, start: float, end: float) -> list[str]:
