@@ -256,7 +256,10 @@ def test_823_d_the_soak_report_lists_each_start_against_the_target(tmp_path):
 def test_823_d_the_process_start_is_the_os_creation_time():
     started = startup_clock.process_start()
     assert started <= time.time()
-    assert started != startup_clock._IMPORTED
+    if sys.platform == "win32" or sys.platform.startswith("linux"):
+        assert started != startup_clock._IMPORTED
+    else:  # no /proc and no GetProcessTimes (macOS): the documented fallback is the import time
+        assert started == startup_clock._IMPORTED
 
 
 def _saved_start(run_dir: Path, tag: str, ready: float, misses: int, started: float = 2e9) -> None:
