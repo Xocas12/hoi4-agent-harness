@@ -1602,6 +1602,11 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
         bind_index(channel.index)       # the region ops check sea against land (their leaves)
     except Exception:  # noqa: BLE001
         pass
+    from .faction_detail import EFFECTS_FILE as FACTION_FILE
+    from .faction_detail import bind_mod_dir
+
+    if (Path(mod_dir) / FACTION_FILE).exists():
+        bind_mod_dir(mod_dir)           # the leaves call the effects the installed file defines (#1099)
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,

@@ -547,10 +547,22 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
     defined = {slot_trigger(s) for s in slot_free} | set(policy_effects.advisor_price_effects(by_slot))
     checker_snapshot = mod_docs.load_snapshot()
 
+    playset = getattr(index, "playset", None)
+    vocab = None
+    if playset is not None and getattr(playset, "mods", None):
+        from .playset_vocab import names_only
+
+        vocab = names_only(playset)     # a mod's playset: no vanilla tag or ideology it lacks (#1099)
+
     def unknown(text: str) -> list[str]:
         checker = mod_docs.Checker(checker_snapshot, defined)
         checker.file(EFFECTS_FILE, f"llmb_probe = {{ {text} }}")
-        return sorted({k for _rel, k, _w in checker.missing})
+        words = sorted({k for _rel, k, _w in checker.missing})
+        if vocab is not None:
+            from .playset_vocab import foreign
+
+            words += [f"{w} (not in this playset)" for w in foreign(text, vocab)]
+        return words
 
     eff = list(head)
     left_out: list[str] = []

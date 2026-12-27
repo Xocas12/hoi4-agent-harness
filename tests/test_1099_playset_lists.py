@@ -1,0 +1,165 @@
+"""#1099: the bridge mod's lists of country tags, ideologies, strategic regions and faction goals
+come from the session's playset, not from vanilla.
+
+The fixture (tests/fixtures/kx_playset) is a tiny conversion mod in the shape of KaiserreduX: it
+replace_paths country_tags (RUS instead of SOV; no YUG or RAJ), ideologies (totalist,
+syndicalist, paternal_autocrat), map/strategicregions (regions 1 and 200 only) and the faction
+goals and rules. The vanilla tests need the 1.20 install; the KaiserreduX one also needs the
+Workshop copy and HOI4_REAL_FILES=1 (both read only).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from hoi4_harness import air_navy, diplo_live, faction_detail, modgen, party_watch, playset_static
+from hoi4_harness import playset_vocab as V
+from hoi4_harness import projects_raids
+from hoi4_harness.identifiers import IdentifierIndex, Mod, Playset
+
+ROOT = Path(__file__).resolve().parents[1]
+MOD = ROOT / "mod" / "llm_bridge"
+FIX = ROOT / "tests" / "fixtures" / "kx_playset"
+GAME = Path(os.environ.get("HOI4_GAME_DIR") or "C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
+KX = Path(os.environ.get("HOI4_KX_DIR") or
+          "C:/Program Files (x86)/Steam/steamapps/workshop/content/394360/2076426030")
+needs_game = pytest.mark.skipif(not (GAME / "common" / "country_tags").is_dir(), reason="needs the 1.20 install")
+
+
+@pytest.fixture
+def fixture_playset():
+    playset = Playset(FIX / "game", [Mod.load(FIX / "mod")])
+    yield playset
+    modgen.use_playset_tags(None)
+
+
+@pytest.fixture
+def vanilla_fixture():
+    return V.of(Playset(FIX / "game", []))
+
+
+def _generated(playset, tmp_path: Path) -> Path:
+    """The fixture's playset files, written the way an install writes them (no politics: it
+    needs a full install's characters)."""
+    vocab = V.of(playset)
+    tags = sorted(vocab.tags)
+    modgen.write_playset_tags(tmp_path, tags)
+    files = {diplo_live.INDEX_PATH: diplo_live.index_text(tags),
+             projects_raids.RAID_LADDER_FILE: projects_raids.mod_texts(tags)[projects_raids.RAID_LADDER_FILE],
+             party_watch.EFFECT_FILE: party_watch.mod_text(
+                 vocab.ideologies, (MOD / party_watch.EFFECT_FILE).read_text(encoding="utf-8")),
+             diplo_live.strategy_file("GER"): diplo_live.strategy_text("GER"),
+             **faction_detail.mod_texts(FIX / "game", playset), **air_navy.static_files(playset)}
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_1099_vocab_respects_replace_path(fixture_playset):
+    vocab = V.of(fixture_playset)
+    assert vocab.tags == {"GER", "FRA", "RUS", "ENG"}
+    assert vocab.ideologies == ("totalist", "syndicalist", "paternal_autocrat")
+    assert vocab.regions == {"1", "200"} and vocab.sea == {"200"}
+    assert vocab.faction_ids == {"faction_goal_rule_the_waves", "dismissal_rule_ideology_not_totalist"}
+
+
+def test_1099_generated_files_name_nothing_the_playset_lacks(fixture_playset, vanilla_fixture, tmp_path):
+    out = _generated(fixture_playset, tmp_path)
+    assert V.check(out, V.of(fixture_playset), vanilla_fixture) == []
+    text = V._COMMENT.sub("", "\n".join(p.read_text(encoding="utf-8") for p in out.rglob("*.txt")))
+    for name in ("= YUG", "_YUG", "= SOV", "has_government = communism", "@democratic",
+                 "faction_goal_align_china", "dismissal_rule_ideology_not_democratic", "id = 248"):
+        assert name not in text, name
+
+
+def test_1099_check_reports_the_committed_vanilla_files(fixture_playset, vanilla_fixture):
+    """The negative side: the committed (vanilla) files name what the fixture lacks, and the check
+    says which file, kind and name."""
+    problems = V.check(MOD, V.of(fixture_playset), vanilla_fixture)
+    seen = {(p.file, p.kind, p.name) for p in problems}
+    assert ("common/scripted_effects/llm_bridge_diplo.txt", "tag", "YUG") in seen
+    assert ("common/scripted_effects/llm_bridge_raid_ladder.txt", "tag", "RAJ") in seen
+    assert ("common/scripted_effects/llm_bridge_party_watch.txt", "ideology", "fascism") in seen
+    assert any(p.kind == "region" and p.file.endswith("llm_bridge_air_regions.txt") for p in problems)
+    assert any(p.kind == "faction goal or rule" for p in problems)
+
+
+def test_1099_numbers_stay_where_vanilla_put_them(fixture_playset):
+    """A country the playset lacks leaves its number unused: the live ops number countries by the
+    vanilla list (diplo_live.targets, the slot table), so the rest keep theirs."""
+    tags = sorted(V.tags(fixture_playset))
+    vanilla_index = diplo_live.index_text()
+    playset_index = diplo_live.index_text(tags)
+    for line in playset_index.splitlines():
+        if "llmb_dl_n" in line:
+            assert line in vanilla_index
+    assert "YUG =" in vanilla_index and "YUG =" not in playset_index
+    slots = modgen.mailbox_slots(modgen.slot_tags(tags), tags)
+    for line in slots.splitlines():
+        if "tag = " in line and line.split("tag = ")[1][:3] in modgen.MB_SLOT_TAGS:
+            assert line.replace("\tif = ", "\telse_if = ") in modgen.mailbox_slots() or line in modgen.mailbox_slots()
+    assert "tag = SOV" in modgen.mailbox_slots() and "tag = SOV" not in slots
+
+
+def test_1099_pick_file_calls_only_ladders_that_exist(fixture_playset):
+    tags = sorted(V.tags(fixture_playset))
+    modgen.use_playset_tags(tags)
+    ladder = projects_raids.mod_texts()[projects_raids.RAID_LADDER_FILE]
+    pick = projects_raids.pick_text((), {}, ("FRA", "SOV", "GER"))
+    called = {w for w in pick.split() if w.startswith("llm_bridge_raid_ladder_")}
+    assert called == {"llm_bridge_raid_ladder_FRA", "llm_bridge_raid_ladder_GER"}
+    assert all(f"{c} = {{" in ladder for c in called)
+    assert "llm_bridge_raid_ladder_SOV" not in ladder
+
+
+def test_1099_party_watch_logs_the_playset_ideologies():
+    committed = (MOD / party_watch.EFFECT_FILE).read_text(encoding="utf-8")
+    assert party_watch.mod_text(V.VANILLA_IDEOLOGIES, committed) == committed
+    text = party_watch.mod_text(("totalist", "syndicalist"), committed)
+    assert "party_popularity_100@totalist" in text and "@fascism" not in text
+    assert "|p_totalist=[?llmb_pw_i1]|p_syndicalist=[?llmb_pw_i2]|" in text
+    r = party_watch.parse("LLMB|v5|pw|tag=GER|of=FRA|maj=1|rul=2|p_totalist=10|p_syndicalist=90|el=-1|name=Commune")
+    assert r["ruling"] == "syndicalist" and r["shares"] == {"totalist": 10, "syndicalist": 90}
+    assert party_watch.pie(r) == "totalist 10%, syndicalist 90%"
+
+
+def test_1099_foreign_names_for_a_generator_filter(fixture_playset):
+    vocab = V.names_only(fixture_playset)
+    assert V.foreign("has_government = communism original_tag = YUG tag = GER # SOV", vocab) == [
+        "YUG", "communism"]
+
+
+@needs_game
+def test_1099_vanilla_playset_output_is_byte_identical():
+    index = IdentifierIndex.build(Playset(GAME, []))
+    try:
+        out = playset_static.texts(index)
+    finally:
+        modgen.use_playset_tags(None)
+    assert len(out) >= 11
+    for rel, text in out.items():
+        assert (MOD / rel).read_text(encoding="utf-8") == text, rel
+    assert V.check(MOD, V.of(index.playset), V.of(index.playset)) == []
+
+
+@pytest.mark.skipif(not (os.environ.get("HOI4_REAL_FILES") and (KX / "descriptor.mod").is_file()
+                         and (GAME / "common").is_dir()),
+                    reason="needs HOI4_REAL_FILES=1, the 1.20 install and KaiserreduX from the Workshop")
+def test_1099_kaiserredux_install_names_nothing_it_lacks(tmp_path):
+    index = IdentifierIndex.build(Playset(GAME, [Mod.load(KX)]))
+    mod = tmp_path / "llm_bridge"
+    shutil.copytree(MOD, mod)
+    try:
+        modgen.write_probe(mod, index)
+        pick = projects_raids.pick_text(*projects_raids._live_lists(index), projects_raids.raid_targets(index))
+        (mod / projects_raids.PICK_FILE).write_text(pick, encoding="utf-8")
+    finally:
+        modgen.use_playset_tags(None)
+        faction_detail.bind_mod_dir(None)
+    problems = V.check(mod, V.of(index.playset), V.of(Playset(GAME, [])))
+    assert problems == [], "\n".join(map(str, problems[:40]))

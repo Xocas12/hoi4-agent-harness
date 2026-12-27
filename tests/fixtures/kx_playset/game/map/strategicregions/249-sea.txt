@@ -1,0 +1,6 @@
+strategic_region = {
+	id = 249
+	name = "SEA_249"
+	provinces = { 249 }
+	naval_terrain = water_deep_ocean
+}

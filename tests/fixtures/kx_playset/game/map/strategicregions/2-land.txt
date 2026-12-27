@@ -1,0 +1,5 @@
+strategic_region = {
+	id = 2
+	name = "REGION_2"
+	provinces = { 2 }
+}
