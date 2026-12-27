@@ -66,7 +66,13 @@ def parse(line: str) -> dict | None:
     if not re.match(r"^[A-Z0-9]{3}$", of):
         return None
     try:
-        shares = {name: int(round(float(f[key]))) for key, name in IDEOLOGIES}
+        named = [(k[2:], v) for k, v in f.items() if k.startswith("p_")]
+        if named:                    # a playset's own ideologies (#1099): p_<ideology>=, rul its place
+            shares = {name: int(round(float(v))) for name, v in named}
+            order = {i: name for i, name in enumerate(shares, start=1)}
+        else:
+            shares = {name: int(round(float(f[key]))) for key, name in IDEOLOGIES}
+            order = RULING
         ruling = int(float(f["rul"]))
         election = int(float(f["el"])) if f.get("el") not in (None, "") else None
         major = f.get("maj") == "1"
@@ -75,12 +81,12 @@ def parse(line: str) -> dict | None:
     name = f.get("name", "").strip()
     if not name or "[" in name:
         name = of                                    # an older line, or the name did not expand
-    return {"of": of, "name": name, "major": major, "ruling": RULING.get(ruling, "another ideology"),
+    return {"of": of, "name": name, "major": major, "ruling": order.get(ruling, "another ideology"),
             "shares": shares, "election_days": election, "date": _date(line)}
 
 
 def pie(reading: dict) -> str:
-    return ", ".join(f"{name} {reading['shares'][name]}%" for _k, name in IDEOLOGIES)
+    return ", ".join(f"{name} {share}%" for name, share in reading["shares"].items())
 
 
 # --- the view -------------------------------------------------------------------------------
@@ -163,9 +169,9 @@ class Watch:
                                    f"(was {before['ruling']}); support: {pie(now)}",
                                    date, f"pw|rul|{tag}|{now['ruling']}", own=False))
                 continue
-            for _k, name in IDEOLOGIES:
+            for name in now["shares"]:
                 if (name != now["ruling"] and now["shares"][name] > 50
-                        and before["shares"][name] <= 50):
+                        and before["shares"].get(name, 0) <= 50):
                     out.append(A.Alert("parties", sev, tag,
                                        f"In {who} the {name} party now has {now['shares'][name]}% "
                                        f"support while the {now['ruling']} party rules; support: "
@@ -184,3 +190,50 @@ def detect(owner, lines) -> list:
     if watch is None or watch.tag != (owner.tag or "").upper():
         watch = owner.__dict__["_party_watch"] = Watch(owner.tag)
     return watch.feed(lines)
+
+
+# --- the mod file for a playset (#1099) -------------------------------------------------------
+
+#: The committed effect (mod/llm_bridge), written for vanilla's four ideologies.
+EFFECT_FILE = "common/scripted_effects/llm_bridge_party_watch.txt"
+
+
+def mod_text(ideologies, committed: str) -> str:
+    """The party watch effect for a playset's ideologies. Vanilla's four (in any order) keep the
+    committed file as it is; any other list (a conversion mod: KaiserreduX has ten, and none of
+    vanilla's) gets one ``p_<ideology>=`` field per ideology, in the playset's order, and ``rul``
+    its 1-based place there (parse reads both)."""
+    names = [str(i) for i in ideologies if re.match(r"^[a-z_][a-z0-9_]*$", str(i))]
+    if not names or set(names) == {n for _k, n in IDEOLOGIES}:
+        return committed
+    head = committed.split("llm_bridge_emit_party_watch = {", 1)[0].rstrip("\n").splitlines()
+    head = [h.replace(" The four vanilla ideologies only: a mod's own ideology reads 0.", "")
+            for h in head]
+    head += [f"# Generated for this playset's ideologies (#1099): {', '.join(names)}.",
+             "# Each is logged as p_<ideology>=<share>; rul is its place in that list (0: none).", ""]
+    body = ["llm_bridge_emit_party_watch = {", "\tevery_other_country = {", "\t\tlimit = {",
+            "\t\t\tOR = {", "\t\t\t\tis_major = yes", "\t\t\t\tis_neighbor_of = ROOT",
+            "\t\t\t\thas_war_with = ROOT", "\t\t\t\tis_in_faction_with = ROOT", "\t\t\t}", "\t\t}"]
+    for k, name in enumerate(names, start=1):
+        body += [f"\t\tset_temp_variable = {{ llmb_pw_i{k} = party_popularity_100@{name} }}",
+                 f"\t\tround_temp_variable = llmb_pw_i{k}"]
+    body.append("\t\tset_temp_variable = { llmb_pw_r = 0 }")
+    body += [f"\t\tif = {{ limit = {{ has_government = {name} }} set_temp_variable = {{ llmb_pw_r = {k} }} }}"
+             for k, name in enumerate(names, start=1)]
+    body += ["\t\tset_temp_variable = { llmb_pw_maj = 0 }",
+             "\t\tif = { limit = { is_major = yes } set_temp_variable = { llmb_pw_maj = 1 } }",
+             "\t\tset_temp_variable = { llmb_pw_el = days_until_next_election }",
+             "\t\tif = {", "\t\t\tlimit = {", "\t\t\t\tOR = {",
+             "\t\t\t\t\tNOT = { has_variable = llmb_pw_last_r }"]
+    body += [f"\t\t\t\t\tNOT = {{ check_variable = {{ llmb_pw_i{k} = llmb_pw_last_i{k} }} }}"
+             for k in range(1, len(names) + 1)]
+    body += ["\t\t\t\t\tNOT = { check_variable = { llmb_pw_r = llmb_pw_last_r } }", "\t\t\t\t}",
+             "\t\t\t}"]
+    body += [f"\t\t\tset_variable = {{ llmb_pw_last_i{k} = llmb_pw_i{k} }}"
+             for k in range(1, len(names) + 1)]
+    fields = "|".join(f"p_{name}=[?llmb_pw_i{k}]" for k, name in enumerate(names, start=1))
+    body += ["\t\t\tset_variable = { llmb_pw_last_r = llmb_pw_r }",
+             f'\t\t\tlog = "LLMB|v5|pw|tag=[ROOT.GetTag]|of=[THIS.GetTag]|maj=[?llmb_pw_maj]|'
+             f'rul=[?llmb_pw_r]|{fields}|el=[?llmb_pw_el]|name=[THIS.GetName]"',
+             "\t\t}", "\t}", "}", ""]
+    return "\n".join(head + body)

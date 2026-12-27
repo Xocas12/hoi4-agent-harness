@@ -517,6 +517,26 @@ def _instance(raid: dict) -> dict:
     return out
 
 
+def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
+    """The raid icons of the alert strip in the game's words (#1139, row A54; localisation
+    alert_raid_available_* and alert_raid_launchable_*): the raid types a unit of yours qualifies
+    for with the command power (and bomb) in hand, and your raids in phase PREPARED.
+    VERIFY IN A LIVE GAME: whether the game also asks for a target in reach before it lights
+    raid_available (the save names no target list per type)."""
+    out = []
+    can = [r["id"] for r in screen.get("types_with_a_unit_of_yours") or [] if "short_of" not in r]
+    if can:
+        names = S.loc(index, {f"raid_type_{i}" for i in can}) if index is not None else {}
+        out.append("Raids available: the following raids can be created: " + ", ".join(
+            S.clean(names.get(f"raid_type_{i}", "")) or i for i in can))
+    ready = [r for r in mine if r.get("phase") == "PREPARED"]
+    if ready:
+        out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
+            f"{r.get('type')} against {r.get('victim')} ({r.get('target')}"
+            + (f", id {r['id']}" if "id" in r else "") + ")" for r in ready))
+    return out
+
+
 def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     types, categories = S.cached(index, "raids", _raid_defs) if index is not None else ({}, {})
     if ident:
@@ -542,7 +562,9 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     names = S.loc(index, {f"raid_type_{r['id']}" for r in rows}) if index else {}
     for row in rows:
         row["name"] = S.clean(names.get(f"raid_type_{row['id']}", "")) or row["id"]
+    strip = raid_strip(index, screen, mine)
     return {"view": "raids", "country": me, "your_raids": mine[-15:],
+            **({"alert_strip": strip} if strip else {}),
             "detected_raids_against_you": against[-15:], "raid_types": rows, **screen,
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
@@ -1401,11 +1423,13 @@ def live_mod_files(index, tag: str) -> dict[str, str]:
     return files
 
 
-def mod_texts() -> dict[str, str]:
-    """The static live-channel files of this module, relative to mod/llm_bridge."""
-    from .modgen import DEFAULT_TAGS
+def mod_texts(tags=None) -> dict[str, str]:
+    """The static live-channel files of this module, relative to mod/llm_bridge. ``tags``: the
+    playset's country tags (#1099); the ladder names only targets the playset defines."""
+    from .modgen import DEFAULT_TAGS, default_tags
 
-    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS),
+    # no tags given: the committed (vanilla) ladder, whatever playset this process installed last
+    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS if tags is None else default_tags(tags)),
             PICK_FILE: pick_text(VANILLA_PROJECTS, {r: list(o) for r, o in VANILLA_CHOICES.items()},
                                 raid_targets())}
 
@@ -1523,10 +1547,11 @@ def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
                    f"set_variable = {{ llmb_mb_ok = {OK_DONE} }} }} }}")
     out.extend(["}", ""])
     chain(PICK_CLEAR, [(r, f"clr_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
-    from .modgen import DEFAULT_TAGS
+    from .modgen import default_tags
 
+    laddered = set(default_tags())
     chain(PICK_RAID, [(r, f"if = {{ limit = {{ NOT = {{ tag = {t} }} }} {raid_ladder_effect(t)} = yes }}")
-                      for r, t in enumerate(targets, 1) if t in DEFAULT_TAGS])
+                      for r, t in enumerate(targets, 1) if t in laddered])
     by_option = _option_rows(choices)
     chain(PICK_OPTION, [(r, f"set_variable = {{ {option_variable(by_option[o][0])} = {by_option[o][1]} }}")
                         for r, o in enumerate(sorted(by_option), 1)])

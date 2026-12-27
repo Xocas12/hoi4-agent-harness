@@ -197,7 +197,7 @@ def regenerate(installed_mod: Path, user_dir: Path, game_dir: Path) -> str:
         encoding="utf-8")
     names = ", ".join(m.name for m in mods) or "none"
     return (f"playset files regenerated for vanilla + {len(mods)} mod(s) ({names}): focus/research "
-            f"probe, reserves, regions")
+            f"probe, reserves, regions, and the diplomacy, raid, politics, faction, navy/air and party files")
 
 
 def stale(installed_mod: Path, user_dir: Path) -> str | None:

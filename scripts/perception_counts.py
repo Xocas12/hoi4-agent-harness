@@ -17,6 +17,9 @@ DOC = Path(__file__).resolve().parent.parent / "docs" / "perception-coverage.md"
 ROW = re.compile(r"^\| [A-G]\d+ \|")
 
 
+CELL = re.compile(r"\|(?=(?:[^`]*`[^`]*`)*[^`]*$)")
+
+
 def status(cell: str) -> str:
     for word in ("elsewhere", "covered", "gap", "not applicable"):
         if cell.startswith(word):
@@ -30,7 +33,8 @@ def count(text: str) -> tuple[collections.Counter, dict[str, collections.Counter
     for line in text.splitlines():
         if not ROW.match(line):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        # a pipe inside a code span (`an|navy|lost`) is text, not a cell border
+        cells = [c.strip() for c in CELL.split(line.strip().strip("|"))]
         sensed, reaches, st = cells[2], cells[3], status(cells[-1])
         for c in (total, by_section[cells[0][0]]):
             c["items"] += 1

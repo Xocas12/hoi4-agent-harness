@@ -408,11 +408,68 @@ def _walk_container(body: list, out: GuiContainer, owner: str) -> None:
             out.texts.append((owner, value))
 
 
-def gui_containers(playset, wanted: set[str]) -> dict[str, GuiContainer]:
+def _file_boxes(path) -> tuple:
+    """Every named ``containerWindowType`` block of one ``.gui`` file, at any depth, in the
+    file's order, as ``(name, elements, texts)`` rows; and whether every name stands in the
+    file's text as written (the reader below skipped a file in which no wanted name stood)."""
+    raw = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    rows: list = []
+
+    def visit(nodes) -> None:
+        for key, _op, value in nodes:
+            if not isinstance(value, list):
+                continue
+            if (key or "").lower() == "containerwindowtype":
+                name = S.text(value, "name")
+                if name is not None:
+                    box = GuiContainer(name, "")
+                    _walk_container(value, box, name)
+                    rows.append((name, box.elements, box.texts))
+            visit(value)
+
+    visit(S.parse(raw))
+    return all(name in raw for name, _elements, _texts in rows), rows
+
+
+def gui_index(playset) -> dict[str, tuple] | None:
+    """Every ``containerWindowType`` block of the merged ``interface`` files by name, as
+    ``(file, elements, texts)``: the last block of a name wins, and the names stand in the
+    order they were first met, which is what reading the files for those names gives (#1093:
+    the catalog asked window by window, and each question read all 502 files of KaiserreduX).
+    Each file's blocks come from the cache while the file is unchanged. None when a file names
+    a block in a way its text does not show: then the files are read as before."""
+    from .. import gencache
+
+    index: dict[str, tuple] = {}
+    for path in playset.layered("interface", "*.gui"):
+        plain, rows = gencache.of_file("gui_boxes", path, lambda path=path: _file_boxes(path))
+        if not plain:
+            return None
+        for name, elements, texts in rows:
+            index[name] = (path.name, elements, texts)
+    gencache.flush()
+    return index
+
+
+_UNREAD = object()
+
+
+def gui_containers(playset, wanted: set[str], index=_UNREAD) -> dict[str, GuiContainer]:
     """The ``containerWindowType`` blocks named in ``wanted``, from the merged ``interface``
-    files (a container nested inside another is found too)."""
+    files (a container nested inside another is found too). ``index``: :func:`gui_index` when
+    the caller keeps one; without one it is read from the cache, or with the cache off the
+    files are read for these names alone, as they always were."""
+    from .. import gencache
+
     found: dict[str, GuiContainer] = {}
     if not wanted:
+        return found
+    if index is _UNREAD:
+        index = gui_index(playset) if gencache.enabled() else None
+    if index is not None:
+        for name, (file, elements, texts) in index.items():
+            if name in wanted:
+                found[name] = GuiContainer(name, file, dict(elements), list(texts))
         return found
     for path in playset.layered("interface", "*.gui"):
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -687,23 +744,21 @@ class SurfaceCatalog:
         missed: set[str] = self.ctx._cache.setdefault("catalog:containers_missed", set())
         missing = names - have.keys() - missed
         if missing:
-            found = gui_containers(self.playset, missing)
+            if "catalog:gui_index" not in self.ctx._cache:
+                self.ctx._cache["catalog:gui_index"] = gui_index(self.playset)
+            found = gui_containers(self.playset, missing, self.ctx._cache["catalog:gui_index"])
             have.update(found)
             missed |= missing - found.keys()
         return {n: have[n] for n in names if n in have}
 
     def _raw_loc(self, keys: set[str]) -> dict[str, str]:
-        from .surface import english
-
-        if "loc_all_raw" in self.ctx._cache:
-            raw = self.ctx._cache["loc_all_raw"]
-            return {k: raw[k] for k in keys if k in raw}
         have: dict[str, str] = self.ctx._cache.setdefault("catalog:raw_loc", {})
         missed: set[str] = self.ctx._cache.setdefault("catalog:raw_loc_missed", set())
         missing = keys - have.keys() - missed
         if missing:
-            found = english(self.playset, missing, clean=lambda v: v)
-            have.update(found)
+            found = self.ctx.raw_english(missing)      # the process's one table (#1093)
+            for k in sorted(found):
+                have[k] = found[k]
             missed |= missing - found.keys()
         return {k: have[k] for k in keys if k in have}
 

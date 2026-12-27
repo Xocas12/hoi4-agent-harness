@@ -1,0 +1,5 @@
+dismissal_rule_ideology_not_democratic = {
+	type = dismissal_rules
+	dismiss_member_trigger = { NOT = { has_government = democratic } }
+	ai_will_do = { base = 1 }
+}

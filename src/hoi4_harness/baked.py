@@ -1041,7 +1041,30 @@ def _done_flag(body: str, done: str, days: int | None = None) -> tuple[str, str]
     match = _MARKER.search(body)
     if match is None:
         return f"{body} {_set_flag(done, days)}", done
-    return body[:match.start()] + f"{_set_flag(done, days)} " + body[match.start():], done
+    flag = _set_flag(done, days)
+    if _not_country_scope(body, match.start()):
+        # the marker sits in a state's scope (a province building's order): the flag is the
+        # country's, so it is set on ROOT (set_country_flag in a state scope is a script error)
+        flag = f"ROOT = {{ {flag} }}"
+    return body[:match.start()] + f"{flag} " + body[match.start():], done
+
+
+
+def _not_country_scope(body: str, end: int) -> bool:
+    """Whether position ``end`` of ``body`` sits in a scope that is not a country: the innermost
+    scope-changing block is a state or province id (a country tag's block, ``FIN = { }`` of a
+    list row press, keeps the flag the country's)."""
+    from .mb_ops import _BRACES, _SAME_SCOPE
+
+    stack: list[str] = []
+    for m in _BRACES.finditer(body, 0, end):
+        if m.group(0) == "}":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(m.group(1) or "")
+    moved = [key for key in stack if key not in _SAME_SCOPE]
+    return bool(moved) and moved[-1].isdigit()
 
 
 def _digest(value) -> str:

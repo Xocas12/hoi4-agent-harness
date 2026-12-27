@@ -291,6 +291,24 @@ SCREEN_ACTIONS = {
 }
 
 
+def licence_strip(held: list[dict], unpaid_given: list[tuple[str, float, float]]) -> list[str]:
+    """The alert strip's Not Paid Licenses in the game's words (#1143, row A12; localisation
+    alert_non_payed_license_*: "There are countries not lending civilian factories for licensed
+    production"): the holders of our licences lending fewer civilian factories than the licence
+    needs (``lended_cic`` < ``required_cic``), and, for the licences we hold, ours."""
+    out = []
+    if unpaid_given:
+        out.append("Not Paid Licenses: there are countries not lending civilian factories for "
+                   "licensed production: " + ", ".join(
+                       f"{holder} ({lent:g} of {needed:g} lent)" for holder, lent, needed in unpaid_given))
+    ours = [h for h in held if h["civilian_factories_lent"] < h["civilian_factories_needed"]]
+    if ours:
+        out.append("You are not lending all the civilian factories your licences need: " + ", ".join(
+            f"from {h['from']} ({h['civilian_factories_lent']:g} of "
+            f"{h['civilian_factories_needed']:g} lent)" for h in ours))
+    return out
+
+
 @hooks.view("production", "your production lines (design, factories, efficiency, output, MIO), "
                           "licences held and given, equipment stockpile; id=<line id> for one line")
 def production_view(ctx, ident):
@@ -313,7 +331,9 @@ def production_view(ctx, ident):
     for licence in save.every(save.get(production, "production_licenses"), "owned_license"):
         held.append({"from": str(save.get(licence, "giver", "?")),
                      "equipment": [industry.design(save.ref(e))
-                                   for e in save.every(licence, "equipment")]})
+                                   for e in save.every(licence, "equipment")],
+                     "civilian_factories_lent": save.num(save.get(licence, "lended_cic", 0)),
+                     "civilian_factories_needed": save.num(save.get(licence, "required_cic", 0))})
     given = [{"to": holder, "equipment": [industry.design(d) for d in designs]}
              for holder, designs in industry.licences_given]
     stock: dict[str, int] = {}
@@ -325,6 +345,8 @@ def production_view(ctx, ident):
     out = {"view": "production", "date": industry.date,
            "lines": [_line(industry, k.split("_")[0], v, mios) for k, v in lines[:MAX_LINES]],
            "licences_held": held, "licences_given": given,
+           **({"alert_strip": strip} if (strip := licence_strip(held, industry.licences_unpaid))
+              else {}),
            "stockpile": dict(ranked[:MAX_STOCK]),
            "your_actions": dict(SCREEN_ACTIONS),
            "notes": ["output is the line's IC a day (the save's speed) and that over one unit's "

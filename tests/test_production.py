@@ -86,6 +86,8 @@ countries={
 				owned_license={
 					owner="GER"
 					giver="ITA"
+					lended_cic=2
+					required_cic=2
 					equipment={ id=99 type=70 }
 				}
 			}
@@ -123,6 +125,8 @@ countries={
 				owned_license={
 					owner="SOV"
 					giver="GER"
+					lended_cic=0
+					required_cic=1
 					equipment={ id=30 type=70 }
 				}
 			}
@@ -225,6 +229,8 @@ countries={
 				owned_license={
 					owner="ITA"
 					giver="SOV"
+					lended_cic=1
+					required_cic=2
 					equipment={ id=20 type=70 }
 				}
 			}
@@ -379,7 +385,8 @@ def test_production_view(game):
     assert line["output"] == "10.0 IC/day, about 2.50 a day"
     assert line["mio"] == "Tank Works (SOV_tank_org)"
     assert line["resource_shortfall"] == {"steel": 1.0}
-    assert out["licences_held"] == [{"from": "GER", "equipment": ["fighter_equipment_1 'Bf 109' by GER"]}]
+    assert out["licences_held"] == [{"from": "GER", "equipment": ["fighter_equipment_1 'Bf 109' by GER"],
+                                     "civilian_factories_lent": 0.0, "civilian_factories_needed": 1.0}]
     assert out["licences_given"] == [{"to": "ITA", "equipment": ["light_tank_chassis_2 'BT-7'"]}]
     assert out["stockpile"] == {"infantry_equipment_1": 300, "light_tank_chassis_2 'BT-7'": 15}
     one = production.production_view(_ctx(game), "5")
@@ -598,3 +605,20 @@ def test_a_mio_its_visible_trigger_hides_is_not_shown(game):
     assert mio.mio_line(ctx) == []
     world.countries["SOV"].completed = ["SOV_tank_plan"]
     assert [r["token"] for r in mio.mio_view(ctx, None)["mios"]] == ["SOV_tank_org"]
+
+
+def test_1143_a12_not_paid_licenses_in_the_games_words(game):
+    out = production.production_view(_ctx(game), None)
+    assert out["alert_strip"] == [
+        "Not Paid Licenses: there are countries not lending civilian factories for licensed "
+        "production: ITA (1 of 2 lent)",
+        "You are not lending all the civilian factories your licences need: from GER (0 of 1 lent)"]
+    # GER: its licence to SOV unpaid; it holds ITA's fully paid (2 of 2)
+    assert production.production_view(_ctx(game, "GER"), None)["alert_strip"] == [
+        "Not Paid Licenses: there are countries not lending civilian factories for licensed "
+        "production: SOV (0 of 1 lent)"]
+    # ITA: GER pays its licence in full, so only ITA's own unpaid one
+    assert production.production_view(_ctx(game, "ITA"), None)["alert_strip"] == [
+        "You are not lending all the civilian factories your licences need: from SOV (1 of 2 lent)"]
+    assert production.licence_strip([{"from": "X", "civilian_factories_lent": 2.0,
+                                       "civilian_factories_needed": 2.0}], []) == []
