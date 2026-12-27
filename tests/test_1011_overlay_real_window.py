@@ -47,7 +47,7 @@ import tkinter as tk
 
 stand = tk.Tk()
 stand.title(TITLE)
-stand.geometry("1000x700+10+10")
+stand.geometry("1000x690+10+10")
 stand.update()
 seed(home)
 model = ChatModel(ChatLog(home / "chat.jsonl"), PlayersRegistry(home / "players.json"), ("ENG",),
@@ -73,7 +73,7 @@ def rect(hwnd):
 overlay = co.Overlay(model, win, lifetime=co.Lifetime(alive=win.process_alive))
 game_hwnd = overlay.game
 work = win.monitor(game_hwnd)[1] if game_hwnd else None
-if work is None or work.x > 10 or work.y > 10 or work.right < 1030 or work.bottom < 720:
+if work is None or work.x > 10 or work.y > 10 or work.right < 1020 or work.bottom < 710:
     print(json.dumps({"skip": f"the screen is too small for the stand-in: {work}"}))
     sys.exit(0)
 out = {"awareness": awareness, "game": game_hwnd, "dpi": win.dpi(game_hwnd) if game_hwnd else None}
@@ -97,7 +97,7 @@ out["sized_rect"] = rect(outer)
 overlay.next_size()
 pump(overlay)
 out["preset_rect"] = rect(outer)
-stand.geometry("1000x700+20+30")
+stand.geometry("1000x690+20+20")
 pump(overlay)
 out["followed_rect"], out["game_rect"] = rect(outer), rect(game_hwnd)
 geometry_calls = []
@@ -154,7 +154,7 @@ def test_1011_real_panel_on_a_hidden_desktop_moves_sizes_and_follows(tmp_path):
     assert out["moved_rect"][1] == out["open_rect"][1] + 40
     assert out["sized_rect"][2:] == [out["moved_rect"][2] + 40, out["moved_rect"][3] + 30]
     assert out["preset_rect"][2:] == [round(780 * scale), round(440 * scale)]
-    # the game moved by (10, 20): the panel kept its spot relative to it, inside it
+    # the game moved by (10, 10): the panel kept its spot relative to it, inside it
     game = out["game_rect"]
     assert game[0] != gx or game[1] != gy
     follow = out["followed_rect"]
