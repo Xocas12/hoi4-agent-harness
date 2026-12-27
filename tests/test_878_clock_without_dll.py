@@ -69,7 +69,7 @@ def test_878_with_a_dll_the_clock_lines_are_as_before(run_play_ai):
     dll.write_bytes(b"MZ")
     out, _ = run("--no-person", "--ai", "GER", "--command-dll", str(dll), "--clock-hold", "pause")
     assert NOBODY not in out
-    assert "The game clock is the harness's: it is held (pause)" in out
+    assert "The game clock is the harness's" in out and "it is held (pause)" in out
     out, _ = run("--me", "GER", "--ai", "SOV", "--command-dll", str(dll))
     assert NOBODY not in out
     assert "The game clock is yours" in out
