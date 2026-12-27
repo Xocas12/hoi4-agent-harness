@@ -840,7 +840,7 @@ def test_the_guide_has_a_designer_section_without_vanilla_numbers():
 
 @needs_game
 def test_the_guides_designer_numbers_match_the_install(real):
-    part = _guide_section("Designers (vanilla 1.20)")
+    part = _guide_section("Designers (vanilla 1.20.2.1 only)")
     d = real.defines
     assert (d.add, d.replace, d.convert, d.remove) == (5, 6, 3, 1)
     assert ("filling an empty one 5, an unrelated module 6, a related one 3, clearing it 1") in part

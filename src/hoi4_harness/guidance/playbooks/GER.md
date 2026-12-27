@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1938-01-01
 ---
-# Playbook: Germany (vanilla 1.20)
+# Playbook: Germany (vanilla 1.20.2.1 only)
 
 **Plan.** The strongest industry in Europe on a two-front map. Win the short wars in order and never fight France, Britain and the Soviet Union at once.
 

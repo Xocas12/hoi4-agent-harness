@@ -105,7 +105,7 @@ def test_the_shipped_strategy_skill_still_loads(home):
     found = {s.name: s for s in sk.discover([], [], ROOT)}
     strategy = found[sk.STRATEGY_SKILL]
     assert strategy.source == "repo" and not strategy.has_harness_keys
-    assert "how the game works" in strategy.body and strategy.description.startswith("How Hearts")
+    assert "a guide you can open" in strategy.body and strategy.description.startswith("How Hearts")
 
 
 # --- selection -----------------------------------------------------------------

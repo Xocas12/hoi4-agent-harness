@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1937-06-01
 ---
-# Playbook: France (vanilla 1.20)
+# Playbook: France (vanilla 1.20.2.1 only)
 
 **Plan.** Hold the 1940 attack. France loses by spreading along the Maginot line and leaving the Ardennes and Belgium thin.
 

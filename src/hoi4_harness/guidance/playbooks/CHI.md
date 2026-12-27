@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1936-06-01
 ---
-# Playbook: Nationalist China (vanilla 1.20)
+# Playbook: Nationalist China (vanilla 1.20.2.1 only)
 
 **Plan.** Survive Japan: trade space for time, hold the interior, unify the warlords, keep the core states.
 

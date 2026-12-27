@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1938-06-01
 ---
-# Playbook: the Soviet Union (vanilla 1.20)
+# Playbook: the Soviet Union (vanilla 1.20.2.1 only)
 
 **Plan.** Survive the purge, build the largest industry in the world, then hold the German attack in depth and grind it down.
 

@@ -1,5 +1,7 @@
 # Basic: how the game works, and what loses it
 
+Every number, opinion and country opening in it is for vanilla 1.20.2.1 only. A mod changes them, each mod differently.
+
 ## The game in brief
 
 Hearts of Iron IV is a real-time grand strategy game of the Second World War era (mods move it to other eras and worlds). You lead one country. Time runs in hours and days at a speed the player sets, and can be paused. There is no turn order: every country acts at once, and the game's AI runs every country nobody plays.
@@ -8,7 +10,7 @@ A country's life runs in a loop. Political power, earned daily, pays for laws, a
 
 The words that recur:
 - **State and province.** The map's units: a province is a tile, and a state is a group of them holding factories, resources and manpower. A state has an owner; the country occupying it in a war is its controller.
-- **National focus.** One step on the country's own tree of goals, usually five or ten weeks each. It grants factories, claims, wars, alliances and spirits. Most of a country's story is in its focus tree.
+- **National focus.** One step on the country's own tree of goals, weeks or months long. It grants factories, claims, wars, alliances and spirits. Most of a country's story is in its focus tree.
 - **Decisions.** Actions bought with political power, sometimes timed, often specific to a country. Missions are timed challenges the game gives you.
 - **Ideas.** Laws (economy, trade, conscription), advisors and national spirits: standing modifiers on the country.
 - **Civilian factory** (builds and trades), **military factory** (equipment), **dockyard** (ships).
@@ -19,7 +21,7 @@ The words that recur:
 - **Faction.** An alliance with a leader. Members share wars.
 - **Victory points.** Cities and capitals; losing them drives surrender.
 
-## Five habits and the economy pass
+## Five habits and the economy pass (vanilla 1.20.2.1 only)
 
 Every campaign that collapsed so far did so on the economy and the army behind the front, not on the front itself: the model spent its turns on front orders while production, templates and research ran on the AI's defaults. Fronts matter, but they are fed by what is built behind them.
 
@@ -83,8 +85,8 @@ Write the answers in a `note`, one line each. Leaving a lever to the game's AI i
 ## Politics: political power, stability, war support
 
 - **Political power** pays for laws, advisors, decisions and war goals. It is the scarcest currency early, and a decision that compounds (a factory, a construction bonus, a research bonus) is worth more taken now than later.
-- **Stability** above the middle raises factory output, cuts consumer goods and adds political power; below it costs output and political power (numbers in the vanilla part below).
-- **War support** gates the mobilisation (economy) laws. In vanilla it does not gate declaring war: ideology, world tension and political power do. Low war support slows mobilisation, cuts command power and lowers the surrender limit: a low-war-support country capitulates sooner (numbers in the vanilla part below).
+- **Stability** above the middle raises factory output, cuts consumer goods and adds political power; below it costs output and political power.
+- **War support** gates the mobilisation (economy) laws. It does not gate declaring war: ideology, world tension and political power do. Low war support slows mobilisation, cuts command power and lowers the surrender limit: a low-war-support country capitulates sooner.
 - Both move with focuses, decisions, events, ideology and war. A democracy at peace usually cannot mobilise or declare war freely.
 - **Ideology.** Governments differ in what they can do: justify war goals, join factions, use some laws, puppet and annex. Mods often add their own ideologies and coups. A country's government constrains its plan before anything else does.
 
@@ -100,7 +102,7 @@ Before choosing a plan, read your country:
 
 Then choose a style that fits, and keep to it unless the situation changes:
 
-- **Builder.** Build long, stay out of wars until strong. Best for large, safe economies far from the first war (the US, the Soviet Union early on, distant minors).
+- **Builder.** Build long, stay out of wars until strong. Best for large, safe economies far from the first war.
 - **Early aggressor.** Strike weaker neighbours before they or their friends are ready. It needs a war goal, war support and the industry lead now, not later.
 - **Opportunist.** Wait for a neighbour to be busy or losing, then take claims. It needs good timing, and a war goal ready when the moment comes.
 - **Fortress / survivor.** For minors next to great powers: forts and good terrain, a strong defensive line, guarantees or a faction that can actually reach you. Make attacking you more expensive than it is worth.
@@ -109,7 +111,7 @@ Then choose a style that fits, and keep to it unless the situation changes:
 
 A plan says what to build toward, the next war you want and why you can win it, and what would make you change course. Write it down with `note` and judge it by results: surrender progress, victory points held, factories gained.
 
-## Economy, trade and conscription laws (vanilla 1.20)
+## Economy, trade and conscription laws (vanilla 1.20.2.1 only)
 
 - **Economy laws.** Each step frees civilian factories. A change costs 150 political power.
 
@@ -137,7 +139,7 @@ A plan says what to build toward, the next war you want and why you can win it, 
 - **War support.** Under half, it costs up to 50% mobilisation speed and 95% command power gain, and lowers the surrender limit by up to 30%.
 - **Production lines.** A line starts at 10% efficiency and can reach 50% before technology. Changing to another variant of the same model keeps 90% of it, and changing to the next model keeps 30%.
 
-## What tends to work early (opinion)
+## What tends to work early, opinion (vanilla 1.20.2.1 only)
 
 - **Civilian then military.** Civilian factories in 1936 and 1937, military factories from about January 1938, earlier when a war is close [opinion: stratemgames and grandstrategy-hub guides, 2026]. A country invaded in 1937 or a small one beside an aggressor has no such time: its date is set by its own war.
 - **Political power.** The economy and trade laws first, then an advisor that adds factories, construction or research, with a reserve for a war goal or an urgent decision [opinion: common view among players, no test behind it].
@@ -146,11 +148,12 @@ A plan says what to build toward, the next war you want and why you can win it, 
 
 ## Common mistakes
 
-1. Doctrine advice from before 1.17 describes a system the game no longer has.
-2. Do not keep building civilian factories into the year a war starts, and do not switch production lines back and forth.
-3. Do not declare a war you cannot supply, or fight one with no air superiority.
-4. Do not let manpower or fuel run out unnoticed: raise conscription before the pool is empty, and watch the oil.
-5. Do not change laws or advisors for small gains: every change costs political power that a war goal or a decision needed.
-6. Do not open a second front by accident: a guarantee or a faction can declare it for you.
-7. Do not judge a war by how long it has run. Judge it by surrender progress, and by the victory points taken and held.
-8. Do not carry vanilla numbers into a mod without checking them, and do not trust this guide over the brief: if the game shows something else, the game is right.
+- Doctrine advice from before 1.17 describes a system the game no longer has.
+- Do not keep building civilian factories into the year a war starts.
+- Do not switch production lines back and forth.
+- Do not declare a war you cannot supply, or fight one with no air superiority.
+- Do not let manpower or fuel run out unnoticed: raise conscription before the pool is empty, and watch the oil.
+- Do not change laws or advisors for small gains: every change costs political power that a war goal or a decision needed.
+- Do not open a second front by accident: a guarantee or a faction can declare it for you.
+- Do not judge a war by how long it has run. Judge it by surrender progress, and by the victory points taken and held.
+- Do not carry vanilla numbers into a mod, and do not trust this guide over the brief: if the game shows something else, the game is right.

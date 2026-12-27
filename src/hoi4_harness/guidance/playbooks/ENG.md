@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1938-01-01
 ---
-# Playbook: the United Kingdom (vanilla 1.20)
+# Playbook: the United Kingdom (vanilla 1.20.2.1 only)
 
 **Plan.** An island empire: navy and air first, an army sized to defend the home islands and Egypt and to land where the navy can carry it.
 

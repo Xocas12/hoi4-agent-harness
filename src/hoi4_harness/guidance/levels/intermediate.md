@@ -22,7 +22,7 @@
 
 **Air regions, bases and range.** Air power works through air regions. Wings are based at air bases, and each base can operate only so many planes for its level, so too many planes in one base cripple all of them. A wing flies missions only into regions in its range. Move wings forward, as the front moves, or the range runs out.
 
-**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side without it suffers: its troops lose defence, breakthrough and speed (numbers in the vanilla part below). The attack bonus to ground troops comes from close air support. Superiority also protects your supply and bombers. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
+**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side without it suffers: its troops lose defence, breakthrough and speed. The attack bonus to ground troops comes from close air support. Superiority also protects your supply and bombers. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
 
 **Missions.**
 - **Air superiority.** Fighters fight for the region.
@@ -44,6 +44,7 @@
 **Order of work.** Build air bases where the front is. Win superiority. Then add close air support or tactical bombers, and bombers against logistics or ports. Do not build bombers and leave them with no fighter cover.
 
 ## Division design
+[[files common/units]]
 
 - **Pick a role.** Infantry that holds, infantry that assaults, armour that breaks, motorised or mechanised that exploits, and cheap garrison. A template that tries to be everything is expensive and dull.
 - **Width.** Choose widths that divide the terrain's width, so no part of the front is wasted. Narrow divisions are cheaper and more flexible. Wide divisions pack more punch for their organisation.
@@ -63,6 +64,7 @@
 - **What the front AI does well and badly.** It reacts quickly, reinforces, and picks targets. It overextends, ignores supply on rush, and attacks into forts when told to. Steer it by plan and posture, not by trying to command each division.
 
 ## Trade and the market
+[[files common/resources common/ideas]]
 
 - Countries that produce more of a resource than they use can export it. Countries that lack one can buy it. Trade needs convoys when the route crosses water.
 - Trade laws set how much of your surplus is offered to the market, and what that costs or gives your economy. Selling more helps your economy and starves your own war effort if you need the resource.
@@ -72,6 +74,7 @@
 - Synthetic refineries and domestic mines are slow insurance against the market. Take them when the war is long and the sea is not yours.
 
 ## Research and doctrines
+[[files common/doctrines]]
 
 - **Cost and ahead of time.** A technology has a base cost and a year. Researching it before its year slows it by the ahead-of-time penalty, which shrinks as the year approaches; from its year on it costs the base, with no discount for being late. Waiting for the year saves the penalty, and an early tech is a gamble.
 - **Research slots** are the scarce item. Fill each with something you will build in this war. A slot left idle banks only a small amount of progress.
@@ -95,7 +98,7 @@
 - **Occupation.** Occupied land needs garrisons. Resistance cuts the factories and resources taken, and compliance grows slowly.
 - **Talk is a weapon too.** Where other countries are played by people or by other models, write to them (send_message) when it helps: to reassure a neighbour you mean to attack, to court an ally, to warn off a rival, to buy time. You may say anything about the game, true or not: a bluff about your plans is a move like any other, and words bind nobody. So do theirs: judge others by what they do (troops on your border, a war goal being justified, a guarantee given), never by what they say.
 
-## Combat width and planning (vanilla 1.20)
+## Combat width and planning (vanilla 1.20.2.1 only)
 
 - **Terrain width.** Plains, hills and desert {{70|width_plains}}; forest and jungle {{60|width_forest}}; mountain and marsh {{50|width_mountain}}; urban {{80|width_urban}}. Each extra attack direction adds half the base again ({{35|width_plains_extra}} on plains). Every percent over the limit costs a percent, up to {{-33%|COMBAT_OVER_WIDTH_PENALTY_MAX}}.
 - **Battalion width.** Infantry, tank and motorised battalions {{2|width_infantry}}, line artillery {{3|width_artillery}}, support and regimental companies {{0|hwc_width}}.
@@ -104,7 +107,7 @@
 - **Execution types.** Careful attacks need a plan score of {{25|PLAN_EXECUTE_CAREFUL_LIMIT}} and full supply, and leave forts of level {{5|PLAN_EXECUTE_CAREFUL_MAX_FORT}} and up alone. Balanced needs {{0|PLAN_EXECUTE_BALANCED_LIMIT}} and ignores supply. Rush accepts {{-200|PLAN_EXECUTE_RUSH}} and ignores supply.
 - **Encircled** divisions fight at {{-30%|ENCIRCLED_PENALTY}}.
 
-## Supply and fuel (vanilla 1.20)
+## Supply and fuel (vanilla 1.20.2.1 only)
 
 - **Grace.** Troops carry {{72 hours|SUPPLY_GRACE}} of supply. After that the penalties grow for {{30 days|MAX_OUT_OF_SUPPLY_DAYS}}: up to {{20%|OUT_OF_SUPPLY_ATTRITION}} attrition, {{-80%|OUT_OF_SUPPLY_SPEED}} speed, {{-20%|OUT_OF_SUPPLY_MORALE}} organisation regain, and organisation capped at {{35%|SUPPLY_ORG_MAX_CAP}}. So a pocket is weak after days and dies over weeks.
 - **Fighting unsupplied.** The attacker loses {{25%|COMBAT_SUPPLY_LACK_ATTACKER_ATTACK}} attack and {{65%|COMBAT_SUPPLY_LACK_ATTACKER_DEFEND}} defence, the defender {{35%|COMBAT_SUPPLY_LACK_DEFENDER_ATTACK}} attack and {{15%|COMBAT_SUPPLY_LACK_DEFENDER_DEFEND}} defence.
@@ -113,14 +116,14 @@
 - **The capital's supply.** {{5|CAPITAL_SUPPLY_BASE}} to start, plus {{0.3|CAPITAL_SUPPLY_CIVILIAN_FACTORIES}} for each civilian factory, {{0.6|CAPITAL_SUPPLY_MILITARY_FACTORIES}} for each military one and {{0.4|CAPITAL_SUPPLY_DOCKYARDS}} for each dockyard.
 - **Fuel.** The stockpile starts at {{25%|STARTING_FUEL_RATIO}} of capacity. A unit starts losing performance when its own fuel is below {{25%|FUEL_PENALTY_START_RATIO}} (units refill from the stockpile through supply, so a low stockpile alone costs nothing). With none it moves at {{40%|OUT_OF_FUEL_SPEED_MULT}} speed and keeps {{10%|OUT_OF_FUEL_EQUIPMENT_MULT}} of its equipment's stats.
 
-## Energy and coal (vanilla 1.20)
+## Energy and coal (vanilla 1.20.2.1 only)
 
 - A powered civilian factory gives {{5|POWERED_FACTORY_SPEED}} (military {{4.5|POWERED_FACTORY_SPEED_MIL}}, dockyard {{2.5|POWERED_FACTORY_SPEED_NAV}}), an unpowered one {{4|BASE_FACTORY_SPEED}} ({{3.5|BASE_FACTORY_SPEED_MIL}}, {{2.0|BASE_FACTORY_SPEED_NAV}}): short of energy, every line slows.
 - Energy is {{10|BASE_COUNTRY_ENERGY_PRODUCTION}} plus {{9|RESOURCE_TO_ENERGY_COEFFICIENT}} for each coal. A factory draws {{0.25|BASE_ENERGY_COST}}, rising with every factory you own, to at most {{6.6|ENERGY_COST_CAP}}. A growing economy therefore needs coal faster than it grows: find it before you outgrow your mines.
 - Energy infrastructure (a state building) cuts the energy that state's factories use by {{7.5%|energy_infra}} per infrastructure level. Industrial infrastructure shares its slot, raises resource output instead and does nothing for energy.
 - The economy law moves energy use too (the table in the basic level).
 
-## Air (vanilla 1.20)
+## Air (vanilla 1.20.2.1 only)
 
 - **Losing the air** costs ground troops up to {{35%|ENEMY_AIR_SUPERIORITY_IMPACT}} defence and breakthrough and {{30%|ENEMY_AIR_SUPERIORITY_SPEED_IMPACT}} speed.
 - **Bases.** {{200|AIRBASE_CAPACITY_MULT}} planes for each level. A wing takes {{2 days|AIR_DEPLOYMENT_DAYS}} to deploy.
@@ -129,7 +132,7 @@
 - **Fuel.** A base without fuel flies at {{25%|MISSION_EFFICIENCY_MULT_AT_LACK_OF_FUEL}} efficiency.
 - **Aces.** Their bonus is set for a wing of {{100|ACE_WING_SIZE}} and grows in a smaller one, to at most {{2|ACE_WING_SIZE_MAX_BONUS}} times.
 
-## Research and doctrine (vanilla 1.20)
+## Research and doctrine (vanilla 1.20.2.1 only)
 
 - **Technology.** Base cost {{110|BASE_TECH_COST}}, with a penalty factor of {{2|BASE_YEAR_AHEAD_PENALTY_FACTOR}} for each year ahead. An idle slot banks at most {{30|BASE_RESEARCH_POINTS_SAVED}} points.
 - **Land doctrine.** One grand doctrine and four tracks: infantry, combat support, armour, operations. A grand doctrine costs {{100|grand_cost}} army experience and so does most subdoctrines ({{100|sub_cost}}).
@@ -140,7 +143,7 @@
 - **Mastery.** A reward normally needs {{100|DEFAULT_REWARD_MASTERY}} mastery and a track earns at most {{40|MAX_MONTHLY_MASTERY_GAIN}} a month. Training earns {{10%|TRAINING_MASTERY_GAIN_FACTOR}} of what fighting does.
 - Guides rank Grand Battleplan first for attack and Superior Firepower for defence [opinion: guides-factory, 1.20.1]. The countries differ: several start with one of these and have already paid for it, and a country that cannot plan or cannot build guns gains little from either.
 
-## Templates and support (vanilla 1.20)
+## Templates and support (vanilla 1.20.2.1 only)
 
 - **Regimental support** has its own row and adds no width. What each asks for and gives:
   - Heavy Weapons Company: {{30|hwc_guns}} infantry and {{5|hwc_support}} support equipment, {{30|hwc_org}} organisation, {{0.6|hwc_strength}} strength.

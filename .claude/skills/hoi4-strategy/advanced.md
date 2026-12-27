@@ -1,5 +1,7 @@
 # Advanced: sea, secrets, industry, conquest
 
+Every number, opinion and country opening in it is for vanilla 1.20.2.1 only. A mod changes them, each mod differently.
+
 ## Navy
 
 The sea decides three things: who can move supply, trade and armies across water, who can land on whose coast, and who can strike a coast from the air. A navy that does none of these is an expensive picture.
@@ -31,8 +33,6 @@ What control gates:
 **Spotting and positioning.** A fleet that sees the enemy first fires first. Spotting comes from detection, radar, aircraft and the intel you hold. Positioning decides how many of your ships actually shoot. A fleet with screens in front and capital ships behind fights well; capital ships without screens are torpedoed by destroyers they could have shrugged off.
 
 **Composition.** Capital ships (heavy guns, armour) win fleet battles if they are shielded and screened. Screens (destroyers, light cruisers) protect them, escort convoys and hunt subs. Submarines raid. Carriers extend the reach of air. A fleet short of screens is the commonest design error.
-
-**What the AI does badly at sea [opinion: community reports, untested here].** It leaves fleets in port, splits ships across too many missions, loses convoys to raiders because escorts are thin, and invades poorly. If a navy matters to your plan, assign the task forces and regions yourself.
 
 ## Intelligence
 
@@ -75,7 +75,7 @@ What control gates:
 - **Factions (current rules).** The faction leader sets the rules for the faction (who may join, who may declare war, who must be called, how peace is handled, how a leader is replaced) and picks faction goals. Goals reward members when met. Members contribute (manpower, industry, projects) to faction power. Leaders can be replaced by a member with enough influence.
 - **Alliance as a chain.** A faction's wars become members' wars. Check each rule before joining.
 - **Truces.** After a war ends, a truce blocks a new declaration between the same sides for a while. Breaking it by joining a war costs political power.
-- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and an uncontested bid still grows in cost each turn (see the numbers in the vanilla part below), so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
+- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and an uncontested bid still grows in cost each turn, so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
 
 ## Elections, coups, civil wars and ideology drift
 
@@ -140,7 +140,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Balance of power bars** run between two sides, with bands that each carry a modifier, and the outer bands often run effects or unlock focuses. They move through the decisions in their category, focuses and events, never by a click on the bar. Choose the band you want; the extremes usually cost as well as give.
 - **Global and other-country buttons.** Some windows change the rules for everyone (settings menus, cheat menus, world events). The harness refuses those clicks unless the run allows it, because they would change the other players' game.
 
-## Navy (vanilla 1.20)
+## Navy (vanilla 1.20.2.1 only)
 
 - **Control.** A side controls a region at 60% of the dominance needed over its enemies. Dominance gains 2% of the target a day and falls by 4%. Holding it gives a badly hurt ship 10% more chance to be saved.
 - **Intel.** Below naval intel 0.4 (of one) dominance shrinks, to half at the worst.
@@ -152,15 +152,16 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Convoys.** Efficiency returns after 7 quiet days at 0.04 a day.
 - **Invasions.** 60 days to prepare, 1 plan at a time and 4 divisions in it before technology raises them. The time does not grow with the divisions, so a plan that is not full wastes room. An airborne plan takes 7 days.
 - **Ports.** Each naval base level carries 3 supply.
+- **What the AI does badly at sea [opinion: community reports, untested here].** It leaves fleets in port, splits ships across too many missions, loses convoys to raiders because escorts are thin, and invades poorly. If a navy matters to your plan, assign the task forces and regions yourself.
 - **What to build.** Destroyers in numbers with a few cruisers, about four to one, beat a small fleet of fine ships [opinion: MachiavellianStrategist, guides-factory 2026]. That is advice for a country that must win the sea; one that only needs its convoys safe wants escorts, and most countries need no navy.
 
-## Intelligence (vanilla 1.20)
+## Intelligence (vanilla 1.20.2.1 only)
 
 - **Agency.** 30 days and 5 factories to found, 30 days for an upgrade. 5 upgrades give an operative slot, 3 allow a spymaster.
 - **In combat.** Army intel from 5 to 50 gives up to 15%.
 - **Collaboration.** Each percent of collaboration prepared in a country lowers its surrender limit by 0.15 percent, so it is worth starting well before the war it serves.
 
-## Projects and industrial organisations (vanilla 1.20)
+## Projects and industrial organisations (vanilla 1.20.2.1 only)
 
 (The next part needs the Gotterdammerung DLC; this run does not know whether it is on.)
 
@@ -169,7 +170,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **A design team** on a matching technology gives +5% research speed for 0.1 political power a day.
 - **Growth.** A size-up needs 700 funds plus 100 times (size + one) to the power 1.8, and each gives a trait point.
 
-## Occupation, war score and peace (vanilla 1.20)
+## Occupation, war score and peace (vanilla 1.20.2.1 only)
 
 - **Resistance** aims at 35%, less 10 points at peace and 5 on a claim, and half a point less for each point of compliance (0.5). Compliance grows 0.075 a day.
 - **Surrender.** A country gives up at 80% of its victory points by default, never below 20%, and at 70% of its own limit without cores.
@@ -177,20 +178,20 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Bids.** A contested state costs 1.2 times more each time, an uncontested one rises 0.15 a turn, and a state you do not control costs 10 times as much.
 - **Truce.** 180 days. Breaking it by joining a war costs 200 political power.
 
-## Factions (vanilla 1.20)
+## Factions (vanilla 1.20.2.1 only)
 
 - **Initiative** builds up slowly, faster the better the manifesto is met. Each of these costs 1: changing a rule, replacing an unfinished goal (1), opening doctrine sharing for a branch (1), a new theatre (1).
 - **Doctrine sharing** gives 10 mastery a month, plus 2 for each theatre commander.
 - **Goals.** One short, one medium and one long at a time. A goal you can finish is worth more than a grand one.
 - **Leadership.** A member needs 40% of the influence to take over, and the leader starts 200 ahead. Influence comes from industry, war score and lend-lease.
 
-## Volunteers (vanilla 1.20)
+## Volunteers (vanilla 1.20.2.1 only)
 
 - They can be called home 180 days after they arrive, at 2 days for each division, and not while one is encircled.
 
-## Designers (vanilla 1.20)
+## Designers (vanilla 1.20.2.1 only)
 
 - **What a changed slot costs** in experience: filling an empty one 5, an unrelated module 6, a related one 3, clearing it 1. Some modules add their own cost, and `design_equipment` states the most the screen can ask.
 - **The game's AI** waits for 35 army, 50 navy or 25 air experience before it designs, a fair size for a reserve.
 - `describe_design_option` gives every chassis and module with its stats, cost and technology: read those there, not from memory.
-- The first design is best spent on the body you will build for years [opinion: common view among players, no test behind it]. For ships, screens with detection and anti-air matter more than one more heavy gun; for fighters, speed and agility before extra guns [opinion: common view].
+- The first design is best spent on the body you will build for years [opinion: common view among players, no test behind it]. For ships, screens with detection and anti-air matter more than one more heavy gun; for fighters, speed and agility before extra guns [opinion: common view among players, no test behind it].

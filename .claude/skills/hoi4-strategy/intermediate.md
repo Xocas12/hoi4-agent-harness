@@ -1,5 +1,7 @@
 # Intermediate: running a war well
 
+Every number, opinion and country opening in it is for vanilla 1.20.2.1 only. A mod changes them, each mod differently.
+
 ## Supply, the thing that ends offensives
 
 - Supply flows from the capital along railways to hubs, then to the front by trucks or horses. A front past its hubs, or cut off by enemy control, loses organization and strength every day.
@@ -22,7 +24,7 @@
 
 **Air regions, bases and range.** Air power works through air regions. Wings are based at air bases, and each base can operate only so many planes for its level, so too many planes in one base cripple all of them. A wing flies missions only into regions in its range. Move wings forward, as the front moves, or the range runs out.
 
-**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side without it suffers: its troops lose defence, breakthrough and speed (numbers in the vanilla part below). The attack bonus to ground troops comes from close air support. Superiority also protects your supply and bombers. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
+**Superiority.** Air superiority in a region is the balance of the fighters fighting for it. The side without it suffers: its troops lose defence, breakthrough and speed. The attack bonus to ground troops comes from close air support. Superiority also protects your supply and bombers. It is why air multiplies everything below it. Fighters win it, and the others only operate well once it is won.
 
 **Missions.**
 - **Air superiority.** Fighters fight for the region.
@@ -95,7 +97,7 @@
 - **Occupation.** Occupied land needs garrisons. Resistance cuts the factories and resources taken, and compliance grows slowly.
 - **Talk is a weapon too.** Where other countries are played by people or by other models, write to them (send_message) when it helps: to reassure a neighbour you mean to attack, to court an ally, to warn off a rival, to buy time. You may say anything about the game, true or not: a bluff about your plans is a move like any other, and words bind nobody. So do theirs: judge others by what they do (troops on your border, a war goal being justified, a guarantee given), never by what they say.
 
-## Combat width and planning (vanilla 1.20)
+## Combat width and planning (vanilla 1.20.2.1 only)
 
 - **Terrain width.** Plains, hills and desert 70; forest and jungle 60; mountain and marsh 50; urban 80. Each extra attack direction adds half the base again (35 on plains). Every percent over the limit costs a percent, up to -33%.
 - **Battalion width.** Infantry, tank and motorised battalions 2, line artillery 3, support and regimental companies 0.
@@ -104,7 +106,7 @@
 - **Execution types.** Careful attacks need a plan score of 25 and full supply, and leave forts of level 5 and up alone. Balanced needs 0 and ignores supply. Rush accepts -200 and ignores supply.
 - **Encircled** divisions fight at -30%.
 
-## Supply and fuel (vanilla 1.20)
+## Supply and fuel (vanilla 1.20.2.1 only)
 
 - **Grace.** Troops carry 72 hours of supply. After that the penalties grow for 30 days: up to 20% attrition, -80% speed, -20% organisation regain, and organisation capped at 35%. So a pocket is weak after days and dies over weeks.
 - **Fighting unsupplied.** The attacker loses 25% attack and 65% defence, the defender 35% attack and 15% defence.
@@ -113,14 +115,14 @@
 - **The capital's supply.** 5 to start, plus 0.3 for each civilian factory, 0.6 for each military one and 0.4 for each dockyard.
 - **Fuel.** The stockpile starts at 25% of capacity. A unit starts losing performance when its own fuel is below 25% (units refill from the stockpile through supply, so a low stockpile alone costs nothing). With none it moves at 40% speed and keeps 10% of its equipment's stats.
 
-## Energy and coal (vanilla 1.20)
+## Energy and coal (vanilla 1.20.2.1 only)
 
 - A powered civilian factory gives 5 (military 4.5, dockyard 2.5), an unpowered one 4 (3.5, 2.0): short of energy, every line slows.
 - Energy is 10 plus 9 for each coal. A factory draws 0.25, rising with every factory you own, to at most 6.6. A growing economy therefore needs coal faster than it grows: find it before you outgrow your mines.
 - Energy infrastructure (a state building) cuts the energy that state's factories use by 7.5% per infrastructure level. Industrial infrastructure shares its slot, raises resource output instead and does nothing for energy.
 - The economy law moves energy use too (the table in the basic level).
 
-## Air (vanilla 1.20)
+## Air (vanilla 1.20.2.1 only)
 
 - **Losing the air** costs ground troops up to 35% defence and breakthrough and 30% speed.
 - **Bases.** 200 planes for each level. A wing takes 2 days to deploy.
@@ -129,7 +131,7 @@
 - **Fuel.** A base without fuel flies at 25% efficiency.
 - **Aces.** Their bonus is set for a wing of 100 and grows in a smaller one, to at most 2 times.
 
-## Research and doctrine (vanilla 1.20)
+## Research and doctrine (vanilla 1.20.2.1 only)
 
 - **Technology.** Base cost 110, with a penalty factor of 2 for each year ahead. An idle slot banks at most 30 points.
 - **Land doctrine.** One grand doctrine and four tracks: infantry, combat support, armour, operations. A grand doctrine costs 100 army experience and so does most subdoctrines (100).
@@ -140,7 +142,7 @@
 - **Mastery.** A reward normally needs 100 mastery and a track earns at most 40 a month. Training earns 10% of what fighting does.
 - Guides rank Grand Battleplan first for attack and Superior Firepower for defence [opinion: guides-factory, 1.20.1]. The countries differ: several start with one of these and have already paid for it, and a country that cannot plan or cannot build guns gains little from either.
 
-## Templates and support (vanilla 1.20)
+## Templates and support (vanilla 1.20.2.1 only)
 
 - **Regimental support** has its own row and adds no width. What each asks for and gives:
   - Heavy Weapons Company: 30 infantry and 5 support equipment, 30 organisation, 0.6 strength.

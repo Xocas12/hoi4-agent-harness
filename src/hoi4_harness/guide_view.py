@@ -10,11 +10,13 @@ from __future__ import annotations
 import os
 
 from . import guidance, hooks
+from .guidance.scope import of as scope_of
 
 
-@hooks.view("guide", "a play guide you may use or ignore: how the game works, 1.20 numbers checked against "
-                     "its files, players' opinions; id=basic|intermediate|advanced|expert lists that level's "
-                     "sections, id=<words of a section title> gives its text")
+@hooks.view("guide", "a play guide you may use or ignore: how the game works and, in vanilla, numbers "
+                     "checked against its files and players' opinions; "
+                     "id=basic|intermediate|advanced|expert lists that level's sections, "
+                     "id=<words of a section title> gives its text")
 def guide(ctx, ident) -> dict:
     wanted = str(ident or "").strip()
     level, _, section = wanted.partition(":")
@@ -25,4 +27,4 @@ def guide(ctx, ident) -> dict:
     return guidance.read_guide(
         level or None, section.strip() or None, dlcs=getattr(playset, "dlcs", None),
         default=os.environ.get("HOI4_GUIDE_LEVEL", guidance.DEFAULT_LEVEL).strip().lower(),
-        modded=getattr(playset, "name", "vanilla") != "vanilla")
+        scope=scope_of(playset))

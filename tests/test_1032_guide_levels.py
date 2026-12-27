@@ -51,7 +51,8 @@ def test_1032_a_number_that_is_not_marked_is_opinion_with_its_source_or_a_date(l
         bare = re.sub(r"\{\{[^}]*\}\}", "", line)
         if re.search(r"\[opinion: [^\]]{4,}\]", bare):
             continue
-        bare = re.sub(r"\(vanilla 1\.20\)|\b1\.\d\d(\.\d)?\b|\b(19[34]|202)\d\b|^\s*\d+\. ", "", bare)
+        bare = bare.replace(guidance.VANILLA_MARK, "")
+        bare = re.sub(r"\b1\.\d\d(\.\d)?\b|\b(19[34]|202)\d\b|^\s*\d+\. ", "", bare)
         assert not re.search(r"\d", bare), line
 
 
@@ -106,20 +107,12 @@ def test_1032_read_guide_lists_the_default_level_and_gives_a_section():
     assert not ok and "basic: Common mistakes" in data["sections"]
 
 
-def test_1032_read_guide_says_the_numbers_are_vanillas_in_a_mod():
-    index = SimpleNamespace(playset=SimpleNamespace(name="kaiserreich", dlcs=None))
-    ok, data = _ask(index=index, level="intermediate", section="Energy and coal")
-    assert ok and "mod" in data["note"]
-    ok, data = _ask(index=index, level="intermediate", section="Leaders")
-    assert ok and "note" not in data
-
-
 def test_1032_the_play_ai_look_reads_the_same_guide():
     from hoi4_harness import hooks
 
     hooks.load()
     assert "guide" in hooks.VIEWS
-    ctx = SimpleNamespace(index=SimpleNamespace(playset=SimpleNamespace(name="vanilla", dlcs=frozenset())))
+    ctx = SimpleNamespace(index=SimpleNamespace(playset=SimpleNamespace(is_vanilla=True, dlcs=frozenset())))
     assert guide_view.guide(ctx, "advanced")["level"] == "advanced"
     assert guide_view.guide(ctx, None)["level"] == "intermediate"
     (found,) = guide_view.guide(ctx, "expert:Ending a war")["sections"]

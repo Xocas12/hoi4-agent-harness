@@ -211,6 +211,7 @@ class HOI4Env:
     def _read_guide(self, call: ActionCall) -> ActionResult:
         """``read_guide``: the play guide's sections, without advice about DLCs that are off."""
         from . import guidance
+        from .guidance.scope import of as scope_of
 
         problem = registry.check(call, QUERY_ACTIONS)
         if problem is not None:
@@ -219,7 +220,7 @@ class HOI4Env:
         data = guidance.read_guide(
             call.arguments.get("level"), call.arguments.get("section"),
             dlcs=playset.dlcs if playset is not None else None, default=self.config.guide_level,
-            modded=playset is not None and playset.name != "vanilla")
+            scope=scope_of(playset))
         ok = "error" not in data
         return ActionResult(ok=ok, action=call.name, call_id=call.call_id,
                             message=json.dumps(data, sort_keys=True, ensure_ascii=False),

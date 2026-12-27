@@ -32,9 +32,8 @@ What control gates:
 
 **Composition.** Capital ships (heavy guns, armour) win fleet battles if they are shielded and screened. Screens (destroyers, light cruisers) protect them, escort convoys and hunt subs. Submarines raid. Carriers extend the reach of air. A fleet short of screens is the commonest design error.
 
-**What the AI does badly at sea [opinion: community reports, untested here].** It leaves fleets in port, splits ships across too many missions, loses convoys to raiders because escorts are thin, and invades poorly. If a navy matters to your plan, assign the task forces and regions yourself.
-
 ## Intelligence
+[[files common/intelligence_agencies common/intelligence_agency_upgrades common/operations]]
 
 - **Agency and upgrades.** Create an intelligence agency, then upgrade it. Upgrades give operative slots, better operations and defence against the enemy's agents.
 - **Operatives** are agents you send to other countries. Missions include building an intelligence network, infiltrating, boosting or lowering an ideology, harassing, stealing technology or equipment designs, and rescuing or killing. They can be caught and lost.
@@ -44,6 +43,7 @@ What control gates:
 - **Counter-intelligence.** Your agency's defence raises the cost of hostile actions against you and the chance of catching agents.
 
 ## Special projects, scientists and facilities
+[[files common/special_projects]]
 
 - **Facilities** (such as reactors and rocket sites) are buildings a country builds and supplies. They are also targets: they can be captured or bombed, and a captured facility hands part of its progress to the captor.
 - **Special projects** are long, expensive research items on a facility. Each runs through a prototype phase made of iterations, and each iteration can pay out a reward. A project needs a scientist with the right specialisation, supply to the facility and resources.
@@ -51,6 +51,7 @@ What control gates:
 - **Choices.** Do not start a project the country cannot supply, or that does not serve the plan. A faction can share projects, and supportive scientists can add progress to an ally's project.
 
 ## Industrial organisations (MIOs)
+[[files common/military_industrial_organization]]
 
 - Each organisation serves one kind of equipment. You assign it to a **research slot** (a design team, which speeds up techs it matches) or to a **production line** (a manufacturer, which feeds funds as the line produces).
 - **Funds** make the organisation grow. Each growth step gives points to unlock **traits**, which are permanent bonuses to that equipment (production, stats, cost).
@@ -58,6 +59,7 @@ What control gates:
 - Pick the organisations that match what the country will actually build, and put them on the lines that run for years. An organisation on an idle line grows nothing.
 
 ## Occupation, resistance, compliance and collaboration
+[[files common/occupation_laws common/resistance_compliance_modifiers]]
 
 - **Occupation laws** set how an occupier runs the land: how many garrisons it needs, how much resistance builds, what it takes in factories, resources and manpower. Harsher policies take more and breed more resistance, and need more divisions.
 - **Garrisons** are divisions placed to hold down a state. Without enough, resistance grows and cuts output. Cheap, numerous garrison templates are the right answer.
@@ -67,6 +69,7 @@ What control gates:
 - **Puppets versus annexation.** A puppet gives you a share of its output and a base, and costs you no garrison. A direct annexation gives you the land and the burden.
 
 ## Diplomacy actions
+[[files common/factions common/wargoals common/peace_conference]]
 
 - **Guarantee of independence.** A promise that you will join if the guaranteed country is attacked. It pulls you into a war you may not want and deters the attacker if you are strong.
 - **Military access.** Lets a friend move armies through your land, supply them, and use your ports and air bases. Giving access to an ally can extend their supply and reach.
@@ -75,9 +78,10 @@ What control gates:
 - **Factions (current rules).** The faction leader sets the rules for the faction (who may join, who may declare war, who must be called, how peace is handled, how a leader is replaced) and picks faction goals. Goals reward members when met. Members contribute (manpower, industry, projects) to faction power. Leaders can be replaced by a member with enough influence.
 - **Alliance as a chain.** A faction's wars become members' wars. Check each rule before joining.
 - **Truces.** After a war ends, a truce blocks a new declaration between the same sides for a while. Breaking it by joining a war costs political power.
-- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and an uncontested bid still grows in cost each turn (see the numbers in the vanilla part below), so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
+- **Peace conferences.** When a side capitulates, the winners meet to share what it held. War score is earned by fighting (ground damage, province capture, strategic bombing, ships and convoys sunk, lend-lease). A participant spends its score on bids for states, ships, puppets, liberation or a change of government. Bids on the same state raise each other's cost, and an uncontested bid still grows in cost each turn, so claim early what you want most. A winner that did the fighting takes most. An ally that did little gets little.
 
 ## Elections, coups, civil wars and ideology drift
+[[files common/ideologies]]
 
 - **Popularity** of each ideology moves with focuses, events, laws, propaganda, foreign operatives and war. The ruling party changes when it falls, in a country that has elections, at the next vote, or by coup or civil war.
 - **Elections** in democracies come on a timetable and can change the government. Keep popularity high before a vote.
@@ -95,6 +99,7 @@ What control gates:
 - **A war is won by taking the right places.** Capital, big cities and the ports that feed the enemy. Do not chase the map.
 
 ## Equipment designers: tanks, ships and planes
+[[files common/units/equipment]]
 
 Three DLC features let a country design its own equipment instead of taking the default: the tank designer, the ship designer and the plane designer. Without the DLC the screen does not exist and the harness says so. A design starts from a chassis (a tank chassis, a hull, an airframe) that a technology unlocked, fills the chassis' module slots with modules other technologies unlocked, and may raise upgrade levels. Saving it costs experience of the branch: army experience for tanks, navy experience for ships, air experience for planes. Experience is scarce and is also what doctrines and templates cost, so a design is an investment you plan, not a habit.
 
@@ -140,7 +145,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Balance of power bars** run between two sides, with bands that each carry a modifier, and the outer bands often run effects or unlock focuses. They move through the decisions in their category, focuses and events, never by a click on the bar. Choose the band you want; the extremes usually cost as well as give.
 - **Global and other-country buttons.** Some windows change the rules for everyone (settings menus, cheat menus, world events). The harness refuses those clicks unless the run allows it, because they would change the other players' game.
 
-## Navy (vanilla 1.20)
+## Navy (vanilla 1.20.2.1 only)
 
 - **Control.** A side controls a region at {{60%|DOMINANCE_CONTROLLED_THRESHOLD_RATIO}} of the dominance needed over its enemies. Dominance gains {{2%|DOMINANCE_DAILY_GAIN_FACTOR}} of the target a day and falls by {{4%|DOMINANCE_DAILY_LOSS_FACTOR}}. Holding it gives a badly hurt ship {{10%|NAVAL_DOMINANCE_SHIP_RECOVERY_CHANCE}} more chance to be saved.
 - **Intel.** Below naval intel {{0.4|NAVAL_DOMINANCE_INTEL_LOW}} (of one) dominance shrinks, to {{half|NAVAL_DOMINANCE_INTEL_LOW_DOMINANCE_MIN_PENALTY}} at the worst.
@@ -152,15 +157,16 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Convoys.** Efficiency returns after {{7|CONVOY_EFFICIENCY_REGAIN_AFTER_DAYS}} quiet days at {{0.04|CONVOY_EFFICIENCY_REGAIN_BASE_SPEED}} a day.
 - **Invasions.** {{60 days|NAVAL_INVASION_PREPARE_DAYS}} to prepare, {{1|NAVAL_INVASION_PLAN_CAP}} plan at a time and {{4|BASE_NAVAL_INVASION_DIVISION_CAP}} divisions in it before technology raises them. The time does not grow with the divisions, so a plan that is not full wastes room. An airborne plan takes {{7|AIR_INVASION_PREPARE_DAYS}} days.
 - **Ports.** Each naval base level carries {{3|SUPPLY_PORT_LEVEL_THROUGHPUT}} supply.
+- **What the AI does badly at sea [opinion: community reports, untested here].** It leaves fleets in port, splits ships across too many missions, loses convoys to raiders because escorts are thin, and invades poorly. If a navy matters to your plan, assign the task forces and regions yourself.
 - **What to build.** Destroyers in numbers with a few cruisers, about four to one, beat a small fleet of fine ships [opinion: MachiavellianStrategist, guides-factory 2026]. That is advice for a country that must win the sea; one that only needs its convoys safe wants escorts, and most countries need no navy.
 
-## Intelligence (vanilla 1.20)
+## Intelligence (vanilla 1.20.2.1 only)
 
 - **Agency.** {{30 days|AGENCY_CREATION_DAYS}} and {{5|AGENCY_CREATION_FACTORIES}} factories to found, {{30|AGENCY_UPGRADE_DAYS}} days for an upgrade. {{5|AGENCY_UPGRADE_PER_OPERATIVE_SLOT}} upgrades give an operative slot, {{3|BECOME_SPYMASTER_MIN_UPGRADES}} allow a spymaster.
 - **In combat.** Army intel from {{5|ARMY_INTEL_COMBAT_BONUS_MIN_INTEL_FOR_BONUS}} to {{50|ARMY_INTEL_COMBAT_BONUS_MAX_INTEL_FOR_BONUS}} gives up to {{15%|ARMY_INTEL_COMBAT_BONUS_MAX_BONUS}}.
 - **Collaboration.** Each percent of collaboration prepared in a country lowers its surrender limit by {{0.15|SURRENDER_LIMIT_REDUCTION_PER_COLLABORATION}} percent, so it is worth starting well before the war it serves.
 
-## Projects and industrial organisations (vanilla 1.20)
+## Projects and industrial organisations (vanilla 1.20.2.1 only)
 
 [[dlc Gotterdammerung]]
 - **Projects.** A prototype phase needs {{100|PROTOTYPE_PHASE_MAX_PROGRESS}} progress and full speed needs {{3|NEEDED_SUPPLY_FOR_FULL_SPEED_PROJECT}} supply at the facility. A captured facility passes on {{20%|PROJECT_CAPTURE_GAIN_RATIO}}.
@@ -169,7 +175,7 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **A design team** on a matching technology gives {{+5%|DESIGN_TEAM_RESEARCH_BONUS}} research speed for {{0.1|ASSIGN_DESIGN_TEAM_PP_COST_PER_DAY}} political power a day.
 - **Growth.** A size-up needs {{700|FUNDS_FOR_SIZE_UP}} funds plus {{100|FUNDS_FOR_SIZE_UP_LEVEL_FACTOR}} times (size + one) to the power {{1.8|FUNDS_FOR_SIZE_UP_LEVEL_POW}}, and each gives a trait point.
 
-## Occupation, war score and peace (vanilla 1.20)
+## Occupation, war score and peace (vanilla 1.20.2.1 only)
 
 - **Resistance** aims at {{35%|RESISTANCE_TARGET_BASE}}, less {{10|RESISTANCE_TARGET_MODIFIER_IS_AT_PEACE}} points at peace and {{5|RESISTANCE_TARGET_MODIFIER_HAS_CLAIM}} on a claim, and half a point less for each point of compliance ({{0.5|RESISTANCE_TARGET_MODIFIER_PER_COMPLIANCE}}). Compliance grows {{0.075|COMPLIANCE_GROWTH_BASE}} a day.
 - **Surrender.** A country gives up at {{80%|BASE_SURRENDER_LIMIT}} of its victory points by default, never below {{20%|MIN_SURRENDER_LIMIT}}, and at {{70%|SURRENDER_LIMIT_MULT_FOR_COUNTRIES_WITH_NO_CORES}} of its own limit without cores.
@@ -177,20 +183,20 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Bids.** A contested state costs {{1.2|PEACE_COST_FACTOR_CONTESTED_BID}} times more each time, an uncontested one rises {{0.15|PEACE_COST_FACTOR_UNCONTESTED_BID_STEP}} a turn, and a state you do not control costs {{10|BASE_PEACE_TAKE_UNCONTROLLED_STATE_FACTOR}} times as much.
 - **Truce.** {{180 days|BASE_TRUCE_PERIOD}}. Breaking it by joining a war costs {{200|TRUCE_BREAK_COST_PP}} political power.
 
-## Factions (vanilla 1.20)
+## Factions (vanilla 1.20.2.1 only)
 
 - **Initiative** builds up slowly, faster the better the manifesto is met. Each of these costs {{1|FACTION_INITIATIVE_CHANGE_RULE_COST}}: changing a rule, replacing an unfinished goal ({{1|REPLACING_UNFINISHED_FACTION_GOAL_COST}}), opening doctrine sharing for a branch ({{1|FACTION_DOCTRINE_SHARING_UNLOCK_COST}}), a new theatre ({{1|FACTION_UNLOCK_COMMANDER_COST}}).
 - **Doctrine sharing** gives {{10|DOCTRINE_SHARING_BASE_MASTERY_GAIN_MONTHLY}} mastery a month, plus {{2|DOCTRINE_SHARING_MONTHLY_MASTERY_GAIN_PER_COMMANDER}} for each theatre commander.
 - **Goals.** One short, one medium and one long at a time. A goal you can finish is worth more than a grand one.
 - **Leadership.** A member needs {{40%|BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD}} of the influence to take over, and the leader starts {{200|FACTION_INFLUENCE_LEADER_BONUS}} ahead. Influence comes from industry, war score and lend-lease.
 
-## Volunteers (vanilla 1.20)
+## Volunteers (vanilla 1.20.2.1 only)
 
 - They can be called home {{180 days|RECALL_VOLUNTEERS_AFTER_ARRIVAL_COOLDOWN}} after they arrive, at {{2 days|VOLUNTEERS_RECALL_DAYS_PER_UNIT}} for each division, and not while one is encircled.
 
-## Designers (vanilla 1.20)
+## Designers (vanilla 1.20.2.1 only)
 
 - **What a changed slot costs** in experience: filling an empty one {{5|EQUIPMENT_MODULE_ADD_XP_COST}}, an unrelated module {{6|EQUIPMENT_MODULE_REPLACE_XP_COST}}, a related one {{3|EQUIPMENT_MODULE_CONVERT_XP_COST}}, clearing it {{1|EQUIPMENT_MODULE_REMOVE_XP_COST}}. Some modules add their own cost, and `design_equipment` states the most the screen can ask.
 - **The game's AI** waits for {{35|DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_LAND}} army, {{50|DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_NAVY}} navy or {{25|DEFAULT_MODULE_VARIANT_CREATION_XP_CUTOFF_AIR}} air experience before it designs, a fair size for a reserve.
 - `describe_design_option` gives every chassis and module with its stats, cost and technology: read those there, not from memory.
-- The first design is best spent on the body you will build for years [opinion: common view among players, no test behind it]. For ships, screens with detection and anti-air matter more than one more heavy gun; for fighters, speed and agility before extra guns [opinion: common view].
+- The first design is best spent on the body you will build for years [opinion: common view among players, no test behind it]. For ships, screens with detection and anti-air matter more than one more heavy gun; for fighters, speed and agility before extra guns [opinion: common view among players, no test behind it].

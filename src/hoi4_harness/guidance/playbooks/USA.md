@@ -1,7 +1,7 @@
 ---
 switch_to_military: 1940-01-01
 ---
-# Playbook: the United States (vanilla 1.20)
+# Playbook: the United States (vanilla 1.20.2.1 only)
 
 **Plan.** The largest economy, out of the war at first. Build, lend-lease, and enter with an overwhelming navy and air force.
 

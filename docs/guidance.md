@@ -62,6 +62,21 @@ the model may ignore it.
   with any other number ends in `[opinion: whose]`. `tests/test_1032_guide_levels.py` checks both.
   After a patch run `python scripts/meta_verification.py --write`, read the diff, and fix the levels
   the tests name.
+- **Mods.** Every number, opinion and country playbook is vanilla 1.20.2.1's and says so in the text
+  the model reads. What a modded game gets is decided from what its mods override
+  (`guidance/scope.py`), never from their names:
+
+  | Playset | How it is recognised | What the model gets |
+  |---|---|---|
+  | vanilla | no mod but the bridge | everything |
+  | small mod | anything between the two | everything, with a line that names the folders the mods change and says the playset's files win. A country's playbook only when no mod has its own start or focus tree for that country |
+  | total conversion | two or more of `history/states`, `history/countries`, `common/national_focus` and `common/ideas` dropped by `replace_path`, or with half of the game's own files overridden | how the engine works, without numbers, opinions or playbooks. A section that describes files the mod changes (`[[files common/doctrines]]` under its title) is left out too, and the prompt says which |
+
+  The same goes for the other built-in packs (`[[only vanilla modded]]` ... `[[/only]]`), the
+  briefing, the `hoi4-strategy` skill and the economy check in the brief. Of 107 Workshop mods
+  measured on 2026-12-27, 16 came out as conversions, KaiserreduX, Kaiserreich, The New Order, Old
+  World Blues, Millennium Dawn and The Road to 56 among them. A mod known only by name is treated as
+  a conversion.
 - **DLC.** Text between `[[dlc Name]]` and `[[/dlc]]` is left out when the running game lacks that
   DLC. When the harness cannot tell, the text stays with a note saying which DLC it needs.
 - **Claude Code.** `.claude/skills/hoi4-strategy` is generated from the same files:
@@ -71,14 +86,14 @@ Prompt size in characters (system prompt without tool schemas; about four to a t
 
 | Prompt | Before | After |
 |---|---|---|
-| the `strategy` pack alone | 71,809 | 2,286 |
-| `rival+strategy` | 80,616 | 11,093 |
-| `sovereign+strategy` | 77,345 | 7,822 |
-| `world-conquest+strategy` | 80,236 | 10,713 |
+| the `strategy` pack alone | 71,809 | 2,247 |
+| `rival+strategy` | 80,616 | 11,054 |
+| `sovereign+strategy` | 77,345 | 7,783 |
+| `world-conquest+strategy` | 80,236 | 10,581 |
 
 The `read_guide` tool adds 544 characters of schema. The `play-ai` prompt never held the guide; it
 gained one sentence (107 characters) that says where it is. The one-call briefing has no tool to
-open a page with, so it still gets all four levels (66,429 characters).
+open a page with, so it still gets all four levels (66,627 characters).
 
 ## Choosing one
 

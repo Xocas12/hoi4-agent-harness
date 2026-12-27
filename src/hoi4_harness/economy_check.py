@@ -39,10 +39,13 @@ RIFLES = re.compile(r"^infantry_equipment")
 
 def checks(production, industry: dict | None, templates_in_use: int, laws: list[str],
            at_war: bool, date: str | None, switch: str | None = None,
-           stockpile: dict | None = None) -> list[str]:
+           stockpile: dict | None = None, conversion: bool = False, dated: bool = True) -> list[str]:
+    """``conversion``: a total conversion, where vanilla's advice (fighters first, two or three
+    templates) and its equipment names cannot be assumed. ``dated``: vanilla's calendar holds."""
+    dated = dated and not conversion
     out = []
     mil = (industry or {}).get("mil")
-    if at_war and stockpile is not None:
+    if at_war and stockpile is not None and (not conversion or any(RIFLES.match(k) for k in stockpile)):
         rifles = sum(v for k, v in stockpile.items() if RIFLES.match(k))
         if rifles < RIFLES_LOW:
             out.append(f"rifle stockpile nearly empty at war ({rifles:,} infantry equipment): "
@@ -53,19 +56,20 @@ def checks(production, industry: dict | None, templates_in_use: int, laws: list[
     if len(military) >= SPREAD_LINES and len(singles) * 2 >= len(military):
         out.append(f"production spread thin: {len(singles)} of {len(military)} military lines run "
                    "on one factory; put several factories on the few lines your army needs")
-    if (at_war and military and not any(FIGHTER.search(p.equipment or "") for p in military)
+    if (not conversion and at_war and military
+            and not any(FIGHTER.search(p.equipment or "") for p in military)
             and (mil is None or mil >= FIGHTER_MIL_MIN)):
         out.append("no fighter line while at war: air superiority comes first")
-    if templates_in_use > TEMPLATES_MAX:
+    if not conversion and templates_in_use > TEMPLATES_MAX:
         out.append(f"{templates_in_use} templates in use: two or three are enough; retire the rest")
     economy = PEACE_LAWS + ("war_economy", "tot_economic_mobilisation")
     law = next((x for x in laws if x in economy), None)
     if law in PEACE_LAWS and at_war:
         out.append(f"at war on {law}: raise the economy law")
-    elif law == "civilian_economy" and date and switch and date >= switch:
+    elif dated and law == "civilian_economy" and date and switch and date >= switch:
         out.append(f"still on civilian_economy past the playbook's switch to military factories "
                    f"({switch})")
-    elif law == "civilian_economy" and date and not switch and date >= "1938-07-01":
+    elif dated and law == "civilian_economy" and date and not switch and date >= "1938-07-01":
         out.append("still on civilian_economy after mid-1938: the switch to military factories is due")
     if at_war and "volunteer_only" in laws:
         out.append("at war on volunteer_only: raise the conscription law (manpower falling as "
