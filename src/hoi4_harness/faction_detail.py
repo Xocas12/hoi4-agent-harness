@@ -41,15 +41,16 @@ from . import bundle, hooks
 from . import savescan as S
 from .baked_effects import _marker
 from .event_steer import _Doc
+from .playset_text import DEFINES, define
 from .spirits import _children
 
 SOURCES = {"0": "war score", "1": "events and effects", "2": "industrial capacity",
            "3": "contribution", "4": "faction leader default"}
 #: NFactions.BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD in common/defines/00_defines.lua (1.20).
-TAKE_LEAD_SHARE = 0.4
+TAKE_LEAD_SHARE = DEFINES["BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD"]
 #: NDiplomacy.ASSUME_FACTION_LEADERSHIP_PP_COST and _COOLDOWN_DAYS (00_defines.lua:248, 251, 1.20).
-TAKE_LEAD_PP = 200
-TAKE_LEAD_COOLDOWN_DAYS = 180
+TAKE_LEAD_PP = DEFINES["ASSUME_FACTION_LEADERSHIP_PP_COST"]
+TAKE_LEAD_COOLDOWN_DAYS = DEFINES["ASSUME_FACTION_LEADERSHIP_COOLDOWN_DAYS"]
 #: What the screen's "Take over faction" asks besides the share (diplomacy_l_english.yml,
 #: DIPLOMACY_ASSUME_FACTION_LEADERSHIP_*, 1.20 install; #722).
 TAKE_LEAD_ALSO = (f"{TAKE_LEAD_PP} political power",
@@ -58,11 +59,20 @@ TAKE_LEAD_ALSO = (f"{TAKE_LEAD_PP} political power",
                   "not a subject of another country",
                   f"{TAKE_LEAD_COOLDOWN_DAYS} days since the faction formed or its leader last changed",
                   "whatever the faction's change-leader rule asks (rules above)")
+
+
+def take_lead_also() -> list[str]:
+    """:data:`TAKE_LEAD_ALSO` with this playset's price and wait (#1160)."""
+    pp, days = (define(f"ASSUME_FACTION_LEADERSHIP_{k}") for k in ("PP_COST", "COOLDOWN_DAYS"))
+    return [f"{pp:g} political power", *TAKE_LEAD_ALSO[1:4],
+            f"{days:g} days since the faction formed or its leader last changed", TAKE_LEAD_ALSO[5]]
+
+
 #: The ids the game's AI spends faction initiative on (common/factions/_documentation.md,
 #: "AI Faction Initiative Spending"; used in common/ai_strategy/default.txt).
 INITIATIVE_IDS = ("program", "unlock_doctrine_sharing", "unlock_faction_commander")
 #: NFactions.FACTION_INITIATIVE_CHANGE_RULE_COST (1.20): what a rule change costs the faction.
-RULE_COST = 1.0
+RULE_COST = DEFINES["FACTION_INITIATIVE_CHANGE_RULE_COST"]
 #: The weights faction_initiative_priority takes (the live op's table: one leaf each).
 WEIGHTS = (-50, -10, -5, -2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 50)
 
@@ -218,9 +228,10 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     mine = next(r for r in rows if r["tag"] == me)
     out["influence"] = rows[:12] + ([mine] if mine not in rows[:12] else [])
     out["you"] = {"rank": mine["rank"], "share_pct": mine["share_pct"], "lead": members[0] == me,
-                  "take_lead_needs_share_pct": round(100 * TAKE_LEAD_SHARE)}
+                  "take_lead_needs_share_pct": round(
+                      100 * define("BECOME_FACTION_LEADER_INFLUENCE_THRESHOLD"))}
     if members[0] != me:
-        out["you"]["take_lead_also_needs"] = list(TAKE_LEAD_ALSO)
+        out["you"]["take_lead_also_needs"] = take_lead_also()
     out["orders"] = {
         "faction_initiative_priority": "weights what the game's AI spends your faction "
                                        "initiative on: " + ", ".join(INITIATIVE_IDS),
@@ -229,7 +240,8 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
         "dismantle_faction": ("as leader, dismantles a faction that holds nobody but you "
                               "and your subjects (live; confirm: true)"),
         "set_faction_rule": "as leader, makes the game's AI change a rule, at its price of "
-                            f"{RULE_COST:g} faction initiative (steered, live)",
+                            f"{define('FACTION_INITIATIVE_CHANGE_RULE_COST'):g} "
+                            "faction initiative (steered, live)",
         **{k: f"refused: {v}" for k, v in REFUSED.items()}}
     return out
 
@@ -446,12 +458,19 @@ DISMISS_TRIGGER = "llm_bridge_faction_may_dismiss"
 JOINED_FLAG = "llmb_wd_joined"
 #: NDiplomacy.NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION, common/defines/00_defines.lua:45
 #: (1.20); read from the install when it has the define (kick_days).
-KICK_DAYS_120 = 90
+KICK_DAYS_120 = DEFINES["NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION"]
 _KICK_DEFINE = re.compile(r"\bNUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION\s*=\s*(\d+)")
 
 
-def kick_days(game_dir: Path) -> int:
-    """How long a new member is safe from a kick: the install's define, else the 1.20 value."""
+def kick_days(game_dir: Path, playset=None) -> int:
+    """How long a new member is safe from a kick: the playset's define when a mod sets it (#1160),
+    the install's, else the 1.20 value."""
+    if playset is not None and getattr(playset, "mods", None):
+        from .playset_text import Fitter
+
+        set_by_mod = Fitter(playset).changed.get("NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION")
+        if set_by_mod is not None:
+            return int(float(set_by_mod))
     path = Path(game_dir) / "common" / "defines" / "00_defines.lua"
     if not path.exists():
         return KICK_DAYS_120
@@ -568,7 +587,7 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
                 "leader, is ROOT).")
     trig.append("# Also refused on the diplomacy screen: a subject (DIPLOMACY_KICK_FROM_FACTION_IS_A_SUBJECT)"
                 " and the game rule")
-    days = kick_days(game_dir)
+    days = kick_days(game_dir, playset)
     trig.append("# allow_kick_faction = BLOCKED, and a member of fewer than "
                 f"{days} days (NUM_DAYS_TO_ENABLE_KICKING_NEW_MEMBERS_OF_FACTION,")
     trig.append(f"# 00_defines.lua): the flag {JOINED_FLAG} the daily faction poll sets on a join "
