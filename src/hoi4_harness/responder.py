@@ -79,6 +79,7 @@ from . import (
     war_ledger,
     world_news,
 )
+from .agent.prompts import LATITUDE
 from .chat import FACTION, AlertFeed, Factions, Typing, log_date, log_hour
 from .chat_voice import (
     PLAYER_MAX_CHARS,
@@ -989,6 +990,7 @@ class Responder:
         common = (
             f"You are {self.tag} in Hearts of Iron IV 1.20. You are in full control of {self.tag} "
             f"and do as you please. {self._parties()[0].upper()}{self._parties()[1:]}.\n\n"
+            + LATITUDE + "\n\n"
             "Your working folder is your country's view of the world, kept up to date by the "
             "harness and limited to what your country can know: INDEX.md first, then the files it "
             "names, the reference/ folder (orders.md, conditions.md, cannot_do.md), views/ and "
