@@ -1121,7 +1121,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route built: no on_action fires on a focus completion; B13 sees our in-progress focus vanish (`llm_bridge_probe.txt`), and a focus completed for us never had progress, so it is missed; a daily `has_completed_focus` scan over our tree would see the completion but not the originator the notification shows (`externally_completed_focus.gui` `originator`), could not tell it from our own events' `complete_national_focus`, and would be a second probe-sized file (2.4 MB) or need country flags; left for a decision; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2046,7 +2046,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route found yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and none of the rig saves has an HQ deployed (no template with a `character=`, no `army_hq` key), so where the save keeps one is unknown; next: a rig save with an army HQ deployed, then a save reader like F31 (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`, `common/units/hq_support.txt`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2640,7 +2640,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: `faction_detail.py` has members, influence, goals and rules (`factions/faction_ping_window.gui faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route found: the save keeps only `faction_theaters={ 0 }` index references on armies (247 on the 1944-12 rig save), no theater definitions or commanders in the faction block; no trigger reads a theater; `common/ai_faction_theaters` is the AI's planning data, more than the window shows; needs a rig save of a faction with theaters set up (`faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2649,7 +2649,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: G45 has resistance per state, not the attacks (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: no trigger or on_action fires on a resistance attack, the save keeps no garrison log (its `log={` blocks are statistics under `country_reports`), and the command DLL reads none; G45 has resistance per state (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   }
  ]
