@@ -876,6 +876,10 @@ class Session:
             self.game_pids.reset()
             return
 
+        from . import start_answers
+
+        # no earlier session's start answers are read as this one's (#915)
+        start_answers.clear(self.dir / tag.lower() for tag in self.ais)
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1036,6 +1040,25 @@ class Session:
             self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
+
+    def compile_start_answers(self) -> None:
+        """#915: the start answers the desks have by now into the files the game reads at launch,
+        waiting at most start_answers.WAIT_S for countries still answering. Only countries whose
+        desk asks them (it wrote start_answers.json before its chat opened). Any other arm only
+        removes an earlier session's files, so they never steer a game-AI run."""
+        if not self.launch_game:
+            return
+        from . import start_answers
+
+        dirs = {tag: self.dir / tag.lower() for tag in self.responders
+                if self.arm == "llm" and (self.dir / tag.lower() / start_answers.FILE).exists()}
+        try:
+            line = start_answers.compile_for_launch(self.mod_dir, dirs, clock=self.clock,
+                                                    sleep=self.sleep)
+            if dirs:
+                self.out(line)
+        except Exception as exc:  # noqa: BLE001 - the launch goes ahead with the plan as it was
+            self.out(f"start answers: not written ({type(exc).__name__}: {exc}); they go live")
 
     def game_args(self) -> tuple[str, ...]:
         """The game's command line: with --continue-save, the game's own "load the last save"."""
@@ -1243,9 +1266,25 @@ class Session:
         while not self.running() and time.time() - started < 120:
             self.check_responders()
             sleep(1.0)                             # the game takes a moment to appear
+        watch = self.quit_watch()
+        seen = False
         while self.running():
+            seen = True
             self.check_responders()
+            watch.poll()
             sleep(poll)
+        if seen:
+            watch.ended()
+
+    def quit_watch(self):
+        """What the game does after the person may have quit (quit_watch): through the command
+        DLL when this session has one, else only the time it closed."""
+        from . import quit_watch
+
+        probe = None
+        if self.command_dll is not None:
+            probe = quit_watch.dll_probe(self.game_pids.live, self.command_dll)
+        return quit_watch.QuitWatch(self.out, probe, self.dir / "quit_watch.jsonl")
 
     def check_responders(self) -> None:
         """The watchdog's poll (responder_watch); never stops the wait."""
@@ -1398,6 +1437,7 @@ class Session:
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
+            self.compile_start_answers()
             self.launch()
             self.played = self.launch_game
             if self.launch_game:

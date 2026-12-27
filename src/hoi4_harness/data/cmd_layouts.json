@@ -1640,26 +1640,12 @@
           "name": "operation_id",
           "offset": "0x40",
           "width": 4
-        },
-        {
-          "name": "target",
-          "offset": "0x44",
-          "width": 4,
-          "default": 0,
-          "note": "the target's tag index, only with an operation name and no handle"
-        },
-        {
-          "name": "name",
-          "offset": "0x48",
-          "width": 4,
-          "default": -1,
-          "note": "an operation's symbol, only with no handle; -1 for none"
         }
       ],
       "needs": "class_tests",
       "effect": "as read from the executable, not posted: puts an operative in a slot of an operation being prepared, or empties the slot",
       "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076)."
     },
     "CLaunchOperationCommand": {
       "mode": "factory",
@@ -1824,6 +1810,62 @@
       "effect": "as read from the executable, not posted: sets the priority of the country's operations for equipment",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x11f9800, execute 0x11ec200. The check: a country and a priority of 0 to 2. Execute writes the save's operations priority. COperationsAI builds it at 0x13b0c14."
+    },
+    "CSetResearchCommand": {
+      "mode": "named",
+      "ctor_rva": "0x11d7ee0",
+      "factory_rva": "0x11e06a0",
+      "size": 64,
+      "shape": 2,
+      "objects": [
+        {
+          "name": "technology",
+          "find": "string",
+          "getter_rva": "0x33bf40",
+          "find_rva": "0xb22720",
+          "valid_at": "0x40"
+        }
+      ],
+      "flags": [
+        "use_experience",
+        "use_bonus",
+        "quiet"
+      ],
+      "args": [
+        {
+          "name": "country",
+          "kind": "ptr_int",
+          "note": "rdx: the tag index, by reference ([rdx] -> +0x28)"
+        },
+        {
+          "name": "technology",
+          "kind": "ptr_object",
+          "note": "r8 -> +0x30: the CTechnology, found by its id (the DLL's named mode)"
+        },
+        {
+          "name": "slot",
+          "kind": "imm",
+          "note": "r9d -> +0x38: the research slot, from 0 (research_slot, 0x2f71)"
+        },
+        {
+          "name": "use_experience",
+          "kind": "imm",
+          "note": "stack 1 -> +0x3c: token 0x3c0a use_experience, pay the technology's experience cost where it has one; the harness always sends 0"
+        },
+        {
+          "name": "use_bonus",
+          "kind": "imm",
+          "note": "stack 2 -> +0x3d: token 0x33e3 limited_use_bonus, take the research bonuses that apply (the factory's default is 1)"
+        },
+        {
+          "name": "quiet",
+          "kind": "imm",
+          "note": "stack 3 -> +0x3e: token 0x456f skip_research_view_auto_open, the interface only"
+        }
+      ],
+      "effect": "as read from the executable, not posted: puts a technology in one of a country's research slots, as a click in the research screen does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0)."
     },
     "CStratAirSetMissionCommand": {
       "class": "CStratAirSetMissionCommand",

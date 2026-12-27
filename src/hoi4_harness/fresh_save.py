@@ -23,15 +23,15 @@ A save freezes the game for a moment (rig measurement: scripts/measure_save_free
 from __future__ import annotations
 
 import os
-import shutil
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from .save_guard import KEEP_NAME
+
 MODES = ("off", "on_demand", "weekly")
 WEEK_DAYS = 7
-KEEP_NAME = "llmb_fresh.hoi4"
 WAIT_S = 90.0
 
 
@@ -167,44 +167,12 @@ class FreshSave:
             self.busy = False
 
     def request(self) -> Path | None:
-        """Ask for the save and wait until it is whole. With a person, the harness's copy is kept
-        in ``keep`` and the person's autosave is put back. The path of the fresh save, or None."""
-        held = None
-        before = _stamp(self.autosave)
-        if self.person and before is not None:
-            held = self.keep.with_suffix(".held")
-            shutil.copyfile(self.autosave, held)
-        try:
-            if self.post() is False:
-                return None
-            end, last = self._clock() + self.wait_s, None
-            while self._clock() < end:
-                self._sleep(0.5)
-                now = _stamp(self.autosave)
-                # written and no longer growing: the same stamp twice, half a second apart
-                if now is not None and now != before and now == last:
-                    break
-                last = now
-            else:
-                return None
-            if not self.person:
-                return self.autosave
-            ours = _stamp(self.autosave)
-            tmp = self.keep.with_suffix(".tmp")
-            shutil.copyfile(self.autosave, tmp)
-            os.replace(tmp, self.keep)
-            # Put the person's autosave back, unless the game wrote another meanwhile.
-            if held is not None and _stamp(self.autosave) == ours:
-                back = self.autosave.with_suffix(".llmb-back")
-                shutil.copyfile(held, back)
-                os.replace(back, self.autosave)
-                # its own time back too: the harness's copy stays the newest save on disk, and the
-                # load list shows the person's autosave as it was
-                os.utime(self.autosave, ns=(before[0], before[0]))
-            return self.keep
-        finally:
-            if held is not None:
-                try:
-                    held.unlink()
-                except OSError:
-                    pass
+        """Ask for the save and wait until it is whole, through the one path of every harness save
+        (save_guard, #1090): with a person, the harness's copy is kept in ``keep`` and the person's
+        autosave is put back. The path of the fresh save, or None."""
+        from . import save_guard
+
+        saved = save_guard.guarded(lambda: self.post(), autosave=self.autosave, person=self.person,
+                                   keep=self.keep, wait_s=self.wait_s, clock=self._clock,
+                                   sleep=self._sleep)
+        return saved.path

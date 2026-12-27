@@ -275,7 +275,7 @@ def test_725_focus_and_doctrines_take_the_command_level_and_unproven():
     assert r.decide()["focus"] == "llm" and r.plan_copies()
     assert "set_doctrine" in r.offered_kinds()
     with pytest.raises(CP.ControlError, match="unproven= takes"):
-        CP.parse("unproven=research")
+        CP.parse("unproven=politics")
 
 
 def test_725_the_cli_wires_the_focus_route_and_the_doctrine_route(tmp_path, monkeypatch):

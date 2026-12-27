@@ -29,13 +29,17 @@ Where it comes from: ``common/technologies`` (``start_year``, ``research_cost``,
 
 from __future__ import annotations
 
+import math
 import re
 
-from . import hooks
+from . import game_calendar, hooks
 from . import savescan as S
 
 OTHER = ("another country's research bonuses are on none of your screens; its research is the "
          "research view with id=TAG, as far as your intel shows")
+#: Points a technology of research_cost 1 needs (NTechnology BASE_TECH_COST) and the share each year
+#: ahead of its start_year adds (BASE_YEAR_AHEAD_PENALTY_FACTOR).
+BASE_TECH_COST, YEAR_AHEAD = 110.0, 2.0
 _VAR = re.compile(r"(?m)^\s*(@[A-Za-z0-9_]+)\s*=\s*(-?[0-9.]+)")
 
 
@@ -138,6 +142,13 @@ def bonuses(block: dict, index) -> list[dict]:
     return out
 
 
+def applying(own: list[dict], tech: str, spec: dict) -> list[dict]:
+    """The research bonuses ``tech`` would take: not one another technology holds."""
+    return [b for b in own if (set(b.get("categories", [])) & set(spec["categories"])
+                               or tech in b.get("technologies", []))
+            and b.get("applied_to") in (None, tech)]
+
+
 def _states(block: dict) -> tuple[set[str], set[str]]:
     entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
     done = {t for t, e in entries.items() if isinstance(e, dict) and "level" in e}
@@ -158,9 +169,71 @@ def _state(tech: str, spec: dict, done: set[str], busy: set[str]) -> str:
     return "locked: research a prerequisite first"
 
 
-def _year(scan: S.SaveScan) -> int | None:
-    found = re.search(r'(?m)^date\s*=\s*"?(\d+)\.', scan.text[:4096])
-    return int(found.group(1)) if found else None
+def save_date(text: str) -> str | None:
+    found = re.search(r'(?m)^date\s*=\s*"?(\d+\.\d+\.\d+)', text[:4096])
+    return found.group(1) if found else None
+
+
+def days_ahead(year: int | None, date: str | None) -> int:
+    """Days until 1 January of a technology's ``year``, 0 once it has come. The engine counts the
+    penalty by these days, not by whole years (0xb23d60 in 1.20.2.1, #1089)."""
+    now = game_calendar.parse(date) if date else None
+    if not year or not now:
+        return 0
+    return max(0, game_calendar.ymd_number(year, 1, 1) - game_calendar.ymd_number(*now))
+
+
+def points_needed(cost: float, ahead_days: float) -> float:
+    """Research points a technology needs that is ``ahead_days`` ahead of its time."""
+    return cost * BASE_TECH_COST * (1 + YEAR_AHEAD * max(0.0, ahead_days) / game_calendar.YEAR_DAYS)
+
+
+def days_left(cost: float, ahead_days: float, done: float, per_day: float) -> int:
+    """Days until ``done`` points, growing by ``per_day``, reach what is needed: the need itself
+    falls day by day while the technology is ahead of its time."""
+    ahead_days = max(0.0, ahead_days)
+    falls = cost * BASE_TECH_COST * YEAR_AHEAD / game_calendar.YEAR_DAYS
+    days = (points_needed(cost, ahead_days) - done) / (per_day + falls)
+    if days > ahead_days:
+        days = (cost * BASE_TECH_COST - done) / per_day
+    return max(0, math.ceil(days))
+
+
+def slots(block: dict, text: str, span: tuple[int, int] | None) -> list[dict]:
+    """The research slots in the screen's order, from 1: ``technology``, ``points`` so far and
+    ``points_per_day``, or ``empty`` and the points it saved. ``span`` is the country's block in
+    ``text``: a parsed ``slots`` block folds its empty slots into one key and loses the order."""
+    from . import industry_save as save
+
+    tech = save.find(text, "technology", 2, *span) if span else None
+    found = save.find(text, "slots", 3, *tech) if tech else None
+    if found is None:
+        return []
+    entries = block.get("technologies") if isinstance(block.get("technologies"), dict) else {}
+    out = []
+    for n, (name, body) in enumerate(save.parse(text, found[0] + 1, found[1]), 1):
+        if name == "empty":
+            out.append({"slot": n, "empty": True,
+                        "saved_points": round(save.num(save.get(body, "points")), 1)})
+            continue
+        entry = entries.get(name) if isinstance(entries.get(name), dict) else {}
+        out.append({"slot": n, "technology": str(name),
+                    "points": round(S.num(entry.get("research_points")), 1),
+                    "points_per_day": round(save.num(save.get(body, "points_factor")), 2)})
+    return out
+
+
+def price(spec: dict, date: str | None, applies: list[dict]) -> dict:
+    """What the screen says a technology costs today: the points, how far ahead of its time it is
+    and the penalty for it, less what a bonus that applies takes off."""
+    ahead = days_ahead(spec.get("year"), date)
+    if not spec.get("cost"):
+        return {"years_ahead": round(ahead / 365, 2)}
+    less = max((b.get("years_ahead_reduction") or 0 for b in applies), default=0)
+    paid = max(0.0, ahead - 365 * less)
+    return {"years_ahead": round(ahead / 365, 2),
+            **({"ahead_penalty": f"+{YEAR_AHEAD * paid / 365:.0%}"} if ahead else {}),
+            "points_needed_today": round(points_needed(spec["cost"], paid))}
 
 
 def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
@@ -175,17 +248,13 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
         key = ident.strip()
         if key in techs:
             spec = techs[key]
-            year = _year(scan)
-            ahead = max(0, spec["year"] - year) if spec.get("year") and year else 0
-            applies = [b for b in own_bonuses if (set(b.get("categories", [])) & set(spec["categories"])
-                                                  or key in b.get("technologies", []))
-                       and b.get("applied_to") in (None, key)]
+            applies = applying(own_bonuses, key, spec)
             return {"view": "tech", "technology": key, "name": S.clean(S.name_of(index, key, key)),
                     "year": spec["year"], "cost": spec["cost"], "folder": spec["folder"],
                     **({"also_in_folders": spec["folders"][1:]} if spec.get("folders", [])[1:] else {}),
                     "prerequisites": spec["prerequisites"], "leads_to": spec["leads_to"],
                     "excludes": spec["xor"], "categories": spec["categories"],
-                    "state": _state(key, spec, done, busy), "years_ahead": ahead,
+                    "state": _state(key, spec, done, busy), **price(spec, save_date(scan.text), applies),
                     "bonuses_that_apply": applies}
         folder = {t: s for t, s in techs.items() if key in s.get("folders", [])}
         if folder:
@@ -207,7 +276,9 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "researched_by_folder": {f: f"{d} of {n}" for f, (d, n) in sorted(by_folder.items())},
             "note": "id=<technology> for its year, prerequisites, what it leads to and excludes, and "
                     "which bonuses apply; id=<folder> for a folder's tree by year. Researching ahead "
-                    "of a technology's year costs more for each year ahead. applied_to: the bonus "
+                    "of a technology's year costs more, counted by the day: +200% a year ahead, "
+                    "falling as its year comes near; the slots are the "
+                    "research_slots view. applied_to: the bonus "
                     "is already taken by that technology under way. With some DLC the screen shows "
                     "one folder of a pair (air_techs_folder or bba_air_techs_folder, naval_folder or "
                     "mtgnavalfolder, armour_folder or nsb_armour_folder): the other stays at 0."}
@@ -215,7 +286,8 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
 
 @hooks.view("tech", "the research tree and your research bonuses: no id: bonuses (percent, what for, "
                     "uses) and researched per folder; id=technology: year, cost, prerequisites, leads "
-                    "to, excludes, state, years ahead, bonuses that apply; id=folder: its tree by year")
+                    "to, excludes, state, years ahead, points needed, bonuses that apply; "
+                    "id=folder: its tree by year")
 def tech_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     scan = S.of(ctx)
     if not scan.text:
