@@ -175,9 +175,9 @@ run yet.
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
 | B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | live | wake | `generals_watch.py`: mod `llm_bridge_generals.txt` daily (`gn` per army leader with the `wounded` or `sick` trait or `is_general_captured`, `gnby` per captor from `has_any_general_captured_by`, `gncap` for enemy generals we hold) -> `responder.line_alerts` wakes: wounded, fallen ill, captured (captor named when it settles), released, an enemy general captured (named only when no other country holds that country's generals); recovery as a note; the captured generals window as view `captured_generals`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; whether a captured general is still in its owner's `every_army_leader` and `[THIS.GetName]` expands there is unseen) |
-| B32 | Doctrine milestone or mastery reward unlocked (notification) | none | none | the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B32 | Doctrine milestone or mastery reward unlocked (notification) | live | wake | `doctrine_watch.py`: mod `llm_bridge_doctrines.txt` daily (generated from `common/doctrines` by `doctrine_watch.static_text`: the mastery level reached per subdoctrine by nested `has_mastery_level`, 95 subdoctrines and 474 rewards in 1.20, and `has_completed_track` for the 14 tracks) -> `responder.line_alerts` wakes "Notification: Mastery Reward Unlocked: <subdoctrine> reward N of M" and "Notification: Doctrine Milestone Unlocked: the <track> track is complete"; the first reading after a load is the baseline; the mastery itself stays in view `officer_corps` (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | covered (live check open: the effect has not run in a game yet; that the level steps the day the notification comes is unseen) |
 | B33 | A focus completed for us by another country (`notifications/externally_completed_focus.gui`) | none | none | not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | none | none | not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | live | wake | `facility_watch.py`: mod on_action `llm_bridge_facility_on_actions.txt` (`on_state_control_changed` when a harness country is the new or old controller; `any_province_building_level` for the four facility buildings in the state) -> `responder.line_alerts` wakes "Popup: Facility Captured in <state>: <TAG> took our <facility>" or "Popup: Captured <facility> in <state> from <TAG>"; a flip between two other countries says nothing; G26 lists the facilities; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: the prototype progress lost (the popup's `$LOST_PROGRESS$`) is not read, no script value gives it (live check open: the on_action has not run in a game yet) |
 
 ## C. Top bar
 
@@ -372,15 +372,15 @@ units, G 53 screens). As of the newest change to this file:
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
 | A Alert strip | 68 | 21 | 39 | 8 | 0 |
-| B Notifications | 34 | 22 | 9 | 3 | 0 |
+| B Notifications | 34 | 23 | 10 | 1 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 24 | 9 | 13 | 2 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 32 | 4 | 22 | 6 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **94** | **125** | **24** | **0** |
+| **All** | **243** | **95** | **126** | **22** | **0** |
 
-Sensed at all: 219 of 243. Reaching the model at all: 219. Pushed or waking: 112.
+Sensed at all: 221 of 243. Reaching the model at all: 221. Pushed or waking: 114.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
