@@ -217,13 +217,15 @@
    "id": "A20",
    "item": "Advisor or law can be picked (`pick_new_idea`)",
    "sensed": "live",
-   "reaches": "note",
-   "status": "partial",
-   "where": "`picks.py`: per-country probe written at install, daily; chat note \"you can now take: ...\" when a pick becomes available and affordable",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`picks.py`: per-country probe written at install, daily; chat note \"you can now take: ...\" when a pick becomes available and affordable, and a wake \"Alert strip: you can take something new: ...\" at most once a game week with what is still takeable (`picks.detect`)",
    "tests": [
-    "tests/test_851_picks.py::test_851_the_chat_hears_what_has_become_possible_to_take"
-   ],
-   "untested": "the note does not wake the model as the alert icon would catch a player's eye"
+    "tests/test_851_picks.py::test_851_the_chat_hears_what_has_become_possible_to_take",
+    "tests/test_1110_partials_batch2.py::test_1110_a20_a53_a_new_pick_wakes_once_a_week_with_what_is_takeable",
+    "tests/test_1110_partials_batch2.py::test_1110_a20_what_is_no_longer_takeable_by_the_wake_is_dropped",
+    "tests/test_1110_partials_batch2.py::test_1110_a20_the_responder_calls_the_picks_wake"
+   ]
   },
   {
    "id": "A21",
@@ -577,13 +579,13 @@
    "id": "A53",
    "item": "Officer corps spirit or advisor available (`officer_corps`)",
    "sensed": "live",
-   "reaches": "note",
-   "status": "partial",
-   "where": "`picks.py`: an officer-corps spirit (or advisor) that becomes available and affordable is a chat note \"you can now take: spirit ...\"",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`picks.py`: an officer-corps spirit (or advisor) that becomes available and affordable is a chat note \"you can now take: spirit ...\" and, at most once a game week, a wake \"Alert strip: you can take something new (officer corps included): ...\"",
    "tests": [
-    "tests/test_851_officer_corps_alert.py::test_851_an_officer_corps_spirit_that_can_be_taken_is_said"
-   ],
-   "untested": "the note does not wake the model as the alert icon would catch a player's eye"
+    "tests/test_851_officer_corps_alert.py::test_851_an_officer_corps_spirit_that_can_be_taken_is_said",
+    "tests/test_1110_partials_batch2.py::test_1110_a20_a53_a_new_pick_wakes_once_a_week_with_what_is_takeable"
+   ]
   },
   {
    "id": "A54",
@@ -937,11 +939,13 @@
    "sensed": "live",
    "reaches": "note",
    "status": "partial",
-   "where": "`country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises",
+   "where": "`country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises; `wing_watch.py`: `num_deployed_planes` daily (on_action written with the plan) -> note \"100 planes delivered to the air force (now 1,250 deployed)\"",
    "tests": [
-    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments",
+    "tests/test_1110_partials_batch2.py::test_1110_b16_the_wings_line_is_written_and_passes_the_static_check",
+    "tests/test_1110_partials_batch2.py::test_1110_b16_a_rise_is_a_note_naming_the_planes_and_the_total"
    ],
-   "untested": "air wings delivered (num_deployed_planes) are not read"
+   "untested": "the deployment notification is a note, not a wake; the wings line has not run in a game yet (live check open)"
   },
   {
    "id": "B17",
@@ -1210,8 +1214,10 @@
    "reaches": "push",
    "status": "partial",
    "where": "`wsb`, `wsc`, `wsv` (`render._ws_detail`)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_453_state_line_extras.py::test_453_the_brief_shows_the_gain_the_maluses_and_the_manpower"
+   ],
+   "untested": "the tooltip's positive sources (ideas, events, the base) are not named; the maluses (bombing, casualties, convoys sunk) are"
   },
   {
    "id": "C6",
@@ -1381,9 +1387,12 @@
    "sensed": "files",
    "reaches": "pull",
    "status": "partial",
-   "where": "`rivers.py` in `odds` only",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`rivers.py` in `odds`: each approach's river crossing (small or large, for how many divisions) in the attack odds brief and view, and \"every approach crosses a river\"",
+   "tests": [
+    "tests/test_front_odds.py::test_brief_and_view_name_the_best_approach_per_state",
+    "tests/test_front_odds.py::test_a_main_effort_across_a_river_is_scaled_down_and_says_why"
+   ],
+   "untested": "strait crossings (the map's strait links) are not named in any text; rivers only in the attack odds"
   },
   {
    "id": "D4",
@@ -1912,9 +1921,11 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`air_navy.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`air_navy.py` / `air_page.py`: air.md lists own wings by strategic region with planes, type, mission and mission efficiency (\"Karelia (33): 100 fighter air superiority (1 wing at 80% efficiency)\"), idle planes, bases against capacity",
+   "tests": [
+    "tests/test_t9a_navy_air.py::test_air_page_shows_wings_bases_contacts_and_fog"
+   ],
+   "untested": "save age: the page header states the save's date (\"Air force (GER, save 1939-09-01)\"); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "F14",
@@ -2271,10 +2282,12 @@
    "item": "Focus current, progress, days left",
    "sensed": "live",
    "reaches": "push",
-   "status": "partial",
-   "where": "probe, `decisions.py:847`",
-   "tests": [],
-   "untested": "progress and days left are not asserted in rendered text"
+   "status": "covered",
+   "where": "probe (which focus runs) and focus_stall.py's daily `fprog` line (progress to the nearest 5%), read by `adapters/logtail.py` into `raw.focus_progress`; now.md \"Focus: GER_oil (about 35% done, 46d left)\", days left from today's progress and the tree's cost (`env._focus_left`)",
+   "tests": [
+    "tests/test_1110_partials_batch2.py::test_1110_g10_the_focus_line_says_how_far_the_running_focus_is",
+    "tests/test_1110_partials_batch2.py::test_1110_g10_days_left_come_from_todays_progress_and_the_tree"
+   ]
   },
   {
    "id": "G11",
