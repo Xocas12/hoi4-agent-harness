@@ -406,10 +406,33 @@ def modifiers_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     elif ident:
         return {"error": f"no category {ident!r}: {', '.join(c for c, _t in MODIFIERS)}"}
     shown = {c: {k: v for k, v in values.items() if v} for c, values in cats.items()}
-    return {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
-            "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
-                    "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
-                    "are left out. Which idea gives what: view spirits."}
+    out = {"view": "modifiers", "country": me, "live_as_of": live.date, "totals": shown,
+           "note": "the sum of every modifier of that kind on the country (ideas, laws, advisors, "
+                   "spirits, focuses, events...), as the game stores it: 0.15 is +15%; zero totals "
+                   "are left out. Which idea gives what: view spirits."}
+    if "politics" in cats:
+        out.update(_politics_sources(ctx, me, cats["politics"]))
+    return out
+
+
+def _politics_sources(ctx: hooks.ViewContext, me: str, totals: dict[str, float]) -> dict:
+    """The political power and stability tooltips' lists of sources (#1135), when they add up."""
+    from . import pp_sources
+
+    scan = S.of(ctx)
+    if not scan.text:
+        return {}
+    country = getattr(ctx.world, "countries", {}).get(me) if ctx.world is not None else None
+    sources = pp_sources.held_sources(scan, ctx.index, me, getattr(country, "dynamic", None))
+    found = pp_sources.breakdown(totals, sources)
+    if not found:
+        return {}
+    return {"sources": found, "sources_save_date": _save_date(scan.text),
+            "sources_note": "political power and stability by source, rebuilt from the laws, "
+                            "spirits, advisors and leader traits the save holds and what each does "
+                            "in the playset's files; a list is shown only when it adds up to the "
+                            f"live total within {pp_sources.TOLERANCE}, otherwise the total stands "
+                            "alone, marked incomplete, with the part nothing in the save explains"}
 
 
 @hooks.view("research_slots", "your research slots: each technology with its progress, points a day "

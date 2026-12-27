@@ -196,9 +196,9 @@ run yet.
 | # | Item | Sensed | Reaches | Where | Status / notes |
 |---|---|---|---|---|---|
 | C1 | Political power and daily gain | live | push | state line `pp`, `ppg`; `observation/render._pp_detail` | covered (no gain breakdown) |
-| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line | partial: totals by modifier; the sources need a (c) route from the held ideas (#1051) |
+| C2 | Political power gain breakdown (tooltip) | live | pull | the totals behind the tooltip: `political_power_gain`, `political_power_factor` (view `modifiers`, `country_screens.py`), the daily gain `ppg` on the state line; the list of sources (laws, spirits, dynamic modifiers, advisor and leader traits) rebuilt from the save and the playset's files, shown only when it adds up to the live total within 0.002, otherwise the total marked incomplete with the unexplained part (`pp_sources.py`, #1135) | partial: save age (the sources are the save's holdings); live check open: does `modifier@political_power_gain` add up to them |
 | C3 | Stability, war support | live | push | state line | covered |
-| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`) | partial: totals by modifier; the sources need a (c) route from the held ideas (#1051) |
+| C4 | Stability breakdown | live | pull | the totals behind the tooltip: `stability_factor`, `stability_weekly`, `party_popularity_stability_factor` (view `modifiers`); the list of sources rebuilt and gated as for C2 (`pp_sources.py`, #1135) | partial: save age (the sources are the save's holdings); live check open: does `modifier@stability_factor` add up to them |
 | C5 | War support breakdown | live | push | `wsb`, `wsc`, `wsv` (`render._ws_detail`) | partial: maluses only (text tested, #1110) |
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |
@@ -402,7 +402,7 @@ units, G 56 screens). As of the newest change to this file:
 
 Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 122.
 
-Covered with fresh saves on: 135 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 34.
+Covered with fresh saves on: 137 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 36.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
