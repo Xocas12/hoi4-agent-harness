@@ -142,7 +142,8 @@ def test_390_a_hook_prints_the_join_on_the_same_tick_and_the_poll_does_not_repea
     w = _europe()
     w.countries["ROM"].leader = "GER"
     w.fire("on_offer_join_faction", "GER", "ROM")         # ROOT the leader, FROM the invitee
-    assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=ROM|other=GER|on=1"]
+    # The offer's own evt line (kind 60, #844) follows the join: test_844_requests_wake.
+    assert _diplo(w.lines()) == ["LLMB|v5|diplo|k=faction_join|tag=ROM|other=GER|on=1"]
     w.tick(3)
     assert w.lines() == []
 
@@ -150,7 +151,7 @@ def test_390_a_hook_prints_the_join_on_the_same_tick_and_the_poll_does_not_repea
 def test_390_an_offer_not_yet_answered_prints_nothing_until_the_join():
     w = _europe()
     w.fire("on_offer_join_faction", "GER", "SWE")
-    assert w.lines() == []
+    assert _diplo(w.lines()) == []
     w.countries["SWE"].leader = "GER"
     w.tick()
     assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=SWE|other=GER|on=1"]
@@ -370,7 +371,7 @@ def test_390_a_country_born_mid_game_straight_into_a_faction_prints_its_join():
     w.add("SLO")                                   # created, then invited: the hook's FROM
     w.countries["SLO"].leader = "GER"
     w.fire("on_offer_join_faction", "GER", "SLO")
-    assert w.lines() == ["LLMB|v5|diplo|k=faction_join|tag=SLO|other=GER|on=1"]
+    assert _diplo(w.lines()) == ["LLMB|v5|diplo|k=faction_join|tag=SLO|other=GER|on=1"]
     w.tick(5)
     assert w.lines() == []
     w.add("MEN", leader="MEN")                     # one born leading a faction of its own

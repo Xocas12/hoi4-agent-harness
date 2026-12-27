@@ -27,6 +27,8 @@ def test_on_actions_the_mod_hooks_are_found_in_the_install():
         "on_weekly", *track_9b,
         # the world diplomacy watch (llm_bridge_world_on_actions.txt)
         "on_create_faction", "on_faction_formed", "on_offer_join_faction",
+        # a call to arms answered (#844): vanilla hooks it, _documentation.md does not list it
+        "on_call_allies",
         # the conference hook of #394
         "on_before_peace_conference_start",
         # the battle hooks of #830 (llm_bridge_events2_on_actions.txt)
