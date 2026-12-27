@@ -174,3 +174,12 @@ poll waits half the time the measured pace needs to reach the end date, less the
 (the save and the reads), and the pockets read (13 s on a 1942 save) is left to the end save. Each
 row's `overshoot_days` says how far past the end date its end save is; before this the plain arm
 overshot by 27-28 days, the model arms by 2-4.
+
+**Fresher saves for the micro controller (micro_live, #734).** The controller decides on the
+newest save at most `own_units.FRESH_HOURS` (72) game hours old, and asks for an autosave at most
+once every `ASK_EVERY_S` (60) wall seconds. In the ger_1942 rigs, a day after a save 39-43% of GER
+divisions had moved, started or left a battle, or started a retreat. `HOI4_MICRO_FRESH_HOURS` and
+`HOI4_MICRO_ASK_EVERY_S` set both bounds; the micro_live arm runs micro_v2's code with 6 hours and
+10 s. Every order row in `micro_decisions.jsonl` carries `save_age_h`, the age in game hours of
+the save it was decided on. `CAutosave` overwrites one file (`autosave.hoi4`), so asking more
+often adds no files.

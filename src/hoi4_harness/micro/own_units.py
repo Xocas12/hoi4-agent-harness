@@ -25,6 +25,7 @@ Nothing here pauses the game or changes its speed; the autosave is the only comm
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -32,14 +33,24 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+
+def _env_number(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 #: A save more than this many game hours behind the game does not say where the divisions stand.
-FRESH_HOURS = 72
+#: ``HOI4_MICRO_FRESH_HOURS`` overrides it (the bench's micro_live arm, #734).
+FRESH_HOURS = int(_env_number("HOI4_MICRO_FRESH_HOURS", 72))
 #: A save dated this far after the game.log's hour is another, later game's (world.LOG_LAG_DAYS).
 AHEAD_HOURS = 31 * 24
 #: A save written in the last SETTLE_S seconds may still be being written: not read yet.
 SETTLE_S = 2.0
-#: At most one autosave asked for in this many wall seconds.
-ASK_EVERY_S = 60.0
+#: At most one autosave asked for in this many wall seconds (``HOI4_MICRO_ASK_EVERY_S``, #734).
+ASK_EVERY_S = _env_number("HOI4_MICRO_ASK_EVERY_S", 60.0)
 #: How long one call waits for a read, when the session has no look bound to give.
 BOUND_S = 20.0
 #: The header is read for the date only (it also holds the player's name, which is never kept).
