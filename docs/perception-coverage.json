@@ -128,9 +128,11 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`production.py` licences",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`production.py` view `production`: each licence held with civilian factories lent and needed (`lended_cic`, `required_cic`), and `alert_strip` \"Not Paid Licenses: there are countries not lending civilian factories for licensed production: ITA (1 of 2 lent)\" for the holders of ours, and the ones we do not pay (#1143)",
+   "tests": [
+    "tests/test_production.py::test_1143_a12_not_paid_licenses_in_the_games_words"
+   ],
+   "untested": "save age"
   },
   {
    "id": "A13",
@@ -721,9 +723,9 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "trade routes `world_file.py:545`",
+   "where": "not read: the save has no trade-route block (only `next_trade_route_update_country_idx` and `cached_active_trade_route_count` at the top, and each country's `resources.imported` totals), checked on 1.20 saves of 1941-05, 1943-07, 1944-12; the documentation has `resource_imported` (totals) and no variable for what was requested (#1143)",
    "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "untested": "what was requested is in neither the save nor a documented variable; a DLL read is the route left"
   },
   {
    "id": "A63",
@@ -2093,15 +2095,14 @@
   {
    "id": "F23",
    "item": "Trains have / wanted",
-   "sensed": "save",
-   "reaches": "pull",
+   "sensed": "live",
+   "reaches": "push",
    "status": "partial",
-   "where": "stock only",
+   "where": "`country_watch.py`: the cw line's `trains` (num_equipment@train_equipment) and `trainsw`, the trains needed (`get_supply_vehicles_temp = { type = train need = yes }` in a limit, triggers_documentation.md:3016), on the brief's Factories line as \"trains 410 of 520 needed\" (#1143). The save holds the stock but not the trains needed (supply_system_2 keeps wanted_supply_trucks only; checked on 1.20 saves of 1941-05, 1943-07, 1944-12)",
    "tests": [
-    "tests/test_447_world_reads.py::test_447_supply_lists_your_trains_by_type_and_never_anothers",
-    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+    "tests/test_935_country_watch.py::test_1143_f23_trains_have_and_needed_on_the_brief_and_in_the_mod"
    ],
-   "untested": "trains wanted are not read (stock by type only); and the save's age"
+   "untested": "not yet read in a running game: that the temp variable set in the limit survives to the log"
   },
   {
    "id": "F24",

@@ -132,3 +132,27 @@ def test_935_production_totals_view(monkeypatch):
     assert '"produced": {"armor": 2345, "infantry": 123456}' in out
     assert '"as_of": "1941-01-01"' in out
     assert "error" in hooks.VIEWS["production_totals"].fn(ctx, "ENG")
+
+
+
+def _trains_bit(tmp_path, tail: str) -> str:
+    lines = [STATE.format(d=1)] + cw(1, trains=410)
+    lines[1] += tail
+    path = tmp_path / f"game{abs(hash(tail))}.log"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    adapter = LogTailAdapter(path, country="GER")
+    adapter.poll()
+    brief = render_full(adapter.read_state(), max_events=0).splitlines()
+    line = next(x for x in brief if x.startswith("Factories: "))
+    return next(b for b in line.split(" | ") if b.startswith("trains "))
+
+
+def test_1143_f23_trains_have_and_needed_on_the_brief_and_in_the_mod(tmp_path):
+    effect = EFFECT.read_text(encoding="utf-8")
+    assert ("if = { limit = { get_supply_vehicles_temp = { var = llmb_cw_trainsw type = train "
+            "need = yes } } }") in effect
+    assert "|trainsw=[?llmb_cw_trainsw]\"" in effect
+    assert _trains_bit(tmp_path, "|trainsw=520") == "trains 410 of 520 needed"
+    # not set by the game (-1), not expanded, or an older mod: the stock alone
+    for tail in ("|trainsw=-1", "|trainsw=[?llmb_cw_trainsw]", ""):
+        assert _trains_bit(tmp_path, tail) == "trains 410", tail
