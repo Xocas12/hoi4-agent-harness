@@ -53,6 +53,8 @@ IDEAS = """ideas = {
 """
 OPERATIONS = """operation_infiltrate = {
 \tdays = 60
+\trisk_chance = 0.1
+\toutcome_extra_chance = 0.25
 \tnetwork_strength = 40
 \toperatives = 2
 \tvisible = { always = yes }

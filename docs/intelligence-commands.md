@@ -97,6 +97,14 @@ to the game's own check, whose no is passed on. Not covered: moving an operation
 (`CSetOperationTargetCommand`), the equipment priority, and switching auto launch or repeat after
 the start. Against real saves: both operations GER had in the 1941 rig save pass these checks.
 
+**The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:
+its operations with their crew, id and what they still lack; the upgrades it can queue now; and with
+`id=TAG` the network by state, the states where a first network can start, the states with active
+resistance, and every operation split into those it can prepare against that country now (operatives,
+network, days, equipment, risk and bonus chance) and those it cannot yet, with the reason. The
+split is made by the checks the orders make. The chances are the operation file's own numbers;
+traits and upgrades change them on the screen, and the save does not write the result.
+
 ## Fields that point at game objects
 
 Some fields hold a pointer: the state of a mission, the province of an operation, an agency
