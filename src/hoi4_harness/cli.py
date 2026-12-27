@@ -1833,6 +1833,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
               "decides, and the LLM countries may set the speed.")
     elif command_dll is not None:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
+    elif owner == game_clock.HARNESS:
+        # #878: no DLL, no hold. Said before the countries plan, so a person who asked the harness
+        # for the clock is not left thinking the game waits while an LLM country decides.
+        asked = (" (--clock harness)" if getattr(args, "clock", None) == game_clock.HARNESS
+                 else "")
+        print(f"Nobody holds the game clock{asked}: without --command-dll it runs at the game's own "
+              "speed while an LLM country decides, and the LLM countries cannot pause it or set "
+              "its speed. Holding it needs --command-dll.")
     from . import role_models as RM
 
     try:
