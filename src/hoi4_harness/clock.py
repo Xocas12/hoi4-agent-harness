@@ -1067,8 +1067,13 @@ class ClockTool:
     if this process dies, and never resumes a game that another country is still deciding in."""
 
     def __init__(self, clock: Clock, tag: str, folder: Path, *, log: Callable[[str], None] | None = None,
-                 mark: Callable[..., None] | None = None, hold_cls=None):
+                 mark: Callable[..., None] | None = None, hold_cls=None, allow: str = "full",
+                 why_not_pause: str = ""):
         self.clock, self.tag, self.folder = clock, tag.upper(), Path(folder)
+        #: what the pause setting lets the model do (pausing.tool, #854): "full" pauses and
+        #: resumes, "speed" only reads the clock and sets the speed
+        self.allow = allow
+        self.why_not_pause = why_not_pause
         self._log, self._mark = log, mark
         self._hold_cls = hold_cls or ClockHold
         self._hold: ClockHold | None = None
@@ -1079,6 +1084,9 @@ class ClockTool:
         why = self.clock.why_not()
         if why:
             return False, why
+        if action in ("pause", "resume") and self.allow != "full":
+            return False, (self.why_not_pause or "pausing the game is not yours in this game's "
+                           "pause setting") + "; status and set_speed still work"
         with self._lock:
             try:
                 if action == "status":
