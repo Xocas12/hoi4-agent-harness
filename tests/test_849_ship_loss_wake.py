@@ -3,9 +3,8 @@
 
 from __future__ import annotations
 
-from test_t9a_navy_air import ctx, make_save
-
 from hoi4_harness import navy_page
+from test_t9a_navy_air import ctx, make_save
 
 ESCORTS = ("destroyer",) * 9
 
