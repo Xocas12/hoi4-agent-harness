@@ -860,7 +860,9 @@ def test_481_the_link_attaches_once_per_game_and_again_after_a_relaunch(tmp_path
     assert "not attached to PID 13" in said[-1]
     now[0] += 60
     assert link.channel() is None and calls == [11, 12, 13, 13]    # tried again, not every call
-    assert not (tmp_path / "cmd-connect.lock").exists()
+    from hoi4_harness import lockfile
+
+    assert not lockfile.held(tmp_path / "cmd-connect.lock")     # let go (the file stays, #1189)
 
 
 def test_481_connect_loads_the_dll_once_and_a_second_process_only_attaches():
@@ -913,23 +915,24 @@ def test_481_file_lock_is_exclusive_and_a_dead_owners_is_taken_over(tmp_path):
     import os
     import time
 
+    from hoi4_harness import lockfile
+
     path = tmp_path / "lock"
     with cmdchannel.FileLock(path):
         with pytest.raises(TimeoutError):
             with cmdchannel.FileLock(path, wait_s=0.05):
                 pass
-    assert not path.exists()
+    assert not lockfile.held(path)                                 # let go (the file stays, #1189)
     old = (time.time() - 120, time.time() - 120)
-    path.write_text("4242 abc")
-    os.utime(path, old)                                            # two minutes old, its owner alive
-    with pytest.raises(TimeoutError):
-        with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05, alive=lambda pid: True):
-            pass
-    assert path.read_text() == "4242 abc"                          # an old lock is not a dead one
-    with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05, alive=lambda pid: pid != 4242):
-        assert path.read_text().split()[0] == str(os.getpid())
-        path.write_text("777 someone-else")                        # taken over meanwhile
-    assert path.exists()                                           # only its own lock is removed
+    with cmdchannel.FileLock(path):                                # an old file, its holder alive
+        os.utime(path, old)
+        with pytest.raises(TimeoutError):
+            with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05):
+                pass
+    path.write_text("4242 abc")                                    # a dead owner's lock file
+    os.utime(path, old)
+    with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05):
+        assert lockfile.held(path)
     path.write_text("")
     os.utime(path, old)                                            # made, never filled in
     with cmdchannel.FileLock(path, stale_s=30, wait_s=0.05):

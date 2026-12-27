@@ -53,8 +53,6 @@ CONTEXT = 2
 CONTEXT_CHARS = 200
 #: The prefix of a faction channel: ``faction:<id>``.
 FACTION = "faction:"
-#: A lock older than this is a crashed writer's, and is broken.
-LOCK_STALE_SECONDS = 10.0
 #: ``game_date.json`` beside the chat file: the game date the responders last read from the log.
 #: A line posted with no date (the person's, from the chat command, window or overlay) is stamped
 #: with it, so every line carries the game date at sending (#338: the person's lines had none).
@@ -204,56 +202,26 @@ def _record(r: dict) -> Message:
 
 
 class FileLock:
-    """A cross-process lock: ``os.open(O_CREAT | O_EXCL)`` on ``<path>.lock``. Works the same on
-    Windows and Linux, with no extra package; a lock left by a crashed writer is broken after
-    LOCK_STALE_SECONDS."""
+    """A cross-process lock on ``<path>.lock``, held by the operating system (lockfile.acquire):
+    the system lets it go when its holder's process ends, so it is never judged stale and never
+    taken from a live holder (#1189). ``TimeoutError`` when it stays held for ``timeout``."""
 
     def __init__(self, path: Path, timeout: float = 15.0, clock=time.monotonic):
         self.path = Path(str(path) + ".lock")
         self.timeout = timeout
         self.clock = clock
-        self._fd: int | None = None
+        self._held: lockfile.Held | None = None
 
     def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        start = self.clock()
-        delay = 0.001
-        while True:
-            try:
-                self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                # pid and a nonce: a takeover tells this lock from the stale one it judged (#708)
-                os.write(self._fd, f"{os.getpid()} {os.urandom(8).hex()}".encode())
-                return self
-            except FileExistsError:
-                now = time.time()
-                judged = lockfile.judge(self.path, LOCK_STALE_SECONDS, now)
-                if judged is not None:
-                    age = now - judged.mtime_ns / 1e9
-                    # Only the file judged stale is removed, in one step: a waiter that judged
-                    # the same file a moment later finds it gone, not the next holder's (#708).
-                    if lockfile.take_over(self.path, judged):
-                        log.warning("chat: broke a stale lock %s (%.0f s old)", self.path, age)
-                    else:
-                        time.sleep(delay)
-                    continue
-                if self.clock() - start > self.timeout:
-                    raise TimeoutError(f"chat: {self.path} stayed locked for {self.timeout:.0f} s") from None
-                time.sleep(delay)
-                delay = min(delay * 2, 0.05)
-            except PermissionError:
-                # Windows: the file is being deleted by the holder right now.
-                if self.clock() - start > self.timeout:
-                    raise
-                time.sleep(delay)
+        self._held = lockfile.acquire(self.path, self.timeout, clock=self.clock)
+        if self._held is None:
+            raise TimeoutError(f"chat: {self.path} stayed locked for {self.timeout:.0f} s")
+        return self
 
     def __exit__(self, *exc):
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
-        try:
-            self.path.unlink()
-        except OSError:
-            pass
+        if self._held is not None:
+            self._held.release()
+            self._held = None
         return False
 
 
