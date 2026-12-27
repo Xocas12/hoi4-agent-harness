@@ -2945,6 +2945,11 @@ def cmd_paths(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         print(f"paths: {exc}", file=sys.stderr)
         return 1
+    tag = args.country.upper()
+    if getattr(index, "tags", None) and tag not in index.tags:
+        # #897: as mod-actions; a generic tree for a country nobody defines is no menu
+        print(f"paths: there is no country '{tag}' in this playset", file=sys.stderr)
+        return 1
     menu = pathchoice.build_menu(index, args.country)
     print(pathchoice.menu_json(menu) if args.json else pathchoice.render_menu(menu))
     return 0
