@@ -81,6 +81,17 @@ enemies.
   This can show units a person would not see (a bordering state with no unit or radar near), and
   hides some a person would (deep air recon, radar, high army intel). The same rule as the front
   lines' fair play (#246).
+- **Narrowed to the provinces you see (#840).** The rule above counts a whole bordering state, which
+  a person does not see: under fog of war they see enemy counters only in the provinces next to the
+  ones they hold or stand in. Script has no trigger for a division's province, so the harness narrows
+  the count from the newest save it read: micro/foe_sight.py counts the foreign divisions standing
+  in the provinces you control or have a division in, and their neighbours. A state with your or an
+  ally's division in it, or one you hold, keeps the live count; every other state's count is capped
+  at that, never raised. The front picture (`div` lines) and `look` both apply it while the reading
+  is at most 3 game days old (own_units.Source publishes it from its save read), and `look` says
+  when a count could not be narrowed. Allies' eyes, radar, air recon and intel are not added, so
+  this errs towards showing less. On the bench's start save (GER, 1942-07-19) it takes the 8
+  Soviet-held states bordering German ones with no German division in them from 36 divisions to 32.
 - **An enemy's strength** shows only in contact (your or an ally's division in the state), as a
   count of weak divisions; script has no strength value for a division, only `unit_strength <`.
 - **A foreign country's** divisions, manpower and factories go through `fog.show` with the intel
