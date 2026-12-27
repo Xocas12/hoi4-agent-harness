@@ -52,7 +52,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .event_steer import _Doc
+from .event_steer import EDGES, _Doc
 
 # --- constants (frozen) ----------------------------------------------------------------------
 
@@ -399,7 +399,7 @@ def with_header(text: str) -> str:
 
 def scan(kind: str, text: str, rel: str = "", first_row: int = 1) -> list[Item]:
     """The items of one file's text, numbered from ``first_row``."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     out = []
     for n, entry in enumerate(_entries(kind, doc)):
         why = _verdict(kind, doc, entry)[0]
@@ -418,7 +418,7 @@ def patch_text(kind: str, text: str, rows: Mapping[str, int] | None = None) -> t
     :data:`DEFAULT_WEIGHT`). Entries are found by id, so it composes with another patcher's
     output (event_steer's option log lines). Returns the text and the number of entries
     gated."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     spec = KIND_SPECS[kind]
     inserts: list[tuple[int, str]] = []
     count = 0
@@ -521,7 +521,7 @@ def _event_scan(index, catalog: Catalog) -> dict[str, frozenset[str]]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key in EVENT_KINDS and (event := doc.value(a + 1, b, "id")):
                 out[event] = frozenset(m.group(1) for m in _TAG3.finditer(text, a, b)
@@ -542,7 +542,7 @@ def _shared_reach(index, catalog: Catalog, roots: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for entry in _entries("focus", doc):
             if entry.parent in ("shared", "joint"):
                 needs = set()
@@ -569,7 +569,7 @@ def _tree_roots(index, catalog: Catalog, tree_ids: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key == "focus_tree" and doc.value(a + 1, b, "id") in tree_ids:
                 for m in re.finditer(r"(?<![A-Za-z0-9_])shared_focus\s*=\s*([A-Za-z0-9_.\-]+)", text[a:b]):

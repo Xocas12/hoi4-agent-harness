@@ -159,9 +159,14 @@ never sets a variable that gates a different entry. The switch is per process.
 Copies keep the original's byte-order mark and line endings (`read_text` reads with
 `newline=""`); the header line goes after the BOM.
 
-`Catalog.skipped` names the files the strict reader refused (vanilla:
-`common/national_focus/TSR_lingguang_incident_joint_branch.txt`, unbalanced braces);
-`generate_files` reports them in `refused`.
+The reader accepts two brace imbalances, both at the end of a file, because the game loads
+such files and reads them this way (#914): a stray `}` with nothing after it but more of them and
+comments is skipped (vanilla `common/national_focus/TSR_lingguang_incident_joint_branch.txt`,
+line 420), and one top-level entry left open at the end ends there (vanilla
+`common/doctrines/subdoctrines/sea/navy_submarine_doctrines.txt`, whose last doctrine,
+`long_range_submarines`, has no closing brace). The copies keep the imbalance, so the game reads
+them as it reads the originals. Any other imbalance is refused: `Catalog.skipped` names those
+files and `generate_files` reports them in `refused` (vanilla 1.20 has none).
 
 `patch_text` finds entries by id, so it composes with another patcher: 2c runs
 event_steer's option log patch first and `patch_text("event", ...)` over the result, writing one
