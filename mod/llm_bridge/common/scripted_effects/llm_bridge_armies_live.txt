@@ -1,0 +1,71 @@
+# LLM Bridge -- the army cards, live (#838)
+#
+# What a player reads on each army's card and its leader's panel, every day: the planning
+# bonus, the entrenchment, how the army's battles are going, how acclimatised it is, how many of
+# its divisions are fighting or crossing a river and how many are ready for the plan. The game
+# keeps these per unit leader and gives them to script as unit-leader dynamic variables
+# (documentation/dynamic_variables_documentation.md, "Dynamic variables for scope unit_leader"):
+# avg_unit_planning_ratio, avg_unit_entrenchment_ratio, avg_combat_status,
+# avg_offensive_combat_status, avg_defensive_combat_status, avg_units_acclimation@<climate>,
+# num_units, num_units_in_combat, num_units_offensive_combats, num_units_defensive_combats,
+# num_units_crossing_river, num_units_on_climate@<climate>, unit_ratio_ready_for_plan,
+# num_battle_plans, skill_level, attack_level, defense_level, planning_level, logistics_level.
+# Vanilla reads the same variables in common/abilities/generic_leader_abilities.txt (l.151-153,
+# 389-391, 469: check_variable = { avg_unit_planning_ratio < 0.4 }), so they hold in a leader
+# scope reached the way that file reaches it. every_army_leader (effects_documentation.md:3726,
+# COUNTRY scope, children run on each army leader), is_leading_army / is_leading_army_group
+# (triggers_documentation.md:5877, 5886); cold_climate and hot_climate are common/acclimatation.txt's
+# two types. [THIS.GetName] in a unit leader (loc_objects_documentation.md "UnitLeader").
+#
+#   LLMB|v5|al|tag=GER|kind=army|name=Gerd von Rundstedt|skill=4|units=24|fight=12|off=8|def=4|river=1|plan=0.62|ent=0.31|cmb=0.55|offs=0.6|defs=0.4|ready=0.9|plans=1|cold=0.1|coldn=0|hot=0|hotn=0|atk=3|dfn=2|pln=4|log=3
+#   LLMB|v5|alend|tag=GER|n=7|cp=63.2|cpd=1.4|date=...
+#
+# One al line per army leader who leads an army or an army group, then one alend line with how
+# many al lines the run printed (the reader keeps a run only when it saw all n), the command power
+# and its daily gain (country dynamic variables command_power, command_power_daily). The ratios run
+# from 0 to 1, as the bars on the card do.
+#
+# Called once a day for the player (llm_bridge_armies_live_on_actions.txt). Nothing here changes
+# the game: temp variables and log lines only.
+#
+# VERIFY IN A LIVE GAME (docs/live-session.md): the variables read as on the card (planning bar,
+# entrenchment, battle progress), and [THIS.GetName] expands in the leader scope. A token the
+# game does not expand prints literally, which the reader treats as a bad line and drops.
+
+llm_bridge_emit_armies = {
+	set_temp_variable = { llmb_al_n = 0 }
+	every_army_leader = {
+		limit = { OR = { is_leading_army = yes is_leading_army_group = yes } }
+		set_temp_variable = { llmb_al_kind = 1 }
+		if = {
+			limit = { is_leading_army_group = yes }
+			set_temp_variable = { llmb_al_kind = 2 }
+		}
+		set_temp_variable = { llmb_al_skill = skill_level }
+		set_temp_variable = { llmb_al_atk = attack_level }
+		set_temp_variable = { llmb_al_dfn = defense_level }
+		set_temp_variable = { llmb_al_pln = planning_level }
+		set_temp_variable = { llmb_al_log = logistics_level }
+		set_temp_variable = { llmb_al_units = num_units }
+		set_temp_variable = { llmb_al_fight = num_units_in_combat }
+		set_temp_variable = { llmb_al_off = num_units_offensive_combats }
+		set_temp_variable = { llmb_al_def = num_units_defensive_combats }
+		set_temp_variable = { llmb_al_river = num_units_crossing_river }
+		set_temp_variable = { llmb_al_plan = avg_unit_planning_ratio }
+		set_temp_variable = { llmb_al_ent = avg_unit_entrenchment_ratio }
+		set_temp_variable = { llmb_al_cmb = avg_combat_status }
+		set_temp_variable = { llmb_al_offs = avg_offensive_combat_status }
+		set_temp_variable = { llmb_al_defs = avg_defensive_combat_status }
+		set_temp_variable = { llmb_al_ready = unit_ratio_ready_for_plan }
+		set_temp_variable = { llmb_al_plans = num_battle_plans }
+		set_temp_variable = { llmb_al_cold = avg_units_acclimation@cold_climate }
+		set_temp_variable = { llmb_al_coldn = num_units_on_climate@cold_climate }
+		set_temp_variable = { llmb_al_hot = avg_units_acclimation@hot_climate }
+		set_temp_variable = { llmb_al_hotn = num_units_on_climate@hot_climate }
+		log = "LLMB|v5|al|tag=[ROOT.GetTag]|kind=[?llmb_al_kind]|name=[THIS.GetName]|skill=[?llmb_al_skill]|units=[?llmb_al_units]|fight=[?llmb_al_fight]|off=[?llmb_al_off]|def=[?llmb_al_def]|river=[?llmb_al_river]|plan=[?llmb_al_plan]|ent=[?llmb_al_ent]|cmb=[?llmb_al_cmb]|offs=[?llmb_al_offs]|defs=[?llmb_al_defs]|ready=[?llmb_al_ready]|plans=[?llmb_al_plans]|cold=[?llmb_al_cold]|coldn=[?llmb_al_coldn]|hot=[?llmb_al_hot]|hotn=[?llmb_al_hotn]|atk=[?llmb_al_atk]|dfn=[?llmb_al_dfn]|pln=[?llmb_al_pln]|log=[?llmb_al_log]"
+		add_to_temp_variable = { llmb_al_n = 1 }
+	}
+	set_temp_variable = { llmb_al_cp = command_power }
+	set_temp_variable = { llmb_al_cpd = command_power_daily }
+	log = "LLMB|v5|alend|tag=[THIS.GetTag]|n=[?llmb_al_n]|cp=[?llmb_al_cp]|cpd=[?llmb_al_cpd]|date=[GetDateText]"
+}
