@@ -138,7 +138,7 @@ run yet.
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
 | A66 | Losing trains (`ALERT_LOSING_TRAINS`) | live | wake | `country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops | covered (rig drill 2026-12-27: `trains=454` then `456` read live for GER; owner to compare with the logistics screen's train count, #935) |
 | A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a refused request, docking, air access and licence requests fire no hook |
-| A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | none | none | not built: the save's battle plans against the armies assigned to them would show it (`armies_view.py` reads the theatres and their orders); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | save | wake | `armies_view.detect_empty_plans` (a tree detector, `alerts.run`): a front or offensive of one of our armies with no division scheduled on it (`order_instance` without `scheduled_member`) wakes "Alert strip: Battle plans without divisions: <army>: <order> ..."; view `armies` lists them under `plans_without_divisions`. Fallback lines are left out (they hold no divisions until used: 18 of 18 on the 1944-12 rig save). No script trigger reads a battle plan, so the save is the only route; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month late where the icon is live |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
 
@@ -228,7 +228,7 @@ run yet.
 | D21 | Resistance and compliance of our occupied states | live | pull | sights `res`, `comp` (controller only) | covered |
 | D22 | Operative networks per state | save | pull | `world_full.read_networks` | partial |
 | D23 | Strategic locations: the province icon and the building limits they raise | none | none | not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
-| D24 | Allied battle plans on the map (the allied plans toggle) | none | none | not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| D24 | Allied battle plans on the map (the allied plans toggle) | save | pull | `armies_view.py` view `allied_plans`: each faction partner's front lines, offensive arrows and fallback lines from its `theatres` in the save, whom they face and the states they run between; no army names, commanders or division counts (the toggle draws lines), a country outside the faction refused; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old where the toggle is live |
 
 ## E. Other countries' states, as the map and intel views show them (owner priority)
 
@@ -371,16 +371,16 @@ units, G 53 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 68 | 21 | 38 | 9 | 0 |
+| A Alert strip | 68 | 21 | 39 | 8 | 0 |
 | B Notifications | 34 | 22 | 9 | 3 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
-| D Map, own | 24 | 8 | 12 | 4 | 0 |
+| D Map, own | 24 | 8 | 13 | 3 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
 | G Screens | 53 | 17 | 32 | 4 | 0 |
-| **All** | **243** | **93** | **121** | **29** | **0** |
+| **All** | **243** | **93** | **123** | **27** | **0** |
 
-Sensed at all: 214 of 243. Reaching the model at all: 214. Pushed or waking: 111.
+Sensed at all: 216 of 243. Reaching the model at all: 216. Pushed or waking: 112.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

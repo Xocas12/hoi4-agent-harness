@@ -734,11 +734,14 @@
   {
    "id": "A68",
    "item": "Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not built: the save's battle plans against the armies assigned to them would show it (`armies_view.py` reads the theatres and their orders); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`armies_view.detect_empty_plans` (a tree detector, `alerts.run`): a front or offensive of one of our armies with no division scheduled on it (`order_instance` without `scheduled_member`) wakes \"Alert strip: Battle plans without divisions: <army>: <order> ...\"; view `armies` lists them under `plans_without_divisions`. Fallback lines are left out (they hold no divisions until used: 18 of 18 on the 1944-12 rig save). No script trigger reads a battle plan, so the save is the only route; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a68_d24_battle_plans.py::test_a68_a_plan_without_divisions_wakes_through_the_tree_alerts_and_their_debounce",
+    "tests/test_a68_d24_battle_plans.py::test_a68_view_armies_lists_the_plans_without_divisions"
+   ]
   },
   {
    "id": "B1",
@@ -1568,11 +1571,14 @@
   {
    "id": "D24",
    "item": "Allied battle plans on the map (the allied plans toggle)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`armies_view.py` view `allied_plans`: each faction partner's front lines, offensive arrows and fallback lines from its `theatres` in the save, whom they face and the states they run between; no army names, commanders or division counts (the toggle draws lines), a country outside the faction refused; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a68_d24_battle_plans.py::test_d24_the_allied_plans_toggle_shows_the_partners_lines_and_nothing_of_their_armies",
+    "tests/test_a68_d24_battle_plans.py::test_d24_a_country_outside_the_faction_is_refused"
+   ]
   },
   {
    "id": "E1",
