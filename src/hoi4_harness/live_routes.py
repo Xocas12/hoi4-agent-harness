@@ -15,6 +15,7 @@ hidden until its op lands with a test.
 from __future__ import annotations
 
 import re
+import sys
 import threading
 from dataclasses import dataclass
 
@@ -143,17 +144,42 @@ _CACHE: dict[str, dict] = {}
 _LOCK = threading.RLock()
 
 
+#: The modules whose LIVE_OPS read the bound playset (a lazy enum, or no op at all without one),
+#: and the cell each keeps its index in. They all fall back to air_navy's, which mb_ops.install_live
+#: and the responder's sight (baked.GameSight.build) bind.
+_BOUND_CELLS = (("air_navy", "_LIVE_INDEX"), ("politics_live", "_BOUND"), ("mio", "_LIVE_INDEX"),
+                ("projects_raids", "_LIVE_INDEX"), ("faction_detail", "_LIVE_INDEX"))
+
+
+def _bound() -> tuple:
+    """The playset indexes bound now, one per cell (None where a module is not imported or has
+    none). Read without importing anything."""
+    out = []
+    for module, cell in _BOUND_CELLS:
+        held = getattr(sys.modules.get(f"{__package__}.{module}"), cell, None)
+        out.append(held[0] if held else None)
+    return tuple(out)
+
+
+def _same(a: tuple, b: tuple) -> bool:
+    return len(a) == len(b) and all(x is y for x, y in zip(a, b, strict=True))
+
+
 def routes() -> dict[str, Live | Hidden]:
     """The full route table: :data:`HIDDEN`, with every kind an installed op carries made Live.
-    Built once per process from ``mb_ops.all_ops()`` (:func:`refresh` rebuilds it)."""
+    Built from ``mb_ops.all_ops()`` and rebuilt whenever the bound playset changes (#1180): an op
+    whose table is the playset's (a mod's offices, faction goals) exists only once one is bound,
+    and a table built before that would have kept its kinds "no live route yet" for the whole
+    game. :func:`refresh` rebuilds it too."""
     table = _CACHE.get("routes")
-    if table is not None:
+    if table is not None and _same(_CACHE.get("bound", ()), _bound()):
         return table
     # Other threads (live queue, tool server) wait for the build rather than see a half table;
     # the lock is re-entrant, so only the building thread itself can reach the fallback.
     with _LOCK:
+        bound = _bound()
         table = _CACHE.get("routes")
-        if table is not None:
+        if table is not None and _same(_CACHE.get("bound", ()), bound):
             return table
         if _CACHE.get("building"):
             # route() asked while a domain module is being imported for the table, in the same
@@ -166,7 +192,7 @@ def routes() -> dict[str, Live | Hidden]:
             table = {**HIDDEN, **live_ops_routes(mb_ops.all_ops())}
         finally:
             _CACHE.pop("building", None)
-        _CACHE["routes"] = table
+        _CACHE["routes"], _CACHE["bound"] = table, bound
         return table
 
 

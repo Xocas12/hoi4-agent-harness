@@ -1209,7 +1209,9 @@ class Responder:
         if not state.rewound or getattr(self, "_surface_reprobed", None) == state.rewinds:
             return False
         try:
-            item = self.delivery.probe("surface_probe", {}, f"surface_probe|{state.date}")
+            from .surface_probe import OP
+
+            item = self.delivery.probe(OP, {}, f"surface_probe|{state.date}")
         except Exception as exc:  # noqa: BLE001 - a probe never stops the tick
             self._log(f"responder {self.tag}: surface probe after a reload: {type(exc).__name__}: {exc}")
             return False
