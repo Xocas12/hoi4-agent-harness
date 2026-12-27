@@ -8,6 +8,13 @@
 > person's pauses (`--rival-act-when paused`), or whenever the keyboard is idle (`idle`, unattended
 > runs). The inbox stays in the code, opt-in with `--transport inbox`, for a future patch or a mod
 > setup where the reload happens. See docs/results/overnight-2026-11-22.md.
+>
+> **Rechecked 2026-12-27 (perception drill, #952).** A batch posted while the game runs still never
+> runs. A batch written after play-ai's modgen (which rewrites the inbox empty at launch) and
+> before the game reads its mod files does run, once, on the first game day:
+> `LLMB|v5|inbox|...|via=event` for both batches. So orders that are known before a launch can go
+> in this way, with no console or input. The rig runner then puts the three inbox files back to
+> the shipped copies, so the next run on the rig does not run them again.
 
 
 `hoi4-harness native --rival POL` makes an LLM the strategist of Poland while you play

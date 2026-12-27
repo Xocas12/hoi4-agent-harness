@@ -85,9 +85,10 @@ DRILLS: tuple[Drill, ...] = (
           (("log", r"LLMB\|v5\|cw\|tag={tag}\|energy=" + NUM + r"\|coal=" + NUM + r"\|coalp=" + NUM
              + r"\|cthr=" + NUM + r"\|mthr=" + NUM + r"\|ndiv=" + NUM + r"\|nships=" + NUM + r"\|trains="
              + NUM + r"\|coup=[01]"),
-            ("log", r"LLMB\|v5\|cwend\|tag={tag}"),
-           ("tree", r"energy " + NUM + r"% of demand")),
-          notes="compare by eye: energy with the energy tooltip, trains with the logistics screen"),
+            ("log", r"LLMB\|v5\|cwend\|tag={tag}")),
+          notes="compare by eye: energy with the energy tooltip, trains with the logistics screen; "
+                "the brief's Factories line (energy N% of demand) is rewritten only at a save, so "
+                "it is read from the tree after the run, not inside this drill's window"),
     Drill("G48", "the weekly production totals line expands (#935)", (),
           (("log", r"LLMB\|v5\|cwstat\|tag={tag}\|air_transport=" + NUM + r"\|.*\|infantry=[1-9]"),),
           wait_s=600.0, notes="weekly: up to 7 game days"),
@@ -95,9 +96,10 @@ DRILLS: tuple[Drill, ...] = (
           (("log", r"LLMB\|v5\|cwmine\|tag={tag}\|(on|by)=[A-Z0-9]{{3}}\|n=[1-9]"),),
           notes="needs a war at sea with mines laid; a quiet front logs no cwmine line"),
     Drill("F5", "the army cards expand, the name included (#838)", (),
-          (("log", r"LLMB\|v5\|al\|tag={tag}\|kind=[a-z_]+\|name=[^\[|]+\|skill=" + NUM + r"\|"),
+          (("log", r"LLMB\|v5\|al\|tag={tag}\|kind=[12]\|name=[^\[|]+\|skill=" + NUM + r"\|"),
            ("log", r"LLMB\|v5\|alend\|tag={tag}\|n=" + NUM)),
-          notes="[THIS.GetName] in army-leader scope: an unexpanded name drops the line"),
+          notes="[THIS.GetName] in army-leader scope: an unexpanded name drops the line; "
+                "kind is 1 (army) or 2 (army group)"),
     Drill("G9", "the modifier totals expand (#847)", (),
           (("log", r"LLMB\|v5\|cmod\|tag={tag}\|cat=politics\|political_power_gain=" + NUM),
            ("log", r"LLMB\|v5\|scrend\|tag={tag}\|n=" + NUM)),
@@ -113,8 +115,8 @@ DRILLS: tuple[Drill, ...] = (
           (("log", r"LLMB\|v5\|state\|.*\|tag={tag}\|.*\|rslots=[1-9]"),
            ("log", r"LLMB\|v5\|research\|tag={tag}\|id=[A-Za-z0-9_]+"))),
     Drill("D4", "a state modifier added to our state reaches the brief after the next save (#824)",
-          ("eval_effect {state} = {{ add_dynamic_modifier = {{ modifier = kurdish_agitation "
-           "days = 90 }} }}",),
+          ("eval_effect {tag} = {{ {state} = {{ add_dynamic_modifier = {{ modifier = kurdish_agitation "
+           "days = 90 }} }} }}",),
           (("tree", r"State modifiers since the previous save[^\n]*\({state}\) gained"),),
           wait_s=1800.0, notes="the brief line comes with the next autosave (monthly on the rig)"),
 )
