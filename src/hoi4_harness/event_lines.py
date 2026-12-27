@@ -260,6 +260,7 @@ def news_items(line: str, me: str) -> list:
     """The World news items of one ``happen`` line for the country ``me``: its own battles,
     election and war goals; every country's civil wars and border wars (the map shows them to
     every player); [] for what a human in ``me``'s seat is not told."""
+    from .playset_countries import majors
     from .world_news import MAJORS, R_FACTION, R_NEWS, R_OWN, R_WAR_MAJOR, Item
 
     row = parse_line(line)
@@ -288,14 +289,14 @@ def news_items(line: str, me: str) -> list:
         tags = tuple(t for t in (a, row.get("other", "")) if _TAG.match(t))
         return [Item(day, "own", _pride_text(row, me), R_FACTION, f"pride|{a}|{day}", tags)]
     if k == "civil_war" and _TAG.match(a):
-        rank = R_WAR_MAJOR if a == me or a in MAJORS else R_FACTION
+        rank = R_WAR_MAJOR if a == me or a in majors(MAJORS) else R_FACTION
         # The war's latest state: its end replaces its start.
         return [Item(day, "civil", _civil_war_text(row, me), rank, f"civil|{a}", (a,), state=True,
                      on=row.get("on", "1") != "0")]
     if k in ("border_war", "border_war_with") and _TAG.match(a):
         b = row.get("other", "")
         tags = (a, b) if _TAG.match(b) else (a,)
-        rank = R_FACTION if me in tags or any(t in MAJORS for t in tags) else R_NEWS
+        rank = R_FACTION if me in tags or any(t in majors(MAJORS) for t in tags) else R_NEWS
         return [Item(day, "border", _border_text(row, me), rank, f"border|{a}", tags, state=True,
                      on=row.get("on", "1") != "0")]
     if k == "border_war_lost" and row.get("state"):

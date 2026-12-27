@@ -24,6 +24,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
+from types import SimpleNamespace
+
+from . import playset_countries
 
 #: Country names and adjectives a player types, by tag. "the baltics" stands for three.
 NAMES: dict[str, tuple[str, ...]] = {
@@ -144,6 +148,7 @@ def _clause_of(sentence: str, start: int, end: int) -> str:
     return sentence[a:b]
 
 
+@lru_cache(maxsize=8192)
 def _pattern(name: str) -> re.Pattern:
     return re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w])", re.I)
 
@@ -152,6 +157,30 @@ _MENTIONS: list[tuple[re.Pattern, tuple[str, ...], str]] = sorted(
     [(_pattern(n), (tag,), n) for tag, names in NAMES.items() for n in names]
     + [(_pattern(n), tags, n) for n, tags in GROUPS.items()],
     key=lambda item: -len(item[2]))
+#: NAMES as a table like a conversion's (playset_countries.Lexicon).
+_VANILLA = SimpleNamespace(names=NAMES, tags=frozenset(NAMES))
+
+
+def _table():
+    """The words of the game this process plays: a conversion's own (#1161), else NAMES."""
+    return playset_countries.lexicon() or _VANILLA
+
+
+def _mentions(text: str):
+    """_MENTIONS for that game (a conversion has hundreds: the ones whose words are in ``text``)."""
+    words = playset_countries.lexicon()
+    if words is None:
+        return _MENTIONS
+    if not hasattr(words, "mentions"):
+        words.mentions = sorted(((_pattern(n), tags, n) for n, tags in
+                                 {**words.groups, **words.words}.items()), key=lambda item: -len(item[2]))
+    low = (text or "").lower()
+    return [m for m in words.mentions if m[2] in low]
+
+
+def _either(tag: str) -> str:
+    """A pattern for the tag or any of its names."""
+    return "|".join([rf"\b{tag}\b", *(re.escape(n) for n in _table().names.get(tag, ()))])
 
 
 def mentions(text: str) -> list[tuple[str, tuple[str, ...]]]:
@@ -159,14 +188,14 @@ def mentions(text: str) -> list[tuple[str, tuple[str, ...]]]:
     name first so "soviet union" is one mention; a bare tag in capitals counts too."""
     out: list[tuple[str, tuple[str, ...]]] = []
     taken: list[tuple[int, int]] = []
-    for pattern, tags, _name in _MENTIONS:
+    for pattern, tags, _name in _mentions(text):
         for m in pattern.finditer(text or ""):
             if any(a < m.end() and m.start() < b for a, b in taken):
                 continue
             taken.append((m.start(), m.end()))
             out.append((m.group(0), tags))
     for m in re.finditer(r"\b([A-Z]{3})\b", text or ""):
-        if m.group(1) in NAMES and not any(a < m.end() and m.start() < b for a, b in taken):
+        if m.group(1) in _table().tags and not any(a < m.end() and m.start() < b for a, b in taken):
             out.append((m.group(1), (m.group(1),)))
     return out
 
@@ -186,14 +215,14 @@ def _backed(tag: str, kind: str, facts_lines: list[str]) -> bool:
     """Some one event of ``facts_lines`` names ``tag`` and carries a word that backs ``kind``. An
     event, not a line: on one news line "GER declared war on FRA; POL capitulated" backs no fall
     of France (12-18 review of #387)."""
-    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in _table().names.get(tag, ())]
     back = _BACKS[kind]
     # "ITA annexed ALB" says Albania fell, not Italy: the taker of an annexation did not fall.
-    taker = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
+    taker = re.compile(rf"(?:{_either(tag)})"
                        r"\s+(?:annex|puppet|took|subjugat)", re.I)
     # "ENG has as a subject RAJ, CAN" says nothing fell, least of all the overlord: the world
     # lines print it for every country with subjects, and it backed "britain surrendered" (#692).
-    overlord = re.compile(rf"(?:\b{tag}\b|{'|'.join(re.escape(n) for n in NAMES.get(tag, ()))})"
+    overlord = re.compile(rf"(?:{_either(tag)})"
                           r"\s+(?:has|have|had|holds|keeps)\s+(?:as\s+)?(?:an?\s+)?subjects?\b", re.I)
     return any(back.search(seg) and any(w.search(seg) for w in words)
                and not (kind == "fall" and (taker.search(seg) or overlord.search(seg)))
@@ -208,7 +237,7 @@ def _ours(clause: str, start: int, end: int, me: str) -> bool:
     """The event verb at ``start``:``end`` of ``clause`` is our own deed: we (or our country by
     name) are named before the verb, or after it as the agent ("annexed by us"). A country named
     beside it is then the object, and our own deeds are not rumours to check."""
-    mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+    mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in _table().names.get(me, ())]
 
     def us(text: str) -> bool:
         return bool(_US.search(text)) or any(w.search(text) for w in mine)
@@ -238,7 +267,7 @@ def _we_started(tag: str, me: str, facts_lines: list[str]) -> bool:
     is not the war turned around. A line that does not say who started a war backs neither
     reading, and the check lets it be (the #387 guard's "war" kind still asks for a line about the
     war at all)."""
-    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in _table().names.get(tag, ())]
     direct = re.compile(rf"\b{me} declared war on {tag}\b")
     ours = re.compile(r"you declared war on them")
     return any(direct.search(seg) or (ours.search(seg) and any(w.search(seg) for w in words))
@@ -254,7 +283,8 @@ def _did(tag: str, role: str, facts_lines: list[str]) -> bool:
     a declaration, before "join"/"entered" for a faction join. Not just named beside a war word:
     "Wars between other countries: SOV declared war on FIN" backs no "finland joined the allies"
     and "ITA declared war on GRE" no "greece declared war on italy" (review of #392)."""
-    names = "|".join([rf"\b{tag}\b"] + [rf"(?<![\w.]){re.escape(n)}(?![\w])" for n in NAMES.get(tag, ())])
+    names = "|".join([rf"\b{tag}\b"] + [rf"(?<![\w.]){re.escape(n)}(?![\w])"
+                                        for n in _table().names.get(tag, ())])
     verb = r"declar" if role == "declare" else r"(?:join|entered)"
     pattern = re.compile(rf"(?:{names})[^;]*?\b{verb}", re.I)
     return any(pattern.search(seg.split(": ", 1)[-1])
@@ -270,7 +300,7 @@ def _subject_claims(clause: str, facts_lines: list[str], me: str) -> list[tuple[
         return []
     verb, after = m.group(0).lower(), clause[m.end():]
     if verb.startswith("declar"):
-        mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in NAMES.get(me, ())]
+        mine = [re.compile(rf"\b{me}\b")] + [_pattern(n) for n in _table().names.get(me, ())]
         if _US.search(after) or any(w.search(after) for w in mine) or not any(
                 b >= m.end() for _a, b, _t in _spans(clause)):
             return []
@@ -367,7 +397,8 @@ def _pair_backed(a: str, b: str, facts_lines: list[str]) -> bool:
 
 
 def _named(tag: str, text: str) -> bool:
-    return bool(re.search(rf"\b{tag}\b", text)) or any(_pattern(n).search(text) for n in NAMES.get(tag, ()))
+    return bool(re.search(rf"\b{tag}\b", text)) or any(
+        _pattern(n).search(text) for n in _table().names.get(tag, ()))
 
 
 def _pair_contrary(a: str, b: str, facts_lines: list[str]) -> bool:
@@ -511,13 +542,29 @@ _FACTION_WORD_RE = "|".join(sorted((re.escape(w) for w in FACTION_WORDS), key=le
 #: A faction as a line names it: "the Axis", "our Axis faction", "Britain's faction", "the
 #: faction of the UK", "our alliance", "the British-led faction". The country of a possessive is
 #: read by ``_spans`` from the words.
-_COUNTRY_RE = "|".join(sorted({re.escape(n) for names in NAMES.values() for n in names} | set(NAMES),
-                              key=len, reverse=True))
-_FACTION_REF = re.compile(
-    rf"(?<![\w.])(?:the\s+)?(?:(?P<our>our|my)\s+(?:own\s+)?)?"
-    rf"(?:(?P<word>{_FACTION_WORD_RE})(?:\s+(?:faction|alliance|bloc|pact))?(?!\s+of\b)"
-    rf"|(?P<owner>{_COUNTRY_RE}|their|its)['’]s?\s+(?:faction|alliance|bloc)"
-    rf"|(?P<plain>faction|alliance|bloc)(?:\s+of\s+(?:the\s+)?(?P<of>{_COUNTRY_RE}))?)(?![\w])", re.I)
+def _faction_pattern(table) -> re.Pattern:
+    country = "|".join(sorted({re.escape(n) for names in table.names.values() for n in names}
+                              | set(table.tags), key=len, reverse=True)) or r"(?!)"
+    return re.compile(
+        rf"(?<![\w.])(?:the\s+)?(?:(?P<our>our|my)\s+(?:own\s+)?)?"
+        rf"(?:(?P<word>{_FACTION_WORD_RE})(?:\s+(?:faction|alliance|bloc|pact))?(?!\s+of\b)"
+        rf"|(?P<owner>{country}|their|its)['’]s?\s+(?:faction|alliance|bloc)"
+        rf"|(?P<plain>faction|alliance|bloc)(?:\s+of\s+(?:the\s+)?(?P<of>{country}))?)(?![\w])", re.I)
+
+
+_FACTION_REF = _faction_pattern(_VANILLA)
+
+
+def _faction_ref() -> re.Pattern:
+    """_FACTION_REF for the game this process plays."""
+    words = playset_countries.lexicon()
+    if words is None:
+        return _FACTION_REF
+    if not hasattr(words, "faction_ref"):
+        words.faction_ref = _faction_pattern(words)
+    return words.faction_ref
+
+
 #: "X joined the Axis", "X is now in Britain's faction", "X signed up with the allies".
 _JOIN = re.compile(r"\b(?:has\s+|have\s+|had\s+)?(?:now\s+|just\s+|also\s+|finally\s+|officially\s+)*"
                    r"(?:joined|joining|entered|signed (?:up )?(?:with|to)|"
@@ -640,7 +687,7 @@ def faction_claims(text: str, factions, facts: str, me: str) -> list[tuple[str, 
     for sentence in _sentences(text):
         if _own_not_a_claim(sentence):
             continue
-        for ref in _FACTION_REF.finditer(sentence):
+        for ref in _faction_ref().finditer(sentence):
             after = sentence[ref.end():]
             gone = _DISSOLVED.match(after)
             subject = tuple(t for _a, _b, ts in _subjects(sentence, ref.start(), me) for t in ts)
@@ -744,7 +791,7 @@ def named_tags(text: str, me: str) -> list[str]:
     tags: list[str] = []
     for _words, ts in mentions(text):
         tags += [t for t in ts if t != me and t not in tags]
-    for name, ts in REGIONS.items():
+    for name, ts in (REGIONS if playset_countries.lexicon() is None else {}).items():
         if _pattern(name).search(text):
             tags += [t for t in ts if t != me and t not in tags]
     return tags
@@ -753,12 +800,12 @@ def named_tags(text: str, me: str) -> list[str]:
 def _spans(text: str) -> list[tuple[int, int, tuple[str, ...]]]:
     """(start, end, tags) of each country ``mentions`` finds in ``text``."""
     out: list[tuple[int, int, tuple[str, ...]]] = []
-    for pattern, tags, _name in _MENTIONS:
+    for pattern, tags, _name in _mentions(text):
         for m in pattern.finditer(text or ""):
             if not any(a < m.end() and m.start() < b for a, b, _t in out):
                 out.append((m.start(), m.end(), tags))
     for m in re.finditer(r"\b([A-Z]{3})\b", text or ""):
-        if m.group(1) in NAMES and not any(a < m.end() and m.start() < b for a, b, _t in out):
+        if m.group(1) in _table().tags and not any(a < m.end() and m.start() < b for a, b, _t in out):
             out.append((m.start(), m.end(), (m.group(1),)))
     return out
 
@@ -953,7 +1000,7 @@ def _event_day(tag: str, sentence: str, facts_lines: list[str], today: str) -> s
     ("Capitulated elsewhere: POL 1939-10-04, ..."), or else the one before it ("[1939-10-04] ...")."""
     kinds = [k for k, verb in _VERBS.items() if verb.search(sentence)]
     best = None
-    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in NAMES.get(tag, ())]
+    words = [re.compile(rf"\b{tag}\b")] + [_pattern(n) for n in _table().names.get(tag, ())]
     for line in facts_lines:
         for seg in _segments(line):
             if not any(_BACKS[k].search(seg) for k in kinds):

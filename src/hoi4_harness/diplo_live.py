@@ -48,14 +48,16 @@ import re
 
 from . import hooks, mb_ops
 from .mb_ops import LiveOp
+from .playset_text import DEFINES, define
 
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 
-#: The defines a click charges (00_defines.lua, 1.20).
-EMBARGO_COST = 100
-REVOKE_EMBARGO_COST = 0
-EMBARGO_THREAT_THRESHOLD = 30
-REVOKE_GUARANTEE_COST = 15
+#: The defines a click charges (00_defines.lua, 1.20), for the texts written for vanilla. What a
+#: click charges in the session's game is playset_text.define's (#1160).
+EMBARGO_COST = DEFINES["EMBARGO_COST"]
+REVOKE_EMBARGO_COST = DEFINES["REVOKE_EMBARGO_COST"]
+EMBARGO_THREAT_THRESHOLD = DEFINES["EMBARGO_THREAT_THRESHOLD"]
+REVOKE_GUARANTEE_COST = DEFINES["REVOKE_GUARANTEE_COST"]
 
 #: ``diplo_action_*`` targets this module steers: ``{action: (what the click is, proven)}``.
 #: ``proven``: a vanilla common/ai_strategy file uses the target. The others are engine action
@@ -210,11 +212,12 @@ def embargo_before(me: str) -> str:
     ``modifier@<name>`` and ``has_added_tension_amount`` are variables in country scope
     (dynamic_variables_documentation.md; vanilla SWE_scripted_effects.txt:824)."""
     tn, t, c, left = EMBARGO_VARS
+    cost, threshold = define("EMBARGO_COST"), define("EMBARGO_THREAT_THRESHOLD")
     return (f"set_variable = {{ {tn} = has_added_tension_amount }} {me} = {{ "
             f"set_variable = {{ {t} = modifier@embargo_threshold_factor }} "
-            f"add_to_variable = {{ {t} = 1 }} multiply_variable = {{ {t} = {EMBARGO_THREAT_THRESHOLD} }} "
+            f"add_to_variable = {{ {t} = 1 }} multiply_variable = {{ {t} = {threshold:g} }} "
             f"set_variable = {{ {c} = modifier@embargo_cost_factor }} "
-            f"add_to_variable = {{ {c} = 1 }} multiply_variable = {{ {c} = {EMBARGO_COST} }} "
+            f"add_to_variable = {{ {c} = 1 }} multiply_variable = {{ {c} = {cost:g} }} "
             f"set_variable = {{ {left} = political_power }} subtract_from_variable = {{ {left} = {c} }} }} "
             f"subtract_from_variable = {{ {tn} = {me}.{t} }}")
 
@@ -222,10 +225,14 @@ def embargo_before(me: str) -> str:
 def embargo_inner(me: str, lift: bool) -> tuple[str, str, str]:
     """Send: the screen's price, only against a country that has generated the sender's
     threshold of world tension and that we do not embargo yet (both worked out first by
-    :func:`embargo_before`, #674). Lift: free, only while we embargo it."""
+    :func:`embargo_before`, #674). Lift: free in vanilla (REVOKE_EMBARGO_COST), only while we
+    embargo it."""
     mark = marker("trade_embargo", {"me": me, "lift": bool(lift)})
     if lift:
-        return f"is_embargoed_by = {me}", f"{me} = {{ break_embargo = PREV }}", mark
+        cost = define("REVOKE_EMBARGO_COST")
+        can, pay = (f" {me} = {{ has_political_power > {cost - 0.01:g} }}",
+                    f"add_political_power = -{cost:g} ") if cost else ("", "")
+        return f"is_embargoed_by = {me}{can}", f"{me} = {{ {pay}break_embargo = PREV }}", mark
     tn, _t, c, left = EMBARGO_VARS
     return (f"NOT = {{ is_embargoed_by = {me} }} check_variable = {{ {tn} > -0.001 }} "
             f"{me} = {{ check_variable = {{ {left} > -0.01 }} }}",
@@ -253,10 +260,11 @@ def recall_attache_inner(me: str) -> tuple[str, str, str]:
 
 
 def revoke_guarantee_inner(me: str) -> tuple[str, str, str]:
-    """Only while we guarantee them; 15 political power (REVOKE_GUARANTEE_COST)."""
+    """Only while we guarantee them; REVOKE_GUARANTEE_COST political power (15 in vanilla)."""
+    cost = define("REVOKE_GUARANTEE_COST")
     return (f"is_guaranteed_by = {me} "
-            f"{me} = {{ has_political_power > {REVOKE_GUARANTEE_COST - 0.01:g} }}",
-            f"{me} = {{ add_political_power = -{REVOKE_GUARANTEE_COST} diplomatic_relation = {{ "
+            f"{me} = {{ has_political_power > {cost - 0.01:g} }}",
+            f"{me} = {{ add_political_power = -{cost:g} diplomatic_relation = {{ "
             f"country = PREV relation = guarantee active = no }} }}",
             marker("revoke_guarantee", {"me": me}))
 

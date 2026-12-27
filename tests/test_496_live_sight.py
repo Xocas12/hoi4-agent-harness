@@ -9,6 +9,7 @@ import pytest
 
 from hoi4_harness import fog, mb_ops, world_sight
 from hoi4_harness.fakememgame import Country, FakeDivision, FakeGame, FakeState
+from hoi4_harness.micro import foe_sight
 from memgame_helpers import session, session_ready
 
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
@@ -17,6 +18,13 @@ SIGHT = (MOD / "common" / "scripted_effects" / "llm_bridge_sight.txt").read_text
 #: world); stubbed with lines of their shape, so the test checks the op reaches them and the block
 #: is read whole.
 STUBS = """
+llm_bridge_border_count = {
+	if = {
+		limit = { any_neighbor_state = { is_controlled_by = ROOT } }
+		set_temp_variable = { llmb_f_bmax = 2 }
+		set_temp_variable = { llmb_f_bsum = 2 }
+	}
+}
 llm_bridge_emit_front = {
 	log = "LLMB|v5|div|tag=GER|state=206|ctl=SOV|own=4|own_weak=1|foe=9|foe_weak=2|owner=SOV|core=0|cont=1"
 	log = "LLMB|v5|div|tag=GER|state=207|ctl=GER|own=6|own_weak=0|foe=3|foe_weak=0|owner=SOV|core=0|cont=0"
@@ -127,7 +135,10 @@ def test_496_a_state_look_answers_with_control_divisions_and_fog(game):
     assert row["contested"] is True and row["your_core"] is False
     d = row["divisions"]
     assert (d["yours"], d["yours_weak"], d["yours_low_org"], d["allied"]) == (2, 1, 1, 1)
-    assert (d["enemy"], d["enemy_weak"], d["neutral"]) == (3, 1, 0)
+    # #1150: the mod's live border count (stubbed here: the fake has no provinces) is what the
+    # look shows, never the whole state's 3; no contact weak count goes with it
+    assert (d["enemy"], d["neutral"]) == ("2 on the border with your lines (live)", "none seen from here")
+    assert str(d["enemy_weak"]).startswith("unknown")
     assert row["buildings"] == {"infra": 3, "fort": 2} and row["population_k"] == 1102
     assert "resistance" not in row                     # SOV controls it: not our occupation view
     assert g.vm.unknown == [], g.vm.unknown[:5]
@@ -172,7 +183,9 @@ def test_496_front_and_map_refresh_now(game):
     g, s = game
     front = sight_for(g, s).look("front")
     assert [r["state"] for r in front["front_states"]] == [206, 207] and "complete" not in front
-    assert front["front_states"][0]["enemy_weak"] == 2
+    # #1150: no count is visible for SOV-held Minsk, so no weak count either
+    assert front["front_states"][0]["enemy"] == foe_sight.PRESENT
+    assert "enemy_weak" not in front["front_states"][0]
     world = sight_for(g, s).look("map")
     assert world["states_on_the_map"] == 3 and world["complete"] is True
     assert world["occupied_involving_you"] == [{"state": 207, "name": "Vitebsk", "owner": "SOV",

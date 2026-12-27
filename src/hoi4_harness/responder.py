@@ -72,6 +72,7 @@ from . import (
     person_requests,
     plan_commit,
     plan_readback,
+    playset_countries,
     playset_text,
     prelook,
     reflexes,
@@ -2219,7 +2220,8 @@ class Responder:
             ledger = getattr(self.perception, "ledger", None) if self.perception is not None else None
             days = [world_news.iso_day(d) for d in (getattr(ledger, "day", ""), self.world_news.day,
                                                      self._now_date())]
-            return self.world_news.asked_about(text, max(days) or None)
+            asked = self.world_news.asked_about(text, max(days) or None)
+            return "\n".join(t for t in (playset_countries.several(text), asked) if t)
         except Exception as exc:  # noqa: BLE001 - the news is a help, never a blocker
             self._log(f"responder {self.tag}: asked about: {type(exc).__name__}: {exc}")
             return ""
@@ -2588,7 +2590,7 @@ class Responder:
         said = " ".join(texts)
         named = set(chat_facts.named_tags(said, self.tag))
         if re.search(r"\b(?:us|u\.s\.?|states)\b", said, re.I):
-            named.add("USA")
+            named |= set(chat_facts.named_tags("america", self.tag))
         # Only a line that names a country can be told apart: "hey" or "you there?" beside a
         # question is answered by the answer to it (PR #411 review).
         # A line to everyone names the countries it asks, not only its subject (#627).
@@ -2667,7 +2669,9 @@ class Responder:
             hit = sorted(fronts, key=lambda w: -(w.enemy_divisions or 0))[:1]
         if not hit:
             return ""
-        names = {t: w for w, ts in chat_facts.mentions(text) for t in ts}
+        # a word for several countries is no name for one of them (#1161)
+        names = {t: w for w, ts in chat_facts.mentions(text) for t in ts
+                 if len(ts) == 1 or not playset_text.current().conversion}
         try:
             game_names = self._tag_names() if callable(getattr(self, "_tag_names", None)) else {}
             game_names = game_names if isinstance(game_names, dict) else {}

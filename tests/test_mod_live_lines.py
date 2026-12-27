@@ -150,7 +150,8 @@ def test_state_and_div_lines_carry_exactly_these_fields():
                       # the top bar's nuclear bombs (#818)
                       "nukes"]]
     div = log_fields(text(DIVISIONS), "div")
-    assert div == [["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont"]]
+    assert div == [["tag", "state", "ctl", "own", "own_weak", "foe", "foe_weak", "owner", "core", "cont",
+                    "bfoe", "bsum", "bcap"]]
     # the war line is unchanged: no new numbers about other countries (fog)
     assert log_fields(text(TELEMETRY), "war") == [["tag", "enemy", "divs", "border", "surr"]]
     # still one every_state loop in the front effect
@@ -292,7 +293,10 @@ def test_logtail_reads_the_extended_div_line(tmp_path):
     adapter, state = _state(BASE + [
         "LLMB|v5|div|tag=GER|state=242|ctl=GER|own=12|own_weak=1|foe=4|foe_weak=0|owner=SOV|core=0|cont=1",
         "LLMB|v5|divend|tag=GER|n=1"], tmp_path, "d.log")
-    assert [(f["state"], f["own"], f["foe"]) for f in state["state_forces"]] == [(242, 12, 4)]
+    # #1150: a state of ours (even partly held by another) keeps its count: the enemy there
+    # stands in or next to our provinces
+    assert [(f["state"], f["own"], f["foe"], f["foe_basis"]) for f in state["state_forces"]] == [
+        (242, 12, 4, "exact")]
 
 
 def test_fronts_known_after_a_complete_divend_run(tmp_path):

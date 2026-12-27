@@ -124,7 +124,7 @@ def test_1159_a_conversion_is_told_none_of_the_vanilla_facts(conversion, tmp_pat
             if any(f in text for f in VANILLA_FACTS)} == {}
     # what the engine and the order do is still said
     assert "limited peace conference. The one shortcut" in texts["system chat"]
-    assert "This order takes 100 political power" in texts["orders.md"]
+    assert "an embargo costs 50 political power, scaled by your" in texts["orders.md"]
     assert "3 months" in texts["system chat"] and "at least 50%" in texts["system chat"]
 
 
@@ -224,7 +224,7 @@ def test_1159_kaiserredux(tmp_path):
     texts = _texts(playset, tmp_path)
     assert _found(texts) == set()
     fitter = playset_text.current()
-    assert fitter.conversion and fitter.changed == {"EMBARGO_COST": "50", "EMBARGO_THREAT_THRESHOLD": "-1"}
+    assert fitter.conversion and fitter.changed["EMBARGO_COST"] == "50"
     assert baked.start_text("1936") == "starting 1 January 1936"
     base = set(re.findall(r"^\s*([A-Z][A-Z0-9]{2})\s*=", "".join(
         p.read_text(encoding="utf-8-sig") for p in (GAME / "common/country_tags").glob("*.txt")), re.M))

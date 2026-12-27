@@ -840,24 +840,56 @@ class LiveSight:
             hour = None
         return foe_sight.current(self.tag, hour)
 
-    def _foe(self, f: dict, sid, out: dict, key: str = "enemy") -> None:
-        """``out[key]``: the enemy count a player sees in the state (#840), with a note when it was
-        capped, or when no reading could gate it."""
+    def _foe(self, f: dict, sid, out: dict, key: str = "enemy") -> int | None:
+        """``out[key]``: the enemy count a player sees in the state (#840, #1150): exact only
+        where every province is in sight, else the last fresh save read's enemies next to our
+        lines, else the intel range for the controller, else presence only. Returns the number
+        the caller may use (1 for presence), never the mod's whole-state count."""
+        from . import fog
         from .micro import foe_sight
 
         foe = _num(f.get("foe"))
         if foe is None or sid is None:
             out[key] = foe
-            return
-        count, gated = foe_sight.gate(sid, f.get("ctl"), _num(f.get("own")) or 0,
-                                      _num(f.get("ally")) or 0, foe, getattr(self, "_reading", None))
-        out[key] = count
-        if not gated:
-            out[f"{key}_note"] = ("the whole state's count: not narrowed to the provinces you can "
-                                  "see (no save read in the last 3 game days)")
-        elif count < foe:
-            out[f"{key}_note"] = ("only the divisions in provinces you can see: next to provinces "
-                                  "you hold or stand in, as of the last save read")
+            return foe
+        ctl = str(f.get("ctl") or "").upper()
+        intel = None
+        try:
+            intel = (self.intel() or {}).get(ctl) if hasattr(self, "intel") else None
+        except Exception:  # noqa: BLE001 - no ledger: the intel step is skipped
+            intel = None
+        got = foe_sight.fog_count(int(sid), ctl, int(foe), getattr(self, "_reading", None),
+                                  me=self.tag, cont=_num(f.get("cont")), intel=intel,
+                                  seed=fog.seed_date(self.tag, ""),
+                                  border=foe_sight.border_fields(f))
+        if got.basis == "exact":
+            out[key] = got.count
+        elif got.basis == "seen":
+            out[key] = got.count
+            out[f"{key}_note"] = ("only the enemy divisions in provinces you can see: next to "
+                                  "provinces you hold or stand in, as of the last save read")
+        else:
+            out[key] = got.shown
+        return got.count
+
+    def _neutral(self, f: dict, sid) -> int | str | None:
+        """Divisions of countries not at war with us (``other``): the same whole-state count as
+        ``foe``, so the same sight rule (#1150), without the intel step."""
+        other = _num(f.get("other"))
+        if other is None or sid is None:
+            return other
+        from .micro import foe_sight
+
+        reading = getattr(self, "_reading", None)
+        ctl = str(f.get("ctl") or "").upper()
+        if (ctl == self.tag and _num(f.get("cont")) == 0) or (
+                reading is not None and int(sid) in reading.full):
+            return other
+        if reading is not None:
+            foes = foe_sight.enemies_of(self.tag) or frozenset()
+            by = reading.seen_by.get(int(sid), {})
+            return min(other, sum(n for t, n in by.items() if t.upper() not in foes))
+        return foe_sight.NONE_SEEN if other == 0 else "present (how many is not visible from here)"
 
     def _state_row(self, f: dict) -> dict:
         sid = _num(f.get("state"))
@@ -878,11 +910,15 @@ class LiveSight:
             divs["yours_low_org"] = org
         seen = _num(f.get("vis")) == 1
         if seen:
-            self._foe(f, sid, divs)
+            shown = self._foe(f, sid, divs)
             foe_weak = _num(f.get("foe_weak"))
+            if isinstance(divs.get("enemy"), str):
+                foe_weak = None                     # no count, so no weak count either (#1150)
+            elif foe_weak is not None and shown is not None:
+                foe_weak = min(foe_weak, shown)
             divs["enemy_weak"] = foe_weak if foe_weak is not None and foe_weak >= 0 else \
                 "unknown (no contact: no division of yours or an ally's in the state)"
-            divs["neutral"] = _num(f.get("other"))
+            divs["neutral"] = self._neutral(f, sid)
         else:
             divs["enemy"] = divs["neutral"] = ("unseen: no eyes there (not held by you or an ally, "
                                                "not next to such a state, none of your divisions in it)")
@@ -950,12 +986,14 @@ class LiveSight:
             sid = _num(f.get("state"))
             row = {"state": sid, "controller": f.get("ctl"), "owner": f.get("owner"),
                    "yours": _num(f.get("own")), "yours_weak": _num(f.get("own_weak"))}
-            self._foe(f, sid, row)
+            shown = self._foe(f, sid, row)
             name = self._name(sid)
             if name:
                 row["name"] = name
-            if _num(f.get("own")):
-                row["enemy_weak"] = _num(f.get("foe_weak"))
+            if _num(f.get("own")) and not isinstance(row.get("enemy"), str):
+                weak = _num(f.get("foe_weak"))
+                row["enemy_weak"] = min(weak, shown) if weak is not None and shown is not None \
+                    else weak
             if _num(f.get("cont")) == 1:
                 row["contested"] = True
             rows.append(row)

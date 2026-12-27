@@ -505,10 +505,13 @@ def _contact_ended(state: GameState, previous: GameState) -> str | None:
     war goes on): the fighting there stopped."""
     if state.state_forces is None or not previous.state_forces:
         return None
-    if any(f.own and f.foe for f in state.state_forces):
+    from ..micro.foe_sight import present
+
+    # #1150: a count no one can see (None) is contact still, never "the fighting stopped"
+    if any(f.own and present(f) for f in state.state_forces):
         return None
     for f in previous.state_forces:
-        if f.own and f.foe:
+        if f.own and present(f):
             return str(f.name or f.state)
     return None
 
