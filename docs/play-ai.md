@@ -135,10 +135,14 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   default with `--no-person`. If you watch a `--no-person` game and want the speed buttons to
   yourself, say `--clock player` (or set `HOI4_CLOCK_OWNER=player`): then nothing is held and the
   countries get no clock tool.
-- `--clock-hold pause` pauses the game while a country decides and runs it at speed 1 while its
-  orders are delivered; `slow` keeps it at speed 1 throughout; `off` holds nothing, and only
-  leaves the countries their `game_clock` tool.
-- `--clock-hold urgent` (the default) is for a game that runs at speed 5
+- `--pause` (older name `--clock-hold`, or `pause=` in `--control`) says who may pause the game
+  ([control-levels.md](control-levels.md#pausing-one-setting-854), #854). `auto`, the default,
+  holds nothing and gives the countries no clock tool when a person plays in the game (a `--me`
+  tag, even with `--clock harness`), and is `urgent` in an unattended run. `all` (or `pause`)
+  pauses the game while a country decides and runs it at speed 1 while its orders are delivered;
+  `slow` keeps it at speed 1 throughout; `off` holds nothing and leaves the countries only the
+  speed; `own` is `urgent` for alerts about the country itself only.
+- `--pause urgent` (the unattended default) is for a game that runs at speed 5
   ([speed5.md](speed5.md), #647). Only
   a planning turn that an urgent alert woke (war declared on or by the country, a capitulation on
   its side, a landing, a core state lost, enemy divisions in an empty sector) pauses the game,
