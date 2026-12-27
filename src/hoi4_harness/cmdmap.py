@@ -794,6 +794,73 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_event(img, data, name, lay, cls)
         elif lay.get("mode") == "action":
             out += _check_actions(img, data, name, lay, opnew)
+        elif lay.get("mode") == "raid":
+            out += _check_raid(img, name, lay, cls, text, tva)
+    return out
+
+
+#: The raid type's lookup in the create command's Read slot: ``mov rbp, [rip+table]`` and, within
+#: 0x60 bytes, ``mov edx, [rsp+0x78]; mov rcx, rbp; call lookup`` (#1022).
+_RAID_TYPE_READ = re.compile(rb"\x48\x8b\x2d(....)", re.S)
+_RAID_TYPE_CALL = re.compile(rb"\x48\x8b\xcd\xe8(....)", re.S)
+#: A building descriptor's constructor: ``lea rax, [rip+vtable]; mov dword [rcx+8], -1;
+#: mov [rcx], rax; mov rax, rcx; mov qword [rcx+0xc], undefined; ret``.
+_BUILDING_INIT = re.compile(rb"\x48\x8d\x05....\xc7\x41\x08\xff\xff\xff\xff\x48\x89\x01\x48\x8b\xc1"
+                            rb"\x48\xc7\x41\x0c....\xc3", re.S)
+
+
+def _check_raid(img: Image, name: str, lay: dict, cls: dict, text: bytes, tva: int) -> list[str]:
+    """A ``raid`` layout (#1022): the raid type table and its lookup are the ones the class's Read
+    slot (vtable +0xb8) uses; the building descriptor's constructor has its shape and its resolver
+    calls the template lookup the descriptor's own code calls; the state array is read at the
+    offsets given (``cmp eax, [rbx+count]; jge; movsxd rcx, eax; mov rax, [rbx+array]``); the
+    province getters are the slots given of the object at game+8."""
+    res = lay.get("resolve") or {}
+    out: list[str] = []
+    slots = _slots(img, cls["vtable"])
+    if len(slots) <= 23:
+        return [f"{name}: its vtable has no Read slot"]
+    read = slots[23]
+    o = img.off(read)
+    body = img.data[o:o + 0x200] if o is not None else b""
+    table = lookup = None
+    for m in _RAID_TYPE_READ.finditer(body):
+        call = _RAID_TYPE_CALL.search(body, m.end(), m.end() + 0x60)
+        if call is None:
+            continue
+        table = read + m.end() + struct.unpack("<i", m.group(1))[0]
+        lookup = read + call.end() + struct.unpack("<i", call.group(1))[0]
+        break
+    if table is None:
+        out.append(f"{name}: its Read slot ({read:#x}) does not look a raid type up as read")
+    else:
+        if table != int(res.get("type_table_rva", "0x0"), 16):
+            out.append(f"{name}: type_table_rva {res.get('type_table_rva')} is not the table its "
+                       f"Read slot uses ({table:#x})")
+        if lookup != int(res.get("type_lookup_rva", "0x0"), 16):
+            out.append(f"{name}: type_lookup_rva {res.get('type_lookup_rva')} is not the lookup its "
+                       f"Read slot calls ({lookup:#x})")
+    init = int(res.get("building_init_rva", "0x0"), 16)
+    o = img.off(init)
+    if o is None or not _BUILDING_INIT.match(img.data, o):
+        out.append(f"{name}: building_init_rva {init:#x} is not a building descriptor's constructor")
+    resolve = int(res.get("building_resolve_rva", "0x0"), 16)
+    o = img.off(resolve)
+    head = img.data[o:o + 0x40] if o is not None else b""
+    calls = [resolve + i + 5 + struct.unpack_from("<i", head, i + 1)[0]
+             for i in range(len(head) - 5) if head[i] == 0xE8]
+    if init + 0x20 not in calls:
+        out.append(f"{name}: building_resolve_rva {resolve:#x} does not call the descriptor's "
+                   f"template lookup ({init + 0x20:#x})")
+    arr = int(res.get("state_array_offset", "0x0"), 16)
+    cnt = int(res.get("state_count_offset", "0x0"), 16)
+    if re.search(re.escape(b"\x3b\x83" + struct.pack("<I", cnt)) + b"\\x7d.\\x48\\x63\\xc8\\x48\\x8b\\x83"
+                 + re.escape(struct.pack("<I", arr)), text, re.S) is None:
+        out.append(f"{name}: no state lookup reads game+{arr:#x} below game+{cnt:#x}")
+    for key, slot in (("target_province_slot", res.get("target_province_slot")),
+                      ("source_province_slot", res.get("source_province_slot"))):
+        if slot not in (0, 1):
+            out.append(f"{name}: {key} {slot!r} is not one of the province getter's two slots")
     return out
 
 
