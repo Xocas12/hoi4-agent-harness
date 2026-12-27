@@ -328,6 +328,11 @@ class LiveRules:
         self._all_stale_from: int | None = None
         self.asked: dict[str, int] = {}             # item -> hour its probe was queued
         self.probes_by_day: dict[int, int] = {}
+        #: ``() -> None`` called (outside the lock) when the lines reach a new game day: the
+        #: responder judges on a thread of its own then, so a held rule is probed and fired while a
+        #: long tick (a model call, a chat turn) holds the tick's own pass up (#906)
+        self.on_day: Callable[[], None] | None = None
+        self._day_seen: int | None = None
         self.fired: list[tuple[str, int | None]] = []
         self._load()
 
@@ -438,10 +443,15 @@ class LiveRules:
         and ctl states the batch carried (no foreign number is read: fog)."""
         from .perception import game_hour
 
+        new_day = False
         with self._lock:
             hour = game_hour(info.get("stamp"))
             if hour is not None:
                 self.facts["hour"] = hour
+                day = hour // 24
+                new_day = self._day_seen is not None and day > self._day_seen
+                if self._day_seen is None or day > self._day_seen:
+                    self._day_seen = day
             for key, value in (info.get("numbers") or {}).items():
                 if key in ("pp", "stab", "ws"):
                     self.facts[key] = value
@@ -458,6 +468,11 @@ class LiveRules:
                 self._all_stale_from = now
             for state in info.get("ctl") or ():
                 self.stale_from[f"controls_state:{int(state)}"] = now
+        if new_day and self.on_day is not None:
+            try:
+                self.on_day()
+            except Exception as exc:  # noqa: BLE001 - the lines go on whatever the judge does
+                self._log(f"live rules {self.tag}: new day: {type(exc).__name__}: {exc}")
 
     def answer(self, item: str, ok: int) -> None:
         """op 25's ack: ok=1 true, ok=2 false (ok=0: the game did not know it: no answer)."""
