@@ -4097,6 +4097,10 @@ class Responder:
             from . import facility_watch
 
             out += facility_watch.detect_lines(lines, self.tag, date)  # facility captured (B34)
+            # gap rows
+            from . import focus_external
+
+            out += focus_external.detect(self, lines, date)    # a focus completed for us (B33)
             from . import doctrine_watch
 
             out += doctrine_watch.detect(self, lines, date)    # mastery rewards, milestones (B32)
