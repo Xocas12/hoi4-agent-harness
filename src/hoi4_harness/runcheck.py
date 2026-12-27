@@ -201,8 +201,27 @@ def check_run(run_dir: Path, results: list[dict] | None = None) -> list[Finding]
     return out
 
 
-def render(run_dir: Path, found: list[Finding]) -> str:
+def not_run(run_dir: Path, results: list[dict] | None = None) -> list[str]:
+    """The checks that had nothing to read in ``run_dir`` (#895), one line each: a folder with
+    none of their inputs must not read as a clean bill."""
+    run_dir = Path(run_dir)
+    out = []
+    if not (run_dir / "transcript.jsonl").exists():
+        out.append("refused again, repeated call, order flips, standing check: not run (no "
+                   "transcript.jsonl here; a campaign or bench run folder has one, a play-ai "
+                   "session folder does not)")
+    row = next((r for r in results or () if f"{r.get('key')}-{r.get('arm')}-{r.get('rep')}"
+                == run_dir.name), None)
+    if row is None:
+        out.append("manpower unspent, against the AI: not run (no bench result for this folder)")
+    return out
+
+
+def render(run_dir: Path, found: list[Finding], skipped: list[str] | None = None) -> str:
     head = [f"# Checks of {Path(run_dir).name}", "",
             "Patterns found by script (runcheck.py), heaviest first. Each needs a fix in the harness, "
             "the guidance or the model's brief before the next round, or a reason it does not.", ""]
-    return "\n".join(head + ([f.line() for f in found] or ["- nothing found"])) + "\n"
+    body = [f.line() for f in found] or ["- nothing found"]
+    if skipped:
+        body += ["", "Checks that could not run:"] + [f"- {line}" for line in skipped]
+    return "\n".join(head + body) + "\n"

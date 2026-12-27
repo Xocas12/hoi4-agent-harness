@@ -687,9 +687,12 @@ def cmd_run_check(args: argparse.Namespace) -> int:
     from . import runcheck as RC
 
     run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        print(f"run-check: {run_dir} is not a folder", file=sys.stderr)     # #895
+        return 1
     results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
     found = RC.check_run(run_dir, results)
-    text = RC.render(run_dir, found)
+    text = RC.render(run_dir, found, RC.not_run(run_dir, results))
     (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
