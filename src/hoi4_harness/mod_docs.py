@@ -43,6 +43,13 @@ PROBED_ON_ACTIONS = {
                                 "llm_bridge_world_on_actions.txt logs `probe|k=on_become_faction_member` "
                                 "to learn whether it fires for joins by add_to_faction",
 }
+#: on_actions missing from common/on_actions/_documentation.md that vanilla's own on_actions files
+#: hook, with the scopes their comments give: the engine fires them.
+VANILLA_ON_ACTIONS = {
+    "on_call_allies": "vanilla common/on_actions/12_wuw_on_actions.txt:1862 and "
+                      "16_taog_on_actions.txt:1008 (ROOT the caller, FROM the country that joined); "
+                      "llm_bridge_world_on_actions.txt logs evt kind 61 from it (#844)",
+}
 #: Scope keywords (script_concept_documentation.md, "Supported Targets" lines of every entry).
 SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCCUPIED"}
 #: Parameters of loop effects (effects_documentation.md:4313 for_loop_effect, :8585 while_loop_effect).
@@ -200,7 +207,8 @@ class Checker:
                 for on, _, body in value:
                     if on is None:
                         continue
-                    if not self.known(on) and on not in PROBED_ON_ACTIONS:
+                    if not self.known(on) and on not in PROBED_ON_ACTIONS \
+                            and on not in VANILLA_ON_ACTIONS:
                         self.missing.append((rel, on, "on_actions"))
                     for part, _, inner in body if isinstance(body, list) else []:
                         if part in ("effect", "trigger") and isinstance(inner, list):
