@@ -212,7 +212,10 @@ PRESETS: dict[str, dict[str, str]] = {
     # every domain at the most it can take, unit micro included
     "commander": {name: d.levels[-1] for name, d in DOMAINS.items()},
 }
-DEFAULT_PRESET = "standard"
+#: the LLM controls everything unless told otherwise (#814)
+DEFAULT_PRESET = "commander"
+#: what --decide / --command-route alone apply over (play-ai before profiles)
+LEGACY_PRESET = "standard"
 
 #: --decide kinds (decisions.KINDS) -> domain
 DECIDE_KINDS = {"focus": "focus", "events": "events", "diplomacy": "diplomacy",
@@ -529,8 +532,14 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             preset, pairs = base.preset, [*base.levels.items(), *pairs]
         profile = build(preset, pairs, base.unproven if base else (),
                         base.unpaired if base else False, nohold=base.nohold if base else False)
+    elif base is not None:
+        profile = base
+    elif decide or command_route or environ.get(decisions.ENV):
+        # the old --decide / --command-route flags describe play-ai before profiles: they apply
+        # over ``standard``, as they always did, not over the commander default (#814)
+        profile = build(LEGACY_PRESET)
     else:
-        profile = base or build()
+        profile = build()
     levels = dict(profile.levels)
     if decide is None and not (control_file or spec):
         decide = environ.get(decisions.ENV)
