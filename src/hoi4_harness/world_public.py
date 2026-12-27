@@ -1273,6 +1273,10 @@ PREWARM = (("focus", None), ("spirits", None), ("public", None), ("event", None)
            ("economy", None), ("fronts", None))
 
 
+#: Held while a watch decodes its save's bytes (WorldWatch.save_text).
+_DECODING = threading.Lock()
+
+
 class WorldWatch:
     """Rereads the newest save in a thread whenever the game writes one.
 
@@ -1404,10 +1408,24 @@ class WorldWatch:
             return save_text(path) if path is not None else ""
         if decoded is not None and decoded[0] == data[0]:
             return decoded[1]
-        text = data[1].decode("utf-8", errors="replace")
-        with self._lock:
-            if self._data is not None and self._data[0] == data[0]:
-                self._decoded = (data[0], text)
+        with _DECODING:                      # two looks at once: one decode, one text object
+            with self._lock:
+                decoded = self._decoded
+            if decoded is not None and decoded[0] == data[0]:
+                return decoded[1]
+            try:
+                from .adapters import saveindex
+
+                text = data[1].decode("utf-8")
+                # #637: the views and pages that scan this text look blocks and lines up in
+                # the index of the bytes it came from (one character per UTF-8 sequence, CRLF
+                # kept)
+                saveindex.adopt(text, data[1], crlf=False, multibyte=True)
+            except UnicodeDecodeError:
+                text = data[1].decode("utf-8", errors="replace")
+            with self._lock:
+                if self._data is not None and self._data[0] == data[0]:
+                    self._decoded = (data[0], text)
         return text
 
     # -- the screens ---------------------------------------------------------------------------

@@ -133,6 +133,15 @@ def read_text(path: Path) -> str:
     return text
 
 
+def unix_text(text: str) -> str:
+    """``text`` with every CRLF made LF. When ``text`` is the copy of a save the plugin views
+    decode (world_public.WorldWatch.save_text keeps the CRLFs the game writes) and this process
+    also holds read_text's text of the same bytes, that one is returned: the same string
+    without a second 75 MB copy, and with the index and the memos it already has (#637)."""
+    twin = saveindex.sibling(text, crlf=True)
+    return twin if twin is not None else text.replace("\r\n", "\n")
+
+
 #: Indexes of one save's text that several readers ask for (top_level_spans, the column-0
 #: blocks, the countries' offsets): kept for the last text seen, by identity, since every reader
 #: of a save shares one decoded text (read_text). #637: in one tree build the countries'

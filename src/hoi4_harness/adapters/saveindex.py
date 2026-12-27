@@ -34,18 +34,16 @@ UNSURE = object()
 _QUOTE, _OPEN, _CLOSE, _HASH, _CR, _LF = 0x22, 0x7B, 0x7D, 0x23, 0x0D, 0x0A
 
 
-def _table(crlf: bool, multibyte: bool) -> bytes:
-    """1 for every byte the pass looks at: quotes, braces, ``#``, line feeds, and the bytes
-    the decoded text does not have (the CR of a CRLF, UTF-8 continuation bytes)."""
-    marked = {_QUOTE, _OPEN, _CLOSE, _HASH, _LF}
-    if crlf:
-        marked.add(_CR)
+def _table(multibyte: bool) -> bytes:
+    """1 for every byte the pass looks at: quotes, braces, ``#``, line feeds, and the bytes a
+    decoded text may not have (the CR of a CRLF, UTF-8 continuation bytes)."""
+    marked = {_QUOTE, _OPEN, _CLOSE, _HASH, _LF, _CR}
     if multibyte:
         marked.update(range(0x80, 0xC0))
     return bytes(1 if c in marked else 0 for c in range(256))
 
 
-_TABLES = {(crlf, multi): _table(crlf, multi) for crlf in (False, True) for multi in (False, True)}
+_TABLES = {multi: _table(multi) for multi in (False, True)}
 
 
 def _below(array, value: int) -> int:
@@ -59,6 +57,17 @@ def _below(array, value: int) -> int:
     return int(array.searchsorted(np.int32(value)))
 
 
+def _before(marks, at):
+    """For each of the sorted offsets ``at``, how many of the sorted offsets ``marks`` lie
+    before it (a mark at the offset itself, the CR an empty line starts with, is not before
+    it). Counted from the marks' side: they are the fewer (a save's CRLFs, its non-ASCII
+    characters), and a search per brace or per line of the save is what made this slow."""
+    if not marks.size:
+        return 0
+    steps = np.bincount(at.searchsorted(marks, side="right"), minlength=at.size + 1)[:at.size]
+    return np.cumsum(steps, dtype=np.int32)
+
+
 class Index:
     """Every brace outside a string, in order.
 
@@ -70,7 +79,8 @@ class Index:
     text, of each line's first character (lines())."""
 
     __slots__ = ("pos", "raw", "mate", "opens", "level", "quotes", "count", "line_raw",
-                 "line_text", "source", "_lines")
+                 "line_text", "source", "_lines", "origin", "crlf", "multibyte", "quote_raw",
+                 "returns", "continued", "_twin")
 
     def __init__(self, pos, raw, mate, opens, level, quotes, line_raw, line_text, source):
         self.pos, self.raw, self.mate, self.opens = pos, raw, mate, opens
@@ -78,6 +88,38 @@ class Index:
         self.count = int(pos.size)
         self.line_raw, self.line_text, self.source = line_raw, line_text, source
         self._lines: dict = {}
+        #: The bytes this is the index of, and which text of them ``pos``, ``quotes`` and
+        #: ``line_text`` are offsets in: the one with every CRLF made LF (``crlf``), decoded as
+        #: UTF-8 (``multibyte``).
+        self.origin, self.crlf, self.multibyte = None, False, True
+        #: For twin(): the byte offsets of every quote, of every CR that a line feed follows,
+        #: and of every UTF-8 continuation byte.
+        self.quote_raw = self.returns = self.continued = None
+        self._twin: Index | None = None
+
+    def twin(self, crlf: bool) -> Index:
+        """The index of the other text of the same bytes: the one that kept its CRLFs
+        (``crlf=False``) or the one that had them made LF. The braces, their mates and the
+        lines are shared; only the text offsets are worked out again, from the byte offsets
+        (a few hundredths of a second where a second pass over a 75 MB save is one or two)."""
+        crlf = bool(crlf)
+        if crlf == self.crlf:
+            return self
+        held = self._twin
+        if held is None:
+            def in_text(raw):
+                less = _before(self.continued, raw) if self.multibyte else 0
+                if crlf:
+                    less = less + _before(self.returns, raw)
+                return (raw - less).astype(np.int32)
+
+            held = Index(in_text(self.raw), self.raw, self.mate, self.opens, self.level,
+                         in_text(self.quote_raw), self.line_raw, in_text(self.line_raw), self.source)
+            held.origin, held.crlf, held.multibyte = self.origin, crlf, self.multibyte
+            held.quote_raw, held.returns, held.continued = self.quote_raw, self.returns, self.continued
+            held._twin = self
+            self._twin = held
+        return held
 
     def lines(self, indent: str = ""):
         """The text offset of every line that begins with exactly ``indent`` (tabs, spaces)
@@ -149,7 +191,8 @@ def build(data: bytes, *, crlf: bool = False, multibyte: bool = True) -> Index |
     global BUILDS
     if np is None or not ENABLED or len(data) >= 2**31 - 2 or b"\\" in data:
         return None
-    marks = np.frombuffer(data.translate(_TABLES[bool(crlf), bool(multibyte)]), dtype=np.bool_)
+    crlf, multibyte = bool(crlf), bool(multibyte)
+    marks = np.frombuffer(data.translate(_TABLES[multibyte]), dtype=np.bool_)
     at = np.flatnonzero(marks)
     del marks
     source = np.frombuffer(data, dtype=np.uint8)
@@ -173,18 +216,23 @@ def build(data: bytes, *, crlf: bool = False, multibyte: bool = True) -> Index |
     text_at = where
     line_raw = feeds.astype(np.int32) + 1
     line_text = line_raw
+    # What a decoded text lacks: the CR of every CRLF when they were made LF, and every UTF-8
+    # continuation byte (one character per sequence).
+    carriage = np.flatnonzero(kind == _CR)
+    after = at[carriage] + 1
+    inside_data = after < len(data)
+    followed = np.zeros(carriage.size, dtype=np.bool_)
+    followed[inside_data] = source[after[inside_data]] == _LF
+    paired_at = carriage[followed]                          # among the marked bytes
+    returns = where[paired_at]
+    gone = (kind & 0xC0) == 0x80 if multibyte else np.zeros(at.size, dtype=np.bool_)
+    continued = where[gone]
     if crlf or multibyte:
-        gone = (kind & 0xC0) == 0x80 if multibyte else np.zeros(at.size, dtype=np.bool_)
         lost = None                                         # bytes the text lacks, before each line
-        if multibyte and bool(gone.any()):
-            lost = at[gone].searchsorted(feeds).astype(np.int32)
+        if multibyte and continued.size:
+            lost = _before(continued, line_raw)
         if crlf:
-            returns = np.flatnonzero(kind == _CR)
-            after = at[returns] + 1
-            inside_data = after < len(data)
-            followed = np.zeros(returns.size, dtype=np.bool_)
-            followed[inside_data] = source[after[inside_data]] == _LF
-            gone[returns[followed]] = True
+            gone[paired_at] = True
             # a CR the text lacks sits right before its line feed
             paired = source[np.maximum(feeds - 1, 0)] == _CR
             if feeds.size and int(feeds[0]) == 0:
@@ -206,98 +254,137 @@ def build(data: bytes, *, crlf: bool = False, multibyte: bool = True) -> Index |
     mate[order[1::2]] = order[0::2]
     BUILDS += 1
     first = np.zeros(1, dtype=np.int32)                    # the first line starts the text
-    return Index(text_at[brace], where[brace], mate, opens, level, text_at[quote],
-                 np.concatenate((first, line_raw)), np.concatenate((first, line_text)), source)
+    index = Index(text_at[brace], where[brace], mate, opens, level, text_at[quote],
+                  np.concatenate((first, line_raw)), np.concatenate((first, line_text)), source)
+    index.origin, index.crlf, index.multibyte = data, crlf, multibyte
+    index.quote_raw, index.returns, index.continued = where[quote], returns, continued
+    return index
 
 
 # --- which text has which index -----------------------------------------------------------------
 #
-# The two newest texts are kept, by identity, with their index (or the recipe for one): the save
-# the own-country readers decode (savegame.read_text) and the copy the plugin views decode
-# (world_public.WorldWatch.save_text) alternate in a live game, and rebuilding at every switch
-# would cost more than the index saves.
+# Only a text a save reader decoded has one (adopt): savegame.read_text's, and the copy the
+# plugin views decode (world_public.WorldWatch.save_text). The two alternate in a live game, so
+# the two newest are kept, by identity; they come from the same bytes, so the second is the
+# first one's twin and no second pass. Any other text (a caller that read the file itself, a
+# game file, a test's string) has no index and is scanned as before: building one for a text
+# that is looked at once would cost a pass over the whole save and push a kept one out.
 
-_HELD: list[list] = []          # [text, index or None, recipe or None], newest last
+
+class _Held:
+    """One adopted text: the bytes it was decoded from and how, and its index once built."""
+
+    __slots__ = ("text", "data", "crlf", "multibyte", "index", "built")
+
+    def __init__(self, text, data, crlf, multibyte):
+        self.text, self.data, self.crlf, self.multibyte = text, data, crlf, multibyte
+        self.index: Index | None = None
+        self.built = False
+
+
+_HELD: list[_Held] = []         # newest last
+_BYTES: list[list] = []         # [data, index or None] of_bytes built without a text, newest last
 _LOCK = threading.Lock()
 _KEEP = 2
 
 
-def adopt(text: str, data: bytes, *, crlf: bool, multibyte: bool) -> None:
+def _known(data, multibyte: bool):
+    """An index already built over these very bytes, with this decoding; None when there is
+    none. Called with the lock held."""
+    if data is None:
+        return None
+    for held in _HELD:
+        if held.built and held.data is data and held.index is not None and held.multibyte == multibyte:
+            return held.index
+    for entry in _BYTES:
+        if entry[0] is data and entry[1] is not None and entry[1].multibyte == multibyte:
+            return entry[1]
+    return None
+
+
+def adopt(text: str, data: bytes | None = None, *, crlf: bool = False, multibyte: bool = True) -> None:
     """Note that ``text`` was decoded from ``data``: its index is built from those bytes, when
-    someone first asks for it."""
+    someone first asks for it. Without ``data`` it is built from the text's own UTF-8."""
     if np is None or not ENABLED or len(text) < MIN_SIZE:
         return
     with _LOCK:
-        for entry in _HELD:
-            if entry[0] is text:
+        for held in _HELD:
+            if held.text is text:
                 return
-        for held in _BYTES:                      # the public parse came first: its pass serves
-            if held[0] is data and held[2] == (bool(crlf), bool(multibyte)):
-                _HELD.append([text, held[1], None])
-                break
-        else:
-            _HELD.append([text, None, (data, bool(crlf), bool(multibyte))])
+        _HELD.append(_Held(text, data, bool(crlf), bool(multibyte)))
         del _HELD[:-_KEEP]
 
 
 def of(text: str) -> Index | None:
-    """The index of ``text``, built on the first call; None for a short text, without numpy, or
-    when the text cannot be indexed."""
+    """The index of a text that was adopted, built on the first call; None for any other text,
+    a short one, without numpy, or when the text cannot be indexed."""
     if np is None or not ENABLED or len(text) < MIN_SIZE:
         return None
-    for entry in _HELD:
-        if entry[0] is text and entry[2] is None:
-            return entry[1]
+    for held in _HELD:
+        if held.text is text and held.built:
+            return held.index
     with _LOCK:
         found = None
-        for entry in _HELD:
-            if entry[0] is text:
-                found = entry
+        for held in _HELD:
+            if held.text is text:
+                found = held
                 break
         if found is None:
-            found = [text, None, (None, False, True)]
-            _HELD.append(found)
-            del _HELD[:-_KEEP]
-        if found[2] is not None:                 # built under the lock: two readers, one pass
-            data, crlf, multibyte = found[2]
+            return None
+        if not found.built:                      # built under the lock: two readers, one pass
             try:
-                if data is None:
-                    data = text.encode("utf-8", "surrogatepass")
-                found[1] = build(data, crlf=crlf, multibyte=multibyte)
+                if found.data is None:
+                    found.data = text.encode("utf-8", "surrogatepass")
+                known = _known(found.data, found.multibyte)
+                found.index = (known.twin(found.crlf) if known is not None else
+                               build(found.data, crlf=found.crlf, multibyte=found.multibyte))
             except Exception:  # noqa: BLE001 - no index: the callers scan
-                found[1] = None
-            found[2] = None
-        return found[1]
+                found.index = None
+            found.built = True
+        return found.index
 
 
-_BYTES: list[list] = []         # [data, index or None, (crlf, multibyte)], newest last
+def sibling(text: str, *, crlf: bool) -> str | None:
+    """The other adopted text decoded from the same bytes as ``text``: the one with its CRLFs
+    made LF (``crlf=True``) or the one that kept them. None when this process holds none."""
+    for held in list(_HELD):
+        if held.text is text:
+            if held.crlf == bool(crlf):
+                return text
+            for other in list(_HELD):
+                if (other.data is held.data and held.data is not None and other.crlf == bool(crlf)
+                        and other.multibyte == held.multibyte):
+                    return other.text
+            return None
+    return None
 
 
 def of_bytes(data: bytes) -> Index | None:
     """The index of a save's raw bytes (``raw`` offsets only are meaningful to the caller): the
-    one its decoded text was given when there is one, else built here."""
+    one a text decoded from them has when there is one, else built here."""
     if np is None or not ENABLED or len(data) < MIN_SIZE:
         return None
     with _LOCK:
         for entry in _BYTES:
             if entry[0] is data:
                 return entry[1]
-        for entry in _HELD:
-            if entry[2] is not None and entry[2][0] is data:
-                recipe = entry[2]
+        for held in _HELD:
+            if held.data is data and held.built and held.index is not None:
+                return held.index
+        for held in _HELD:
+            if held.data is data and not held.built:
                 try:
-                    entry[1] = build(data, crlf=recipe[1], multibyte=recipe[2])
+                    held.index = build(data, crlf=held.crlf, multibyte=held.multibyte)
                 except Exception:  # noqa: BLE001
-                    entry[1] = None
-                entry[2] = None
-                _BYTES.append([data, entry[1], (recipe[1], recipe[2])])
-                del _BYTES[:-_KEEP]
-                return entry[1]
+                    held.index = None
+                held.built = True
+                if held.index is not None:
+                    return held.index
         try:
             index = build(data, crlf=True, multibyte=True)
         except Exception:  # noqa: BLE001
             index = None
-        _BYTES.append([data, index, (True, True)])
+        _BYTES.append([data, index])
         del _BYTES[:-_KEEP]
         return index
 

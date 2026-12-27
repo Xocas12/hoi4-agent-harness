@@ -31,7 +31,7 @@ class SaveScan:
     def __init__(self, text: str):
         # The game writes CRLF on Windows; the readers here (and world_full.Characters) match
         # line ends with ``$`` and ``\n``.
-        self.text = text.replace("\r\n", "\n") if "\r\n" in text[:200] else text
+        self.text = sg.unix_text(text) if "\r\n" in text[:200] else text
         self._spans: dict[str, tuple[int, int]] | None = None
         self._order: list[str] = []
         self._chars = None
