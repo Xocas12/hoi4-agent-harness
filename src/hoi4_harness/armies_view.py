@@ -178,6 +178,163 @@ def armies(scan: S.SaveScan, index, tag: str) -> dict:
     return out
 
 
+# --- battle plans without divisions (A68) and the allies' plans (D24) --------------------------
+
+#: Plan kinds the alert counts: a fallback line has no divisions until the army falls back to it
+#: (18 of 18 fallback lines on the 1944-12 rig save had none), a garrison is not a battle plan.
+_ALERT_KINDS = ("front", "offensive", "line")
+
+
+def empty_plans(got: dict) -> list[str]:
+    """The alert strip's "Battle plans without divisions" (``alert_battleplans_with_no_divs``,
+    common/alerts.txt:101): each army's front or offensive with no division scheduled on it."""
+    out = []
+    for army in got.get("armies", []):
+        for plan in army["orders"] if isinstance(army.get("orders"), list) else []:
+            if plan.get("order") in _ALERT_KINDS and not plan.get("divisions_assigned"):
+                where = (f" (provinces {plan['from_to'][0]} -> {plan['from_to'][1]})"
+                         if plan.get("from_to") else "")
+                against = f" against {', '.join(plan['against'])}" if plan.get("against") else ""
+                out.append(f"{army['name']}: {plan['order']}{against}{where}")
+    return out
+
+
+_SCAN_CACHE: dict[int, tuple[str, S.SaveScan]] = {}
+
+
+def _scan_of_text(text: str) -> S.SaveScan:
+    """One scan per save text the detector sees (it compares the previous build with this one)."""
+    got = _SCAN_CACHE.get(id(text))
+    if got is not None and got[0] is text:
+        return got[1]
+    scan = S.SaveScan(text)
+    if len(_SCAN_CACHE) >= 2:
+        _SCAN_CACHE.pop(next(iter(_SCAN_CACHE)))
+    _SCAN_CACHE[id(text)] = (text, scan)
+    return scan
+
+
+def _empty_of(ctx) -> tuple[set[str], str] | None:
+    text = getattr(ctx, "save_text", "") if ctx is not None else ""
+    if not text:
+        return None
+    from .adapters.savegame import save_date
+    from .air_navy import save_date as raw_date
+
+    try:
+        got = armies(_scan_of_text(text), getattr(ctx, "index", None), (ctx.tag or "").upper())
+    except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
+        return None
+    return set(empty_plans(got)), save_date(raw_date(text)) or ""
+
+
+def detect_empty_plans(prev_ctx, ctx) -> list:
+    """A68: a wake when a battle plan without divisions appears in a newer save (the alert icon a
+    player sees on the strip; from the save, so up to a month late)."""
+    from . import alerts
+
+    if prev_ctx is None or ctx is None:
+        return []
+    before, after = _empty_of(prev_ctx), _empty_of(ctx)
+    if before is None or after is None:
+        return []
+    new = sorted(after[0] - before[0])
+    if not new:
+        return []
+    me, date = (ctx.tag or "").upper(), after[1]
+    return [alerts.Alert("battleplans_with_no_divs", alerts.WAKE, me,
+                         "Alert strip: Battle plans without divisions: " + "; ".join(new)
+                         + " (no division is assigned to the plan; look view=armies)", date,
+                         f"battleplans_with_no_divs|{me}|" + "|".join(new))]
+
+
+def _register_detector() -> None:
+    from . import alerts
+
+    alerts.register_detector(detect_empty_plans, "armies_view.detect_empty_plans")
+
+
+_register_detector()
+
+
+#: Plan kinds the allied plans toggle draws: lines and arrows (a garrison is an area order).
+_ALLIED_KINDS = ("front", "offensive", "fallback", "line")
+ALLIED_CAP = 40
+
+
+def _line_states(path: list[int], states_of: dict[str, str]) -> list[str]:
+    out: list[str] = []
+    for province in path:
+        name = states_of.get(str(province))
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def allied_plans(scan: S.SaveScan, index, allies: list[str]) -> dict:
+    """D24: what the map shows with the allied plans toggle on: each faction partner's front
+    lines, offensive arrows and fallback lines, where they run and whom they face. Not their armies'
+    names, commanders or division counts: the toggle draws the lines, nothing else."""
+    from .projects_raids import _province_states
+
+    states_of = _province_states(index)
+    out: dict[str, list[str]] = {}
+    for tag in allies:
+        rows = []
+        got = armies(scan, index, tag)
+        plans = [p for g in got.get("army_groups", []) for p in g.get("plans", [])]
+        plans += [p for a in got.get("armies", []) if isinstance(a.get("orders"), list) for p in a["orders"]]
+        for plan in plans:
+            if plan.get("order") not in _ALLIED_KINDS:
+                continue
+            text = plan["order"]
+            if plan.get("against"):
+                text += " against " + ", ".join(plan["against"])
+            path_states = _line_states([*(plan.get("from_to") or [])], states_of)
+            if plan.get("target_line"):
+                target = _line_states(plan["target_line"], states_of)
+                text += f" towards {', '.join(target)}" if target else (
+                    f" towards provinces {plan['target_line'][0]} -> {plan['target_line'][-1]}")
+            if path_states:
+                text += f"; runs {' -> '.join(path_states)}"
+            elif plan.get("from_to"):
+                text += f"; provinces {plan['from_to'][0]} -> {plan['from_to'][1]}"
+            if plan.get("provinces"):
+                text += f" ({plan['provinces']} provinces)"
+            if text not in rows:
+                rows.append(text)
+        if rows:
+            out[tag] = rows[:ALLIED_CAP]
+    return out
+
+
+@hooks.view("allied_plans", "the map's allied battle plans toggle: your faction partners' front lines, "
+                            "offensive arrows and fallback lines, whom they face and where they run "
+                            "(from the save)")
+def allied_plans_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
+    from .air_navy import sides
+
+    scan = S.of(ctx)
+    if not scan.text:
+        return {"error": "no save has been read yet (the game autosaves monthly)"}
+    me = str(ctx.tag).upper()
+    friends, _foes = sides(ctx.world, me)
+    allies = sorted(friends)
+    if ident:
+        want = ident.strip().upper()
+        if want not in friends:
+            return {"error": f"{want} is not in your faction: the allied plans toggle shows only your "
+                             "faction partners' plans"}
+        allies = [want]
+    if not allies:
+        return {"view": "allied_plans", "country": me, "plans": {},
+                "note": "you have no faction partners: the toggle shows nothing"}
+    return {"view": "allied_plans", "country": me, "plans": allied_plans(scan, ctx.index, allies),
+            "note": "the lines your faction partners' battle plans draw on the map, as of the last save; "
+                    "their armies and divisions are not on this toggle (the map shows their units "
+                    "where you can see them)"}
+
+
 def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     me = me.upper()
     if ident and ident.upper() != me:
@@ -188,6 +345,9 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
         return {"error": OTHER if scan.has_country(ident.upper()) else f"no army named {ident!r}"}
     got = armies(scan, index, me)
     note = got.pop("note", None)
+    empty = empty_plans(got)
+    if empty:
+        got["plans_without_divisions"] = empty
     return {"view": "armies", "country": me, **got,
             "divisions_in_armies": sum(a["divisions"] for a in got["armies"]),
             "note": note or "orders: front (a line facing the countries in 'against'), offensive, fallback, "
