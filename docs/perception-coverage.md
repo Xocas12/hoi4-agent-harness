@@ -75,7 +75,7 @@ run yet.
 | A8 | Idle research slot (`no_research`) | live | wake | `idle_research.py`: the state line's `rslots` against the probe's `research` lines, each game day -> wake with idle and running, and when it clears; the save's INDEX line stays | covered (live check open, #946) |
 | A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX "no national focus selected" | partial: no text test |
 | A10 | Divisions ready to deploy (`deployment_ready`) | save | pull | `training_view.py` | partial |
-| A11 | Production line with no template / equipment (`production_no_template`) | none | none | route exists, not built in round 2: the save's production lines against its division templates and the unit files' equipment needs (`common/units`) | gap (route via the save, not built) |
+| A11 | Production line with no template / equipment (`production_no_template`) | save | push | `production_templates.py`: the save's military lines (equipment type via `equipments`) against the country's division templates' battalions and companies, with each land sub-unit's `need` (common/units) and each type's `archetype` (common/units/equipment) -> header line (hooks.government) in every prompt naming the line and its factories; planes, ships, convoys and trains never count | partial: from the save, up to a month old; a design counts under its chassis' archetype, so a tank destroyer on a chassis a tank template uses is not flagged (#963) |
 | A12 | Licence not paid (`non_payed_license`) | save | pull | `production.py` licences | partial |
 | A13 | New decision available (`decision_new`) | live | push | surface probe news note `surface_page.py:352` | covered |
 | A14 | Decision or mission about to time out (`decision_timeout`) | save | wake | `dlc_page` `mission_due` | partial: monthly |
@@ -91,7 +91,7 @@ run yet.
 | A24 | Volunteers arrive or leave (`volunteer_transfer`) | live | wake | `dlc_page.LINE_KINDS` volunteers_* | covered |
 | A25 | Low manpower (`few_manpower`) | live | wake | live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832): free manpower (`mpf_k`) under 15% of the army in the field (`dep_k`, `MIN_MANPOWER_RATIO`) | covered (the ratio's denominator is a reading of the define; a live check confirms it) |
 | A26 | Raid or operation short of equipment (`timed_activity_low_equipment`) | none | none | no route: no 1.20 trigger or variable reads a timed diplomatic activity's equipment share, and the save field for it is not known | gap (no route, round 2) |
-| A27 | Focus blocked (`blocked_national_focus`) | none | none | route exists, not built: `focus_progress = { focus = X progress > N }` sampled daily for the focus in progress would show a stall; the probe logs only which focus runs. The save shows it monthly (#615 drops a focus whose available fails) | gap (route via the probe, not built) |
+| A27 | Focus blocked (`blocked_national_focus`) | live | wake | `focus_stall.py`: a per-country effect written with the plan (hooks.mod_files, `llmb_<TAG>_focus_progress.txt`) logs the running focus and its progress to the nearest 5% each game day (`focus_progress` ladder) -> wake when one focus stands at one step for 10 game days, with the focus, its progress and since when; cleared when it moves or another focus runs | covered: a focus of more than 200 days could read as stalled; a focus cancelled while stalled leaves no clear line (#964) |
 | A28 | Naval combat under way (`naval_combat`) | save | wake | `navy_page.detect` `naval_battle` | partial: monthly |
 | A29 | Our ships spotted / enemy ships spotted (`is_spotting`) | save | wake | `navy_page` `enemy_fleet_spotted` | partial: monthly |
 | A30 | We can invite a country to the faction (`faction_possible_invite`) | none | none | - | gap |
@@ -106,7 +106,7 @@ run yet.
 | A39 | Exiled units (`exiled_units`) | live | wake | `dlc_page` `exiled` | covered |
 | A40 | Foreign influence: coup staged, party boosted against us (`external_influences`) | live | wake | `country_watch.py`: `is_target_of_coup` daily -> wake | partial: the coup only, not who stages it nor a party boost (no trigger names them), #935 |
 | A41 | Lack of resources (`lack_of_resources`) | live | wake | daily `rs_<r>` (`resource@<r>`); live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) per resource; Factories line "SHORT OF oil -12" | covered |
-| A42 | Diplomatic actions paused (`paused_diplomatic_actions`) | none | none | route exists, not built in round 2: political power at 0 (live) with the relation actions the save lists as running | gap (route via the save, not built) |
+| A42 | Diplomatic actions paused (`paused_diplomatic_actions`) | live | wake | `diplo_paused.py`: the daily state line's `pp` under 1 with the improve-relations actions the newest save lists for the country (`improve_relation={ first=ME second=X }`) -> wake naming the countries and the save's date; cleared when political power is back or no action runs | partial: political power is live, the list of running actions is from the save (no trigger says an improve-relations action runs), so an action started since the save is not named (#965) |
 | A43 | High resistance (`resistance`) | save | wake | `dlc_page` `resistance` | partial: monthly |
 | A44 | Outdated equipment (`outdated_equipment`) | none | none | - | gap |
 | A45 | Not training divisions (`not_training_divisions`) | save | pull | `training_view.py` | partial |
@@ -347,16 +347,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 20 | 36 | 11 | 0 |
+| A Alert strip | 67 | 21 | 38 | 8 | 0 |
 | B Notifications | 30 | 21 | 9 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 22 | 8 | 12 | 2 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
 | G Screens | 49 | 17 | 31 | 1 | 0 |
-| **All** | **225** | **91** | **117** | **17** | **0** |
+| **All** | **225** | **92** | **119** | **14** | **0** |
 
-Sensed at all: 208 of 225. Reaching the model at all: 208. Pushed or waking: 106.
+Sensed at all: 211 of 225. Reaching the model at all: 211. Pushed or waking: 109.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
