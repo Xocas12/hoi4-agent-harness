@@ -15,8 +15,6 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from hoi4_harness import event_steer as E
 from hoi4_harness import gencache, startup_clock
 
