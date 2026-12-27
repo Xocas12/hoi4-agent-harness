@@ -75,7 +75,8 @@ def test_1099_vocab_respects_replace_path(fixture_playset):
     assert vocab.tags == {"GER", "FRA", "RUS", "ENG"}
     assert vocab.ideologies == ("totalist", "syndicalist", "paternal_autocrat")
     assert vocab.regions == {"1", "200"} and vocab.sea == {"200"}
-    assert vocab.faction_ids == {"faction_goal_rule_the_waves", "dismissal_rule_ideology_not_totalist"}
+    assert vocab.faction_ids == {"faction_goal_rule_the_waves", "dismissal_rule_ideology_not_totalist",
+                                 "faction_goal_RUS_restore_1925_borders", "call_to_war_rule_any_country"}
 
 
 def test_1099_generated_files_name_nothing_the_playset_lacks(fixture_playset, vanilla_fixture, tmp_path):
@@ -249,3 +250,27 @@ def test_1099_politics_leaves_call_only_what_the_installed_file_defines(tmp_path
 def test_1099_the_kick_check_names_a_game_rule_only_if_the_playset_has_it(fixture_playset):
     trig = faction_detail.mod_texts(FIX / "game", fixture_playset)[faction_detail.TRIGGERS_FILE]
     assert "has_game_rule = { rule = allow_kick_faction" not in trig
+
+
+def test_1156_a_mods_own_faction_goals_and_rules_are_live(fixture_playset, tmp_path):
+    """Audit: KaiserreduX's own goals (7) and rules (17) were plan-only, the live tables held only
+    the 1.20 ids. The effects file now covers them, and the tables list them after the 1.20 rows."""
+    files = faction_detail.mod_texts(FIX / "game", fixture_playset)
+    eff = files[faction_detail.EFFECTS_FILE]
+    assert "llm_bridge_add_faction_goal_RUS_restore_1925_borders = {" in eff
+    assert "llm_bridge_rule_prefer_call_to_war_rule_any_country = {" in eff
+    assert "has_faction_goal = faction_goal_RUS_restore_1925_borders" in files[faction_detail.TRIGGERS_FILE]
+    (tmp_path / faction_detail.EFFECTS_FILE).parent.mkdir(parents=True)
+    (tmp_path / faction_detail.EFFECTS_FILE).write_text(eff, encoding="utf-8")
+    ops = {op.name: op for op in faction_detail.LIVE_OPS}
+    vanilla_goals = ops["add_faction_goal"].args_schema["goal"]["enum"]
+    assert vanilla_goals == list(faction_detail.GOALS_120)
+    assert ops["set_faction_rule"].args_schema["rule"]["enum"] == list(faction_detail.RULES_120)
+    faction_detail.bind_mod_dir(tmp_path)
+    goals = ops["add_faction_goal"].args_schema["goal"]["enum"]
+    assert goals[:len(vanilla_goals)] == vanilla_goals
+    assert goals[len(vanilla_goals):] == ["faction_goal_RUS_restore_1925_borders"]
+    rules = ops["set_faction_rule"].args_schema["rule"]["enum"]
+    assert rules[len(faction_detail.RULES_120):] == ["call_to_war_rule_any_country",
+                                                     "dismissal_rule_ideology_not_totalist"]
+    assert ops["set_faction_rule"].args_schema["level"]["enum"] == list(faction_detail.RULE_LEVELS)
