@@ -52,6 +52,13 @@ The mod route cannot count. It shifts the AI's allocation, over days. The three 
 the front the flagged state lies on, so a mod-route `move` only means something between two
 fronts: on one front against one enemy the -50 and the +150 land on the same front.
 
+`reinforce` also raises the unit demand of the AI theatre that holds the flagged state, by
+`front_orders.DEMAND_VALUE` (10) divisions (#825, `theatre_distribution_demand_increase`, one
+generated block per state in `llm_bridge_demand.txt`). The AI hands out its divisions per AI
+theatre, at most 25 states each (`NAITheatre` in the defines), so on one long front this
+still separates the destination from the source, where `front_unit_request` cannot. The
+bench measures whether it keeps moved divisions in place: the hold pass's `arrived` count.
+
 A post the live channel does not take (the game's guard, a mod installed before these orders)
 is reported to the model as not in force. The desk keeps no plan rule for it; the model is told
 to give it as `set_front_order` in a rule if it wants the plan to carry it.
