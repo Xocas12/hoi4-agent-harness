@@ -47,7 +47,9 @@ def test_two_processes_never_share_an_id(tmp_path):
     assert len(msgs) == 400
     assert len(set(ids)) == 400 and sorted(ids) == list(range(1, 401))
     assert ids == sorted(ids)                       # appended in id order under the lock
-    assert not (tmp_path / "chat.jsonl.lock").exists()
+    from hoi4_harness import lockfile
+
+    assert not lockfile.held(tmp_path / "chat.jsonl.lock")      # let go (the file stays, #1189)
     print(f"400 posts from 2 processes in {elapsed:.2f} s")
 
 

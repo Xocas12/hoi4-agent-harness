@@ -3,7 +3,7 @@ restarted responder's live install waited 8+ minutes behind it (12-27 rig run)."
 
 from types import SimpleNamespace
 
-from hoi4_harness import baked
+from hoi4_harness import baked, lockfile
 from hoi4_harness import event_steer as E
 from test_event_steer import _answer, _game
 
@@ -13,7 +13,7 @@ def _count_composes_under_lock(monkeypatch, bridge):
     real = E.mod_files
 
     def spy(*args, **kwargs):
-        seen["held" if (bridge / ".llmb_install.lock").exists() else "free"] += 1
+        seen["held" if lockfile.held(bridge / ".llmb_install.lock") else "free"] += 1
         return real(*args, **kwargs)
 
     monkeypatch.setattr(E, "mod_files", spy)
