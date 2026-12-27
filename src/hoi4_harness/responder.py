@@ -1355,6 +1355,9 @@ class Responder:
                             if str(rule.get("id")) == rid:
                                 changed = True
                                 plan_readback.record(rule, orders, results, date)
+                                for order, result in zip(orders, results, strict=False):
+                                    if result.channel == "live" and result.ok and not result.guard:
+                                        plan_readback.clear_refused(rule, order)
                                 if left:
                                     rule["do"] = left
                                     rule.pop("delivered", None)

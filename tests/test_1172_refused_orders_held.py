@@ -123,3 +123,13 @@ def test_1172_the_plan_tool_shows_refusals_and_what_is_held():
     text = tools.ToolHost("ENG", lambda tag, p: {}, plan={"rules": [rule]})._plan({}).text
     assert "refused by the game 2x (last 1936.2.15; HELD, not sent again)" in text
     assert "limited_conscription" in text and "guard said no" in text
+
+
+def test_1172_a_one_shot_order_the_game_takes_clears_its_refusal(tmp_path, monkeypatch):
+    rule = {"id": "once", "when": {"at_war": True}, "do": [LAW], "live": True}
+    r = _setup(tmp_path, monkeypatch, rule)
+    _fire(r, rule, [REFUSED])
+    assert _rule(r, "once")["refused"][0]["times"] == 1
+    _fire(r, rule, [LIVE])                              # (d) re-armed, fired, the game took it
+    assert "refused" not in _rule(r, "once")
+    assert _rule(r, "once")["delivered"] == "live"
