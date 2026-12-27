@@ -472,7 +472,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
 
 def parse(spec: str | Mapping | None) -> Profile:
     """A profile from ``"commander"``, ``"general,micro=command"``, ``"focus=steer"`` (over
-    ``standard``), a mapping (:func:`from_mapping`) or None (``standard``)."""
+    ``commander``, the default), a mapping (:func:`from_mapping`) or None (``commander``, #814)."""
     if spec is None or spec == "":
         return build()
     if isinstance(spec, Mapping):

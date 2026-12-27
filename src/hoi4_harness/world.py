@@ -2059,7 +2059,13 @@ def _research(data: dict, pic: Picture, index) -> dict:
     techs = _tech_costs(index) if index is not None else {}
     year = _date_key(pic.date)[0] if pic.date else None
     rows = []
+    estimated = False
     for item in data.get("researching") or []:
+        if not isinstance(item, dict):
+            # a foreign country's research as its intel shows it (world_full: names only, #865):
+            # what it researches, with no points to estimate from
+            rows.append(item)
+            continue
         row = dict(item)
         spec = techs.get(item.get("technology")) or {}
         try:
@@ -2075,9 +2081,11 @@ def _research(data: dict, pic: Picture, index) -> dict:
             row["days_left_at_base_speed"] = max(0, round(need - points))
             if ahead:
                 row["years_ahead"] = ahead
+        estimated = True
         rows.append(row)
     if rows:
         data["researching"] = rows
+    if estimated:
         data["research_note"] = ("days at base speed (1 point a day); research speed bonuses "
                                  "shorten them")
     focus, progress = data.get("focus_current"), data.get("focus_progress")

@@ -697,9 +697,12 @@ def cmd_run_check(args: argparse.Namespace) -> int:
     from . import runcheck as RC
 
     run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        print(f"run-check: {run_dir} is not a folder", file=sys.stderr)     # #895
+        return 1
     results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
     found = RC.check_run(run_dir, results)
-    text = RC.render(run_dir, found)
+    text = RC.render(run_dir, found, RC.not_run(run_dir, results))
     (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
@@ -766,6 +769,25 @@ def cmd_campaign_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _chat_target_note(chat_path: Path, to: str) -> str | None:
+    """#898: a line when nobody will read the message: no play-ai session beside the chat file,
+    or a tag that is not one of the session's LLM countries."""
+    session = Path(chat_path).parent / "session.json"
+    try:
+        data = json.loads(session.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return (f"note: no play-ai session in {Path(chat_path).parent} (no session.json): nothing "
+                "reads this chat file until one starts there")
+    except (OSError, ValueError):
+        return None
+    ais = [str(t).upper() for t in (data.get("ais") or [])] if isinstance(data, dict) else []
+    target = str(to or "").upper()
+    if ais and target not in ais and target != "GLOBAL":
+        return (f"note: {target} is not an LLM country in this session ({', '.join(ais)}): "
+                "nobody will answer it")
+    return None
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     """``chat``: talk to the LLM countries in a single-player game (#133)."""
     from .chat import ChatLog
@@ -779,6 +801,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
             print(f"chat: {exc}", file=sys.stderr)
             return 1
         print(f"#{sent.id} to {sent.to}: {sent.text}")
+        note = _chat_target_note(log.path, sent.to)
+        if note:
+            print(note)
         if not args.follow:
             return 0
     shown = 0
@@ -1464,6 +1489,31 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
+def _ranged(low: float, high: float, what: str):
+    """An argparse type: a number from ``low`` to ``high``, refused with the range otherwise
+    (#889: pace.from_env drops a value out of range, and the person would never know)."""
+
+    def parse(text: str) -> float:
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"{value:g} is outside {low:g} to {high:g} ({what})")
+        return value
+
+    return parse
+
+
+def _hold_cap_type(text: str) -> float:
+    from .clock import MAX_HOLD_S
+
+    return _ranged(1.0, MAX_HOLD_S, "seconds one hold may last")(text)
+
+
+_hold_share_type = _ranged(0.0, 1.0, "the share of wall time, 0.05 is 5%")
+
+
 def _plan_gather(flag, environ, paced: bool) -> float:
     """The planner's gather in seconds: ``--plan-gather``, else HOI4_PLAN_GATHER_S, else under a
     paced hold the gather the passing soak ran with (#647 d: a paced hold with every wake a turn
@@ -1911,10 +1961,20 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
     me, ais = (args.me or "").upper(), [t.strip().upper() for t in (args.ai or "").split(",") if t.strip()]
-    if args.no_person and ais:
+    if args.no_person and not ais:
+        # #889: nobody plays, so there is no country to ask the person for
+        print("Cannot start: --no-person needs the LLM countries in --ai (e.g. --ai GER,SOV)",
+              file=sys.stderr)
+        return 1
+    if args.no_person:
         me = None
     elif not me or not ais:
-        me, ais = play_session.ask_countries(load_countries(game_dir))
+        try:
+            me, ais = play_session.ask_countries(load_countries(game_dir))
+        except EOFError:
+            print("Cannot start: no countries given and no terminal to ask in: pass --me and --ai "
+                  "(e.g. --me POL --ai GER)", file=sys.stderr)
+            return 1
     if not args.user_dir:
         if not args.runs:
             # A session kept by an earlier play-ai (under the folder it ran in, or the checkout the
@@ -1982,6 +2042,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
               f"the game, and {llm_clock}.")
     elif command_dll is not None:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
+    elif owner == game_clock.HARNESS:
+        # #878: no DLL, no hold. Said before the countries plan, so a person who asked the harness
+        # for the clock is not left thinking the game waits while an LLM country decides.
+        asked = (" (--clock harness)" if getattr(args, "clock", None) == game_clock.HARNESS
+                 else "")
+        print(f"Nobody holds the game clock{asked}: without --command-dll it runs at the game's own "
+              "speed while an LLM country decides, and the LLM countries cannot pause it or set "
+              "its speed. Holding it needs --command-dll.")
     from . import role_models as RM
 
     try:
@@ -2656,9 +2724,17 @@ def cmd_mailbox(args: argparse.Namespace) -> int:
         print((directory / mb.REQUEST_MD).read_text(encoding="utf-8") if req else "no request waiting")
         return 0 if req else 2
     if args.verb == "system":
-        print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        try:
+            print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        except OSError:
+            print(f"no system prompt in {directory}: no run has written one there yet")
+            return 2
         return 0
-    raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    try:
+        raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    except OSError as exc:
+        print(f"REFUSED: cannot read {args.file}: {exc.strerror or exc}")
+        return 1
     if not raw:
         print("answer: give --file PATH or --json TEXT", file=sys.stderr)
         return 2
@@ -3099,6 +3175,11 @@ def cmd_paths(args: argparse.Namespace) -> int:
         index = config.build_index()
     except FileNotFoundError as exc:
         print(f"paths: {exc}", file=sys.stderr)
+        return 1
+    tag = args.country.upper()
+    if getattr(index, "tags", None) and tag not in index.tags:
+        # #897: as mod-actions; a generic tree for a country nobody defines is no menu
+        print(f"paths: there is no country '{tag}' in this playset", file=sys.stderr)
         return 1
     menu = pathchoice.build_menu(index, args.country)
     print(pathchoice.menu_json(menu) if args.json else pathchoice.render_menu(menu))
@@ -3915,9 +3996,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(play_ai)
-    play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    play_ai.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    play_ai.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     play_ai.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
@@ -3938,8 +4020,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     play_ai.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -4109,9 +4192,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(baked)
-    baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    baked.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    baked.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     baked.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
@@ -4132,8 +4216,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     baked.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -4660,9 +4745,19 @@ def _safe_output(streams=None) -> None:
             pass
 
 
+#: Subcommands whose own parser reads every word after the name (#864): argparse never hands a
+#: leading flag (``soak --help``, ``soak --rig X plan``) to a REMAINDER positional, so these are
+#: passed on before the top-level parser sees them.
+_PASSTHROUGH = {"soak": cmd_soak, "bench-live": cmd_bench_live}
+
+
 def main(argv: list[str] | None = None) -> int:
     _safe_output()
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words and words[0] in _PASSTHROUGH:
+        args = argparse.Namespace(command=words[0], rest=words[1:], func=_PASSTHROUGH[words[0]])
+    else:
+        args = build_parser().parse_args(words)
     try:
         return args.func(args)
     except ControlError as exc:
