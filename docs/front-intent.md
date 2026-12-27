@@ -236,6 +236,17 @@ The hold can be switched off: the control profile option `nohold=micro` (command
 for the benchmark's `micro_free` arm (#798), which tells a tug of war with the game's AI apart
 from unit orders that hurt by themselves.
 
+**Concentration (#923).** The rig probes of #869 found that the game's AI fights a division
+that arrives near its front where it stands: of 10 divisions marched to one province, 7 were 1 to
+3 provinces from it after 21 game days, 1 in it, whatever kind of province they came from. So the
+lever is how much force reaches a sector, not the province it stands on. The control option
+`conc=micro` (command-route word `fronts-conc`) makes the hold pass leave alone a division
+standing, or marching to a province, within `tactical.SECTOR_STEPS` (2) provinces of the
+destination state, and order back only one that left that sector. `tactical.outcomes` counts
+`within_2` beside `arrived`. `nohold=micro` and `conc=micro` both change the hold pass and are
+not taken together. The benchmark's `micro_conc` arm runs it and scores `sector_provinces`
+(docs/benchmark.md).
+
 ### Retreating divisions (#775)
 
 A division that is retreating from a lost battle cannot be given orders, and the save marks it

@@ -229,6 +229,7 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
     "fronts-nohold": ("micro", "nohold"),
+    "fronts-conc": ("micro", "conc"),
     "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
 }
@@ -279,6 +280,9 @@ class Profile:
     nohold: bool = False
     #: who may pause the game (pausing.py, #854): auto, off, urgent, own, all or slow
     pause: str = "auto"
+    #: the hold pass keeps force in the destination's sector (within tactical.SECTOR_STEPS
+    #: provinces), not on the state itself (#923: the benchmark's micro_conc arm)
+    conc: bool = False
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -346,6 +350,8 @@ class Profile:
                     word = "fronts-unpaired"
                 elif name == "micro" and self.nohold:
                     word = "fronts-nohold"
+                elif name == "micro" and self.conc:
+                    word = "fronts-conc"
                 elif name in self.unproven:
                     word = f"{word}-unproven"
                 words.append(word)
@@ -373,6 +379,8 @@ class Profile:
             parts.append("unpaired=micro")
         if self.nohold:
             parts.append("nohold=micro")
+        if self.conc:
+            parts.append("conc=micro")
         if self.pause != "auto":
             parts.append(f"pause={self.pause}")
         return ",".join(parts)
@@ -432,9 +440,10 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
-          unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto") -> Profile:
+          unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto",
+          conc: bool = False) -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
-    ``unpaired=micro``, ``nohold=micro`` and ``pause=<mode>`` are the options)."""
+    ``unpaired=micro``, ``nohold=micro``, ``conc=micro`` and ``pause=<mode>`` are the options)."""
     from . import pausing
 
     name = (preset or DEFAULT_PRESET).lower()
@@ -450,6 +459,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             unpaired = True
         elif k == "nohold":
             nohold = True
+        elif k == "conc":
+            conc = True
         elif k == "pause":
             try:
                 pause = pausing.word(value)
@@ -466,8 +477,10 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         pause = pausing.word(pause)
     except ValueError as exc:
         raise ControlError(str(exc)) from None
+    if nohold and conc:
+        raise ControlError("nohold=micro and conc=micro both change the hold pass: name one")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
-                   bool(nohold), pause)
+                   bool(nohold), pause, bool(conc))
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -491,12 +504,14 @@ def from_mapping(data: Mapping) -> Profile:
         raise ControlError("levels: an object of domain -> level")
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
-              if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "comment", "pause")]
+              if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "conc", "comment",
+                           "pause")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
-                 nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto")
+                 nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto",
+                 conc=bool(data.get("conc")))
 
 
 def load_file(path: str | Path) -> Profile:
@@ -549,7 +564,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             preset, pairs = base.preset, [*base.levels.items(), *pairs]
         profile = build(preset, pairs, base.unproven if base else (),
                         base.unpaired if base else False, nohold=base.nohold if base else False,
-                        pause=base.pause if base else "auto")
+                        pause=base.pause if base else "auto", conc=base.conc if base else False)
     elif base is not None:
         profile = base
     elif decide or command_route or environ.get(decisions.ENV):
@@ -576,7 +591,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             else:
                 levels[domain] = LEVELS[min(rank, LEVELS.index(STEER))]
     unproven, unpaired, unknown = set(profile.unproven), profile.unpaired, []
-    nohold = profile.nohold
+    nohold, conc = profile.nohold, profile.conc
     for word in (w.strip().lower() for w in (command_route or "").split(",")):
         if not word:
             continue
@@ -593,9 +608,11 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             unpaired = True
         elif option == "nohold":
             nohold = True
+        elif option == "conc":
+            conc = True
     _check(levels)
     return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold,
-                   profile.pause)
+                   profile.pause, conc)
 
 
 def save(run_dir: Path, profile: Profile) -> Path:
@@ -605,7 +622,7 @@ def save(run_dir: Path, profile: Profile) -> Path:
     path.write_text(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                                 "unproven": sorted(profile.unproven),
                                 "unpaired": profile.unpaired, "nohold": profile.nohold,
-                                "pause": profile.pause}, indent=1),
+                                "conc": profile.conc, "pause": profile.pause}, indent=1),
                     encoding="utf-8")
     return path
 

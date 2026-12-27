@@ -199,6 +199,36 @@ def touching(layer, a: int, b: int) -> bool:
     return any(n in there for p in _provinces(layer, a) for n in layer.neighbours(p))
 
 
+#: The arrival radius (#923): a division within this many provinces of its destination state is
+#: counted ``within_2`` by :func:`outcomes`, beside the old ``arrived`` (in the state). The rig
+#: probes of #869 found the game's AI uses a division that arrives near its front locally: 7 of 10
+#: marched divisions stood 1 to 3 provinces from the destination after 21 days, 1 of 10 in it.
+NEAR_STEPS = 2
+#: With concentration on (``conc=micro``, #923) the hold pass leaves a division alone while it
+#: stands within this many provinces of the destination state: the goal is force in the sector,
+#: fought by the AI, not a division on one province.
+SECTOR_STEPS = 2
+
+
+def near_state(layer, province: int | None, state: int, steps: int) -> bool:
+    """Whether ``province`` is in ``state`` or at most ``steps`` province borders from it."""
+    if layer is None or province is None:
+        return False
+    target = set(_provinces(layer, state))
+    seen, edge = {province}, [province]
+    for _ in range(steps + 1):
+        if any(p in target for p in edge):
+            return True
+        nxt = []
+        for p in edge:
+            for n in layer.neighbours(p):
+                if n not in seen:
+                    seen.add(n)
+                    nxt.append(n)
+        edge = nxt
+    return False
+
+
 def destination(divisions: Iterable, state: int, layer, avoid: Iterable[int] = ()) -> int | None:
     """The province of ``state`` a moved division is sent to: where most own divisions already
     stand in it (so it is a province the country holds), else its lowest-numbered land province.
@@ -530,6 +560,8 @@ class Controller:
         self.budget = HourBudget(per_hour, run_dir)
         #: how long after an intent the hold pass looks at its divisions; 0: no hold (#798)
         self.hold_hours = HOLD_HOURS
+        #: 0: a division is held only in its destination state; SECTOR_STEPS with conc=micro (#923)
+        self.sector_steps = 0
         self.log = log or (lambda text: None)
         self.saved = saved or (lambda: None)
         #: (intent id, hour) pairs whose deferral is already logged: one row an hour, not one a tick.
@@ -740,7 +772,7 @@ class Controller:
             if saved_at is not None and saved_at <= floor:
                 continue                     # the save is older than the last look: wait for one
             intent.checked_hour = hour
-            astray = strays(intent, divisions, layer, headings)
+            astray = strays(intent, divisions, layer, headings, sector_steps=self.sector_steps)
             arrived = sum(1 for d in divisions if d.key in set(intent.ordered)
                           and d.state == int(intent.to_state))
             # a retreating division cannot be ordered: it is looked at again next time (#775)
@@ -796,10 +828,13 @@ HOLD_EVERY_HOURS = 48
 MAX_REORDERS = 4
 
 
-def strays(intent, divisions: Iterable, layer, headings: dict | None = None) -> list:
+def strays(intent, divisions: Iterable, layer, headings: dict | None = None, *,
+           sector_steps: int = 0) -> list:
     """The divisions ``intent`` ordered that a later save shows neither in its destination state
     nor marching to it (the last province of their path is not in it), and that may still be
-    ordered again. Gone divisions are not strays."""
+    ordered again. Gone divisions are not strays. With ``sector_steps`` (concentration, #923) a
+    division standing, or marching to a province, within that many provinces of the destination
+    state is not a stray either: the AI fights it there."""
     if intent.to_state is None:
         return []
     heads = headings or {}
@@ -813,6 +848,9 @@ def strays(intent, divisions: Iterable, layer, headings: dict | None = None) -> 
         head = heads.get(key)
         going = layer.state_of(head) if head is not None and layer is not None else None
         if going == int(intent.to_state):
+            continue
+        if sector_steps > 0 and (near_state(layer, d.province, int(intent.to_state), sector_steps)
+                                 or near_state(layer, head, int(intent.to_state), sector_steps)):
             continue
         if held.get(key, 0) >= MAX_REORDERS:
             continue
@@ -834,9 +872,14 @@ def outcomes(intent, divisions: Iterable, layer=None, *, by_state: bool | None =
     by_key = {d.key: d for d in divisions}
     inside = by_state if by_state is not None else getattr(intent, "source_inside", None)
     back = {d.key for d in at_source(by_key.values(), intent.state, layer, inside)}
-    out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0}
+    out = {"ordered": len(intent.ordered), "arrived": 0, "sent_back": 0, "on_the_way": 0, "gone": 0,
+           "within_2": 0}
     for key in intent.ordered:
         d = by_key.get(key)
+        if d is not None and intent.to_state is not None and (
+                d.state == int(intent.to_state)
+                or near_state(layer, d.province, int(intent.to_state), NEAR_STEPS)):
+            out["within_2"] += 1           # beside the old categories, not instead of them (#923)
         if d is None:
             out["gone"] += 1
         elif intent.to_state is not None and d.state == int(intent.to_state):
