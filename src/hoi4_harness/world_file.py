@@ -2329,8 +2329,18 @@ class WorldFile:
                 # the session's watch read these very bytes (WorldWatch._data): no second read
                 self._save_text = (key, shared)
                 return shared
+            from .adapters import savegame as sg
+
+            try:
+                text = sg.read_text(Path(path))
+            except sg.SaveCutShort:
+                # #891: the file was cut short after the picture was read from it. The pages go
+                # on with the text of the save the picture came from, not with '' or a part.
+                held = self._save_text
+                return held[1] if held is not None and held[0][0] == key[0] else ""
+            except OSError:
+                text = ""
             self.save_reads += 1
-            text = _read_save_text(path)
             self._save_text = (key, text)
             return text
 

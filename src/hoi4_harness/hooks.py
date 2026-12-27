@@ -88,11 +88,18 @@ class ViewContext:
 
 
 def save_text(path: Path) -> str:
-    data = Path(path).read_bytes()
+    """The save at ``path`` as text. The bytes come from the read every reader of a save shares
+    (savegame.save_bytes), which refuses a save cut short (#891)."""
+    from .adapters.savegame import SaveCutShort, cut_short, save_bytes
+
+    data = save_bytes(Path(path))
     if data[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = [n for n in archive.namelist() if not n.endswith("meta")] or archive.namelist()
             data = archive.read(names[0])
+        why = cut_short(data)
+        if why:
+            raise SaveCutShort(Path(path).name, why)
     return data.decode("utf-8", errors="replace")
 
 

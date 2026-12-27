@@ -137,13 +137,20 @@ class PublicWorld:
 
 
 def _raw(path: Path) -> bytes:
-    from .adapters.savegame import save_bytes
+    from .adapters.savegame import SaveCutShort, cut_short, save_bytes
 
-    data = save_bytes(Path(path))       # the read the other readers of this save share
+    try:
+        data = save_bytes(Path(path))   # the read the other readers of this save share
+    except SaveCutShort as exc:
+        # #891: the first part of a save is not a world with fewer countries in it
+        raise SaveUnreadable(f"the file is cut short: {exc.why}") from exc
     if data[:2] == b"PK":
         with zipfile.ZipFile(Path(path)) as archive:
             inner = [n for n in archive.namelist() if n != "meta"] or archive.namelist()
             data = archive.read(inner[0])
+        why = cut_short(data)
+        if why:
+            raise SaveUnreadable(f"the file is cut short: {why}")
     if data.startswith(b"HOI4bin"):
         raise SaveUnreadable("the save is binary: set save_as_binary=no in the game's settings")
     if not data.startswith(b"HOI4txt"):

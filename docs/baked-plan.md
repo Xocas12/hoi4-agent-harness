@@ -146,7 +146,10 @@ not run it twice. `--no-person --llm-tags SOV,GER` runs a country in a game with
   picture (`world.py`: army, fronts, economy, what its intel shows of others), then every public
   fact about the whole world (wars, civil wars, guarantees, pacts, subjects, embargoes, access,
   volunteer forces, factions, the tension log), with the person's country first. What changed
-  between two saves is news, which can prompt the model to write first.
+  between two saves is news, which can prompt the model to write first. A save the game did not
+  finish (a crash or a full disk mid-save leaves the first part of the file) is not read: it has
+  no checksum line and stops inside a block (`savegame.cut_short`). The last whole save stands,
+  and the text, every look (`save_note`) and the world tree's index say which file was cut (#891).
 - **Views it opens before answering** (`ask_looking`): the `inspect_world` screens plus
   `public id=TAG`, `focus` (one focus's reward, days, exclusives; or every focus it can start
   now) and `event` (one event's text, when it fires and each option's script; or the events

@@ -470,7 +470,8 @@ behind; the index says how old they are either way. `lookup` and `text` are answ
 and never wait for a build.
 
 Failure handling: a section that raises becomes `errors/<name>.md` with the error and costs no
-other file; a reader problem (binary save, unreadable ledger) is a line under Alerts; a missing
+other file; a reader problem (binary save, a save cut short, unreadable ledger) is a line under
+Alerts and the pages stay the last whole save's; a missing
 source leaves its files saying why ("No text save of this campaign has been read yet...").
 
 ## 9. The sample

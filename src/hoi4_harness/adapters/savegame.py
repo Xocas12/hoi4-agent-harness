@@ -93,19 +93,78 @@ def _save_key(path: Path) -> tuple:
     return (str(path.resolve()), stat.st_mtime_ns, stat.st_size, head, tail)
 
 
+class SaveCutShort(OSError, ValueError):
+    """The file holds the first part of a text save and no more (#891): what a crash or a full
+    disk in the middle of a save leaves behind. An OSError for the readers that keep what they
+    have when the newest file cannot be read yet, and a ValueError for the ones that refuse a
+    save they cannot use: either way the last whole save stands."""
+
+    def __init__(self, name: str, why: str):
+        super().__init__(f"{name} is cut short: {why}")
+        #: What says so, without the file's name (cut_short).
+        self.why = why
+
+
+#: The last line of a text save the game finished: written after every block has closed (#544).
+_CHECKSUM_LINE = re.compile(rb'(?:\A|\s)checksum="[0-9A-Fa-f]+"\s*\Z')
+_QUOTED_BYTES = re.compile(rb'"(?:\\.|[^"\\])*"')
+#: The bytes judged last and what was found (cut_short): the readers of one save ask in turn.
+_CUT: tuple | None = None
+
+
+def cut_short(data: bytes) -> str | None:
+    """What says ``data`` is only the first part of a text save, or None for a whole one (#891).
+
+    A save cut off mid-write stops inside a block. Read as it stood it gave a world with fewer
+    countries, air wings and factions, and nothing said so. The game ends a save with its
+    checksum line once every block has closed, so a text that ends with one is whole. Without
+    that line (a hand-made save, another version's) the braces decide: more opened than closed,
+    counted outside strings whenever the plain counts differ, is a save that stops inside a block.
+    A zipped or binary save is not judged here."""
+    global _CUT
+    held = _CUT
+    if held is not None and held[0] is data:
+        return held[1]
+    found = _cut_short(data)
+    _CUT = (data, found)
+    return found
+
+
+def _cut_short(data: bytes) -> str | None:
+    if data[:2] == b"PK" or data.startswith(b"HOI4bin") or bytes(1) in data[:8]:
+        return None
+    if _CHECKSUM_LINE.search(data, max(0, len(data) - 512)):
+        return None
+    opened, closed = data.count(b"{"), data.count(b"}")
+    if opened != closed and b'"' in data:       # a name may hold a brace: count outside strings
+        bare = _QUOTED_BYTES.sub(b"", data)
+        opened, closed = bare.count(b"{"), bare.count(b"}")
+    if opened <= closed:
+        return None
+    left = opened - closed
+    return (f"it stops inside {left} open block{'s' if left != 1 else ''}, "
+            f"{len(data) / 1e6:.1f} MB on disk")
+
+
 def save_bytes(path: Path) -> bytes:
-    """A save file's bytes, read from disk once per version of the file (name, mtime, size)."""
+    """A save file's bytes, read from disk once per version of the file (name, mtime, size).
+    SaveCutShort for a text save that stops before its end (cut_short, #891): no reader takes
+    the first part of a save for the whole of it."""
     global _SAVE_BYTES, DISK_READS
     key = _save_key(path)
     with _SAVE_LOCK:
         held = _SAVE_BYTES
         if held is not None and held[0] == key:
-            return held[1]
-        data = Path(path).read_bytes()
-        DISK_READS += 1
-        if len(data) == key[2]:          # a file still being written is not kept
-            _SAVE_BYTES = (key, data)
-        return data
+            data = held[1]
+        else:
+            data = Path(path).read_bytes()
+            DISK_READS += 1
+            if len(data) == key[2]:          # a file still being written is not kept
+                _SAVE_BYTES = (key, data)
+    why = cut_short(data)
+    if why:
+        raise SaveCutShort(Path(path).name, why)
+    return data
 
 
 def read_text(path: Path) -> str:
