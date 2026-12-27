@@ -1205,7 +1205,8 @@ def run(tag: str | None = None, chat_path: Path | None = None,
                               alive=windowing.Alive(), channel=start_channel(tag),
                               pid_file=pid_file)
     model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
-    model.connection = _connection(pid_file)
+    if pid_file:
+        model.connection = _connection(pid_file)
     parent_alive = None
     if parent_pid:
         win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
@@ -1273,7 +1274,8 @@ def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
         try:
             model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json",
                                   me=me, ais=ais)
-            model.connection = _connection(pid_file)
+            if pid_file:
+                model.connection = _connection(pid_file)
             window = ChatWindow(model)
         except tkinter.TclError as exc:
             print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
