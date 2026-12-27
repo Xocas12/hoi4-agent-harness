@@ -275,10 +275,13 @@ class EventRoute(_Route):
             if self.player is not None and self.player != self.tag:
                 self._once(str(exc))
             elif not exc.later:
-                self.unsettled.append(("given up", f"event answers: {exc}"))
+                # only this route gives up: __call__ sent the answers through the mod first (#827)
+                self.unsettled.append(("given up", f"event answers by command: {exc}; the "
+                                       "answers stand through the mod's route"))
             return []
         except Exception as exc:  # noqa: BLE001 - the mod's answers stand
-            self.unsettled.append(("failed", f"event answers: {type(exc).__name__}: {exc}"))
+            self.unsettled.append(("failed", f"event answers by command: {type(exc).__name__}: "
+                                   f"{exc}; the answers stand through the mod's route"))
             return []
         for what in done:
             self._log(f"events {self.tag}: {what}")
