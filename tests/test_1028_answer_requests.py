@@ -76,7 +76,7 @@ def test_1028_a_persons_request_is_never_answered_by_a_standing_value():
         if name.startswith("llmb_dl_SOV_s_"):
             assert "is_ai" not in body, name
     desc = _description()
-    assert "a person plays" in desc and "would show" in desc
+    assert "human-played country" in desc and "would show" in desc
 
 
 def _description() -> str:
@@ -114,7 +114,7 @@ def test_1028_a_new_answer_replaces_the_last_and_stop_clears_it():
 
 def test_1028_the_desk_asks_for_requests_and_names_the_person_case():
     src = Path(decisions.__file__).read_text(encoding="utf-8")
-    assert "country a person plays is not covered" in re.sub(r'"\s*\n\s*"', "", src)
+    assert "human-played country is not covered" in re.sub(r'"\s*\n\s*"', "", src)
 
 
 @needs_install
