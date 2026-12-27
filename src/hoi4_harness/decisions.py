@@ -1583,7 +1583,7 @@ class Desk:
                 continue
         self._start_open = max(0, self._start_open - 1)
         start_answers.record(self.run_dir, rows, {k: v for k, v in (chosen or {}).items()},
-                             done=self._start_open == 0)
+                             done=self._start_open == 0, settled=True)
 
     def _ask_ahead(self, batch: dict[str, str], reason: str, events, start: bool = False) -> None:
         self.asked_events.update(batch)
@@ -2190,7 +2190,7 @@ class Desk:
         if self.on("events") and self._launch_window():
             from . import start_answers
 
-            # before "chat open": play-ai waits (a few seconds at most) for a country that has
+            # before "chat open": play-ai waits (start_answers.WAIT_S at most) for a country that has
             # this file, for the start answers to go into the launch files (#915)
             start_answers.record(self.run_dir)
 
