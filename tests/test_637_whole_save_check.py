@@ -68,9 +68,9 @@ def test_637_the_checksum_line_is_looked_for_from_the_last_line_break_on(monkeyp
         def __init__(self, real):
             self.real, self.started = real, []
 
-        def search(self, text, pos=0):
+        def search(self, text, pos=0, *end):
             self.started.append(pos)
-            return self.real.search(text, pos)
+            return self.real.search(text, pos, *end)
 
     spy = Spy(prodcmd._CHECKSUM)
     monkeypatch.setattr(prodcmd, "_CHECKSUM", spy)

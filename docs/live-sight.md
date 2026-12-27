@@ -471,6 +471,33 @@ Three readers were most of it, and each now gives the result it gave with less w
   views', CRLF kept). The bytes say which lines they are, so an index and its twin work it out
   once between them.
 
+### The production ledger takes the watch's read (#973)
+
+Every responder keeps a production ledger (`prod_ledger.Ledger`, #570), and the ledger read each
+new save itself, on a thread of the responder: the file decoded a second time in one piece, and
+`industry_save.read` on a text with no index of its braces, so the three blocks were parsed
+whole. 4.4 s of the responder's CPU for a 1941 save and stretches of up to 1.2 s in which no
+other thread ran, for every save. No replay showed it, because the replays drive a sight and
+its looks and no `Responder`.
+
+The watch of the same responder has read that save by then, and its pass has read the
+country's industry from it for the government header (`production.industry_line`). So with a
+watch reading the save folder for the ledger's country (`prod_ledger.watched`, given to the
+ledger as `held_fn`) the ledger takes that industry and reads no file: 0.2 s, most of it
+`prodcmd.whole`'s two counts over the text.
+
+- Which save the ledger wants is still its own `save_fn`'s to say (`world.newest_save` with the
+  game's date), so a save of another campaign or of a timeline the game has left is not taken
+  because the watch happens to hold it.
+- A save the watch has not read yet is looked for again 5 s later (`WATCH_POLL_S`): a look is a
+  few file heads and no read. A watch that is one save behind at every look still gives the
+  ledger each save it looked for, one look late.
+- A save the watch has still not read 180 s after the ledger first saw it (`WATCH_WAIT_S`: a
+  watch that cannot read it, or has stopped) is read by the ledger itself, as before. So is
+  every save when the sight has no watch reading the folder, or the watch is another country's.
+- A save the ledger's own read left (not text, or not whole by `prodcmd.whole`) is left on
+  this path too.
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel
