@@ -41,7 +41,9 @@ TELEMETRY_TRIGGERS = ("political_power", "stability", "war_support", "num_of_civ
                       "total_constructed_civilian_factory", "total_constructed_military_factory",
                       "total_constructed_dockyard", "total_constructed_infrastructure",
                       # schema v4's war lines
-                      "has_war", "every_enemy_country", "is_neighbor_of", "surrender_progress")
+                      "has_war", "every_enemy_country", "is_neighbor_of", "surrender_progress",
+                      # #818: the top bar's nuclear bombs
+                      "num_of_nukes")
 
 #: Words that make an on_action a candidate for #2's completion events.
 COMPLETION_HINTS = ("focus", "research", "tech", "construct", "building")
