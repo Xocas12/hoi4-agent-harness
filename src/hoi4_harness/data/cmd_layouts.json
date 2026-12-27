@@ -1,5 +1,5 @@
 {
-  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. 'unsafe' = posting it crashed the game in the rig: recipe_for() refuses it whatever is asked, until the cause is found and the entry goes back to static. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. A layout with mode 'factory' is built through the command's zero-argument factory with field writes and array appends (recipe v3, #528), for constructors that take live objects; its args describe the constructor for the record. posted_by is the command map's attribution (ai: the game's AI posts it for a country). An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }.",
+  "about": "Argument layouts of hoi4.exe command constructors for llmb_cmd.dll (#479, #502). status 'confirmed' = posted in the rig and the effect read back from a later save; 'static' = read from the disassembly (and at most checked by the command's own validity check), effect not read back. 'unsafe' = posting it crashed the game in the rig: recipe_for() refuses it whatever is asked, until the cause is found and the entry goes back to static. cmdchannel.recipe_for() builds a Recipe from a confirmed entry and refuses the rest unless asked. A layout with mode 'factory' is built through the command's zero-argument factory with field writes and array appends (recipe v3, #528), for constructors that take live objects; its args describe the constructor for the record. posted_by is the command map's attribution (ai: the game's AI posts it for a country). An object id in memory is {type, id} (the type first), the reverse of the save's id={ id=N type=M }. A factory layout's objects are fields the DLL fills with a game object it finds by id or name (#1073). ai_modules are the game's own AI classes a hold can still for one country (#1074).",
   "image": {
     "version": "1.20.2.1",
     "pe_timestamp": 1797266916
@@ -1030,6 +1030,717 @@
       "effect": "sets whether a raid launches by itself when ready",
       "status": "static",
       "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022)"
+    },
+    "CIntelligenceAgencyCreationCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0f20",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: starts the creation of the intelligence agency (AGENCY_CREATION_FACTORIES civilian factories for AGENCY_CREATION_DAYS)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4850, execute 0x1ac27c0. The check: a country; no agency (+0xc0) and none being created (+0xc1); at least [0x33f11b0] free civilian factories. CIntelligenceAgencyAI builds it at 0x138a1d7 through 0x1abfb90."
+    },
+    "CIntelligenceAgencyCancelCreationCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0e70",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: stops the creation of the agency",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac47a0, execute 0x1ac25a0. The check: no agency yet and one being created."
+    },
+    "CIntelligenceAgencyQueueUpgradeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0f70",
+      "size": 64,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "action",
+          "offset": "0x38",
+          "width": 4,
+          "default": 0,
+          "note": "0 adds the upgrade to the queue, 1 takes one out"
+        }
+      ],
+      "objects": [
+        {
+          "name": "upgrade",
+          "offset": "0x30",
+          "kind": "found",
+          "getter_rva": "0x3b7170",
+          "find_rva": "0x66c6a0",
+          "symbol_rva": "0x246f60",
+          "real_offset": "0x10",
+          "note": "the upgrade object, found as the Read slot finds it: the database (0x3b7170), then find(db, symbol) (0x66c6a0), which answers an object whose byte +0x10 is 0 for a name it does not have"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: adds an agency upgrade to the queue, or takes it out",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac48c0, execute 0x1ac28b0. The check when adding: the agency exists, the upgrade is available (0x66d840) and its level, the one under way and the queued ones are below its maximum (0x1065120: levels +0x60, current +0xd0, queue +0xd8, maximum +0x21c of the upgrade); when removing: it is queued (0x10686d0)."
+    },
+    "CIntelligenceAgencyUpgradeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0fd0",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        }
+      ],
+      "objects": [
+        {
+          "name": "upgrade",
+          "offset": "0x30",
+          "kind": "found",
+          "getter_rva": "0x3b7170",
+          "find_rva": "0x66c6a0",
+          "symbol_rva": "0x246f60",
+          "real_offset": "0x10",
+          "note": "the upgrade object, found as the Read slot finds it: the database (0x3b7170), then find(db, symbol) (0x66c6a0), which answers an object whose byte +0x10 is 0 for a name it does not have"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: starts an agency upgrade now (AGENCY_UPGRADE_FACTORIES for AGENCY_UPGRADE_DAYS)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4980, execute 0x1ac2a10. The check: the upgrade is visible (0x66d840) and available (0x66d1a0), the agency exists, no upgrade is under way (+0xd0) and the level (0x1068720) is below the maximum (+0x21c)."
+    },
+    "CIntelligenceAgencyCancelUpgradeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0ec0",
+      "size": 64,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "clear_queue",
+          "offset": "0x38",
+          "width": 1,
+          "default": 0,
+          "note": "1 empties the queue as well"
+        }
+      ],
+      "objects": [
+        {
+          "name": "upgrade",
+          "offset": "0x30",
+          "kind": "found",
+          "getter_rva": "0x3b7170",
+          "find_rva": "0x66c6a0",
+          "symbol_rva": "0x246f60",
+          "real_offset": "0x10",
+          "note": "the upgrade object, found as the Read slot finds it: the database (0x3b7170), then find(db, symbol) (0x66c6a0), which answers an object whose byte +0x10 is 0 for a name it does not have"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: stops the agency upgrade under way",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4800, execute 0x1ac2650."
+    },
+    "CRecruitOperativeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac1030",
+      "ctor_rva": "0x1abfc80",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "operative_type",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "an operative handle {type, id} (the save writes id={ id type }, type 4713 in every 1.20 save read); one of the save's recruitable_operatives"
+        },
+        {
+          "name": "operative_id",
+          "offset": "0x30",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: recruits an operative on offer into a free slot",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5810, execute 0x1ac2bf0. Constructor 0x1abfc80(obj, &tag, operative). The check asks only for a country and an operative: whether a slot is free (0x10651c0: agency created, operatives +0xfc below the slots +0x108 and +0x10c) is asked by its callers, so the harness asks it. COperativesAi posts it for recruitable_operatives[0] at 0x1164b8e."
+    },
+    "CDismissOperativeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0dc0",
+      "ctor_rva": "0x1abfa00",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "operative_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "an operative handle {type, id} (the save writes id={ id type }, type 4713 in every 1.20 save read)"
+        },
+        {
+          "name": "operative_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the tag index of its owner"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: dismisses an operative",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4610, execute 0x1ac2380. Constructor 0x1abfa00."
+    },
+    "CSetOperativeMissionCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac1230",
+      "ctor_rva": "0x1ac0220",
+      "size": 104,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "mission",
+          "offset": "0x50",
+          "width": 4,
+          "note": "0 none, 1 build_intel_network, 2 quiet_network, 3 counter_intelligence, 4 root_out_resistance, 5 boost_ideology, 6 control_trade, 7 diplomatic_pressure, 8 propaganda"
+        },
+        {
+          "name": "target",
+          "offset": "0x54",
+          "width": 4,
+          "default": 0,
+          "note": "the target country's tag index"
+        }
+      ],
+      "appends": [
+        {
+          "offset": "0x30",
+          "fields": [
+            "operative_type",
+            "operative_id"
+          ],
+          "note": "an operative handle {type, id} (the save writes id={ id type }, type 4713 in every 1.20 save read)"
+        }
+      ],
+      "objects": [
+        {
+          "name": "state",
+          "offset": "0x58",
+          "kind": "state",
+          "array_offset": "0x2c8",
+          "count_offset": "0x2d4",
+          "optional": true,
+          "note": "the state (its id)"
+        },
+        {
+          "name": "ideology",
+          "offset": "0x60",
+          "kind": "mapped",
+          "symbol_rva": "0x246f60",
+          "table_rva": "0x33edcf8",
+          "read_by": "0x19e22a0",
+          "map_offset": "0x48",
+          "mask_offset": "0x54",
+          "longest_offset": "0x58",
+          "entry_size": "0x38",
+          "optional": true,
+          "note": "the ideology group (boost_ideology), from the map the mission's Read slot (0x19e22a0) probes"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: gives operatives a mission, or none (they go idle)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6920, execute 0x1ac35f0. Constructor 0x1ac0220 (no arguments) sets the operative array at +0x30 and the mission at +0x48 (vtable 0x29deb18). The check, in its words: Invalid country tag; No operatives; then per mission type (0x104d8d0): 3, 6 and 7 take a country and no state, 4 a state, 1, 2, 5 and 8 a country and a state of it (state +0xcc), 5 an ideology group too; above 8 is refused. Execute leaves out operatives that are not the country's (+0x120)."
+    },
+    "CStartStopDecryptionCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac1260",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "target",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "the tag index of the country whose cipher it is"
+        },
+        {
+          "name": "start",
+          "offset": "0x30",
+          "width": 1,
+          "note": "1 starts, 0 stops"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: starts or stops decrypting a country's cipher",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6f60, execute 0x1ac3960. The check: the target can be decrypted (0x149cd10) and is not already being decrypted (start) or is (stop). CCryptologyAI builds it at 0x137f1f1 and 0x137f252 through 0x1ac0290."
+    },
+    "CActivateActiveDecryptionBonuses": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0d20",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "target",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "the tag index of the country whose cipher is broken"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: spends a broken cipher on its active bonuses (CRYPTO_CRYPTO_ACTIVE_BONUS_DURATION days)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac3e60, execute 0x1ac1e40. The check: the cipher is fully decrypted (0x149ce10) and its bonuses are not already active."
+    },
+    "CBecomeSpyMasterCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1ac0d70",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: makes the country the spy master of its faction (BECOME_SPYMASTER_PP_COST political power)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4050, execute 0x1ac1f20."
+    },
+    "CCreateOperationCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3880",
+      "ctor_rva": "0x1abf900",
+      "size": 88,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "auto_commence",
+          "offset": "0x28",
+          "width": 1,
+          "default": 0,
+          "note": "1: it launches by itself when ready"
+        },
+        {
+          "name": "repeat",
+          "offset": "0x29",
+          "width": 1,
+          "default": 0,
+          "note": "1: it is prepared again when done"
+        },
+        {
+          "name": "country",
+          "offset": "0x48",
+          "width": 4,
+          "note": "the actor's tag index"
+        },
+        {
+          "name": "target",
+          "offset": "0x4c",
+          "width": 4,
+          "note": "the target's tag index"
+        }
+      ],
+      "objects": [
+        {
+          "name": "operation",
+          "offset": "0x2c",
+          "kind": "symbol",
+          "symbol_rva": "0x246f60",
+          "note": "the operation's id, interned ([operation+8])"
+        },
+        {
+          "name": "province",
+          "offset": "0x50",
+          "kind": "province",
+          "slot": 1,
+          "optional": true,
+          "note": "the target province, for an operation that asks for one (operation +0x698)"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: starts preparing an operation against a country; its operatives are then named one slot at a time (CReserveOperativeForOperationCommand)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac42e0 (0x1ac40d0), execute 0x1ac2210 (0x1231f40). Constructor 0x1abf900(obj, symbol, &tag, &target, province, auto_commence, repeat, &operatives). The check: invalid tag; invalid target; the operation is one of the country's (0x1231870); it can be prepared (0xad39f0) and its target is allowed (0xad3820). The operative array at +0x30 (12-byte elements) is left empty here. COperativesAi posts it at 0x1167aa6."
+    },
+    "CReserveOperativeForOperationCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb39c0",
+      "ctor_rva": "0x1abfd60",
+      "size": 80,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "operative_type",
+          "offset": "0x2c",
+          "width": 4,
+          "default": 0,
+          "note": "an operative handle {type, id} (the save writes id={ id type }, type 4713 in every 1.20 save read); both 0 empties the slot"
+        },
+        {
+          "name": "operative_id",
+          "offset": "0x30",
+          "width": 4,
+          "default": 0
+        },
+        {
+          "name": "resume_mission",
+          "offset": "0x34",
+          "width": 4,
+          "default": 0,
+          "note": "whether the operative goes back to its mission afterwards"
+        },
+        {
+          "name": "slot",
+          "offset": "0x38",
+          "width": 4,
+          "note": "the operative slot, from 0"
+        },
+        {
+          "name": "operation_type",
+          "offset": "0x3c",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x40",
+          "width": 4
+        },
+        {
+          "name": "target",
+          "offset": "0x44",
+          "width": 4,
+          "default": 0,
+          "note": "the target's tag index, only with an operation name and no handle"
+        },
+        {
+          "name": "name",
+          "offset": "0x48",
+          "width": 4,
+          "default": -1,
+          "note": "an operation's symbol, only with no handle; -1 for none"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: puts an operative in a slot of an operation being prepared, or empties the slot",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save."
+    },
+    "CLaunchOperationCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3960",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "operation_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the tag index of its owner"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: launches an operation that is ready",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5680 (0x1ac4be0), execute 0x1ac2b40. The check: invalid tag; invalid operation instance; then 0x1ac4be0, the test COperationsAI makes before it launches one. COperationsAI posts it at 0x13b0b20 (constructor 0x1abfc40)."
+    },
+    "CDeleteOperationCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3900",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "operation_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the tag index of its owner"
+        },
+        {
+          "name": "equipment",
+          "offset": "0x34",
+          "width": 1,
+          "default": 1,
+          "note": "1: its equipment goes back to stock, as COperationsAI passes for one that has not started"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: cancels an operation",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac45f0 (0x1ac4300), execute 0x1ac2260. COperationsAI posts it weekly at 0x13b09f8 (constructor 0x1abf9c0) for an operation that can no longer run or that it scores at or below OPERATION_AI_MINIMUM_SCORE ([0x33f5c90])."
+    },
+    "CSetOperationAutoCommenceCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3a30",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "operation_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "on",
+          "offset": "0x30",
+          "width": 1,
+          "note": "1 on, 0 off"
+        },
+        {
+          "name": "country",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the tag index of its owner"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: sets whether an operation launches by itself when ready",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6350, execute 0x1ac31d0. The check: invalid operation instance; operation has already started."
+    },
+    "CSetOperationAutoRepeatCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3a90",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "operation_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "on",
+          "offset": "0x30",
+          "width": 1,
+          "note": "1 on, 0 off"
+        },
+        {
+          "name": "country",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the tag index of its owner"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: sets whether an operation is prepared again when done",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac64c0, execute 0x1ac3210."
+    },
+    "CSetCountryOperationsPriorityCommand": {
+      "mode": "factory",
+      "factory_rva": "0x246870",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country (token country)"
+        },
+        {
+          "name": "priority",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "0 low, 1 normal, 2 high: the order in which operations get equipment"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: sets the priority of the country's operations for equipment",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x11f9800, execute 0x11ec200. The check: a country and a priority of 0 to 2. Execute writes the save's operations priority. COperationsAI builds it at 0x13b0c14."
+    }
+  },
+  "ai_modules": {
+    "intelligence": {
+      "country_rva": "0x2c0e40",
+      "owner_offset": "0x40",
+      "tag_offset": "0x8",
+      "slots": [
+        {
+          "class": "COperativesAi",
+          "vtable_rva": "0x2a12a28",
+          "slot": 14,
+          "calls": "0x1164a90"
+        },
+        {
+          "class": "COperativesAi",
+          "vtable_rva": "0x2a12a28",
+          "slot": 15,
+          "calls": "0x1168ae0"
+        },
+        {
+          "class": "CCryptologyAI",
+          "vtable_rva": "0x2a33178",
+          "slot": 14,
+          "calls": "0x137e020"
+        },
+        {
+          "class": "CCryptologyAI",
+          "vtable_rva": "0x2a33178",
+          "slot": 15,
+          "calls": "0x137f4c0"
+        },
+        {
+          "class": "CIntelligenceAgencyAI",
+          "vtable_rva": "0x2a33900",
+          "slot": 14,
+          "calls": "0x13896d0"
+        },
+        {
+          "class": "CIntelligenceAgencyAI",
+          "vtable_rva": "0x2a33900",
+          "slot": 15,
+          "calls": "0x138a0a0"
+        },
+        {
+          "class": "COperationsAI",
+          "vtable_rva": "0x2a345e0",
+          "slot": 14,
+          "calls": "0x13b0a50"
+        },
+        {
+          "class": "COperationsAI",
+          "vtable_rva": "0x2a345e0",
+          "slot": 15,
+          "calls": "0x13b0b60"
+        }
+      ],
+      "effect": "holds the four modules that play a country's spies for it: operatives (missions, recruiting, new operations), cryptology, the agency and its upgrades, and operations (launch, cancel, priority)",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1074). The country AI builds one of each per country (0x2c4d10); vtable slots 13 to 17 are the hourly, daily, weekly, monthly and yearly update (the base ones log Module.DailyUpdate and so on), and these classes override 14 and 15. Each keeps its owner at +0x40 and asks 0x2c0e40 for the country, whose tag is at +8."
     }
   }
 }
