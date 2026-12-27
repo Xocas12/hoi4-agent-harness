@@ -42,6 +42,9 @@ PROBED_ON_ACTIONS = {
     "on_become_faction_member": "hoi4.exe 1.20 string table (parity audit D9); "
                                 "llm_bridge_world_on_actions.txt logs `probe|k=on_become_faction_member` "
                                 "to learn whether it fires for joins by add_to_faction",
+    "on_project_completion": "defined by vanilla 12_wuw_on_actions.txt:1806 (\"ROOT Tag FROM Project\") and "
+                             "a hoi4.exe 1.20 string; llm_bridge_events2_on_actions.txt logs "
+                             "`happen|k=project_done` from it (#837)",
 }
 #: Scope keywords (script_concept_documentation.md, "Supported Targets" lines of every entry).
 SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCCUPIED"}

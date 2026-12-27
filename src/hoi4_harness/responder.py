@@ -3975,6 +3975,11 @@ class Responder:
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
             out += topbar_alerts.detect(self, lines, date)      # the alert strip (#832)
+            from . import event_lines
+
+            out += event_lines.detect_lines(
+                lines, self.tag, date, tally=self.__dict__.setdefault("_battles", event_lines.BattleTally()),
+                interest=self.interest())
             # Our states bombed (#829): a wake when a state's damage rose.
             from . import bomb_alerts
 

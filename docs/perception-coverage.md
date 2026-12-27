@@ -82,7 +82,7 @@ run yet.
 | A13 | New decision available (`decision_new`) | live | push | surface probe news note `surface_page.py:352` | covered |
 | A14 | Decision or mission about to time out (`decision_timeout`) | save | wake | `dlc_page` `mission_due` | partial: monthly |
 | A15 | Balance of power timeout (`bop_timeout`) | none | none | BoP range entries only (`dlc_page.LINE_KINDS["bop"]`) | gap |
-| A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | save | note | `dlc_page` `mio_points` | partial |
+| A16 | MIO grew a size, trait point free (`industrial_org_sizeup`) | live | wake | `event_lines` `k=mio_size` (#837, `on_mio_size_increased`, the MIO named); unspent points stay `dlc_page` `mio_points` (save) | covered |
 | A17 | Idle civilian factories (`free_civilian_factories`) | live | wake | state line `avail_civ`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832) wakes on appear and clear; Factories line "civilian factories free N" (#831) | covered |
 | A18 | Idle military factories (`free_military_factories`) | live | wake | state line `avail_mil`; live state line, `topbar_alerts.Watch` from `responder.line_alerts` (#832); Factories line "IDLE N military factories" | covered |
 | A19 | Idle dockyards (`free_naval_dockyards`) | live | wake | state line `avail_doc`; as A18 | covered |
@@ -114,7 +114,7 @@ run yet.
 | A45 | Not training divisions (`not_training_divisions`) | save | pull | `training_view.py` | partial |
 | A46 | Port strike results (`port_strike_results`) | none | none | - | gap |
 | A47 | Autonomy gained or lost, ours or a subject's (`*_autonomy`) | live | wake | `dlc_page` `autonomy` | partial: no text test |
-| A48 | Border conflict (`border_conflict`) | none | none | - | gap |
+| A48 | Border conflict (`border_conflict`) | live | wake | `event_lines` `k=border_war` / `border_war_with` / `border_war_lost` (#836): daily look, a wake for the countries in it, World news for everyone | covered |
 | A49 | At war (`is_at_war`) | live | push | war ledger (`war_ledger.py`) | covered |
 | A50 | An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`) | none | none | volunteers only | gap |
 | A51 | Not enough garrison (`not_enough_garrison`) | live | push | daily `gneed_k` (`garrison_manpower_need`) on the Factories line (#831) | partial: the need is pushed; the shortfall the alert names has no script variable |
@@ -150,22 +150,22 @@ run yet.
 | B9 | Annexed, puppeted, faction joined / left / created | live | wake | evt 23/24/25, `diplo` lines | covered |
 | B10 | Guarantee, NAP, access, lend-lease made | live | push | `mod/.../llm_bridge_world.txt:214-327`, world news | covered |
 | B11 | Government changed (party, coup, exile) | live | wake | evt 38, `dlc` coup/exiled | covered |
-| B12 | Civil war breaks out | none | none | only `on_civil_war_end` is hooked | gap |
+| B12 | Civil war breaks out | live | wake | `event_lines` `k=civil_war` (#836): daily look for `has_civil_war`, World news for everyone, a wake for its own country and its interest | covered |
 | B13 | Focus completed | live | push | probe lines, `logtail` focus_complete | covered |
 | B14 | Research completed | live | push | state-line counter `techs` | covered |
 | B15 | Construction completed | live | push | state-line counters `built_*` | partial: no text test |
 | B16 | Division deployed / ship or wing delivered | none | none | - | gap |
 | B17 | Our units encircled | save | wake | `front_alerts` `pocket_forming` (save) | partial: monthly |
-| B18 | Land battle won / lost, casualties | none | none | `combat.history` unread | gap |
-| B19 | General gains a trait, promotion, ace born | save | pull | `officer_view.py`, `world_full.read_aces` | partial |
+| B18 | Land battle won / lost, casualties | live | wake | `event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read | partial |
+| B19 | General gains a trait, promotion, ace born | live | note | `event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save) | partial |
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
 | B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
 | B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | save | wake | as A67; `on_offer_join_faction` logs nothing (`mod/.../llm_bridge_world_on_actions.txt:55`) | partial |
-| B26 | Election held | none | none | party change only | gap |
-| B27 | Special project finished, MIO trait unlocked | save | wake | `dlc_page` `project_done` | partial |
+| B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
+| B27 | Special project finished, MIO trait unlocked | live | wake | `event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save) | partial |
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
@@ -252,7 +252,7 @@ run yet.
 | F7 | Encirclement and pockets | save | wake | `front_alerts` `pocket_forming` | partial: monthly |
 | F8 | Battles in progress | save | pull | `battles.py` | partial: monthly |
 | F9 | Battle odds, width, tactics, terrain and river penalties | save | pull | `frontodds.py` estimate | partial |
-| F10 | Battle results and casualties per battle | none | none | - | gap |
+| F10 | Battle results and casualties per battle | live | push | `event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither) | partial |
 | F11 | Retreat, overrun | none | none | - | gap |
 | F12 | Railway guns | save | pull | railway_guns view | partial |
 | F13 | Air wings by region and mission, efficiency | save | pull | `air_navy.py` | partial (no efficiency) |
@@ -305,7 +305,7 @@ run yet.
 | G30 | Guarantees, NAP, access, lend-lease of any country | live | push | `diplo` lines, world news; save `public` view | covered |
 | G31 | Docking rights, licences, embargoes | save | pull | `world_public.py:45-51` | partial |
 | G32 | Truces | save | pull | `world_public.py:313` | partial |
-| G33 | War goals held and justified | save | pull | `diplomacy_claims.py` | partial |
+| G33 | War goals held and justified | save | pull | `diplomacy_claims.py`; a war goal expiring unused wakes live (`event_lines` `k=wargoal_expired`, #836) | partial |
 | G34 | Justification days left | none | none | not in the save | gap |
 | G35 | Puppets, autonomy | live | wake | `dlc` autonomy | covered |
 | G36 | Collaboration government | save | pull | `dlc/occupation.md` | partial |
@@ -344,16 +344,16 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 13 | 32 | 22 | 0 |
-| B Notifications | 30 | 18 | 7 | 4 | 1 |
+| A Alert strip | 67 | 15 | 31 | 21 | 0 |
+| B Notifications | 30 | 20 | 8 | 1 | 1 |
 | C Top bar | 17 | 12 | 3 | 2 | 0 |
 | D Map, own | 22 | 8 | 9 | 4 | 1 |
 | E Foreign states | 15 | 9 | 2 | 2 | 2 |
-| F Units, air, navy, logistics | 25 | 2 | 17 | 6 | 0 |
+| F Units, air, navy, logistics | 25 | 2 | 18 | 5 | 0 |
 | G Screens | 49 | 12 | 28 | 9 | 0 |
-| **All** | **225** | **74** | **98** | **49** | **4** |
+| **All** | **225** | **78** | **99** | **44** | **4** |
 
-Sensed at all: 179 of 225. Reaching the model at all: 175. Pushed or waking: 83.
+Sensed at all: 184 of 225. Reaching the model at all: 180. Pushed or waking: 89.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 

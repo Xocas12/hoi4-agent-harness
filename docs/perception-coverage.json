@@ -152,12 +152,13 @@
   {
    "id": "A16",
    "item": "MIO grew a size, trait point free (`industrial_org_sizeup`)",
-   "sensed": "save",
-   "reaches": "note",
-   "status": "partial",
-   "where": "`dlc_page` `mio_points`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=mio_size` (#837, `on_mio_size_increased`, the MIO named); unspent points stay `dlc_page` `mio_points` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_mio_size_and_finished_project_wake_and_are_news"
+   ]
   },
   {
    "id": "A17",
@@ -481,11 +482,14 @@
   {
    "id": "A48",
    "item": "Border conflict (`border_conflict`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=border_war` / `border_war_with` / `border_war_lost` (#836): daily look, a wake for the countries in it, World news for everyone",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_a_border_war_names_both_sides_and_wakes_the_countries_in_it",
+    "tests/test_836_politics_lines.py::test_836_a_decided_border_war_names_the_state_and_wakes_its_owner"
+   ]
   },
   {
    "id": "A49",
@@ -804,11 +808,13 @@
   {
    "id": "B12",
    "item": "Civil war breaks out",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "only `on_civil_war_end` is hooked",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=civil_war` (#836): daily look for `has_civil_war`, World news for everyone, a wake for its own country and its interest",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_a_civil_war_is_world_news_for_all_and_wakes_its_own_and_its_allies"
+   ]
   },
   {
    "id": "B13",
@@ -866,21 +872,28 @@
   {
    "id": "B18",
    "item": "Land battle won / lost, casualties",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "`combat.history` unread",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`event_lines` `k=battle` (#830): each result a note and own World news line, a lost naval battle or three land losses in a day wake; casualties per battle not read",
+   "tests": [
+    "tests/test_830_battle_lines.py::test_830_a_lost_naval_battle_wakes_and_a_won_one_is_a_note",
+    "tests/test_830_battle_lines.py::test_830_land_losses_are_notes_until_a_day_has_several_then_one_wake",
+    "tests/test_830_battle_lines.py::test_830_own_battles_are_world_news_lines_counted_per_leader"
+   ],
+   "untested": "casualties per battle are not read"
   },
   {
    "id": "B19",
    "item": "General gains a trait, promotion, ace born",
-   "sensed": "save",
-   "reaches": "pull",
+   "sensed": "live",
+   "reaches": "note",
    "status": "partial",
-   "where": "`officer_view.py`, `world_full.read_aces`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`event_lines` `k=level_up` and `k=ace` (#837): skill levels and aces born or killed live; a trait gained has no hook and stays `officer_view.py` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_leader_levels_and_aces_are_notes_and_news"
+   ],
+   "untested": "a trait gained has no hook and stays save-only (officer_view.py)"
   },
   {
    "id": "B20",
@@ -951,21 +964,25 @@
   {
    "id": "B26",
    "item": "Election held",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "party change only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line",
+   "tests": [
+    "tests/test_836_politics_lines.py::test_836_own_election_and_expired_war_goal_wake_and_are_own_news"
+   ]
   },
   {
    "id": "B27",
    "item": "Special project finished, MIO trait unlocked",
-   "sensed": "save",
+   "sensed": "live",
    "reaches": "wake",
    "status": "partial",
-   "where": "`dlc_page` `project_done`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`event_lines` `k=project_done` (#837, `on_project_completion`, the project named); a MIO trait unlocked stays `dlc_page` (save)",
+   "tests": [
+    "tests/test_837_progress_lines.py::test_837_mio_size_and_finished_project_wake_and_are_news"
+   ],
+   "untested": "a MIO trait unlocked stays save-only (dlc_page)"
   },
   {
    "id": "B28",
@@ -1661,11 +1678,14 @@
   {
    "id": "F10",
    "item": "Battle results and casualties per battle",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`event_lines` `k=battle` (#830): won/lost per general and admiral in the World news; no enemy, place or casualties (the hooks scope neither)",
+   "tests": [
+    "tests/test_830_battle_lines.py::test_830_own_battles_are_world_news_lines_counted_per_leader"
+   ],
+   "untested": "no enemy, place or casualties: the hooks scope neither"
   },
   {
    "id": "F11",
