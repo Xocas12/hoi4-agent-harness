@@ -252,7 +252,7 @@ def test_1099_the_kick_check_names_a_game_rule_only_if_the_playset_has_it(fixtur
     assert "has_game_rule = { rule = allow_kick_faction" not in trig
 
 
-def test_1099_a_mods_own_faction_goals_and_rules_are_live(fixture_playset, tmp_path):
+def test_1156_a_mods_own_faction_goals_and_rules_are_live(fixture_playset, tmp_path):
     """Audit: KaiserreduX's own goals (7) and rules (17) were plan-only, the live tables held only
     the 1.20 ids. The effects file now covers them, and the tables list them after the 1.20 rows."""
     files = faction_detail.mod_texts(FIX / "game", fixture_playset)
