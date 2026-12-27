@@ -263,6 +263,18 @@ def alert_strip(model: ChatModel) -> tuple[str, str, int]:
     return f"{when}{who}{a.text}", a.severity, model.unread_alerts()
 
 
+def _connection(pid_file: Path | None):
+    """The session's connection.Watch (#1071): pids.json sits in the play-ai session folder."""
+    if not pid_file:
+        return None
+    from .connection import Watch
+
+    try:
+        return Watch.for_session(Path(pid_file).parent)
+    except Exception:  # noqa: BLE001 - the panel opens without the line
+        return None
+
+
 def start_channel(arg: str | None) -> str:
     """The channel the panel opens on: Everyone unless a country is named (play_session names
     the AI country when there is exactly one, else Everyone)."""
@@ -657,6 +669,10 @@ class Overlay:  # pragma: no cover - needs a display
         self.strip = tk.Label(right, bg=PANEL, fg=DIM, font=(FONT[0], FONT[1] - 1), anchor="w",
                               cursor="hand2", padx=4)
         self.strip.pack(fill="x", pady=(3, 3))
+        # #1071: an LLM country that has not connected, said in plain words above the alerts
+        self.conn = tk.Label(right, bg=PANEL, fg=WARN, font=(FONT[0], FONT[1] - 1), anchor="w",
+                             justify="left", padx=4, cursor="arrow")
+        self._conn_text = None
         self.strip.bind("<Button-1>", lambda e: self.clicked(self.toggle_alerts))
 
         self.text = tk.Text(right, bg=PANEL, fg=TEXT, font=FONT, wrap="word", height=9,
@@ -1025,13 +1041,23 @@ class Overlay:  # pragma: no cover - needs a display
         if self.current not in [c.id for c in channels]:
             self.current = GLOBAL
         channel = next(c for c in channels if c.id == self.current)
-        self.tab.configure(text=tab_text(channels, model.unread_alerts()))
+        conn = model.connection_line() if hasattr(model, "connection_line") else None
+        offline = bool(conn and "not connected after" in conn)
+        self.tab.configure(text=tab_text(channels, model.unread_alerts())
+                           + ("  ·  AI not connected" if offline else ""))
         if self.folded:
             return
         self.draw_column(channels)
         where = {"global": "Everyone", "overheard": "Overheard (spectating)"}.get(
             channel.kind, channel.label if channel.kind != "llm" else model.name(channel.id))
         self.title.configure(text=f"✉  {where}" + (f"  ·  {channel.badge}" if channel.badge else ""))
+        if conn != self._conn_text:
+            self._conn_text = conn
+            if conn:
+                self.conn.configure(text=conn, wraplength=max(200, self.text.winfo_width() - 8))
+                self.conn.pack(fill="x", pady=(3, 0), before=self.strip)
+            else:
+                self.conn.pack_forget()
         strip, severity, unread = alert_strip(model)
         self.strip.configure(text=(f"⚑ {unread} new  " if unread else "⚑ ") + (strip or "No alerts"),
                              fg=SEVERITY_INK.get(severity, DIM) if strip else DIM)
@@ -1176,8 +1202,10 @@ def run(tag: str | None = None, chat_path: Path | None = None,
             print(f"chat-overlay: the chat opens as a separate window, not on the game: {why}",
                   file=sys.stderr)
             return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
-                              alive=windowing.Alive(), channel=start_channel(tag))
+                              alive=windowing.Alive(), channel=start_channel(tag),
+                              pid_file=pid_file)
     model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
+    model.connection = _connection(pid_file)
     parent_alive = None
     if parent_pid:
         win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
@@ -1228,7 +1256,8 @@ def run_stand_in(folder: Path | None = None) -> int:  # pragma: no cover - displ
 def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
                parent_pid: int | None = None, me: str | None = None, ais=None,
                alive: Callable[[int], bool] | None = None, window=None,
-               poll_ms: int = 1000, channel: str = GLOBAL) -> int:  # pragma: no cover - display
+               poll_ms: int = 1000, channel: str = GLOBAL,
+               pid_file: Path | None = None) -> int:  # pragma: no cover - display
     """The fallback where no panel can follow the game: the ordinary chat window (chat_gui), for
     this session's countries, opened on ``channel``, closing once the session (``parent_pid``)
     is gone."""
@@ -1242,8 +1271,10 @@ def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
         from .chat_gui import ChatWindow, default_model
 
         try:
-            window = ChatWindow(default_model(chat_path, spectate=spectate,
-                                              seen_name="overlay_seen.json", me=me, ais=ais))
+            model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json",
+                                  me=me, ais=ais)
+            model.connection = _connection(pid_file)
+            window = ChatWindow(model)
         except tkinter.TclError as exc:
             print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
                   "in a terminal.", file=sys.stderr)

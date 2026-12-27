@@ -24,13 +24,17 @@ def test_332_playset_files_are_built_for_the_vanilla_playset(tmp_path, monkeypat
         seen.append(("regenerate", json.loads((user_dir / "dlc_load.json").read_text())["enabled_mods"]))
         return ""
 
-    live = SimpleNamespace(prepare=prepare, regenerate_playset=regenerate,
+    def declare(user_dir):               # #1071: the bridge's dependencies, from the vanilla list
+        seen.append(("declare", json.loads((user_dir / "dlc_load.json").read_text())["enabled_mods"]))
+        return []
+
+    live = SimpleNamespace(prepare=prepare, regenerate_playset=regenerate, declare_load_order=declare,
                            list_backups=lambda user_dir: [], list_processes=lambda: [])
     monkeypatch.setattr(play_session, "_live_setup", lambda: live)
     session = play_session.Session("POL", ["GER"], game_dir=tmp_path, user_dir=user,
                                    run_root=tmp_path / "runs", out=lambda line: None, vanilla=True)
     session.prepare_playset()
-    assert seen[-1] == ("regenerate", ["mod/llm_bridge.mod"])
+    assert seen[-2:] == [("declare", ["mod/llm_bridge.mod"]), ("regenerate", ["mod/llm_bridge.mod"])]
 
 
 def test_332_a_failed_rebuild_stops_the_start_and_puts_the_settings_back(tmp_path, monkeypatch):
@@ -45,7 +49,7 @@ def test_332_a_failed_rebuild_stops_the_start_and_puts_the_settings_back(tmp_pat
         pass
 
     live = SimpleNamespace(
-        SetupError=SetupError, list_processes=lambda: [],
+        SetupError=SetupError, list_processes=lambda: [], declare_load_order=lambda user_dir: [],
         prepare=lambda user_dir, **k: prepared.append(1),
         regenerate_playset=lambda *a: "playset files: NOT regenerated (OSError: boom)",
         list_backups=lambda user_dir: [SimpleNamespace(name="b1")] if prepared else [],

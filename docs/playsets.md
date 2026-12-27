@@ -80,12 +80,26 @@ LLM Bridge only adds files, every one prefixed `llm_bridge`, in its own decision
 categories, and it touches no vanilla file. It coexists with a total conversion
 as long as it loads **after** it:
 
-1. In the launcher's playset, put **LLM Bridge last**.
-2. Why last: a total conversion commonly uses `replace_path` on folders like
-   `common/decisions`, `common/on_actions` or `common/ai_strategy`, which drops
-   files loaded *before* it in those folders — including the bridge's, if the
-   bridge loads first. Loaded after, the bridge's files are added on top.
-3. If the conversion replaces the country tag list, regenerate the directive
+1. `live_setup.py prepare` (and so `play-ai`) writes a `dependencies={ ... }`
+   block into the installed `llm_bridge.mod` and `llm_bridge/descriptor.mod`
+   that names every other mod `dlc_load.json` enables, and puts LLM Bridge
+   last in that list too. A vanilla session (`play-ai --vanilla`, or no other
+   mods) gets no block: the bridge must not name a mod the game does not load.
+   The repo's descriptors carry no block; the install compares them with it
+   left out, so the block alone is never "a changed file".
+2. Why: a total conversion commonly uses `replace_path` on folders like
+   `common/on_actions`, `common/scripted_effects` or `events`, which drops
+   files loaded *before* it in those folders, the bridge's included. Being
+   last in `dlc_load.json` was not enough: on 12-27 a KaiserreduX game ran 22
+   game days with no `LLMB|` line in game.log and neither LLM connected
+   (#1071). The game orders mods by their dependencies, and KaiserreduX's own
+   add-ons declare `dependencies={ "KaiserreduX" }` for the same reason.
+   If you enable LLM Bridge by hand in the launcher, make it depend on the
+   conversion the same way.
+3. The chat panel, the chat window and the play-ai window say when an LLM
+   country has no line in game.log two game days after the log's first date
+   ("connects when the clock runs" until the clock moves), and what to do.
+4. If the conversion replaces the country tag list, regenerate the directive
    targets for its tags so `set_ai_directive` can aim at them:
 
    ```bash
@@ -131,7 +145,8 @@ here add no ids of their own.
 ## play-ai with your own playset (wave 3d, #435)
 
 `play-ai` no longer switches to vanilla (`--vanilla` still does). It keeps the mods `dlc_load.json`
-enables, in their order, with `llm_bridge` last (`live_setup.prepare` writes that). Everything the
+enables, in their order, with `llm_bridge` last and depending on each of them (`live_setup.prepare`
+writes both, #1071). Everything the
 harness builds is built from that merged playset:
 - the plans' and the responders' index: `baked.offline_channel(game_dir, tag, mod_dirs)`, with the
   mod folders read from the session's `dlc_load.json` (`--user-dir`'s own in test mode);

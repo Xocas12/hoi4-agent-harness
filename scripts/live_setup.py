@@ -206,6 +206,14 @@ def _same(a: bytes, b: bytes) -> bool:
     return a.replace(b"\r\n", b"\n") == b.replace(b"\r\n", b"\n")      # line endings are not a change
 
 
+def _same_descriptor(a: bytes, b: bytes) -> bool:
+    """Two descriptors that differ only in the dependencies prepare writes (#1071)."""
+    def bare(raw: bytes) -> str:
+        text = raw.decode("utf-8", errors="replace").lstrip("\ufeff").replace("\r\n", "\n")
+        return without_dependencies(text).rstrip("\n")
+    return bare(a) == bare(b)
+
+
 class ModPlan:
     def __init__(self, repo_mod: Path, installed_dir: Path, installed_descriptor: Path):
         self.repo_dir, self.repo_descriptor = repo_mod / MOD_NAME, repo_mod / f"{MOD_NAME}.mod"
@@ -215,12 +223,13 @@ class ModPlan:
         want = _tree(self.repo_dir)
         have = _tree(installed_dir) if installed_dir.is_dir() else {}
         self.new = sorted(set(want) - set(have))
-        self.changed = sorted(k for k in set(want) & set(have) if not _same(want[k], have[k]))
+        self.changed = sorted(k for k in set(want) & set(have) if not (
+            _same_descriptor if k == "descriptor.mod" else _same)(want[k], have[k]))
         self.stale = sorted(set(have) - set(want))
         descriptor = self.installed_descriptor.read_bytes() if installed_descriptor.is_file() else None
         if descriptor is None:
             self.descriptor_state = "new"
-        elif _same(descriptor, self.repo_descriptor.read_bytes()):
+        elif _same_descriptor(descriptor, self.repo_descriptor.read_bytes()):
             self.descriptor_state = "same"
         else:
             self.descriptor_state = "changed"
@@ -348,6 +357,63 @@ def regenerate_playset(user_dir: Path, installed_mod: Path, game_dir: Path | Non
         return f"playset files: NOT regenerated ({type(exc).__name__}: {exc}); the vanilla copy stays"
 
 
+_NAME_LINE = re.compile(r'^\s*name\s*=\s*(?:"((?:[^"\\\r\n]|\\.)*)"|([^\s#"]+))', re.M)
+_DEPENDENCIES = re.compile(r'^[ \t]*dependencies[ \t]*=[ \t]*\{(?:"(?:[^"\\]|\\.)*"|[^}"])*\}'
+                           r"[ \t]*(?:#[^\n]*)?\r?\n?", re.M)
+
+
+def mod_names(user_dir: Path, entries: list[str]) -> list[str]:
+    """The launcher names of the enabled mods other than llm_bridge, read from their ``.mod``
+    files, as the file spells them (a quote inside a name stays escaped, ``\\"``). A mod whose
+    file cannot be read or names nothing is left out."""
+    names = []
+    for entry in entries:
+        if entry == MOD_ENTRY:
+            continue
+        found = _NAME_LINE.search(_read(user_dir / entry) or "")
+        if not found:
+            continue
+        name = found.group(1) if found.group(1) is not None else found.group(2)
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def without_dependencies(text: str) -> str:
+    """A descriptor's text without its ``dependencies`` block: what the repo ships."""
+    return _DEPENDENCIES.sub("", text)
+
+
+def load_after(descriptor: Path, names: list[str]) -> None:
+    """Declare in ``descriptor`` that llm_bridge loads after ``names`` (#1071), and nothing when
+    ``names`` is empty (a vanilla session). The game orders mods by their dependencies: without
+    one, a total conversion's ``replace_path`` (KaiserreduX replaces common/on_actions,
+    common/scripted_effects and events) can drop the bridge's files, and its place at the end of
+    dlc_load.json does not prevent it. ``names`` as :func:`mod_names` gives them (escaped)."""
+    if not descriptor.is_file():
+        return
+    text = without_dependencies(descriptor.read_text(encoding="utf-8-sig")).rstrip("\r\n") + "\n"
+    if names:
+        text += "dependencies={\n" + "".join(f'\t"{n}"\n' for n in names) + "}\n"
+    descriptor.write_text(text, encoding="utf-8", newline="\n")
+
+
+def bridge_descriptors(user_dir: Path) -> tuple[Path, Path]:
+    mod_dir = user_dir / "mod"
+    return mod_dir / f"{MOD_NAME}.mod", mod_dir / MOD_NAME / "descriptor.mod"
+
+
+def declare_load_order(user_dir: Path) -> list[str]:
+    """Make the installed llm_bridge descriptors name every other mod dlc_load.json enables as a
+    dependency (none when it enables none), and return those names. prepare calls it; play-ai
+    calls it again after it makes a session vanilla, so no dependency on a mod that is not loaded
+    is left behind."""
+    names = mod_names(user_dir, enabled_mods(_read(user_dir / "dlc_load.json")))
+    for descriptor in bridge_descriptors(user_dir):
+        load_after(descriptor, names)
+    return names
+
+
 def enabled_mods(dlc_text: str | None) -> list[str]:
     """The ``enabled_mods`` of a dlc_load.json text; empty when absent or unreadable."""
     if not dlc_text:
@@ -427,6 +493,9 @@ def prepare(user_dir: Path, *, apply: bool, expert_ai: bool, repo_mod: Path,
     for name, (before, after) in changes.items():
         if before != after:
             _write(user_dir / name, after)
+    after_mods = declare_load_order(user_dir) if with_mod else []
+    if after_mods:
+        out(f"{MOD_NAME} loads after (dependencies in its descriptor): {', '.join(after_mods)}")
     out(regenerate_playset(user_dir, mod_dir / MOD_NAME, game_dir))
     out("applied. Next: hoi4-harness campaign-check; afterwards: "
         f"python scripts/live_setup.py restore --apply --backup {backup.name}")

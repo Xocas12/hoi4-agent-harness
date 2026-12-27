@@ -660,6 +660,9 @@ class Session:
         if self.vanilla:
             dlc.write_text(vanilla_dlc_load(dlc.read_text(encoding="utf-8") if dlc.exists() else ""),
                            encoding="utf-8")
+            # and the bridge no longer names the person's mods as dependencies (#1071): a game
+            # that loads none of them must not be told the bridge needs them
+            live.declare_load_order(self.user_dir)
             # prepare built the playset files for the person's own mods; this game runs vanilla
             # (#332), so they are built again for it.
             line = live.regenerate_playset(self.user_dir, self.mod_dir, self.game_dir)
@@ -1232,7 +1235,36 @@ class Session:
             sleep(1.0)                             # the game takes a moment to appear
         while self.running():
             self.check_responders()
+            self.check_connection()
             sleep(poll)
+
+    def check_connection(self) -> None:
+        """Say in this window when an LLM country has not connected (#1071: a KaiserreduX game
+        ran 22 game days with neither connected, and nothing said so), and say it once more when
+        they all have. Only a change is printed."""
+        watch = getattr(self, "_connection", None)
+        if watch is None:
+            from .connection import Watch
+
+            try:
+                watch = Watch.for_session(self.dir, every=0.0) or False
+            except Exception:  # noqa: BLE001 - the game goes on without the line
+                watch = False
+            self._connection, self._connection_said = watch, None
+        if not watch:
+            return
+        try:
+            line = watch.line()
+        except Exception:  # noqa: BLE001
+            return
+        key = re.sub(r"\d+", "#", line) if line else None     # not again for each game day
+        if key == self._connection_said:
+            return
+        if line:
+            self.out(line)
+        elif self._connection_said:
+            self.out("The AI countries are connected: their orders reach the game.")
+        self._connection_said = key
 
     def check_responders(self) -> None:
         """The watchdog's poll (responder_watch); never stops the wait."""
