@@ -76,15 +76,72 @@ STEER_ACTIONS: dict[str, tuple[str, bool]] = {
     "give_state_control": ("give them control of a state we occupy", False),
     "request_foreign_manpower": ("ask for manpower for our garrisons", False),
 }
+#: Requests another country sends us that we can only answer (#1028): ``{action: (what their
+#: request is, proven, trigger in our scope that is true once the request is in force)}``. Their
+#: names are the engine's (the save's ``incoming_diplomatic_action`` keys and the strings next to
+#: them in the 1.20 executable); ``proven`` marks the ones vanilla ai_strategy files use. An
+#: accept block turns itself off once its trigger holds, so a standing acceptance is spent by the
+#: answer it gave.
+REQUESTS: dict[str, tuple[str, bool, str]] = {
+    "military_access": ("they ask for military access through your land", True,
+                        "gives_military_access_to = {s}"),
+    "docking_rights": ("they ask for docking rights in your ports", True, ""),
+    "air_base_access": ("they ask to base air wings in your air bases", True, ""),
+    "call_allies": ("they call you to arms in their war", True, "has_war_together_with = {s}"),
+    "alliance": ("they ask to join your faction", False, "is_in_faction_with = {s}"),
+    "lend_lease": ("they offer you lend-lease", False, ""),
+    "market_access_rights": ("they ask for access to your market", True, ""),
+}
+#: Our side's answer-only reading of the STEER_ACTIONS they can send us: what their request is,
+#: and the trigger that is true once it is in force (as REQUESTS).
+THEIR_SENDS: dict[str, tuple[str, str]] = {
+    "non_aggression_pact": ("they offer a non-aggression pact", "has_non_aggression_pact_with = {s}"),
+    "offer_military_access": ("they offer you military access through their land",
+                              "has_military_access_to = {s}"),
+    "offer_join_faction": ("they invite you into their faction", "is_in_faction_with = {s}"),
+    "request_licensed_production": ("they ask you for a production licence", ""),
+    "ask_for_state_control": ("they ask for control of a state you occupy", ""),
+    "give_state_control": ("they offer you control of a state they occupy", ""),
+    "request_foreign_manpower": ("they ask for manpower for their garrisons", ""),
+    "request_expeditionary_forces": ("as your overlord, they ask for expeditionary forces", ""),
+}
+#: Every action an accept or refuse answer can name.
+ANSWERABLE: tuple[str, ...] = (*STEER_ACTIONS, *REQUESTS)
+#: The acceptance value of a standing answer to a country the game's AI runs (#1028). Every
+#: request kind is accepted when the acceptance sum (0x1197d50 in 1.20.2.1) is at least one
+#: threshold (0x118de90, shared by every request action's vtable), so a value beyond every other
+#: reason makes the answer the LLM's. A person's request never meets it: the block is off when the
+#: sender is not run by the AI, because the sum's strategy line (DR_STRATEGY_ACCEPTANCE /
+#: DR_STRATEGY_RELUCTANCE, "has strategic reasons to accept: N") is on the person's own screen.
+#: Vanilla's largest acceptance value is 99999 (BUL.txt, call_allies); this is ten of them, and a
+#: few stacked stay far inside a 32-bit sum.
+DECISIVE = 1_000_000
+
+
+def in_force(action: str, sender: str) -> str:
+    """The trigger, in our scope, that is true once ``sender``'s request of ``action`` holds."""
+    if action in REQUESTS:
+        return REQUESTS[action][2].format(s=sender)
+    return THEIR_SENDS.get(action, ("", ""))[1].format(s=sender)
+
+
+def their_request(action: str) -> str:
+    """What ``sender``'s request of ``action`` is, as the model is told."""
+    if action in REQUESTS:
+        return REQUESTS[action][0]
+    if action in THEIR_SENDS:
+        return THEIR_SENDS[action][0]
+    return f"their request: {STEER_ACTIONS[action][0]}"
+
+
 #: ``answer`` -> the ai_strategy it raises (``stop``: none). The answer's code is its 1-based place
 #: here (send 1, accept 2, refuse 3, stop 4): the value of the steer's variable, and the number a
 #: live post carries for it.
-#: The values are the directives' (modgen.STRATEGIES: ask_* 300, accept_requests 300,
-#: refuse_requests -1000), so a steer here weighs what set_ai_directive weighs.
+#: send weighs what set_ai_directive's ask_* weighs (300); accept and refuse are DECISIVE (#1028).
 ANSWERS: dict[str, tuple[str, int] | None] = {
     "send": ("diplo_action_desire", 300),
-    "accept": ("diplo_action_acceptance", 300),
-    "refuse": ("diplo_action_acceptance", -1000),
+    "accept": ("diplo_action_acceptance", DECISIVE),
+    "refuse": ("diplo_action_acceptance", -DECISIVE),
     "stop": None,
 }
 _SHORT = {"send": "s", "accept": "a", "refuse": "r"}
@@ -237,7 +294,7 @@ def standing_from_save(data: bytes, me: str) -> dict[tuple[str, str], str]:
     out: dict[tuple[str, str], str] = {}
     for m in re.finditer(rb"\n\t\t\t" + re.escape(prefix) + rb"([a-z_]+)=(-?[\d.]+)", body):
         action = m.group(1).decode()
-        if action not in STEER_ACTIONS:
+        if action not in ANSWERABLE:
             continue
         try:
             answer = names[int(float(m.group(2))) - 1]
@@ -258,10 +315,12 @@ def code(answer: str) -> int:
 def steer_inner(me: str, action: str, answer: str) -> tuple[str, str, str]:
     """Set the (``me``, action) variable on the target to the answer's code. No guard: the AI
     decides whether and when to act on it."""
-    if action not in STEER_ACTIONS:
-        raise DiploError(f"action is one of {', '.join(STEER_ACTIONS)}, got {action!r}")
+    if action not in ANSWERABLE:
+        raise DiploError(f"action is one of {', '.join(ANSWERABLE)}, got {action!r}")
     if answer not in ANSWERS:
         raise DiploError(f"answer is one of {', '.join(ANSWERS)}, got {answer!r}")
+    if answer == "send" and action not in STEER_ACTIONS:
+        raise DiploError(f"{action} is their request: answer accept, refuse or stop")
     return ("", f"set_variable = {{ {var(me, action)} = {code(answer)} }}",
             marker("diplomacy_steer", {"me": me, "action": action, "answer": answer}))
 
@@ -357,7 +416,7 @@ def steer_tree(tag: str) -> str:
     mark = marker("diplomacy_steer", {"me": tag})
     branches = [(_cell_is(tag, a_slot, i),
                  f"set_variable = {{ {var(tag, action)} = {tag}.llmb_mb_a{n_slot} }} {mark}")
-                for i, action in enumerate(STEER_ACTIONS, start=1)]
+                for i, action in enumerate(ANSWERABLE, start=1)]
     return _chain(branches)
 
 
@@ -384,15 +443,26 @@ def strategy_text(tag: str, tags=None) -> str:
     out = [hooks.patched_header("diplo_live", tag).replace("# PATCHED", "# WRITTEN"),
            f"# Diplomacy steers for {tag} (diplo_live.py): each block leans the AI towards sending",
            "# one diplomatic action to one country, or towards accepting or refusing theirs.", ""]
-    for action in STEER_ACTIONS:
+    for action in ANSWERABLE:
         for target in tags or targets():
             if target == tag:
                 continue
             for answer, (kind, value) in ((a, v) for a, v in ANSWERS.items() if v):
+                if answer == "send" and action not in STEER_ACTIONS:
+                    continue
+                extra = ""
+                if answer != "send":
+                    # #1028: a person's request is never answered by a standing value (it would
+                    # show on their screen), and an acceptance is spent once the request holds
+                    extra = " is_ai = yes"
+                    held = in_force(action, target) if answer == "accept" else ""
+                    tail = f" NOT = {{ {held} }}" if held else ""
+                else:
+                    tail = ""
                 out += [f"llmb_dl_{tag}_{_SHORT[answer]}_{action}_{target} = {{",
                         f"\tallowed = {{ original_tag = {tag} }}",
                         f"\tenable = {{ country_exists = {target} {target} = {{ "
-                        f"check_variable = {{ {var(tag, action)} = {code(answer)} }} }} }}",
+                        f"check_variable = {{ {var(tag, action)} = {code(answer)} }}{extra} }}{tail} }}",
                         "\tabort_when_not_enabled = yes",
                         f'\tai_strategy = {{ type = {kind} id = "{target}" target = {action} '
                         f"value = {value} }}",
@@ -422,7 +492,8 @@ def _schema(props: dict, required: list[str]) -> dict:
 
 
 def _unproven() -> str:
-    return ", ".join(a for a, (_w, proven) in STEER_ACTIONS.items() if not proven)
+    return ", ".join([*(a for a, (_w, proven) in STEER_ACTIONS.items() if not proven),
+                      *(a for a, (_w, proven, _h) in REQUESTS.items() if not proven)])
 
 
 def _plan_order(kind: str):
@@ -435,19 +506,26 @@ def _plan_order(kind: str):
     return compile_
 
 
-STEER_SCHEMA = _schema({"action": {"type": "string", "enum": list(STEER_ACTIONS)}, **_TARGET,
+STEER_SCHEMA = _schema({"action": {"type": "string", "enum": list(ANSWERABLE)}, **_TARGET,
                         "answer": {"type": "string", "enum": list(ANSWERS)}},
                        ["action", "target", "answer"])
 
 hooks.order(
     "diplomacy_steer",
-    "Steered diplomacy: lean your country's AI towards a diplomacy-screen action that needs the "
-    "other side's answer, or that no effect presses. answer=send: the AI sends it to the target "
-    "when its own rules allow (cost and timing are the game's); accept/refuse: how you answer the "
-    "target's own request of that kind; stop: drop it. One answer per country and action: a new "
-    "one replaces the last. The other side still decides. Actions: "
-    + "; ".join(f"{a} ({w})" for a, (w, _p) in STEER_ACTIONS.items()) + ". Unproven in a live "
-    "game (the game may ignore them): " + _unproven() + ".",
+    "Diplomacy towards one country. answer=send (steered): your AI sends the action to the target "
+    "when its own rules allow; cost, timing and their answer are the game's. answer=accept or "
+    "refuse (a standing answer, exact): set ahead, it covers every request of that kind the "
+    "target sends you from now on, and the game gives your answer when the request arrives. It "
+    "holds until you change it or say stop, except that an acceptance is spent once what they "
+    "asked for is in force. It covers countries the game's AI runs only: a request from a "
+    "country a person plays is answered by your AI on its own reasons, because a standing answer "
+    "would show on that person's diplomacy screen. A call to arms that the faction's rules accept "
+    "on their own is not covered. One answer per country and action: a new one replaces the "
+    "last. Actions you send: "
+    + "; ".join(f"{a} ({w})" for a, (w, _p) in STEER_ACTIONS.items())
+    + ". Requests you can only answer: "
+    + "; ".join(f"{a} ({w})" for a, (w, _p, _h) in REQUESTS.items())
+    + ". Unproven in a live game (the game may ignore them): " + _unproven() + ".",
     STEER_SCHEMA)(_plan_order("diplomacy_steer"))
 hooks.order("recall_attache",
             "Recall your attache from a country, as the diplomacy screen does. Runs only while "
