@@ -480,6 +480,16 @@ the next autosave over the same file, and a log pass before the session has read
 held text: it reads no save and rewrites no page (#905; before, such a pass put the new save's
 facts on 23 pages under the old save's date and took 14 s of CPU in the responder's tick).
 
+A page whose text changed is written without reading the old file back. The tree keeps the hash
+of what it last wrote to each path (`WorldFile._on_disk`), and `write_atomic` opens the old file
+to compare only for a path this process has not written yet. Before, a log pass that rewrote 40
+pages opened each of the 40 first (#928); beside a running game, where every file operation is
+slower, that and the page facts worked out again on every pass (the peace page's defines and
+rules, the training page's equipment names, the surfaces page comparing every item with every
+entry) were a third to two thirds of the pass. The picture of the own country is built by one
+look thread at a time (`WorldObserver._pic_lock`): the looks that waited for a save's read are
+let go together, and each used to build its own.
+
 ## 9. The sample
 
 `docs/world-file-sample/` is the tree after three builds on real data, cut to 28 files: the
