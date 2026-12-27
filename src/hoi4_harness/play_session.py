@@ -691,6 +691,9 @@ class Session:
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
+             # the panel's connection line (connection.py): a country with the live channel is
+             # connected only once its channel is ready
+             "live_channel": bool(self.live_channel),
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "clock_hold": self.clock_hold, "pause": self.pause,
              "user_dir": str(self.user_dir),

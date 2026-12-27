@@ -97,8 +97,17 @@ as long as it loads **after** it:
    If you enable LLM Bridge by hand in the launcher, make it depend on the
    conversion the same way.
 3. The chat panel, the chat window and the play-ai window say when an LLM
-   country has no line in game.log two game days after the log's first date
-   ("connects when the clock runs" until the clock moves), and what to do.
+   country cannot act, and which of two failures it is (`connection.py`):
+   - no `LLMB|` line for it two game days after the log's first date: the AI
+     mod is not running ("connects when the clock runs" until the clock moves;
+     a restart helps);
+   - the mod writes for it but its live channel is not ready: nothing alarming
+     during the first locate (minutes in a big game), then "its plan runs, its
+     new orders cannot reach the game yet, still trying", and after three failed
+     locates "cannot give new orders" with what to do. A channel lost later
+     brings the notice back. P0 (12-27) is the case: KaiserreduX's RUS had 274
+     mod lines and no channel (#1096, #1118).
+   A country is connected only when both hold.
 4. If the conversion replaces the country tag list, regenerate the directive
    targets for its tags so `set_ai_directive` can aim at them:
 
