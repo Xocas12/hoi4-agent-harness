@@ -1,0 +1,8 @@
+version="1.0"
+name="Conversion Fixture"
+replace_path="common/country_tags"
+replace_path="common/ideologies"
+replace_path="map/strategicregions"
+replace_path="common/factions/goals"
+replace_path="common/factions/rules"
+supported_version="1.20.*"

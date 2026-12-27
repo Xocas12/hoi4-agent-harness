@@ -1401,11 +1401,13 @@ def live_mod_files(index, tag: str) -> dict[str, str]:
     return files
 
 
-def mod_texts() -> dict[str, str]:
-    """The static live-channel files of this module, relative to mod/llm_bridge."""
-    from .modgen import DEFAULT_TAGS
+def mod_texts(tags=None) -> dict[str, str]:
+    """The static live-channel files of this module, relative to mod/llm_bridge. ``tags``: the
+    playset's country tags (#1099); the ladder names only targets the playset defines."""
+    from .modgen import DEFAULT_TAGS, default_tags
 
-    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS),
+    # no tags given: the committed (vanilla) ladder, whatever playset this process installed last
+    return {RAID_LADDER_FILE: raid_ladder_text(DEFAULT_TAGS if tags is None else default_tags(tags)),
             PICK_FILE: pick_text(VANILLA_PROJECTS, {r: list(o) for r, o in VANILLA_CHOICES.items()},
                                 raid_targets())}
 
@@ -1523,10 +1525,11 @@ def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
                    f"set_variable = {{ llmb_mb_ok = {OK_DONE} }} }} }}")
     out.extend(["}", ""])
     chain(PICK_CLEAR, [(r, f"clr_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
-    from .modgen import DEFAULT_TAGS
+    from .modgen import default_tags
 
+    laddered = set(default_tags())
     chain(PICK_RAID, [(r, f"if = {{ limit = {{ NOT = {{ tag = {t} }} }} {raid_ladder_effect(t)} = yes }}")
-                      for r, t in enumerate(targets, 1) if t in DEFAULT_TAGS])
+                      for r, t in enumerate(targets, 1) if t in laddered])
     by_option = _option_rows(choices)
     chain(PICK_OPTION, [(r, f"set_variable = {{ {option_variable(by_option[o][0])} = {by_option[o][1]} }}")
                         for r, o in enumerate(sorted(by_option), 1)])

@@ -1,0 +1,6 @@
+GER = "countries/Germany.txt"
+FRA = "countries/France.txt"
+YUG = "countries/Yugoslavia.txt"
+RAJ = "countries/Raj.txt"
+SOV = "countries/Soviet.txt"
+ENG = "countries/Britain.txt"

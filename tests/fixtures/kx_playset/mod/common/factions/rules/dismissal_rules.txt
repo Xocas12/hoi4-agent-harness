@@ -1,0 +1,5 @@
+dismissal_rule_ideology_not_totalist = {
+	type = dismissal_rules
+	dismiss_member_trigger = { NOT = { has_government = totalist } }
+	ai_will_do = { base = 1 }
+}
