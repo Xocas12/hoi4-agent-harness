@@ -42,6 +42,10 @@ class Drill:
     notes: str = field(default="")
 
 
+#: A number as the game prints a variable (never an unexpanded ``[?llmb_x]``).
+NUM = r"-?[0-9][0-9.,]*"
+
+
 DRILLS: tuple[Drill, ...] = (
     Drill("B1", "war declared on us",
           ("eval_effect {enemy} = {{ declare_war_on = {{ target = {tag} type = annex_everything }} }}",),
@@ -74,6 +78,45 @@ DRILLS: tuple[Drill, ...] = (
           (("log", r"LLMB\|v5\|"),),
           notes="create_wargoal skips the justification pulse; the evt 22 line needs a real "
                 "justification, so this row may only show the war goal in the claims view"),
+    # Round 2 (#935, #939, and the live clauses of #838, #847, #851, #824). A drill with no effect
+    # only reads: it checks that the mod's line expands in a live game (a "[?" token would mean a
+    # variable or loc command the game did not know) and that the model's text carries it.
+    Drill("A60", "the country watch line expands (energy, coal, danger, trains, coup) (#935)", (),
+          (("log", r"LLMB\|v5\|cw\|tag={tag}\|energy=" + NUM + r"\|coal=" + NUM + r"\|coalp=" + NUM
+             + r"\|cthr=" + NUM + r"\|mthr=" + NUM + r"\|ndiv=" + NUM + r"\|nships=" + NUM + r"\|trains="
+             + NUM + r"\|coup=[01]"),
+            ("log", r"LLMB\|v5\|cwend\|tag={tag}"),
+           ("tree", r"energy " + NUM + r"% of demand")),
+          notes="compare by eye: energy with the energy tooltip, trains with the logistics screen"),
+    Drill("G48", "the weekly production totals line expands (#935)", (),
+          (("log", r"LLMB\|v5\|cwstat\|tag={tag}\|air_transport=" + NUM + r"\|.*\|infantry=[1-9]"),),
+          wait_s=600.0, notes="weekly: up to 7 game days"),
+    Drill("F21", "mines laid on an enemy coast reach the brief (#935)", (),
+          (("log", r"LLMB\|v5\|cwmine\|tag={tag}\|(on|by)=[A-Z0-9]{{3}}\|n=[1-9]"),),
+          notes="needs a war at sea with mines laid; a quiet front logs no cwmine line"),
+    Drill("F5", "the army cards expand, the name included (#838)", (),
+          (("log", r"LLMB\|v5\|al\|tag={tag}\|kind=[a-z_]+\|name=[^\[|]+\|skill=" + NUM + r"\|"),
+           ("log", r"LLMB\|v5\|alend\|tag={tag}\|n=" + NUM)),
+          notes="[THIS.GetName] in army-leader scope: an unexpanded name drops the line"),
+    Drill("G9", "the modifier totals expand (#847)", (),
+          (("log", r"LLMB\|v5\|cmod\|tag={tag}\|cat=politics\|political_power_gain=" + NUM),
+           ("log", r"LLMB\|v5\|scrend\|tag={tag}\|n=" + NUM)),
+          notes="owner: compare political_power_gain with the political power tooltip"),
+    Drill("G37", "attaches read both ways (#847)", (),
+          (("log", r"LLMB\|v5\|(att|scrend)\|tag={tag}\|"),),
+          notes="an att line only when an attache exists; the scrend line proves the run"),
+    Drill("G3", "the pick states expand (#851)", (),
+          (("log", r"LLMB\|v5\|pick\|tag={tag}\|k=l\|id=[a-z_0-9]+\|s=[0-3]"),
+           ("log", r"LLMB\|v5\|pickend\|tag={tag}\|n=" + NUM + r"\|pp=" + NUM)),
+          notes="owner: compare the law states with the politics screen"),
+    Drill("A8", "research slots and the technologies running expand (#946)", (),
+          (("log", r"LLMB\|v5\|state\|.*\|tag={tag}\|.*\|rslots=[1-9]"),
+           ("log", r"LLMB\|v5\|research\|tag={tag}\|id=[A-Za-z0-9_]+"))),
+    Drill("D4", "a state modifier added to our state reaches the brief after the next save (#824)",
+          ("eval_effect {state} = {{ add_dynamic_modifier = {{ modifier = kurdish_agitation "
+           "days = 90 }} }}",),
+          (("tree", r"State modifiers since the previous save[^\n]*\({state}\) gained"),),
+          wait_s=1800.0, notes="the brief line comes with the next autosave (monthly on the rig)"),
 )
 
 
@@ -129,8 +172,11 @@ def run(drills: list[dict], mod_dir: Path, log: Path, run_dir: Path) -> list[dic
     for d in drills:
         started = time.time()
         offsets = {"log": _size(log), "timeline": _size(timeline)}
-        batches = inbox.post(d["effects"])
-        acked = inbox.wait([b.id for b in batches], timeout=d["wait_s"])
+        if d["effects"]:
+            batches = inbox.post(d["effects"])
+            acked = inbox.wait([b.id for b in batches], timeout=d["wait_s"])
+        else:
+            acked = True                      # a reading drill: nothing to post
         found: dict[str, bool] = {}
         deadline = time.time() + d["wait_s"]
         while time.time() < deadline:
