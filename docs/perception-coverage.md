@@ -72,7 +72,7 @@ run yet.
 | A5 | Low supply (`low_supply`) | save | push | INDEX strip "Supply:" brief line (`world_file._alerts_of`, `condition.py`) | partial: monthly |
 | A6 | Very low supply (`very_low_supply`) | save | push | as A5 | partial: monthly |
 | A7 | Air or naval base low supply (`base_low_supply`, `base_very_low_supply`) | none | none | no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built) | gap (no route, round 2) |
-| A8 | Idle research slot (`no_research`) | save | push | INDEX "N research slot(s) idle" (`world_file.py:1453`); live `rslots` on the state line not used for it | partial: the alert reads the save |
+| A8 | Idle research slot (`no_research`) | live | wake | `idle_research.py`: the state line's `rslots` against the probe's `research` lines, each game day -> wake with idle and running, and when it clears; the save's INDEX line stays | covered (live check open, #946) |
 | A9 | No national focus (`no_goal`) | live | push | probe `mod/.../llm_bridge_probe.txt`; INDEX "no national focus selected" | partial: no text test |
 | A10 | Divisions ready to deploy (`deployment_ready`) | save | pull | `training_view.py` | partial |
 | A11 | Production line with no template / equipment (`production_no_template`) | none | none | route exists, not built in round 2: the save's production lines against its division templates and the unit files' equipment needs (`common/units`) | gap (route via the save, not built) |
@@ -347,14 +347,14 @@ units, G 49 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 18 | 35 | 14 | 0 |
+| A Alert strip | 67 | 19 | 34 | 14 | 0 |
 | B Notifications | 30 | 21 | 9 | 0 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
 | D Map, own | 22 | 8 | 12 | 2 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
 | F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
 | G Screens | 49 | 17 | 31 | 1 | 0 |
-| **All** | **225** | **89** | **116** | **20** | **0** |
+| **All** | **225** | **90** | **115** | **20** | **0** |
 
 Sensed at all: 208 of 225. Reaching the model at all: 207. Pushed or waking: 102.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
