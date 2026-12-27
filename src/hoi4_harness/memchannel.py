@@ -439,6 +439,18 @@ class LogFollower:
 # --- one locate per game, shared by every channel and every responder ----------------------------
 
 
+def rejected_beacon(report, slot: int) -> int | None:
+    """The beacon a rejected slot was weighed at last (not a copy's), or None (#1136)."""
+    for row in reversed(report.weighed.get(slot, [])):
+        if row.get("took") or str(row.get("why", "")).startswith("a copy"):
+            continue
+        try:
+            return int(str(row["beacon"]), 16)
+        except (KeyError, ValueError):
+            return None
+    return None
+
+
 class CellCache:
     """``<dir>/memcells-<pid>-<create_time>.json``: the cells a locate found, by slot, so every
     LiveLink and every restarted harness on the same game loads them (about 1 ms, then the
@@ -678,6 +690,9 @@ class Locator:
         self.lock_wait_s, self.move_wait_s = lock_wait_s, move_wait_s
         self.found: dict[int, Cells] = {}
         self.rejected: dict[int, tuple[float, str]] = {}
+        #: The beacon address a slot was last rejected at (#1136): its retry looks there first
+        #: (a 64 MB pass) instead of reading all memory for beacons again (40 GB live in P9).
+        self.rejected_at: dict[int, int] = {}
         self.done_t: float | None = None
         self.error: str | None = None
         self.locates = 0
@@ -816,6 +831,11 @@ class Locator:
             for slot, why in (answer.get("rejected") or {}).items():
                 self.found.pop(int(slot), None)
                 self.rejected[int(slot)] = (now, str(why))
+            for slot, addr in (answer.get("rejected_at") or {}).items():
+                try:
+                    self.rejected_at[int(slot)] = int(addr)
+                except (TypeError, ValueError):
+                    pass
             self.error = answer.get("error")
             if answer.get("ran"):
                 self.locates += 1
@@ -886,6 +906,9 @@ class Locator:
                 for s, why in report.rejected.items():
                     self.found.pop(s, None)
                     self.rejected[s] = (now, why)
+                    at = rejected_beacon(report, s)
+                    if at is not None:
+                        self.rejected_at[s] = at
                 self.error = None
                 self.reports = (self.reports + [summary])[-5:]
                 self.done_t = now
@@ -983,6 +1006,7 @@ class MemChannel:
         self.changed = True
         self._newer_than: float | None = None
         self._near: int | None = None
+        self._near_retry: int | None = None     # #1136: the rejected beacon being retried near
         self._bad_checks = 0
         self._backoff_n = 0
         #: The readiness gate (GATE_FALLBACK_S): this country's mailbox lines read so far, how
@@ -1364,6 +1388,13 @@ class MemChannel:
                 self._set("locating", "the locate is running")
             return
         if status == "fail":
+            # #1136: a slot rejected at a beacon is retried near that beacon first; a near pass
+            # that does not find it there reads all memory as before
+            at = self.locator.rejected_at.get(self.slot)
+            if self._near_retry is not None:            # the near retry failed too: all memory next
+                self._near = self._near_retry = None
+            elif self._near is None and at is not None:
+                self._near = self._near_retry = at
             self._fail(str(got))
             return
         cells: Cells = got
@@ -1404,7 +1435,7 @@ class MemChannel:
 
     def _attach(self, cells: Cells, raws: dict[str, int], source: str) -> None:
         self.cells, self.scale = dict(cells.addrs), cells.scale
-        self._near = None
+        self._near = self._near_retry = None
         self._beacon_raw, self._beacon_at = raws[BEACON], self.clock()
         self._moved = False
         self._h_ref = self._h_max
