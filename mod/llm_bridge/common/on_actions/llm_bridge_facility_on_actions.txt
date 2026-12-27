@@ -1,0 +1,41 @@
+# LLM Bridge -- a special project facility changes hands (B34). The popup a player gets
+# (interface/popupwindow.gui facility_captured_popup_window; SPECIAL_PROJECT_CAPTURED_TITLE
+# "Facility Captured in $STATE$", SPECIAL_PROJECT_CAPTURE_FACILITY_TOOLTIP "Captured $FACILITY$ in
+# $STATE$", localisation/english) comes when a state holding one of the four facility buildings
+# (common/buildings/00_buildings.txt: naval_facility, nuclear_facility, air_facility, land_facility,
+# each `tags = { facility }`) changes controller. Temp variables and log lines only.
+#
+#   LLMB|v5|fac|to=GER|from=POL|state=10|name=Warszawa|naval=0|air=1|land=0|nuclear=0
+#
+# Tokens (documentation/, 1.20):
+#   on_state_control_changed   common/on_actions/_documentation.md:69; vanilla
+#                              07_nsb_on_actions.txt:231 "ROOT is new controller #FROM is old
+#                              controller #FROM.FROM is state ID", and it scopes FROM.FROM = { }
+#   any_province_building_level   triggers_documentation.md:1626 (STATE; province = { all_provinces
+#                              = yes }, building, level > 0 as vanilla decisions/CZE.txt:3694)
+#   llm_bridge_is_harness      scripted_triggers/llm_bridge_triggers.txt
+# Only when a harness country gains or loses the state: what its popup shows.
+# VERIFY LIVE: a fac line the day a state with a facility flips, with the right building.
+on_actions = {
+	on_state_control_changed = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				set_temp_variable = { llmb_fc_naval = 0 }
+				set_temp_variable = { llmb_fc_air = 0 }
+				set_temp_variable = { llmb_fc_land = 0 }
+				set_temp_variable = { llmb_fc_nuclear = 0 }
+				FROM.FROM = {
+					if = { limit = { any_province_building_level = { province = { all_provinces = yes } building = naval_facility level > 0 } } set_temp_variable = { llmb_fc_naval = 1 } }
+					if = { limit = { any_province_building_level = { province = { all_provinces = yes } building = air_facility level > 0 } } set_temp_variable = { llmb_fc_air = 1 } }
+					if = { limit = { any_province_building_level = { province = { all_provinces = yes } building = land_facility level > 0 } } set_temp_variable = { llmb_fc_land = 1 } }
+					if = { limit = { any_province_building_level = { province = { all_provinces = yes } building = nuclear_facility level > 0 } } set_temp_variable = { llmb_fc_nuclear = 1 } }
+				}
+				if = {
+					limit = { OR = { check_variable = { llmb_fc_naval > 0 } check_variable = { llmb_fc_air > 0 } check_variable = { llmb_fc_land > 0 } check_variable = { llmb_fc_nuclear > 0 } } }
+					log = "LLMB|v5|fac|to=[ROOT.GetTag]|from=[FROM.GetTag]|state=[FROM.FROM.GetID]|name=[FROM.FROM.GetName]|naval=[?llmb_fc_naval]|air=[?llmb_fc_air]|land=[?llmb_fc_land]|nuclear=[?llmb_fc_nuclear]"
+				}
+			}
+		}
+	}
+}

@@ -4068,6 +4068,12 @@ class Responder:
             from . import country_watch
 
             out += country_watch.detect(self, lines, date)     # energy, invasions, trains (#935)
+            from . import facility_watch
+
+            out += facility_watch.detect_lines(lines, self.tag, date)  # facility captured (B34)
+            from . import doctrine_watch
+
+            out += doctrine_watch.detect(self, lines, date)    # mastery rewards, milestones (B32)
             from . import party_watch
 
             out += party_watch.detect(self, lines)             # other countries' pies (G1)

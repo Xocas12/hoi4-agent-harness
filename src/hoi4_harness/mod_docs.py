@@ -71,6 +71,9 @@ ITERATOR_EXTRA_PARAMS = {
     "any_country_with_original_tag": {"original_tag_to_check"},
     "every_country_with_original_tag": {"original_tag_to_check"},
     "random_country_with_original_tag": {"original_tag_to_check"},
+    # not an iterator: a STATE trigger whose block is its arguments (triggers_documentation.md:1626
+    # any_province_building_level: province, building, level; vanilla decisions/CZE.txt:3694)
+    "any_province_building_level": {"province", "building", "level"},
 }
 LOOPS = {"for_loop_effect", "while_loop_effect"}
 #: Effects whose body holds more effects or triggers.

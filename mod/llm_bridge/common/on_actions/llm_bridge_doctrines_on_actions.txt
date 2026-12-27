@@ -1,0 +1,15 @@
+# LLM Bridge -- doctrine mastery and milestones (B32, scripted_effects/llm_bridge_doctrines.txt):
+# once a day the mastery level reached per subdoctrine and the completed tracks, so the harness
+# wakes the day a "Mastery Reward Unlocked" or "Doctrine Milestone Unlocked" notification comes.
+# on_daily: common/on_actions/_documentation.md, ROOT the ticking country.
+#   llm_bridge_is_harness: scripted_triggers/llm_bridge_triggers.txt
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				llm_bridge_emit_doctrines = yes
+			}
+		}
+	}
+}

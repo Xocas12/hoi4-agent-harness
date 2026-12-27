@@ -1105,11 +1105,15 @@
   {
    "id": "B32",
    "item": "Doctrine milestone or mastery reward unlocked (notification)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`doctrine_watch.py`: mod `llm_bridge_doctrines.txt` daily (generated from `common/doctrines` by `doctrine_watch.static_text`: the mastery level reached per subdoctrine by nested `has_mastery_level`, 95 subdoctrines and 474 rewards in 1.20, and `has_completed_track` for the 14 tracks) -> `responder.line_alerts` wakes \"Notification: Mastery Reward Unlocked: <subdoctrine> reward N of M\" and \"Notification: Doctrine Milestone Unlocked: the <track> track is complete\"; the first reading after a load is the baseline; the mastery itself stays in view `officer_corps` (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b32_doctrine_watch.py::test_b32_a_reward_and_a_milestone_wake_the_day_they_unlock",
+    "tests/test_b32_doctrine_watch.py::test_b32_names_and_reward_counts_come_from_the_playset_when_known",
+    "tests/test_b32_doctrine_watch.py::test_b32_another_countrys_doctrines_say_nothing"
+   ]
   },
   {
    "id": "B33",
@@ -1123,11 +1127,15 @@
   {
    "id": "B34",
    "item": "Special project facility captured (`popupwindow.gui facility_captured_popup_window`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`facility_watch.py`: mod on_action `llm_bridge_facility_on_actions.txt` (`on_state_control_changed` when a harness country is the new or old controller; `any_province_building_level` for the four facility buildings in the state) -> `responder.line_alerts` wakes \"Popup: Facility Captured in <state>: <TAG> took our <facility>\" or \"Popup: Captured <facility> in <state> from <TAG>\"; a flip between two other countries says nothing; G26 lists the facilities; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b34_facility_watch.py::test_b34_our_facility_lost_wakes_with_the_popup_text",
+    "tests/test_b34_facility_watch.py::test_b34_a_facility_we_take_wakes_with_the_capture_text",
+    "tests/test_b34_facility_watch.py::test_b34_two_other_countries_and_empty_states_say_nothing"
+   ]
   },
   {
    "id": "C1",
