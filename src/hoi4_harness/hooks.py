@@ -63,6 +63,7 @@ PLUGINS: tuple[str, ...] = (
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
+    "idea_slots",          # offices held by ideas: a mod's ministers, chiefs, manufacturers
     "army_cards",          # the army cards live: planning, entrenchment, combat progress (#838)
     "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
     "division_honours",    # the unit medals each division holds, from the save (F29)

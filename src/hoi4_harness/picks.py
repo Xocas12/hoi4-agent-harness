@@ -40,7 +40,7 @@ from . import savescan as SC
 SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
 _WORD = re.compile(r"^[A-Za-z0-9_]+$")
 #: Kinds as the lines carry them.
-KINDS = {"l": "law", "a": "advisor", "s": "spirit"}
+KINDS = {"l": "law", "a": "advisor", "s": "spirit", "i": "office"}
 
 
 @dataclass
@@ -128,9 +128,19 @@ def _advisors(index) -> list[Pick]:
     return out
 
 
+def _offices(index) -> list[Pick]:
+    """Offices held by ideas (idea_slots: a mod's ministers, chiefs, manufacturers; none in
+    vanilla), probed like a law: has_idea, then their own available block."""
+    from .idea_slots import offices
+
+    return [Pick("i", o.id, o.slot, o.cost, "pp",
+                 {k: o.conditions.get(k) or [] for k in ("allowed", "visible", "available")})
+            for o in sorted(offices(index).values(), key=lambda o: o.id)]
+
+
 def catalog(index) -> list[Pick]:
     cats, slot_cost = _idea_tags(index)
-    return _ideas(index, cats, slot_cost) + _advisors(index)
+    return _ideas(index, cats, slot_cost) + _advisors(index) + _offices(index)
 
 
 # --- the mod ----------------------------------------------------------------------------------------
@@ -480,6 +490,8 @@ def view(index, me: str, ident: str | None) -> dict:
             why = S.readable(pick.conditions.get("available") or [], limit=4)
             if why:
                 row["needs"] = why
+        if kind == "i":
+            _office_row(index, ident_, row)
         groups.setdefault(label, {}).setdefault(pick.group, []).append(row)
     _advisor_traits(index, groups)
     out: dict = {"view": "picks", "country": me, "live_as_of": probe.date, "funds": probe.funds}
@@ -490,13 +502,37 @@ def view(index, me: str, ident: str | None) -> dict:
             picked = {k: {g: rows for g, rows in v.items() if g.lower() == key} for k, v in groups.items()}
             picked = {k: v for k, v in picked.items() if v}
         if not picked:
-            return {"error": f"no {ident!r}: laws, advisors, spirits, or a category or slot name"}
+            return {"error": f"no {ident!r}: laws, advisors, spirits, offices, or a category or slot name"}
         groups = picked
     out.update({f"{k}s": v for k, v in groups.items()})
     out["note"] = ("what the politics and officer-corps screens draw for you now: held, can take, "
                    "available but not enough to pay, or greyed out with what it needs. Costs are the "
-                   "base costs; a cost modifier is not applied. id=laws|advisors|spirits|<category or slot>")
+                   "base costs; a cost modifier is not applied. "
+                   "id=laws|advisors|spirits|offices|<category or slot>")
     return out
+
+
+def _office_row(index, ident: str, row: dict) -> None:
+    """An office's extras: why no player picks it (and what sets it instead), its party, and
+    its dismissal cost (idea_slots)."""
+    from . import idea_slots
+
+    office = idea_slots.offices(index).get(ident)
+    if office is None:
+        return
+    if office.fixed:
+        row["pick"] = "not on the screen: " + office.fixed
+        party = idea_slots.ideology(index, office)
+        if party:
+            row["party"] = party
+        sources = idea_slots.set_by(index).get(ident)
+        row["set_by"] = (", ".join(sources) if sources else
+                         "no script names it: the mod picks it itself (for a minister tied to a "
+                         "party, when that party comes to power)")
+    else:
+        slot = idea_slots.slots(index).get(office.slot)
+        if slot is not None and slot.removal_cost is not None and slot.removal_cost >= 0:
+            row["dismiss_cost"] = slot.removal_cost
 
 
 def _advisor_traits(index, groups: dict) -> None:
