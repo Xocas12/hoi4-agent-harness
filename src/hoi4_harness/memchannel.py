@@ -440,10 +440,13 @@ class LogFollower:
 
 
 def rejected_beacon(report, slot: int) -> int | None:
-    """The beacon a rejected slot was weighed at last (not a copy's), or None (#1136)."""
-    for row in reversed(report.weighed.get(slot, [])):
-        if row.get("took") or str(row.get("why", "")).startswith("a copy"):
-            continue
+    """The beacon a rejected slot was weighed at last, or None (#1136). A beacon refused for its
+    registers comes first; one taken for a copy only when there is no other (after a load in run
+    mode a neighbour's nodes can leave the live beacon looking like a copy: the channel then
+    tells the two apart by whether the beacon moves, see MemChannel._ask_rediscovery)."""
+    rows = [r for r in report.weighed.get(slot, []) if not r.get("took")]
+    rows.sort(key=lambda r: str(r.get("why", "")).startswith("a copy"))
+    for row in rows[:1]:
         try:
             return int(str(row["beacon"]), 16)
         except (KeyError, ValueError):
@@ -1007,6 +1010,10 @@ class MemChannel:
         self._newer_than: float | None = None
         self._near: int | None = None
         self._near_retry: int | None = None     # #1136: the rejected beacon being retried near
+        #: #1136: the rejected beacon's (address, value) when last seen, and the beacon this
+        #: failure chain asked the mod to rediscover at (MemChannel._ask_rediscovery)
+        self._redisc_seen: tuple[int, int] | None = None
+        self._redisc_asked: int | None = None
         self._bad_checks = 0
         self._backoff_n = 0
         #: The readiness gate (GATE_FALLBACK_S): this country's mailbox lines read so far, how
@@ -1391,6 +1398,7 @@ class MemChannel:
             # #1136: a slot rejected at a beacon is retried near that beacon first; a near pass
             # that does not find it there reads all memory as before
             at = self.locator.rejected_at.get(self.slot)
+            self._ask_rediscovery(at)
             if self._near_retry is not None:            # the near retry failed too: all memory next
                 self._near = self._near_retry = None
             elif self._near is None and at is not None:
@@ -1414,6 +1422,33 @@ class MemChannel:
         self._bad_checks = 0
         self._attach(cells, raws, cells.source)
 
+    def _ask_rediscovery(self, at: int | None) -> None:
+        """#1136: a slot rejected in run mode cannot be told from a neighbour whose nodes sit
+        nearer its beacon (a load moves the nodes but does not run on_startup, so discovery does
+        not restart by itself). Its registers carry its own values only in discovery, so ask the
+        mod for it: write MB_REDISCOVER into the beacon (llm_bridge_mb_tick). Only into this
+        slot's beacon (the guard reads the name back, the value must be in this slot's range),
+        and only once the beacon has been seen to move between two failed locates: a frozen
+        copy never moves and is never written. Once per failure chain."""
+        if at is None or self._redisc_asked == at:
+            return
+        raw = guard(self.mem, at, BEACON)
+        got = classify_beacon(raw, [self.slot]) if raw is not None else None
+        if got is None or got[0] != self.slot:
+            self._redisc_seen = None
+            return
+        seen, self._redisc_seen = self._redisc_seen, (at, raw)
+        if seen is None or seen[0] != at or seen[1] == raw:
+            return
+        try:
+            self.mem.write(at, struct.pack("<q", modgen.MB_REDISCOVER * got[1]))
+        except OSError as e:
+            self._note("rediscover_failed", beacon=hex(at), why=str(e))
+            return
+        self._redisc_asked = at
+        self._note("rediscover", beacon=hex(at), why="the slot was rejected in run mode and its "
+                   "beacon moves: asked the mod to restart discovery")
+
     def _reset_gate(self, chatter: bool = True) -> None:
         self._gate_n = self._evidence_n
         if chatter:
@@ -1436,6 +1471,7 @@ class MemChannel:
     def _attach(self, cells: Cells, raws: dict[str, int], source: str) -> None:
         self.cells, self.scale = dict(cells.addrs), cells.scale
         self._near = self._near_retry = None
+        self._redisc_seen = self._redisc_asked = None
         self._beacon_raw, self._beacon_at = raws[BEACON], self.clock()
         self._moved = False
         self._h_ref = self._h_max
