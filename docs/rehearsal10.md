@@ -791,7 +791,7 @@ checks pass; a failure leaves #641 open with the file, line and game date in a c
 ### Doctrine weights (#641)
 
 Session: S2 (the probe game), one LLM country with army experience to spend (GER 1936 has it by
-1937). Launch: add `--control standard` (the default) or any profile with `doctrines=steer`. By
+1937). Launch: add `--control standard` or any profile with `doctrines=steer`. By
 hand: none. Clauses: #641 doctrines, with the evidence below. Grade: pass when both checks pass.
 
 1. **A forbid holds and an only is taken.** Have the model (or a staged rule) give `steer_doctrine
