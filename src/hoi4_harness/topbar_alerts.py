@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import game_calendar
+
 #: The resources of the state line's ``rs_<r>`` balances, in the resource bar's order.
 RESOURCES = ("oil", "aluminium", "rubber", "tungsten", "steel", "chromium")
 
@@ -53,10 +55,10 @@ class TopBar:
 
 
 def _days(a: str, b: str) -> int | None:
-    from datetime import date as _date
-
+    """Game days from ``a`` to ``b`` (the game's calendar: no leap days); None when either is not a
+    date."""
     try:
-        return (_date.fromisoformat(b[:10]) - _date.fromisoformat(a[:10])).days
+        return game_calendar.days_between(a[:10], b[:10])
     except ValueError:
         return None
 
