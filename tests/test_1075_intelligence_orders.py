@@ -51,6 +51,38 @@ IDEAS = """ideas = {
 \t}
 }
 """
+OPERATIONS = """operation_infiltrate = {
+\tdays = 60
+\tnetwork_strength = 40
+\toperatives = 2
+\tvisible = { always = yes }
+}
+operation_contacts = {
+\tdays = 30
+\tnetwork_strength = 20
+\toperatives = 1
+\tselection_target_state = {
+\t\thas_resistance = yes
+\t}
+}
+operation_steal = {
+\tdays = 90
+\tnetwork_strength = 30
+\toperatives = 2
+\trequired_tokens = { token_army }
+}
+operation_heist = {
+\tdays = 90
+\tnetwork_strength = 90
+\toperatives = 5
+}
+operation_french = {
+\tdays = 90
+\tallowed = { original_tag = FRA }
+\tnetwork_strength = 1
+\toperatives = 1
+}
+"""
 #: state -> (owner, controller, provinces, victory points of the first, resistance active)
 STATES = {1: ("GER", "", (11, 12), 50, False), 2: ("ENG", "", (21, 22), 50, False),
           3: ("ENG", "", (31,), 5, False), 4: ("ITA", "", (41,), 30, False),
@@ -64,6 +96,7 @@ CAPITALS = {"GER": 1, "ENG": 2, "ITA": 4, "SWE": 5, "FRA": 6, "SLO": 8, "CAN": 9
 def index(tmp_path_factory):
     root = tmp_path_factory.mktemp("game")
     files = {"common/intelligence_agency_upgrades/u.txt": UPGRADES, "common/ideas/i.txt": IDEAS,
+             "common/operations/o.txt": OPERATIONS,
              **{f"history/states/{s}-S.txt":
                 f"state = {{\n\tid = {s}\n\tname = \"STATE_{s}\"\n\thistory = {{ owner = {row[0]} }}\n"
                 f"\tprovinces = {{ {' '.join(map(str, row[2]))} }}\n}}\n" for s, row in STATES.items()}}
@@ -84,7 +117,23 @@ def agency(**kw) -> dict:
                     op(102, "Clara", "on_capture")],
             "pool": [op(200, "Dora"), op(201, "Emil")],
             "upgrades": {"upgrade_economy_civilian": 1}, "upgrade": "", "queue": [],
-            "ciphers": {"ENG": "working", "FRA": "broken"}, "ideas": ["plain_idea"], **kw}
+            "ciphers": {"ENG": "working", "FRA": "broken"}, "ideas": ["plain_idea"],
+            "strength": {"ENG": 40, "FRA": 25}, "running": [], "tokens": {}, **kw}
+
+
+def _operations_text(a: dict) -> str:
+    out = "\t\toperations={\n\t\t\tpriority=1\n\t\t\trunning={\n"
+    for o in a["running"]:
+        out += (f"\t\t\t\t{o['kind']}={{\n\t\t\t\t\tid={{ id={o['id']} type=4713 }}\n"
+                f"\t\t\t\t\tcivilian_factories={o['done']}\n\t\t\t\t\ttotal=60\n"
+                + ('\t\t\t\t\tdate="1941.7.1.1"\n\t\t\t\t\tduration=60\n' if o["started"] else "")
+                + f"\t\t\t\t\ttarget=\"{o['target']}\"\n\t\t\t\t\toperative_slots={{\n"
+                + "".join(f"{{\n\t\t\t\t\t\t\toperative={{ id={i} type=4713 }}\n\t\t\t\t\t\t}}\n" if i
+                          else "{\n\t\t\t\t\t\t}\n" for i in o["slots"])
+                + "\t\t\t\t\t}\n\t\t\t\t}\n")
+    out += "\t\t\t}\n\t\t}\n\t\ttokens={\n\t\t\toperation_assets={\n"
+    out += "".join(f"\t\t\t\t{t}={{ {n} }}\n" for t, n in a["tokens"].items())
+    return out + "\t\t\t}\n\t\t}\n"
 
 
 def _op_text(o: dict, tabs: str) -> str:
@@ -129,7 +178,7 @@ def make_save(a: dict) -> str:
     for tag, capital in CAPITALS.items():
         out += f"\t{tag}={{\n\t\tcapital={capital}\n\t\tcores={{ {capital} }}\n"
         if tag == "GER":
-            out += _agency_text(a)
+            out += _agency_text(a) + _operations_text(a)
             out += ('\t\tdiplomacy={\n\t\t\tactive_relations={\n\t\t\t\tSLO={\n\t\t\t\t\tpuppet={\n'
                     '\t\t\t\t\t\tfirst="GER"\n\t\t\t\t\t\tsecond="SLO"\n\t\t\t\t\t}\n\t\t\t\t}\n'
                     '\t\t\t}\n\t\t}\n\t\twar_relation={\n\t\t\tfirst="GER"\n\t\t\tsecond="ENG"\n\t\t}\n'
@@ -146,9 +195,12 @@ def make_save(a: dict) -> str:
     out += "}\nprovinces={\n" + "".join(f"\t{p[0]}={{\n\t\tvictory_points={v}\n\t}}\n"
                                          for _o, _c, p, v, _a in STATES.values())
     out += ("}\nstrategic_operatives={\n\tstrategic_operative={\n\t\t0={\n\t\t}\n\t\t1={\n"
-            "\t\t\tintel_network={\n\t\t\t\ttarget=\"ENG\"\n\t\t\t\tintel_network={\n"
-            "\t\t\t\t\tstate_id={\n\t\t\t\t\t\t2 3 \n\t\t\t\t\t}\n"
-            "\t\t\t\t\tstrength={\n\t\t\t\t\t\t40 0 \n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n")
+            + "".join(f"\t\t\tintel_network={{\n\t\t\t\ttarget=\"{t}\"\n\t\t\t\tintel_network={{\n"
+                      f"\t\t\t\t\tstate_id={{\n\t\t\t\t\t\t{'2 3' if t == 'ENG' else '61 62'} \n"
+                      f"\t\t\t\t\t}}\n\t\t\t\t\tstrength={{\n\t\t\t\t\t\t{v} 0 \n\t\t\t\t\t}}\n"
+                      f"\t\t\t\t}}\n\t\t\t\tsub_intel_networks={{\n{{\n\t\t\t\t\t\tstrength={v}\n"
+                      "\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n" for t, v in a["strength"].items())
+            + "\t\t}\n\t}\n}\n")
     return out + 'checksum="abc"\n'
 
 
@@ -162,6 +214,8 @@ class Game:
         self.saves, self.tick, self.stamp = 0, 0.0, 1_700_000_000
         self.guard = self.deaf = self.old_dll = False
         self.wrapper = True
+        #: operatives the game silently leaves out of an operation
+        self.unwilling: set[int] = set()
 
     def class_tests_on(self, *_a, **_kw):
         return self.wrapper
@@ -208,6 +262,18 @@ class Game:
                     o["mission"] = None if kind == "none" else (
                         kind, tags.get(v["target"], ""), v.get("state"),
                         *([v["ideology"]] if "ideology" in v else []))
+        elif name == "CCreateOperationCommand":
+            crew = {"operation_infiltrate": 2, "operation_steal": 2}.get(v["operation"], 1)
+            a["running"].append({"kind": v["operation"], "id": 500 + len(a["running"]), "done": 0,
+                                 "started": False, "target": tags[v["target"]], "slots": [0] * crew})
+        elif name == "CReserveOperativeForOperationCommand":
+            it = next(o for o in a["running"] if o["id"] == v["operation_id"])
+            if v["operative_id"] not in self.unwilling:
+                it["slots"][v["slot"]] = v["operative_id"]
+        elif name == "CLaunchOperationCommand":
+            next(o for o in a["running"] if o["id"] == v["operation_id"])["started"] = True
+        elif name == "CDeleteOperationCommand":
+            a["running"] = [o for o in a["running"] if o["id"] != v["operation_id"]]
         elif name == "CStartStopDecryptionCommand":
             a["ciphers"][tags[v["target"]]] = "working" if v["start"] else "stopped"
         elif name == "CActivateActiveDecryptionBonuses":

@@ -50,7 +50,8 @@ def test_there_are_67_kinds_and_every_one_is_a_tool():
     # subject; baked.INSTEAD refuses it): 62. #641: steer_doctrine: 63. #1023: plan_raid,
     # launch_raid, cancel_raid: 66. #1020: start_special_project: 67. #1075: run_agency,
     # hire_operative, dismiss_operative, set_operative_mission, run_decryption: 72.
-    assert len(tools.kinds(include_refused=True)) == 72
+    # #1076: prepare_operation, crew_operation, launch_operation, cancel_operation: 76.
+    assert len(tools.kinds(include_refused=True)) == 76
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

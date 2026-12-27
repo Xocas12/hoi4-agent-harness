@@ -92,7 +92,7 @@ def main(argv: list[str]) -> int:
     if not (a.pid and a.pids and a.dll and a.user_dir):
         ap.error(f"{a.what} needs --pid, --pids, --dll and --user-dir")
 
-    from hoi4_harness import baked, prodcmd, spy_plan, spycmd
+    from hoi4_harness import baked, prodcmd, spy_ops, spy_plan, spycmd
 
     autosave = a.user_dir / "save games" / "autosave.hoi4"
     channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=autosave, dll=a.dll.resolve())
@@ -117,7 +117,7 @@ def main(argv: list[str]) -> int:
             shutil.copy2(autosave, to)
             print(to)
             return 0
-        w = spy_plan.world(text, a.tag)
+        w, b = spy_plan.world(text, a.tag), spy_ops.board(text, a.tag)
         print(json.dumps({"date": w.date, "founded": w.founded, "founding": w.founding,
                           "slots": [len(w.operatives), w.slots, w.slots_max],
                           "operatives": {o.id: f"{o.name}: {o.doing}" for o in w.operatives.values()},
@@ -125,7 +125,10 @@ def main(argv: list[str]) -> int:
                           "upgrades": w.upgrades, "upgrading": w.upgrading, "queue": w.queue,
                           "ciphers": {c.target: ["working"] * c.working + ["broken"] * c.broken
                                       + ["in use"] * c.in_use for c in w.ciphers.values()},
-                          "networks": w.networks}, indent=1))
+                          "networks": w.networks, "strength": w.strength, "tokens":
+                          {t: sorted(n) for t, n in b.tokens.items()},
+                          "operations": {o.id: [o.text, list(o.slots), spy_ops.lacks(o, w, index)]
+                                         for o in b.ops.values()}}, indent=1))
         return 0
     args = {k: _value(k, v) for k, v in (kv.split("=", 1) for kv in a.rest[1:])}
     got = route({"name": a.rest[0], "arguments": args})

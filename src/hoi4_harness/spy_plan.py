@@ -115,6 +115,8 @@ class World:
     ciphers: dict[str, Cipher] = field(default_factory=dict)
     #: target -> {state: network strength}, the states above zero
     networks: dict[str, dict[int, float]] = field(default_factory=dict)
+    #: target -> the strongest part of the network there, which operations ask for
+    strength: dict[str, float] = field(default_factory=dict)
     ideology: str = ""
     ideas: tuple[str, ...] = ()
     other_ideologies: bool = False
@@ -211,8 +213,11 @@ def _networks(scan: S.SaveScan, out: World) -> None:
         if not isinstance(inner, dict):
             continue
         pairs = zip(E._items(inner.get("state_id")), E._items(inner.get("strength")), strict=False)
-        out.networks[str(net.get("target"))] = {int(E._f(s)): round(E._f(v), 1)
-                                                for s, v in pairs if E._f(v) > 0}
+        target = str(net.get("target"))
+        out.networks[target] = {int(E._f(s)): round(E._f(v), 1) for s, v in pairs if E._f(v) > 0}
+        parts = [E._f(p.get("strength")) for p in E._items(net.get("sub_intel_networks"))
+                 if isinstance(p, dict)]
+        out.strength[target] = round(max(parts, default=0.0), 1)
 
 
 def _lands(text: str, out: World) -> None:

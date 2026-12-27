@@ -27,23 +27,27 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import cmdchannel, spy_plan
+from . import cmdchannel, spy_ops, spy_plan
 from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, _Route
 from .prodcmd import NotNow
 
 ORDERS = ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
-          "run_decryption")
+          "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
+          "cancel_operation")
+OPERATIONS = ORDERS[5:]
 COMMANDS = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCreationCommand",
             "CIntelligenceAgencyQueueUpgradeCommand", "CIntelligenceAgencyCancelUpgradeCommand",
             "CBecomeSpyMasterCommand", "CRecruitOperativeCommand", "CDismissOperativeCommand",
             "CSetOperativeMissionCommand", "CStartStopDecryptionCommand",
-            "CActivateActiveDecryptionBonuses")
+            "CActivateActiveDecryptionBonuses", "CCreateOperationCommand",
+            "CReserveOperativeForOperationCommand", "CLaunchOperationCommand",
+            "CDeleteOperationCommand")
 #: The orders that steer the AI the hold stops.
 STEERS = ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
           "decrypt_cipher", "recruit_operative")
 STEERS_OFF = ("the game's AI does not run your spies in this game, so there is nothing to steer: "
               "you order them yourself (run_agency, hire_operative, set_operative_mission, "
-              "run_decryption)")
+              "run_decryption, prepare_operation)")
 REUSE_S = 20.0
 HOLD_S, BEAT_S, RETRY_S = 300, 60.0, 15.0
 WHAT = "intelligence"
@@ -126,6 +130,14 @@ class Holder:
             self._stop.wait(RETRY_S if self.error else BEAT_S)
 
 
+class _Stop(Exception):
+    """A command that did not go in: the words, and how Delivered marks it."""
+
+    def __init__(self, why: str, **how):
+        super().__init__(why)
+        self.how = how
+
+
 class SpyRoute(_Route):
     """``route(order, rule) -> Delivered`` for :data:`ORDERS` (baked.Delivery.command_routes)."""
 
@@ -138,7 +150,7 @@ class SpyRoute(_Route):
                  **kw):
         super().__init__(tag, mod, channel, indexes, **kw)
         self.autosave, self.index, self.save_wait_s = Path(autosave), index, save_wait_s
-        self._last: tuple[float, spy_plan.World] | None = None
+        self._last: tuple[float, spy_plan.World, spy_ops.Board] | None = None
         self.holder = Holder(self.tag, channel, lambda: self._index(self.tag),
                              layouts=self.layouts, unproven=self.unproven, log=self._log,
                              clock=self._clock, ack_s=self.ack_s,
@@ -158,15 +170,14 @@ class SpyRoute(_Route):
         self._last = None
         self._said.clear()
 
-    def _world(self, channel, fresh: bool = False) -> spy_plan.World:
+    def _world(self, channel, fresh: bool = False) -> tuple[spy_plan.World, spy_ops.Board]:
         if not fresh and self._last is not None and self._clock() - self._last[0] < REUSE_S:
-            return self._last[1]
+            return self._last[1:]
         self._last = None
         text = self._save(channel)
         now = self._clock()
-        world = spy_plan.world(text, self.tag)
-        self._last = (now, world)
-        return world
+        self._last = (now, spy_plan.world(text, self.tag), spy_ops.board(text, self.tag))
+        return self._last[1:]
 
     def _plan(self, name: str, args: dict, world: spy_plan.World) -> tuple[str, dict, str]:
         """``(command, values, what it is in words)``."""
@@ -186,6 +197,28 @@ class SpyRoute(_Route):
         command, values = spy_plan.cipher(args, world, self._index)
         return command, values, f"{args.get('action') or 'start'} {args.get('target')}"
 
+    def _recipe(self, command: str, values: dict):
+        if not self._usable(command):
+            raise NotNow(f"{command}'s layout is not confirmed for this game build")
+        return cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                     class_tests=True, country=self._index(self.tag), **values)
+
+    def _give(self, channel, command: str, values: dict, what: str) -> None:
+        """Post one command, or :class:`_Stop` with why it did not go in."""
+        recipe = self._recipe(command, values)
+        self._last = None                       # whatever happens now, that save is old
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            raise _Stop(f"{what}: not sent: {exc}", guard=True) from exc
+        if not ack:
+            raise _Stop(f"{what}: sent, not answered yet", pending=True)
+        if ack.refused:
+            raise _Stop(f"{what} not posted: {ack.refused}")
+        if not ack.posted:
+            raise _Stop(f"{what} refused by the game's own check" + _HINT.get(command, ""),
+                        guard=True)
+
     def __call__(self, order: dict, rule: str | None = None):
         from .baked import Delivered
 
@@ -202,40 +235,98 @@ class SpyRoute(_Route):
             if not channel.class_tests_on():
                 raise NotNow("the command DLL cannot check the operative it names on this thread "
                              "(#542)", later=True)
-            before = self._world(channel)
-            command, values, what = self._plan(name, args, before)
-            if not self._usable(command):
-                raise NotNow(f"{command}'s layout is not confirmed for this game build")
-            recipe = cmdchannel.recipe_for(command, layouts=self.layouts,
-                                           allow_static=self.unproven, class_tests=True,
-                                           country=self._index(self.tag), **values)
+            before, board = self._world(channel)
+            carry = self._operation if name in OPERATIONS else self._single
+            what, ok, says = carry(channel, name, args, before, board)
         except spy_plan.Refused as exc:
             return no(f"refused: {exc}")
+        except _Stop as exc:
+            return no(str(exc), **exc.how)
         except NotNow as exc:
             return no(f"not posted: {exc}", guard=exc.later)
         except Exception as exc:  # noqa: BLE001 - nothing was sent
             return no(f"not posted: {type(exc).__name__}: {exc}")
-        self._last = None                       # whatever happens now, that save is old
-        try:
-            ack = channel.post_wait(recipe, self.ack_s)
-        except (cmdchannel.NotReady, OSError) as exc:
-            return no(f"not sent: {exc}", guard=True)
-        if not ack:
-            return no(f"{what}: sent, not answered yet", pending=True)
-        if ack.refused:
-            return no(f"{what} not posted: {ack.refused}")
-        if not ack.posted:
-            return no(f"{what} refused by the game's own check" + _HINT.get(command, ""), guard=True)
-        try:
-            ok, says = spy_plan.shown(name, args, before, self._world(channel, fresh=True))
-        except Exception as exc:  # noqa: BLE001 - posted all the same
-            ok, says = True, f"the save after it could not be read ({exc})"
         if ok and not self.holder.held:
             says += ("; the game's AI still runs your spies as well in this game and may change "
                      "this")
         text = f"{name} {what}: posted as the intelligence screen's own command; the next save: {says}"
         self._log(f"intelligence {self.tag}: {text}")
         return Delivered("live", ok, text=text if ok else f"{text} (it did not take effect)")
+
+    def _single(self, channel, name: str, args: dict, before: spy_plan.World,
+                board: spy_ops.Board) -> tuple[str, bool, str]:
+        """One command and the save after it: ``(what, whether it shows, what shows)``."""
+        command, values, what = self._plan(name, args, before)
+        self._give(channel, command, values, what)
+        try:
+            return what, *spy_plan.shown(name, args, before, self._world(channel, fresh=True)[0])
+        except Exception as exc:  # noqa: BLE001 - posted all the same
+            return what, True, f"the save after it could not be read ({exc})"
+
+    def _operation(self, channel, name: str, args: dict, before: spy_plan.World,
+                   board: spy_ops.Board) -> tuple[str, bool, str]:
+        """The operation orders. Preparing one is several commands: the operation is created, the
+        save names it, then each operative is put in its slot."""
+        if name in ("launch_operation", "cancel_operation"):
+            starts = name == "launch_operation"
+            op = (spy_ops.launch(args, before, board, self.index) if starts
+                  else spy_ops.cancel(args, board))
+            what = f"{op.id} {op.kind} against {op.target}"
+            self._give(channel, "CLaunchOperationCommand" if starts else "CDeleteOperationCommand",
+                       {"operation_type": op.type, "operation_id": op.id}, what)
+            try:
+                now = self._world(channel, fresh=True)[1].ops.get(op.id)
+            except Exception as exc:  # noqa: BLE001 - posted all the same
+                return what, True, f"the save after it could not be read ({exc})"
+            done = now is not None and now.started if starts else now is None
+            return what, done, (f"{op.id} is no longer among your operations" if now is None
+                                else f"{op.id} {now.text}")
+        if name == "prepare_operation":
+            values, who = spy_ops.prepare(args, before, board, self.index, self._index)
+            what = f"{args.get('operation')} against {str(args.get('target')).upper()}"
+            self._recipe("CReserveOperativeForOperationCommand",   # all of it may go, or none
+                         {"slot": 0, "operation_type": 0, "operation_id": 0})
+            self._give(channel, "CCreateOperationCommand", values, what)
+            try:
+                after = self._world(channel, fresh=True)[1]
+            except Exception as exc:  # noqa: BLE001 - created all the same
+                return what, True, (f"the save after it could not be read ({exc}): see "
+                                    "intelligence_agency, then crew_operation for its operatives")
+            op = next((o for i, o in after.ops.items() if i not in board.ops
+                       and o.kind == args.get("operation")
+                       and o.target == str(args.get("target")).upper()), None)
+            if op is None:
+                return what, False, "no such operation is in preparation"
+            seats = list(enumerate(who[:len(op.slots)]))
+        else:
+            op, seats = spy_ops.crew(args, before, board)
+            what = f"{op.id} {op.kind} against {op.target}"
+        trouble = ""
+        for slot, one in seats:
+            try:
+                self._give(channel, "CReserveOperativeForOperationCommand",
+                           {"operative_type": one.type, "operative_id": one.id, "slot": slot,
+                            "resume_mission": 1, "operation_type": op.type,
+                            "operation_id": op.id}, f"{one.name} to slot {slot + 1}")
+            except (_Stop, NotNow) as exc:
+                trouble = f"; {exc}"
+                break
+        try:
+            world, after = (self._world(channel, fresh=bool(seats)))
+        except Exception as exc:  # noqa: BLE001 - posted all the same
+            return what, not trouble, f"the save after it could not be read ({exc}){trouble}"
+        now = after.ops.get(op.id)
+        if now is None:
+            return what, False, f"operation {op.id} is no longer in preparation{trouble}"
+        left = [one.name for _slot, one in seats if one.id not in now.slots]
+        says = f"operation {now.id}, {now.text}"
+        if left:
+            says += f"; not assigned: {', '.join(left)} (crew_operation tries again)"
+        lacks = "" if now.started else spy_ops.lacks(now, world, self.index)
+        if lacks:
+            says += f"; before it can be launched: {lacks}"
+        # an operation that was created stands, whoever of its crew is missing
+        return what, name == "prepare_operation" or not left, says + trouble
 
 
 #: What the engine's own check asks that the harness leaves to it.
@@ -245,5 +336,9 @@ _HINT = {
     "CIntelligenceAgencyQueueUpgradeCommand": ": the upgrade's own condition does not hold",
     "CBecomeSpyMasterCommand": ": it costs political power or faction initiative, or your faction "
                                "has a spy master",
+    "CCreateOperationCommand": ": the operation's own conditions do not hold for that target "
+                               "(intelligence_agency, id=<operation>)",
+    "CLaunchOperationCommand": ": its conditions do not hold now, or its equipment is not all "
+                               "there yet",
     "CStartStopDecryptionCommand": ": that cipher cannot be worked on now",
 }

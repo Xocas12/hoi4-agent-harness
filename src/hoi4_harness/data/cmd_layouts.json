@@ -1580,26 +1580,12 @@
           "name": "operation_id",
           "offset": "0x40",
           "width": 4
-        },
-        {
-          "name": "target",
-          "offset": "0x44",
-          "width": 4,
-          "default": 0,
-          "note": "the target's tag index, only with an operation name and no handle"
-        },
-        {
-          "name": "name",
-          "offset": "0x48",
-          "width": 4,
-          "default": -1,
-          "note": "an operation's symbol, only with no handle; -1 for none"
         }
       ],
       "needs": "class_tests",
       "effect": "as read from the executable, not posted: puts an operative in a slot of an operation being prepared, or empties the slot",
       "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076)."
     },
     "CLaunchOperationCommand": {
       "mode": "factory",
