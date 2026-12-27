@@ -1188,6 +1188,33 @@ def _events(r: Run, ident: str, title: str) -> Result:
     return Result(ident, title, FAIL if wrong else PASS, ev + _cap(wrong, 3))
 
 
+#: The LLM's share of the events that fired (with a choice) that a run must reach (#915).
+EVENT_SHARE = 0.5
+
+
+@clause("#915", "events: the LLM's answer stood for at least half the events that fired")
+def _event_share(r: Run, ident: str, title: str) -> Result:
+    from .speed5 import event_counts
+
+    lines, fired, mine, ahead = [], 0, 0, 0
+    for t in r.tags():
+        rows = r.rows(t, "decisions.jsonl")
+        got = event_counts(rows)
+        asked = sum(1 for d in rows if d.get("lane") == "preanswer"
+                    and d.get("what") in ("answered", "no answer", "answer refused"))
+        ahead += asked
+        fired, mine = fired + got["fired"], mine + got["llm"]
+        if got["fired"] or asked:
+            lines.append(f"{t}: {got['llm']} of {got['fired']} fired events with the LLM's answer "
+                         f"standing ({got['ai']} the game's AI), {asked} questions asked ahead")
+    if not fired:
+        return Result(ident, title, NOT_EXERCISED, lines + ["no event with a choice fired"])
+    share = mine / fired
+    ev = [f"LLM share {share:.0%} ({mine} of {fired}); needed {EVENT_SHARE:.0%}; "
+          f"{ahead} questions asked ahead"] + lines
+    return Result(ident, title, PASS if share >= EVENT_SHARE else FAIL, ev)
+
+
 @clause("#510a", "a goal review the model scheduled comes due and its outcome is logged")
 def _reviews(r: Run, ident: str, title: str) -> Result:
     tl = [row for t in r.tags() for row in r.rows(t, "timeline.jsonl")]
