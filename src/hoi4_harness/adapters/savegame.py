@@ -182,18 +182,23 @@ def read_text(path: Path) -> str:
     return _decoded(key, save_bytes(path))
 
 
+def _joined(data: bytes, encoding: str, errors: str) -> str:
+    """``data`` with every CRLF made LF, decoded: piece by piece (saveindex.pieces), joined."""
+    return "".join(piece.replace(b"\r\n", b"\n").decode(encoding, errors)
+                   for piece in saveindex.pieces(data))
+
+
 def _decoded(key: tuple, data: bytes) -> str:
     """read_text's text of ``data``, the bytes of the file version ``key`` names."""
     global _SAVE_TEXT
     # CRLF becomes LF, as read_text's newline translation did. On the bytes, before decoding:
     # the same text (neither byte is part of a longer sequence in either encoding) in a third
-    # of the time, and half the memory for a save whose text needs two bytes a character.
-    unix = data.replace(b"\r\n", b"\n")
+    # of the time. A few megabytes at a time (saveindex.pieces, #957): the same text again, and
+    # the interpreter lock is let go between the pieces instead of being held for the whole save.
     try:
-        text, multibyte = unix.decode("utf-8"), True
+        text, multibyte = _joined(data, "utf-8", "strict"), True
     except UnicodeDecodeError:
-        text, multibyte = unix.decode("cp1252", errors="replace"), False
-    del unix
+        text, multibyte = _joined(data, "cp1252", "replace"), False
     saveindex.adopt(text, data, crlf=True, multibyte=multibyte)
     with _SAVE_LOCK:
         _SAVE_TEXT = (key, text)

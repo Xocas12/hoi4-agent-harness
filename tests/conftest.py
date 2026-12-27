@@ -214,6 +214,14 @@ def _no_save_worker_left_over():
 
 
 @pytest.fixture(autouse=True)
+def _collector_left_as_it_is(monkeypatch):
+    """A started sight that has read a save sets what its process holds aside from the
+    collector's full passes, once per process (longlived.settle, #957). The tests' own process
+    is left as it is; the tests of the settling switch it on for themselves and undo it."""
+    monkeypatch.setenv("HOI4_GC_SETTLE", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_campaign_left_over(monkeypatch):
     """A test that runs ``baked`` marks a play session (world.begin_campaign); it ends with the
     test, so the next one's saves are judged by date alone again."""

@@ -108,11 +108,15 @@
   {
    "id": "A11",
    "item": "Production line with no template / equipment (`production_no_template`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built in round 2: the save's production lines against its division templates and the unit files' equipment needs (`common/units`)",
-   "tests": []
+   "sensed": "save",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`production_templates.py`: the save's military lines (equipment type via `equipments`) against the country's division templates' battalions and companies, with each land sub-unit's `need` (common/units) and each type's `archetype` (common/units/equipment) -> header line (hooks.government) in every prompt naming the line and its factories; planes, ships, convoys and trains never count",
+   "tests": [
+    "tests/test_963_production_templates.py::test_963_a_line_no_template_uses_is_named_with_its_factories",
+    "tests/test_963_production_templates.py::test_963_nothing_when_every_land_line_has_a_template"
+   ],
+   "untested": "the alert's other reason (not enough XP to design a template) is not read"
   },
   {
    "id": "A12",
@@ -285,11 +289,15 @@
   {
    "id": "A27",
    "item": "Focus blocked (`blocked_national_focus`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built: `focus_progress = { focus = X progress > N }` sampled daily for the focus in progress would show a stall; the probe logs only which focus runs. The save shows it monthly (#615 drops a focus whose available fails)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`focus_stall.py`: a per-country effect written with the plan (hooks.mod_files, `llmb_<TAG>_focus_progress.txt`) logs the running focus and its progress to the nearest 5% each game day (`focus_progress` ladder) -> wake when one focus stands at one step for 10 game days, with the focus, its progress and since when; cleared when it moves or another focus runs",
+   "tests": [
+    "tests/test_964_focus_stall.py::test_964_ten_days_at_one_step_wakes_with_the_focus_progress_and_days",
+    "tests/test_964_focus_stall.py::test_964_movement_clears_and_a_moving_focus_or_another_country_raises_nothing",
+    "tests/test_964_focus_stall.py::test_964_the_install_writes_the_countrys_ladder_and_it_passes_the_static_check"
+   ]
   },
   {
    "id": "A28",
@@ -439,11 +447,14 @@
   {
    "id": "A42",
    "item": "Diplomatic actions paused (`paused_diplomatic_actions`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "route exists, not built in round 2: political power at 0 (live) with the relation actions the save lists as running",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`diplo_paused.py`: the daily state line's `pp` under 1 with the improve-relations actions the newest save lists for the country (`improve_relation={ first=ME second=X }`) -> wake naming the countries and the save's date; cleared when political power is back or no action runs",
+   "tests": [
+    "tests/test_965_diplo_paused.py::test_965_no_political_power_with_actions_running_wakes_once_naming_them",
+    "tests/test_965_diplo_paused.py::test_965_nothing_without_actions_for_another_country_or_on_an_unexpanded_token"
+   ]
   },
   {
    "id": "A43",
