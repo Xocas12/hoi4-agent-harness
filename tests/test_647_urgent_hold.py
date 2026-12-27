@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import alerts, clock, pace
+from hoi4_harness import alerts, clock, pace, pausing
 from hoi4_harness.clock import Clock, ClockHold, ClockTool
 from hoi4_harness.pace import HoldBudget, Pace, PacedHold
 from test_481_clock_hold import FakeGame, Timer, _baked_args, channel
@@ -167,8 +167,10 @@ def test_647_the_flags_parse_and_default_to_urgent_since_the_live_soak_passed():
 
     parser = cli.build_parser()
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER"])
-    assert (args.clock_hold, args.hold_cap, args.hold_share) == ("urgent", None, None)
-    assert parser.parse_args(["baked", "--tag", "GER", "--game-dir", "x"]).clock_hold == "urgent"
+    # #854: no flag is pause=auto, which is urgent in a run with nobody at the game
+    assert (args.clock_hold, args.pause, args.hold_cap, args.hold_share) == (None, None, None, None)
+    assert pausing.hold_mode(pausing.setting(args), person=False) == "urgent"
+    assert parser.parse_args(["baked", "--tag", "GER", "--game-dir", "x"]).clock_hold is None
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock-hold", "pause"])
     assert args.clock_hold == "pause"                      # still there to be asked for
     args = parser.parse_args(["play-ai", "--me", "HAI", "--ai", "GER", "--clock-hold", "urgent",

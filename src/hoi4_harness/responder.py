@@ -997,7 +997,9 @@ class Responder:
             "You steer the country with rules: when a condition holds, orders run. Use the tools "
             "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
             "drop_rule takes one out, plan shows the plan in force"
-            + (", game_clock pauses the game or sets its speed"
+            + ((", game_clock pauses the game or sets its speed"
+                if getattr(self.clock_tool, "allow", "full") == "full"
+                else ", game_clock sets the game's speed (pausing is not yours in this game)")
                if getattr(self, "clock_tool", None) is not None else "")
             + ". A staged rule is not done: "
             + self._timing_text()
@@ -1111,6 +1113,9 @@ class Responder:
         self.delivery.probe_listeners.append(self._on_probe)
         if self.perception is not None:
             self.perception.listeners.append(self.live_rules.on_batch)
+        # a new game day on the lines judges the rules on the judge thread, not only in the
+        # tick, which a chat turn or a model call can hold up for minutes (#906)
+        self.live_rules.on_day = self._judge_soon
 
     def _fire_rule(self, rule: dict) -> None:
         rid = str(rule.get("id"))
@@ -1710,6 +1715,12 @@ class Responder:
             if now != hour:
                 hour, still = now, time.monotonic()
         return hour
+
+    def _holds_for(self, alerts) -> bool:
+        """Whether these alerts hold the clock early (pace.urgent_for): under ``pause=own`` only an
+        urgent alert about this country does (#854); the urgent lane still gets the others."""
+        hold = self.urgent_hold if self.urgent is not None else self.clock_hold
+        return pace.urgent_for(hold, alerts)
 
     def _hold_early(self, why: str, urgent: bool = False) -> str | None:
         """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
@@ -3501,7 +3512,7 @@ class Responder:
             if hold.mark_fn is None:
                 hold.mark_fn = self.mark
             pace.begin(hold, "; ".join(job.reasons[:2])[:160],
-                       urgent=_urgent(getattr(job, "alerts", ())))
+                       urgent=pace.urgent_for(hold, getattr(job, "alerts", ())))
             try:
                 return self._plan_job(job)
             finally:
@@ -4109,7 +4120,7 @@ class Responder:
             # written or the job's thread starts (#481).
             seen_hour = self._hold_early("something happened in the game: "
                                          + "; ".join(a.text for a in woke[:2]),
-                                         urgent=_urgent(routed))
+                                         urgent=self._holds_for(routed))
         if alerts:
             self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
@@ -4286,7 +4297,7 @@ class Responder:
         if woke:
             seen_hour = self._hold_early("something happened in the game: "
                                          + "; ".join(a.text for a in woke[:2]),
-                                         urgent=_urgent(routed))
+                                         urgent=self._holds_for(routed))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:

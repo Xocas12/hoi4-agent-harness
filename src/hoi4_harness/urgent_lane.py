@@ -134,7 +134,9 @@ class Lane:
         if hold is not None:
             if hold.mark_fn is None:
                 hold.mark_fn = self.r.mark
-            pace.begin(hold, "; ".join(job.reasons[:2])[:160], urgent=True)
+            # under pause=own an ally's emergency gets its turn with the game running (#854)
+            pace.begin(hold, "; ".join(job.reasons[:2])[:160],
+                       urgent=pace.urgent_for(hold, job.alerts) if job.alerts else True)
         try:
             return self._turn(job)
         finally:
@@ -144,9 +146,13 @@ class Lane:
     def prompt(self, job: UrgentJob, date: str | None, tree: str, rules_text: str) -> str:
         r = self.r
         cap = getattr(getattr(self.hold, "pace", None), "cap_s", pace.CAP_S)
+        stood = (f"The game is stopped for at most {cap:g} seconds from the alert; then it runs on."
+                 if self.hold is None or getattr(self.hold, "holding", True) else
+                 "The game is running: this game's pause setting does not stop it for this alert, "
+                 f"so answer within {cap:g} seconds.")
         return (
-            f"Urgent turn for {r.tag} ({date or r._date() or 'date unknown'}). The game is stopped "
-            f"for at most {cap:g} seconds from the alert; then it runs on. What happened:\n- "
+            f"Urgent turn for {r.tag} ({date or r._date() or 'date unknown'}). {stood} "
+            "What happened:\n- "
             + "\n- ".join(job.reasons)
             + "\n\nAlerts (most severe first):\n- " + "\n- ".join(a.line() for a in job.alerts[:12])
             + "\n\n" + rules_text
