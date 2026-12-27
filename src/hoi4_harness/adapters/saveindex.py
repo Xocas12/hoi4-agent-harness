@@ -390,6 +390,59 @@ def of_bytes(data: bytes) -> Index | None:
         return index
 
 
+#: The arrays of an Index that are not worked out from its bytes on demand.
+_PARTS = ("pos", "raw", "mate", "opens", "level", "quotes", "line_raw", "line_text", "quote_raw",
+          "returns", "continued")
+
+
+def export(index: Index) -> dict:
+    """What ``install`` needs to stand ``index`` up over the same bytes in another process
+    (save_worker, #930): its arrays and how the text was decoded. Not the bytes."""
+    out = {name: getattr(index, name) for name in _PARTS}
+    out["crlf"], out["multibyte"] = bool(index.crlf), bool(index.multibyte)
+    return out
+
+
+def install(data: bytes, parts: dict) -> Index | None:
+    """Take the index another process built over ``data`` (export) as this process's index of
+    those bytes: a text decoded from them here finds it (of, through adopt) and no pass is
+    made. None, and nothing kept, without numpy or when the parts do not fit the bytes; the
+    index is then built here when it is first asked for, as before."""
+    if np is None or not ENABLED or len(data) < MIN_SIZE:
+        return None
+    try:
+        arrays = {name: parts[name] for name in _PARTS}
+        if not all(isinstance(a, np.ndarray) for a in arrays.values()):
+            return None
+        count = int(arrays["pos"].size)
+        if any(int(arrays[name].size) != count for name in ("raw", "mate", "opens", "level")):
+            return None
+        if count and int(arrays["raw"][-1]) >= len(data):
+            return None
+        if int(arrays["line_raw"].size) != int(arrays["line_text"].size):
+            return None
+        index = Index(arrays["pos"], arrays["raw"], arrays["mate"], arrays["opens"], arrays["level"],
+                      arrays["quotes"], arrays["line_raw"], arrays["line_text"],
+                      np.frombuffer(data, dtype=np.uint8))
+        index.origin, index.crlf, index.multibyte = data, bool(parts["crlf"]), bool(parts["multibyte"])
+        index.quote_raw, index.returns = arrays["quote_raw"], arrays["returns"]
+        index.continued = arrays["continued"]
+    except Exception:  # noqa: BLE001 - parts that cannot be read: no index is taken
+        return None
+    with _LOCK:
+        for held in _HELD:
+            if held.data is data and held.built and held.index is not None:
+                return held.index
+        for entry in _BYTES:
+            if entry[0] is data:
+                if entry[1] is None:
+                    entry[1] = index
+                return entry[1]
+        _BYTES.append([data, index])
+        del _BYTES[:-_KEEP]
+    return index
+
+
 def forget() -> None:
     """Drop every index held (tests)."""
     with _LOCK:
