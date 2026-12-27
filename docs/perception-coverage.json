@@ -70,7 +70,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built)",
+   "where": "no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built) Static work toward that read, unverified and not wired: [supply-memory.md](supply-memory.md) (the alert's two define globals and the engine's supply-level function, 1.20.2.1)",
    "tests": []
   },
   {
@@ -328,7 +328,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: the alert names countries we can invite (`ALERT_FACTION_POSSIBLE_INVITE_COUNTRY`). Which ones the game lists turns on its faction-invite acceptance, the engine's AI evaluation that G51 reads, so A30 waits on G51's route. Listing every country that passes `can_be_invited` would name countries the game leaves out",
    "tests": []
   },
   {
@@ -1475,7 +1475,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: no state or province supply variable in 1.20 (`num_of_supply_nodes` is a country count) and the save keeps no supply per province; `supply.py` stays a rail estimate. Command-DLL memory is the only route left (not built)",
+   "where": "no route: no state or province supply variable in 1.20 (`num_of_supply_nodes` is a country count) and the save keeps no supply per province; `supply.py` stays a rail estimate. Command-DLL memory is the only route left (not built) Static work, unverified and not wired: [supply-memory.md](supply-memory.md)",
    "tests": []
   },
   {
@@ -1719,7 +1719,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: as D12, no supply figure per state for any country",
+   "where": "no route: as D12, no supply figure per state for any country Static work, unverified and not wired: [supply-memory.md](supply-memory.md)",
    "tests": []
   },
   {
@@ -2702,7 +2702,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) Static reading (1.20.2.1, never called): the sum is `0x1197d50(action, reasons, for_ui, full)`, which the send window calls as (action, list, 1, 1) behind the action's vtable +0xd0 gate; side effects of each action's vtable +0x220 are not cleared, so no DLL read is built until the rig shows the call is harmless",
    "tests": []
   },
   {
