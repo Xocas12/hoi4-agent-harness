@@ -205,6 +205,15 @@ def _hour(date) -> int | None:
     return game_hour(date)
 
 
+def others_of(data: bytes, tag: str, layer) -> frozenset[int]:
+    """#805: the provinces a save shows another country controlling than ``tag``. A player sees
+    them on the map and does not order a division into one beyond the line."""
+    from . import foe_sight
+
+    tag = tag.upper()
+    return frozenset(p for p, who in foe_sight.controllers(data, layer).items() if who != tag)
+
+
 class Source:
     """``source() -> list[world.Division] | None``: the own divisions of the newest whole save in
     ``saves`` (a folder of ``*.hoi4``), when it is at most ``fresh_hours`` behind ``now()``
@@ -246,6 +255,9 @@ class Source:
         #: the divisions the same save shows retreating (#775)
         self.retreating: frozenset[str] = frozenset()
         self.redeploying: frozenset[str] = frozenset()
+        #: the provinces the same save shows another country controlling (#805): no unit order
+        #: is sent into one (tactical.target_of)
+        self.others: frozenset[int] = frozenset()
         self._asked_at: float | None = None
         #: how the last ask went: "asked" or the reason it could not be
         self.asked = ""
@@ -316,14 +328,15 @@ class Source:
             except Exception as exc:  # noqa: BLE001 - reported by the caller
                 box["error"] = f"{type(exc).__name__}: {exc}"
             box["s"] = self.clock() - started
-            self._publish_sight(key[0], box.get("got"))
+            self._publish_sight(key[0], box.get("got"), box)
 
         thread = threading.Thread(target=run, daemon=True, name=f"own-units-{self.tag}")
         self._worker = (thread, key, box)
         thread.start()
 
-    def _publish_sight(self, path, got) -> None:
-        """#840: the enemy divisions a player sees, from the same save, for the live readers."""
+    def _publish_sight(self, path, got, box: dict | None = None) -> None:
+        """#840: the enemy divisions a player sees, from the same save, for the live readers.
+        #805: with ``box``, also the provinces another country controls, into ``box["others"]``."""
         layer = self.layer
         if not got or layer is None or not hasattr(layer, "neighbours"):
             return
@@ -331,6 +344,16 @@ class Source:
             from . import foe_sight
 
             data = Path(path).read_bytes()
+        except OSError as exc:
+            self.log(f"micro {self.tag}: the save could not be read again ({exc})")
+            return
+        if box is not None:
+            try:
+                box["others"] = others_of(data, self.tag, layer)
+            except Exception as exc:  # noqa: BLE001 - without it orders go out as before
+                self.log(f"micro {self.tag}: the province control reading failed "
+                         f"({type(exc).__name__}: {exc})")
+        try:
             foe_sight.publish(foe_sight.read(data, self.tag, layer, _hour(got[0])))
         except Exception as exc:  # noqa: BLE001 - the gate is a help; a failed reading is logged
             self.log(f"micro {self.tag}: the fog-of-war reading failed ({type(exc).__name__}: {exc})")
@@ -363,6 +386,7 @@ class Source:
         self.headings = {u.key: u.heading for u in self._units if getattr(u, "heading", None)}
         self.retreating = frozenset(u.key for u in self._units if getattr(u, "retreating", False))
         self.redeploying = frozenset(u.key for u in self._units if getattr(u, "redeploying", False))
+        self.others = frozenset(box.get("others") or ())
 
     def __call__(self) -> list | None:
         with self._lock:
