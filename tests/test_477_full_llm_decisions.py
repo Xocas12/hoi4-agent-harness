@@ -224,9 +224,9 @@ def test_477_pick_focus_is_one_unbranched_leaf_routed_live(monkeypatch):
     assert "set_variable = { llmb_xh_focus = llmb_mb_a2 }" in body
     assert "llmb_mb_ok = 2" in body
     assert isinstance(live_routes.route("pick_focus"), live_routes.Live)
-    # it sorts after "want": the want op keeps its number
+    # it sorts after "want": the want op keeps its number (and want_rows, #929, after both)
     names = [o.name for o in sorted(sp.LIVE_OPS, key=lambda o: o.name)]
-    assert names == ["want", "want_pick"]
+    assert names == ["want", "want_pick", "want_rows"]
 
 
 class FakeSession:

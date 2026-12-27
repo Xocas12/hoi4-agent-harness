@@ -1454,6 +1454,12 @@ def order_to_op(order: dict, op_table_: dict[str, dict] | None = None) -> tuple[
         names = [a[0] for a in op_table_[op].get("args") or []]
         return op, {k: v for k, v in args.items() if k in names}
     op = route.op
+    if name == "answer_events" and "s0" in args:
+        # several option weights in one post (#929, steer_patch.batch)
+        from .steer_patch import ROWS_OP_NAME, ROWS_SLOTS
+
+        return ROWS_OP_NAME, {k: args.get(k, 0) for k in
+                              ("kind", "row", *(f"s{i}" for i in range(ROWS_SLOTS)))}
     if name == "steer_research":
         return op, {"technology": args.get("technology"), "level": args.get("level", "first")}
     if name.startswith("steer_") and op == "steer":
