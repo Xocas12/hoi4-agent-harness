@@ -62,7 +62,7 @@ def test_641a_overrides_from_the_cli_and_from_a_json_file(tmp_path):
     assert CP.parse(both.text()).levels == both.levels
     # the environment is the default when no flag is given
     assert CP.resolve(environ={CP.ENV: "commander"}).preset == "commander"
-    assert CP.resolve(environ={}).preset == "standard"
+    assert CP.resolve(environ={}).preset == CP.DEFAULT_PRESET
 
 
 def test_641a_the_cli_takes_control_and_control_file():
@@ -100,7 +100,8 @@ def test_641b_decide_from_the_environment_as_before():
 
 @pytest.mark.parametrize("route", ROUTE_SPECS)
 def test_641b_command_route_gives_the_words_it_gave_before(route):
-    profile = CP.resolve(command_route=route, environ={})
+    # no route at all is the old play-ai only under ``standard``; the default is commander (#814)
+    profile = CP.resolve("standard" if route is None else None, command_route=route, environ={})
     asked = sorted(w.strip() for w in (route or "").split(",") if w.strip())
     assert sorted(profile.route_words()) == asked
     # and the session's route words come from the profile
@@ -115,7 +116,7 @@ def test_641b_a_route_word_with_no_route_is_kept_for_the_log():
 
 
 def test_641b_standard_is_what_play_ai_did_before():
-    p = CP.resolve(environ={})
+    p = CP.resolve("standard", environ={})
     assert p.decide() == decisions.default()
     assert p.route_words() == []
     assert p.offered_kinds() == set(tools.kinds()) | {"front_intent", "game_clock"}
