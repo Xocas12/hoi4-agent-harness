@@ -1266,9 +1266,25 @@ class Session:
         while not self.running() and time.time() - started < 120:
             self.check_responders()
             sleep(1.0)                             # the game takes a moment to appear
+        watch = self.quit_watch()
+        seen = False
         while self.running():
+            seen = True
             self.check_responders()
+            watch.poll()
             sleep(poll)
+        if seen:
+            watch.ended()
+
+    def quit_watch(self):
+        """What the game does after the person may have quit (quit_watch): through the command
+        DLL when this session has one, else only the time it closed."""
+        from . import quit_watch
+
+        probe = None
+        if self.command_dll is not None:
+            probe = quit_watch.dll_probe(self.game_pids.live, self.command_dll)
+        return quit_watch.QuitWatch(self.out, probe, self.dir / "quit_watch.jsonl")
 
     def check_responders(self) -> None:
         """The watchdog's poll (responder_watch); never stops the wait."""
