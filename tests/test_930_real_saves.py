@@ -144,9 +144,10 @@ def test_930_a_real_save_cut_short_is_refused_by_the_child_with_the_error_the_re
     said = []
     for read in (lambda: world_public.read(cut),
                  lambda: W.read_world(cut, "GER", layer=layer, division_names=names)):
-        with pytest.raises(sg.SaveCutShort) as caught:
+        with pytest.raises((sg.SaveCutShort, world_public.SaveUnreadable)) as caught:
             read()
-        said.append(f"SaveCutShort: {caught.value}")
+        assert "cut short" in str(caught.value)
+        said.append(f"{type(caught.value).__name__}: {caught.value}")
         fresh()
 
     save_worker.enable()
