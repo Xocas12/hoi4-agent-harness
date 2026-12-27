@@ -72,8 +72,8 @@ def raw(index) -> dict[str, Raw]:
     """Every focus of the playset's focus files, from the text (a later file of a name wins).
 
     Each file's focuses are kept in the generated-files cache (#1005): cutting the game's
-    10,911 took 4.7 s of every responder's first read of a save, and the files are the same
-    ones from one start to the next."""
+    10,911 took about 3 s of every responder's first read of a save, and the files are the
+    same ones from one start to the next."""
     if index is None or not hasattr(index, "playset"):
         return {}
     cached = getattr(index, "_focus_raw", None)

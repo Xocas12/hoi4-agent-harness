@@ -106,7 +106,7 @@ def _file_modifiers(path) -> list[Idea]:
 def _read_ideas(ideas, modifiers) -> dict[str, Idea]:
     """The catalogue of these files; a later file of an id wins, a modifier over an idea. Each
     file's part is kept in the generated-files cache (#1005): reading the game's 7,389 took
-    2.6 s of every responder's first read of a save."""
+    about 1.5 s of every responder's first read of a save."""
     out: dict[str, Idea] = {}
     for kind, paths, read in (("spirit_ideas", ideas, _file_ideas),
                               ("spirit_modifiers", modifiers, _file_modifiers)):
