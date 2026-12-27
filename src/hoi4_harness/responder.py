@@ -1201,6 +1201,36 @@ class Responder:
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
 
+    def ask_owner_sweep(self) -> bool:
+        """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
+        channel is attached, and again after each reload this responder sees. The game's stored
+        token makes it one sweep however many responders, or restarts, ask. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_owner_sweep", None)
+        if requester is None:
+            from .owner_sweep import Requester
+
+            requester = self._owner_sweep = Requester()
+        rewinds = 0
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds)
+        except Exception as exc:  # noqa: BLE001 - a sweep request never stops the tick
+            self._log(f"responder {self.tag}: owner sweep request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("owner_sweep_asked", token=requester.sent[0], rewinds=rewinds)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
+
     def probe_after_reload(self) -> bool:
         """#427: an earlier save was loaded (the probe's ``surfbegin`` date went back, so
         ``SurfaceState.rewound``): the probe's numbers belong to a timeline that is gone and a
@@ -4532,6 +4562,7 @@ class Responder:
                     except Exception:  # noqa: BLE001
                         pass
         self.probe_after_reload()
+        self.ask_owner_sweep()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
