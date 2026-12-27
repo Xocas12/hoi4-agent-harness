@@ -2,3 +2,8 @@ faction_goal_rule_the_waves = {
 	category = long_term
 	visible = { FROM = { OR = { original_tag = ENG has_government = totalist } } }
 }
+
+faction_goal_RUS_restore_1925_borders = {
+	category = medium_term
+	visible = { FROM = { original_tag = RUS } }
+}

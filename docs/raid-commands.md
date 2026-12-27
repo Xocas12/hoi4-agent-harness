@@ -94,6 +94,50 @@ longer than `RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE`. What that does to a raid the L
 still do (`projects_raids.AI_SIDE`, shown as `raid_ai` and with the raid orders), and every order
 returns the phase the next save shows, so a raid the AI launched or cancelled is seen.
 
+## What cancels a raid, and the raid AI hold (#1120)
+
+Every cancel goes through 0x1078320(raid, 5). Its callers:
+
+- `CCancelRaidCommand` (0x1bcd920 -> 0x1077590): the screen's button, the DLL's `cancel_raid`,
+  and the raid AI.
+- The engine's daily raid update (0x1079130 -> 0x107b230). It cancels a raid when its start base
+  is no longer held by the raider or a country that lets it in, its target or type is gone, its
+  unit group is gone, changed or no longer fits the type (0x150a710, 0x150ac40, 0xaf1e80), the
+  type's trigger at +0x2b0 holds, or, before launch, the target check (0x10759b0) or the type's
+  `available` (0xaf15e0) fails. A war is not checked there: `launchable` (most often
+  `has_war_with = FROM`) is asked only for a launch. So a player prepares a raid without a war,
+  and `plan_raid` does not refuse one; it says that the launch will need the war
+  (`raid_plan.launch_note`).
+- Two bulk paths for a whole country (0x158ba00, from ten callers, and 0xefe2d0).
+- The raid AI, once a day per country (0x1b0f360 -> 0x1b0f010; the hour staggered by the tag).
+
+The P1 rig run's raid 469 (facility_strike on a SOV naval facility, planned 1941-02-12, cancelled
+1941-03-23 while ASSEMBLING) was the raid AI's score going to zero or the engine's unit/base check;
+not the missing war. The rig run asked for in #1120 tells which, from the wing's lines.
+
+**The hold.** The raid AI is not a module with a vtable slot: CAIMilitaryMinister's hourly update
+(slot 13, 0x1153510) calls it directly at 0x11536ab. With `FLAG_CALL_HOLD` (4096) the DLL points
+that one call at its own function, through a jump placed within reach of it; that function returns
+at once when the raid AI's country (its tag at +8) is held, and calls 0x1b0f360 otherwise. So
+every other country's raid AI, and the rest of the held country's AI, run as before.
+
+- Off by default. Only a country whose raids go by command with `raids-unproven` is held
+  (`deskcmd.RAID_HOLDS`), while `call_holds.raids` is `static`; raids stay in `UNPROVEN`.
+- Nothing is patched unless the call site is `call 0x1b0f360` (E8 and its operand), the
+  operand is 4-byte aligned, and 0x1b0f360 starts with the layout's 8 bytes; a mismatch is
+  refused by name. The DLL also checks the game build (PE timestamp) at load, and a hold is taken
+  only on the game's main thread with a game loaded, like every other post.
+- A lease. The responder renews the hold every 60 s for 180 s (`RaidRoute.keep_hold`). The call
+  is written back on a release, when the last hold lapses (the first raid AI call that finds no
+  country held writes it back), and when the DLL is unloaded. A harness that dies gives the raids
+  back to the game's AI within three minutes.
+- With the raid AI held, nothing launches the LLM's raid for it and the AI spends none of the
+  country's command power on raids of its own: a raid costs the type's `command_power` at the
+  plan, as for a player, and nothing comes back on a cancel. `RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE`
+  is read only by the define loader and the raid AI (0x1b0f148), so a held country's prepared raid
+  does not expire; the engine's own checks above still drop it. A raid turning PREPARED wakes the
+  LLM (`raid_ready`), with the launch order and the date the AI would cancel it if the hold lapsed.
+
 ## The LLM's orders (#1023)
 
 At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRoute`):

@@ -121,10 +121,11 @@ def test_641b_standard_is_what_play_ai_did_before():
     assert p.route_words() == []
     # command-only kinds need their domain at command, which standard is not: the raid commands
     # (#1023, raids=command) start_special_project (#1020, projects=command),
-    # answer_request (#1028, diplomacy=command), set_research (#1089, research=command) and the
-    # intelligence commands (#1075, intelligence=command)
+    # answer_request (#1028, diplomacy=command), set_research (#1089, research=command), the
+    # intelligence commands (#1075, intelligence=command) and the air and navy orders (#1084)
     command_only = {"plan_raid", "launch_raid", "cancel_raid", "start_special_project",
-                    "answer_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"]}
+                    "answer_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"],
+                    "wing_order", "fleet_order"}
     assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}
 
 
