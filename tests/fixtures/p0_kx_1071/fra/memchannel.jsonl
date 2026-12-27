@@ -1,0 +1,7 @@
+{"t": 271343.062, "kind": "state", "tag": "FRA", "state": "waiting", "reason": "no FRA mailbox line in game.log yet: the mod has not made its nodes (the menu, a loading screen, a paused game)", "was": "detached"}
+{"t": 271871.109, "kind": "state", "tag": "FRA", "state": "locating", "reason": "the locate is running", "was": "waiting"}
+{"t": 271951.093, "kind": "attached", "tag": "FRA"}
+{"t": 271951.093, "kind": "state", "tag": "FRA", "state": "ending_disc", "reason": "the mod is in discovery mode", "was": "locating"}
+{"t": 271953.296, "kind": "state", "tag": "FRA", "state": "echo", "reason": "checking the channel with an echo", "was": "ending_disc"}
+{"t": 271955.359, "kind": "ready", "tag": "FRA"}
+{"t": 271955.359, "kind": "state", "tag": "FRA", "state": "ready", "reason": "ready", "was": "echo"}

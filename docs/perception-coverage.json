@@ -149,8 +149,12 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`dlc_page` `mission_due`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_dlc_alerts_from_a_save_diff_and_standing_deadlines",
+    "tests/test_246_missions.py::test_alerts_once_per_mission_under_the_warning",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "A15",
@@ -232,12 +236,15 @@
   {
    "id": "A21",
    "item": "A war goal is available (`available_wargoal`)",
-   "sensed": "save",
-   "reaches": "pull",
+   "sensed": "live",
+   "reaches": "wake",
    "status": "partial",
-   "where": "`diplomacy_claims.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "`wargoal_ready.py`: the mod (`llm_bridge_wargoal_ready_on_actions.txt`) keeps the targets a harness country justifies against (`on_justifying_wargoal_pulse`) and logs `wgr` once, the day it holds a war goal (`has_wargoal_against`) against one it is not at war with; `responder.line_alerts` wakes \"Alert strip: Available war goal: <name (TAG)>...\" (`alert_available_wargoal_instant`); type and expiry from the save in view `claims` (`diplomacy_claims.py`)",
+   "tests": [
+    "tests/test_a21_wargoal_ready.py::test_a21_the_mod_keeps_justified_targets_and_logs_a_held_war_goal_once",
+    "tests/test_a21_wargoal_ready.py::test_a21_our_war_goal_available_wakes_with_the_strip_text",
+    "tests/test_a21_wargoal_ready.py::test_a21_another_countrys_war_goal_says_nothing"
+   ]
   },
   {
    "id": "A22",
@@ -928,12 +935,13 @@
    "item": "Construction completed",
    "sensed": "live",
    "reaches": "push",
-   "status": "partial",
-   "where": "state-line counters `built_*`",
+   "status": "covered",
+   "where": "state-line counters `built_*` (\"construction complete: 1 civilian factory\"); `construction_watch.py`: on a day the `total_constructed_*` counters moved, each owned state's levels against the kept ones (on_action written with the plan) -> note \"Construction complete: civilian factory in Brandenburg (now 5)\"",
    "tests": [
-    "tests/test_logtail_completions.py::test_construction_rises_are_summed_into_one_event"
-   ],
-   "untested": "the text does not say in which state the building finished"
+    "tests/test_logtail_completions.py::test_construction_rises_are_summed_into_one_event",
+    "tests/test_1125_partials_batch3.py::test_1125_b15_the_construction_line_is_written_and_passes_the_static_check",
+    "tests/test_1125_partials_batch3.py::test_1125_b15_a_finished_building_is_a_note_naming_its_state"
+   ]
   },
   {
    "id": "B16",
@@ -1184,7 +1192,7 @@
    "tests": [
     "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
    ],
-   "untested": "no script variable names the sources (ideas, advisors, laws) of each part"
+   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
   },
   {
    "id": "C3",
@@ -1207,7 +1215,7 @@
    "tests": [
     "tests/test_847_country_screens.py::test_847_modifier_totals_by_category_live"
    ],
-   "untested": "no script variable names the sources of each part (1.20 has has_stability only)"
+   "untested": "the tooltip's sources have no script variable (evidence on #1051); a (c) route can rebuild them from the held ideas, laws and advisors and their modifier blocks, against the live total; not built"
   },
   {
    "id": "C5",
@@ -1310,8 +1318,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`projects_raids.py` nukes view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_misc_projects.py::test_nukes_held_reactors_owned_and_projects",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "C14",
@@ -1595,8 +1606,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_full.read_networks`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_espionage.py::test_the_overview_shows_own_agency_operations_networks_and_ledger",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "networks are per target country, not per state as the map shows them; and the save's age"
   },
   {
    "id": "D23",
@@ -1818,8 +1832,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`training_view.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_448_own_screens.py::test_448_training_lines_with_progress_manpower_equipment_and_totals",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "F4",
@@ -1939,7 +1956,7 @@
    "tests": [
     "tests/test_744_air_loss_wake.py::test_744_the_chat_news_still_names_each_hour"
    ],
-   "untested": "the loss text does not say where the planes were lost"
+   "untested": "where the planes were lost: not live-readable (no strategic-region scope in dynamic_variables_documentation.md, no air on_action; evidence on #1051); the region shows only between two saves"
   },
   {
    "id": "F15",
@@ -2021,8 +2038,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "supply view",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_world_full.py::test_supply_hubs_railways_trucks_and_divisions_short_of_supply",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "F23",
@@ -2204,8 +2224,12 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`read_politics`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_world_full.py::test_politics_laws_spirits_advisors_and_leaders",
+    "tests/test_spirits.py::test_the_government_header_and_the_view_show_them",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G3",
@@ -2225,8 +2249,12 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`leader_info.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_misc_projects.py::test_leader_traits_advisors_and_high_command",
+    "tests/test_world_full.py::test_politics_laws_spirits_advisors_and_leaders",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G5",
@@ -2246,8 +2274,12 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`spirits.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_spirits.py::test_spirits_read_names_effects_and_current_dynamic_values",
+    "tests/test_spirits.py::test_the_government_header_and_the_view_show_them",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G7",
@@ -2256,8 +2288,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`leader_info.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_misc_projects.py::test_leader_traits_advisors_and_high_command",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G8",
@@ -2332,8 +2367,12 @@
    "reaches": "wake",
    "status": "partial",
    "where": "`missions.py`, `dlc_page`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_246_missions.py::test_brief_line",
+    "tests/test_world_full.py::test_research_slots_points_doctrines_decisions_and_focus",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G15",
@@ -2366,8 +2405,12 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`tech_view.py`, `read_doctrines`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_448_own_screens.py::test_448_tech_bonuses_and_researched_per_folder",
+    "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G18",
@@ -2399,8 +2442,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`production.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_production.py::test_production_view",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G21",
@@ -2430,8 +2476,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`world_file` trade routes",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_vis_own.py::test_gap12_trade_is_the_export_deals_both_ways_not_the_delivery_routes",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G24",
@@ -2440,8 +2489,11 @@
    "reaches": "note",
    "status": "partial",
    "where": "`dlc/market.md`, `dlc_page` market",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_t9b_spy_dlc.py::test_market_lists_own_contracts_and_every_sellers_offers_only",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G25",
@@ -2450,8 +2502,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`mio.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_production.py::test_mio_view",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G26",
@@ -2460,8 +2515,12 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`projects_raids.py`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_misc_projects.py::test_special_projects_own_only_with_progress_and_waiting_reward",
+    "tests/test_world_full.py::test_special_projects_facilities_and_scientists",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G27",
@@ -2470,8 +2529,11 @@
    "reaches": "pull",
    "status": "partial",
    "where": "`production.py:152`",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "tests": [
+    "tests/test_production.py::test_construction_view_queue_and_slots",
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+   ],
+   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
   },
   {
    "id": "G28",
