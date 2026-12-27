@@ -24,6 +24,7 @@ Estimates are rounded, not randomised, so two looks at the same save agree.
 
 from __future__ import annotations
 
+import bisect
 import re
 import threading
 import time
@@ -490,6 +491,8 @@ def army_leaders(block) -> dict[str, str]:
 
 
 _RANK_BLOCK = re.compile(r"(?:corps_commander|field_marshal)=\{\s*id=\{ id=(\d+) type=\d+ \}")
+_RANK_BLOCKS = tuple(re.compile(rank + r"=\{\s*id=\{ id=(\d+) type=\d+ \}")
+                     for rank in ("corps_commander", "field_marshal"))
 _ATTACK = re.compile(r"\battack_skill=(\d+)")
 _DEFENSE = re.compile(r"\bdefense_skill=(\d+)")
 
@@ -500,7 +503,10 @@ def leader_skills(text: str) -> dict[str, tuple[int, int]]:
     type=4713 } ... attack_skill=3 defense_skill=2 }``), not the character, so the rank blocks are
     indexed by their own id (checked on the 1939 CHI save: leader 163 is Falkenhausen's)."""
     out: dict[str, tuple[int, int]] = {}
-    found = list(_RANK_BLOCK.finditer(text))
+    # Each rank's blocks are searched for by their literal start and put back in the order of
+    # the text: the same matches as _RANK_BLOCK, whose alternation is tried at every character
+    # of the save (#637: 1.4 s of a tree build on a 1941 save).
+    found = sorted((m for rank in _RANK_BLOCKS for m in rank.finditer(text)), key=lambda m: m.start())
     for i, m in enumerate(found):
         end = min(m.end() + 3000, found[i + 1].start() if i + 1 < len(found) else len(text))
         chunk = text[m.end():end]
@@ -593,6 +599,8 @@ def read_construction(country: dict) -> list[dict]:
 
 
 _COUNTRY_HEAD = re.compile(r"\n\t([A-Z][A-Z0-9]{2})=\{\n")
+#: _COUNTRY_HEAD from the line's first character on (sg.line_matches).
+_COUNTRY_LINE = re.compile(r"\t([A-Z][A-Z0-9]{2})=\{\n")
 _RELATIONS = re.compile(r"\n\t\tdiplomacy=\{\n\t\t\tactive_relations=\{\n")
 _FIELD = re.compile(r'\b(country|resource|delivered|lended_cic)="?([\w.]+)"?')
 _CACHED = re.compile(r"\n\t{5}cached_sum=(-?[\d.]+)")
@@ -602,7 +610,11 @@ def _country_heads(text: str) -> tuple[list[int], list[str]]:
     start = text.find("\ncountries={")
     if start < 0:
         return [], []
-    heads = [(m.start(), m.group(1)) for m in _COUNTRY_HEAD.finditer(text, start)]
+    found = sg.line_matches(text, _COUNTRY_LINE, "\t", start, lead=1)
+    if found is not None:
+        heads = [(m.start() - 1, m.group(1)) for m in found]
+    else:
+        heads = [(m.start(), m.group(1)) for m in _COUNTRY_HEAD.finditer(text, start)]
     return [p for p, _ in heads], [t for _, t in heads]
 
 
@@ -758,14 +770,30 @@ def war_opponents(text: str, me: str) -> set[str]:
 
 
 _COSMETIC = re.compile(r'\n\t(?:([A-Z][A-Z0-9]{2})=\{|\tcosmetic_tag="?([A-Za-z0-9_]+))')
+#: The two halves of _COSMETIC: a country's first line (from its tab on), a cosmetic tag's line.
+_COSMETIC_COUNTRY = re.compile(r"\t([A-Z][A-Z0-9]{2})=\{")
+_COSMETIC_TAG = re.compile(r'\n\t\tcosmetic_tag="?([A-Za-z0-9_]+)')
 
 
 def read_cosmetic(text: str) -> dict[str, str]:
     """``{tag: cosmetic tag}`` from the save's ``countries`` block, by its layout."""
     start = text.find("\ncountries={")
     out: dict[str, str] = {}
+    if start < 0:
+        return out
+    heads = sg.line_matches(text, _COSMETIC_COUNTRY, "\t", start, lead=1)
+    if heads is not None:
+        # The same two kinds of line _COSMETIC reads, each found on its own: the countries'
+        # first lines by the save's line index, the cosmetic tags by their literal start.
+        starts = [m.start() for m in heads]
+        tags = [m.group(1) for m in heads]
+        for m in _COSMETIC_TAG.finditer(text, start):
+            k = bisect.bisect_right(starts, m.start()) - 1
+            if k >= 0:
+                out.setdefault(tags[k], m.group(1))
+        return out
     tag = None
-    for found, cosmetic in _COSMETIC.findall(text, start) if start >= 0 else ():
+    for found, cosmetic in _COSMETIC.findall(text, start):
         if found:
             tag = found
         elif tag:
@@ -894,6 +922,7 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
 
 
 _DYNAMIC = re.compile(r"\n\t(D\d\d)=\{\n")
+_DYNAMIC_LINE = re.compile(r"\t(D\d\d)=\{\n")
 _ORIGINAL = re.compile(r'\n\t\toriginal_tag="?(\w{3})"?')
 
 
@@ -908,7 +937,8 @@ def dynamic_tags(text: str) -> dict[str, str]:
     if start < 0:
         return {}
     out: dict[str, str] = {}
-    for m in _DYNAMIC.finditer(text, start):
+    found = sg.line_matches(text, _DYNAMIC_LINE, "\t", start, lead=1)
+    for m in found if found is not None else _DYNAMIC.finditer(text, start):
         # original_tag sits late in the block (126k characters in on a 1938 save).
         end = text.find("\n\t}\n", m.end())
         found = _ORIGINAL.search(text, m.end(), end if end > 0 else len(text))
@@ -1803,6 +1833,9 @@ def query(pic: Picture, view: str, ident: str | None, index=None, layer=None, li
                     "terrain": terrain or (own[0].terrain if own else ""),
                     "own": [_division(d, index) for d in own],
                     "enemy_seen": [_foreign_division(d, index, pic) for d in foe]})
+        from . import state_modifiers as SM
+
+        out.update(SM.state_view(pic, sid, index))     # #824: what hovering the state shows
         return out
     if view == "country":
         tag = (ident or "").upper()
@@ -2026,7 +2059,13 @@ def _research(data: dict, pic: Picture, index) -> dict:
     techs = _tech_costs(index) if index is not None else {}
     year = _date_key(pic.date)[0] if pic.date else None
     rows = []
+    estimated = False
     for item in data.get("researching") or []:
+        if not isinstance(item, dict):
+            # a foreign country's research as its intel shows it (world_full: names only, #865):
+            # what it researches, with no points to estimate from
+            rows.append(item)
+            continue
         row = dict(item)
         spec = techs.get(item.get("technology")) or {}
         try:
@@ -2042,9 +2081,11 @@ def _research(data: dict, pic: Picture, index) -> dict:
             row["days_left_at_base_speed"] = max(0, round(need - points))
             if ahead:
                 row["years_ahead"] = ahead
+        estimated = True
         rows.append(row)
     if rows:
         data["researching"] = rows
+    if estimated:
         data["research_note"] = ("days at base speed (1 point a day); research speed bonuses "
                                  "shorten them")
     focus, progress = data.get("focus_current"), data.get("focus_progress")
@@ -2709,7 +2750,33 @@ class WorldObserver:
         changes = getattr(self, "faction_changes", None)
         if changes:
             lines.append("  Factions since the previous save: " + "; ".join(changes[:6]))
-        return lines + self.intent_lines(state) + self.event_lines(state)
+        return (lines + self.intent_lines(state) + self.event_lines(state)
+                + self.state_modifier_lines(state, pic))
+
+    def state_modifier_lines(self, state: GameState, pic=None) -> list[str]:
+        """Modifiers gained or lost on the country's own states and the states across its
+        borders since the previous save (#824, state_modifiers.py)."""
+        pic = pic if pic is not None else self.picture(state)
+        world = getattr(pic, "world", None) if pic is not None else None
+        path = getattr(world, "path", None) if world is not None else None
+        if path is None:
+            return []
+        if getattr(self, "_statemods_key", None) == self._key:
+            return self._statemods_lines
+        from . import state_modifiers as SM
+
+        try:
+            mods = SM.read(_save_text(path))
+        except (OSError, ValueError):
+            return []
+        watched = {sid for sid, s in world.states.items() if self.me in (s.owner, s.controller)}
+        watched |= set(pic.borders)
+        now = SM.signature(mods, self.me, watched)
+        before = getattr(self, "_statemods_before", None)
+        found = SM.changes(before, now) if before is not None else []
+        lines = SM.brief_lines(found, lambda sid: _state_name(self.index, sid), self.index)
+        self._statemods_before, self._statemods_key, self._statemods_lines = now, self._key, lines
+        return lines
 
     def fuel_lines(self, pic) -> list[str]:
         """Fuel a day between the saves read (#246 item 11). The save's own fuel_gain and fuel_cost

@@ -24,6 +24,7 @@ each tension entry's ``date`` (the log is in save order, grouped by country, not
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
@@ -137,13 +138,20 @@ class PublicWorld:
 
 
 def _raw(path: Path) -> bytes:
-    from .adapters.savegame import save_bytes
+    from .adapters.savegame import SaveCutShort, cut_short, save_bytes
 
-    data = save_bytes(Path(path))       # the read the other readers of this save share
+    try:
+        data = save_bytes(Path(path))   # the read the other readers of this save share
+    except SaveCutShort as exc:
+        # #891: the first part of a save is not a world with fewer countries in it
+        raise SaveUnreadable(f"the file is cut short: {exc.why}") from exc
     if data[:2] == b"PK":
         with zipfile.ZipFile(Path(path)) as archive:
             inner = [n for n in archive.namelist() if n != "meta"] or archive.namelist()
             data = archive.read(inner[0])
+        why = cut_short(data)
+        if why:
+            raise SaveUnreadable(f"the file is cut short: {why}")
     if data.startswith(b"HOI4bin"):
         raise SaveUnreadable("the save is binary: set save_as_binary=no in the game's settings")
     if not data.startswith(b"HOI4txt"):
@@ -487,9 +495,71 @@ def _block_end(data: bytes, start: int) -> int | None:
     return None
 
 
+#: What stands between two braces: a key with its ``=`` (within the 8 bytes parse looks ahead),
+#: a value, or a lone ``=``. Only for a save with no backslash in it (saveindex).
+_ENTRY = re.compile(rb'("[^"]*"|[^\s{}="]+)(\s{0,7}=)?|=')
+
+
+def _walk(data: bytes, index) -> PublicWorld:
+    """parse(skip=True) by the save's brace index (#637): the same calls to _Reader, in the
+    same order, but a block is known by its braces before any of it is read. Its children are
+    stepped to one by one, a child nothing reads is passed over without a scan, and only the
+    text between the children (the block's own keys and values) is cut into tokens."""
+    reader = _Reader()
+    opened, value, closed = reader.opened, reader.value, reader.closed
+    raw, mate, count = index.raw, index.mate, index.count
+    entries = _ENTRY.findall
+    names: dict[bytes, str] = {}  # a key's text, decoded once: a save has few different keys
+    path: list[str] = []
+    pending: str | None = None
+    stack: list[int] = []         # the closing brace of each block being read, outermost first
+    stop = count                  # the number of the brace that closes the block being read
+    at, k = 0, 0                  # where its unread text starts, and the next brace in it
+    while True:
+        brace = int(raw[k]) if k < count else len(data)
+        for token, key in entries(data, at, brace):
+            if key:
+                pending = names.get(token)
+                if pending is None:
+                    pending = names[token] = _text(token)
+            elif token:
+                value(path, pending, token)
+                pending = None
+        if k >= stop:                                 # the block's own closing brace
+            if not stack:
+                return reader.world
+            closed(path)
+            path.pop()
+            pending = None
+            stop = stack.pop()
+            at, k = brace + 1, k + 1
+            continue
+        path.append(pending if pending is not None else "")
+        pending = None
+        opened(path)
+        close = int(mate[k])
+        if _inside_read(path):
+            stack.append(stop)
+            stop = close
+            at, k = brace + 1, k + 1
+        else:
+            closed(path)
+            path.pop()
+            at, k = int(raw[close]) + 1, close + 1
+
+
 def parse(data: bytes, *, skip: bool = True) -> PublicWorld:
     """The public world in the text of a save. ``skip`` steps over the blocks nothing reads
-    (_inside_read); ``skip=False`` is the full token walk, kept to check the skip against."""
+    (_inside_read); ``skip=False`` is the full token walk, kept to check the skip against.
+
+    #637: with the save's brace index the walk is _walk; without one (no numpy, a text the
+    index cannot be sure of) every token is matched and a skipped block's braces are counted,
+    as before."""
+    from .adapters import saveindex
+
+    index = saveindex.of_bytes(data) if skip else None
+    if index is not None:
+        return _walk(data, index)
     reader = _Reader()
     path: list[str] = []
     pending: str | None = None
@@ -1211,6 +1281,10 @@ PREWARM = (("focus", None), ("spirits", None), ("public", None), ("event", None)
            ("economy", None), ("fronts", None))
 
 
+#: Held while a watch decodes its save's bytes (WorldWatch.save_text).
+_DECODING = threading.Lock()
+
+
 class WorldWatch:
     """Rereads the newest save in a thread whenever the game writes one.
 
@@ -1331,10 +1405,12 @@ class WorldWatch:
             world = self._world
         return world.date if world is not None and world.date else None
 
-    def save_text(self) -> str:
-        """The save read, as text (decoded once per save, as hooks.save_text decodes it)."""
+    def save_text(self, data: tuple | None = None) -> str:
+        """The save read, as text (decoded once per save, as hooks.save_text decodes it).
+        ``data`` is the ``(key, bytes)`` a context was made with (_make_context): its text is
+        that save's whatever this watch has read since."""
         with self._lock:
-            data, decoded = self._data, self._decoded
+            data, decoded = data or self._data, self._decoded
         if data is None or data[1] is None:
             with self._lock:
                 path = self._path
@@ -1342,10 +1418,24 @@ class WorldWatch:
             return save_text(path) if path is not None else ""
         if decoded is not None and decoded[0] == data[0]:
             return decoded[1]
-        text = data[1].decode("utf-8", errors="replace")
-        with self._lock:
-            if self._data is not None and self._data[0] == data[0]:
-                self._decoded = (data[0], text)
+        with _DECODING:                      # two looks at once: one decode, one text object
+            with self._lock:
+                decoded = self._decoded
+            if decoded is not None and decoded[0] == data[0]:
+                return decoded[1]
+            try:
+                from .adapters import saveindex
+
+                text = data[1].decode("utf-8")
+                # #637: the views and pages that scan this text look blocks and lines up in
+                # the index of the bytes it came from (one character per UTF-8 sequence, CRLF
+                # kept)
+                saveindex.adopt(text, data[1], crlf=False, multibyte=True)
+            except UnicodeDecodeError:
+                text = data[1].decode("utf-8", errors="replace")
+            with self._lock:
+                if self._data is not None and self._data[0] == data[0]:
+                    self._decoded = (data[0], text)
         return text
 
     # -- the screens ---------------------------------------------------------------------------
@@ -1452,8 +1542,13 @@ class WorldWatch:
     def _make_context(self, path, world):
         ctx = _context_class()(self.index, self.me or "", self.other, path, world)
         ctx.observer = self._observer()
-        ctx.loader = self.save_text
-        ctx.save_key = self._data[0] if self._data is not None else None
+        # The text and the key that names it are taken together (#905): the readers keep a
+        # save's facts under ``save_key`` (hooks.save_stamp), so it must be the key of the bytes
+        # ``text()`` decodes, not of whatever the game has written to the file since.
+        with self._lock:
+            data = self._data
+        ctx.loader = functools.partial(self.save_text, data) if data is not None else self.save_text
+        ctx.save_key = data[0] if data is not None else None
         return ctx
 
     def _context(self):
@@ -1639,8 +1734,12 @@ class WorldWatch:
                 self._current = world.countries[self.me].focus or None
             self._holdings = {tag: holding(c) for tag, c in world.countries.items()
                               if c.ideas or c.dynamic}
-        # The old save's screens served every look until now; from here they are this save's.
+        # The old save's screens served every look until now; from here they are this save's,
+        # and the readers let go of what they kept of the saves before it (#905).
         self.cache.clear_except(mark)
+        from . import hooks as _hooks
+
+        _hooks.settle(mark)
         for listener in list(self.listeners):
             try:
                 listener(path)

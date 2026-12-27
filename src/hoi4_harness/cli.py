@@ -1,42 +1,52 @@
 """Command line entry point.
 
+Play a game against LLM countries (README.md, docs/play-ai.md):
+
+    hoi4-harness play-ai --me GER --ai SOV --start 1936   set up, plan, launch HOI4, tidy up after
     hoi4-harness doctor                     what is installed and reachable
+    hoi4-harness platform                   where the game, its user folder and logs are found
+    hoi4-harness control                    print a control profile (docs/control-levels.md)
+    hoi4-harness chat --to SOV "..."        talk to the LLM countries from a terminal
+    hoi4-harness clock state                the session's game clock, through the command DLL
+    hoi4-harness debrief                    after a game: each LLM country says what it was doing
+    hoi4-harness cost / speed5              tokens per role, and how close a run came to speed 5
+
+Offline, with no game and no account:
+
+    hoi4-harness play --turns 20            the agent loop against a mock game and a scripted model
     hoi4-harness actions                    the agent's vocabulary
     hoi4-harness observe                    one situation brief, then exit
-    hoi4-harness calibrate                  record screen coordinates for clicking
-    hoi4-harness play --turns 20            run the loop
     hoi4-harness replay run.jsonl --turn 3  rebuild a turn's prompt, compare models
     hoi4-harness eval economy_ramp          run a scenario and score it
     hoi4-harness eval --no-llm              score every scenario on reflexes alone
     hoi4-harness compare economy_ramp       the same scenario across models, one table
     hoi4-harness measure --campaign wartime_1939_1941   brief size and wake rate in a war
+    hoi4-harness experiment defensive_war   model-only vs AI-only vs hybrid, same seeds
+    hoi4-harness tactics run hold_line --controller scripted --seeds 20   tactical simulator (#85)
+
+Reading an install, a playset or a save:
+
     hoi4-harness index --game-dir PATH      what countries and focuses a playset defines
     hoi4-harness paths --country GER        the AI behaviour rule options and focus branches
-    hoi4-harness mod-actions --country GER what a country can do in a playset, and what its mods are
-    hoi4-harness mod-atlas --out DIR    every custom window, button and decision of the playset, as pages
-    hoi4-harness experiment defensive_war   model-only vs AI-only vs hybrid, same seeds
-    hoi4-harness play --headless            no mouse, no screen: the log in, the console and keys out
-    hoi4-harness play --headless --fake-game   the same against a fake game, no HOI4 at all
-    hoi4-harness headless-check --live      measure what headless play rests on, in the real game
-    hoi4-harness fakegame                   a fake game as its own process (play --fake-game-files)
-    hoi4-harness play --campaign --profile profiles/campaign-ger-world.json   an unattended campaign
-    hoi4-harness campaign-report --run-dir runs/x   the markdown report of a campaign run
-    hoi4-harness play --rival TAG --live    steer an AI country in your single-player game
-    hoi4-harness play --handover            co-op: queue actions until the player hands over
-    hoi4-harness handover                   hand the keyboard to a --handover session
+    hoi4-harness mod-actions --country GER  what a country can do in a playset, and what its mods are
+    hoi4-harness mod-atlas --out DIR        every custom window, button and decision, as pages
     hoi4-harness verify-bridge              check the mod's tokens against an install and a log
     hoi4-harness save-inspect               what a save contains, for mapping it
-    hoi4-harness check-scripts              pre-flight the input driver's scripts and calibration
-    hoi4-harness chat --to POL "..."        talk to the LLM countries in a single-player game
-    hoi4-harness setup                      a window: who plays which country, with which model
-    hoi4-harness start --setup FILE         run what the setup window runs (no window)
-    hoi4-harness chat-gui                   a window: talk to the LLM countries
     hoi4-harness map --state 141            where a state or province is, in map pixels
     hoi4-harness mod-directives --tags ...  regenerate the mod's per-target directives
     hoi4-harness mod-probe                  regenerate the focus/research probe from the install
-    hoi4-harness tactics run hold_line --controller scripted --seeds 20   tactical simulator (#85)
 
-Everything defaults to the mock adapter and the scripted model, so a fresh clone
+Fake game only. These drove a real game with keys and clicks, which the no-input rule removed
+(docs/no-input.md, #568): on a real game they refuse.
+
+    hoi4-harness play --headless --fake-game   the headless loop against a fake game
+    hoi4-harness fakegame                   a fake game as its own process (play --fake-game-files)
+    hoi4-harness headless-check             what headless play rests on, against a fake game
+    hoi4-harness play --handover / handover co-op handover queue, against a fake game
+    hoi4-harness check-scripts              pre-flight the click scripts of the fake game
+    hoi4-harness calibrate --fake-game      screen coordinates for the click adapters
+
+Everything except play-ai defaults to the mock adapter and the scripted model, so a fresh clone
 does something useful with no API key and no game installed.
 """
 
@@ -687,9 +697,12 @@ def cmd_run_check(args: argparse.Namespace) -> int:
     from . import runcheck as RC
 
     run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        print(f"run-check: {run_dir} is not a folder", file=sys.stderr)     # #895
+        return 1
     results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
     found = RC.check_run(run_dir, results)
-    text = RC.render(run_dir, found)
+    text = RC.render(run_dir, found, RC.not_run(run_dir, results))
     (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
@@ -756,6 +769,25 @@ def cmd_campaign_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _chat_target_note(chat_path: Path, to: str) -> str | None:
+    """#898: a line when nobody will read the message: no play-ai session beside the chat file,
+    or a tag that is not one of the session's LLM countries."""
+    session = Path(chat_path).parent / "session.json"
+    try:
+        data = json.loads(session.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return (f"note: no play-ai session in {Path(chat_path).parent} (no session.json): nothing "
+                "reads this chat file until one starts there")
+    except (OSError, ValueError):
+        return None
+    ais = [str(t).upper() for t in (data.get("ais") or [])] if isinstance(data, dict) else []
+    target = str(to or "").upper()
+    if ais and target not in ais and target != "GLOBAL":
+        return (f"note: {target} is not an LLM country in this session ({', '.join(ais)}): "
+                "nobody will answer it")
+    return None
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     """``chat``: talk to the LLM countries in a single-player game (#133)."""
     from .chat import ChatLog
@@ -769,6 +801,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
             print(f"chat: {exc}", file=sys.stderr)
             return 1
         print(f"#{sent.id} to {sent.to}: {sent.text}")
+        note = _chat_target_note(log.path, sent.to)
+        if note:
+            print(note)
         if not args.follow:
             return 0
     shown = 0
@@ -789,6 +824,50 @@ def cmd_chat(args: argparse.Namespace) -> int:
             time.sleep(1.0)
     except KeyboardInterrupt:
         return 0
+
+
+def _user_of_mod_dir(mod_dir) -> Path | None:
+    """The user folder an installed mod is in (``<user>/mod/<name>``), or None (#909)."""
+    if not mod_dir:
+        return None
+    folder = Path(mod_dir).resolve()
+    if folder.parent.name.lower() != "mod" or not (folder.parent.parent / "dlc_load.json").exists():
+        return None
+    return folder.parent.parent
+
+
+def _user_from_mod_dir(mod_dir) -> Path | None:
+    """Make the user folder the one ``mod_dir`` is installed in (#909), for this process and every
+    lookup in it (HOI4_USER_DIR): a responder started by hand without HOI4_USER_DIR otherwise
+    read another folder's dlc_load.json, saves and game.log. Says so when another was named."""
+    from . import paths
+
+    named = _user_of_mod_dir(mod_dir)
+    override = paths.user_dir_override()
+    if named is None or (override is not None and override.resolve() == named):
+        return named
+    was = paths.find_game_dir()
+    if was is not None and was.resolve() != named:
+        print(f"baked: the user folder is {named} (the one --mod-dir is in), not {was}", flush=True)
+    os.environ[paths.USER_DIR_ENV] = str(named)
+    return named
+
+
+def _session_mods(run_dir: Path, user: Path | None) -> list[Path]:
+    """The mods of the playset the session's game loads (#909): the ones play-ai recorded in
+    session.json when it set the game up (one folder up from a country's run dir), else the ones
+    ``user``'s dlc_load.json enables now. A responder started again later reads the same playset
+    as the first one did, whatever dlc_load.json holds by then."""
+    try:
+        session = json.loads((Path(run_dir).parent / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        session = None
+    entries = session.get("mods") if isinstance(session, dict) else None
+    if user is None or not isinstance(entries, list):
+        return _playset_mods(user)
+    from .playset_files import mod_folders_of
+
+    return [f for f in mod_folders_of(user, [str(e) for e in entries]) if f.is_dir()]
 
 
 def _playset_mods(user: Path | None) -> list[Path]:
@@ -837,6 +916,11 @@ def cmd_baked(args: argparse.Namespace) -> int:
     from .agent.llm.claude_cli import ClaudeCliClient
 
     tag = args.tag.upper()
+    from .startup_clock import Timeline
+
+    # #823: process start to the chat open, stage by stage (the start log's "startup:" line)
+    clock = args._startup = Timeline(tag)
+    clock.mark("imports")
     llm_tags = [t.strip().upper() for t in (args.llm_tags or "").split(",") if t.strip()]
     if args.no_person:
         person = None
@@ -853,6 +937,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
     if refused:
         print(f"baked: {refused}", file=sys.stderr)
         return 2
+    _user_from_mod_dir(args.mod_dir)
     user = paths.find_game_dir()
     mod_dir = Path(args.mod_dir) if args.mod_dir else (user / "mod" / "llm_bridge" if user else None)
     if args.remove:
@@ -882,9 +967,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
                 print(f"could not be moved (in use): {', '.join(aside.failed)}", flush=True)
     # The playset the game will load (wave 3d): the mods dlc_load.json enables, in order, so the
     # index and every table built from it are the merged playset's (llm_bridge is not among them).
-    mod_folders = _playset_mods(user)
+    mod_folders = _session_mods(run_dir, user)
     channel = (baked.offline_channel(Path(args.game_dir), tag, mod_folders) if mod_folders
                else baked.offline_channel(Path(args.game_dir), tag))
+    clock.mark("playset index")
     from . import role_models as RM
 
     try:
@@ -939,6 +1025,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                    tree_dir=tree_dir, run_dir=run_dir,
                                    maps=bool(getattr(args, "maps", True)), person=person is not None)
              if user else None)
+    clock.mark("world sight")
     baked.use_channel(tag, channel)
     try:
         plan = None if args.new else baked.load(run_dir, args.start)
@@ -965,8 +1052,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
                                          person=person is not None, start=args.start, brief=brief)
     else:
         compiled = baked.compile_plan(plan, tag, channel, (person,) if person else ())
+    clock.mark("plan compile")
     for path in baked.install(compiled, mod_dir, tag):
         print(f"wrote {path}")
+    clock.mark("plan install")
     print(f"saved {baked.save(run_dir, plan, compiled, args.start)}")
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
@@ -1187,6 +1276,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     for line in CP.describe(profile):
         say(line)
     mods, strong = _ai_mods_report(profile, user, say)
+    clock = getattr(args, "_startup", None)
+    if clock is None:
+        from .startup_clock import Timeline
+
+        clock = Timeline(tag)
+    clock.mark("control profile")
 
     log = ChatLog(Path(args.chat_file) if args.chat_file else None)
     chat = ChatChannel(log, tag, seen_path=run_dir / "chat_seen.json")
@@ -1219,6 +1314,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                 say(f"live channel: {line}")
         except Exception as exc:  # noqa: BLE001 - without the tables every order waits for a launch
             say(f"live channel: install failed ({type(exc).__name__}: {exc}); orders go into the plan")
+        clock.mark("live tables")
         why = playset_refusal(mod_dir, tag, user, Path(args.game_dir), live=True)
         if why:
             # The tables a post encodes through are another playset's: every op number would
@@ -1227,8 +1323,16 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             return 1
         _live_reset(run_dir, plan, tag, restarted=bool(getattr(args, "restarted", False)), say=say)
         pid_files = [Path(p) for p in args.pid_files] or [Path(run_dir) / "pids.json"]
+        def link_say(line: str, clock=clock) -> None:
+            if line.startswith(f"live channel {tag}: attached"):
+                clock.event("live channel attached")
+                line += f" ({clock.events['live channel attached']:.1f} s after the process start)"
+                clock.save(run_dir, cache=_cache_stats())
+            say(line)
+
         link = LiveLink(tag, pid_files=pid_files, save_dir=user / "save games", game_log=game_log,
-                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=say).start()
+                        mod_dir=mod_dir, run_dir=run_dir, save=args.live_save, log=link_say).start()
+        clock.mark("live link")
     delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
                               enabled=bool(args.live_channel), run_dir=run_dir, log=say,
                               queue=bool(args.live_channel), index=channel.index)
@@ -1293,17 +1397,29 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         held.tool._mark = responder.mark
     if talk != "normal":
         say(f"talk: {talk}")
+    clock.mark("responder")
     desk = _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tree_dir,
                             game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
+    clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
+    clock.mark("chat thread")
+    clock.ready()
     to = f"hoi4-harness chat --to {tag}" if person else "hoi4-harness chat-overlay --spectate"
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
+    say(clock.line(cache=_cache_stats()))
+    clock.save(run_dir, cache=_cache_stats())
     with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
         return _run_responder(responder, Path(run_dir), say, desk=desk, link=link, tick_s=TICK_S)
+
+
+def _cache_stats() -> dict:
+    from . import gencache
+
+    return gencache.stats()
 
 
 def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:
@@ -1371,6 +1487,31 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
         say("--command-dll: the DLL could not be built for this game (no clang on PATH or in "
             "LLMB_CC, or the build failed); the command route is off for this session")
     return dll
+
+
+def _ranged(low: float, high: float, what: str):
+    """An argparse type: a number from ``low`` to ``high``, refused with the range otherwise
+    (#889: pace.from_env drops a value out of range, and the person would never know)."""
+
+    def parse(text: str) -> float:
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"{value:g} is outside {low:g} to {high:g} ({what})")
+        return value
+
+    return parse
+
+
+def _hold_cap_type(text: str) -> float:
+    from .clock import MAX_HOLD_S
+
+    return _ranged(1.0, MAX_HOLD_S, "seconds one hold may last")(text)
+
+
+_hold_share_type = _ranged(0.0, 1.0, "the share of wall time, 0.05 is 5%")
 
 
 def _plan_gather(flag, environ, paced: bool) -> float:
@@ -1542,7 +1683,7 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
 
 #: ``--command-route`` words for the front intents (#530): ``fronts`` posts unit orders beside
 #: the mod steering; ``fronts-unpaired`` posts them alone, the control arm of the live comparison.
-FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False, "fronts-nohold": True}
+FRONT_ROUTES = {"fronts": True, "fronts-unpaired": False, "fronts-nohold": True, "fronts-conc": True}
 
 
 def _asked_routes(args) -> list[str]:
@@ -1643,6 +1784,11 @@ def _front_command(args, tag: str, run_dir: Path, user: Path | None, say):
         # #798: each intent's orders go out once; no hold pass orders the divisions back
         route.hold = False
         say(f"front intents {tag}: unit orders are posted once, with no hold pass (nohold=micro)")
+    if "fronts-conc" in words:
+        # #923: the hold pass keeps force in the destination's sector, not on the state itself
+        route.sector = True
+        say(f"front intents {tag}: the hold pass leaves divisions within "
+            f"{tactical.SECTOR_STEPS} provinces of the destination alone (conc=micro)")
     if pair:
         say(f"front intents {tag}: unit orders go through the command route, beside the mod "
             "steering (thin, reinforce, withdraw)")
@@ -1820,10 +1966,20 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print("Cannot start: Hearts of Iron IV was not found (pass --game-dir)", file=sys.stderr)
         return 1
     me, ais = (args.me or "").upper(), [t.strip().upper() for t in (args.ai or "").split(",") if t.strip()]
-    if args.no_person and ais:
+    if args.no_person and not ais:
+        # #889: nobody plays, so there is no country to ask the person for
+        print("Cannot start: --no-person needs the LLM countries in --ai (e.g. --ai GER,SOV)",
+              file=sys.stderr)
+        return 1
+    if args.no_person:
         me = None
     elif not me or not ais:
-        me, ais = play_session.ask_countries(load_countries(game_dir))
+        try:
+            me, ais = play_session.ask_countries(load_countries(game_dir))
+        except EOFError:
+            print("Cannot start: no countries given and no terminal to ask in: pass --me and --ai "
+                  "(e.g. --me POL --ai GER)", file=sys.stderr)
+            return 1
     if not args.user_dir:
         if not args.runs:
             # A session kept by an earlier play-ai (under the folder it ran in, or the checkout the
@@ -1891,6 +2047,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
               f"the game, and {llm_clock}.")
     elif command_dll is not None:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
+    elif owner == game_clock.HARNESS:
+        # #878: no DLL, no hold. Said before the countries plan, so a person who asked the harness
+        # for the clock is not left thinking the game waits while an LLM country decides.
+        asked = (" (--clock harness)" if getattr(args, "clock", None) == game_clock.HARNESS
+                 else "")
+        print(f"Nobody holds the game clock{asked}: without --command-dll it runs at the game's own "
+              "speed while an LLM country decides, and the LLM countries cannot pause it or set "
+              "its speed. Holding it needs --command-dll.")
     from . import role_models as RM
 
     try:
@@ -2565,9 +2729,17 @@ def cmd_mailbox(args: argparse.Namespace) -> int:
         print((directory / mb.REQUEST_MD).read_text(encoding="utf-8") if req else "no request waiting")
         return 0 if req else 2
     if args.verb == "system":
-        print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        try:
+            print((directory / mb.SYSTEM_MD).read_text(encoding="utf-8"))
+        except OSError:
+            print(f"no system prompt in {directory}: no run has written one there yet")
+            return 2
         return 0
-    raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    try:
+        raw = Path(args.file).read_text(encoding="utf-8") if args.file else args.json
+    except OSError as exc:
+        print(f"REFUSED: cannot read {args.file}: {exc.strerror or exc}")
+        return 1
     if not raw:
         print("answer: give --file PATH or --json TEXT", file=sys.stderr)
         return 2
@@ -3009,6 +3181,11 @@ def cmd_paths(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         print(f"paths: {exc}", file=sys.stderr)
         return 1
+    tag = args.country.upper()
+    if getattr(index, "tags", None) and tag not in index.tags:
+        # #897: as mod-actions; a generic tree for a country nobody defines is no menu
+        print(f"paths: there is no country '{tag}' in this playset", file=sys.stderr)
+        return 1
     menu = pathchoice.build_menu(index, args.country)
     print(pathchoice.menu_json(menu) if args.json else pathchoice.render_menu(menu))
     return 0
@@ -3426,10 +3603,19 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     from .calibration import capture_calibration, save_calibration
 
     config = _config_from_args(args)
+    if not (config.fake_game or config.fake_game_files):
+        # #873: the coordinates are for the click adapters, which act on a fake game only
+        print("calibrate: screen coordinates are for the click adapters, which run against a fake "
+              "game only since the no-input rule (docs/no-input.md, #568); add --fake-game",
+              file=sys.stderr)
+        return 2
     out = Path(args.out) if args.out else config.run_dir / DEFAULT_FILENAME
     targets = args.targets or calibration_targets(config)
     try:
         calibration = capture_calibration(targets)
+    except EOFError:
+        print("calibrate: no terminal to read the Enter presses from", file=sys.stderr)
+        return 2
     except RuntimeError as exc:  # most likely the missing 'input' extra; report, don't crash
         print(f"calibrate FAILED   {type(exc).__name__}: {exc}")
         return 1
@@ -3471,7 +3657,9 @@ def _role_model_args(parser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hoi4-harness", description=__doc__)
+    # #873: the docstring is laid out in columns; keep it as written
+    parser = argparse.ArgumentParser(prog="hoi4-harness", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -3813,9 +4001,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(play_ai)
-    play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    play_ai.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    play_ai.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     play_ai.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
@@ -3836,8 +4025,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     play_ai.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -3864,7 +4054,9 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")
-    play_ai.add_argument("--game-dir", dest="game_dir")
+    play_ai.add_argument("--game-dir", dest="game_dir", metavar="PATH",
+                         help="the Hearts of Iron IV install folder, where hoi4.exe is (default: "
+                              "found through Steam; `hoi4-harness platform` shows what was found)")
     play_ai.add_argument("--runs", default=None,
                          help="where sessions are kept (~/.hoi4-harness/play/runs; with --user-dir, "
                               "<user-dir>/harness-runs)")
@@ -4005,9 +4197,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(baked)
-    baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
+    baked.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
-    baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
+    baked.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
+                         metavar="FRACTION",
                      help="with --clock-hold urgent: the share of wall time holds may take (0.05)")
     baked.add_argument("--plan-gather", dest="plan_gather", type=float, default=None, metavar="SECONDS",
                      help="news that can wait (not urgent, nobody to answer) gathers for this many "
@@ -4028,8 +4221,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else standard. --decide and "
-                          "--command-route still work and are folded in")
+                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "and --command-route alone apply over standard, and with a profile "
+                          "they are folded in")
     baked.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
                      help="a control profile as JSON: {\"preset\": ..., \"levels\": {...}}; "
                           "--control applies over it")
@@ -4164,7 +4358,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser(
         "headless-check",
-        help="try each claim headless play rests on (console clock, refresh) and say which hold")
+        help="try each claim headless play rests on (console clock, refresh) and say which hold"
+             " (fake game only since the no-input rule, docs/no-input.md)")
     common(check)
     check.add_argument("--days", type=int, help="days for the pause_in_hours check (default 7)")
     check.set_defaults(func=cmd_headless_check)
@@ -4377,7 +4572,8 @@ def build_parser() -> argparse.ArgumentParser:
                             help="print the calls and worst-case cost, send nothing")
     provider_p.set_defaults(func=cmd_provider_check)
 
-    handover = sub.add_parser("handover", help="hand the keyboard to a --handover session")
+    handover = sub.add_parser("handover", help="hand the keyboard to a --handover session"
+                                         " (fake game only since the no-input rule, docs/no-input.md)")
     common(handover)
     handover.add_argument("--release", action="store_true",
                           help="take control back; queued actions stay queued")
@@ -4484,6 +4680,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_scripts = sub.add_parser(
         "check-scripts", help="pre-flight the input driver's scripts and calibration"
+                         " (fake game only since the no-input rule, docs/no-input.md)"
     )
     common(check_scripts)
     check_scripts.set_defaults(func=cmd_check_scripts)
@@ -4521,7 +4718,8 @@ def build_parser() -> argparse.ArgumentParser:
     tpp.add_argument("--out", help="where to write the parameters (default: the committed file)")
     tpp.set_defaults(func=cmd_tactics)
 
-    calibrate = sub.add_parser("calibrate", help="record screen coordinates for the input driver")
+    calibrate = sub.add_parser("calibrate", help="record screen coordinates for the input driver"
+                                            " (fake game only since the no-input rule, docs/no-input.md)")
     common(calibrate)
     calibrate.add_argument("targets", nargs="*", metavar="TARGET",
                            help="targets to record (default: " + ", ".join(DEFAULT_TARGETS) + ")")
@@ -4552,9 +4750,19 @@ def _safe_output(streams=None) -> None:
             pass
 
 
+#: Subcommands whose own parser reads every word after the name (#864): argparse never hands a
+#: leading flag (``soak --help``, ``soak --rig X plan``) to a REMAINDER positional, so these are
+#: passed on before the top-level parser sees them.
+_PASSTHROUGH = {"soak": cmd_soak, "bench-live": cmd_bench_live}
+
+
 def main(argv: list[str] | None = None) -> int:
     _safe_output()
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words and words[0] in _PASSTHROUGH:
+        args = argparse.Namespace(command=words[0], rest=words[1:], func=_PASSTHROUGH[words[0]])
+    else:
+        args = build_parser().parse_args(words)
     try:
         return args.func(args)
     except ControlError as exc:

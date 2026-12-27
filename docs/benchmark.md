@@ -131,6 +131,7 @@ help in a live war. Three arms per seed, all from the same start save:
 | `steer` | `--arm llm --control general,strategy=ai` | the same model and instructions, its intents carried by steering alone |
 | `plain` | `--arm plain` | the game's AI, no model |
 | `micro_free` | `--arm llm --control general,strategy=ai,micro=command,nohold=micro` | as `micro`, but each intent's unit orders go out once and no hold pass orders the divisions back (#798) |
+| `micro_conc` | `--arm llm --control general,strategy=ai,micro=command,conc=micro` | as `micro`, but the hold pass leaves a division within 2 provinces of the destination alone and orders back only one that left that sector (#923) |
 
 Everything else is the game's AI in all three arms, so the arms differ only at the front. Each
 scenario's `tell` is given to both model arms (`--tell`). Run it with
@@ -146,6 +147,13 @@ Front measures, added to every run's row:
   is enemy over own.
 - `own_cut_off`, `enemy_cut_off`: divisions standing in a pocket (pockets.py) at the end, and
   `*_max`, the most seen at any read during the run (every 15 game days).
+- `sector_provinces` (#923): land provinces gained, or lost, inside the run's sector between the
+  start and end saves. The sector is the destination state of every move or pull back the model
+  gave (the `intent` rows of `micro_decisions.jsonl`) and the states bordering them; each save row
+  carries `state_provinces` (controlled land provinces by state) so any sector can be scored on
+  it. A paired comparison scores both runs on the first arm's sector, so `micro_conc - plain` asks
+  how much ground the plain AI took in the sector the model chose. Plain has no sector of its own,
+  so its per-arm cell is empty. Casualties by sector are not in a save and are not scored.
 
 The report adds a seed-paired table (micro - steer, micro - plain, steer - plain): the mean
 difference, a 95% t interval over the seeds, and how many seeds came out above, equal and below.

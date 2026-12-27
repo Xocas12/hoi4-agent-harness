@@ -156,13 +156,15 @@ def test_417_every_copy_is_the_original_plus_the_gates_byte_for_byte(ger):
         assert patched.startswith("\ufeff") == original.startswith("\ufeff")
         body = patched.lstrip("\ufeff").partition("\n")[2]
         S.parse(body)                                       # the game-style reader takes it
-        event_steer._Doc(body)                              # strict: braces balance
+        # braces balance, or are off only at the end of the file as in the original (#914:
+        # vanilla navy_submarine_doctrines.txt ends inside its last entry)
+        event_steer._Doc(body, strict=event_steer.EDGES)
         before, after = sp.scan(kind, original, rel), sp.scan(kind, body, rel)
         assert [(i.id, i.steerable) for i in before] == [(i.id, i.steerable) for i in after], rel
         # one gate per weight block of a steerable entry
         gates = len(re.findall(DOC_GATE, body))
         assert gates == len(sp.GATE_RE.findall(body))
-        doc = event_steer._Doc(original)
+        doc = event_steer._Doc(original, strict=event_steer.EDGES)
         want = sum(len(sp._verdict(kind, doc, e)[1]) for e in sp._entries(kind, doc))
         assert gates == want, rel
         checked += 1

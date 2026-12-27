@@ -60,7 +60,8 @@ model. It needs no game and no account.
 
 The memory channel has carried orders into a real game (rehearsal 5, #349). Most order kinds
 added since, and the steered weights, pass their tests but have not yet been checked in one.
-See [docs/roadmap.md](docs/roadmap.md).
+See [docs/roadmap.md](docs/roadmap.md), and [docs/v1-readiness.md](docs/v1-readiness.md) for
+what is left before v1, issue by issue.
 
 ## Docs
 

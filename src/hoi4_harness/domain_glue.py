@@ -159,7 +159,10 @@ def view_context(ctx) -> hooks.ViewContext:
                             player=str(getattr(ctx, "player", "") or "").upper(),
                             save_path=Path(path) if path else None,
                             world=getattr(ctx, "public", None) or getattr(ctx, "world", None),
-                            observer=getattr(ctx, "observer", None))
+                            observer=getattr(ctx, "observer", None),
+                            # the save ``text`` is (the tree's: the picture's save), which the
+                            # readers keep its facts under (hooks.save_stamp, #905)
+                            save_key=getattr(ctx, "save_key", None))
     out._text = text
     return out
 

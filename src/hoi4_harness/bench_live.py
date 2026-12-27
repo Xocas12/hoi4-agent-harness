@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import statistics
 import subprocess
@@ -44,13 +45,15 @@ ARMS = ("llm", "plain", "reflex")
 #: (``--control general,strategy=ai``), its front intents carried by steering alone (``steer``) or
 #: by unit orders beside the steering (``micro``, ``micro=command``). Both are play-ai's ``llm``
 #: arm with a control profile; ``plain`` is the game's AI with no model.
-MICRO_ARMS = ("micro", "steer", "micro_free")
+MICRO_ARMS = ("micro", "steer", "micro_free", "micro_conc")
 ALL_ARMS = ARMS + MICRO_ARMS
 #: arm -> (play-ai --arm, --control)
 ARM_CONTROL = {"micro": ("llm", "general,strategy=ai,micro=command"),
                "steer": ("llm", "general,strategy=ai"),
                # #798: the same unit orders, posted once, with no hold pass after them
-               "micro_free": ("llm", "general,strategy=ai,micro=command,nohold=micro")}
+               "micro_free": ("llm", "general,strategy=ai,micro=command,nohold=micro"),
+               # #923: the hold pass keeps force in the destination's sector, not on the state
+               "micro_conc": ("llm", "general,strategy=ai,micro=command,conc=micro")}
 BASE_ARM = "plain"
 #: Wall seconds a run waits for a game it did not start to close before it is skipped (the rig is
 #: shared: another session's game must never be touched, and only one game runs on the PC).
@@ -66,7 +69,10 @@ DELTA_METRICS = ("owned_states", "controlled_states", "controlled_provinces", "d
 END_METRICS = ("own_casualties", "enemy_casualties", "enemy_capitulations", "own_capitulated",
                "wars_won",   # over the run (outcome())
                "casualty_ratio", "own_cut_off", "enemy_cut_off", "own_cut_off_max",
-               "enemy_cut_off_max")   # the front's own measures (#734, FrontTracker)
+               "enemy_cut_off_max",   # the front's own measures (#734, FrontTracker)
+               "sector_provinces")    # #923: ground won in the run's own sector (sector_delta)
+#: Metrics scored on a sector of states (#923): a pair is scored on the first arm's sector.
+SECTOR_METRICS = ("sector_provinces",)
 #: Metrics whose values are fractions, shown with two decimals (#734): a casualty ratio of 0.94
 #: is not "+1".
 FINE_METRICS = ("casualty_ratio",)
@@ -531,6 +537,7 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
             row["end"] = scorer(end, scn.llm, also=tuple(sorted(wars.ever)), **kw)
             row.update(outcome(scn.llm, row["start"], row["end"], wars))
             row.update(front.result())
+            row["sector"] = sector_of(run_dir, scn.llm, front.layer())
         except Exception as exc:  # noqa: BLE001 - an unreadable save costs this run, not the night
             return _finish(row, run_dir, f"scoring failed: {type(exc).__name__}: {exc}", log)
         row["status"] = "ok"
@@ -823,11 +830,64 @@ def score_save(path: Path, tag: str, also: tuple[str, ...] = (), layer=None) -> 
         **({"controlled_provinces": sum(1 for p, prov in layer.provinces.items()
                                         if prov.kind == "land" and world.controller_of(p, layer) == tag)}
            if layer is not None else {}),
+        # by state, for the sector score (#923): any run's sector can be scored on any save
+        **({"state_provinces": state_provinces(world, layer, tag)}
+           if layer is not None and hasattr(layer, "state_of") else {}),
         "civ": factories.get("civ", 0), "mil": factories.get("mil", 0),
         "capitulated": bool(getattr(own, "capitulated", False)),
         "enemies": sorted(world.enemies),
         "fought": fought_status(read_text(Path(path)), owned, also) if also else {},
     }
+
+
+def state_provinces(world, layer, tag: str) -> dict[str, int]:
+    """``{state id: land provinces of it ``tag`` controls}``, for the states where it controls
+    any (#923). Keys are strings: the row is JSON."""
+    from collections import Counter
+
+    got = Counter(layer.state_of(p) for p, prov in layer.provinces.items()
+                  if prov.kind == "land" and world.controller_of(p, layer) == tag)
+    return {str(s): n for s, n in sorted(got.items(), key=lambda kv: str(kv[0])) if s is not None}
+
+
+#: A move intent's words in micro_decisions.jsonl (front_intent.Intent.words).
+_INTENT_TO = re.compile(r"\bto state (\d+)")
+
+
+def sector_of(run_dir: Path, tag: str, layer) -> list[int]:
+    """The states of the run's sector (#923): the destination of every move or pull back the
+    model gave (its ``intent`` rows in micro_decisions.jsonl) and the states bordering them.
+    Empty for a run with no intent (plain)."""
+    dests: set[int] = set()
+    for f in Path(run_dir).glob(f"session/*/{tag.lower()}/micro_decisions.jsonl"):
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("what") == "intent" and (m := _INTENT_TO.search(str(row.get("words", "")))):
+                dests.add(int(m.group(1)))
+    out = set(dests)
+    states = getattr(layer, "states", {}) or {}
+    for s in dests:
+        for p in getattr(states.get(s), "provinces", None) or ():
+            for n in layer.neighbours(p):
+                st = layer.state_of(n)
+                if st is not None:
+                    out.add(int(st))
+    return sorted(out)
+
+
+def sector_delta(row: dict, sector) -> float | None:
+    """Provinces gained (lost: negative) inside ``sector`` between the row's start and end saves
+    (#923). None when the sector is empty or a save has no state breakdown."""
+    if not sector:
+        return None
+    start = (row.get("start") or {}).get("state_provinces")
+    end = (row.get("end") or {}).get("state_provinces")
+    if start is None or end is None:
+        return None
+    return float(sum(end.get(str(s), 0) - start.get(str(s), 0) for s in sector))
 
 
 def outcome(tag: str, start: dict, end: dict, wars: WarTracker) -> dict:
@@ -869,6 +929,8 @@ def read_results(runs_root: Path) -> list[dict]:
 
 
 def metric(row: dict, name: str) -> float | None:
+    if name in SECTOR_METRICS:
+        return sector_delta(row, row.get("sector"))
     start, end = row.get("start") or {}, row.get("end") or {}
     if name in DELTA_METRICS:
         if name in start and name in end:
@@ -975,17 +1037,22 @@ def report(rows: list[dict]) -> str:
 
 #: The comparisons made seed by seed: each seed's arms start from the same save (#734).
 PAIRS = (("micro", "steer"), ("micro", "plain"), ("steer", "plain"), ("micro_free", "micro"),
-         ("micro_free", "steer"), ("micro_free", "plain"), ("llm", "plain"), ("reflex", "plain"))
+         ("micro_free", "steer"), ("micro_free", "plain"), ("micro_conc", "micro"),
+         ("micro_conc", "plain"), ("llm", "plain"), ("reflex", "plain"))
 
 
 def paired(rows: list[dict], arm: str, other: str, name: str) -> tuple[list[float], Stats | None]:
-    """Per seed with both arms scored, ``metric(arm) - metric(other)``, and their statistics."""
+    """Per seed with both arms scored, ``metric(arm) - metric(other)``, and their statistics. A
+    sector metric scores both runs on ``arm``'s sector (#923): the plain AI has none of its own."""
     by = {(r["arm"], r["seed"]): r for r in rows if r.get("status") == "ok"}
     diffs = []
     for (a, seed), row in sorted(by.items(), key=lambda kv: str(kv[0])):
         if a != arm or (other, seed) not in by:
             continue
-        x, y = metric(row, name), metric(by[(other, seed)], name)
+        if name in SECTOR_METRICS:
+            x, y = sector_delta(row, row.get("sector")), sector_delta(by[(other, seed)], row.get("sector"))
+        else:
+            x, y = metric(row, name), metric(by[(other, seed)], name)
         if x is not None and y is not None:
             diffs.append(x - y)
     return diffs, stats(diffs)

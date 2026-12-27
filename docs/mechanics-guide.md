@@ -638,7 +638,7 @@ Numbers in `strategy.md:412` match `defines:3622-3632`. Network gain 0.4 a day p
 
 | Sensed | In brief | Act g / i / s | Guidance | Fake game |
 |---|---|---|---|---|
-| live, weekly: garrison manpower need, occupied state count (`llm_bridge_observe.txt:130-133`); save: resistance, target, compliance per state, occupation law (`world_full.py:979-1031`) | push: "garrison need n manpower in m occupied states" (`observation/mechanics.py:62-65`); per-state pull (`view=occupation`) | `set_occupation_law` (act, per country or state), `steer_production garrison` | right (`strategy.md:192-199`, `:427-429`) | absent (fakecampaign adds conquered states at full value) |
+| live, weekly: garrison manpower need, occupied state count (`llm_bridge_observe.txt:130-133`); save: resistance, target, compliance per state, occupation law (`world_full.py:979-1031`), resistance/compliance threshold modifiers per state with their effects (`state_modifiers.py`, #824, see section 56) | push: "garrison need n manpower in m occupied states" (`observation/mechanics.py:62-65`); per-state pull (`view=occupation`) | `set_occupation_law` (act, per country or state), `steer_production garrison` | right (`strategy.md:192-199`, `:427-429`) | absent (fakecampaign adds conquered states at full value) |
 
 **Issues.** (a) Garrison need against free manpower is the pair that ended live run b; both are sensed and never set side by side ("garrison takes x of your y"). (b) The garrison template and its equipment shortfall are not shown. (c) `resistance_attack_log` still unread (first audit).
 
@@ -663,6 +663,15 @@ Numbers in `strategy.md:412` match `defines:3622-3632`. Network gain 0.4 a day p
 | map files and save: owner, controller per province, state buildings, manpower, victory points, hubs, rail (`world.py:192-240`); live: control changes for the player's states (#241) | push: border states with holder and terrain, named states (#240) | orders by state id or name | right (`strategy.md:15`) | `fakearmy.py`: a real map layer; a state flips when only one side stands in it |
 
 **Issues.** State control events fire only when the player is ROOT or FROM (`llm_bridge_on_actions.txt`, `on_state_control_changed`): an ally's collapse next door is silent until a save.
+
+**State modifiers (#824) [V-file].** What a player reads hovering a state. A 1.20 text save keeps four kinds inside each `states={ <id>={ ... } }` block (checked in R10_S1_1939, R10_S4c_1941, R10_S4e_1942, SOAK_ger-1939-42_leg2):
+
+- `dynamic_modifier={ modifier={ modifier="X" tag="GER" value={ ... } enabled=yes days=43 } }`, from `add_dynamic_modifier` in state scope. `tag` is the effect's `scope`: the modifier works only for that country (`GER_blitzkrieg_modifier_lvl_3` sits on 111 enemy states in the 1942 save, for GER). `days` is written only when it is timed. `value` holds the current values of variable-driven lines in the definition's line order (`sabotaged_resources` 7 of 7); a definition of constants has none, or a stray single 0 (`international_city`). Effects come from `common/dynamic_modifiers`.
+- `modifier={ local_non_core_manpower=0.25 added_modifier={ data=0 ... } }`, from `add_state_modifier`: no name, no source.
+- `resistance={ ... resistance_modifiers={ "resistance_25" "resistance_50" } }`: the resistance and compliance thresholds reached, whose effects are the `state_modifier` blocks in `common/resistance_compliance_modifiers`, beside resistance, compliance, their speeds and target.
+- `active_targeted_modifier={ GER={ ... added_modifier={ name="...|1Enemy Intel Network" ... } } }`: intelligence-network modifiers keyed by the country they apply to.
+
+The save never records which focus, decision or event added a modifier, so the harness cannot say either. `state_modifiers.py` reads them (by the save's layout, with a token pass as the fallback; about 0.2 s on a 78 MB 1942 save, once per save). `view=state id=<n>` lists each visible modifier with its localised name, effects (current values for variable lines), `days_left` when timed and `applies_to` when scoped, plus the occupation numbers on states the country owns or controls. Visibility: dynamic and scripted modifiers on any state; resistance/compliance modifiers and numbers only on states the country owns or controls; intel-network modifiers only those that apply to the country. The observer brief adds one line, "State modifiers since the previous save", when one of the country's own states (owner or controller) or the states across its borders gains or loses a modifier between two saves; a timer counting down is not a change. Not covered: state category building slots and the effects of buildings (not modifiers in the save), and a live check that what the view lists matches the hover tooltip.
 
 ## 57. Alerts, map modes, tooltips, the ledger
 

@@ -555,6 +555,17 @@ class GameFocus:
         return None
 
 
+def _factories_cap() -> int | None:
+    """production_target's schema maximum for ``factories`` (tools.order_schema), or None."""
+    try:
+        from . import tools
+
+        value = tools.order_schema("production_target")["properties"]["factories"].get("maximum")
+        return int(value) if value is not None else None
+    except Exception:  # noqa: BLE001 - no schema: nothing to cap against
+        return None
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + " ...(cut)"
 
@@ -1415,6 +1426,13 @@ class Desk:
                     with self._lock:
                         self.unsent[str(said)] = f"refused: {refused}"
                     continue
+                cap = _factories_cap()
+                if cap is not None and n > cap:
+                    # #884: the tool path refuses past the schema's maximum; the desk sends that
+                    # maximum and says so, rather than a count no tool call could carry
+                    self.record("production", "capped", equipment=equipment, asked=n, sent=cap,
+                                why=f"{n} factories asked, {cap} sent (production_target's maximum)")
+                    n = cap
                 if n < 0 or standing.get(equipment, 0) == n:
                     continue
                 args = ({"equipment": equipment, "clear": True} if n == 0

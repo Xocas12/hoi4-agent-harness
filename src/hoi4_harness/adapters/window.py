@@ -55,6 +55,47 @@ def _windows_title() -> str | None:
     return buffer.value or None
 
 
+#: The game's executable names, lower case (#534): a window counts as the game's only when its
+#: process runs one of these, whatever its title says.
+GAME_IMAGES = frozenset({"hoi4.exe", "hoi4"})
+
+
+def _image_of(hwnd) -> str | None:
+    """The executable name (lower case) of the process that owns window ``hwnd``, or None when
+    it cannot be read. Windows only. GetWindowThreadProcessId, OpenProcess with
+    PROCESS_QUERY_LIMITED_INFORMATION and QueryFullProcessImageNameW: read only."""
+    import ctypes
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    kernel32 = ctypes.windll.kernel32
+    process = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not process:
+        return None
+    try:
+        size = wintypes.DWORD(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value.replace("/", "\\").rsplit("\\", 1)[-1].lower() or None
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def foreground_image() -> str | None:
+    """The executable name of the focused window's process (lower case), or None when it is not
+    known (no window, another platform, or the process cannot be opened)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    handle = ctypes.windll.user32.GetForegroundWindow()
+    return _image_of(handle) if handle else None
+
+
 def _macos_title() -> str | None:
     script = (
         'tell application "System Events" to get name of first application process '
@@ -103,6 +144,12 @@ def check_focus(expected_title: str) -> FocusCheck:
     if title is None:
         return FocusCheck(False, None, reason="no window is focused")
     if expected_title.strip().lower() in title.lower():
+        # #534: a browser tab on this repo has the game's name in its title too. Where the
+        # focused window's process is known, it must be the game's.
+        image = foreground_image()
+        if image is not None and image not in GAME_IMAGES:
+            return FocusCheck(False, title, reason=f"focused window is {title!r}, a window of "
+                                                   f"{image}, not of the game")
         return FocusCheck(True, title)
     return FocusCheck(False, title, reason=f"focused window is {title!r}")
 
@@ -125,8 +172,10 @@ def _find_window(title: str) -> int | None:
             buffer = ctypes.create_unicode_buffer(length + 1)
             user32.GetWindowTextW(hwnd, buffer, length + 1)
             if title.strip().lower() in buffer.value.lower():
-                found.append(hwnd)
-                return False
+                image = _image_of(hwnd)          # #534: the game's process, not just its name
+                if image is None or image in GAME_IMAGES:
+                    found.append(hwnd)
+                    return False
         return True
 
     user32.EnumWindows(callback_type(visit), 0)

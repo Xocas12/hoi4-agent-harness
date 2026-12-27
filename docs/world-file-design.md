@@ -470,8 +470,15 @@ behind; the index says how old they are either way. `lookup` and `text` are answ
 and never wait for a build.
 
 Failure handling: a section that raises becomes `errors/<name>.md` with the error and costs no
-other file; a reader problem (binary save, unreadable ledger) is a line under Alerts; a missing
+other file; a reader problem (binary save, a save cut short, unreadable ledger) is a line under
+Alerts and the pages stay the last whole save's; a missing
 source leaves its files saying why ("No text save of this campaign has been read yet...").
+
+The pages that read the save's text (`PageContext.save_text`) get the text of the save the
+picture came from, with the key that names it (`WorldFile._save_text_keyed`). The game writes
+the next autosave over the same file, and a log pass before the session has read it keeps the
+held text: it reads no save and rewrites no page (#905; before, such a pass put the new save's
+facts on 23 pages under the old save's date and took 14 s of CPU in the responder's tick).
 
 ## 9. The sample
 

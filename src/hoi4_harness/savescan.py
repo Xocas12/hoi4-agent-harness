@@ -20,17 +20,19 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import hooks
 from .adapters import savegame as sg
 from .loctext import strip_codes
 
 _COUNTRY = re.compile(r"\n\t([A-Za-z0-9_]{3})=\{")
+_COUNTRY_BODY = re.compile(r"\t([A-Za-z0-9_]{3})=\{")        # _COUNTRY from the line's tab on
 
 
 class SaveScan:
     def __init__(self, text: str):
         # The game writes CRLF on Windows; the readers here (and world_full.Characters) match
         # line ends with ``$`` and ``\n``.
-        self.text = text.replace("\r\n", "\n") if "\r\n" in text[:200] else text
+        self.text = sg.unix_text(text) if "\r\n" in text[:200] else text
         self._spans: dict[str, tuple[int, int]] | None = None
         self._order: list[str] = []
         self._chars = None
@@ -49,11 +51,15 @@ class SaveScan:
         end = text.find("\nfaction={", start)
         if end < 0:
             end = sg.matching_brace(text, start + len("\ncountries="))
-        found = list(_COUNTRY.finditer(text, start, end))
-        for i, m in enumerate(found):
-            stop = found[i + 1].start() if i + 1 < len(found) else end
-            self._spans.setdefault(m.group(1), (m.start(), stop))
-            self._order.append(m.group(1))
+        lines = sg.line_matches(text, _COUNTRY_BODY, "\t", start, end, lead=1)      # #637
+        if lines is not None:
+            found = [(m.start() - 1, m.group(1)) for m in lines]
+        else:
+            found = [(m.start(), m.group(1)) for m in _COUNTRY.finditer(text, start, end)]
+        for i, (begin, tag) in enumerate(found):
+            stop = found[i + 1][0] if i + 1 < len(found) else end
+            self._spans.setdefault(tag, (begin, stop))
+            self._order.append(tag)
 
     def order(self) -> list[str]:
         """Tags in the save's order: the country with index ``n`` is ``order()[n - 1]``."""
@@ -127,24 +133,23 @@ class SaveScan:
         return self._chars
 
 
-_LAST: tuple[tuple, SaveScan] | None = None
+#: save (hooks.save_stamp) -> its scan, for hooks.SAVES_KEPT saves. A scan holds its save's
+#: text: the one before the current save goes when the watch has read that (hooks.settle).
+_SCANS: dict[tuple, SaveScan] = hooks.per_save({})
 
 
 def of(ctx) -> SaveScan:
-    """The scan of the context's save, reused while the file is unchanged."""
-    global _LAST
+    """The scan of the context's save, reused for as long as the context's text is that save."""
     path = getattr(ctx, "save_path", None)
     if path is None:
         return SaveScan(ctx.text())
-    try:
-        stat = Path(path).stat()
-        key = (str(path), stat.st_mtime, stat.st_size)
-    except OSError:
-        key = (str(path), None, None)
-    if _LAST is not None and _LAST[0] == key:
-        return _LAST[1]
-    scan = SaveScan(ctx.text())
-    _LAST = (key, scan)
+    # the save the context's text is, not the file's stat (#905)
+    key = hooks.save_stamp(ctx) or (str(path), None, None)
+    scan = _SCANS.get(key)
+    if scan is None:
+        scan = SaveScan(ctx.text())
+        hooks.make_room(_SCANS, key)
+        _SCANS[key] = scan
     return scan
 
 
