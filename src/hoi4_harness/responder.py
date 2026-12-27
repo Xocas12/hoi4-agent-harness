@@ -1627,6 +1627,30 @@ class Responder:
         thread.start()
         return thread
 
+    def standing_tick(self) -> threading.Thread | None:
+        """The air and navy standing orders' pass (#1084, airnavy_cmd.keep), on a side thread
+        (it may ask for a save): one at a time, only for a tag whose route has claims."""
+        from . import airnavy_cmd
+
+        route = airnavy_cmd.BOOKS.get(self.tag.upper())
+        if route is None or not getattr(getattr(route, "book", None), "claims", None):
+            return None
+        last = getattr(self, "_standing_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                for line in airnavy_cmd.keep(self.tag):
+                    self._log(f"responder {self.tag}: standing orders: {line}")
+            except Exception as exc:  # noqa: BLE001 - the pass must never kill its thread
+                self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"standing-{self.tag}")
+        self._standing_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -4511,6 +4535,10 @@ class Responder:
             self.fronts_tick()
         except Exception as exc:  # noqa: BLE001 - the front intents must never stop the tick
             self._log(f"responder {self.tag}: front intents: {type(exc).__name__}: {exc}")
+        try:
+            self.standing_tick()
+        except Exception as exc:  # noqa: BLE001 - standing orders must never stop the tick
+            self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

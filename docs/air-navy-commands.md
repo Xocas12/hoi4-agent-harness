@@ -98,3 +98,39 @@ cost); or the player seat for that country, which turns off the game's AI for ev
 A rig run settles the first question: post an order, then read the next saves over at least
 eight days and see whether the wing's region and mission, or the task force's mission and
 regions, change back.
+
+## The orders (#1084)
+
+`air=command` and `navy=command` (control_profile) give the LLM two orders, carried only by
+`deskcmd.AirNavyRoute` through the command DLL; without the DLL, or while the layouts are
+static and `unproven=air` / `unproven=navy` is not given, nothing is posted and the steering
+orders stay the LLM's means.
+
+- `wing_order`: action `mission` (wings, mission), `region` (wings, region), `rebase` (wing,
+  base), `cancel_rebase`, `period` (day, night, both), `aggressiveness` (no_retreat, normal,
+  low), `split` (wing, planes), `disband`, `release`.
+- `fleet_order`: action `mission` (task_forces, mission), `add_region`, `remove_region`,
+  `set_regions` (task_force, region), `engagement` (rule), `repair` (mode), `home_base`
+  (task_force, province, move), `move` (task_forces, province, safe), `release`.
+
+Each reads a save asked for now and is refused, with the reason, where the screen would refuse:
+a wing or task force that is not the country's, a mission the wing's planes cannot fly
+(`allow_mission_type`), a sea mission over land or a land mission over the sea, an air base the
+country may not use, a region already in (or not in) a task force's area. The engine's check,
+with class tests on, decides the rest. After a post the next save is read back. The view
+`air_navy_command` lists the ids, bases, regions, can-fly missions and standing orders.
+
+Against the game's AI, which runs the country and re-plans:
+
+- agreeing steering: an air mission on a region also sends `air_mission` (that region, that
+  mission, `more`), a naval mission also sends `naval_mission_priority` (that mission, `more`),
+  so the AI's own planner asks for what was ordered;
+- standing orders (`airnavy_cmd.Standing`): a mission, region or rule the LLM ordered for a
+  wing or task force is a claim. The responder's tick asks a save at most every two minutes
+  while there are claims; a claim the save no longer shows is posted again at most once per AI
+  planning cycle (96 hours for wings, 120 for task forces), each undo is counted, and after 3
+  undos the claim is dropped and the LLM is told, in the view's news, that the order does not
+  hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
+
+The player seat for the country (no game AI at all) is not built: it would take the AI away
+from every domain, and that is the owner's decision (#880).
