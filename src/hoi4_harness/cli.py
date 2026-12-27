@@ -3825,7 +3825,9 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--vanilla", action="store_true",
                          help="play vanilla plus the AI mod instead of your own playset (your mods "
                               "come back afterwards); by default your mods load, the AI mod last")
-    play_ai.add_argument("--game-dir", dest="game_dir")
+    play_ai.add_argument("--game-dir", dest="game_dir", metavar="PATH",
+                         help="the Hearts of Iron IV install folder, where hoi4.exe is (default: "
+                              "found through Steam; `hoi4-harness platform` shows what was found)")
     play_ai.add_argument("--runs", default=None,
                          help="where sessions are kept (~/.hoi4-harness/play/runs; with --user-dir, "
                               "<user-dir>/harness-runs)")

@@ -57,3 +57,10 @@ def test_873_calibrate_with_no_terminal_says_so_instead_of_a_traceback(capsys, t
     monkeypatch.setattr("hoi4_harness.calibration.capture_calibration", no_terminal)
     assert cli.main(["calibrate", "--fake-game", "--run-dir", str(tmp_path)]) == 2
     assert "no terminal" in capsys.readouterr().err
+
+
+def test_873_play_ai_says_what_game_dir_is(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["play-ai", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "--game-dir PATH the Hearts of Iron IV install folder" in text
