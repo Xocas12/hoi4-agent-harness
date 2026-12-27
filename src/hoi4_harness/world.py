@@ -25,6 +25,7 @@ Estimates are rounded, not randomised, so two looks at the same save agree.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import re
 import threading
 import time
@@ -2419,6 +2420,51 @@ def faction_changes(before: dict[str, set[str]], after: dict[str, set[str]] | No
 _PICTURES = threading.RLock()
 
 
+#: Seconds the moment a new picture goes in waits for the looks under way (#949). A look takes
+#: well under a second; past this the picture goes in anyway, as it did before there was a gate.
+SWAP_PATIENCE_S = 5.0
+
+
+class _Looks:
+    """The looks that answer from the picture an observer holds, and the moment a new picture
+    goes in (#949). Any number of looks at once. The swap waits for the looks under way, at most
+    SWAP_PATIENCE_S, and no look begins while it lasts: a look sees the world, the front
+    history, the intel ledger and the save's key of one save, never half of two."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._looking = 0
+        self._swapping = False
+
+    @contextlib.contextmanager
+    def look(self):
+        with self._cond:
+            while self._swapping:
+                self._cond.wait()
+            self._looking += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._looking -= 1
+                if not self._looking:
+                    self._cond.notify_all()
+
+    @contextlib.contextmanager
+    def swap(self):
+        with self._cond:
+            self._swapping = True
+            until = time.monotonic() + SWAP_PATIENCE_S
+            while self._looking and (left := until - time.monotonic()) > 0:
+                self._cond.wait(left)
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._swapping = False
+                self._cond.notify_all()
+
+
 class WorldObserver:
     """Keeps the picture current for one country: rereads the newest save when it changes, and
     answers the brief and ``inspect_world`` from it."""
@@ -2447,14 +2493,64 @@ class WorldObserver:
         self._refresh_lock = threading.RLock()
         #: One build of the picture at a time (picture).
         self._pic_lock = threading.RLock()
+        #: The looks that answer from the picture held, and the moment a new one goes in (#949).
+        self._looks = _Looks()
+        #: Per thread: ``on`` while this thread's look answers from the picture held (look), and
+        #: ``date``, the save of the picture its last query answered from (answered_from).
+        self._look = threading.local()
 
     def _me(self, state: GameState) -> str:
         tag = (state.country or "").upper()
         return tag if len(tag) == 3 and tag != "___" else self.me
 
     def refresh(self, state: GameState) -> World | None:
+        if getattr(getattr(self, "_look", None), "on", False):
+            return self.world                   # a look from the picture held (look, #949)
         with self._refresh_lock:
             return self._refresh(state)
+
+    def _swap(self):
+        """The moment a new picture goes in: no look from the picture held runs across it."""
+        looks = getattr(self, "_looks", None)
+        return looks.swap() if looks is not None else contextlib.nullcontext()
+
+    def _holds(self, state: GameState) -> bool:
+        """Whether the picture held can answer a look as it is (look)."""
+        world, key = self.world, self._key
+        if world is None or self.error or self._me(state) != self.me:
+            return False
+        known = state.date and not (state.date == "1936-01-01" and not state.known("date"))
+        return fits(world.date, key[1] if key else None, state.date if known else None, CAMPAIGN)
+
+    def look(self, state: GameState, view: str, ident: str | None, limit: int = 60) -> dict:
+        """``query`` for a look made while something else reads the saves (the sight's watch,
+        #949): answered from the picture held, without waiting for a read under way and without
+        starting one. A read of a new save took the lock every look waits on for as long as the
+        parse (8 to 18 s beside a running game, once a game month), and a look that came after
+        the game wrote a save and before the watch read it parsed that save in its own thread.
+        The watch reads a new save within its poll and the next look answers from it; which
+        save an answer is from is ``answered_from``.
+
+        Not from the picture held, but the way ``query`` always went: before the first picture;
+        when the last read failed on a file the game still held (the look tries it again,
+        #722); when the picture no longer fits the campaign (it is dropped, and a save that
+        fits is read)."""
+        looks, mine = getattr(self, "_looks", None), getattr(self, "_look", None)
+        if looks is None or mine is None:
+            return self.query(state, view, ident, limit)
+        with looks.look():
+            if self._holds(state):
+                before, mine.on = getattr(mine, "on", False), True
+                try:
+                    return self.query(state, view, ident, limit)
+                finally:
+                    mine.on = before
+        return self.query(state, view, ident, limit)
+
+    def answered_from(self) -> str | None:
+        """The date of the save the last ``query`` of this thread answered from (None before
+        one, and when there was no picture)."""
+        return getattr(getattr(self, "_look", None), "date", None)
 
     def _refresh(self, state: GameState) -> World | None:
         self.me = self._me(state)
@@ -2470,26 +2566,33 @@ class WorldObserver:
                 # The save read before no longer fits (read while the date was unknown, or the
                 # log moved back past it): the picture goes, rather than tell the model a
                 # different campaign's world (rehearsal 12-18).
-                self.world, self._key = None, None
-                self.ledger = {}
-                self._pic_memo = None
                 from . import fog
 
-                fog.withdraw(self.me)
+                with self._swap():
+                    self.world, self._key = None, None
+                    self.ledger = {}
+                    self._pic_memo = None
+                    fog.withdraw(self.me)
             return self.world
         key = (str(path), path.stat().st_mtime)
         if key != self._key:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
                 before = faction_members(self.world)
-                self.world = read_world(path, self.me, layer=self.layer,
-                                        also=enemies + tuple(self.others),
-                                        division_names=self.names())
-                if before is not None:
-                    self.faction_changes = faction_changes(before, faction_members(self.world))
-                self.error = None
-                self._record_fronts(self.world)
-                self._publish_ledger(self.world)
+                # The parse, during which a look goes on from the picture held (look, #949) ...
+                world = read_world(path, self.me, layer=self.layer,
+                                   also=enemies + tuple(self.others),
+                                   division_names=self.names())
+                # ... and the moment the new one goes in: the world, the front history, the
+                # ledger and the key together, with no such look across it.
+                with self._swap():
+                    self.world = world
+                    if before is not None:
+                        self.faction_changes = faction_changes(before, faction_members(world))
+                    self.error = None
+                    self._record_fronts(world)
+                    self._publish_ledger(world)
+                    self._key = key
             except OSError as exc:
                 # A save the game is still writing (a sharing lock on Windows): the next poll
                 # tries the same file again instead of waiting for the next save (#722).
@@ -2919,6 +3022,9 @@ class WorldObserver:
 
     def query(self, state: GameState, view: str, ident: str | None, limit: int = 60) -> dict:
         pic = self.picture(state)
+        mine = getattr(self, "_look", None)
+        if mine is not None:
+            mine.date = pic.date if pic is not None else None      # answered_from
         if pic is None:
             return {"error": "no text save of this campaign yet: the game autosaves monthly "
                              "(save_as_binary=no); until then only the brief's own numbers exist"

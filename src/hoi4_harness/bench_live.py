@@ -238,6 +238,14 @@ class Timing:
     rig_gap_s: float = 300.0      # between two locked runs: the lock stays free this long (#734)
     clock_wait_s: float = 420.0   # the first resume is asked again this long while the save loads
     clock_retry_s: float = 15.0
+    # #734: stop at the end date itself, not 0-9 days past it. Inside the end window the wait
+    # between polls watches game.log's newest stamped hour; from exact_slow_days before the end
+    # the game runs at speed 1 and is paused as soon as the log shows the end date.
+    exact_end: bool = True
+    exact_slow_days: int = 2
+    exact_step_s: float = 0.5
+    exact_speed_every_s: float = 5.0
+    exact_cap_s: float = 600.0
     front_every_days: int = 15    # the front tracker's pockets read, every this many game days
 
 
@@ -310,6 +318,28 @@ def fresh_save(driver: Rig, clock: dict, autosave: Path, wait_s: float) -> bool:
         driver.sleep(1.0)
         waited += 1.0
     return False
+
+
+def watch_log(driver, game_log: Path, wait_s: float, stop_hour: int, step_s: float,
+              read=None) -> bool | None:
+    """Sleep up to ``wait_s`` in ``step_s`` steps, watching game.log's newest stamped game hour
+    (``watch.log_hour``). True as soon as it reaches ``stop_hour``; False when the wait ran out
+    first; None, at once and without sleeping, when the log shows no hour (the caller keeps its
+    old timing)."""
+    from .watch import log_hour
+
+    read = read or log_hour
+    waited = 0.0
+    while True:
+        hour = read(game_log)
+        if hour is None and waited == 0.0:
+            return None
+        if hour is not None and hour >= stop_hour:
+            return True
+        if waited >= wait_s:
+            return False
+        driver.sleep(step_s)
+        waited += step_s
 
 
 def _days_between(a: str, b: str) -> int:
@@ -422,6 +452,9 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
         save_name = f"BENCH_{scn.key}_s{seed}.hoi4"
         start_save = rig.save_dir / save_name
         save_prep.prepare(source, start_save, historical=scn.historical, seed=seed)
+        # a new file, never a write into an old one: run folders' start saves may be hard links
+        # to one copy per seed (disk guard, #734)
+        (run_dir / "start.hoi4").unlink(missing_ok=True)
         shutil.copyfile(start_save, run_dir / "start.hoi4")
         wars_base = run_dir / "start.hoi4"
     except (OSError, save_prep.SaveRefused) as exc:
@@ -481,6 +514,12 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
             return _finish(row, run_dir, "the command DLL did not take resume/speed", log, kill=(driver, pid))
         date, changed, near = None, driver.now(), False
         pace = None   # game days per wall second, from the last two dates seen (#734)
+        from .watch import game_hour
+
+        game_log = Path(rig.user_dir) / "logs" / "game.log"
+        end_hour = game_hour(scn.end_date)
+        exact = bool(getattr(timing, "exact_end", False)) and end_hour is not None
+        row["end_rule"] = "exact" if exact else "poll"
         while True:
             if not driver.alive(pid):
                 return _finish(row, run_dir, f"the game exited at {date}", log)
@@ -516,6 +555,25 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
                 # The poll's own work (the save, the reads) runs on game time too.
                 left, work = _days_between(date, scn.end_date), driver.now() - began
                 wait = max(timing.min_poll_s, min(wait, 0.5 * left / pace - work))
+            if exact and near:
+                slow = end_hour - 24 * timing.exact_slow_days
+                hit = watch_log(driver, game_log, wait, slow, timing.exact_step_s)
+                if hit:
+                    # the last days at speed 1, paused on the first line of the end date; the
+                    # speed is posted again now and then, since an llm arm may set its own
+                    row["exact_slow_at"] = driver.now() - t0
+                    spent = 0.0
+                    while spent < timing.exact_cap_s and driver.alive(pid):
+                        driver.clock(**clock, args=["speed", "1"])
+                        got = watch_log(driver, game_log, timing.exact_speed_every_s, end_hour,
+                                        timing.exact_step_s)
+                        spent += timing.exact_speed_every_s
+                        if got is not False:
+                            break
+                    break
+                if hit is None:
+                    driver.sleep(wait)
+                continue
             driver.sleep(wait)
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"

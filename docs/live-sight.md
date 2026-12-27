@@ -393,6 +393,29 @@ waits for a read in progress. Every wait is now bounded:
 When a peek is shut (its watchdog, or no game time left), a look no longer waits out
 `PEEK_WAIT_S` for the clock to move: it falls back at once.
 
+### A look of the own country and the read of a new save (#949)
+
+The own country's screens come from the picture `world.WorldObserver` holds of the newest save.
+Every look went through its `refresh`, which holds one lock for as long as a save's parse. So
+once a game month a look that came while the watch read the autosave waited for the parse, and
+one that came after the game wrote the save and before the watch read it parsed the save in its
+own thread (live sessions B1 and B2, 12-27: a fifth of GER's looks took 5 s or more).
+
+While the sight's watch polls the save folder (`WorldWatch.polling`), a new save is the watch's
+to read, and a look answers from the picture held (`OwnView.query` through
+`WorldObserver.look`): no wait for the read, no read of its own. Its result's `save_date` is the
+save of that picture, which between the own reader taking a save and the watch publishing it is
+not the watch's. The new picture goes in whole: the world, the front history, the intel ledger
+and the save's key together, with no such look running across that moment (the swap waits for
+the looks under way, at most `world.SWAP_PATIENCE_S`, 5 s, and a look that comes during it waits
+for it). The front history is no longer changed in place for that reason: a tree page or a look
+that holds its lists goes on with them as they were.
+
+Three cases go through the lock as before: no picture yet; a last read that failed on a file the
+game still held, which the next look tries again (#722); a picture that no longer fits the
+campaign, which is dropped, and a save that fits read. Without a polling watch (a one-off
+reader, the plan's first read) every look reads as before.
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel

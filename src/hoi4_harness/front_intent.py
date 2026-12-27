@@ -924,6 +924,10 @@ class FrontDesk:
                         line += f"; unit orders wait for {self._waiting_words(i)}"
                     elif i.route == "command" or i.ordered:
                         line += f"; {len(i.ordered)} of {tactical.wanted(i)} ordered"
+                        refused = sum(i.tries.values())
+                        if refused:
+                            # #805: what a player sees as a move that will not take
+                            line += f", {refused} order(s) refused by the game"
                         if i.status == "done":
                             line += ", no more to give"
                             if i.held:

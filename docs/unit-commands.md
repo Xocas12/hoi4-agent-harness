@@ -267,6 +267,30 @@ scheduled in, and the side it is on in a land battle. Nothing of the save's head
 the bench's start save, 115 of 127 GER divisions read `move_priority=front_order` and one
 `ai_player_order`, so the value at the moment of a refusal is the first thing to look at.
 
+**The same-hour copies, read (2026-12-27).** The micro_v2 bench runs kept 8 copies
+(`C:/dev/hoi4-rehearse/micro/probe805/`). Five were written within 4 game hours of their refusal;
+the other three 12 to 108 hours later, which is too late to read the division's state then.
+Of the five:
+
+| copy | division | what the save shows |
+|---|---|---|
+| refusal-57609 | 34:51 | `retreat=yes`, 30 days out of supply, organisation 1.5 |
+| refusal-57685 | 78:51 | `retreat=yes`; the destination, 388, is held by SOV |
+| refusal-57771 | 45:51 | no `move_priority`, organisation 11.7: most likely just out of a retreat |
+| refusal-58417 | 104:51 | defending in a land battle, `player_order` |
+| refusal-58470 | 20918:4713 | the destination, 552 (state 66), is held by SOV and cannot be reached over land GER or its allies hold |
+
+A player sees both of the clear causes: a retreating division takes no orders, and a march does
+not go into an enemy-held province beyond the line. The controller now leaves retreating
+divisions out until a save shows them standing, instead of ordering them last. It also sends no
+order into a province the save shows another country controlling (`own_units.others_of`,
+`tactical.target_of`). When every province of the destination state is held by another country,
+the intent gets no march, and the reason given is that an attack intent can take the state back.
+The model's intent listing counts the orders the game refused. The controller reads a save up to
+72 game hours old (`own_units.FRESH_HOURS`), so a division that started retreating after that
+save is still refused. Five copies are a small sample: the rule is not settled, and the issue
+stays open.
+
 ## The crash, read offline (#537)
 
 From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
