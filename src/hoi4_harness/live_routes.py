@@ -76,6 +76,8 @@ HIDDEN: dict[str, Hidden] = {
                                     "command DLL, projects=command), and this game has no project "
                                     "route"),
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
+    "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
+                             "commands: diplomacy=command with --command-dll)"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},

@@ -37,7 +37,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import hooks
+from . import bundle, hooks
 from . import savescan as S
 from .baked_effects import _marker
 from .event_steer import _Doc
@@ -639,7 +639,7 @@ def _country_tags(game_dir: Path) -> list[str]:
     return sorted(tags)
 
 
-_MOD = Path(__file__).resolve().parents[2] / "mod" / "llm_bridge"
+_MOD = bundle.root() / "mod" / "llm_bridge"
 
 
 def _committed(prefix: str) -> frozenset[str]:

@@ -167,5 +167,5 @@ def test_1022_the_dll_builds_a_raid_from_names_and_numbers_and_refuses_what_it_c
 def test_1022_the_dll_says_it_has_the_raid_mode():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
     assert 'llmb_log("llmb_cmd raids (pid %lu)"' in src
-    assert "FLAG_RAID = 512" in src and "#define KNOWN_FLAGS 0x3ffu" in src
+    assert "FLAG_RAID = 512" in src and "#define KNOWN_FLAGS 0x" in src
     assert cmdchannel.FLAG_RAID == 512

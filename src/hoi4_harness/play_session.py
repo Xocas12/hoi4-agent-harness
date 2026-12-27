@@ -48,21 +48,22 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import bundle
 from .responder_watch import MAX_RESTARTS
 
-REPO = Path(__file__).resolve().parents[2]
-#: What play-ai needs from the clone besides the package (#713): only an editable install from a
-#: clone is supported, as the README says.
-CLONE_PARTS = ("scripts/live_setup.py", "mod/llm_bridge", "src/hoi4_harness")
-NOT_A_CLONE = ("play-ai runs only from a clone of the repository, installed with `pip install -e .` "
-               "in its folder: this install has no {missing} beside the package ({repo}).")
+REPO = bundle.root()
+#: What play-ai needs beside the package's code (bundle.py): in a wheel they are package data
+#: (#1054, which replaces #713's clone-only rule), in a checkout they are the repository's.
+INSTALL_PARTS = ("scripts/live_setup.py", "mod/llm_bridge")
+INCOMPLETE = ("this installation of the harness is broken: {missing} is missing from {repo}. Run "
+              "Install.cmd again (in a copy of the repository: pip install -e . in its folder).")
 
 
-def clone_problem(repo: Path | None = None) -> str | None:
-    """The sentence that refuses a non-clone install, or None when the clone's parts are there."""
+def install_problem(repo: Path | None = None) -> str | None:
+    """The sentence that refuses a broken install, or None when its parts are there."""
     repo = REPO if repo is None else Path(repo)
-    missing = [part for part in CLONE_PARTS if not (repo / part).exists()]
-    return NOT_A_CLONE.format(missing=", ".join(missing), repo=repo) if missing else None
+    missing = [part for part in INSTALL_PARTS if not (repo / part).exists()]
+    return INCOMPLETE.format(missing=", ".join(missing), repo=repo) if missing else None
 GAME_EXE = "hoi4.exe"
 #: How long the game waits for the responders to install their plans and open the chat (#328).
 READY_CAP_S = 300.0
@@ -361,7 +362,7 @@ def _live_setup():
     path = REPO / "scripts" / "live_setup.py"
     spec = importlib.util.spec_from_file_location("hoi4_live_setup", path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"{path} is missing: play-ai runs from a clone of the repository")
+        raise RuntimeError(install_problem() or f"{path} could not be loaded")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -433,7 +434,8 @@ class Session:
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
-                 arm: str = "llm", control: str | None = None, pause: str | None = None):
+                 arm: str = "llm", control: str | None = None, pause: str | None = None,
+                 fresh_save: str | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -477,6 +479,8 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
+        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off with a person).
+        self.fresh_save = fresh_save
         #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
         #: every responder as ``baked --control``. None: the responders resolve their own.
         self.control = control
@@ -599,9 +603,9 @@ class Session:
         if not problems:
             problems += unknown_countries(self.me, self.ais, self.country_tags())
         problems += self.check_disk()
-        clone = clone_problem()
-        if clone:
-            problems.append(clone)
+        broken = install_problem()
+        if broken:
+            problems.append(broken)
         from .plat import gamepaths
 
         if not gamepaths.game_executable(self.game_dir).exists():
@@ -878,7 +882,7 @@ class Session:
         # Off Windows: what ends a helper with play-ai where the OS has it (Linux), else nothing.
         more = process.helper_popen_kwargs()
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-            [str(REPO / "src"), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
+            [str(bundle.SRC), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
         if self.spectate:
             env["HOI4_CHAT_SPECTATE"] = "1"
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -929,6 +933,7 @@ class Session:
                     + ["--clock", self.clock_owner, "--clock-hold", self.pause or self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
+                    + (["--fresh-save", self.fresh_save] if self.fresh_save else [])
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
@@ -1172,8 +1177,8 @@ class Session:
         status = self.dir / f"hook-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         self.hook_status = status
         argv = docs_hook.helper_argv(docs_hook.helper_python(sys.executable), docs=docs, status=status,
-                                     game_dir=self.game_dir, args=list(self.game_args()), src=REPO / "src")
-        helper = self.spawn(argv, cwd=str(REPO / "src"),
+                                     game_dir=self.game_dir, args=list(self.game_args()), src=bundle.SRC)
+        helper = self.spawn(argv, cwd=str(bundle.SRC),
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.children.append(helper)
         got = docs_hook.wait_for_rewrite(status, clock=self.clock, sleep=self.sleep)
@@ -1440,7 +1445,9 @@ def restore_command(backup: str, user_dir: Path | None = None) -> str:
     """The command that puts the person's playset back from ``backup`` (scripts/live_setup.py),
     in ``user_dir`` when given: the folder the session prepared, not one found again (#339)."""
     where = f' --user-dir "{user_dir}"' if user_dir is not None else ""
-    return f'python "{REPO / "scripts" / "live_setup.py"}" restore --apply --backup {backup}{where}'
+    # a wheel install's live_setup needs the install's own Python, which has the package
+    python = "python" if REPO == bundle.SRC.parent else f'& "{sys.executable}"'
+    return f'{python} "{REPO / "scripts" / "live_setup.py"}" restore --apply --backup {backup}{where}'
 
 
 def game_running() -> bool:
@@ -1459,17 +1466,51 @@ def game_running() -> bool:
     return GAME_EXE in out.lower()
 
 
-def shortcut_script(link: Path, workdir: Path, python: str | None = None) -> str:
+def shortcut_script(link: Path, workdir: Path, python: str | None = None,
+                    launcher: Path | None = None) -> str:
     """The PowerShell that writes the shortcut: play-ai in ``workdir`` (the sessions' folder, not
-    the checkout, which may be in OneDrive)."""
-    return (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{link}');"
-            f"$s.TargetPath='{python or sys.executable}';"
-            f"$s.Arguments='-m hoi4_harness.cli play-ai --pause-at-end';"
-            f"$s.WorkingDirectory='{workdir}';$s.Save()")
+    the checkout, which may be in OneDrive). With ``launcher`` the shortcut runs that file
+    (:func:`launcher_script`); without, the Python itself."""
+    def quoted(value) -> str:
+        return str(value).replace("'", "''")          # O'Brien's desktop
+
+    # 7: minimised, so the launcher's console does not flash over the screen
+    target = (f"$s.TargetPath='{quoted(launcher)}';$s.WindowStyle=7;" if launcher else
+              f"$s.TargetPath='{quoted(python or sys.executable)}';"
+              f"$s.Arguments='-m hoi4_harness.cli {SHORTCUT_COMMAND}';")
+    return (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{quoted(link)}');" + target
+            + f"$s.WorkingDirectory='{quoted(workdir)}';$s.Save()")
+
+
+#: What the desktop shortcut runs.
+SHORTCUT_COMMAND = "play-ai --pause-at-end"
+BROKEN = "HOI4 vs AI cannot start: its installation is broken or was deleted."
+
+
+def launcher_script(python: str) -> str:
+    """The small batch file the Windows shortcut runs: it opens the Play window with the install's
+    own Python, and says in plain words when that install is gone instead of closing on a
+    traceback."""
+    windowless = Path(python).with_name("pythonw.exe")
+    window = str(windowless if windowless.is_file() else python).replace("%", "%%")
+    python = str(python).replace("%", "%%")
+    return "\r\n".join([
+        "@echo off",
+        "chcp 65001 >nul",                                  # a user name with accents
+        f'if not exist "{python}" goto broken',
+        f'"{python}" -c "import hoi4_harness.cli, tkinter" >nul 2>&1 || goto broken',
+        f'start "" "{window}" -m hoi4_harness.cli setup',
+        "exit /b",
+        ":broken",
+        f"echo {BROKEN}",
+        f'echo It was installed with "{python}".',
+        "echo Run Install.cmd again from the folder you downloaded.",
+        "pause",
+        ""])
 
 
 def make_shortcut(target_dir: Path | None = None) -> Path:  # pragma: no cover - Windows shell
-    """A desktop shortcut that opens play-ai in a console window (it asks the two questions)."""
+    """A desktop shortcut that opens the Play window (off Windows: play-ai in a terminal)."""
     from . import plat
 
     workdir = default_runs_root().parent
@@ -1480,7 +1521,9 @@ def make_shortcut(target_dir: Path | None = None) -> Path:  # pragma: no cover -
         return process.make_shortcut(workdir, target_dir)   # a .desktop or a .command file
     desktop = target_dir or Path(os.environ.get("USERPROFILE", "~")).expanduser() / "Desktop"
     link = desktop / "Play HOI4 vs AI.lnk"
-    script = shortcut_script(link, workdir)
+    launcher = workdir / "start.cmd"
+    launcher.write_bytes(launcher_script(sys.executable).encode("utf-8"))
+    script = shortcut_script(link, workdir, launcher=launcher)
     subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return link

@@ -1231,7 +1231,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
-                                                 run_dir, user, say))
+                                                 run_dir, user, say, person=person))
     listeners = getattr(delivery, "listeners", None)
     if isinstance(listeners, list):
         listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
@@ -1395,6 +1395,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
     responder.clock_sweep = held.sweep
+    responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
     gather = getattr(args, "plan_gather", None)
@@ -1558,6 +1559,9 @@ class _DllBuild:
                    f"the build with {cc} failed (python mod/command_dll/build.py --exe "
                    f"\"{Path(game_dir) / 'hoi4.exe'}\" --out <folder> shows why)")
             off = "; --no-command-dll turns it off" if self.by_default else ""
+            from . import shipped_dll
+
+            why = f"{shipped_dll.find(Path(game_dir) / 'hoi4.exe')[1]}, and {why}"
             self._lines = [f"Command DLL: could not be built: {why}. The game starts on the mod "
                            f"route: {DLL_LOST}{off}."]
 
@@ -1625,6 +1629,49 @@ def _pause_args(parser) -> None:
                              "pause= in --control / HOI4_CONTROL")
     parser.add_argument("--clock-hold", dest="clock_hold", choices=pausing.CHOICES, default=None,
                         help="the older name of --pause")
+
+
+def _fresh_save_args(parser) -> None:
+    """``--fresh-save`` (#1082, fresh_save.py)."""
+    from . import fresh_save
+
+    parser.add_argument("--fresh-save", dest="fresh_save", choices=fresh_save.MODES, default=None,
+                        help="with a person playing: ask the game for a save when the LLM is about "
+                             "to decide on one more than a game week old (on_demand), also once a "
+                             "game week (weekly), or never (off, the default). The person's own "
+                             "autosave is put back; the harness keeps its copy as "
+                             f"{fresh_save.KEEP_NAME}. Nobody playing: on demand. At most one save a "
+                             "game week")
+
+
+def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sight, say):
+    """The responder's fresh-save asker (#1082), or None without the command DLL or a user folder."""
+    from . import cmdchannel, fresh_save
+
+    link = _command_link(args, run_dir, user, say)
+    if link is None or user is None:
+        return None
+
+    def post() -> bool:
+        channel = link.channel()
+        if channel is None:
+            return False
+        ack = channel.post_wait(cmdchannel.recipe_for("CAutosave", flag=1), 10.0)
+        return bool(ack) and not getattr(ack, "refused", None)
+
+    def reading() -> bool:
+        for holder in (sight, getattr(sight, "observer", None), getattr(sight, "world", None)):
+            lock = getattr(holder, "_refresh_lock", None)
+            if lock is not None:
+                if not lock.acquire(blocking=False):
+                    return True
+                lock.release()
+        return False
+
+    return fresh_save.FreshSave(Path(user) / "save games" / "autosave.hoi4", post=post,
+                                mode=getattr(args, "fresh_save", None) or "off",
+                                person=person is not None, reading=reading, log=say,
+                                shared=link.pid_files[0].parent / "fresh_save.date")
 
 
 def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
@@ -1905,7 +1952,8 @@ def _front_no_route(args) -> str | None:
             f"({flag} would enable it)")
 
 
-def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say) -> dict:
+def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path | None, say,
+                    person: str | None = None) -> dict:
     """The decision desk's routes (decisions.routes_for): the command route for the kinds
     ``--command-route`` names, when this session has the command DLL; the mod route otherwise.
     Three decision kinds are built (#502): production (prodcmd.ProductionRoute), events and
@@ -1982,6 +2030,21 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             "posted as the diplomacy screen's command"
             + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            from . import live_routes, person_requests
+
+            requests = deskcmd.RequestRoute(tag, link.channel, indexes, run_dir,
+                                            unproven=unproven["diplomacy"], log=say)
+            if all(requests._usable(name) for name in requests.needed):
+                routes["diplomacy"].requests = requests
+                command_routes[person_requests.ORDER] = requests
+                person_requests.ROUTED.add(tag.upper())
+                if person:
+                    person_requests.PERSON[tag.upper()] = person.upper()
+                live_routes.carry_by_command([person_requests.ORDER])
+                say("decisions: answer_request goes through the command route (a person's requests: "
+                    "the matching proposal, or the country's automatic response)")
     if "focus" in built:
         routes["focus"] = deskcmd.FocusRoute(tag, delivery.deliver, link.channel, autosave, indexes,
                                              index=index, unproven=unproven["focus"], log=say)
@@ -2209,11 +2272,22 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
-                                   arm=getattr(args, "arm", None) or "llm")
+                                   arm=getattr(args, "arm", None) or "llm",
+                                   fresh_save=getattr(args, "fresh_save", None))
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
     return code
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """``check``: what Play needs on this PC, each problem with its fix (#1054)."""
+    from . import prereqs
+
+    checks = prereqs.check_all(Path(args.game_dir) if args.game_dir else None)
+    for line in prereqs.report(checks):
+        print(line)
+    return 1 if any(c.level == prereqs.PROBLEM for c in checks) else 0
 
 
 def cmd_control(args: argparse.Namespace) -> int:
@@ -4100,6 +4174,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="the model holds DOMAIN from now on (or all)")
     domains.set_defaults(func=cmd_domains)
 
+    check_p = sub.add_parser("check", help="what Play needs on this PC, with the fix for each problem")
+    check_p.add_argument("--game-dir", dest="game_dir", metavar="PATH", help="the game's install folder")
+    check_p.set_defaults(func=cmd_check)
+
     play_ai = sub.add_parser(
         "play-ai", help="play single player against LLM countries: backs up your settings, sets the "
                         "game up, lets the AIs plan, opens the chat, launches HOI4, tidies up after")
@@ -4139,6 +4217,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(play_ai)
+    _fresh_save_args(play_ai)
     play_ai.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
@@ -4157,8 +4236,9 @@ def build_parser() -> argparse.ArgumentParser:
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
-                          "to build it for the installed game (needs clang: $LLMB_CC, PATH, or a "
-                          "common llvm-mingw install). Default: $HOI4_COMMAND_DLL, else on: built "
+                          "to use the ready-made one, or build one for another build of the game "
+                          "(that needs clang: $LLMB_CC, PATH, or a common llvm-mingw install). "
+                          "Default: $HOI4_COMMAND_DLL, else on: built "
                           "once while the countries plan and reused; on Windows when the session "
                           "launches the game only. Without a compiler the game starts on the mod "
                           "route and one line says what is lost")
@@ -4344,6 +4424,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
     _pause_args(baked)
+    _fresh_save_args(baked)
     baked.add_argument("--hold-cap", dest="hold_cap", type=_hold_cap_type, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=_hold_share_type, default=None,
@@ -4583,8 +4664,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--quiet", action="store_true", help="no per-turn progress line on stderr")
     start.set_defaults(func=cmd_start)
 
-    sub.add_parser("setup", help="open the setup window: who plays which country, with which "
-                                 "model (docs/setup.md)").set_defaults(func=cmd_setup)
+    sub.add_parser("setup", help="open the Play window: choose your country and the AI's, press "
+                                 "Play (docs/setup.md)").set_defaults(func=cmd_setup)
     overlay = sub.add_parser("chat-overlay", help="the chat drawn on the game window: HOI4-styled, "
                              "shown only while the game is in front, Ctrl+Enter to write")
     overlay.add_argument("--to", default="global", metavar="TAG|global",

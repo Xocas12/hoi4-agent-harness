@@ -652,7 +652,7 @@ def test_every_dlc_on_action_line_is_stamped_with_the_harness_tag():
            "LLMB|v5|dlc|date=1941.5.2|tag=GER|k=coup|who=YUG",
            "LLMB|v5|dlc|date=1941.5.2|tag=GER|k=volunteers_out|other=ITA"]
     assert [a.kind for a in dlc_page.detect_lines(ger, "GER")] == \
-        ["dlc_faction_lead", "dlc_autonomy", "dlc_coup", "dlc_volunteers_out"]
+        ["dlc_faction_lead", "dlc_coup", "dlc_volunteers_out"]   # autonomy: autonomy_watch (#1052)
 
 
 def test_volunteer_recall_is_hooked_as_the_documentation_lists_it():
