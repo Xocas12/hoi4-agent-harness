@@ -358,6 +358,11 @@ class FrontDesk:
             self.tag, run_dir, post=tactical.post_via(command) if command is not None else None,
             divisions=divisions or (lambda: None), layer=layer, per_hour=per_hour, log=self.log,
             saved=lambda: self.book.save())
+        # #833: on a rig run with HOI4_PROBE_805 set, a refused march keeps a same-hour save
+        if saves is not None:
+            from .micro import probe805
+
+            self.controller.probe = probe805.Probe.from_env(saves, getattr(command, "save_now", None))
         # #798: a command route with ``hold = False`` (nohold=micro) has no hold pass
         if command is not None and getattr(command, "hold", True) is False:
             self.controller.hold_hours = 0
