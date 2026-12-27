@@ -154,7 +154,43 @@ def _size(path: Path) -> int:
         return 0
 
 
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _timeline_text(run_dir: Path, since: float) -> str:
+    """The strings of every timeline entry since ``since`` (its ``ts``), decoded: plan and wake
+    reasons (the alert texts the model was given) and alert idents. A play-ai session writes one
+    timeline per country, ``<run_dir>/<session>/<tag>/timeline.jsonl``, so all are read (#1021)."""
+    parts: list[str] = []
+    for p in sorted(run_dir.rglob("timeline.jsonl")):
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            ts = entry.get("ts")
+            if isinstance(ts, (int, float)) and ts < since:
+                continue
+            parts.extend(_strings(entry))
+    return "\n".join(parts)
+
+
 def _tree_text(run_dir: Path, since: float) -> str:
+    """What the model was shown: the world tree's .md files written since ``since``, and the alert
+    texts that reached it as plan and wake reasons (the timelines, #1021)."""
     parts = []
     for p in run_dir.rglob("*.md"):
         try:
@@ -162,6 +198,7 @@ def _tree_text(run_dir: Path, since: float) -> str:
                 parts.append(p.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
+    parts.append(_timeline_text(run_dir, since))
     return "\n".join(parts)
 
 
@@ -169,11 +206,10 @@ def run(drills: list[dict], mod_dir: Path, log: Path, run_dir: Path) -> list[dic
     from hoi4_harness.inbox import Inbox
 
     inbox = Inbox(mod_dir=mod_dir, log_path=log)
-    timeline = run_dir / "timeline.jsonl"
     results = []
     for d in drills:
         started = time.time()
-        offsets = {"log": _size(log), "timeline": _size(timeline)}
+        offsets = {"log": _size(log)}
         if d["effects"]:
             batches = inbox.post(d["effects"])
             acked = inbox.wait([b.id for b in batches], timeout=d["wait_s"])
@@ -183,7 +219,7 @@ def run(drills: list[dict], mod_dir: Path, log: Path, run_dir: Path) -> list[dic
         deadline = time.time() + d["wait_s"]
         while time.time() < deadline:
             texts = {"log": _read_from(log, offsets["log"]),
-                     "timeline": _read_from(timeline, offsets["timeline"]),
+                     "timeline": _timeline_text(run_dir, started),
                      "tree": _tree_text(run_dir, started)}
             found = {f"{w}:{p}": bool(re.search(p, texts[w])) for w, p in d["checks"]}
             if all(found.values()):

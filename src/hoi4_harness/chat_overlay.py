@@ -11,7 +11,14 @@ mode; exclusive fullscreen hides every other window.
   and Overheard (spectating only, italic and dimmed). Click one to read it; what you type goes to
   the selected channel.
 * Click the line at the bottom (or press Ctrl+Enter in the game) to type; Enter sends and gives
-  the keyboard back to the game; Esc gives it back without sending.
+  the keyboard back to the game; Esc gives it back without sending and keeps the draft. A click
+  elsewhere on the panel gives the game its keyboard back too. The hand-off is a plain
+  SetForegroundWindow while this process holds the foreground, never a join of input queues
+  (#1010, #1013, #1014).
+* Drag the title bar to move the panel, the grip at its lower right to resize it, or the size
+  button to cycle three presets; the spot is remembered per monitor relative to the game window
+  (overlay_place.py, ``overlay_place.json``; #1011). ``--stand-in`` runs it on a stand-in game
+  window, with no game (overlay_standin.py).
 * The strip above the conversation is the alerts feed (chat.AlertFeed): the newest alert, coloured
   by severity, with a count of unread ones; click it to open the list.
 * A long message folds under "more"; "SOV is typing..." comes from the responder itself
@@ -112,11 +119,15 @@ def overlaps(a: Rect, b: Rect) -> bool:
     return a.left < b.right and b.left < a.right and a.top < b.bottom and b.top < a.bottom
 
 
-def place_folded(game: Rect, width: int, height: int, started: bool) -> tuple[int, int]:
+def place_folded(game: Rect, width: int, height: int, started: bool,
+                 anchor: tuple[int, int] | None = None) -> tuple[int, int]:
     """The folded tab's top-left corner (``width`` x ``height``). Once the game has started it
-    sits where the open panel's bottom-left corner is; before that, at the bottom centre, where
-    it covers none of MENU_KEEP_CLEAR (on 12-18 the lower-left spot hid the save list, #366)."""
+    sits where the open panel's bottom-left corner is (``anchor``, the panel's left and bottom,
+    wherever the person moved it, #1011); before that, at the bottom centre, where it covers none
+    of MENU_KEEP_CLEAR (on 12-18 the lower-left spot hid the save list, #366)."""
     if started:
+        if anchor is not None:
+            return anchor[0], anchor[1] - height
         x, y = place(game)
         return x, y + HEIGHT - height
     gw, gh = game.right - game.left, game.bottom - game.top
@@ -215,6 +226,7 @@ class Block:
     shown: str
     more: str
     style: str        # "mine", "theirs", "faction" or "overheard"
+    less: bool = False  # opened past the fold: a "less" link folds it again (#1015)
 
 
 def blocks(model: ChatModel, channel_id: str, expanded=frozenset(), last: int = 40) -> list[Block]:
@@ -231,9 +243,12 @@ def blocks(model: ChatModel, channel_id: str, expanded=frozenset(), last: int = 
             who = "You" if channel_id != GLOBAL else "You (to everyone)"
         else:
             who = model.name(m.frm)
-        shown, more = (m.text, "") if m.id in expanded else fold(m.text)
+        shown, more = fold(m.text)
+        less = bool(more) and m.id in expanded
+        if less:
+            shown, more = m.text, ""
         style = channel_style or ("mine" if m.frm == "person" else "theirs")
-        out.append(Block(m.id, who, m.date or "", shown, more, style))
+        out.append(Block(m.id, who, m.date or "", shown, more, style, less))
     return out
 
 
@@ -343,16 +358,95 @@ def read_session_games(path: Path) -> list[int]:
             and r.get("status") == "live" and isinstance(r.get("pid"), int)]
 
 
+# --- the keyboard --------------------------------------------------------------------------
+
+
+class Keyboard:
+    """Who holds the keyboard, and what the person has typed so far (#1010, #1013). Pure.
+
+    Typing starts only from the person's own gesture: a click on the entry, or Ctrl+Enter in the
+    game. A focus change alone never starts it (Tk hands a re-activated window's focus back to the
+    entry, so on 12-27 any click on the panel used to start typing and keep the game's keyboard).
+    Enter sends; Esc, or another window taking the focus, ends typing and keeps the draft."""
+
+    def __init__(self):
+        self.typing = False
+        self.draft = ""
+
+    def start(self) -> bool:
+        """The person asked to type. True when typing has just started."""
+        if self.typing:
+            return False
+        self.typing = True
+        return True
+
+    def enter(self, text: str) -> str | None:
+        """Enter: the line to send (None for an empty one). Typing ends; the draft is spent."""
+        self.typing = False
+        self.draft = ""
+        return text.strip() or None
+
+    def refused(self, text: str) -> None:
+        """The line was not sent: it stays as the draft."""
+        self.draft = text
+
+    def escape(self, text: str) -> None:
+        self.typing = False
+        self.draft = text
+
+    def focus_lost(self, text: str) -> None:
+        if self.typing:
+            self.typing = False
+            self.draft = text
+
+    def gives_back_on_click(self) -> bool:
+        """A click on the panel outside the entry hands the keyboard back unless typing."""
+        return not self.typing
+
+
+#: How often the chat key is read while the game is in front (#1014): a tap is about 100 ms.
+KEY_POLL_MS = 30
+#: How long a refusal stays on the typing line (#1016).
+NOTICE_S = 6.0
+
+
 # --- Windows -------------------------------------------------------------------------------
+
+
+def dpi_aware() -> str:  # pragma: no cover - needs Windows
+    """Declare the process DPI aware before Tk starts (#1017): per-monitor v2, else per-monitor,
+    else system. Unaware, Windows stretches the panel's bitmap on a scaled display (blurry text)
+    and measures it in other units than the game window."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    try:
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return "per-monitor v2"
+    except AttributeError:
+        pass
+    try:
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0:
+            return "per-monitor"
+    except (AttributeError, OSError):
+        pass
+    try:
+        if user32.SetProcessDPIAware():
+            return "system"
+    except AttributeError:
+        pass
+    return "unaware"
 
 
 class Win:  # pragma: no cover - needs Windows
     def __init__(self):
         import ctypes
+        import os
         from ctypes import wintypes
 
         self.ct, self.wt = ctypes, wintypes
         self.user32 = ctypes.windll.user32
+        self.pid = os.getpid()
 
     def find_games(self) -> list[tuple[int, int]]:
         """Every visible game window, as (hwnd, the pid of the process that owns it). Its title
@@ -400,25 +494,40 @@ class Win:  # pragma: no cover - needs Windows
     def foreground(self) -> int | None:
         return int(self.user32.GetForegroundWindow()) or None
 
+    def holds_foreground(self) -> bool:
+        """Whether the window in front belongs to this process: the only time this process may
+        hand the foreground on (Windows' own rule for SetForegroundWindow)."""
+        front = self.user32.GetForegroundWindow()
+        if not front:
+            return False
+        pid = self.wt.DWORD()
+        self.user32.GetWindowThreadProcessId(front, self.ct.byref(pid))
+        return int(pid.value) == self.pid
+
     def iconic(self, hwnd: int) -> bool:
         return bool(self.user32.IsIconic(hwnd))
 
-    def activate(self, hwnd: int) -> None:
-        """Bring ``hwnd`` in front. Windows refuses that to a process that is not in front
-        itself (the Ctrl+Enter case: the game is), unless the two input queues are joined
-        for the switch, so they are."""
-        user32, kernel32 = self.user32, self.ct.windll.kernel32
-        front = user32.GetForegroundWindow()
-        theirs = user32.GetWindowThreadProcessId(front, None) if front else 0
-        ours = kernel32.GetCurrentThreadId()
-        joined = bool(theirs) and theirs != ours and user32.AttachThreadInput(ours, theirs, True)
-        try:
-            user32.BringWindowToTop(hwnd)
-            user32.SetForegroundWindow(hwnd)
-            user32.SetFocus(hwnd)
-        finally:
-            if joined:
-                user32.AttachThreadInput(ours, theirs, False)
+    def activate(self, hwnd: int) -> bool:
+        """Put ``hwnd`` in front, the way any program may (#1010): one SetForegroundWindow, which
+        Windows grants only to the process the person is using (their click or key went to it,
+        or its registered hotkey was pressed) and refuses otherwise. No AttachThreadInput: until
+        #1010 the panel joined its input queue to the game's for the switch, which shares the
+        cursor between the two (the second mouse cursor) and is a way around that rule."""
+        return bool(self.user32.SetForegroundWindow(hwnd))
+
+    def hotkey(self, panel: int, on: bool) -> bool:
+        """Register (or drop) Ctrl+Enter as the panel's hotkey while the game is in front (#1010).
+        Pressing a registered hotkey is the person's own key to this process, which is what lets
+        the panel take the keyboard on Ctrl+Enter without joining the game's input queue. The game
+        does not see Ctrl+Enter while it is registered. ``HOI4_OVERLAY_HOTKEY=0`` turns it off."""
+        import os
+
+        MOD_CONTROL, MOD_NOREPEAT, VK_RETURN, ID = 0x0002, 0x4000, 0x0D, 0x4C4C
+        if on and os.environ.get("HOI4_OVERLAY_HOTKEY", "1").strip() == "0":
+            return False                  # the person's opt-out: Ctrl+Enter stays the game's too
+        if on:
+            return bool(self.user32.RegisterHotKey(panel, ID, MOD_CONTROL | MOD_NOREPEAT, VK_RETURN))
+        return bool(self.user32.UnregisterHotKey(panel, ID))
 
     def attach(self, panel: int, game: int) -> None:
         """Make the game window the panel's owner: an owned window stays above its owner and
@@ -437,9 +546,38 @@ class Win:  # pragma: no cover - needs Windows
         set_long(panel, GWLP_HWNDPARENT, game)
 
     def chat_key(self) -> bool:
-        """Ctrl+Enter held right now."""
+        """Ctrl and Enter both held down right now (#1014: not "Enter pressed at some time since
+        the last read", which an Enter long gone plus a Ctrl+click matched)."""
         state = self.user32.GetAsyncKeyState
-        return bool(state(0x11) & 0x8000) and bool(state(0x0D) & 0x8001)
+        return bool(state(0x11) & 0x8000) and bool(state(0x0D) & 0x8000)
+
+    def dpi(self, hwnd: int) -> int:
+        """The DPI of the monitor ``hwnd`` is on (96 when Windows cannot say)."""
+        try:
+            return int(self.user32.GetDpiForWindow(hwnd)) or 96
+        except AttributeError:
+            return 96
+
+    def monitor(self, hwnd: int):
+        """``(key, work area)`` of the monitor ``hwnd`` is mostly on: the key is the monitor's
+        device name and size, the work area an overlay_place.Box (the screen less the taskbar)."""
+        from .overlay_place import Box
+
+        ct, wt = self.ct, self.wt
+
+        class MONITORINFOEXW(ct.Structure):
+            _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT),
+                        ("dwFlags", wt.DWORD), ("szDevice", wt.WCHAR * 32)]
+
+        self.user32.MonitorFromWindow.restype = wt.HANDLE
+        handle = self.user32.MonitorFromWindow(hwnd, 2)          # MONITOR_DEFAULTTONEAREST
+        info = MONITORINFOEXW()
+        info.cbSize = ct.sizeof(MONITORINFOEXW)
+        if not handle or not self.user32.GetMonitorInfoW(handle, ct.byref(info)):
+            return "default", None
+        m, w = info.rcMonitor, info.rcWork
+        key = f"{info.szDevice}:{m.right - m.left}x{m.bottom - m.top}"
+        return key, Box(w.left, w.top, w.right - w.left, w.bottom - w.top)
 
     def outer(self, widget) -> int:
         """The top-level window that carries ``widget`` on screen (Tk wraps its own in one)."""
@@ -455,23 +593,34 @@ class Win:  # pragma: no cover - needs Windows
 
 class Overlay:  # pragma: no cover - needs a display
     def __init__(self, model: ChatModel, win: Win, channel: str = GLOBAL,
-                 lifetime: Lifetime | None = None):
+                 lifetime: Lifetime | None = None, clock: Callable[[], float] = time.monotonic):
         import tkinter as tk
 
-        self.tk, self.model, self.win = tk, model, win
+        from .overlay_place import FILE_NAME, Places
+
+        self.tk, self.model, self.win, self.clock = tk, model, win, clock
         self.lifetime = lifetime or Lifetime(alive=win.process_alive)
         self.game: int | None = None             # the window followed (Lifetime binds it)
         self.current = channel
         self.expanded: set[int] = set()
         self.folded = False
-        self.typing = False
+        self.keys = Keyboard()
         self.visible = True
         self.last_key = False
         self.show_alerts = False
         self.ticks = 0
         self.placed = False
+        self.box = None                           # the geometry last set (#1012)
+        self.panel = None                         # the open panel's spot on the game (#1011)
+        self.drag = None                          # (what, start box, pointer at the press)
+        self.hotkey_on = False
+        self.notice: tuple[str, float] | None = None
+        self.follow = True                        # the conversation follows new lines (#1015)
+        self.keep_view = False
         self._stamp = None
         self._column_stamp = None
+        seen = getattr(model, "seen_path", None)
+        self.places = Places(seen.parent / FILE_NAME if seen else None)
 
         root = self.root = tk.Tk()
         root.title("HOI4 chat")
@@ -490,17 +639,25 @@ class Overlay:  # pragma: no cover - needs a display
 
         right = tk.Frame(frame, bg=BG)
         right.pack(side="left", fill="both", expand=True)
-        head = tk.Frame(right, bg=BG)
+        # The title bar is the handle the panel is dragged by (#1011).
+        head = self.head = tk.Frame(right, bg=BG, cursor="fleur")
         head.pack(fill="x")
-        self.title = tk.Label(head, bg=BG, fg=THEIRS, font=TITLE_FONT, anchor="w")
+        self.title = tk.Label(head, bg=BG, fg=THEIRS, font=TITLE_FONT, anchor="w", cursor="fleur")
         self.title.pack(side="left", fill="x", expand=True)
+        for handle in (head, self.title):
+            handle.bind("<ButtonPress-1>", lambda e: self.press(e, "move"))
+            handle.bind("<B1-Motion>", self.motion)
+            handle.bind("<ButtonRelease-1>", self.release)
         fold_btn = tk.Label(head, text=" – ", bg=BG, fg=DIM, font=TITLE_FONT, cursor="hand2")
         fold_btn.pack(side="right")
-        fold_btn.bind("<Button-1>", lambda e: self.set_folded(True))
+        fold_btn.bind("<Button-1>", lambda e: self.clicked(lambda: self.set_folded(True)))
+        size_btn = tk.Label(head, text=" ▭ ", bg=BG, fg=DIM, font=TITLE_FONT, cursor="hand2")
+        size_btn.pack(side="right")
+        size_btn.bind("<Button-1>", lambda e: self.clicked(self.next_size))
         self.strip = tk.Label(right, bg=PANEL, fg=DIM, font=(FONT[0], FONT[1] - 1), anchor="w",
                               cursor="hand2", padx=4)
         self.strip.pack(fill="x", pady=(3, 3))
-        self.strip.bind("<Button-1>", lambda e: self.toggle_alerts())
+        self.strip.bind("<Button-1>", lambda e: self.clicked(self.toggle_alerts))
 
         self.text = tk.Text(right, bg=PANEL, fg=TEXT, font=FONT, wrap="word", height=9,
                             relief="flat", borderwidth=0, padx=6, pady=4, cursor="arrow",
@@ -517,6 +674,10 @@ class Overlay:  # pragma: no cover - needs a display
         for severity, ink in SEVERITY_INK.items():
             self.text.tag_configure(f"alert_{severity}", foreground=ink)
         self.text.configure(state="disabled")
+        # The wheel anywhere on the panel scrolls the conversation (#1015).
+        root.bind_all("<MouseWheel>", self.wheel)
+        root.bind_all("<Button-4>", lambda e: self.scroll(-3))
+        root.bind_all("<Button-5>", lambda e: self.scroll(3))
 
         self.typing_label = tk.Label(right, bg=BG, fg=DIM, font=(FONT[0], FONT[1] - 1, "italic"),
                                      anchor="w")
@@ -526,14 +687,24 @@ class Overlay:  # pragma: no cover - needs a display
                               highlightcolor=THEIRS)
         self.entry.pack(fill="x", pady=(4, 0), ipady=3)
         self.hint = "Click here or press Ctrl+Enter to write..."
-        self._show_hint()
-        self.entry.bind("<FocusIn>", lambda e: self.start_typing())
+        self.show_entry()
+        # Typing starts on the person's click, never on a focus change (#1013).
+        self.entry.bind("<Button-1>", lambda e: self.open_for_typing())
         self.entry.bind("<Return>", lambda e: self.send())
-        self.entry.bind("<Escape>", lambda e: self.back_to_game())
+        self.entry.bind("<Escape>", lambda e: self.escape())
+        self.entry.bind("<FocusOut>", lambda e: self.focus_lost())
+
+        # The grip at the lower right resizes the panel (#1011).
+        grip = tk.Label(frame, text="◢", bg=BG, fg=BORDER, font=(FONT[0], FONT[1] - 2),
+                        cursor="bottom_right_corner")   # a cursor every Tk has (size_nw_se is Windows-only)
+        grip.place(relx=1.0, rely=1.0, anchor="se")
+        grip.bind("<ButtonPress-1>", lambda e: self.press(e, "size"))
+        grip.bind("<B1-Motion>", self.motion)
+        grip.bind("<ButtonRelease-1>", self.release)
 
         self.tab = tk.Label(root, bg=BG, fg=THEIRS, font=TITLE_FONT, cursor="hand2", padx=10,
                             pady=4)
-        self.tab.bind("<Button-1>", lambda e: self.set_folded(False))
+        self.tab.bind("<Button-1>", lambda e: self.clicked(lambda: self.set_folded(False)))
 
         # Folded until the game's clock moves: the open panel covers the Load screen (#366).
         self.start = StartFold()
@@ -543,17 +714,20 @@ class Overlay:  # pragma: no cover - needs a display
             root.update_idletasks()
             root.geometry(f"{self.tab.winfo_reqwidth() + 4}x{self.tab.winfo_reqheight() + 4}+40+40")
         root.after(POLL_MS, self.tick)
+        root.after(KEY_POLL_MS, self.poll_key)
 
     # --- state -------------------------------------------------------------------------
 
     def select(self, channel_id: str) -> None:
         self.current = channel_id
         self.show_alerts = False
+        self.follow = True
         self._stamp = None
         self.refresh()
 
     def toggle_alerts(self) -> None:
         self.show_alerts = not self.show_alerts
+        self.follow = True
         self._stamp = None
         self.refresh()
 
@@ -598,20 +772,24 @@ class Overlay:  # pragma: no cover - needs a display
                 tk.Label(self.column, text=f"    {c.badge}" + (f" · {c.status}" if c.status else ""),
                          bg=BG, fg=DIM, font=(FONT[0], FONT[1] - 3), anchor="w").pack(fill="x")
             for widget in (row, label):
-                widget.bind("<Button-1>", lambda e, cid=c.id: self.select(cid))
+                widget.bind("<Button-1>", lambda e, cid=c.id: self.clicked(lambda: self.select(cid)))
 
-    # --- typing ------------------------------------------------------------------------
+    # --- the keyboard ------------------------------------------------------------------
 
-    def _show_hint(self) -> None:
+    def entry_text(self) -> str:
+        text = self.entry.get()
+        return "" if text == self.hint else text
+
+    def show_entry(self) -> None:
+        """The entry as the keyboard state says: the draft (typing, or kept from before), else
+        the hint, dimmed."""
         self.entry.delete(0, "end")
-        self.entry.insert(0, self.hint)
-        self.entry.configure(fg=DIM)
-
-    def start_typing(self) -> None:
-        self.typing = True
-        if self.entry.get() == self.hint:
-            self.entry.delete(0, "end")
-        self.entry.configure(fg=TEXT)
+        if self.keys.typing or self.keys.draft:
+            self.entry.insert(0, self.keys.draft)
+            self.entry.configure(fg=TEXT)
+        else:
+            self.entry.insert(0, self.hint)
+            self.entry.configure(fg=DIM)
 
     def _outer(self) -> int:
         """The top-level window that carries the panel: the backend's answer, or user32's for
@@ -622,39 +800,224 @@ class Overlay:  # pragma: no cover - needs a display
         inner = int(self.root.winfo_id())
         return int(self.win.user32.GetParent(inner)) or inner
 
+    def _holds_foreground(self) -> bool | None:
+        """Whether the window in front is this process's; None where the backend cannot say
+        (X11, macOS: their ``activate`` asks the window manager, which decides)."""
+        holds = getattr(self.win, "holds_foreground", None)
+        return None if holds is None else bool(holds())
+
     def open_for_typing(self) -> None:
+        """The person's click on the entry, or their Ctrl+Enter in the game: the panel takes
+        the keyboard (Windows decides whether it may, #1010)."""
         if self.folded:
             self.set_folded(False)
         self.root.deiconify()
-        self.root.lift()
-        self.win.activate(self._outer())
-        self.root.focus_force()
+        if not self.keys.start():
+            return
+        self.show_entry()
+        if self._holds_foreground() is not True:
+            self.win.activate(self._outer())
         self.entry.focus_set()
-        self.start_typing()
+        self.entry.icursor("end")
+        if self._holds_foreground() is False:
+            # Windows kept the keyboard with the game: nothing is forced (#1010).
+            self.keys.focus_lost(self.keys.draft)
+            self.show_entry()
+            self.notice = ("Click the line to type: Windows kept the keyboard with the game.",
+                           self.clock() + NOTICE_S)
+        self.refresh()
+
+    def give_back(self) -> None:
+        """Hand the keyboard back to the game: only while it is this process's to hand, after the
+        person's own click or key in the panel. Never a join of input queues (#1010)."""
+        if self.game and self._holds_foreground() is not False:
+            self.win.activate(self.game)
+
+    def clicked(self, action) -> None:
+        """A click on the panel outside the entry: do it, then give the game its keyboard back
+        unless the person is typing (#1013)."""
+        action()
+        if self.keys.gives_back_on_click():
+            self.give_back()
 
     def send(self) -> None:
-        text = self.entry.get().strip()
-        if text and text != self.hint:
+        text = self.entry_text()
+        line = self.keys.enter(text)
+        if line:
             try:
-                self.model.send(self.current, text)
+                self.model.send(self.current, line)
             except ValueError as exc:
-                self.typing_label.configure(text=str(exc), fg=WARN)
-        self.back_to_game()
+                self.keys.refused(text)
+                self.notice = (str(exc), self.clock() + NOTICE_S)       # #1016
+            else:
+                self.follow = True
+        self.show_entry()
+        self.give_back()
         self._stamp = None
         self.refresh()
 
-    def back_to_game(self) -> None:
-        self.typing = False
-        self._show_hint()
-        if self.game:
-            self.win.activate(self.game)
+    def escape(self) -> None:
+        self.keys.escape(self.entry_text())
+        self.show_entry()
+        self.give_back()
+        self.refresh()
+
+    def focus_lost(self) -> None:
+        if self.keys.typing and self._holds_foreground() is False:
+            self.keys.focus_lost(self.entry_text())
+            self.show_entry()
+
+    def poll_key(self) -> None:
+        """Ctrl+Enter, read every KEY_POLL_MS while the game is in front (#1014)."""
+        try:
+            game = self.game
+            key = bool(game) and self.visible and self.win.foreground() == game \
+                and self.win.chat_key()
+            if key and not self.last_key:
+                self.open_for_typing()
+            self.last_key = key
+        except Exception as exc:          # the panel must not die on one bad read
+            print(f"chat overlay: {type(exc).__name__}: {exc}", file=sys.stderr)
+        self.root.after(KEY_POLL_MS, self.poll_key)
+
+    def set_hotkey(self, on: bool) -> None:
+        hotkey = getattr(self.win, "hotkey", None)
+        if hotkey is None or on == self.hotkey_on:
+            return
+        ok = hotkey(self._outer(), on)
+        self.hotkey_on = bool(ok) if on else False
+
+    # --- moving and sizing (#1011) -----------------------------------------------------
+
+    def _game_box(self):
+        from .overlay_place import Box
+
+        rect = self.win.rect(self.game) if self.game else None
+        if rect is None:
+            return None
+        return Box(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+
+    def _dpi(self) -> int:
+        dpi = getattr(self.win, "dpi", None)
+        try:
+            return int(dpi(self.game)) if dpi and self.game else 96
+        except (TypeError, ValueError):
+            return 96
+
+    def _monitor(self):
+        monitor = getattr(self.win, "monitor", None)
+        return monitor(self.game) if monitor and self.game else ("default", None)
+
+    def panel_box(self):
+        """The open panel's spot on the game window now: the remembered one for this monitor,
+        else the lower left; inside the game window and on its monitor either way."""
+        from .overlay_place import bounds, clamp, default_box
+
+        game = self._game_box()
+        if game is None:
+            return None
+        key, monitor = self._monitor()
+        area, dpi = bounds(game, monitor), self._dpi()
+        spot = self.places.get(key)
+        return spot.box(game, area, dpi) if spot else clamp(default_box(game, dpi), area)
+
+    def set_box(self, box) -> None:
+        """Move the window to ``box``, only when that is a change (#1012): a new spot, or a
+        window that is not where it was put (Tk reports it, without asking Windows; before the
+        first map it reports 1x1+0+0, so the spot is set again until it holds)."""
+        want = f"{box.w}x{box.h}+{box.x}+{box.y}"
+        try:
+            actual = str(self.root.winfo_geometry() or "")
+        except Exception:                  # a root that cannot say: trust the last spot set
+            actual = ""
+        if box != self.box or (actual and actual != want):
+            self.root.geometry(want)
+            self.box = box
+        self.placed = True
+
+    def press(self, event, what: str) -> None:
+        if self.folded or self.box is None:
+            return
+        self.drag = (what, self.box, (event.x_root, event.y_root))
+
+    def motion(self, event) -> None:
+        from .overlay_place import bounds, dragged, resized
+
+        if not self.drag:
+            return
+        game = self._game_box()
+        if game is None:
+            return
+        what, start, at = self.drag
+        area = bounds(game, self._monitor()[1])
+        now = (event.x_root, event.y_root)
+        box = dragged(start, at, now, area) if what == "move" else \
+            resized(start, at, now, area, self._dpi())
+        self.set_box(box)
+
+    def release(self, event) -> None:
+        if not self.drag:
+            return
+        self.motion(event)
+        self.drag = None
+        self.remember()
+        if self.keys.gives_back_on_click():
+            self.give_back()
+
+    def remember(self) -> None:
+        """Store the open panel's spot for this monitor, relative to the game window."""
+        from .overlay_place import Spot
+
+        game = self._game_box()
+        if game is None or self.box is None or self.folded:
+            return
+        self.panel = self.box
+        self.places.put(self._monitor()[0], Spot.of(self.box, game, self._dpi()))
+
+    def next_size(self) -> None:
+        """The title bar's size button: small, medium, large, small..."""
+        from .overlay_place import PRESETS, Box, bounds, clamp, next_preset, scale
+
+        game, box = self._game_box(), self.box
+        if game is None or box is None or self.folded:
+            return
+        dpi = self._dpi()
+        w, h = PRESETS[next_preset(box, dpi)]
+        grown = Box(box.x, box.bottom - scale(h, dpi), scale(w, dpi), scale(h, dpi))
+        self.set_box(clamp(grown, bounds(game, self._monitor()[1])))
+        self.remember()
 
     # --- the loop ----------------------------------------------------------------------
 
     def expand(self, message_id: int) -> None:
         self.expanded.add(message_id)
+        self.keep_view = True
         self._stamp = None
         self.refresh()
+
+    def collapse(self, message_id: int) -> None:
+        self.expanded.discard(message_id)
+        self.keep_view = True
+        self._stamp = None
+        self.refresh()
+
+    def _view(self) -> tuple[float, float]:
+        try:
+            top, bottom = self.text.yview()
+            return float(top), float(bottom)
+        except (TypeError, ValueError):
+            return 0.0, 1.0
+
+    def wheel(self, event) -> None:
+        delta = getattr(event, "delta", 0) or 0
+        if delta:
+            self.scroll(-3 if delta > 0 else 3)
+
+    def scroll(self, units: int) -> None:
+        if self.folded:
+            return
+        self.text.yview_scroll(units, "units")
+        self.follow = self._view()[1] >= 0.999
 
     def refresh(self) -> None:
         model = self.model
@@ -673,10 +1036,13 @@ class Overlay:  # pragma: no cover - needs a display
         self.strip.configure(text=(f"⚑ {unread} new  " if unread else "⚑ ") + (strip or "No alerts"),
                              fg=SEVERITY_INK.get(severity, DIM) if strip else DIM)
         convo = model.conversation(self.current)
-        stamp = (self.current, convo[-1].id if convo else 0, len(convo), len(self.expanded),
+        stamp = (self.current, convo[-1].id if convo else 0, len(convo), tuple(sorted(self.expanded)),
                  self.show_alerts, unread if self.show_alerts else 0)
         if stamp != self._stamp:
             self._stamp = stamp
+            top, bottom = self._view()
+            # #1015: follow new lines only when the reader was at the bottom (or just sent one).
+            follow = (self.follow or bottom >= 0.999) and not self.keep_view
             self.text.configure(state="normal")
             self.text.delete("1.0", "end")
             if self.show_alerts:
@@ -691,34 +1057,47 @@ class Overlay:  # pragma: no cover - needs a display
                     self.text.insert("end", f"  {b.when}\n" if b.when else "\n", "dim")
                     body = "overheard_body" if b.style == "overheard" else ()
                     self.text.insert("end", b.shown, body)
-                    if b.more:
+                    if b.more or b.less:
                         tag = f"more_{b.id}"
-                        self.text.insert("end", "  more", ("more", tag))
-                        self.text.tag_bind(tag, "<Button-1>", lambda e, i=b.id: self.expand(i))
+                        self.text.insert("end", "  more" if b.more else "  less", ("more", tag))
+                        action = self.expand if b.more else self.collapse
+                        self.text.tag_bind(tag, "<Button-1>",
+                                           lambda e, i=b.id, act=action: self.clicked(lambda: act(i)))
                     self.text.insert("end", "\n\n")
                 if not convo:
                     self.text.insert("end", "No messages yet.", "dim")
             self.text.configure(state="disabled")
-            self.text.see("end")
-        if not self.typing:
+            if follow:
+                self.text.see("end")
+            else:
+                self.text.yview_moveto(top)
+            self.follow, self.keep_view = follow, False
+        notice = self.notice
+        if notice and self.clock() < notice[1]:
+            self.typing_label.configure(text=notice[0], fg=WARN)      # #1016
+        elif not self.keys.typing:
+            self.notice = None
             self.typing_label.configure(text=model.typing_line(self.current), fg=DIM)
         if self.visible and not self.show_alerts:
             model.mark_read(self.current)
 
     def place(self) -> None:
-        game = self.game
-        rect = self.win.rect(game) if game else None
-        if rect is None:
+        if self.drag:
+            return                                 # the person is moving it: do not snap back
+        panel = self.panel_box()
+        if panel is None:
             return
+        self.panel = panel
         if self.folded:
+            from .overlay_place import Box
+
             self.root.update_idletasks()
             w, h = self.tab.winfo_reqwidth() + 4, self.tab.winfo_reqheight() + 4
-            x, y = place_folded(rect, w, h, self.start.started)
+            rect = self.win.rect(self.game)
+            x, y = place_folded(rect, w, h, self.start.started, anchor=(panel.x, panel.bottom))
+            self.set_box(Box(x, y, w, h))
         else:
-            w, h = WIDTH, HEIGHT
-            x, y = place(rect, WIDTH, HEIGHT)
-        self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.placed = True
+            self.set_box(panel)
 
     def tick(self) -> None:
         try:
@@ -731,34 +1110,27 @@ class Overlay:  # pragma: no cover - needs a display
                 self.win.attach(self._outer(), game)
                 if not getattr(self.win, "keeps_topmost", False):
                     self.root.attributes("-topmost", False)   # owned: above the game, not above all
-                elif not getattr(self, "_click_bound", False):
-                    # An unmanaged window gets no keyboard from a click by itself: ask for it.
-                    self.entry.bind("<Button-1>", lambda e: self.open_for_typing(), add="+")
-                    self._click_bound = True
                 self.owner = game
             front = self.win.foreground()
-            if (self.typing and getattr(self.win, "keeps_topmost", False) and front != game
+            if (self.keys.typing and getattr(self.win, "keeps_topmost", False) and front != game
                     and front not in self.win.own(self.root)):
                 # X11, macOS: the panel is above everything, not owned by the game. Typing
                 # ends when another program comes in front, or the panel would stay over it.
-                self.typing = False
-                self._show_hint()
+                self.keys.focus_lost(self.entry_text())
+                self.show_entry()
             show = game is not None and not self.win.iconic(game) and (
-                should_show(front, game, self.win.own(self.root)) or self.typing)
+                should_show(front, game, self.win.own(self.root)) or self.keys.typing)
             if show and not self.visible:
                 self.root.deiconify()
                 self.visible = True
             elif not show and self.visible:
                 self.root.withdraw()
                 self.visible = False
+            self.set_hotkey(show and front == game)
             if show:
                 self.place()
                 if getattr(self.win, "keeps_topmost", False):
                     self.root.lift()             # X11, macOS: nothing keeps the panel above the game
-                key = self.win.chat_key() and front == game
-                if key and not self.last_key:
-                    self.open_for_typing()
-                self.last_key = key
             self.ticks += 1
             if self.ticks % READ_EVERY == 0:
                 if self.start.step(self.model.log.game_date()) and self.folded:
@@ -780,6 +1152,7 @@ def run(tag: str | None = None, chat_path: Path | None = None,
     from .chat_gui import default_model
 
     if sys.platform == "win32":
+        dpi_aware()                              # before Tk measures anything (#1017)
         win = Win()
     else:
         # Linux and macOS (#471): the backend the platform layer picks, or, where a panel on
@@ -814,6 +1187,42 @@ def run(tag: str | None = None, chat_path: Path | None = None,
     overlay = Overlay(model, win, start_channel(tag), lifetime)
     overlay.root.mainloop()
     return 0
+
+
+def stand_in_folder() -> Path:
+    """Where ``--stand-in`` keeps its chat, read markers and remembered spot: a folder of its
+    own, so the real chat files are never touched and a moved panel is remembered between runs."""
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "hoi4-overlay-stand-in"
+
+
+def run_stand_in(folder: Path | None = None) -> int:  # pragma: no cover - display
+    """``chat-overlay --stand-in`` (#1011): the overlay on a stand-in game window
+    (overlay_standin.py, its own process), with a sample conversation in a folder of its own.
+    No game is started and nothing is sent to any window. Closing the stand-in ends it."""
+    import os
+    import subprocess
+
+    from .overlay_standin import seed
+
+    folder = Path(folder or stand_in_folder())
+    folder.mkdir(parents=True, exist_ok=True)
+    os.environ["HOI4_HARNESS_HOME"] = str(folder)
+    chat = seed(folder)
+    (folder / "game_date.json").unlink(missing_ok=True)
+    child = subprocess.Popen([sys.executable, "-m", "hoi4_harness.overlay_standin", str(folder)])
+    pids = folder / "pids.json"
+    pids.write_text(json.dumps([{"pid": child.pid, "role": "game", "status": "live"}]),
+                    encoding="utf-8")
+    print(f"chat-overlay: stand-in game window (pid {child.pid}); files in {folder}",
+          file=sys.stderr)
+    try:
+        return run("global", chat, parent_pid=child.pid, pid_file=pids, me="ENG",
+                   ais=["GER", "SOV"])
+    finally:
+        if child.poll() is None:
+            child.terminate()
 
 
 def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,

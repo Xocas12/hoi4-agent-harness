@@ -1105,11 +1105,15 @@
   {
    "id": "B32",
    "item": "Doctrine milestone or mastery reward unlocked (notification)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`doctrine_watch.py`: mod `llm_bridge_doctrines.txt` daily (generated from `common/doctrines` by `doctrine_watch.static_text`: the mastery level reached per subdoctrine by nested `has_mastery_level`, 95 subdoctrines and 474 rewards in 1.20, and `has_completed_track` for the 14 tracks) -> `responder.line_alerts` wakes \"Notification: Mastery Reward Unlocked: <subdoctrine> reward N of M\" and \"Notification: Doctrine Milestone Unlocked: the <track> track is complete\"; the first reading after a load is the baseline; the mastery itself stays in view `officer_corps` (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b32_doctrine_watch.py::test_b32_a_reward_and_a_milestone_wake_the_day_they_unlock",
+    "tests/test_b32_doctrine_watch.py::test_b32_names_and_reward_counts_come_from_the_playset_when_known",
+    "tests/test_b32_doctrine_watch.py::test_b32_another_countrys_doctrines_say_nothing"
+   ]
   },
   {
    "id": "B33",
@@ -1117,17 +1121,21 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route built: no on_action fires on a focus completion; B13 sees our in-progress focus vanish (`llm_bridge_probe.txt`), and a focus completed for us never had progress, so it is missed; a daily `has_completed_focus` scan over our tree would see the completion but not the originator the notification shows (`externally_completed_focus.gui` `originator`), could not tell it from our own events' `complete_national_focus`, and would be a second probe-sized file (2.4 MB) or need country flags; left for a decision; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
    "id": "B34",
    "item": "Special project facility captured (`popupwindow.gui facility_captured_popup_window`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`facility_watch.py`: mod on_action `llm_bridge_facility_on_actions.txt` (`on_state_control_changed` when a harness country is the new or old controller; `any_province_building_level` for the four facility buildings in the state) -> `responder.line_alerts` wakes \"Popup: Facility Captured in <state>: <TAG> took our <facility>\" or \"Popup: Captured <facility> in <state> from <TAG>\"; a flip between two other countries says nothing; G26 lists the facilities; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_b34_facility_watch.py::test_b34_our_facility_lost_wakes_with_the_popup_text",
+    "tests/test_b34_facility_watch.py::test_b34_a_facility_we_take_wakes_with_the_capture_text",
+    "tests/test_b34_facility_watch.py::test_b34_two_other_countries_and_empty_states_say_nothing"
+   ]
   },
   {
    "id": "C1",
@@ -2038,17 +2046,20 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route found yet: no trigger, effect or variable reads an army HQ, the command DLL reads none, and none of the rig saves has an HQ deployed (no template with a `character=`, no `army_hq` key), so where the save keeps one is unknown; next: a rig save with an army HQ deployed, then a save reader like F31 (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`, `common/units/hq_support.txt`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
    "id": "F29",
    "item": "Field officers, division medals and citations",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
-   "tests": []
+   "sensed": "save",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`division_honours.py` view `division_honours`: per division the medals granted (name from `unit_medals_l_english.yml`, date, the operation or army) from `units.division[].army_history.unit_medals.history.history_queue` and the field officer's experience (`held_officer.experience`), the division named as the game names it; another country refused; checked on the 1944-12 rig save (ENG: 130 divisions listed); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_f29_division_honours.py::test_f29_view_lists_our_medals_when_and_where_and_officer_experience",
+    "tests/test_f29_division_honours.py::test_f29_another_countrys_divisions_are_refused"
+   ]
   },
   {
    "id": "F30",
@@ -2093,7 +2104,9 @@
     "tests/test_970_party_watch.py::test_970_a_government_change_in_a_major_wakes_with_the_pie",
     "tests/test_970_party_watch.py::test_970_half_the_country_and_an_election_are_notes_for_a_minor",
     "tests/test_970_party_watch.py::test_970_nothing_for_small_moves_the_own_country_or_an_unexpanded_line",
-    "tests/test_970_party_watch.py::test_970_the_parties_view_gives_the_newest_pie_with_its_date_and_next_election"
+    "tests/test_970_party_watch.py::test_970_the_parties_view_gives_the_newest_pie_with_its_date_and_next_election",
+    "tests/test_1007_party_names.py::test_1007_a_government_change_names_italy_not_ita",
+    "tests/test_1007_party_names.py::test_1007_no_name_or_an_unexpanded_name_falls_back_to_the_tag"
    ]
   },
   {
@@ -2629,7 +2642,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: `faction_detail.py` has members, influence, goals and rules (`factions/faction_ping_window.gui faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route found: the save keeps only `faction_theaters={ 0 }` index references on armies (247 on the 1944-12 rig save), no theater definitions or commanders in the faction block; no trigger reads a theater; `common/ai_faction_theaters` is the AI's planning data, more than the window shows; needs a rig save of a faction with theaters set up (`faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2638,7 +2651,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: G45 has resistance per state, not the attacks (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: no trigger or on_action fires on a resistance attack, the save keeps no garrison log (its `log={` blocks are statistics under `country_reports`), and the command DLL reads none; G45 has resistance per state (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   }
  ]
