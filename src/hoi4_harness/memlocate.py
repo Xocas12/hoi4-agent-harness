@@ -38,7 +38,13 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
     p.add_argument("--stop-for", default="")
     p.add_argument("--move-wait", type=float, default=6.0)
     p.add_argument("--lock-wait", type=float, default=180.0)
+    p.add_argument("--slot-tags", default="",
+                   help="the parent's mailbox slot table, comma separated (#1096)")
     args = p.parse_args(argv)
+    if args.slot_tags:
+        from . import modgen
+
+        modgen.use_slot_tags([t for t in args.slot_tags.split(",") if t.strip()])
     out: dict = {"opened": False, "ran": False, "found": [], "rejected": {}, "error": None,
                  "reports": []}
     try:
