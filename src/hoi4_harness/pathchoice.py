@@ -25,9 +25,10 @@ import threading
 from collections import deque
 from dataclasses import asdict, dataclass, field
 
+from . import gencache
 from .adapters.savegame import parse_clausewitz
-from .identifiers import IdentifierIndex, _as_list, _uncommented
-from .loctext import strip_codes
+from .identifiers import IdentifierIndex, _as_list, _parse, _uncommented
+from .loctext import file_keys, strip_codes
 
 AI_GROUP = "RULE_GROUP_AI_BEHAVIOR"
 
@@ -138,7 +139,8 @@ def _playset_key(playset) -> tuple:
 
 
 def _all_localisation(index: IdentifierIndex) -> dict[str, str]:
-    """Every English key of the playset; a later (or ``replace/``) definition wins, as in the game."""
+    """Every English key of the playset; a later (or ``replace/``) definition wins, as in the game.
+    Each file's lines come from the generated-files cache (``loctext.file_keys``, #1005)."""
     key = _playset_key(index.playset)
     with _LOC_LOCK:
         held = _LOC_CACHE.get(key)
@@ -150,10 +152,10 @@ def _all_localisation(index: IdentifierIndex) -> dict[str, str]:
         files.sort(key=lambda p: "replace" in p.parent.parts)
         for path in files:
             replacing = "replace" in path.parent.parts
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            for k, value in re.findall(r'^\s*([\w.]+):\d*\s*"(.*)"', text, flags=re.M):
+            for k, value in file_keys(path):
                 if replacing or k not in found:
                     found[k] = value
+        gencache.flush()
         _LOC_CACHE[key] = (index.playset, found)
         return found
 
@@ -263,7 +265,8 @@ def _focus_blocks(index: IdentifierIndex, tree_ids: set[str]) -> list[dict]:
     wanted_shared: list[str] = []
     for path in index.playset.layered("common/national_focus"):
         try:
-            parsed = parse_clausewitz(_uncommented(path))
+            # #1005: the parse the index made of the same file, from the generated-files cache
+            parsed = _parse(path)
         except Exception:  # noqa: BLE001
             continue
         for block in _as_list(parsed.get("shared_focus")):
