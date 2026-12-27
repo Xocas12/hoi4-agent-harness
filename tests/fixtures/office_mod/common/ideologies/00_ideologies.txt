@@ -1,0 +1,4 @@
+ideologies = {
+	totalist = { types = { totalist_subtype = { } } }
+	paternal_autocrat = { types = { paternal_autocrat_subtype = { } } }
+}

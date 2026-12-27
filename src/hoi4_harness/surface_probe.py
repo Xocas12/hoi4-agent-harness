@@ -849,6 +849,11 @@ def probe_cost(catalog, tag: str, layout: Layout | None = None) -> dict[str, int
 # --- the live op (on demand) ---------------------------------------------------------------------
 
 
+#: The installed op's name: mb_ops names a domain op ``<module>.<name>`` (#1176: the responder
+#: posted the bare "surface_probe", which no install has, so the probe never reached the game).
+OP = "surface_probe.surface_probe"
+
+
 class _ProbeOp:
     """A LiveOp-shaped op with no arguments: it sets the flag ``on_daily_<TAG>`` reads, so the next
     day's tick runs a forced probe. No order kind carries it (the harness posts it)."""

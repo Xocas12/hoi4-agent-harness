@@ -421,6 +421,25 @@ class LiveRules:
             self.save()
             return True
 
+    def hold(self, rid: str, order: dict) -> bool:
+        """Stop posting ``order`` for rule ``rid`` (#1172: the game's guard refused it twice for
+        the same reason). A rule left with no orders is dropped. False: not held here."""
+        from .plan_readback import _order_key
+
+        with self._lock:
+            rule = self.rules.get(rid)
+            if rule is None:
+                return False
+            key = _order_key(order)
+            rest = [o for o in rule.get("do") or [] if not (isinstance(o, dict) and _order_key(o) == key)]
+            if rest:
+                self.rules[rid] = {**rule, "do": rest}
+            else:
+                self.rules.pop(rid)
+                self.state.pop(rid, None)
+            self.save()
+            return True
+
     def drop(self, rid: str) -> str:
         """Drop a rule now: ``held`` (the harness stops judging it), ``launched`` (op 26 was
         queued for the mod's copy) or ``unknown``."""

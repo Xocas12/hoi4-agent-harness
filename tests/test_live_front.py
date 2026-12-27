@@ -106,8 +106,10 @@ def test_real_lines_sov(tmp_path):
     assert front.enemies[0].border and front.enemies[0].divs == 546 and front.enemies[0].surr == 0.0
     assert [f.state for f in front.front] == [214, 567, 572, 573, 583, 590]
     s572 = front.front[2]
+    # #1150: SOV's own state: the enemy in it stands in or next to its provinces, count kept
     assert (s572.controller, s572.own, s572.foe, s572.owner, s572.core, s572.contested) == (
         "SOV", 0, 26, None, None, None)
+    assert s572.foe_basis == "exact"
     # Old-format evt 26/27 lines name a state, not an id: they never touch the map.
     assert dict(front.control) == {} and front.seq == 0 and front.changes_since(0) == []
 

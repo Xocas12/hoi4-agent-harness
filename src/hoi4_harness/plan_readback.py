@@ -202,4 +202,76 @@ def rule_lines(rule: dict, controls: Callable[[int], bool | None] | None = None,
         orders = ", ".join(order_text(o) for o in rule.get("do") or [] if isinstance(o, dict))
         lines.append(_short(f"    delivered live before orders were recorded (may be incomplete): "
                             f"{orders}", 180))
+    for entry in rule.get("refused") or []:
+        if isinstance(entry, dict):
+            state = "HELD, not sent again" if entry.get("held") else "will be tried again"
+            lines.append(f"    refused by the game {entry.get('times', 1)}x (last {entry.get('at', '?')}; "
+                         f"{state}): {order_text(entry)} -- {entry.get('why', '')}")
     return lines
+
+
+#: How many refusals in a row, for the same reason, hold an order of a rule (#1172): it leaves
+#: the rule's orders and is no longer posted. V1-B: ENG's weekly law rules were refused by the
+#: game's guard 17 times, and the planning turn never heard of it.
+REFUSALS_HELD = 2
+REFUSED_KEPT = 12
+REFUSED_WHY_CHARS = 240
+
+
+def _order_key(order: dict) -> str:
+    return json.dumps({"name": order.get("name"), "arguments": order.get("arguments") or {}},
+                      sort_keys=True, default=str)
+
+
+def note_refused(rule: dict, order: dict, why: str, date: str | None) -> bool:
+    """Record in ``rule["refused"]`` that the game's guard refused ``order`` (the planning turn
+    reads the rule). True when that makes REFUSALS_HELD in a row for the same reason: the order
+    is then held, taken out of ``rule["do"]``, and the entry says so and how to try again."""
+    key = _order_key(order)
+    refused = [d for d in rule.get("refused") or [] if isinstance(d, dict)]
+    entry = next((d for d in refused if _order_key(d) == key), None)
+    why = _short(str(why or ""), REFUSED_WHY_CHARS)
+    if entry is None or entry.get("why") != why:
+        refused = [d for d in refused if _order_key(d) != key]
+        entry = {"name": order.get("name"), "arguments": order.get("arguments") or {},
+                 "why": why, "times": 0}
+        refused.append(entry)
+    entry["times"] = int(entry.get("times") or 0) + 1
+    entry["at"] = date or "?"
+    held = entry["times"] >= REFUSALS_HELD
+    if held:
+        entry["held"] = ("not posted again; to try it again, give the order again in this or "
+                         "another rule once its reason no longer holds")
+        rule["do"] = [o for o in rule.get("do") or []
+                      if not (isinstance(o, dict) and _order_key(o) == key)]
+    rule["refused"] = refused[-REFUSED_KEPT:]
+    return held
+
+
+def clear_refused(rule: dict, order: dict) -> None:
+    """The game accepted ``order``: its refusals no longer count (#1172)."""
+    key = _order_key(order)
+    refused = [d for d in rule.get("refused") or [] if isinstance(d, dict) and _order_key(d) != key]
+    if refused:
+        rule["refused"] = refused
+    else:
+        rule.pop("refused", None)
+
+
+def held_text(rules: list) -> str:
+    """The planning prompt's line for the orders held after the game refused them (#1172): an
+    all-LLM game has no chat turn, so the planner must hear it itself. '' for none."""
+    held = []
+    for rule in rules or []:
+        if not isinstance(rule, dict):
+            continue
+        for entry in rule.get("refused") or []:
+            if isinstance(entry, dict) and entry.get("held"):
+                held.append(f"rule {rule.get('id')}: {order_text(entry)} (refused "
+                            f"{entry.get('times', REFUSALS_HELD)}x, last {entry.get('at', '?')}: "
+                            f"{entry.get('why', '')})")
+    if not held:
+        return ""
+    return ("\nHeld, not sent again, because the game refused them twice in a row for the same "
+            "reason (give the order again in a rule to try it once the reason no longer holds): "
+            + "; ".join(held[:REFUSED_KEPT]))

@@ -212,7 +212,8 @@ def test_427_after_a_save_reload_the_responder_posts_surface_probe_once():
     assert not r.probe_after_reload() and posted == []
     state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.6.1|full=0"])     # an earlier save
     assert state.rewound
-    assert r.probe_after_reload() and posted == [("surface_probe", {}, "surface_probe|1936-06-01")]
+    assert r.probe_after_reload()
+    assert posted == [("surface_probe.surface_probe", {}, "surface_probe|1936-06-01")]
     assert not r.probe_after_reload() and len(posted) == 1                # once per reload
     state.feed(["LLMB|v5|surfbegin|tag=FIN|h=x|date=1936.3.1|full=0"])     # reloaded again first
     assert r.probe_after_reload() and len(posted) == 2                    # the flag was lost: again

@@ -1060,7 +1060,7 @@ class Session:
                 if self.arm == "llm" and (self.dir / tag.lower() / start_answers.FILE).exists()}
         try:
             line = start_answers.compile_for_launch(self.mod_dir, dirs, clock=self.clock,
-                                                    sleep=self.sleep)
+                                                    sleep=self.sleep, say=self.out)
             if dirs:
                 self.out(line)
         except Exception as exc:  # noqa: BLE001 - the launch goes ahead with the plan as it was

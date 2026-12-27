@@ -114,6 +114,12 @@ class ControllerBridge:
         picture = {f.state: f for f in state.state_forces if f.state in self.layer.states}
         if not picture:
             raise BridgeError("no state of the front picture is on this map")
+        hidden = sorted(sid for sid, f in picture.items() if f.foe is None)
+        if hidden:
+            # #1150: how many enemies stand there is not visible; the simulator would have to guess
+            # it, and a guess of one or none makes the least known state look weakest
+            raise BridgeError("enemy strength is not visible in state(s) "
+                              + ", ".join(map(str, hidden)) + ": no simulated plan on a guess")
         included = self._neighbour_states(set(picture))
         side_of: dict[int, str] = {}
         for sid in included:

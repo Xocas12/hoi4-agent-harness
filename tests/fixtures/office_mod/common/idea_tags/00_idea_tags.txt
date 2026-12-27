@@ -1,0 +1,36 @@
+idea_categories = {
+	government = {
+		slot = mobilization_laws
+		removal_cost = -1
+	}
+	cabinet = {
+		slot = head_of_government
+		slot = person_of_influence
+		slot = person_of_influence
+		removal_cost = -1
+	}
+	general_staff = {
+		slot = staff_head
+		cost = 150
+		removal_cost = 0
+	}
+	makers = {
+		slot = tank_maker
+		slot = tank_maker
+		cost = 100
+		removal_cost = 0
+	}
+	paid_exit = {
+		slot = treasurer
+		cost = 50
+		removal_cost = 25
+	}
+	secret = {
+		slot = hidden_slot
+		hidden = yes
+	}
+	spirit = {
+		slot = national_spirit
+		type = national_spirit
+	}
+}

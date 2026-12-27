@@ -513,21 +513,37 @@ def _event_scan(index, catalog: Catalog) -> dict[str, frozenset[str]]:
     cached = catalog._tags.get("#events")
     if cached is not None:
         return dict(cached)  # type: ignore[arg-type]
+    from . import gencache
+
     tags = {str(t).upper() for t in getattr(index, "tags", ()) or ()}
     files = source_files(index, "event")
+    known = sorted(tags)
     out: dict[str, frozenset[str]] = {}
     for rel in catalog.files("event"):
         try:
-            text = read_text(files[rel])
+            # #1154: kept by file and by the playset's tags. Every helper's desk ranks its start
+            # questions behind this scan (decisions.Desk._preanswer_candidates), and each process
+            # parsed every event file for it: 13 s of KaiserreduX's 301 files, in every helper
+            found = gencache.of_file("steer_event_tags", files[rel],
+                                     lambda rel=rel: _file_event_tags(files[rel], tags), known, EDGES)
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text, strict=EDGES)
-        for key, a, b in _children(doc, 0, len(text)):
-            if key in EVENT_KINDS and (event := doc.value(a + 1, b, "id")):
-                out[event] = frozenset(m.group(1) for m in _TAG3.finditer(text, a, b)
-                                       if m.group(1) in tags)
+        for event, named in found:
+            out[event] = frozenset(named)
+    gencache.flush()
     catalog._tags["#events"] = tuple(out.items())  # type: ignore[assignment]
     return out
+
+
+def _file_event_tags(path: Path, tags: set[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """``(event id, the tags of ``tags`` its text names)`` for every event of one file, in the
+    file's order (an id the file holds twice is there twice: the later one stands)."""
+    text = read_text(path)
+    doc = _Doc(text, strict=EDGES)
+    return [(event, tuple(sorted({m.group(1) for m in _TAG3.finditer(text, a, b)
+                                  if m.group(1) in tags})))
+            for key, a, b in _children(doc, 0, len(text))
+            if key in EVENT_KINDS and (event := doc.value(a + 1, b, "id"))]
 
 
 def _shared_reach(index, catalog: Catalog, roots: set[str]) -> set[str]:

@@ -27,7 +27,12 @@ def fresh_routes():
     live_routes.refresh()
 
 
-def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
+def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeypatch):
+    # #1164: the office ops exist only with a bound playset that has idea offices; an index an
+    # earlier test left bound (a fixture mod with designer slots) must not decide this table
+    from hoi4_harness import politics_live
+
+    monkeypatch.setattr(politics_live, "_index", lambda: None)
     snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     kinds = sorted(set(tools.kinds(include_refused=True)) | {"agency_branch", "x"})
     now = {}
@@ -60,6 +65,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes):
                      for k in ("wing_order", "fleet_order")})
     # #1075: carried only by the command DLL's intelligence route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in spycmd.ORDERS})
+    # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
+    expected.update({k: ["Hidden", "no live route yet"]
+                     for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that
