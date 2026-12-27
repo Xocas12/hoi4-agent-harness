@@ -73,6 +73,7 @@ PLUGINS: tuple[str, ...] = (
     "trade_treaty",        # Automatic Importing, the naval treaty's members (G54, G56)
     "hq_admiral_alert",    # a naval headquarters without an admiral, the alert (A59)
     "outdated_alert",      # a production line on an outdated design, the alert (A44)
+    "air_idle_alert",      # planes in reserve and idle wings, the alerts (A34, A35)
     "generals_watch",      # generals wounded, ill, captured; the captured generals window (B31)
     "naval_hq",            # the naval headquarters roster and the repair queue (F31, F32)
     "strategic_locations", # the map's strategic locations (D23)
@@ -285,8 +286,10 @@ def load() -> None:
 
 
 def view_descriptions() -> str:
+    from .playset_text import fit
+
     load()
-    return ", ".join(f"{v.name} ({v.description})" for v in VIEWS.values())
+    return ", ".join(f"{v.name} ({fit(v.description)})" for v in VIEWS.values())
 
 
 def notes(line: str, tag: str) -> list[str]:

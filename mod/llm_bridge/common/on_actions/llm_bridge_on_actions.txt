@@ -13,17 +13,15 @@ on_actions = {
 	# below has been in the installed mod since 2026-11-29 and the real game.log of 12-16 (one
 	# session launched from a 1936 save, 4 reloads) holds no LLMB|v5|boot line at all, so either it
 	# does not fire on a load or it fires before the harness countries qualify. Nothing relies on it
-	# alone: llm_bridge_emit_owner_sweep also sweeps once on a save that has never been swept, and
-	# the reader (src/hoi4_harness/live_front.py) keeps a usable map after a reload with no sweep.
+	# alone: the harness asks for one sweep per session through the live channel (owner_sweep, #1169),
+	# and the reader (src/hoi4_harness/live_front.py) keeps a usable map after a reload with no sweep.
 	on_startup = {
 		effect = {
-			# Owner sweep (live front tier): set_global_flag is scope any (documentation/effects_
-			# documentation.md:7087). The next harness state tick prints every state's owner and
-			# controller once and clears the flag (llm_bridge_live.txt, llm_bridge_emit_owner_sweep).
-			# VERIFY LIVE (no console): load a save, let one daily tick pass, then read game.log for a
-			# boot line and one `own` run (ownbegin ... ownend|n=) dated after the load, and only one
-			# however many harness countries tick.
-			set_global_flag = llmb_owner_sweep
+			# Owner sweep (live front tier): not set here. The harness asks once its live channel is
+			# attached (owner_sweep, #1169); setting it here too swept a new game twice.
+			# VERIFY LIVE (no console): load a save, let the channel attach and one daily tick pass,
+			# then read game.log for one `own` run (ownbegin ... ownend|n=) dated after the load, and
+			# only one however many harness countries run.
 			every_country = {
 				limit = { llm_bridge_is_harness = yes }
 				set_variable = { llmb_ai_delegated_armies = 0 }

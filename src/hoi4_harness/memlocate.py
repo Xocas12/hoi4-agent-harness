@@ -37,7 +37,7 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
     p.add_argument("--asking", type=int, default=None)
     p.add_argument("--stop-for", default="")
     p.add_argument("--move-wait", type=float, default=6.0)
-    p.add_argument("--lock-wait", type=float, default=180.0)
+    p.add_argument("--lock-wait", type=float, default=900.0)   # memchannel.LOCK_WAIT_S
     p.add_argument("--slot-tags", default="",
                    help="the parent's mailbox slot table, comma separated (#1096)")
     args = p.parse_args(argv)
