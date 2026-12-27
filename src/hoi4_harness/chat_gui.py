@@ -130,6 +130,8 @@ class ChatModel:
         self.factions = factions or Factions(base / "factions.json")
         self.alert_feed = alerts or AlertFeed(base / "alerts.jsonl")
         self.colours = dict(colours or {})
+        #: connection.Watch for a play-ai session (#1071): which LLM countries have not connected
+        self.connection = None
         #: The names the game shows now, from the responders' reading of the save (playset_names.
         #: CountryNames, beside the chat file): a country under another ideology or a cosmetic tag.
         from .playset_names import LIVE_NAME, CountryNames
@@ -257,6 +259,15 @@ class ChatModel:
 
     def lines(self, channel_id: str) -> list[str]:
         return [self.render(m, channel_id) for m in self.conversation(channel_id)]
+
+    def connection_line(self) -> str | None:
+        """The LLM countries that have not connected yet, in plain words, or None (#1071)."""
+        if self.connection is None:
+            return None
+        try:
+            return self.connection.line(self.name)
+        except Exception:  # noqa: BLE001 - the panel goes on without the line
+            return None
 
     def typing_line(self, channel_id: str) -> str:
         """"SOV is typing..." when a responder is drafting a line this channel will show:
@@ -520,7 +531,8 @@ class ChatWindow:                                               # pragma: no cov
                                  else "This is the country you play.")
             self.text.configure(state="disabled")
             self.text.see("end")
-        self.note.configure(text=self.model.typing_line(self.current) or getattr(self, "_error", ""))
+        self.note.configure(text=self.model.typing_line(self.current) or getattr(self, "_error", "")
+                            or self.model.connection_line() or "")
         self.model.mark_read(self.current)
 
     def send(self) -> None:

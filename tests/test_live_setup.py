@@ -119,8 +119,18 @@ def test_apply_installs_the_mod_enables_it_last_and_sets_text_saves(tmp_path, re
     assert dlc["extra"] == 1                                   # unrelated keys survive
     settings = (user / "settings.txt").read_bytes().decode("utf-8")
     assert settings == SETTINGS.replace("save_as_binary=yes", "save_as_binary=no")   # BOM and CRLF kept
-    assert snapshot(user / "mod" / "llm_bridge") == snapshot(repo_mod / "llm_bridge")
-    assert (user / "mod" / "llm_bridge.mod").read_bytes() == (repo_mod / "llm_bridge.mod").read_bytes()
+    # the installed copy is the repo's, plus the dependencies that load it after the other mods
+    # (#1071: only Expert AI here has a .mod file naming it)
+    installed, want = snapshot(user / "mod" / "llm_bridge"), snapshot(repo_mod / "llm_bridge")
+    assert installed.keys() == want.keys()
+    for key in want:
+        if key == "descriptor.mod":
+            assert ls._same_descriptor(installed[key], want[key])
+        else:
+            assert installed[key] == want[key]
+    descriptor = (user / "mod" / "llm_bridge.mod").read_text(encoding="utf-8")
+    assert ls.without_dependencies(descriptor).rstrip("\n") == 'name="LLM Bridge"'
+    assert 'dependencies={\n\t"Expert AI"\n}' in descriptor
     assert (user / "mod" / "ugc_741805475.mod").exists()       # other mods untouched
 
 

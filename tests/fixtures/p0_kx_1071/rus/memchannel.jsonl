@@ -1,0 +1,9 @@
+{"t": 271340.265, "kind": "state", "tag": "RUS", "state": "waiting", "reason": "no RUS mailbox line in game.log yet: the mod has not made its nodes (the menu, a loading screen, a paused game)", "was": "detached"}
+{"t": 271867.109, "kind": "state", "tag": "RUS", "state": "locating", "reason": "the locate is running", "was": "waiting"}
+{"t": 271950.812, "kind": "state", "tag": "RUS", "state": "backoff", "reason": "no beacon node for slot 341 in the game's memory", "was": "locating"}
+{"t": 271960.828, "kind": "state", "tag": "RUS", "state": "detached", "reason": "retrying after backoff", "was": "backoff"}
+{"t": 271960.828, "kind": "state", "tag": "RUS", "state": "locating", "reason": "the locate is running", "was": "detached"}
+{"t": 272054.0, "kind": "state", "tag": "RUS", "state": "backoff", "reason": "no beacon node for slot 341 in the game's memory", "was": "locating"}
+{"t": 272074.046, "kind": "state", "tag": "RUS", "state": "detached", "reason": "retrying after backoff", "was": "backoff"}
+{"t": 272074.046, "kind": "state", "tag": "RUS", "state": "locating", "reason": "the locate is running", "was": "detached"}
+{"t": 272169.421, "kind": "state", "tag": "RUS", "state": "backoff", "reason": "no beacon node for slot 341 in the game's memory", "was": "locating"}
