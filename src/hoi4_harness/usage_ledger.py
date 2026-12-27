@@ -61,6 +61,7 @@ PROFILE: dict[str, tuple[int, int, float, float]] = {
     "speak": (35_000, 500, 0.80, 0.15),
     "quick": (8_000, 300, 0.50, 0.40),
     "decide": (10_000, 300, 0.60, 0.30),
+    "preanswer": (25_000, 800, 0.60, 0.30),
     "fact_guard": (10_000, 300, 0.80, 0.15),
     "debrief": (30_000, 2_500, 0.0, 0.50),
     "judge": (20_000, 3_000, 0.0, 0.50),
@@ -245,7 +246,8 @@ def _from_ledger(folder: Path) -> list[Line]:
 
 
 #: The roles that run during the game; a ledger with none of them is a run from before the ledger.
-IN_GAME = frozenset({"planner", "goal_review", "chat", "quick", "speak", "decide", "fact_guard"})
+IN_GAME = frozenset({"planner", "goal_review", "chat", "quick", "speak", "decide", "preanswer",
+                     "fact_guard"})
 
 _STARTED = re.compile(r"claude session started \((\w+) (\w+), ([\w.\-]+), pid")
 
@@ -295,8 +297,10 @@ def count_turns(folder: Path) -> tuple[str, dict[str, int], dict[str, str]]:
     # the quick fallback: a row it answered, or a timeout line (usually the same turn)
     turns["quick"] = max(paths.get("quick", 0), out_text.count("quick turn: timed out"))
     turns["speak"] = kinds.get("speak", 0)
-    turns["decide"] = sum(1 for row in _jsonl(folder / "decisions.jsonl")
-                          if row.get("what") in ("answered", "no answer", "answer refused"))
+    asked = [row for row in _jsonl(folder / "decisions.jsonl")
+             if row.get("what") in ("answered", "no answer", "answer refused")]
+    turns["decide"] = sum(1 for row in asked if row.get("lane") != "preanswer")
+    turns["preanswer"] = sum(1 for row in asked if row.get("lane") == "preanswer")
     # one resend per turn that had a fixable refusal (a line held back for its words, not a limit)
     stamps = {round(float(row.get("ts") or row.get("t") or 0)) for row in
               _jsonl(folder / "chat_refused.jsonl")
@@ -309,6 +313,7 @@ def count_turns(folder: Path) -> tuple[str, dict[str, int], dict[str, str]]:
     models.setdefault("fact_guard", models.get("chat", "haiku"))
     models.setdefault("debrief", models.get("planner", "sonnet"))
     models.setdefault("decide", models.get("planner", "sonnet"))
+    models.setdefault("preanswer", models.get("chat", "haiku"))
     return tag, {r: n for r, n in turns.items() if n}, models
 
 
@@ -345,7 +350,7 @@ def report(run: Path, scale: float = 1.0) -> Report:
     if not rep.lines:
         rep.notes.append("no model turns found (no usage.jsonl and no turn in the logs)")
     order = {"planner": 0, "goal_review": 1, "decide": 2, "chat": 3, "quick": 4, "speak": 5,
-             "fact_guard": 6, "debrief": 7, "judge": 8}
+             "fact_guard": 6, "debrief": 7, "judge": 8, "preanswer": 2.5}
     rep.lines.sort(key=lambda line: (line.tag, order.get(line.role, 99), line.model))
     return rep
 

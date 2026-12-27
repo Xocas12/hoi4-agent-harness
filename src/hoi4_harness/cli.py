@@ -1063,19 +1063,28 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         return None                       # every kind is the game's: nothing here runs
     from .responder import _parse_answer, default_session_factory
 
-    session = default_session_factory(args.chat_model, args.plan_model, say, tag=tag,
-                                      role_models=getattr(args, "_role_overrides", None),
-                                      usage=getattr(args, "_usage", None))(
-        "decide", responder._write_system("plan"), tree_dir, {}, None)
+    make = default_session_factory(args.chat_model, args.plan_model, say, tag=tag,
+                                   role_models=getattr(args, "_role_overrides", None),
+                                   usage=getattr(args, "_usage", None))
+    sessions = {"decide": make("decide", responder._write_system("plan"), tree_dir, {}, None)}
+    if settings.get("events", decisions.LLM) == decisions.LLM:
+        # the standing event answers asked in bulk, on the fast model (#915)
+        sessions["preanswer"] = make("preanswer", responder._write_system("plan"), tree_dir, {},
+                                     None)
 
     slots = getattr(args, "_slots", None)
 
-    def ask(prompt: str):
-        with slots.hold("decide") if slots is not None else contextlib.nullcontext():
-            reply = session.ask(prompt, deadline_s=decisions.DEADLINE_S)
-        if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
-            return None
-        return _parse_answer(reply)
+    def asker(role: str):
+        def ask(prompt: str):
+            with slots.hold(role) if slots is not None else contextlib.nullcontext():
+                reply = sessions[role].ask(prompt, deadline_s=decisions.DEADLINE_S)
+            if getattr(reply, "timed_out", False) or getattr(reply, "is_error", False):
+                return None
+            return _parse_answer(reply)
+        return ask
+
+    ask = asker("decide")
+    ask_bulk = asker("preanswer") if "preanswer" in sessions else None
 
     watch = getattr(sight, "watch", None)
     from . import world as W
@@ -1122,7 +1131,10 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     def context() -> str:
         return responder._world_text()
 
-    desk = decisions.Desk(tag, settings, ask=ask, deliver=delivery.deliver,
+    from .home import home_dir
+
+    desk = decisions.Desk(tag, settings, ask=ask, ask_bulk=ask_bulk, deliver=delivery.deliver,
+                          history=home_dir() / decisions.HISTORY_FILE,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],

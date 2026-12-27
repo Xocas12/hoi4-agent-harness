@@ -544,7 +544,7 @@ def default_session_factory(chat_model: str = "haiku", plan_model: str = "sonnet
         # opens in seconds and cannot wander off reading the folder. The chat roles answer
         # without extended thinking: haiku thought 10 to 20 s per call before a one-line reply,
         # and a chat turn makes a call per file it opens (#338).
-        quick = role in ("quick", "decide", "fact_guard")
+        quick = role in ("quick", "decide", "preanswer", "fact_guard")
         # An urgent turn (urgent_lane.py, #761) answers from its prompt and the order tools: no
         # file tools, no extended thinking, a few steps.
         urgent = role == urgent_lane.ROLE

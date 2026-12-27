@@ -212,6 +212,15 @@ def _read(run_dir: Path | None) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
+def _read_json(path: Path | None):
+    if path is None:
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _write(run_dir: Path | None, raw: dict) -> None:
     if run_dir is None:
         return
@@ -250,6 +259,12 @@ def _mark_state(run_dir: Path | None, **fields) -> None:
 
 _DATE = re.compile(r"\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?\]")
 _FOCUS = re.compile(r"LLMB\|v\d+\|focus\|tag=(?P<tag>[A-Z0-9]{3})\|id=(?P<id>[^|\s]+)")
+_LLMB_KIND = re.compile(r"LLMB\|v\d+\|(?P<k>[a-z_]+)\|")
+_LLMB_FIELD = re.compile(r"\|([a-z_]+)=([^|\s]*)")
+_TAG3 = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+#: What each change that asks a batch ahead is called in the question (#915).
+CHANGES = {"war": "a war involving you began", "capitulation": "a country in your wars capitulated",
+           "faction": "your faction changed", "focus": "you completed a focus"}
 
 
 def log_date(line: str) -> str | None:
@@ -314,6 +329,26 @@ FOCUS_COOLING_DAYS = 60
 #: known, and says that the completed focuses are not known.
 FOCUS_PICTURE_DAYS = 31
 EVENTS_PER_QUESTION = 8
+#: Standing answers asked ahead (#915): at speed 5 an event is answered by the game's AI on the
+#: hour it opens, so only an answer that stands before it fires is the LLM's. In the L1 soak and
+#: rehearsal A the LLM's share of the events that fired was 0%: the desk asked after the firing.
+#: Events per bulk question, and the questions asked at the start (the rest come with the
+#: situation's changes and each month).
+PREANSWER_PER_QUESTION = 10
+PREANSWER_START_BATCHES = 3
+#: Game days before the same kind of change (a war, a capitulation, a faction change, a focus
+#: completed) asks another batch.
+PREANSWER_COOLDOWN_DAYS = 30
+#: Characters of one event's view in a bulk question (the full question cuts at 2500).
+PREANSWER_VIEW_CHARS = 1500
+#: The order the bulk questions come in: after every other question (they are ahead of time).
+PREANSWER_PRIORITY = 9
+#: ``{tag: {event id: firings}}``: the events that fired for each country in past runs (#915),
+#: in the harness home (``HOI4_HARNESS_HOME``), shared by every run on this machine.
+HISTORY_FILE = "event_history.json"
+#: The shipped seed (scripts/event_history_seed.py): per country, the event ids and how many of
+#: the earlier games' logs they fired in. Added to the machine's own history.
+SEED_FILE = Path(__file__).resolve().parent / "data" / "event_history_seed.json"
 #: Diplomacy: how many countries are asked about, and the requests from them we answer.
 DIPLO_COUNTRIES = 10
 ANSWERABLE = ("non_aggression_pact", "offer_military_access", "offer_join_faction",
@@ -336,6 +371,8 @@ class Question:
     failed: Callable[[str], None] | None = field(compare=False, default=None)
     #: False: asked with the game running (an answer for an event's next firing, #667).
     hold: bool = field(compare=False, default=True)
+    #: True: asked of the fast bulk lane (``Desk.ask_bulk``, the ``preanswer`` role, #915).
+    bulk: bool = field(compare=False, default=False)
 
 
 def fire_ids(text: str) -> list[str]:
@@ -577,10 +614,18 @@ class Desk:
     def __init__(self, tag: str, settings: dict[str, str], *, ask, deliver, index=None, look=None,
                  focus_state=None, context=None, run_dir: Path | None = None, log=None,
                  clock=time.time, calls_per_hour: int = CALLS_PER_HOUR, others=(), routes=None,
-                 bypassed=None, unavailable=None, standing=None):
+                 bypassed=None, unavailable=None, standing=None, ask_bulk=None,
+                 history: Path | None = None, seed: Path | None = SEED_FILE):
         self.tag = tag.upper()
         self.settings = {k: settings.get(k, LLM) for k in KINDS}
         self.ask_fn, self.deliver_fn = ask, deliver
+        #: the fast lane for the standing event answers asked in bulk (#915); ``ask`` without one
+        self.ask_bulk_fn = ask_bulk or ask
+        #: event_history.json (#915): None keeps it in the run folder
+        self.history_path = (Path(history) if history is not None
+                             else (Path(run_dir) / HISTORY_FILE if run_dir else None))
+        #: the shipped seed of earlier games' events (#915); None: none
+        self.seed_path = Path(seed) if seed is not None else None
         #: clock.ClockHold (#481): the game clock waits while a question is answered, when the
         #: harness owns the clock and the command DLL is attached. None: never touched.
         self.clock_hold = None
@@ -658,6 +703,13 @@ class Desk:
         self._events_day = ""
         #: ``(event id, date)`` of the last firing recorded (#827)
         self._last_firing: tuple[str, str] | None = None
+        #: kind of change -> the game day a bulk question was last asked for it (#915)
+        self._preanswered: dict[str, str] = {}
+        #: firings since event_history.json was last written, and the file as last read (#915)
+        self._fired_now: dict[str, int] = {}
+        self._history_seen: dict[str, int] | None = None
+        #: countries a recent change involved: events naming them rank higher (#915)
+        self._involved: set[str] = set()
         self._restore_events()
 
     def on(self, kind: str) -> bool:
@@ -738,7 +790,8 @@ class Desk:
             if self.focus_state_fn is not None and self.current is None:
                 self._read_running(self._picture())
             self._ask_focus("the game has started")
-        self.month()
+        self.month(first=True)
+        self.preanswer("the game has started", PREANSWER_START_BATCHES)
 
     # --- lines --------------------------------------------------------------------------------
 
@@ -769,6 +822,8 @@ class Desk:
                     m = _FOCUS.search(line)
                     if m and m["tag"] == self.tag:
                         self._focus_line(m["id"])
+                if self.on("events"):
+                    self._situation(line)
             if self.on("events"):
                 self._event_lines(lines)
 
@@ -801,10 +856,14 @@ class Desk:
         self._waiting.clear()
         self._early.clear()
         self.prototype_answered.clear()
+        self._preanswered.clear()
+        self._involved.clear()
         self.record("all", "the log's date went back (a save was loaded): asking again")
         if self.on("focus"):
             self._wait("a save was loaded")
             self._ask_focus("a save was loaded")
+        # the loaded save holds none of this timeline's answers: the standing ones are asked again
+        self.preanswer("a save was loaded", PREANSWER_START_BATCHES)
 
     def _wait(self, why: str) -> None:
         """Hold the slot with no pick, so the game's AI starts nothing before the LLM answers."""
@@ -1068,6 +1127,7 @@ class Desk:
                 continue
             self._last_firing = firing
             fired = True
+            self._fired_now[ident] = self._fired_now.get(ident, 0) + 1
             if catalog is None:
                 catalog = self._event_catalog()
             known = catalog.get(ident)
@@ -1085,6 +1145,7 @@ class Desk:
                 self._post_events({ident: self.every_time[ident]}, "answered every time")
         if fired:
             self._keep_events()
+            self._keep_history()
         if unanswered:
             self.answer_afterwards(unanswered)
         if set(self.windows.expected) - before:
@@ -1243,10 +1304,219 @@ class Desk:
             self.answers.update(chosen)
             self._keep_events()
 
+    # --- standing answers asked ahead (#915) ---------------------------------------------------
+
+    def _history(self) -> dict[str, int]:
+        """event id -> how often it fired for this country in past runs (event_history.json)."""
+        if self._history_seen is None:
+            self._history_seen = {}
+            for raw in (_read_json(self.history_path), _read_json(self.seed_path)):
+                mine = raw.get(self.tag) if isinstance(raw, dict) else None
+                for k, v in (mine.items() if isinstance(mine, dict) else ()):
+                    try:
+                        self._history_seen[str(k)] = self._history_seen.get(str(k), 0) + int(v)
+                    except (TypeError, ValueError):
+                        continue
+        return self._history_seen
+
+    def _keep_history(self) -> None:
+        """Add this run's firings to event_history.json, read again first: every country's
+        responder writes the same file."""
+        if not self._fired_now:
+            return
+        fired, self._fired_now = self._fired_now, {}
+        seen = self._history()
+        for ident, n in fired.items():
+            seen[ident] = seen.get(ident, 0) + n
+        if self.history_path is None:
+            return
+        raw = _read_json(self.history_path)
+        raw = raw if isinstance(raw, dict) else {}
+        mine = raw.get(self.tag) if isinstance(raw.get(self.tag), dict) else {}
+        for ident, n in fired.items():
+            try:
+                mine[ident] = int(mine.get(ident, 0)) + n
+            except (TypeError, ValueError):
+                mine[ident] = n
+        raw[self.tag] = mine
+        try:
+            self.history_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.history_path.with_name(f"{self.history_path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(raw, indent=1, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, self.history_path)
+        except OSError:
+            pass
+
+    def _situation(self, line: str) -> None:
+        """A war, a capitulation or a faction change that involves this country, or a focus it
+        completed: the events it can receive change, so a batch is asked ahead (once per kind of
+        change in PREANSWER_COOLDOWN_DAYS)."""
+        m = _LLMB_KIND.search(line)
+        if not m:
+            return
+        kind, fields = m["k"], dict(_LLMB_FIELD.findall(line[m.end() - 1:]))
+        me = self.tag
+        a, b = fields.get("tag", "").upper(), fields.get("other", "").upper()
+        target = fields.get("target", "").upper()
+        change = None
+        if kind == "evt" and fields.get("kind") in ("1", "21") and me in (a, b):
+            change = "war"
+        elif kind == "declare" and me in (a, target):
+            change = "war"
+        elif kind == "evt" and fields.get("kind") == "2" and a \
+                and (me in (a, b) or a in self._involved):
+            change = "capitulation"
+        elif kind == "diplo" and fields.get("k") in ("faction_join", "faction_create",
+                                                     "faction_leave") and me in (a, b):
+            change = "faction"
+        elif kind == "focus" and a == me:
+            change = "focus"
+        if change is None:
+            return
+        self._involved.update(t for t in (a, b, target) if t and t != me and _TAG3.match(t))
+        day = log_date(line) or self.date
+        last = self._preanswered.get(change)
+        if last and day and 0 <= days_between(last, day) < PREANSWER_COOLDOWN_DAYS:
+            return
+        self._preanswered[change] = day or last or ""
+        self.preanswer(CHANGES[change], 1)
+
+    def _preanswer_candidates(self) -> list[tuple[str, str]]:
+        """``[(event id, why it is listed)]``: the events this country can receive that have no
+        answer and were not asked, the likeliest first. Which: the events of the files the
+        country's rows of the weight table install (steer_patch.tag_rows), as only those can be
+        answered live (none without the table). Likeliest: fired for it in past
+        runs, then naming it, then announced or fired by its focus, then naming a country in a
+        recent change, then able to fire on their own (a trigger, not only fired by another
+        script)."""
+        catalog = self._event_catalog()
+        if not catalog:
+            return []
+        try:
+            from . import steer_patch
+
+            # the files the country's table installs: every steerable event in them is gated,
+            # those naming only other countries too (an event the game sends this country)
+            files = {item.file for item in steer_patch.tag_rows(self.index, self.tag)
+                     if item.kind == "event"}
+            table = steer_patch.build(self.index)
+            ids = {item.parent for item in getattr(table, "items", ())
+                   if item.kind == "event" and item.parent and item.file in files
+                   and item.steerable}
+            named = steer_patch._event_scan(self.index, table)
+        except Exception:  # noqa: BLE001 - no weight table: nothing can be answered live
+            return []
+        history = self._history()
+        expected = self._expected()
+        ranked = []
+        for ident in ids:
+            event = catalog.get(ident)
+            if event is None or event.hidden or len(event.options) < 2:
+                continue
+            if ident in self.answers or ident in self.asked_events or ident in self.every_time \
+                    or ident in self.asked_after:
+                continue
+            tags = named.get(ident, frozenset())
+            fired = history.get(ident, 0)
+            score, whys = 0, []
+            if fired:
+                score += 1000 * min(fired, 50)
+                whys.append(f"fired for you in earlier games ({fired})")
+            if self.tag in tags:
+                score += 300
+                whys.append("its text names your country")
+            if ident in expected:
+                score += 200
+                whys.append(expected[ident])
+            near = sorted(set(tags) & self._involved)
+            if near:
+                score += 100
+                whys.append("names " + ", ".join(near[:3]) + ", in a recent change")
+            if not getattr(event, "triggered_only", True):
+                score += 50
+                whys.append("can fire on its own")
+            ranked.append((-score, ident, "; ".join(whys) or "a news event every country can get"))
+        ranked.sort()
+        return [(ident, why) for _s, ident, why in ranked]
+
+    def preanswer(self, reason: str, batches: int = 1) -> int:
+        """Ask for standing answers ahead of time (#915): ``batches`` bulk questions of the
+        likeliest events not answered yet, on the fast lane, with the game running. The model
+        chooses every option; an event it leaves out is the game's AI's. Returns the questions
+        put."""
+        if not self.on("events") or batches < 1:
+            return 0
+        ranked = self._preanswer_candidates()
+        if not ranked:
+            return 0
+        try:
+            events = self.windows.bind(self.index)
+        except Exception:  # noqa: BLE001
+            events = None
+        put = 0
+        for i in range(batches):
+            batch = dict(ranked[i * PREANSWER_PER_QUESTION:(i + 1) * PREANSWER_PER_QUESTION])
+            if not batch:
+                break
+            self._ask_ahead(batch, reason, events)
+            put += 1
+        self.record("events", f"asked ahead: {put} question{'s' if put != 1 else ''}",
+                    why=reason, candidates=len(ranked))
+        return put
+
+    def _ask_ahead(self, batch: dict[str, str], reason: str, events) -> None:
+        self.asked_events.update(batch)
+        self._keep_events()
+        parts = []
+        for ident, why in batch.items():
+            view = events.view(ident) if events is not None else {}
+            parts.append(f"## {ident} ({why})\n"
+                         + _cut(json.dumps(view, default=str), PREANSWER_VIEW_CHARS))
+        prompt = ("DECISION: events, answered ahead (" + reason + "). At this game speed an event "
+                  "window is answered by the game's AI within the hour it opens, before you could "
+                  "be asked, so these are asked now: events your country can receive, the likeliest "
+                  "first. For each, choose the option you want, by its number. Your answer stands "
+                  "every time the event fires (every_time false: only the next time). Leave an event "
+                  "out to let the game's AI answer it.\n\n" + "\n\n".join(parts)
+                  + "\n\nAnswer with the JSON object {\"answers\": [{\"event\": \"<id>\", "
+                    "\"option\": <n>, \"every_time\": true, \"why\": \"...\"}]}.")
+
+        def handle(answer: dict) -> list:
+            rows = answer.get("answers")
+            if not isinstance(rows, list):
+                raise DecisionError("no answers list")
+            chosen: dict[str, int] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                ident = str(row.get("event") or "")
+                try:
+                    n = int(row.get("option"))
+                except (TypeError, ValueError):
+                    continue
+                if ident in batch and n >= 1:
+                    chosen[ident] = n
+                    if row.get("every_time", True) is not False:
+                        self.every_time[ident] = n
+            if not chosen:
+                raise DecisionError("no usable answer")
+            self._keep_events()
+            # one order per event: an event that cannot go live does not stop the others
+            return [("events", {"name": "answer_events", "arguments": {"events": {k: v}}},
+                     f"answered ahead: {k}: {v}", {k: v}) for k, v in chosen.items()]
+
+        def failed(_why: str) -> None:
+            self.asked_events.difference_update(batch)
+            self._keep_events()
+
+        self._put("events", "events-ahead:" + ",".join(sorted(batch)), prompt, handle, failed,
+                  hold=False, bulk=True, priority=PREANSWER_PRIORITY)
+
     # --- the monthly kinds ----------------------------------------------------------------------
 
-    def month(self) -> None:
-        """A new save (monthly): the standing answers are asked again."""
+    def month(self, first: bool = False) -> None:
+        """A new save (monthly): the standing answers are asked again. ``first``: the call at the
+        start, which asks its own batches ahead (:meth:`begin`)."""
         for route in {id(r): r for r in self.routes.values()}.values():
             retry = getattr(route, "retry", None)       # a command route's orders that had to wait
             if retry is not None:
@@ -1267,6 +1537,8 @@ class Desk:
             self._ask_prototypes()
         if self.on("events"):
             self.expect_events()
+            if not first:
+                self.preanswer("a new month", 1)
 
     def _look(self, name: str, ident: str | None = None):
         if self.look_fn is None:
@@ -1532,14 +1804,15 @@ class Desk:
 
     # --- asking -------------------------------------------------------------------------------
 
-    def _put(self, kind: str, key: str, prompt: str, handle, failed=None, hold: bool = True) -> None:
+    def _put(self, kind: str, key: str, prompt: str, handle, failed=None, hold: bool = True,
+             bulk: bool = False, priority: int | None = None) -> None:
         with self._lock:
             # the newest question for a key replaces a waiting one (it knows more); the old one
             # stays in the heap and is skipped in step (#477 review)
             self._seq += 1
             self._queued[key] = self._seq
-            self._queue.put(Question(PRIORITY[kind], self._seq, kind, key, prompt, handle, failed,
-                                     hold))
+            self._queue.put(Question(PRIORITY[kind] if priority is None else priority, self._seq,
+                                     kind, key, prompt, handle, failed, hold, bulk))
         # The clock stops where the question arises, not when its turn comes (#481). A question
         # the hourly budget keeps waiting does not hold the game meanwhile.
         if hold and self.clock_hold is not None and self._budget_ok():
@@ -1607,25 +1880,27 @@ class Desk:
     def _answer(self, q: Question, prompt: str) -> bool:
         began = self.clock()
         error = ""
+        lane = {"lane": "preanswer"} if q.bulk else {}
         try:
-            answer = self.ask_fn(prompt)
+            answer = (self.ask_bulk_fn if q.bulk else self.ask_fn)(prompt)
         except Exception as exc:  # noqa: BLE001 - a failed call is a failed answer
             answer, error = None, f"{type(exc).__name__}: {exc}"
         took = round(self.clock() - began, 1)
         if answer is None:
             error = error or "no answer (timed out or unreadable)"
-            self.record(q.kind, "no answer", why=error, seconds=took)
+            self.record(q.kind, "no answer", why=error, seconds=took, **lane)
             if q.failed:
                 q.failed(error)
             return True
         try:
             orders = q.handle(answer)
         except DecisionError as exc:
-            self.record(q.kind, "answer refused", why=str(exc), answer=answer, seconds=took)
+            self.record(q.kind, "answer refused", why=str(exc), answer=answer, seconds=took,
+                        **lane)
             if q.failed:
                 q.failed(str(exc))
             return True
-        self.record(q.kind, "answered", answer=answer, seconds=took)
+        self.record(q.kind, "answered", answer=answer, seconds=took, **lane)
         # the log moved on during the call: catch up first, so the pick's day is today's
         # (an old date would make the next lines read as the pick not starting, #477 review)
         seq_before = self._seq
