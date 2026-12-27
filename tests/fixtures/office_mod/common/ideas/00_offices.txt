@@ -1,0 +1,49 @@
+ideas = {
+	mobilization_laws = {
+		law = yes
+		volunteer_only_fx = { cost = 150 }
+	}
+	head_of_government = {
+		GER_chancellor_tot = {
+			allowed = { tag = GER }
+			available = { custom_trigger_tooltip = { tooltip = minister_available always = no } }
+			traits = { head_of_government totalist }
+		}
+		FRA_premier_pau = {
+			allowed = { tag = FRA }
+			available = { always = no }
+			traits = { head_of_government paternal_autocrat }
+		}
+	}
+	staff_head = {
+		GER_staff_new = {
+			allowed = { tag = GER }
+			visible = { FROM = { NOT = { has_country_flag = no_staff } } }
+			available = { has_war = no }
+			traits = { staff_head }
+		}
+		GER_staff_old = {
+			allowed = { tag = GER }
+			allowed_to_remove = { has_country_flag = may_retire }
+			traits = { staff_head }
+		}
+		FRA_staff = {
+			allowed = { tag = FRA }
+			traits = { staff_head }
+		}
+		staff_prev = {
+			allowed = { always = yes }
+			available = { PREV = { has_war = no } }
+		}
+	}
+	tank_maker = {
+		designer = yes
+		GER_tanks_a = { allowed = { tag = GER } cost = 120 }
+		GER_tanks_b = { allowed = { tag = GER } }
+		GER_tanks_c = { allowed = { tag = GER } }
+	}
+	treasurer = {
+		GER_treasurer_a = { allowed = { tag = GER } }
+		GER_treasurer_b = { allowed = { tag = GER } }
+	}
+}

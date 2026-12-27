@@ -1,0 +1,6 @@
+focus_tree = {
+	focus = {
+		id = GER_new_government
+		completion_reward = { add_ideas = { GER_chancellor_tot } }
+	}
+}

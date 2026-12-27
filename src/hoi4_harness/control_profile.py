@@ -110,7 +110,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: "you change laws, hire and fire advisors, take decisions and press buttons"},
        {STEER: ("steer_spending",),
         DECIDE: ("change_law", "hire_advisor", "fire_advisor", "take_decision", "press",
-                 "click_gui_button", "set_occupation_law")},
+                 "click_gui_button", "set_occupation_law", "set_idea_slot", "clear_idea_slot",
+                 "check_office_slot")},
        patch=("decision",)),
     _D("research", "research", (AI, STEER, COMMAND), {
         AI: "the game's AI picks every technology",
