@@ -146,7 +146,8 @@ def mark(alerts: Iterable, rules: Iterable[dict], tag: str, fired: Iterable[str]
         out.append(Answered(alert.kind, alerts_mod.WAKE, alert.tag,
                             f"{alert.text} (your rule{'s' if len(ids) > 1 else ''} "
                             f"{', '.join(ids)} answer{'' if len(ids) > 1 else 's'} this with no "
-                            "turn)", alert.game_date, alert.key, tuple(ids), alert.severity))
+                            "turn)", alert.game_date, alert.key, own=getattr(alert, "own", True),
+                            rules=tuple(ids), was=alert.severity))
     return out
 
 

@@ -1387,6 +1387,24 @@ def _plan_gather(flag, environ, paced: bool) -> float:
     return PACED_GATHER_S if paced else 0.0
 
 
+def _pause_args(parser) -> None:
+    """``--pause`` and its older name ``--clock-hold`` (#854, pausing.py)."""
+    from . import pausing
+
+    parser.add_argument("--pause", dest="pause", choices=pausing.CHOICES, default=None,
+                        help="who may pause the game (docs/control-levels.md, #854). auto (the "
+                             "default): with a person in the game nobody pauses it (no harness "
+                             "hold, no game_clock tool for the LLM); unattended, urgent. off: the "
+                             "harness never holds the clock and the LLM may not pause. urgent: "
+                             "only an urgent alert holds it, for at most --hold-cap seconds and "
+                             "--hold-share of the wall time (docs/speed5.md). own: as urgent, only "
+                             "for an alert about the country itself. all (or pause): every "
+                             "planning turn and desk question; slow: the same at speed 1. Also "
+                             "pause= in --control / HOI4_CONTROL")
+    parser.add_argument("--clock-hold", dest="clock_hold", choices=pausing.CHOICES, default=None,
+                        help="the older name of --pause")
+
+
 def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
     """What a responder holds the game clock with (#481): ``plan`` (the plan job's ClockHold),
     ``desk(mark)`` (the decision desk's), ``tool`` (the model's game_clock) and ``sweep`` (lifts a
@@ -1407,29 +1425,53 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     if game.owner != game_clock.HARNESS:
         say("clock: a person owns it; the harness never pauses the game or changes its speed")
         return none
-    mode = getattr(args, "clock_hold", None) or pace_mod.URGENT_MODE
+    from . import pausing
+
+    # #854: one setting says who may pause: --pause / --clock-hold, the profile's pause=, auto
+    profile = getattr(args, "_profile", None)
+    try:
+        setting = pausing.setting(args, profile)
+    except ValueError as exc:
+        say(f"clock: {exc}; nobody pauses the game")
+        setting = pausing.OFF
+    person_in = bool(person)
+    mode = pausing.hold_mode(setting, person_in)
+    timing = profile.levels.get("timing") if profile is not None else None
+    allow = pausing.tool(setting, person_in, timing)
     name = tag.lower()
+    for line in pausing.describe(setting, timing, person_in):
+        say(f"clock: {line.strip()}")
+
+    def tool():
+        if allow == pausing.TOOL_NONE:
+            return None
+        return game_clock.ClockTool(game, tag, folder, log=say, allow=allow,
+                                    why_not_pause=f"pausing is not yours in this game (pause={setting}"
+                                                  + (f", timing={timing}" if timing else "") + ")")
+
     if mode == "off":
-        say("clock: the harness's; not held (--clock-hold off)")
-        # no hold, but the tool can pause: its pause is still lifted if this process dies
+        say("clock: the harness's; not held" + (" (a person plays: pause=auto holds nothing)"
+                                                if setting == pausing.AUTO else f" (pause={setting})"))
+        # no hold, but the tool may set the speed: anything it leaves is lifted if this process dies
         sweeper = game_clock.ClockHold(game, f"{name}-sweep", folder, log=say)
-        return SimpleNamespace(plan=None, tool=game_clock.ClockTool(game, tag, folder, log=say),
+        return SimpleNamespace(plan=None, tool=tool(),
                                sweep=sweeper.sweep, desk=lambda mark=None: None, game=game, peek=None)
-    if mode == pace_mod.URGENT_MODE:
+    if mode in pace_mod.PACED_MODES:
         # A game that runs at speed 5 (#647): the plan job holds only for an urgent wake, capped
         # and within a budget; the desk never holds. A look under such a hold peeks as under any.
         pace = pace_mod.from_env({pace_mod.CAP_ENV: getattr(args, "hold_cap", None) or
                                   os.environ.get(pace_mod.CAP_ENV, ""),
                                   pace_mod.SHARE_ENV: getattr(args, "hold_share", None) or
                                   os.environ.get(pace_mod.SHARE_ENV, "")})
-        say(f"clock: the harness's; {pace.text()} while {tag} decides")
+        say(f"clock: the harness's; {pace.text()} while {tag} decides"
+            + (" (only an alert about the country itself)" if mode == pace_mod.OWN_MODE else ""))
         game_clock.quick_threads()
-        plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, log=say)
+        plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, scope=mode, log=say)
         # The urgent lane's own hold (#761), on the same budget: an urgent alert no rule answers
         # gets a short turn of its own, beside whatever the plan job is doing.
-        urgent = pace_mod.PacedHold(game, f"{name}-urgent", folder, pace=pace, log=say)
+        urgent = pace_mod.PacedHold(game, f"{name}-urgent", folder, pace=pace, scope=mode, log=say)
         return SimpleNamespace(
-            plan=plan, urgent=urgent, tool=game_clock.ClockTool(game, tag, folder, log=say),
+            plan=plan, urgent=urgent, tool=tool(),
             sweep=plan.sweep,
             game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
             desk=lambda mark=None: None)
@@ -1440,7 +1482,7 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     # A look made while the game is held paused lets it run for the hours it needs (#545).
     peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
     return SimpleNamespace(
-        plan=plan, tool=game_clock.ClockTool(game, tag, folder, log=say), sweep=plan.sweep, game=game,
+        plan=plan, tool=tool(), sweep=plan.sweep, game=game,
         peek=peek,
         desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
                                                     mark=mark))
@@ -1825,13 +1867,29 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                            ("plan_gather", GATHER_ENV), ("plan_gather_war", GATHER_WAR_ENV)):
         if getattr(args, flag, None) is not None:
             os.environ[env_name] = str(getattr(args, flag))        # the responders read it
-    if owner == game_clock.HARNESS and command_dll is not None and args.clock_hold == pace_mod.URGENT_MODE:
-        print(f"The game clock is the harness's: {pace_mod.from_env().text()} while an LLM country "
-              "decides (desk questions and other turns are answered with the game running), and "
-              "the LLM countries may set the speed.")
-    elif owner == game_clock.HARNESS and command_dll is not None and args.clock_hold != "off":
-        print(f"The game clock is the harness's: it is held ({args.clock_hold}) while an LLM country "
-              "decides, and the LLM countries may set the speed.")
+    from . import pausing
+
+    try:
+        pause_setting = pausing.setting(args, profile)
+    except ValueError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return 1
+    hold = pausing.hold_mode(pause_setting, bool(me))
+    allow = pausing.tool(pause_setting, bool(me), profile.levels.get("timing"))
+    llm_clock = {pausing.TOOL_NONE: "the LLM countries have no clock tool",
+                 pausing.TOOL_SPEED: "the LLM countries may set the speed but not pause",
+                 pausing.TOOL_FULL: "the LLM countries may pause and set the speed"}[allow]
+    if owner == game_clock.HARNESS and command_dll is not None and hold in pace_mod.PACED_MODES:
+        print(f"The game clock is the harness's (pause={pause_setting}): {pace_mod.from_env().text()}"
+              + (" about the country itself" if hold == pace_mod.OWN_MODE else "")
+              + " while an LLM country decides (desk questions and other turns are answered with "
+              f"the game running), and {llm_clock}.")
+    elif owner == game_clock.HARNESS and command_dll is not None and hold != "off":
+        print(f"The game clock is the harness's (pause={pause_setting}): it is held ({hold}) while "
+              f"an LLM country decides, and {llm_clock}.")
+    elif owner == game_clock.HARNESS and command_dll is not None:
+        print(f"The game clock is the harness's (pause={pause_setting}): the harness never pauses "
+              f"the game, and {llm_clock}.")
     elif command_dll is not None:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
     from . import role_models as RM
@@ -1850,7 +1908,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    talk=getattr(args, "talk", None) or "normal",
                                    vanilla=bool(getattr(args, "vanilla", False)),
                                    decide=decide, clock_owner=owner, command_dll=command_dll,
-                                   clock_hold=args.clock_hold,
+                                   clock_hold=hold, pause=pause_setting,
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
@@ -1864,18 +1922,27 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
 
 def cmd_control(args: argparse.Namespace) -> int:
     """``control``: the resolved control profile and the AI mod report, read only (#641)."""
+    import dataclasses
+
     from . import control_profile as CP
-    from . import paths
+    from . import paths, pausing
 
     try:
         profile = _control_profile(args)
-    except CP.ControlError as exc:
+        if getattr(args, "pause", None):
+            profile = dataclasses.replace(profile, pause=pausing.word(args.pause))
+    except (CP.ControlError, ValueError) as exc:
         print(f"control: {exc}", file=sys.stderr)
         return 2
     if args.json:
+        timing = profile.levels["timing"]
         print(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                           "unproven": sorted(profile.unproven), "unpaired": profile.unpaired,
-                          "route_words": profile.route_words(), "decide": profile.decide()},
+                          "route_words": profile.route_words(), "decide": profile.decide(),
+                          "pause": profile.pause,
+                          "pausing": {who: {"harness_hold": pausing.hold_mode(profile.pause, person),
+                                            "llm_clock": pausing.tool(profile.pause, person, timing)}
+                                      for who, person in (("no_person", False), ("person", True))}},
                          indent=1))
         return 0
     for line in CP.describe(profile):
@@ -3746,14 +3813,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    play_ai.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="urgent",
-                     help="how a harness-owned clock is held while a country decides: urgent "
-                          "(the default since the 1939-1943 soak passed, docs/speed5.md: only an "
-                          "urgent alert holds it, for at most --hold-cap seconds and --hold-share "
-                          "of the wall time; everything else is answered with the game running), "
-                          "pause (every planning turn and desk question holds it), slow (the "
-                          "same at speed 1) or off")
+    _pause_args(play_ai)
     play_ai.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     play_ai.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
@@ -3855,6 +3915,8 @@ def build_parser() -> argparse.ArgumentParser:
     control_p.add_argument("--user-dir", dest="user_dir", default=None, metavar="PATH",
                            help="the game's user folder whose dlc_load.json names the playset "
                                 "(default: found); only read")
+    control_p.add_argument("--pause", dest="pause", default=None, metavar="MODE",
+                           help="who may pause the game: auto, off, urgent, own, all, slow (#854)")
     control_p.add_argument("--json", action="store_true", help="the profile as JSON")
     control_p.set_defaults(func=cmd_control)
 
@@ -3943,11 +4005,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "harness: nobody is at the clock (the default with --no-person; say it "
                           "for a rehearsal with --me), so the game is held while an LLM country "
                           "decides. Needs --command-dll")
-    baked.add_argument("--clock-hold", dest="clock_hold", choices=("pause", "slow", "urgent", "off"),
-                     default="urgent",
-                     help="how a harness-owned clock is held while a country decides: urgent "
-                          "(the default: only for an urgent wake, capped; docs/speed5.md), pause, "
-                          "slow (speed 1) or off")
+    _pause_args(baked)
     baked.add_argument("--hold-cap", dest="hold_cap", type=float, default=None, metavar="SECONDS",
                      help="with --clock-hold urgent: the longest one hold lasts (20)")
     baked.add_argument("--hold-share", dest="hold_share", type=float, default=None, metavar="FRACTION",
