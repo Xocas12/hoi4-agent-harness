@@ -63,6 +63,7 @@ PLUGINS: tuple[str, ...] = (
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
     "army_cards",          # the army cards live: planning, entrenchment, combat progress (#838)
+    "country_watch",       # energy, invasions landing, trains, mines, production totals (#935)
 )
 
 

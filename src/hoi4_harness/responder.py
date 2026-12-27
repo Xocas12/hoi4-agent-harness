@@ -4065,6 +4065,9 @@ class Responder:
             out += spy_page.detect_lines(lines, self.tag)
             out += dlc_page.detect_lines(lines, self.tag)
             out += topbar_alerts.detect(self, lines, date)      # the alert strip (#832)
+            from . import country_watch
+
+            out += country_watch.detect(self, lines, date)     # energy, invasions, trains (#935)
             from . import event_lines
 
             out += event_lines.detect_lines(

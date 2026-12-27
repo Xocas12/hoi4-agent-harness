@@ -19,17 +19,20 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "landing only after the fact: evt 30 `perception.py:933`",
+   "where": "no human-equivalent route: `has_naval_invasion_against_state` (triggers_documentation.md:4444) sees every planned invasion, while the game shows the ones its intel detects (`INVASION_REPORT_EXPERATION_DAYS`); building it would show the model more than a player. The landing itself is A3",
    "tests": []
   },
   {
    "id": "A3",
    "item": "Dangerous naval invasion (`dangerous_naval_invasion`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: mod `llm_bridge_country_watch.txt` `cwinv` (has_naval_invasion_against_state, activated) daily -> urgent alert with invader and state; INVASION LANDING on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_an_invasion_landing_is_urgent_with_invader_and_state",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A4",
@@ -406,11 +409,14 @@
   {
    "id": "A40",
    "item": "Foreign influence: coup staged, party boosted against us (`external_influences`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "coup only after success (`dlc_page` `coup`)",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`country_watch.py`: `is_target_of_coup` daily -> wake",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "the staging country and party-popularity boosts have no script trigger"
   },
   {
    "id": "A41",
@@ -508,11 +514,14 @@
   {
    "id": "A50",
    "item": "An ally pulls its expeditionaries (`ally_pulling_its_expeditionaries`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "volunteers only",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`country_watch.py`: `received_expeditionary_forces` per sender daily -> wake when a sender's forces are gone",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "no trigger tells a recall under way from forces still present"
   },
   {
    "id": "A51",
@@ -609,11 +618,14 @@
   {
    "id": "A60",
    "item": "Lack of power, energy (`lack_of_power`, Gotterdammerung)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: `energy_ratio` daily -> wake under 100% and when it clears; energy on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_insufficient_energy_wakes_with_the_numbers_and_clears",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A61",
@@ -669,11 +681,14 @@
   {
    "id": "A66",
    "item": "Losing trains (`ALERT_LOSING_TRAINS`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "wake",
+   "status": "covered",
+   "where": "`country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments",
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ]
   },
   {
    "id": "A67",
@@ -856,11 +871,14 @@
   {
    "id": "B16",
    "item": "Division deployed / ship or wing delivered",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "note",
+   "status": "partial",
+   "where": "`country_watch.py`: `num_divisions`, `num_ships` daily -> a note when either rises",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_trains_lost_coup_expeditionaries_recalled_and_deployments"
+   ],
+   "untested": "air wings delivered (num_deployed_planes) are not read"
   },
   {
    "id": "B17",
@@ -1379,11 +1397,14 @@
   {
    "id": "D17",
    "item": "Sea danger, mines, convoy routes",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_watch.py`: `convoy_threat`, `mine_threat` daily on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ],
+   "untested": "per-region danger and convoy routes have no variable"
   },
   {
    "id": "D18",
@@ -1810,11 +1831,14 @@
   {
    "id": "F21",
    "item": "Mines",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "partial",
+   "where": "`country_watch.py`: `has_mined` ours on each enemy's coast and each enemy's on ours, at-least ladders, on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt"
+   ],
+   "untested": "has_mines per region is not read"
   },
   {
    "id": "F22",
@@ -2142,11 +2166,14 @@
   {
    "id": "G28",
    "item": "Energy and coal (Gotterdammerung)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "push",
+   "status": "covered",
+   "where": "`country_watch.py`: `energy_ratio`, `resource@coal`, `resource_produced@coal` daily on the Factories line",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_the_factories_line_carries_the_readings_in_every_prompt",
+    "tests/test_935_country_watch.py::test_935_insufficient_energy_wakes_with_the_numbers_and_clears"
+   ]
   },
   {
    "id": "G29",
@@ -2349,11 +2376,14 @@
   {
    "id": "G48",
    "item": "Statistics: production and losses compared",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`country_watch.py` view `production_totals` (`total_equipment_produced_*`, weekly)",
+   "tests": [
+    "tests/test_935_country_watch.py::test_935_production_totals_view"
+   ],
+   "untested": "other countries' statistics are not read"
   },
   {
    "id": "G49",
