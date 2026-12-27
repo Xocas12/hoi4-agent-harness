@@ -72,6 +72,7 @@ PLUGINS: tuple[str, ...] = (
     "state_facts",         # state category, building slots, demilitarised zones (#939)
     "production_templates",  # production lines no division template uses (#963)
     "focus_stall",         # a focus that stops progressing, live (#964)
+    "steer_make",          # every steer variable made at once, so posts do not move the mailbox (#929)
 )
 
 

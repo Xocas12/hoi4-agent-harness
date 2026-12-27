@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import gencache
 from .event_steer import _Doc, _flat
 from .loctext import strip_codes
 
@@ -62,37 +63,56 @@ def _ideas(index) -> dict[str, Idea]:
     return dict(held[1])
 
 
+def _cut(path) -> tuple[str, _Doc]:
+    """A file's text and its brace structure; a file that cannot be read or cut is skipped."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        return text, _Doc(text, strict=False)
+    except (OSError, ValueError) as exc:
+        raise gencache.Skip(str(path)) from exc
+
+
+def _file_ideas(path) -> list[Idea]:
+    """One ideas file's spirits and laws, in the file's order."""
+    text, doc = _cut(path)
+    found = []
+    for a, b in doc.blocks(0, len(text), "ideas"):
+        for category, ca, cb in _children(doc, a, b):
+            law = doc.value(ca + 1, cb, "law") == "yes"
+            for ident, ia, ib in _children(doc, ca, cb):
+                parts = []
+                for key in EFFECT_BLOCKS:
+                    for x, y in doc.blocks(ia + 1, ib, key):
+                        body = _flat(text[x + 1:y], 900)
+                        if body:
+                            parts.append(f"{key}: {body}")
+                found.append(Idea(ident, category, law, " | ".join(parts)))
+    return found
+
+
+def _file_modifiers(path) -> list[Idea]:
+    """One dynamic modifier file's entries, in the file's order."""
+    text, doc = _cut(path)
+    found = []
+    for ident, a, b in _children(doc, -1, len(text)):
+        lines = _top_lines(text[a + 1:b])
+        lines = [(k, v) for k, v in lines if k not in NOT_MODIFIERS]
+        keys = tuple(k for k, _v in lines)
+        shown = " ".join(f"{k} = {v}" for k, v in lines)
+        found.append(Idea(ident, "dynamic", False, "modifier: " + shown, keys))
+    return found
+
+
 def _read_ideas(ideas, modifiers) -> dict[str, Idea]:
+    """The catalogue of these files; a later file of an id wins, a modifier over an idea. Each
+    file's part is kept in the generated-files cache (#1005): reading the game's 7,389 took
+    about 1.5 s of every responder's first read of a save."""
     out: dict[str, Idea] = {}
-    for path in ideas:
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            doc = _Doc(text, strict=False)
-        except (OSError, ValueError):
-            continue
-        for a, b in doc.blocks(0, len(text), "ideas"):
-            for category, ca, cb in _children(doc, a, b):
-                law = doc.value(ca + 1, cb, "law") == "yes"
-                for ident, ia, ib in _children(doc, ca, cb):
-                    parts = []
-                    for key in EFFECT_BLOCKS:
-                        for x, y in doc.blocks(ia + 1, ib, key):
-                            body = _flat(text[x + 1:y], 900)
-                            if body:
-                                parts.append(f"{key}: {body}")
-                    out[ident] = Idea(ident, category, law, " | ".join(parts))
-    for path in modifiers:
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            doc = _Doc(text, strict=False)
-        except (OSError, ValueError):
-            continue
-        for ident, a, b in _children(doc, -1, len(text)):
-            lines = _top_lines(text[a + 1:b])
-            lines = [(k, v) for k, v in lines if k not in NOT_MODIFIERS]
-            keys = tuple(k for k, _v in lines)
-            shown = " ".join(f"{k} = {v}" for k, v in lines)
-            out[ident] = Idea(ident, "dynamic", False, "modifier: " + shown, keys)
+    for kind, paths, read in (("spirit_ideas", ideas, _file_ideas),
+                              ("spirit_modifiers", modifiers, _file_modifiers)):
+        for found in gencache.of_files(kind, paths, read):
+            for idea in found:
+                out[idea.id] = idea
     return out
 
 

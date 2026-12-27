@@ -1860,7 +1860,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
              "doctrines-unproven": ("doctrines", True), "projects": ("projects", False),
-             "projects-unproven": ("projects", True)}
+             "projects-unproven": ("projects", True), "raids": ("raids", False),
+             "raids-unproven": ("raids", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -1868,7 +1869,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if word in words:
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
-    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects")
+    built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
+                         "raids")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -1934,18 +1936,36 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 + ")")
         built = [k for k in built if k != "doctrines"]     # not a desk kind: no desk route
     if "projects" in built:
-        from . import projectcmd
+        from . import live_routes, projectcmd
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
             command_routes[projectcmd.ORDER] = projectcmd.ProjectRoute(
                 tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
                 unproven=unproven["projects"], log=say)
+            live_routes.carry_by_command([projectcmd.ORDER])
             say("decisions: start_special_project goes through the projects screen's own commands "
                 "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
                              "so nothing is posted until they are, or until --command-route "
                              "names projects-unproven"))
         built = [k for k in built if k != "projects"]      # not a desk kind: no desk route
+    if "raids" in built:
+        from . import live_routes, projects_raids
+
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            route = deskcmd.RaidRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
+                                      index, unproven=unproven["raids"], log=say)
+            for name in deskcmd.RAID_ORDERS:
+                command_routes[name] = route
+            projects_raids.ROUTED.add(tag.upper())
+            live_routes.carry_by_command(deskcmd.RAID_ORDERS)
+            say("decisions: plan_raid, launch_raid and cancel_raid go through the command route "
+                "(the raids screen's own commands; no effect carries a raid, so there is no mod "
+                "route"
+                + ("" if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
+                   "posted until they are, or until --command-route names raids-unproven") + ")")
+        built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
     return decisions.routes_for(delivery.deliver, routes, built)
 
 
@@ -2254,8 +2274,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def cmd_chat_overlay(args: argparse.Namespace) -> int:
     """``chat-overlay``: the chat drawn on the game window (hoi4_harness/chat_overlay.py)."""
-    from .chat_overlay import LINGER_S, run
+    from .chat_overlay import LINGER_S, run, run_stand_in
 
+    if getattr(args, "stand_in", False):
+        return run_stand_in()
     linger = getattr(args, "linger", None)
     return run(args.to, Path(args.chat) if args.chat else None,
                spectate=True if getattr(args, "spectate", False) else None,
@@ -4066,7 +4088,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "the two layouts that are not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
-                          "the mod), fronts "
+                          "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
+                          "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -4262,7 +4286,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "the two layouts that are not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
-                          "the mod), fronts "
+                          "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
+                          "and cancel_raid by command only; raids-unproven posts their layouts "
+                          "as read), fronts "
                           "(#530, docs/front-intent.md: a front_intent move or pull back posts "
                           "unit orders beside its mod steering). Needs --command-dll; without it "
                           "the kind stays on the mod route")
@@ -4482,6 +4508,9 @@ def build_parser() -> argparse.ArgumentParser:
     overlay.add_argument("--linger", type=float, metavar="MIN",
                          help="started by hand: exit when no game window has been there for MIN "
                               "minutes after its game closed (10)")
+    overlay.add_argument("--stand-in", dest="stand_in", action="store_true",
+                         help="test the panel offline: on a stand-in game window with a sample "
+                              "chat in a folder of its own; no game is started")
     overlay.set_defaults(func=cmd_chat_overlay)
 
     cgui = sub.add_parser("chat-gui", help="open the chat window: talk to the LLM countries "

@@ -1,0 +1,4661 @@
+{
+ "doc": "docs/action-coverage.md",
+ "rule": "grade: exact = the same command, or a script effect at the same cost; costlier = an effect at more than a human pays; steer = it only weights the game's AI; none; excluded = not owned DLC or owned by another agent. proof: live = seen in a rig game; static = read from the executable, the route posts only when marked unproven; offline = offline tests only; none. key: a word each listed test file holds (the route's order kind or command class).",
+ "image": {
+  "version": "1.20.2.1",
+  "pe_timestamp": 1797266916,
+  "command_classes": 462
+ },
+ "rows": [
+  {
+   "id": "PR1",
+   "action": "Open a production line",
+   "classes": [
+    "CAddProductionLineCommand",
+    "CAddMassProductionsLineCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute posts CAddProductionLineCommand; add_production_line (mod effect add_equipment_production) is a head start the AI keeps or drops",
+   "where": "prodcmd.py, production.py",
+   "tests": [
+    "tests/test_502_production_commands.py"
+   ],
+   "key": "CAddProductionLineCommand"
+  },
+  {
+   "id": "PR2",
+   "action": "Set the factories on a line",
+   "classes": [
+    "CAddProductionLineFactoriesCommand",
+    "CProductionLineInterfaceFactoriesScaleCommand",
+    "CAddMassFactoryAssignmentCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "where": "prodcmd.py",
+   "tests": [
+    "tests/test_502_production_commands.py"
+   ],
+   "key": "CAddProductionLineFactoriesCommand"
+  },
+  {
+   "id": "PR3",
+   "action": "Change what a line builds (equipment or variant)",
+   "classes": [
+    "CSetProductionLineCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute (CSetProductionLineCommand, confirmed)",
+   "where": "prodcmd.py",
+   "tests": [
+    "tests/test_502_production_commands.py"
+   ],
+   "key": "CSetProductionLineCommand"
+  },
+  {
+   "id": "PR4",
+   "action": "Reorder production lines",
+   "classes": [
+    "CChangeProductionLinePriorityCommand",
+    "CSetProductionLinePriorityCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "where": "prodcmd.py",
+   "tests": [
+    "tests/test_502_production_commands.py"
+   ],
+   "key": "CChangeProductionLinePriorityCommand"
+  },
+  {
+   "id": "PR5",
+   "action": "Remove a production line",
+   "classes": [
+    "CRemoveProductionLineCommand",
+    "CMassRemoveProductionsLineCommand",
+    "CRemoveAllProductionLineCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "where": "prodcmd.py",
+   "tests": [
+    "tests/test_479_cmdchannel.py"
+   ],
+   "key": "CRemoveProductionLineCommand"
+  },
+  {
+   "id": "PR6",
+   "action": "Set a line's amount to produce",
+   "classes": [
+    "CSetProductionLineAmountToProduceCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "production=command: ProductionRoute (confirmed)",
+   "where": "prodcmd.py",
+   "tests": [
+    "tests/test_479_cmdchannel.py"
+   ],
+   "key": "CSetProductionLineAmountToProduceCommand"
+  },
+  {
+   "id": "PR7",
+   "action": "Convert equipment on a line (conversion line)",
+   "classes": [
+    "CSetProductionLineConvertCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "the AI posts it; no layout read, no effect"
+  },
+  {
+   "id": "PR8",
+   "action": "Line placement and a carrier line's air wing composition",
+   "classes": [
+    "CSetProductionLinePlacementCommand",
+    "CSetNavalProductionLineAirWingCompositionCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetProductionLinePlacementCommand"
+  },
+  {
+   "id": "PR9",
+   "action": "Delete stockpiled equipment",
+   "classes": [
+    "CStockpiledEquipmentDeleteCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStockpiledEquipmentDeleteCommand"
+  },
+  {
+   "id": "PR10",
+   "action": "Design an equipment variant (tank, ship, plane designer; the upgrade designer)",
+   "classes": [
+    "CCreateEquipmentVariantCommand",
+    "CUpdateEquipmentVariantCommand"
+   ],
+   "grade": "costlier",
+   "proof": "offline",
+   "route": "design_equipment: the variant effect with the designer's experience charged as an upper bound",
+   "where": "designs.py, baked_effects.py",
+   "tests": [
+    "tests/test_designs.py"
+   ],
+   "key": "design_equipment",
+   "note": "can charge more than the designer asks; no command route"
+  },
+  {
+   "id": "PR11",
+   "action": "Mark a variant obsolete, auto-upgrade, dynamic version",
+   "classes": [
+    "CSetObsoleteEquipmentVariantCommand",
+    "CSetAutoUpgradedEquipmentVariantCommand",
+    "CSetUseDynamicVersionPositioningVariantCommand"
+   ],
+   "grade": "costlier",
+   "proof": "offline",
+   "route": "design_equipment obsolete_older (older variants only, at design time)",
+   "where": "designs.py",
+   "tests": [
+    "tests/test_designs.py"
+   ],
+   "key": "design_equipment",
+   "note": "no route for a standalone obsolete or auto-upgrade toggle"
+  },
+  {
+   "id": "PR12",
+   "action": "Assign an MIO (manufacturer) to a production line",
+   "classes": [
+    "CSetIndustrialManufacturerCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'MIO assignment to a line or research'; the AI posts it"
+  },
+  {
+   "id": "PR13",
+   "action": "Ship refit lines (refit ships to a newer design, their deployment target)",
+   "classes": [
+    "CRemoveShipRefitProductionLineCommand",
+    "CSetShipRefitDeploymentTargetCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "Man the Guns is active here: the game ships it to everybody in integrated_dlc/ (dlc023_man_the_guns, with Together for Victory, Death or Dishonor and Waking the Tiger). No route today: no script effect refits a ship and the harness offers no order (tools.NOT_FAITHFUL 'Refit, repair'); the way in is the command DLL posting the refit line's command. The ship designer itself is PR10"
+  },
+  {
+   "id": "C1",
+   "action": "Queue a state building (factories, infrastructure, air base, AA, radar, refinery, energy)",
+   "classes": [
+    "CAddConstructionCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "queue_construction (add_building_construction: built by civilian factories as queued); construction_target, construction_level_target steer the AI's own queue",
+   "where": "baked_effects.py, live op construction",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "construction_target"
+  },
+  {
+   "id": "C2",
+   "action": "Queue a province building (fort, coastal fort, naval base, supply hub)",
+   "grade": "exact",
+   "proof": "live",
+   "route": "queue_province_building (add_building_construction with province)",
+   "where": "baked_effects.py, live op province_building",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "queue_province_building",
+   "note": "the same CAddConstructionCommand as C1"
+  },
+  {
+   "id": "C3",
+   "action": "Build a railway",
+   "classes": [
+    "CBuildRailwayCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "queue_province_building refuses railways: the path is the screen's; the AI posts it"
+  },
+  {
+   "id": "C4",
+   "action": "Upgrade a railway level",
+   "classes": [
+    "CChangeRailwayConstructionLeveLCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CChangeRailwayConstructionLeveLCommand"
+  },
+  {
+   "id": "C5",
+   "action": "Cancel or remove queued construction",
+   "classes": [
+    "CRemoveConstructionCommand",
+    "CRemoveAllConstructionCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'edit queued construction'"
+  },
+  {
+   "id": "C6",
+   "action": "Remove a building level, replace a building, convert a factory",
+   "classes": [
+    "CRemoveBuildingLevelCommand",
+    "CReplaceBuildingCommand",
+    "CConvertFactoryCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CRemoveBuildingLevelCommand"
+  },
+  {
+   "id": "C7",
+   "action": "Dismantle a special project facility, or stop dismantling",
+   "classes": [
+    "CDismantleFacilityCommand",
+    "CAbortDismantleFacilityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismantleFacilityCommand"
+  },
+  {
+   "id": "R1",
+   "action": "Pick a technology to research (and cancel one)",
+   "classes": [
+    "CSetResearchCommand",
+    "CUnlockResearchCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "steer_research: the AI researches it first when a slot frees",
+   "where": "live op research",
+   "tests": [
+    "tests/test_402_route_registry.py",
+    "tests/test_641_control_profile.py"
+   ],
+   "key": "steer_research",
+   "note": "the largest steer-only lever by use; CSetResearchCommand is the research screen's command"
+  },
+  {
+   "id": "R2",
+   "action": "Choose between exclusive technologies",
+   "classes": [
+    "CSetXORResearchCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetXORResearchCommand"
+  },
+  {
+   "id": "R3",
+   "action": "Take a grand doctrine",
+   "classes": [
+    "NDoctrines::CUnlockGrandDoctrineCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "doctrines=command: DoctrineRoute posts CUnlockGrandDoctrineCommand (unproven=doctrines); the mod's set_doctrine charges the base cost (no reductions: costlier)",
+   "where": "deskcmd.py DoctrineRoute",
+   "tests": [
+    "tests/test_725_focus_doctrine_commands.py"
+   ],
+   "key": "CUnlockGrandDoctrineCommand"
+  },
+  {
+   "id": "R4",
+   "action": "Take a subdoctrine",
+   "classes": [
+    "NDoctrines::CUnlockSubDoctrineCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "as R3, CUnlockSubDoctrineCommand",
+   "where": "deskcmd.py DoctrineRoute",
+   "tests": [
+    "tests/test_725_focus_doctrine_commands.py"
+   ],
+   "key": "CUnlockSubDoctrineCommand"
+  },
+  {
+   "id": "R5",
+   "action": "Unlock faction doctrine sharing",
+   "classes": [
+    "NFactions::CUnlockFolderDoctrineSharingCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "faction_initiative_priority unlock_doctrine_sharing",
+   "where": "faction_detail.py",
+   "tests": [
+    "tests/test_420_faction_live.py"
+   ],
+   "key": "faction_initiative_priority"
+  },
+  {
+   "id": "F1",
+   "action": "Pick a national focus",
+   "classes": [
+    "CSetNationalFocusCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "focus=decide: the pick gate makes the AI take the LLM's pick at the game's cost; focus=command: FocusRoute posts CSetNationalFocusCommand (unproven=focus)",
+   "where": "deskcmd.py FocusRoute, steer_patch.py",
+   "tests": [
+    "tests/test_725_focus_doctrine_commands.py"
+   ],
+   "key": "CSetNationalFocusCommand"
+  },
+  {
+   "id": "F9",
+   "action": "Bypass a focus whose bypass holds",
+   "classes": [
+    "CBypassNationalFocusCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "focus_bypass.py only judges whether a bypass holds"
+  },
+  {
+   "id": "F2",
+   "action": "Cancel the running focus",
+   "classes": [
+    "CDropCurrentNationalFocusCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDropCurrentNationalFocusCommand"
+  },
+  {
+   "id": "F3",
+   "action": "Pick or drop a continuous focus",
+   "classes": [
+    "CSetContinuousFocusCommand",
+    "CDropContinuousFocusCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_patch weight gate on each continuous focus steers the AI to it",
+   "where": "steer_patch.py",
+   "tests": [
+    "tests/test_417_steer_patch.py"
+   ],
+   "key": "steer_patch"
+  },
+  {
+   "id": "F4",
+   "action": "Take a decision",
+   "classes": [
+    "CSelectDecisionCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "take_decision / press: the decision's own conditions, its cost charged, then its effect",
+   "where": "surface_ops.py",
+   "tests": [
+    "tests/test_106_independent_campaign.py",
+    "tests/test_183_repeat_failures.py"
+   ],
+   "key": "take_decision"
+  },
+  {
+   "id": "F5",
+   "action": "Take a targeted decision",
+   "classes": [
+    "CSelectTargetedDecisionCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "take_decision with target",
+   "where": "surface_ops.py",
+   "tests": [
+    "tests/test_106_independent_campaign.py",
+    "tests/test_183_repeat_failures.py"
+   ],
+   "key": "take_decision"
+  },
+  {
+   "id": "F6",
+   "action": "Press a button in a custom window or focus inlay",
+   "classes": [
+    "CExecuteScriptedWindowEffect",
+    "CExecuteButtonCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "press / click_gui_button",
+   "where": "surface_ops.py",
+   "tests": [
+    "tests/test_402_route_registry.py",
+    "tests/test_428_surface_live_wiring.py"
+   ],
+   "key": "click_gui_button"
+  },
+  {
+   "id": "F7",
+   "action": "Answer an event",
+   "classes": [
+    "CSelectEventOptionCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "events=decide: answer_events gate (the AI takes the LLM's option); events=command: EventRoute posts CSelectEventOptionCommand for an event pending in a human slot (unproven=events)",
+   "where": "deskcmd.py EventRoute, event_steer.py",
+   "tests": [
+    "tests/test_502_event_diplomacy_commands.py"
+   ],
+   "key": "answer_events",
+   "note": "an AI-run country's events are answered in the call that fires them, so the gate is the route there"
+  },
+  {
+   "id": "F8",
+   "action": "Send a scripted diplomatic action",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_patch weight gate on scripted_diplomatic_actions steers the AI to it",
+   "where": "steer_patch.py",
+   "tests": [
+    "tests/test_417_steer_patch.py"
+   ],
+   "key": "steer_patch",
+   "note": "CDiplomaticActionCommand with a CScriptedDiplomaticAction"
+  },
+  {
+   "id": "G1",
+   "action": "Change a law (economy, trade, conscription)",
+   "classes": [
+    "CAddIdeaCommand",
+    "CReplaceIdeaCommand",
+    "CRemoveIdeaCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "change_law: allowed and available checked, the law's political power charged",
+   "where": "politics_live.py",
+   "tests": [
+    "tests/test_219_review_run.py",
+    "tests/test_321_dropped_clients.py"
+   ],
+   "key": "change_law"
+  },
+  {
+   "id": "G2",
+   "action": "Hire an advisor, minister, designer or chief",
+   "classes": [
+    "CAddAdvisorCommand",
+    "CReplaceAdvisorCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "hire_advisor: political power charged",
+   "where": "politics_live.py",
+   "tests": [
+    "tests/test_416_politics_live.py"
+   ],
+   "key": "hire_advisor"
+  },
+  {
+   "id": "G3",
+   "action": "Dismiss an advisor",
+   "classes": [
+    "CRemoveAdvisorCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "fire_advisor",
+   "where": "politics_live.py",
+   "tests": [
+    "tests/test_416_politics_live.py"
+   ],
+   "key": "fire_advisor"
+  },
+  {
+   "id": "G4",
+   "action": "Take an army, navy or air spirit for experience",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_spending land_xp army_spirit (and navy, air)",
+   "where": "steering.py",
+   "tests": [
+    "tests/test_183_repeat_failures.py",
+    "tests/test_234_pp_ledger.py"
+   ],
+   "key": "steer_spending",
+   "note": "the same CAddIdeaCommand as G1"
+  },
+  {
+   "id": "G5",
+   "action": "Set occupation law (default, per country, per state)",
+   "classes": [
+    "CSetDefaultCountryOccupationPolicyCommand",
+    "CSetOccupationPolicyCommand",
+    "CSetStateOverrideOccupationPolicyCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "set_occupation_law",
+   "where": "politics_live.py",
+   "tests": [
+    "tests/test_416_politics_live.py"
+   ],
+   "key": "set_occupation_law"
+  },
+  {
+   "id": "G6",
+   "action": "Set garrison templates and priority",
+   "classes": [
+    "CSetCountryGarrisonTemplateCommand",
+    "CSetStateGarrisonTemplateCommand",
+    "CSetMainGarrisonTemplateCommand",
+    "CSetCountryGarrisonPriorityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'Garrison templates'"
+  },
+  {
+   "id": "G7",
+   "action": "Release a country as a puppet or free nation",
+   "classes": [
+    "CReleaseCountryCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CReleaseCountryCommand"
+  },
+  {
+   "id": "G8",
+   "action": "Reinstate a government in exile",
+   "classes": [
+    "CReinstateExileCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CReinstateExileCommand"
+  },
+  {
+   "id": "G9",
+   "action": "Promote a character to leader, give or retire a role",
+   "classes": [
+    "CPromoteToCountryLeaderCommand",
+    "CAddAdvisorRoleToCharacterCommand",
+    "CRetireCharacterCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CPromoteToCountryLeaderCommand"
+  },
+  {
+   "id": "G10",
+   "action": "Recruit a scientist (political power)",
+   "classes": [
+    "CRecruitScientistCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "ai_strategy recruit_scientist exists but no harness order uses it"
+  },
+  {
+   "id": "G11",
+   "action": "Ask a subject for expeditionary forces, or for manpower",
+   "classes": [
+    "CRequestExpeditionariesCommand",
+    "CAmendForeignManpowerActionCommand",
+    "NFactions::CUseFactionMemberManpower"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer request_expeditionary_forces, request_foreign_manpower",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D1",
+   "action": "Improve relations",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer improve_relation",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer",
+   "note": "every send is CDiplomaticActionCommand (D-rows list it once, D3)"
+  },
+  {
+   "id": "D2",
+   "action": "Guarantee independence; revoke a guarantee",
+   "grade": "exact",
+   "proof": "live",
+   "route": "diplomacy_act guarantee; revoke_guarantee (15 political power)",
+   "where": "baked_effects.py, diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "revoke_guarantee"
+  },
+  {
+   "id": "D3",
+   "action": "Offer a non-aggression pact",
+   "classes": [
+    "CDiplomaticActionCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction) (unproven=diplomacy); otherwise diplomacy_steer non_aggression_pact",
+   "where": "deskcmd.py DiplomacyRoute",
+   "tests": [
+    "tests/test_502_event_diplomacy_commands.py"
+   ],
+   "key": "CDiplomaticActionCommand"
+  },
+  {
+   "id": "D4",
+   "action": "Offer military access",
+   "grade": "exact",
+   "proof": "static",
+   "route": "as D3, COfferMilitaryAccessAction (offer_military_access)",
+   "where": "deskcmd.py DiplomacyRoute",
+   "tests": [
+    "tests/test_502_event_diplomacy_commands.py"
+   ],
+   "key": "offer_military_access"
+  },
+  {
+   "id": "D5",
+   "action": "Request military access, docking rights or air base access",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_ai_directive / diplomacy_steer where listed",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D6",
+   "action": "Invite into our faction",
+   "grade": "exact",
+   "proof": "static",
+   "route": "as D3, COfferJoinFactionAction (offer_join_faction)",
+   "where": "deskcmd.py DiplomacyRoute",
+   "tests": [
+    "tests/test_502_event_diplomacy_commands.py"
+   ],
+   "key": "offer_join_faction"
+  },
+  {
+   "id": "D7",
+   "action": "Ask to join a faction",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_ai_directive ally",
+   "where": "modgen.py",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_ai_directive"
+  },
+  {
+   "id": "D8",
+   "action": "Leave a faction",
+   "grade": "exact",
+   "proof": "live",
+   "route": "diplomacy_act leave_faction",
+   "where": "baked_effects.py",
+   "tests": [
+    "tests/test_183_repeat_failures.py",
+    "tests/test_183_unknown_action_hint.py"
+   ],
+   "key": "diplomacy_act"
+  },
+  {
+   "id": "D9",
+   "action": "Remove a member; dismantle the faction",
+   "grade": "exact",
+   "proof": "live",
+   "route": "kick_from_faction, dismantle_faction",
+   "where": "faction_detail.py",
+   "tests": [
+    "tests/test_420_faction_live.py"
+   ],
+   "key": "kick_from_faction"
+  },
+  {
+   "id": "D10",
+   "action": "Call allies to war",
+   "grade": "none",
+   "proof": "none",
+   "note": "no order names the call; the AI decides when to call. CDiplomaticActionCommand with a CCallAllyAction (D3 carries the class); the way in is DiplomacyRoute"
+  },
+  {
+   "id": "D11",
+   "action": "Embargo a country, or lift it",
+   "grade": "exact",
+   "proof": "live",
+   "route": "trade_embargo (100 political power scaled, the threshold held)",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "trade_embargo"
+  },
+  {
+   "id": "D12",
+   "action": "Send lend-lease",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_ai_directive lend_lease",
+   "where": "modgen.py",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_ai_directive"
+  },
+  {
+   "id": "D13",
+   "action": "Request lend-lease, amend incoming lend-lease",
+   "classes": [
+    "CAmendIncomingLendLeaseActionCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'Requesting lend-lease'"
+  },
+  {
+   "id": "D14",
+   "action": "Send volunteers; recall them",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_ai_directive volunteers (send); recall_volunteers is exact",
+   "where": "modgen.py, diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "recall_volunteers"
+  },
+  {
+   "id": "D15",
+   "action": "Send or return an expeditionary force",
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL"
+  },
+  {
+   "id": "D16",
+   "action": "Request a licence, cancel one, grant one",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer request_licensed_production; grant_license leans the answer",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D17",
+   "action": "Send an attache; recall it",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer send_attache; recall_attache is exact",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D18",
+   "action": "Justify a war goal",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer generate_wargoal, set_ai_directive prepare_war",
+   "where": "diplo_live.py, modgen.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer",
+   "note": "create_wargoal would skip the justification time: refused"
+  },
+  {
+   "id": "D19",
+   "action": "Declare war",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_ai_directive declare_war",
+   "where": "modgen.py",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_ai_directive"
+  },
+  {
+   "id": "D20",
+   "action": "Boost party popularity, stage a coup",
+   "grade": "none",
+   "proof": "none",
+   "note": "no steer listed for these two actions"
+  },
+  {
+   "id": "D21",
+   "action": "Ask for or give control of a state",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer ask_for_state_control, give_state_control",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D22",
+   "action": "Raise our autonomy, reduce a subject's",
+   "classes": [
+    "CPromoteAutonomyCommand",
+    "CRemoveAutonomyCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer increase_autonomy, reduce_autonomy",
+   "where": "diplo_live.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer"
+  },
+  {
+   "id": "D23",
+   "action": "Transfer spymaster or an agency head to an ally",
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL"
+  },
+  {
+   "id": "D24",
+   "action": "Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace)",
+   "classes": [
+    "CIncomingDiplomaticActionActingCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "diplomacy_steer accept / refuse; accept_requests, refuse_requests (diplo_action_acceptance +300 / -1000)",
+   "where": "diplo_live.py, modgen.py",
+   "tests": [
+    "tests/test_418_diplo_live.py"
+   ],
+   "key": "diplomacy_steer",
+   "note": "owner priority 2: the AI answers in its foreign minister update (CAIForeignMinister +0x68 -> 0x1387a20)"
+  },
+  {
+   "id": "D25",
+   "action": "Naval blockade (Battle for the Bosporus action)",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "naval_blockade (at launch, not live)",
+   "where": "air_navy.py",
+   "tests": [
+    "tests/test_349_staging_refusals.py",
+    "tests/test_403_sector_posture.py"
+   ],
+   "key": "naval_blockade"
+  },
+  {
+   "id": "D26",
+   "action": "Peace conference bids and turns",
+   "classes": [
+    "CEndTurnPeaceConferenceCommand",
+    "CPassPeaceConferenceCommand",
+    "CDonePeaceConferenceCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "peace_aims: the AI bids for the LLM's aims at the conference's price",
+   "where": "peace.py",
+   "tests": [
+    "tests/test_349_staging_refusals.py",
+    "tests/test_394_peace_surrender.py"
+   ],
+   "key": "peace_aims"
+  },
+  {
+   "id": "D27",
+   "action": "Offer or accept peace (surrender)",
+   "grade": "steer",
+   "proof": "offline",
+   "route": "accept_surrender / refuse_surrender directives",
+   "where": "modgen.py",
+   "tests": [
+    "tests/test_394_peace_surrender.py"
+   ],
+   "key": "accept_surrender"
+  },
+  {
+   "id": "D28",
+   "action": "Create a faction",
+   "classes": [
+    "CCreateFactionCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CCreateFactionCommand"
+  },
+  {
+   "id": "D29",
+   "action": "Add a faction goal",
+   "classes": [
+    "NFactions::CAddFactionGoalCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "add_faction_goal",
+   "where": "faction_detail.py",
+   "tests": [
+    "tests/test_420_faction_live.py"
+   ],
+   "key": "add_faction_goal"
+  },
+  {
+   "id": "D30",
+   "action": "Change a faction rule",
+   "classes": [
+    "NFactions::CSetFactionRuleCommand",
+    "NFactions::CEraseFactionRuleCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_faction_rule (the AI pays 1 initiative)",
+   "where": "faction_detail.py",
+   "tests": [
+    "tests/test_420_faction_live.py"
+   ],
+   "key": "set_faction_rule"
+  },
+  {
+   "id": "D31",
+   "action": "Faction programs, upgrades and research",
+   "classes": [
+    "NFactions::CAddFactionProgramCommand",
+    "NFactions::CRemoveFactionProgramCommand",
+    "NFactions::CSetFactionUpgradeCommand",
+    "NFactions::CFactionAttachScientistCommand",
+    "NFactions::CFactionUnattachScientistCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "faction_initiative_priority program",
+   "where": "faction_detail.py",
+   "tests": [
+    "tests/test_420_faction_live.py"
+   ],
+   "key": "faction_initiative_priority"
+  },
+  {
+   "id": "D32",
+   "action": "Faction theaters and the faction commander",
+   "classes": [
+    "NFactions::CCreateFactionTheater",
+    "NFactions::CModifyFactionTheater",
+    "NFactions::CClearFactionTheater",
+    "NFactions::CFactionSetCommanderCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CCreateFactionTheater"
+  },
+  {
+   "id": "D33",
+   "action": "Faction intelligence advisor slots",
+   "classes": [
+    "NFactions::CUpdateIntelligenceAdvisorSlotCommand",
+    "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+  },
+  {
+   "id": "D34",
+   "action": "Set automatic responses: always accept or decline one kind of foreign request, or all of them",
+   "classes": [
+    "CSetAutoDiplomaticResponseCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "the diplomacy screen's Auto Responses (DIPLOMACY_CLICK_TO_AUTO_ACCEPT / _DECLINE / _ALL, countrydiplomacyview.gui). The command's Execute (0x11917a0) writes the country's map of responses by action type (diplomacy data +0x360 via 0xdaf520; saved under token 0x4bc7); where the answer reads it, and whether it applies to a country the AI runs, is not yet found. No route today; it is the human's own standing answer, per kind and not per sender, and a candidate for answering a person's requests (#1028, #1042)"
+  },
+  {
+   "id": "T1",
+   "action": "Trade for resources",
+   "classes": [
+    "CCreateTradeCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "trade law is G1"
+  },
+  {
+   "id": "T2",
+   "action": "Auto-import settings",
+   "classes": [
+    "CSetAutoImportAcceptedShortageCommand",
+    "CSetAutoImportBudgetCommand",
+    "CSetAutoImportEnabledCommand",
+    "CSetAutoImportFuelToppingCommand",
+    "CSetAutoImportPrioritizeFuelCommand",
+    "CSetAutoImportPriorityCommand",
+    "CRunAutoImportCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetAutoImportAcceptedShortageCommand"
+  },
+  {
+   "id": "T3",
+   "action": "Buy and sell on the international market",
+   "classes": [
+    "NInternationalMarket::CMarketStockpileEquipmentTransferCommand",
+    "NInternationalMarket::CMarketStockpileClearCommand",
+    "NInternationalMarket::COverrideMarketEquipmentPriceLevelsCommand",
+    "NInternationalMarket::CSetMarketRequestAutomationOptionsCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_market",
+   "where": "steering.py",
+   "tests": [
+    "tests/test_349_routes.py"
+   ],
+   "key": "steer_market"
+  },
+  {
+   "id": "A1",
+   "action": "Create a division template",
+   "classes": [
+    "CCreateDivisionTemplateCommand"
+   ],
+   "grade": "exact",
+   "proof": "offline",
+   "route": "design_division_template (creating is free, as in the designer)",
+   "where": "baked_effects.py",
+   "tests": [
+    "tests/test_349_tool_text.py"
+   ],
+   "key": "design_division_template",
+   "note": "hidden while the live channel is on (list arguments)"
+  },
+  {
+   "id": "A2",
+   "action": "Edit a division template",
+   "classes": [
+    "CUpdateDivisionTemplateCommand"
+   ],
+   "grade": "costlier",
+   "proof": "offline",
+   "route": "edit_template: add only, the designer's experience as an upper bound",
+   "where": "baked_effects.py",
+   "tests": [
+    "tests/test_designs.py"
+   ],
+   "key": "edit_template",
+   "note": "removing or swapping battalions has no route"
+  },
+  {
+   "id": "A3",
+   "action": "Delete, obsolete or reorder templates",
+   "classes": [
+    "CRemoveDivisionTemplateCommand",
+    "CSetObsoleteDivisionTemplateCommand",
+    "CReorderTemplateListCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CRemoveDivisionTemplateCommand"
+  },
+  {
+   "id": "A4",
+   "action": "Train divisions (deployment lines)",
+   "classes": [
+    "CCreateConveyorCommand",
+    "CCreateConveyorExtendedCommand",
+    "CAddConveyorLineCommand",
+    "CDeployConveyorCommand",
+    "CDeployConveyorLineCommand",
+    "CRemoveConveyorCommand",
+    "CRemoveConveyorLineCommand",
+    "CCollapseConveyorCommand",
+    "CChangeConveyorPositionCommand",
+    "CChangeConveyorTemplateCommand",
+    "CSetConveyorGroupCommand",
+    "CSetConveyorLocationCommand",
+    "CSetConveyorPriorityCommand",
+    "CSetConveyorSeriesCommand",
+    "CSetQuickDeployPreferenceCommand",
+    "CToggleStrategicDeploymentCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_army build, divisions, roles",
+   "where": "steering.py",
+   "tests": [
+    "tests/test_570_production_ledger.py",
+    "tests/test_635_less_hints.py"
+   ],
+   "key": "steer_army",
+   "note": "mapped by name: the 'conveyor' family is the deployment queue (not read further)"
+  },
+  {
+   "id": "A18",
+   "action": "Change a division's template",
+   "classes": [
+    "CSetArmyTemplateCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "the AI posts it"
+  },
+  {
+   "id": "A5",
+   "action": "Disband a division",
+   "classes": [
+    "CDeleteUnitCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDeleteUnitCommand"
+  },
+  {
+   "id": "A6",
+   "action": "Armies, army groups, theaters: create, assign, merge, split",
+   "classes": [
+    "CArmyGroupCommand",
+    "COrderGroupCommand",
+    "CAssignToArmyGroupCommand",
+    "CRemoveFromArmyGroupCommand",
+    "CMergeArmiesCommand",
+    "COrderMembersFairSplitCommand",
+    "CAutoMergeOrdersCommand",
+    "CMoveArmiesInTheaterCommand",
+    "CAssignToTheaterGroupCommand",
+    "CDisbandTheaterGroupCommand",
+    "CMoveArmyGroupInTheaterCommand",
+    "CReorderTheatersCommand",
+    "CAssignArmyToArmyGroupFront",
+    "CDeleteOrderGroupCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "micro=command: ordergroup.py (COrderGroupCommand, class tests), orderassign.py (COrderAssignCommand)",
+   "where": "ordergroup.py, orderassign.py",
+   "tests": [
+    "tests/test_528_unit_commands.py",
+    "tests/test_537_order_group_guarded.py"
+   ],
+   "key": "COrderGroupCommand",
+   "note": "only creating a group and putting divisions in it are built",
+   "owner": "micro"
+  },
+  {
+   "id": "A7",
+   "action": "Assign a general or field marshal",
+   "classes": [
+    "CSetArmyLeaderCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetArmyLeaderCommand"
+  },
+  {
+   "id": "A8",
+   "action": "A general's preferred tactic",
+   "classes": [
+    "CSetArmyLeaderPreferredTacticCommand",
+    "CSetPreferredTacticCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'Preferred tactic'"
+  },
+  {
+   "id": "A9",
+   "action": "Leader traits, promotion, new leaders",
+   "classes": [
+    "CLearnTraitCommand",
+    "CPromoteUnitLeaderCommand",
+    "CCreateUnitLeaderCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CLearnTraitCommand"
+  },
+  {
+   "id": "A10",
+   "action": "Division medals and field officers",
+   "classes": [
+    "CGiveMedalCommand",
+    "CUpgradeDivisionOfficerCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CGiveMedalCommand"
+  },
+  {
+   "id": "A11",
+   "action": "Deploy or withdraw an army HQ",
+   "classes": [
+    "CDeployArmyHqCommand",
+    "CWithdrawArmyHqCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDeployArmyHqCommand"
+  },
+  {
+   "id": "A12",
+   "action": "Reinforcement and upgrade priority",
+   "classes": [
+    "CSetCountryReinforcementPriorityCommand",
+    "CSetCountryUpgradePriorityCommand",
+    "CSetArmyToConsolidateForUnit",
+    "CSetSupplyReinforcementPriorityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetCountryReinforcementPriorityCommand"
+  },
+  {
+   "id": "A13",
+   "action": "Army deception (fake template)",
+   "classes": [
+    "CSetArmyFakeTemplateCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetArmyFakeTemplateCommand"
+  },
+  {
+   "id": "A14",
+   "action": "Use a general's ability",
+   "classes": [
+    "CTriggerAbilityCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "ability weights (steer_patch kind ability, fronts)",
+   "where": "steer_patch.py",
+   "tests": [
+    "tests/test_349_mod_static.py",
+    "tests/test_402_route_registry.py"
+   ],
+   "key": "steer_patch"
+  },
+  {
+   "id": "A15",
+   "action": "Exercises (army training)",
+   "classes": [
+    "COrderSetTrainingCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'exercises'"
+  },
+  {
+   "id": "A16",
+   "action": "Army motorization, cohesion, execution style, leader proximity",
+   "classes": [
+    "CSetOrderGroupMotorizationCommand",
+    "CSetOrderGroupCohesionTypeCommand",
+    "CSetOrderGroupExecutionTypeCommand",
+    "CSetOrderGroupLeaderProximityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "CSetOrderGroupExecutionTypeCommand has a static layout, no route; NOT_FAITHFUL 'Army motorization button'"
+  },
+  {
+   "id": "A17",
+   "action": "Railway guns",
+   "classes": [
+    "CAssignRailwayGunToOrdersGroup",
+    "CUnassignRailwayGunFromOrdersGroup",
+    "CRailwayGunManualOrderCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAssignRailwayGunToOrdersGroup"
+  },
+  {
+   "id": "B1",
+   "action": "Draw a front line",
+   "classes": [
+    "COrderNewFrontCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_front_order, front_intent, set_ai_posture",
+   "where": "front_orders.py, front_intent.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order"
+  },
+  {
+   "id": "B2",
+   "action": "Draw an offensive arrow",
+   "classes": [
+    "COrderSetPathCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_front_order push/attack/exploit",
+   "where": "front_orders.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order"
+  },
+  {
+   "id": "B3",
+   "action": "Draw a fallback line",
+   "classes": [
+    "COrderNewFallbackCommand",
+    "COrderReplaceFallbackCommands",
+    "CSetSelectedArmyGroupFallback"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_front_order hold / front_intent pull back",
+   "where": "front_orders.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order"
+  },
+  {
+   "id": "B4",
+   "action": "Execute or stop a plan",
+   "classes": [
+    "COrderExecuteCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_front_order hold switches the attack off",
+   "where": "front_orders.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order",
+   "note": "COrderExecuteCommand has a static layout, unused"
+  },
+  {
+   "id": "B5",
+   "action": "Delete, edit, connect and split plans",
+   "classes": [
+    "COrderDeleteCommand",
+    "COrderDeleteAllCommand",
+    "COrderReshapeCommand",
+    "COrderConnectCommand",
+    "COrderReconnectCommand",
+    "COrderInsertFrontCommand",
+    "COrderChildFrontRatioCommand",
+    "COrderDeleteChildFront",
+    "COrderReorderChildFrontCommand",
+    "COrderBlockSectionsCommand",
+    "COrderEditRootCommand",
+    "COrderNewRootCommand",
+    "COrderMergeRootsCommand",
+    "COrderRemoveRootCommands",
+    "COrderReplaceRootCommands",
+    "COrderAddNewCompletePlanCommand",
+    "COrderSetCollapseCommand",
+    "CSetOrdersLinkCommand",
+    "CSetPendingReassignTargetCommand",
+    "COrderUnassignCommand",
+    "COrderAssignCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "the AI draws and edits its plans; set_front_order weights them",
+   "where": "front_orders.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order",
+   "note": "COrderAssign/Unassign are micro's (A6)"
+  },
+  {
+   "id": "B6",
+   "action": "Naval invasion plan",
+   "classes": [
+    "CAddNavalInvasionTargetCommand",
+    "COrderSetInvasionSourceCommand",
+    "CRemoveNavalInvasionTargetCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_front_order invade, naval_invasion_priority, invasion_sea_control",
+   "where": "front_orders.py, air_navy.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order"
+  },
+  {
+   "id": "B7",
+   "action": "Paradrop plan",
+   "classes": [
+    "COrderSetParadropSourceCommand",
+    "COrderSetParadropTargetCommand",
+    "COrderDeleteAirborneNavalCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'paradrop targets'"
+  },
+  {
+   "id": "B8",
+   "action": "Area defense orders",
+   "classes": [
+    "CCreateAreaDefenseCommand",
+    "CEditAreaDefenseStateCommand",
+    "CSetAreaDefenseSettingCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "set_front_order reserve / hold in a state",
+   "where": "front_orders.py",
+   "tests": [
+    "tests/test_530_front_intent.py"
+   ],
+   "key": "set_front_order"
+  },
+  {
+   "id": "U1",
+   "action": "Move divisions",
+   "classes": [
+    "CMoveCommand",
+    "CMassMoveCommand",
+    "CMassCancelMovementCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "micro=command: front intent moves post CMoveCommand",
+   "where": "micro/",
+   "tests": [
+    "tests/test_528_unit_commands.py"
+   ],
+   "key": "CMoveCommand",
+   "owner": "micro"
+  },
+  {
+   "id": "U2",
+   "action": "Strategic redeployment",
+   "classes": [
+    "CStrategicRedeploymentCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "micro=command",
+   "where": "micro/",
+   "tests": [
+    "tests/test_528_unit_commands.py"
+   ],
+   "key": "CStrategicRedeploymentCommand",
+   "owner": "micro"
+  },
+  {
+   "id": "U3",
+   "action": "Attack and support attack",
+   "classes": [
+    "CSupportAttackCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "micro=command (static layout)",
+   "where": "micro/",
+   "tests": [
+    "tests/test_528_unit_commands.py"
+   ],
+   "key": "CSupportAttackCommand",
+   "owner": "micro"
+  },
+  {
+   "id": "U4",
+   "action": "Cancel a move, stop a retreat",
+   "classes": [
+    "CCancelMovementCommand",
+    "CCancelRunningAwayCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "micro=command (CCancelMovementCommand static)",
+   "where": "micro/",
+   "tests": [
+    "tests/test_528_unit_commands.py"
+   ],
+   "key": "CCancelMovementCommand",
+   "owner": "micro"
+  },
+  {
+   "id": "U5",
+   "action": "Naval transport of land units",
+   "classes": [
+    "CTransportUnitCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CTransportUnitCommand",
+   "owner": "micro"
+  },
+  {
+   "id": "N1",
+   "action": "A fleet's mission, regions and target",
+   "classes": [
+    "CNavalMissionSetTypeCommand",
+    "CNavalMissionSetRegionsCommand",
+    "CNavalMissionAddRegionCommand",
+    "CNavalMissionRemoveRegionCommand",
+    "CNavalMissionSetTargetCommand",
+    "CNavalMissionMoveCommand",
+    "CNavalMissionMassMoveCommand",
+    "CNavalMoveCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_region_order, naval_mission_priority, steer_navy, coast_defense, navy_reflex",
+   "where": "air_navy.py",
+   "tests": [
+    "tests/test_349_review.py",
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_region_order",
+   "note": "steer-only lever in the owner's next priority"
+  },
+  {
+   "id": "N2",
+   "action": "Create, merge, split and reorganise fleets and task forces",
+   "classes": [
+    "CCreateFleetCommand",
+    "CMergeNaviesCommand",
+    "CReorganizeShipsCommand",
+    "CMoveShipsCommand",
+    "CNavyDetachShipsAndMergeCommand",
+    "CRestructureShipsToTaskforceCompositions",
+    "CSetFleetCommand",
+    "CSetTaskForceCompositionRequirementsCommand",
+    "CSetTaskForcesCompositionRequirementsCommand",
+    "CSetTaskForceAutoReinforcementCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'creating or merging task forces'"
+  },
+  {
+   "id": "N3",
+   "action": "Repair and refit ships, the repair queue",
+   "classes": [
+    "CNavyRepairNowCommand",
+    "CNavyRepairModeCommand",
+    "CNavyDetachShipsAndRepairCommand",
+    "CNavyDetachShipsAndRefitCommand",
+    "CNavyCancelRepairCommand",
+    "CNavyCancelRefitCommand",
+    "CSetRepairOrderCommand",
+    "CAddToOrRemoveShipFromNavalRepairQueue",
+    "CReorderNavalRepairQueue",
+    "CSwitchNavalRepairDockyard",
+    "CChangeNavalBaseRepairPriorityCommand",
+    "CSetNavalBaseDisabledForRepairsStateCommand",
+    "CSetMaxAllowedRepairDockyards",
+    "CSetMaxAllowedRepairFactoriesCommand",
+    "CClearRepairPinsCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'Refit, repair'"
+  },
+  {
+   "id": "N4",
+   "action": "Engagement level, disengage, cancel activity",
+   "classes": [
+    "CSetNavyEngagementCommand",
+    "CDisengageFromNavalCombatCommand",
+    "CNavyCancelActivityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetNavyEngagementCommand"
+  },
+  {
+   "id": "N5",
+   "action": "A fleet's home base",
+   "classes": [
+    "CSetFleetHomeBaseCommand",
+    "CAutomateHomebaseForFleetCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_region_order home_base",
+   "where": "air_navy.py",
+   "tests": [
+    "tests/test_349_review.py",
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_region_order"
+  },
+  {
+   "id": "N6",
+   "action": "Admirals and naval headquarters",
+   "classes": [
+    "CSetFleetLeaderCommand",
+    "CAssignAdmiralToNavyHeadquarter",
+    "CRemoveAdmiralFromNavyHeadquarter",
+    "CSetNavyTheaterGroupForCommand",
+    "CSetNavyTheaterGroupImportantCommand",
+    "CReorderNavyTheaterGroupCommand",
+    "CSetTheaterGroupPriorityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetFleetLeaderCommand"
+  },
+  {
+   "id": "N7",
+   "action": "Reserve fleet, pride of the fleet, carrier stance, replenishment",
+   "classes": [
+    "CSetAsReserveFleetCommand",
+    "CSetPrideOfTheFleetCommand",
+    "CSetCarrierDefensiveStance",
+    "CSetCarrierStickyMissionAreaCommand",
+    "CNavySetUnderwayReplenishmentCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetAsReserveFleetCommand"
+  },
+  {
+   "id": "N8",
+   "action": "Keep the navy out of a region",
+   "classes": [
+    "CSetNavalRegionAccessCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "set_region_order avoid",
+   "where": "air_navy.py",
+   "tests": [
+    "tests/test_349_review.py",
+    "tests/test_349_routes.py"
+   ],
+   "key": "set_region_order"
+  },
+  {
+   "id": "N10",
+   "action": "Ship captains (No Compromise, No Surrender)",
+   "classes": [
+    "CUpgradeShipCaptainCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CUpgradeShipCaptainCommand"
+  },
+  {
+   "id": "N9",
+   "action": "Scuttle a ship; where new ships deploy",
+   "classes": [
+    "CDeleteShipCommand",
+    "CSetNavalDeploymentTargetCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDeleteShipCommand"
+  },
+  {
+   "id": "AR1",
+   "action": "Base an air wing, move it between regions",
+   "classes": [
+    "CDeployAirWingCommand",
+    "CStratAirTransferCommand",
+    "CStratAirCancelTransferCommand",
+    "CMoveAirWingAndAirGroupToAirTheatreCommand",
+    "CMoveAirWingToAirGroupCommand",
+    "CMoveAirGroupAndAirTheatreToFreeCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'One air wing's mission or base'"
+  },
+  {
+   "id": "AR2",
+   "action": "An air wing's mission",
+   "classes": [
+    "CStratAirSetMissionCommand",
+    "CStratAirEnableMissionCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "air_mission by region; set_region_order air_superiority",
+   "where": "air_navy.py",
+   "tests": [
+    "tests/test_161_sovereign.py",
+    "tests/test_349_mod_static.py"
+   ],
+   "key": "air_mission",
+   "note": "steer-only lever in the owner's next priority"
+  },
+  {
+   "id": "AR3",
+   "action": "Aggression and day or night",
+   "classes": [
+    "CStratAirChangeAggressivnessCommand",
+    "CStratAirDayNightCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStratAirChangeAggressivnessCommand"
+  },
+  {
+   "id": "AR4",
+   "action": "Split or merge wings",
+   "classes": [
+    "CStratAirSplitCommand",
+    "CStratAirConsolidateCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStratAirSplitCommand"
+  },
+  {
+   "id": "AR5",
+   "action": "Assign an ace",
+   "classes": [
+    "CAssignAceCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAssignAceCommand"
+  },
+  {
+   "id": "AR6",
+   "action": "Disband a wing",
+   "classes": [
+    "CDeleteAirWingCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDeleteAirWingCommand"
+  },
+  {
+   "id": "AR7",
+   "action": "Attach a wing to an army",
+   "classes": [
+    "CAttachAirWingToArmyCommand",
+    "CDetachAirWingFromArmyCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachAirWingToArmyCommand"
+  },
+  {
+   "id": "AR8",
+   "action": "Bombing priority",
+   "classes": [
+    "CToggleBombingPriorityCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CToggleBombingPriorityCommand"
+  },
+  {
+   "id": "AR9",
+   "action": "Wing reinforcement priority, preference and equipment niche",
+   "classes": [
+    "CSetWingReinforcementPriorityCommand",
+    "CSetWingReinforcementPreferenceCommand",
+    "CSetWingEquipmentNicheCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetWingReinforcementPriorityCommand"
+  },
+  {
+   "id": "AR10",
+   "action": "Move air equipment to reserves, ground crews",
+   "classes": [
+    "CStratAirMoveEquipmentCommand",
+    "CStratAirMoveEquipmentToReservesCommand",
+    "CMoreGroundCrewsCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStratAirMoveEquipmentCommand"
+  },
+  {
+   "id": "I1",
+   "action": "Found the intelligence agency",
+   "classes": [
+    "CIntelligenceAgencyCreationCommand",
+    "CIntelligenceAgencyCancelCreationCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "the AI founds it; steer_intelligence factories weighs its spending"
+  },
+  {
+   "id": "I2",
+   "action": "Agency upgrades",
+   "classes": [
+    "CIntelligenceAgencyQueueUpgradeCommand",
+    "CIntelligenceAgencyUpgradeCommand",
+    "CIntelligenceAgencyCancelUpgradeCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "agency_upgrade, steer_intelligence branch",
+   "where": "espionage.py",
+   "tests": [
+    "tests/test_espionage.py"
+   ],
+   "key": "agency_upgrade"
+  },
+  {
+   "id": "I3",
+   "action": "Recruit an operative",
+   "classes": [
+    "CRecruitOperativeCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "recruit_operative: only into a slot the game opened (create_operative_leader bypass_recruitment)",
+   "where": "espionage.py",
+   "tests": [
+    "tests/test_espionage.py"
+   ],
+   "key": "recruit_operative"
+  },
+  {
+   "id": "I4",
+   "action": "An operative's mission",
+   "classes": [
+    "CSetOperativeMissionCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "spy_mission",
+   "where": "espionage.py",
+   "tests": [
+    "tests/test_espionage.py"
+   ],
+   "key": "spy_mission",
+   "note": "steer-only lever in the owner's next priority"
+  },
+  {
+   "id": "I5",
+   "action": "Run an operation",
+   "classes": [
+    "CCreateOperationCommand",
+    "CLaunchOperationCommand",
+    "CDeleteOperationCommand",
+    "CSetOperationTargetCommand",
+    "CReserveOperativeForOperationCommand",
+    "CSetOperationAutoCommenceCommand",
+    "CSetOperationAutoRepeatCommand",
+    "CSetCountryOperationsPriorityCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "spy_operation",
+   "where": "espionage.py",
+   "tests": [
+    "tests/test_espionage.py"
+   ],
+   "key": "spy_operation",
+   "note": "steer-only lever in the owner's next priority"
+  },
+  {
+   "id": "I6",
+   "action": "Decrypt a cipher, activate the bonuses",
+   "classes": [
+    "CStartStopDecryptionCommand",
+    "CActivateActiveDecryptionBonuses"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "decrypt_cipher",
+   "where": "espionage.py",
+   "tests": [
+    "tests/test_espionage.py"
+   ],
+   "key": "decrypt_cipher"
+  },
+  {
+   "id": "I7",
+   "action": "Dismiss an operative",
+   "classes": [
+    "CDismissOperativeCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismissOperativeCommand"
+  },
+  {
+   "id": "I8",
+   "action": "Become spymaster",
+   "classes": [
+    "CBecomeSpyMasterCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_intelligence spymaster",
+   "where": "steering.py",
+   "tests": [
+    "tests/test_console_channel.py",
+    "tests/test_gaps.py"
+   ],
+   "key": "steer_intelligence"
+  },
+  {
+   "id": "S1",
+   "action": "Supply hub motorization",
+   "classes": [
+    "CUpdateSupplyNodeCountrySettingsCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'Supply-node motorization priority'"
+  },
+  {
+   "id": "S2",
+   "action": "Move the supply capital",
+   "classes": [
+    "CSetSupplyCapitalNodeCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetSupplyCapitalNodeCommand"
+  },
+  {
+   "id": "S3",
+   "action": "Truck buffer, fuel priority, timed activity priority",
+   "classes": [
+    "CSetSupplyTruckBufferRatioCommand",
+    "CSetFuelPriorityCommand",
+    "CSetTimedActivityDistributionPriorityCommand"
+   ],
+   "grade": "steer",
+   "proof": "offline",
+   "route": "steer_army fuel (fuel only)",
+   "where": "steering.py",
+   "tests": [
+    "tests/test_570_production_ledger.py",
+    "tests/test_635_less_hints.py"
+   ],
+   "key": "steer_army"
+  },
+  {
+   "id": "S4",
+   "action": "Scorched earth on a state",
+   "classes": [
+    "CSetScorchedStateCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetScorchedStateCommand"
+  },
+  {
+   "id": "X1",
+   "action": "Start a special project in a facility",
+   "classes": [
+    "CStartProjectCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1020_start_special_project.py"
+   ],
+   "key": "CStartProjectCommand",
+   "note": "owner priority 1; rig run pending"
+  },
+  {
+   "id": "X2",
+   "action": "Attach or remove a scientist",
+   "classes": [
+    "CAttachScientistCommand",
+    "CUnattachScientistCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand"
+  },
+  {
+   "id": "X3",
+   "action": "Stop a special project",
+   "classes": [
+    "CStopProjectCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand"
+  },
+  {
+   "id": "X4",
+   "action": "Pick a prototype reward option",
+   "classes": [
+    "CPrototypeRewardOptionCommand"
+   ],
+   "grade": "exact",
+   "proof": "offline",
+   "route": "prefer_prototype_option: the reward can only come with the picked option when the game rolls it",
+   "where": "projects_raids.py",
+   "tests": [
+    "tests/test_419_projects_raids_live.py"
+   ],
+   "key": "prefer_prototype_option",
+   "note": "not verified in a game"
+  },
+  {
+   "id": "X5",
+   "action": "Take an MIO trait, queue traits",
+   "classes": [
+    "CUnlockIndustrialOrganisationTrait",
+    "CAddIndustrialOrgTraitToQueueCommand",
+    "CMoveIndustrialOrgTraitInQueueCommand",
+    "CRemoveIndustrialOrgTraitFromQueueCommand",
+    "CSetIndustrialOrgTraitsInQueueCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "unlock_mio_trait, prefer_mio_trait: spends the MIO's own points",
+   "where": "mio.py",
+   "tests": [
+    "tests/test_415_mio_live.py"
+   ],
+   "key": "unlock_mio_trait"
+  },
+  {
+   "id": "X6",
+   "action": "Attach an MIO policy",
+   "classes": [
+    "CAttachPolicyToIndustrialOrgCommand"
+   ],
+   "grade": "steer",
+   "proof": "live",
+   "route": "attach_mio_policy (the AI attaches it)",
+   "where": "mio.py",
+   "tests": [
+    "tests/test_415_mio_live.py"
+   ],
+   "key": "attach_mio_policy"
+  },
+  {
+   "id": "X7",
+   "action": "An MIO's task or research assignment",
+   "classes": [
+    "CSetIndustrialOrganisationTaskCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "NOT_FAITHFUL 'MIO assignment to a line or research'"
+  },
+  {
+   "id": "X8",
+   "action": "MIO auto-update designs",
+   "classes": [
+    "CSetAutoUpdateDesignsForIndustrialOrgCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetAutoUpdateDesignsForIndustrialOrgCommand"
+  },
+  {
+   "id": "X9",
+   "action": "Assign a design team",
+   "classes": [
+    "CSetDesignTeamCommand"
+   ],
+   "grade": "none",
+   "proof": "none",
+   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetDesignTeamCommand"
+  },
+  {
+   "id": "K1",
+   "action": "Pause and resume",
+   "classes": [
+    "CPauseGame"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "game_clock (timing=command, the harness owns the clock)",
+   "where": "clock.py, cmdchannel.py",
+   "tests": [
+    "tests/test_481_clock_hold.py"
+   ],
+   "key": "game_clock"
+  },
+  {
+   "id": "K2",
+   "action": "Game speed",
+   "classes": [
+    "CSetGameSpeedCommand",
+    "CIncreaseGameSpeedCommand",
+    "CDecreaseGameSpeedCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "game_clock set_speed",
+   "where": "clock.py",
+   "tests": [
+    "tests/test_481_clock_hold.py"
+   ],
+   "key": "game_clock"
+  },
+  {
+   "id": "RD1",
+   "action": "Raids: create, launch, cancel, settings; nuclear strikes",
+   "classes": [
+    "NRaids::NNet::CCreateRaidCommand",
+    "NRaids::NNet::CExecuteRaidCommand",
+    "NRaids::NNet::CCancelRaidCommand",
+    "NRaids::NNet::CRemoveRaidCommand",
+    "NRaids::NNet::CSetRaidAutoComplete",
+    "NRaids::NNet::CSetRaidAutoLaunchOption",
+    "NRaids::NNet::CSetRaidRiskLevelCommand",
+    "CSetCountryRaidsPriorityCommand",
+    "NRaids::NNet::NRaids::NNet::VCCancelRaidCommand::?$CRaidInstanceCommand",
+    "NRaids::NNet::NRaids::NNet::VCExecuteRaidCommand::?$CRaidInstanceCommand",
+    "NRaids::NNet::NRaids::NNet::VCRemoveRaidCommand::?$CRaidInstanceCommand",
+    "NRaids::NNet::NRaids::NNet::VCSetRaidAutoComplete::?$CRaidInstanceCommand",
+    "NRaids::NNet::NRaids::NNet::VCSetRaidAutoLaunchOption::?$CRaidInstanceCommand",
+    "NRaids::NNet::NRaids::NNet::VCSetRaidRiskLevelCommand::?$CRaidInstanceCommand"
+   ],
+   "grade": "excluded",
+   "proof": "none",
+   "route": "raid_priority steers",
+   "where": "projects_raids.py",
+   "note": "owned by the raids agent",
+   "owner": "raids"
+  }
+ ],
+ "classes": {
+  "CAbortDismantleFacilityCommand": {
+   "row_or_kind": "C7",
+   "posted_by": []
+  },
+  "CActivateActiveDecryptionBonuses": {
+   "row_or_kind": "I6",
+   "posted_by": []
+  },
+  "CAddAdvisorCommand": {
+   "row_or_kind": "G2",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CAddAdvisorRoleToCharacterCommand": {
+   "row_or_kind": "G9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddConstructionCommand": {
+   "row_or_kind": "C1",
+   "posted_by": []
+  },
+  "CAddConveyorLineCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAddHumanCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddIdeaCommand": {
+   "row_or_kind": "G1",
+   "posted_by": []
+  },
+  "CAddIndustrialOrgTraitToQueueCommand": {
+   "row_or_kind": "X5",
+   "posted_by": []
+  },
+  "CAddMassFactoryAssignmentCommand": {
+   "row_or_kind": "PR2",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CAddMassProductionsLineCommand": {
+   "row_or_kind": "PR1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CAddNavalInvasionTargetCommand": {
+   "row_or_kind": "B6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAddPlayerCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddProductionLineCommand": {
+   "row_or_kind": "PR1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddProductionLineFactoriesCommand": {
+   "row_or_kind": "PR2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddProductionLineName": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAddProductionLineOrderedName": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CAddProductionLineUnorderedName": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CAddToOrRemoveShipFromNavalRepairQueue": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAiDiscardForceConcentrationTargetCommand": {
+   "row_or_kind": "the game's AI's own bookkeeping",
+   "posted_by": []
+  },
+  "CAiOnFailedInvasionCommand": {
+   "row_or_kind": "the game's AI's own bookkeeping",
+   "posted_by": []
+  },
+  "CAiStoreForceConcentrationTargetCommand": {
+   "row_or_kind": "the game's AI's own bookkeeping",
+   "posted_by": []
+  },
+  "CAiStoreTotalWantedNrDivisionsCommand": {
+   "row_or_kind": "the game's AI's own bookkeeping",
+   "posted_by": []
+  },
+  "CAmendForeignManpowerActionCommand": {
+   "row_or_kind": "G11",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAmendIncomingLendLeaseActionCommand": {
+   "row_or_kind": "D13",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CArmyGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAskToCoopWithCountryCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CAssignAceCommand": {
+   "row_or_kind": "AR5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAssignAdmiralToNavyHeadquarter": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAssignArmyToArmyGroupFront": {
+   "row_or_kind": "A6",
+   "posted_by": []
+  },
+  "CAssignRailwayGunToOrdersGroup": {
+   "row_or_kind": "A17",
+   "posted_by": []
+  },
+  "CAssignToArmyGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAssignToTheaterGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAttachAirWingToArmyCommand": {
+   "row_or_kind": "AR7",
+   "posted_by": []
+  },
+  "CAttachPolicyToIndustrialOrgCommand": {
+   "row_or_kind": "X6",
+   "posted_by": []
+  },
+  "CAttachScientistCommand": {
+   "row_or_kind": "X2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CAutoMergeOrdersCommand": {
+   "row_or_kind": "A6",
+   "posted_by": []
+  },
+  "CAutomateHomebaseForFleetCommand": {
+   "row_or_kind": "N5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CAutosave": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CBecomeSpyMasterCommand": {
+   "row_or_kind": "I8",
+   "posted_by": []
+  },
+  "CBuildRailwayCommand": {
+   "row_or_kind": "C3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CBypassNationalFocusCommand": {
+   "row_or_kind": "F9",
+   "posted_by": []
+  },
+  "CCancelMovementCommand": {
+   "row_or_kind": "U4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CCancelRunningAwayCommand": {
+   "row_or_kind": "U4",
+   "posted_by": []
+  },
+  "CChangeAirGroupInsigniaCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CChangeConveyorPositionCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CChangeConveyorTemplateCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CChangeCountryControllerCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CChangeNavalBaseRepairPriorityCommand": {
+   "row_or_kind": "N3",
+   "posted_by": []
+  },
+  "CChangeProductionLineNamePriorityCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CChangeProductionLinePriorityCommand": {
+   "row_or_kind": "PR4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CChangeRailwayConstructionLeveLCommand": {
+   "row_or_kind": "C4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CChatBuffer::CSendChatMessage": {
+   "row_or_kind": "chat",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CChatBuffer::CWriteToChatBuffer": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatCommand": {
+   "row_or_kind": "chat",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CChatNewChannelCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatRequestSyncCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatSyncAllCommand": {
+   "row_or_kind": "chat",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CChatUserJoinedChannelCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatUserJoinedCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatUserLeftChannelCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CChatUserLeftCommand": {
+   "row_or_kind": "chat",
+   "posted_by": []
+  },
+  "CCheckSyncCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CCheckSyncResponseCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CChunkReceived": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CClearAllControllersCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CClearRepairPinsCommand": {
+   "row_or_kind": "N3",
+   "posted_by": []
+  },
+  "CClientChecksumCommand": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CClientOutOfSyncCommand": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CClientPingCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CCollapseConveyorCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CConvertFactoryCommand": {
+   "row_or_kind": "C6",
+   "posted_by": []
+  },
+  "CCreateAreaDefenseCommand": {
+   "row_or_kind": "B8",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CCreateConveyorCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CCreateConveyorExtendedCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CCreateDivisionTemplateCommand": {
+   "row_or_kind": "A1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CCreateEquipmentVariantCommand": {
+   "row_or_kind": "PR10",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CCreateFactionCommand": {
+   "row_or_kind": "D28",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CCreateFleetCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CCreateOperationCommand": {
+   "row_or_kind": "I5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CCreateTradeCommand": {
+   "row_or_kind": "T1",
+   "posted_by": []
+  },
+  "CCreateUnitLeaderCommand": {
+   "row_or_kind": "A9",
+   "posted_by": []
+  },
+  "CDecreaseGameSpeedCommand": {
+   "row_or_kind": "K2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CDeleteAirWingCommand": {
+   "row_or_kind": "AR6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDeleteOperationCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CDeleteOrderGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDeleteShipCommand": {
+   "row_or_kind": "N9",
+   "posted_by": []
+  },
+  "CDeleteUnitCommand": {
+   "row_or_kind": "A5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDeployAirWingCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDeployArmyHqCommand": {
+   "row_or_kind": "A11",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDeployConveyorCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CDeployConveyorLineCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDetachAirWingFromArmyCommand": {
+   "row_or_kind": "AR7",
+   "posted_by": []
+  },
+  "CDiplomaticActionCommand": {
+   "row_or_kind": "D3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDisbandTheaterGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": []
+  },
+  "CDisengageFromNavalCombatCommand": {
+   "row_or_kind": "N4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CDismantleFacilityCommand": {
+   "row_or_kind": "C7",
+   "posted_by": []
+  },
+  "CDismissOperativeCommand": {
+   "row_or_kind": "I7",
+   "posted_by": []
+  },
+  "CDispatchNavalCombatResultsCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CDonePeaceConferenceCommand": {
+   "row_or_kind": "D26",
+   "posted_by": []
+  },
+  "CDropContinuousFocusCommand": {
+   "row_or_kind": "F3",
+   "posted_by": []
+  },
+  "CDropCurrentNationalFocusCommand": {
+   "row_or_kind": "F2",
+   "posted_by": []
+  },
+  "CEditAreaDefenseStateCommand": {
+   "row_or_kind": "B8",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CEndTurnPeaceConferenceCommand": {
+   "row_or_kind": "D26",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CExecuteButtonCommand": {
+   "row_or_kind": "F6",
+   "posted_by": []
+  },
+  "CExecuteScriptedWindowEffect": {
+   "row_or_kind": "F6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CGiveMedalCommand": {
+   "row_or_kind": "A10",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CHideDecryptionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CHourlyTickCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CIgnoreAllAvailableDecisionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CIgnoreDecisionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CIgnoreTargetedDecisionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CIncomingDiplomaticActionActingCommand": {
+   "row_or_kind": "D24",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CIncreaseGameSpeedCommand": {
+   "row_or_kind": "K2",
+   "posted_by": []
+  },
+  "CIntelligenceAgencyCancelCreationCommand": {
+   "row_or_kind": "I1",
+   "posted_by": []
+  },
+  "CIntelligenceAgencyCancelUpgradeCommand": {
+   "row_or_kind": "I2",
+   "posted_by": []
+  },
+  "CIntelligenceAgencyCreationCommand": {
+   "row_or_kind": "I1",
+   "posted_by": []
+  },
+  "CIntelligenceAgencyQueueUpgradeCommand": {
+   "row_or_kind": "I2",
+   "posted_by": []
+  },
+  "CIntelligenceAgencyUpgradeCommand": {
+   "row_or_kind": "I2",
+   "posted_by": []
+  },
+  "CLaunchOperationCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CLearnTraitCommand": {
+   "row_or_kind": "A9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMarkModifiedClientCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CMarkSunkShipInfoAsReadCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMassCancelMovementCommand": {
+   "row_or_kind": "U1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CMassMoveCommand": {
+   "row_or_kind": "U1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CMassRemoveProductionsLineCommand": {
+   "row_or_kind": "PR5",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CMergeArmiesCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMergeNaviesCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CMoreGroundCrewsCommand": {
+   "row_or_kind": "AR10",
+   "posted_by": []
+  },
+  "CMoveAirGroupAndAirTheatreToFreeCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMoveAirWingAndAirGroupToAirTheatreCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMoveAirWingToAirGroupCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMoveArmiesInTheaterCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMoveArmyGroupInTheaterCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CMoveCommand": {
+   "row_or_kind": "U1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CMoveIndustrialOrgTraitInQueueCommand": {
+   "row_or_kind": "X5",
+   "posted_by": []
+  },
+  "CMoveShipsCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavalMissionAddRegionCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavalMissionMassMoveCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CNavalMissionMoveCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavalMissionRemoveRegionCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavalMissionSetRegionsCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CNavalMissionSetTargetCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavalMissionSetTypeCommand": {
+   "row_or_kind": "N1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavalMoveCommand": {
+   "row_or_kind": "N1",
+   "posted_by": []
+  },
+  "CNavyCancelActivityCommand": {
+   "row_or_kind": "N4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavyCancelRefitCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavyCancelRepairCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CNavyClearAccidentReportsCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CNavyDetachShipsAndMergeCommand": {
+   "row_or_kind": "N2",
+   "posted_by": []
+  },
+  "CNavyDetachShipsAndRefitCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavyDetachShipsAndRepairCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CNavyRepairModeCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavyRepairNowCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CNavySetUnderwayReplenishmentCommand": {
+   "row_or_kind": "N7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COnRulingPartyChangeActionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "COrderAddNewCompletePlanCommand": {
+   "row_or_kind": "B5",
+   "posted_by": []
+  },
+  "COrderAssignCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderBlockSectionsCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "COrderChildFrontRatioCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderConnectCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderDeleteAirborneNavalCommand": {
+   "row_or_kind": "B7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderDeleteAllCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderDeleteChildFront": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderDeleteCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderEditRootCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderExecuteCommand": {
+   "row_or_kind": "B4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderInsertFrontCommand": {
+   "row_or_kind": "B5",
+   "posted_by": []
+  },
+  "COrderMembersFairSplitCommand": {
+   "row_or_kind": "A6",
+   "posted_by": []
+  },
+  "COrderMergeRootsCommand": {
+   "row_or_kind": "B5",
+   "posted_by": []
+  },
+  "COrderNewFallbackCommand": {
+   "row_or_kind": "B3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderNewFrontCommand": {
+   "row_or_kind": "B1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderNewRootCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderReconnectCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderRemoveRootCommands": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "COrderReorderChildFrontCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderReplaceFallbackCommands": {
+   "row_or_kind": "B3",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "COrderReplaceRootCommands": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "COrderReshapeCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderSetCollapseCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderSetInvasionSourceCommand": {
+   "row_or_kind": "B6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderSetParadropSourceCommand": {
+   "row_or_kind": "B7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderSetParadropTargetCommand": {
+   "row_or_kind": "B7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "COrderSetPathCommand": {
+   "row_or_kind": "B2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderSetTrainingCommand": {
+   "row_or_kind": "A15",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "COrderUnassignCommand": {
+   "row_or_kind": "B5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CPassPeaceConferenceCommand": {
+   "row_or_kind": "D26",
+   "posted_by": []
+  },
+  "CPauseGame": {
+   "row_or_kind": "K1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CPostHotJoinCommand": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CProductionLineInterfaceFactoriesScaleCommand": {
+   "row_or_kind": "PR2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CProductionLineInterfaceToggleExpandAllCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CProductionLineInterfaceToggleExpandCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CPromoteAutonomyCommand": {
+   "row_or_kind": "D22",
+   "posted_by": []
+  },
+  "CPromoteToCountryLeaderCommand": {
+   "row_or_kind": "G9",
+   "posted_by": []
+  },
+  "CPromoteUnitLeaderCommand": {
+   "row_or_kind": "A9",
+   "posted_by": []
+  },
+  "CPrototypeRewardOptionCommand": {
+   "row_or_kind": "X4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CQueueUnitActionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CQuit": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CRailwayGunManualOrderCommand": {
+   "row_or_kind": "A17",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRailwayGunSetNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReadyAfterHotJoinCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CRecruitOperativeCommand": {
+   "row_or_kind": "I3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CRecruitScientistCommand": {
+   "row_or_kind": "G10",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReinstateExileCommand": {
+   "row_or_kind": "G8",
+   "posted_by": []
+  },
+  "CReleaseCountryCommand": {
+   "row_or_kind": "G7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveAdmiralFromNavyHeadquarter": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveAdvisorCommand": {
+   "row_or_kind": "G3",
+   "posted_by": []
+  },
+  "CRemoveAllConstructionCommand": {
+   "row_or_kind": "C5",
+   "posted_by": []
+  },
+  "CRemoveAllProductionLineCommand": {
+   "row_or_kind": "PR5",
+   "posted_by": []
+  },
+  "CRemoveAutonomyCommand": {
+   "row_or_kind": "D22",
+   "posted_by": []
+  },
+  "CRemoveBuildingLevelCommand": {
+   "row_or_kind": "C6",
+   "posted_by": []
+  },
+  "CRemoveConstructionCommand": {
+   "row_or_kind": "C5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveConveyorCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveConveyorLineCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CRemoveDivisionTemplateCommand": {
+   "row_or_kind": "A3",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CRemoveFromArmyGroupCommand": {
+   "row_or_kind": "A6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CRemoveIdeaCommand": {
+   "row_or_kind": "G1",
+   "posted_by": []
+  },
+  "CRemoveIndustrialOrgTraitFromQueueCommand": {
+   "row_or_kind": "X5",
+   "posted_by": []
+  },
+  "CRemoveNavalInvasionTargetCommand": {
+   "row_or_kind": "B6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CRemovePlayerCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveProductionLineCommand": {
+   "row_or_kind": "PR5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRemoveProductionLineName": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CRemoveShipRefitProductionLineCommand": {
+   "row_or_kind": "PR13",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRenameAirGroupCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRenameAirTheatreCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRenameEquipmentVariantCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReopenLobbyCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CReorderAirTheatersCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CReorderNavalRepairQueue": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReorderNavyTheaterGroupCommand": {
+   "row_or_kind": "N6",
+   "posted_by": []
+  },
+  "CReorderPinnedStrategicRegionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReorderTemplateListCommand": {
+   "row_or_kind": "A3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReorderTheatersCommand": {
+   "row_or_kind": "A6",
+   "posted_by": []
+  },
+  "CReorganizeShipsCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CReplaceAdvisorCommand": {
+   "row_or_kind": "G2",
+   "posted_by": []
+  },
+  "CReplaceBuildingCommand": {
+   "row_or_kind": "C6",
+   "posted_by": []
+  },
+  "CReplaceIdeaCommand": {
+   "row_or_kind": "G1",
+   "posted_by": []
+  },
+  "CRequestExpeditionariesCommand": {
+   "row_or_kind": "G11",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRequestGameStateSynchCommand": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CRequestGameStateTransferCommand": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRequestReadyStatus": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CReserveOperativeForOperationCommand": {
+   "row_or_kind": "I5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CResetCustomDifficultyMultipliers": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CResetGameRules": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CResetUnreadPrototypeRewardsCounterCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CRestructureShipsToTaskforceCompositions": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CRetireCharacterCommand": {
+   "row_or_kind": "G9",
+   "posted_by": []
+  },
+  "CRunAutoImportCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSelectBookmarkCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSelectDecisionCommand": {
+   "row_or_kind": "F4",
+   "posted_by": []
+  },
+  "CSelectEventOptionCommand": {
+   "row_or_kind": "F7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSelectTargetedDecisionCommand": {
+   "row_or_kind": "F5",
+   "posted_by": []
+  },
+  "CSelectionGroupCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSendChunk": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSendPingCommand": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetAchievementsOK": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetAirWingNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetAreaDefenseSettingCommand": {
+   "row_or_kind": "B8",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetArmyFakeTemplateCommand": {
+   "row_or_kind": "A13",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetArmyLeaderCommand": {
+   "row_or_kind": "A7",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetArmyLeaderPreferredTacticCommand": {
+   "row_or_kind": "A8",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetArmyTemplateCommand": {
+   "row_or_kind": "A18",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetArmyToConsolidateForUnit": {
+   "row_or_kind": "A12",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetAsReserveFleetCommand": {
+   "row_or_kind": "N7",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetAutoDiplomaticResponseCommand": {
+   "row_or_kind": "D34",
+   "posted_by": []
+  },
+  "CSetAutoImportAcceptedShortageCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSetAutoImportBudgetCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSetAutoImportEnabledCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSetAutoImportFuelToppingCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSetAutoImportPrioritizeFuelCommand": {
+   "row_or_kind": "T2",
+   "posted_by": []
+  },
+  "CSetAutoImportPriorityCommand": {
+   "row_or_kind": "T2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetAutoUpdateDesignsForIndustrialOrgCommand": {
+   "row_or_kind": "X8",
+   "posted_by": []
+  },
+  "CSetAutoUpgradedEquipmentVariantCommand": {
+   "row_or_kind": "PR11",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetCarrierDefensiveStance": {
+   "row_or_kind": "N7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetCarrierStickyMissionAreaCommand": {
+   "row_or_kind": "N7",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetContinuousFocusCommand": {
+   "row_or_kind": "F3",
+   "posted_by": []
+  },
+  "CSetConveyorGroupCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetConveyorLocationCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetConveyorNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetConveyorPriorityCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetConveyorSeriesCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetCoopHotJoinOptions": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CSetCountryControllerCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetCountryControllerTypeCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetCountryGarrisonPriorityCommand": {
+   "row_or_kind": "G6",
+   "posted_by": []
+  },
+  "CSetCountryGarrisonTemplateCommand": {
+   "row_or_kind": "G6",
+   "posted_by": []
+  },
+  "CSetCountryOperationsPriorityCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CSetCountryRaidsPriorityCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "CSetCountryReinforcementPriorityCommand": {
+   "row_or_kind": "A12",
+   "posted_by": []
+  },
+  "CSetCountryUpgradePriorityCommand": {
+   "row_or_kind": "A12",
+   "posted_by": []
+  },
+  "CSetCustomDifficultyMultiplier": {
+   "row_or_kind": "lobby and session",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetDLCsCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetDefaultCountryOccupationPolicyCommand": {
+   "row_or_kind": "G5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetDeploymentLineNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetDesignTeamCommand": {
+   "row_or_kind": "X9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetDifficulty": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetDivisionNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetDivisionTemplateSymbolCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetEquipmentVariantHighlightCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetEquipmentVariantNameListCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetEquipmentVariantNicheIconCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetEquipmentVariantOverrideModelCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetEquipmentVariantOverrideSpriteCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetFleetCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetFleetHomeBaseCommand": {
+   "row_or_kind": "N5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetFleetIconAndColorCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CSetFleetLeaderCommand": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetFleetNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetFuelPriorityCommand": {
+   "row_or_kind": "S3",
+   "posted_by": []
+  },
+  "CSetGamePlayOptions": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetGameRuleOption": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetGameSpeedCommand": {
+   "row_or_kind": "K2",
+   "posted_by": []
+  },
+  "CSetGameUniqueId": {
+   "row_or_kind": "network",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetIndustrialManufacturerCommand": {
+   "row_or_kind": "PR12",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetIndustrialOrgTraitsInQueueCommand": {
+   "row_or_kind": "X5",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetIndustrialOrganisationTaskCommand": {
+   "row_or_kind": "X7",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CSetIntelligenceAgencyLogoCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetIntelligenceAgencyNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetIntelligenceAgencyRandomHistoricalNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CSetMPDebugSettings": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CSetMainGarrisonTemplateCommand": {
+   "row_or_kind": "G6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetMaxAllowedRepairDockyards": {
+   "row_or_kind": "N3",
+   "posted_by": []
+  },
+  "CSetMaxAllowedRepairFactoriesCommand": {
+   "row_or_kind": "N3",
+   "posted_by": []
+  },
+  "CSetNationalFocusCommand": {
+   "row_or_kind": "F1",
+   "posted_by": []
+  },
+  "CSetNavalBaseDisabledForRepairsStateCommand": {
+   "row_or_kind": "N3",
+   "posted_by": []
+  },
+  "CSetNavalDeploymentTargetCommand": {
+   "row_or_kind": "N9",
+   "posted_by": []
+  },
+  "CSetNavalProductionLineAirWingCompositionCommand": {
+   "row_or_kind": "PR8",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetNavalRegionAccessCommand": {
+   "row_or_kind": "N8",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetNavyEngagementCommand": {
+   "row_or_kind": "N4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetNavyTheaterGroupForCommand": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetNavyTheaterGroupImportantCommand": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetNavyTheaterGroupNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetObsoleteDivisionTemplateCommand": {
+   "row_or_kind": "A3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetObsoleteEquipmentVariantCommand": {
+   "row_or_kind": "PR11",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOccupationPolicyCommand": {
+   "row_or_kind": "G5",
+   "posted_by": []
+  },
+  "CSetOperationAutoCommenceCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CSetOperationAutoRepeatCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CSetOperationTargetCommand": {
+   "row_or_kind": "I5",
+   "posted_by": []
+  },
+  "CSetOperativeCodenameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOperativeMissionCommand": {
+   "row_or_kind": "I4",
+   "posted_by": []
+  },
+  "CSetOrderGroupCohesionTypeCommand": {
+   "row_or_kind": "A16",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetOrderGroupExecutionTypeCommand": {
+   "row_or_kind": "A16",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetOrderGroupIconAndColorCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CSetOrderGroupLeaderProximityCommand": {
+   "row_or_kind": "A16",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOrderGroupMotorizationCommand": {
+   "row_or_kind": "A16",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOrderGroupNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOrderGroupOrdersInstanceNamesCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetOrdersLinkCommand": {
+   "row_or_kind": "B5",
+   "posted_by": []
+  },
+  "CSetPendingReassignTargetCommand": {
+   "row_or_kind": "B5",
+   "posted_by": []
+  },
+  "CSetPlayerAiPrefsCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CSetPreferredTacticCommand": {
+   "row_or_kind": "A8",
+   "posted_by": []
+  },
+  "CSetPrideOfTheFleetCommand": {
+   "row_or_kind": "N7",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetProductionLineAmountToProduceCommand": {
+   "row_or_kind": "PR6",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetProductionLineCommand": {
+   "row_or_kind": "PR3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetProductionLineConvertCommand": {
+   "row_or_kind": "PR7",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetProductionLinePlacementCommand": {
+   "row_or_kind": "PR8",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetProductionLinePriorityCommand": {
+   "row_or_kind": "PR4",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CSetQuickDeployPreferenceCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetRandomSeed": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CSetReadyStatus": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CSetRepairOrderCommand": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetResearchCommand": {
+   "row_or_kind": "R1",
+   "posted_by": []
+  },
+  "CSetScorchedStateCommand": {
+   "row_or_kind": "S4",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CSetSelectedArmyGroupFallback": {
+   "row_or_kind": "B3",
+   "posted_by": []
+  },
+  "CSetShipNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetShipRefitDeploymentTargetCommand": {
+   "row_or_kind": "PR13",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetStateGarrisonTemplateCommand": {
+   "row_or_kind": "G6",
+   "posted_by": []
+  },
+  "CSetStateOverrideOccupationPolicyCommand": {
+   "row_or_kind": "G5",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CSetSupplyCapitalNodeCommand": {
+   "row_or_kind": "S2",
+   "posted_by": []
+  },
+  "CSetSupplyReinforcementPriorityCommand": {
+   "row_or_kind": "A12",
+   "posted_by": []
+  },
+  "CSetSupplyTruckBufferRatioCommand": {
+   "row_or_kind": "S3",
+   "posted_by": []
+  },
+  "CSetTaskForceAutoReinforcementCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetTaskForceCompositionRequirementsCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetTaskForceIconAndColorCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetTaskForcesCompositionRequirementsCommand": {
+   "row_or_kind": "N2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetTheaterGroupNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetTheaterGroupPriorityCommand": {
+   "row_or_kind": "N6",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetTheatreCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "CSetTimedActivityDistributionPriorityCommand": {
+   "row_or_kind": "S3",
+   "posted_by": []
+  },
+  "CSetUnitNameCommand": {
+   "row_or_kind": "names and looks",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetUseDynamicVersionPositioningVariantCommand": {
+   "row_or_kind": "PR11",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetWingEquipmentNicheCommand": {
+   "row_or_kind": "AR9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetWingReinforcementPreferenceCommand": {
+   "row_or_kind": "AR9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSetWingReinforcementPriorityCommand": {
+   "row_or_kind": "AR9",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CSetXORResearchCommand": {
+   "row_or_kind": "R2",
+   "posted_by": []
+  },
+  "CStartFileTransfer": {
+   "row_or_kind": "network",
+   "posted_by": []
+  },
+  "CStartGameCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CStartProjectCommand": {
+   "row_or_kind": "X1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStartStopDecryptionCommand": {
+   "row_or_kind": "I6",
+   "posted_by": []
+  },
+  "CStockpiledEquipmentDeleteCommand": {
+   "row_or_kind": "PR9",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStopProjectCommand": {
+   "row_or_kind": "X3",
+   "posted_by": []
+  },
+  "CStratAirCancelTransferCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStratAirChangeAggressivnessCommand": {
+   "row_or_kind": "AR3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStratAirConsolidateCommand": {
+   "row_or_kind": "AR4",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CStratAirDayNightCommand": {
+   "row_or_kind": "AR3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStratAirEnableMissionCommand": {
+   "row_or_kind": "AR2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CStratAirMoveEquipmentCommand": {
+   "row_or_kind": "AR10",
+   "posted_by": []
+  },
+  "CStratAirMoveEquipmentToReservesCommand": {
+   "row_or_kind": "AR10",
+   "posted_by": []
+  },
+  "CStratAirSetMissionCommand": {
+   "row_or_kind": "AR2",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CStratAirSplitCommand": {
+   "row_or_kind": "AR4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CStratAirTransferCommand": {
+   "row_or_kind": "AR1",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CStrategicRedeploymentCommand": {
+   "row_or_kind": "U2",
+   "posted_by": [
+    "ai"
+   ]
+  },
+  "CSupportAttackCommand": {
+   "row_or_kind": "U3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CSwitchNavalRepairDockyard": {
+   "row_or_kind": "N3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CToggleBombingPriorityCommand": {
+   "row_or_kind": "AR8",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CTogglePinnedStrategicRegionCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "CToggleStrategicDeploymentCommand": {
+   "row_or_kind": "A4",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CTransportUnitCommand": {
+   "row_or_kind": "U5",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CTriggerAbilityCommand": {
+   "row_or_kind": "A14",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "CUnassignRailwayGunFromOrdersGroup": {
+   "row_or_kind": "A17",
+   "posted_by": []
+  },
+  "CUnattachScientistCommand": {
+   "row_or_kind": "X2",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CUnlockIndustrialOrganisationTrait": {
+   "row_or_kind": "X5",
+   "posted_by": []
+  },
+  "CUnlockResearchCommand": {
+   "row_or_kind": "R1",
+   "posted_by": []
+  },
+  "CUpdateDivisionTemplateCommand": {
+   "row_or_kind": "A2",
+   "posted_by": []
+  },
+  "CUpdateEquipmentVariantCommand": {
+   "row_or_kind": "PR10",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CUpdateLeaderSeenAdvisorRolesCountCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CUpdateLeaderSeenTraitsCountCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "CUpdateProfileBadgeCommand": {
+   "row_or_kind": "lobby and session",
+   "posted_by": []
+  },
+  "CUpdateSupplyNodeCountrySettingsCommand": {
+   "row_or_kind": "S1",
+   "posted_by": []
+  },
+  "CUpgradeDivisionOfficerCommand": {
+   "row_or_kind": "A10",
+   "posted_by": []
+  },
+  "CUpgradeShipCaptainCommand": {
+   "row_or_kind": "N10",
+   "posted_by": []
+  },
+  "CWithdrawArmyHqCommand": {
+   "row_or_kind": "A11",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "NDoctrines::CUnlockGrandDoctrineCommand": {
+   "row_or_kind": "R3",
+   "posted_by": []
+  },
+  "NDoctrines::CUnlockSubDoctrineCommand": {
+   "row_or_kind": "R4",
+   "posted_by": []
+  },
+  "NFactions::CAddFactionGoalCommand": {
+   "row_or_kind": "D29",
+   "posted_by": []
+  },
+  "NFactions::CAddFactionProgramCommand": {
+   "row_or_kind": "D31",
+   "posted_by": []
+  },
+  "NFactions::CClearFactionTheater": {
+   "row_or_kind": "D32",
+   "posted_by": []
+  },
+  "NFactions::CCreateFactionTheater": {
+   "row_or_kind": "D32",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NFactions::CEraseFactionRuleCommand": {
+   "row_or_kind": "D30",
+   "posted_by": []
+  },
+  "NFactions::CFactionAttachScientistCommand": {
+   "row_or_kind": "D31",
+   "posted_by": []
+  },
+  "NFactions::CFactionSetCommanderCommand": {
+   "row_or_kind": "D32",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "NFactions::CFactionUnattachScientistCommand": {
+   "row_or_kind": "D31",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NFactions::CModifyFactionTheater": {
+   "row_or_kind": "D32",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NFactions::CRemoveFactionProgramCommand": {
+   "row_or_kind": "D31",
+   "posted_by": []
+  },
+  "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {
+   "row_or_kind": "D33",
+   "posted_by": []
+  },
+  "NFactions::CSetFactionIconAndColor": {
+   "row_or_kind": "names and looks",
+   "posted_by": []
+  },
+  "NFactions::CSetFactionPingExecutionType": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "NFactions::CSetFactionRuleCommand": {
+   "row_or_kind": "D30",
+   "posted_by": []
+  },
+  "NFactions::CSetFactionTheaterPinVisibility": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  },
+  "NFactions::CSetFactionUpgradeCommand": {
+   "row_or_kind": "D31",
+   "posted_by": []
+  },
+  "NFactions::CUnlockFolderDoctrineSharingCommand": {
+   "row_or_kind": "R5",
+   "posted_by": []
+  },
+  "NFactions::CUpdateIntelligenceAdvisorSlotCommand": {
+   "row_or_kind": "D33",
+   "posted_by": []
+  },
+  "NFactions::CUseFactionMemberManpower": {
+   "row_or_kind": "G11",
+   "posted_by": []
+  },
+  "NInternationalMarket::CMarketStockpileClearCommand": {
+   "row_or_kind": "T3",
+   "posted_by": []
+  },
+  "NInternationalMarket::CMarketStockpileEquipmentTransferCommand": {
+   "row_or_kind": "T3",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "NInternationalMarket::COverrideMarketEquipmentPriceLevelsCommand": {
+   "row_or_kind": "T3",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NInternationalMarket::CSetMarketRequestAutomationOptionsCommand": {
+   "row_or_kind": "T3",
+   "posted_by": []
+  },
+  "NRaids::NNet::CCancelRaidCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CCreateRaidCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CExecuteRaidCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CRemoveRaidCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CSetRaidAutoComplete": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CSetRaidAutoLaunchOption": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::CSetRaidRiskLevelCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::NRaids::NNet::VCCancelRaidCommand::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "NRaids::NNet::NRaids::NNet::VCExecuteRaidCommand::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": [
+    "ai",
+    "session"
+   ]
+  },
+  "NRaids::NNet::NRaids::NNet::VCRemoveRaidCommand::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NRaids::NNet::NRaids::NNet::VCSetRaidAutoComplete::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": []
+  },
+  "NRaids::NNet::NRaids::NNet::VCSetRaidAutoLaunchOption::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "NRaids::NNet::NRaids::NNet::VCSetRaidRiskLevelCommand::?$CRaidInstanceCommand": {
+   "row_or_kind": "RD1",
+   "posted_by": [
+    "session"
+   ]
+  },
+  "ShowScriptedDiplomaticActionSendPopupCommand": {
+   "row_or_kind": "screen state, no game effect",
+   "posted_by": []
+  }
+ }
+}

@@ -54,7 +54,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import hooks
+from . import gencache, hooks
 from .adapters import savegame as sg
 from .domain_glue import (
     _BLOCKS,
@@ -579,8 +579,27 @@ def lend_lease_page(ctx) -> str:
 # --- decisions and missions ------------------------------------------------------------------------
 
 
+def _file_missions(path) -> list[str]:
+    """One decisions file's missions, in the file's order; a file that cannot be read is
+    skipped."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as exc:
+        raise gencache.Skip(str(path)) from exc
+    found: list[str] = []
+    name = None
+    for line in text.splitlines():
+        m = re.match(r"^\t([A-Za-z0-9_]+)\s*=\s*\{", line)
+        if m:
+            name = m.group(1)
+        elif name and re.match(r"^\s*days_mission_timeout\s*=", line):
+            found.append(name)
+    return found
+
+
 def mission_ids(index) -> set[str] | None:
-    """Every decision with ``days_mission_timeout`` (a mission), or None without a playset."""
+    """Every decision with ``days_mission_timeout`` (a mission), or None without a playset.
+    Each file's missions are kept in the generated-files cache (#1005)."""
     if index is None or getattr(index, "playset", None) is None:
         return None
     hit = getattr(index, "_llmb_missions", None)
@@ -589,18 +608,9 @@ def mission_ids(index) -> set[str] | None:
     from . import industry_files as files
 
     out: set[str] = set()
-    for path in files.source_files(index, "common/decisions").values():
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            continue
-        name = None
-        for line in text.splitlines():
-            m = re.match(r"^\t([A-Za-z0-9_]+)\s*=\s*\{", line)
-            if m:
-                name = m.group(1)
-            elif name and re.match(r"^\s*days_mission_timeout\s*=", line):
-                out.add(name)
+    paths = files.source_files(index, "common/decisions").values()
+    for found in gencache.of_files("mission_ids", paths, _file_missions):
+        out.update(found)
     try:
         index._llmb_missions = out
     except AttributeError:

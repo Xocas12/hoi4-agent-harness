@@ -168,9 +168,19 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                 "naval_mission_priority", "invasion_sea_control", "coast_defense", "navy_reflex",
                 "set_region_order")}),
     _D("air", "air force", (AI, STEER), {
-        AI: "the game's AI runs the air wings and raids",
-        STEER: "you weigh air missions by region and raids by country"},
-       {STEER: ("air_mission", "raid_priority", "set_region_order")}),
+        AI: "the game's AI runs the air wings",
+        STEER: "you weigh air missions by region"},
+       {STEER: ("air_mission", "set_region_order")}),
+    _D("raids", "raids and nuclear strikes", (AI, STEER, COMMAND), {
+        AI: "the game's AI plans, launches and cancels raids, nuclear strikes too",
+        STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
+               "launches them",
+        COMMAND: "as steer, and you plan, launch and cancel raids and nuclear strikes yourself "
+                 "(plan_raid, launch_raid, cancel_raid), posted as the raids screen's own "
+                 "commands (DLL) at the screen's costs; the AI's raid planner still runs beside "
+                 "you"},
+       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid")},
+       route=("raids",)),
     _D("fronts", "battle plans and front allocation", (AI, STEER), {
         AI: "the game's AI draws the plans and moves the armies",
         STEER: "you say what each front is for (front_intent, set_front_order, set_ai_posture); "
@@ -237,10 +247,11 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "focus": ("focus", None), "focus-unproven": ("focus", "unproven"),
     "doctrines": ("doctrines", None), "doctrines-unproven": ("doctrines", "unproven"),
     "projects": ("projects", None), "projects-unproven": ("projects", "unproven"),
+    "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects")
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -250,7 +261,8 @@ _DOMAIN_WORDS = {"grand_strategy": "strategy", "goals": "strategy", "focuses": "
                  "building": "construction", "division_templates": "templates",
                  "prototypes": "projects", "special_projects": "projects",
                  "spies": "intelligence", "battle_plans": "fronts", "front": "fronts",
-                 "units": "micro", "unit_micro": "micro", "clock": "timing", "speed": "timing"}
+                 "units": "micro", "unit_micro": "micro", "clock": "timing", "speed": "timing",
+                 "raid": "raids", "nukes": "raids", "nuclear": "raids"}
 
 
 def _domain(word) -> str:
@@ -417,6 +429,8 @@ class Profile:
         if name == "micro":
             return (f"no unit order is given ({gap}): the AI moves every division; your front "
                     "intents still steer the fronts")
+        if STEER in d.levels:
+            return f"{d.does[STEER]} (its commands are not posted: {gap})"
         return f"{d.does[d.levels[0]]} ({gap})"
 
     def prompt_text(self, base_ai: str | None = None, dll: bool | None = None) -> str:

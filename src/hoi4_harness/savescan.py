@@ -20,9 +20,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import hooks
+from . import gencache, hooks
 from .adapters import savegame as sg
-from .loctext import strip_codes
+from .loctext import file_keys, strip_codes
 
 _COUNTRY = re.compile(r"\n\t([A-Za-z0-9_]{3})=\{")
 _COUNTRY_BODY = re.compile(r"\t([A-Za-z0-9_]{3})=\{")        # _COUNTRY from the line's tab on
@@ -175,12 +175,10 @@ def ident(value) -> str:
 _LOC_CACHE: dict[int, tuple[object, dict[str, str]]] = {}
 
 
-_LOC_LINE = re.compile(r'^\s*([\w.]+):\d*\s*"(.*)"', re.M)
-
-
 def _all_loc(index) -> dict[str, str]:
     """Every English key of the playset (a later or ``replace/`` file wins, as in the game).
-    One pass over the files: pathchoice._localisation reads them all for each lookup."""
+    One pass over the files, each file's lines from the generated-files cache
+    (``loctext.file_keys``, #1005); a file that cannot be read has none."""
     found: dict[str, str] = {}
     try:
         paths = [p for p in index.playset.layered("localisation", "*.yml")
@@ -190,9 +188,14 @@ def _all_loc(index) -> dict[str, str]:
     paths.sort(key=lambda p: "replace" in p.parent.parts)
     for path in paths:
         replacing = "replace" in path.parent.parts
-        for key, value in _LOC_LINE.findall(read(path)):
+        try:
+            lines = file_keys(path)
+        except OSError:
+            continue
+        for key, value in lines:
             if replacing or key not in found:
                 found[key] = value
+    gencache.flush()
     return found
 
 

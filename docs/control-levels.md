@@ -36,7 +36,8 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | ProjectRoute (DLL, #1020): `start_special_project` posted as `CStartProjectCommand`, after `CAttachScientistCommand` when the facility has no lead scientist, the projects screen's own commands at its cost; no script effect starts a project, so there is no mod fallback; unconfirmed, so it posts only with `unproven=projects` |
 | `intelligence` | AI runs the agency | missions, operations, upgrades, ciphers | - | - |
 | `navy` | AI runs the fleets | where and how they fight | - | - |
-| `air` | AI runs wings and raids | missions by region, raids by country | - | - |
+| `air` | AI runs the air wings | missions by region | - | - |
+| `raids` | AI plans, launches and cancels raids and nuclear strikes | `raid_priority`: the AI's raids weighted by target country | - | RaidRoute (DLL, #1023): `plan_raid`, `launch_raid`, `cancel_raid` posted as the raids screen's commands (`CCreateRaidCommand`, `CExecuteRaidCommand`, `CCancelRaidCommand`), refused from the save when the screen would refuse; no mod route exists; unconfirmed, so it posts only with `unproven=raids`. The game's raid AI still runs beside it (docs/raid-commands.md) |
 | `fronts` | AI draws plans and moves armies | `front_intent`, `set_front_order`, `set_ai_posture` | - | - |
 | `micro` | no unit order | - | - | a front intent's move or pull back also orders the divisions one by one (DLL), with the front steering beside it; needs `fronts=steer` |
 | `timing` | no clock tool (the harness holds the clock while the LLM decides, or the person owns it) | `game_clock` status and `set_speed` only: no pause (#854) | - | `game_clock` (DLL; only when the harness owns the clock and `pause` allows it) |

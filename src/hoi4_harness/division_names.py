@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import gencache
+
 _GROUP = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*\{", re.M)
 _FALLBACK = re.compile(r'fallback_name\s*=\s*"([^"]*)"')
 _ORDERED_ENTRY = re.compile(r'(\d+)\s*=\s*\{\s*"([^"]*)"')
@@ -78,8 +80,13 @@ class DivisionNames:
 
     @classmethod
     def from_playset(cls, playset) -> DivisionNames:
+        """The playset's groups; a later file of a name wins. Each file's groups are kept in
+        the generated-files cache (#1005). A file that cannot be read is an error, as before."""
         files: list[Path] = playset.layered("common/units/names_divisions") if playset else []
-        return cls.from_texts(p.read_text(encoding="utf-8-sig", errors="replace") for p in files)
+        groups: dict[str, tuple[dict[int, str], str | None]] = {}
+        for found in gencache.of_files("division_names", files, _file_groups):
+            groups.update(found)
+        return cls(groups)
 
     def name(self, group: str | None, order: int | None, own: str | None = None) -> str | None:
         """The name the game shows, or None when it cannot be told."""
@@ -92,3 +99,9 @@ class DivisionNames:
         if not pattern:
             return None
         return pattern.replace("%d", str(order)).replace("%s", roman(order))
+
+
+def _file_groups(path: Path) -> list[tuple[str, tuple[dict[int, str], str | None]]]:
+    """One names file's groups, in the file's order."""
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    return list(DivisionNames.from_texts([text]).groups.items())

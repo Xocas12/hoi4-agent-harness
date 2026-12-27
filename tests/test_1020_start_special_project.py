@@ -108,11 +108,19 @@ def _order(**args):
     return {"name": projectcmd.ORDER, "arguments": args}
 
 
-def test_1020_offered_at_projects_command_and_not_below():
+def test_1020_offered_at_projects_command_and_not_below(monkeypatch):
+    from hoi4_harness import live_routes
+
     command = CP.parse("commander")
     assert command.levels["projects"] == CP.COMMAND
     assert "start_special_project" in CP.DOMAINS["projects"].offered(CP.COMMAND)
     assert "start_special_project" not in CP.DOMAINS["projects"].offered(CP.DECIDE)
+    # live only once the project route is built (live_routes.carry_by_command, as the raids)
+    monkeypatch.setattr(live_routes, "_COMMAND", set())
+    assert not live_routes.is_live(projectcmd.ORDER)
+    assert projectcmd.ORDER not in {s.name for s in tools.order_specs("GER", live=True, profile=command)}
+    live_routes.carry_by_command([projectcmd.ORDER])
+    assert live_routes.is_live(projectcmd.ORDER)
     live = tools.order_specs("GER", live=True, profile=command)
     assert projectcmd.ORDER in {s.name for s in live}
     below = tools.order_specs("GER", live=True, profile=CP.parse("commander,projects=decide"))
@@ -120,6 +128,32 @@ def test_1020_offered_at_projects_command_and_not_below():
     assert CP.ROUTE_WORDS["projects-unproven"] == ("projects", "unproven")
     assert "projects" in command.route_words()
     assert "projects-unproven" in CP.parse("commander,unproven=projects").route_words()
+
+
+def test_1020_the_cli_wires_the_project_route(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hoi4_harness import cli, live_routes
+    from hoi4_harness.baked import Delivery
+
+    monkeypatch.setattr(live_routes, "_COMMAND", set())
+    said = []
+    delivery = Delivery("GER", None, enabled=False, queue=False)
+    link = SimpleNamespace(channel=lambda: None, dll=Path("x.dll"))
+    monkeypatch.setattr(cli, "_command_link", lambda args, run_dir, user, say: link)
+    args = SimpleNamespace(command_route="projects-unproven", game_dir=str(tmp_path))
+    got = cli._command_routes(args, "GER", delivery, None, tmp_path, tmp_path, said.append)
+    route = delivery.command_routes[projectcmd.ORDER]
+    assert isinstance(route, projectcmd.ProjectRoute) and route.unproven is True
+    assert "projects" not in got and live_routes.is_live(projectcmd.ORDER)
+    assert any("start_special_project goes through" in s for s in said)
+    # without the DLL: no route, and the order stays hidden
+    monkeypatch.setattr(live_routes, "_COMMAND", set())
+    monkeypatch.setattr(cli, "_command_link", lambda args, run_dir, user, say: None)
+    delivery = Delivery("GER", None, enabled=False, queue=False)
+    cli._command_routes(args, "GER", delivery, None, tmp_path, tmp_path, said.append)
+    assert projectcmd.ORDER not in delivery.command_routes
+    assert not live_routes.is_live(projectcmd.ORDER)
 
 
 def test_1020_attaches_the_scientist_then_starts_the_project(tmp_path):

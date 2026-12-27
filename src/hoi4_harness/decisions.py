@@ -724,6 +724,12 @@ class Desk:
         #: the game date the restored event answers were last kept at (#827): a first line earlier
         #: than this means a save was loaded while no responder ran, and they do not hold
         self._events_day = ""
+        #: the event ids the restore brought (#915): until the first dated line says whether they
+        #: hold, the start's bulk questions do not count them as asked, and ids this run asked or
+        #: answered itself (``_asked_now``) survive a drop of them
+        self._restored_ids: set[str] = set()
+        self._asked_now: set[str] = set()
+        self._answered_now: set[str] = set()
         #: ``(event id, date)`` of the last firing recorded (#827)
         self._last_firing: tuple[str, str] | None = None
         #: kind of change -> the game day a bulk question was last asked for it (#915)
@@ -760,6 +766,8 @@ class Desk:
         self.asked_events.update(str(x) for x in kept.get("asked_events") or ())
         self.asked_after.update(str(x) for x in kept.get("asked_after") or ())
         self._events_day = str(kept.get("date") or "")
+        self._restored_ids = (set(self.answers) | set(self.every_time) | set(self.asked_events)
+                              | set(self.asked_after))
 
     def _keep_events(self) -> None:
         """Store the event answers in the run folder's state file, for a restart (#827)."""
@@ -778,6 +786,17 @@ class Desk:
         self.every_time.clear()
         self.asked_events.clear()
         self.asked_after.clear()
+
+    def _forget_restored(self) -> None:
+        """The restored answers do not hold (#827): drop them, but not what this run asked or was
+        answered before the first dated line (#915: the start's bulk questions are asked before
+        the game has loaded, and their answers are this timeline's)."""
+        for held in (self.answers, self.every_time):
+            for ident in (self._restored_ids - self._answered_now) & set(held):
+                del held[ident]
+        gone = self._restored_ids - self._asked_now
+        self.asked_events.difference_update(gone)
+        self.asked_after.difference_update(gone)
 
 
     # --- the record ---------------------------------------------------------------------------
@@ -827,9 +846,10 @@ class Desk:
                 day = log_date(line)
                 if day and self._events_day:
                     if days_between(self._events_day, day) < -1:    # loaded while none ran (#827)
-                        self._forget_events()
+                        self._forget_restored()
                         self._keep_events()
                     self._events_day = ""
+                    self._restored_ids = set()
                 if day and day != self.date:
                     if self.date and days_between(self.date, day) < -1:
                         self._new_timeline()
@@ -1463,7 +1483,12 @@ class Desk:
                 continue
             if ident in self.answers or ident in self.asked_events or ident in self.every_time \
                     or ident in self.asked_after:
-                continue
+                # #915: before the first dated line the restored state may be another
+                # timeline's (livechecks B4 asked its 30 start events from the bottom of the
+                # list: the likeliest were "asked" in the run before the save was loaded)
+                if not (self._events_day and ident in self._restored_ids
+                        and ident not in self._asked_now):
+                    continue
             tags = named.get(ident, frozenset())
             fired = history.get(ident, 0)
             score, whys = 0, []
@@ -1514,6 +1539,7 @@ class Desk:
 
     def _ask_ahead(self, batch: dict[str, str], reason: str, events) -> None:
         self.asked_events.update(batch)
+        self._asked_now.update(batch)
         self._keep_events()
         parts = []
         for ident, why in batch.items():
@@ -1547,9 +1573,17 @@ class Desk:
                     continue
                 if ident in batch and n >= 1:
                     chosen[ident] = n
+                    self._answered_now.add(ident)
                     if row.get("every_time", True) is not False:
                         self.every_time[ident] = n
             if not chosen:
+                if rows == []:
+                    # every event left out: the game's AI answers them, as the question offers.
+                    # Not a failure, so they are not asked again (#915: SOV's bulk questions
+                    # were refused 9 times in B4 and the same ten events asked each time)
+                    self.record("events", "left to the game's AI", events=sorted(batch))
+                    self._keep_events()
+                    return []
                 raise DecisionError("no usable answer")
             self._keep_events()
             # one order per event: an event that cannot go live does not stop the others

@@ -498,6 +498,47 @@ ledger as `held_fn`) the ledger takes that industry and reads no file: 0.2 s, mo
 - A save the ledger's own read left (not text, or not whole by `prodcmd.whole`) is left on
   this path too.
 
+### The first read after a start (#1005)
+
+A responder's first read of a save did work that no later read does: it cut the game's own
+files, which are the same files from one start to the next. Every focus file twice
+(`focus_info.raw` for each focus's reward, condition and bypass, and `pathchoice._focus_blocks`,
+a second parse of what the index had parsed already), every ideas file and dynamic modifier
+(`spirits._ideas`), every decisions file (`dlc_page.mission_ids`), the division names
+(`DivisionNames.from_playset`), the strategic regions four times over (`regions.read_regions`)
+and the English text twice (`pathchoice._all_localisation`, `savescan._all_loc`). On the game's
+own files with no mod that is 7 to 12 s of the responder's CPU, in calls that keep the
+interpreter for seconds at a time, at the moment a person waits for the country's first answer
+after a restart.
+
+Each of these is a loop over files whose body is a function of one file's text. So each
+file's part is kept in the generated-files cache (`gencache.of_files`, #823): one bundle per
+kind of result, keyed by the file's path, size and time and by the harness's own code. A start
+with nothing changed opens none of those files and takes 0.7 to 1.0 s for the same calls. The
+whole first read of a 1941 save by a restarted GER responder went from 13.1 to 13.8 s of its
+CPU to 7.4 s on a quiet PC, and from 34 to 36 s to 17 to 18 s on a PC with every core busy:
+from the cost of about four later reads to about two. SOV and ENG keep that proportion.
+
+- A file that changed, or is new to the playset, is read again, and no other.
+- A file that cannot be read is handled as it was: left out by the readers that left it out,
+  an error from the three that never did (the division names, the regions and the path
+  choice's text). Nothing of it is kept, so the next start tries it again.
+- One case differs, by design. A file that is as an earlier start found it (its size and its
+  time) is answered for without being opened, so it does not matter for that start whether
+  another program holds it at that moment.
+- A file that is written anew at each start has a new time each time, so it is read at each
+  start. The bridge mod's own files are written so (the install writes them whether or not
+  their text changed); they count only for an index whose playset has the bridge mod in it,
+  where one steered country's focus file costs 0.05 to 0.15 s.
+- The bundles of the game's own files are 24 MB on disk (the English text is 15 MB of it),
+  under the cache's own cap, and a process holds the ones it loaded.
+- `HOI4_GENCACHE=0` reads every file at every start, as before.
+
+What a first read still does that a later one does not is in #1038: the interface layout,
+the industrial organisations, the research tree and the unit catalogue are read once per
+process in the same way and are not kept yet. A new reader that loops over the game's files
+should go through `gencache.of_files` from the start, or every start pays for it.
+
 ## Rehearsal 9 check
 
 In the rehearsal rig only (`C:/dev/hoi4-rehearse`), with GER as an LLM country and the live channel

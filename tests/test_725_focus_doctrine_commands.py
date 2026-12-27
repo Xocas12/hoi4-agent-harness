@@ -511,7 +511,7 @@ def test_725_the_dll_builds_the_three_commands_by_name_and_refuses_a_name_it_can
     assert [acks[n].refused for n in range(4, 17)] == [
         first, first, second, second, first, first, first,
         "a subdoctrine recipe carries two names", "a named recipe has nine arguments",
-        "bad named recipe", "one of event, action or named, and not a factory",
+        "bad named recipe", "one of event, action, named or raid, and not a factory",
         acks[15].refused, "not on the game's main thread"]
     assert "malformed recipe" in acks[15].refused
     assert (acks[17].posted, acks[17].guard) == (False, True)

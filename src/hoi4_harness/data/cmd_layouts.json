@@ -869,6 +869,168 @@
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#725). Class NDoctrines::CUnlockSubDoctrineCommand, vtable 0x2ab7fa8, factory 0x1b184a0 (operator_new(0x40)). Constructor 0x1b182d0: [rsp+0x28] -> +0x28 (the folder), r9 -> +0x30 (the subdoctrine), r8d -> +0x38 (the track index), [rdx] -> +0x3c (the tag). Callers: the officer corps screen at 0x1d5c588 (stack = the window's [+0x608] folder, r8d = its [+0x644] track, never -1, r9 the subdoctrine, then session_post with forced 0) and the game's AI at 0x1157c27 (from its candidate {subdoctrine, track, folder}). Read slot (vtable +0xb8, 0x1b19230): token 0x418a is the subdoctrine's name, looked up as the grand doctrine's is but in the database at the global 0x33edc70; token 0x2e61 the folder's, in the database at 0x33edc60; token 0x8b the track. Validity (vtable +0x48, 0x1b18aa0), each refusal a tooltip line: '#~ invalid subdoctrine', '#~ invalid folder', '#~ invalid country tag', then 0x146fe20(country doctrines, sub, folder, track, cost 0x146ed80, 0, 0) '#~ conditions for assigning subdoctrine are not met' (through 0x146fcd0, which calls 0x146f950: the experience and the conditions, as for a grand doctrine), '#~ cannot assign a subdoctrine without a grand doctrine', '#~ invalid track index for subdoctrine selection' (track < 0 or past [grand+0x324]), '#~ subdoctrine does not match the track' (0xa34640), '#~ track active conditions fail' (0xa34b40). Execute (vtable +0x50, 0x1b186b0): cost 0x146ed80, charged by 0x133d360 as the grand doctrine's is, then 0x1471c50."
     },
+    "CCreateRaidCommand": {
+      "class": "NRaids::NNet::CCreateRaidCommand",
+      "mode": "raid",
+      "ctor_rva": "0x1bccbf0",
+      "factory_rva": "0x1bcd680",
+      "size": 176,
+      "resolve": {
+        "symbol_rva": "0x246f60",
+        "type_table_rva": "0x33eddc8",
+        "type_lookup_rva": "0xaf2520",
+        "building_init_rva": "0x1463d70",
+        "building_resolve_rva": "0x1463e70",
+        "state_array_offset": "0x2c8",
+        "state_count_offset": "0x2d4",
+        "target_province_slot": 1,
+        "source_province_slot": 0
+      },
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "note": "[rdx] -> +0x28, the actor's tag index (token country)"
+        },
+        {
+          "name": "type",
+          "offset": "0x30",
+          "note": "r8 -> +0x30: the CRaidType, found by its id: the Read slot interns the name and calls 0xaf2520(the table at [0x33eddc8], symbol), a map keyed by symbol at table+0x90 (token type)"
+        },
+        {
+          "name": "target",
+          "offset": "0x38",
+          "note": "r9 -> 0x28 bytes copied to +0x38 (token target): +0 the building (0x1463e70 of a {location, template} descriptor), +8 the province ((game+8)->vtable[1](game+8, id)), +0x10 the state (game+0x2c8[id], below game+0x2d4), +0x18 a leader's handle, +0x20 the leader's province"
+        },
+        {
+          "name": "raid_source",
+          "offset": "0x60",
+          "note": "[rsp+0x28] -> +0x60..+0x93 (token raid_source): +0 the type (air_base 0, rocket_site 1, naval_base 2, carrier 3, submarine 4, building 5) and a set byte at +4, +8 the province ((game+8)->vtable[0](game+8, id)), +0x10 a ship's handle, +0x18 a tag index, +0x20 a building descriptor (vtable 0x29faf40, +8 location, +0xc the template's symbol, +0x10 a tag)"
+        },
+        {
+          "name": "unit",
+          "offset": "0x98",
+          "note": "[rsp+0x30] -> 16 bytes at +0x98 (token unit): an army's handle (token army), then an air wing's (token air_wing)"
+        },
+        {
+          "name": "risk_level",
+          "offset": "0xa8",
+          "note": "[rsp+0x38] -> +0xa8 (token risk_level); the AI's planner passes 1"
+        },
+        {
+          "name": "auto_launch",
+          "offset": "0xac",
+          "note": "[rsp+0x40] byte -> +0xac (token auto_launch); the AI's planner passes 0"
+        }
+      ],
+      "effect": "as read from the executable, not posted: plans a raid for a country, as the raids screen does; the game then allocates its command power, collects its equipment (a bomb for a nuclear type) and prepares it",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1022). Class NRaids::NNet::CCreateRaidCommand, vtable 0x2ac6a20, factory 0x1bcd680 (operator_new(0xb0)). Constructor 0x1bccbf0 (a leaf: the command map lists only the factory), called by the AI's raid planner at 0x1b0f7d2 (risk 1, auto_launch 0, then the AI's post 0x2b6be0) and by the interface at 0x133083e and 0x1333409. Field names are the tokens its Write slot (0x1bcfe20) writes. Validity check 0x1bceb30, in order: missing raid type; invalid raid actor tag; invalid raid target (0x1072250); leader raid target is missing a province; invalid raid source (0x16358e0); invalid raid unit (0x150a710); raid unit is not owned by the raid actor; raid source ship is not owned by the raid actor; raid source has no province; raid source is not controlled by the raid actor or its faction; raid unit does not meet the raid type requirements (0xaf1e80); not allowed to create multiple raids against same target; raid type cannot be created against this target (0xaf1560). The source check reads the province of an air_base, rocket_site or naval_base source with no null test (0x1634edf, 0x16359c1), so the DLL never builds such a source without one. Execute 0x1bcdad0. The DLL builds it in its raid mode (FLAG_RAID)."
+    },
+    "CExecuteRaidCommand": {
+      "class": "NRaids::NNet::CExecuteRaidCommand",
+      "ctor_rva": "0x1bcccd0",
+      "size": 48,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        }
+      ],
+      "effect": "launches a prepared raid, as the raids screen's launch button does",
+      "status": "static",
+      "evidence": "ctor 0x1bcccd0: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f1d9 (a prepared raid whose success chance reaches the type's ai_min_success_chance). Validity check 0x1bcf520, execute 0x1bce020. Not posted (#1022)"
+    },
+    "CCancelRaidCommand": {
+      "class": "NRaids::NNet::CCancelRaidCommand",
+      "ctor_rva": "0x1bccb10",
+      "size": 48,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        }
+      ],
+      "effect": "cancels a raid that is being prepared or is ready, as the raids screen's cancel button does",
+      "status": "static",
+      "evidence": "ctor 0x1bccb10: [rdx+8] -> +0x28. Posted by the AI at 0x1b0f0a5, 0x1b0f170 and 0x1b0f1a9. Validity check 0x1bcea50: the handle is a raid (0x580e30) in phase 1 to 3 (0x1077250); it does not compare the raid's owner with anyone, so the caller must. Not posted (#1022)"
+    },
+    "CSetRaidRiskLevelCommand": {
+      "class": "NRaids::NNet::CSetRaidRiskLevelCommand",
+      "ctor_rva": "0x1bcd080",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        },
+        {
+          "name": "risk_level",
+          "kind": "imm",
+          "note": "r8d -> +0x30"
+        }
+      ],
+      "effect": "sets a raid's risk level",
+      "status": "static",
+      "evidence": "ctor 0x1bcd080: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bc8d9d. Not posted (#1022)"
+    },
+    "CSetRaidAutoLaunchOption": {
+      "class": "NRaids::NNet::CSetRaidAutoLaunchOption",
+      "ctor_rva": "0x1bccf90",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        },
+        {
+          "name": "auto_launch",
+          "kind": "imm",
+          "note": "r8d -> +0x30"
+        }
+      ],
+      "effect": "sets whether a raid launches by itself when ready",
+      "status": "static",
+      "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022)"
+    },
     "CAttachScientistCommand": {
       "mode": "factory",
       "factory_rva": "0x1f74f10",
