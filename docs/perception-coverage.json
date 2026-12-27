@@ -70,7 +70,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built)",
+   "where": "no route: no 1.20 script variable or trigger reads a base's or a region's supply, and the save keeps no supply per region; the supply map is on screen, so a command-DLL memory read is the only human-equivalent route left (not built) Static work toward that read, unverified and not wired: [supply-memory.md](supply-memory.md) (the alert's two define globals and the engine's supply-level function, 1.20.2.1)",
    "tests": []
   },
   {
@@ -153,11 +153,14 @@
   {
    "id": "A15",
    "item": "Balance of power timeout (`bop_timeout`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no separate route: the timed balance-of-power decisions are among the timed decisions A14 watches (save, `dlc_page` `mission_due`); 1.20 has no trigger for a BoP event or decision about to time out",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "A14's route (`dlc_page` `mission_due`): the alert lists the missions of a balance-of-power decision category (the category a `common/bop` file names); A14 takes every decision with `days_mission_timeout`, whatever its category, so a BoP mission is a mission there (1.20: one, `ETH_retake_territory_mission` in `ETH_centralization_balance_of_power_category`); the BoP events the alert lists are answered on the event route as they open",
+   "tests": [
+    "tests/test_a15_bop_timeout_via_a14.py::test_a15_a_balance_of_power_mission_is_in_a14s_mission_list",
+    "tests/test_a15_bop_timeout_via_a14.py::test_a15_the_mission_running_out_wakes_through_a14"
+   ]
   },
   {
    "id": "A16",
@@ -326,7 +329,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "-",
+   "where": "no route: the alert names countries we can invite (`ALERT_FACTION_POSSIBLE_INVITE_COUNTRY`). Which ones the game lists turns on its faction-invite acceptance, the engine's AI evaluation that G51 reads, so A30 waits on G51's route. Listing every country that passes `can_be_invited` would name countries the game leaves out",
    "tests": []
   },
   {
@@ -470,11 +473,16 @@
   {
    "id": "A44",
    "item": "Outdated equipment (`outdated_equipment`)",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "-",
-   "tests": []
+   "sensed": "save",
+   "reaches": "wake",
+   "status": "partial",
+   "where": "`outdated_alert.detect` (a tree detector, `alerts.run`): a military or naval line of ours whose design (`equipment_variant_index`) has the game's own outdated mark (`obsolete=yes` on its top-level `equipments` entry: set by Decommission, `PRODUCTION_VARIANT_OBSOLETE_NO_DESC`, and by the game on older models) that the previous save did not have wakes \"Alert strip: Outdated equipment in production: We are producing the following outdated equipment: <design (line, factories)>\" (`alert_outdated_equipment_instant`/`_delayed`); checked on the 1944-12 rig save (GER: infantry_equipment_2 on 11 factories, Graf Zeppelin, Bismarck); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "tests": [
+    "tests/test_a44_outdated_alert.py::test_a44_a_line_on_an_outdated_design_wakes_with_the_alert_text",
+    "tests/test_a44_outdated_alert.py::test_a44_a_design_decommissioned_under_a_running_line_wakes",
+    "tests/test_a44_outdated_alert.py::test_a44_an_up_to_date_design_says_nothing",
+    "tests/test_a44_outdated_alert.py::test_a44_another_countrys_lines_say_nothing"
+   ]
   },
   {
    "id": "A45",
@@ -1471,7 +1479,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: no state or province supply variable in 1.20 (`num_of_supply_nodes` is a country count) and the save keeps no supply per province; `supply.py` stays a rail estimate. Command-DLL memory is the only route left (not built)",
+   "where": "no route: no state or province supply variable in 1.20 (`num_of_supply_nodes` is a country count) and the save keeps no supply per province; `supply.py` stays a rail estimate. Command-DLL memory is the only route left (not built) Static work, unverified and not wired: [supply-memory.md](supply-memory.md)",
    "tests": []
   },
   {
@@ -1715,7 +1723,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: as D12, no supply figure per state for any country",
+   "where": "no route: as D12, no supply figure per state for any country Static work, unverified and not wired: [supply-memory.md](supply-memory.md)",
    "tests": []
   },
   {
@@ -2698,7 +2706,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) Static reading (1.20.2.1, never called): the sum is `0x1197d50(action, reasons, for_ui, full)`, which the send window calls as (action, list, 1, 1) behind the action's vtable +0xd0 gate; side effects of each action's vtable +0x220 are not cleared, so no DLL read is built until the rig shows the call is harmless",
    "tests": []
   },
   {
