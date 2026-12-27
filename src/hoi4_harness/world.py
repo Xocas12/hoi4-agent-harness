@@ -2415,6 +2415,10 @@ def faction_changes(before: dict[str, set[str]], after: dict[str, set[str]] | No
     return out
 
 
+#: The picture lock of an observer made without one (WorldObserver.picture).
+_PICTURES = threading.RLock()
+
+
 class WorldObserver:
     """Keeps the picture current for one country: rereads the newest save when it changes, and
     answers the brief and ``inspect_world`` from it."""
@@ -2441,6 +2445,8 @@ class WorldObserver:
         #: One read at a time: the baked chat calls refresh from the watch thread (the brief) and
         #: the chat thread (a look); without it both parsed the same 74 MB save side by side.
         self._refresh_lock = threading.RLock()
+        #: One build of the picture at a time (picture).
+        self._pic_lock = threading.RLock()
 
     def _me(self, state: GameState) -> str:
         tag = (state.country or "").upper()
@@ -2699,14 +2705,18 @@ class WorldObserver:
         # rebuilt the picture (20 ms on a 1941 save).
         from . import fog
 
-        got = fog.published(self.me)
-        key = (self._key, id(world), id(got[0]) if got else None, id(self.layer))
-        memo = getattr(self, "_pic_memo", None)
-        if memo is not None and memo[0] == key:
-            live_industry(memo[1], state)
-            return memo[1]
-        pic = picture(world, self.me, intel_from(state, self.me), self.layer)
-        self._pic_memo = (key, pic)
+        # And one build of it at a time. The looks that waited for a save's read are let go
+        # together; each found no picture of the new save yet and built its own (#928: ten
+        # look threads of one responder, 88 of the 450 seconds they were sampled for).
+        with getattr(self, "_pic_lock", None) or _PICTURES:
+            got = fog.published(self.me)
+            key = (self._key, id(world), id(got[0]) if got else None, id(self.layer))
+            memo = getattr(self, "_pic_memo", None)
+            if memo is not None and memo[0] == key:
+                pic = memo[1]
+            else:
+                pic = picture(world, self.me, intel_from(state, self.me), self.layer)
+                self._pic_memo = (key, pic)
         live_industry(pic, state)
         return pic
 

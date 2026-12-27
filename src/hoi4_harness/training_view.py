@@ -59,9 +59,19 @@ def _manpower(value) -> int:
     return round(total)
 
 
+def _equipment_names(scan: S.SaveScan) -> dict:
+    """The save's equipment names by id, read once per scan: the list is 72,000 lines of the
+    save, and the world tree's you/training.md asked for it on every log pass (#928: a third
+    of what the pages of a pass cost)."""
+    cache = ("equipment names",)
+    if cache not in scan._parsed:        # noqa: SLF001 - the scan's own per-save cache
+        scan._parsed[cache] = sg._equipment_names_fast(scan.text) or {}      # noqa: SLF001
+    return scan._parsed[cache]           # noqa: SLF001
+
+
 def queue(scan: S.SaveScan, tag: str) -> list[dict]:
     block = scan.country(tag, "deployment") or {}
-    names = sg._equipment_names_fast(scan.text) or {}
+    names = _equipment_names(scan)
     out = []
     for conveyor in S.items(block.get("military_deployment_conveyor")):
         if not isinstance(conveyor, dict):
