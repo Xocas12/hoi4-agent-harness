@@ -90,16 +90,19 @@ def _own_folders() -> tuple[str, str]:
     import os
     import shutil
 
-    for name in ("HOI4_USER_DIR", "HOI4_MAP_CACHE"):
+    for name in ("HOI4_USER_DIR", "HOI4_MAP_CACHE", "HOI4_GENCACHE_DIR"):
         _AS_STARTED[name] = os.environ.get(name)
     base = tempfile.mkdtemp(prefix="hoi4-harness-tests-")
     atexit.register(shutil.rmtree, base, ignore_errors=True)
     user, cache = os.path.join(base, "no-user-folder"), os.path.join(base, "map-cache")
     os.environ["HOI4_USER_DIR"], os.environ["HOI4_MAP_CACHE"] = user, cache
+    # #823: the generated-files cache is the test run's own, not %LOCALAPPDATA%'s
+    os.environ["HOI4_GENCACHE_DIR"] = os.path.join(base, "gencache")
     return user, cache
 
 
 NO_USER_FOLDER, MAP_CACHE = _own_folders()
+GENCACHE = __import__("os").environ["HOI4_GENCACHE_DIR"]
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +124,7 @@ def _no_real_user_folder(monkeypatch, request):
         return
     monkeypatch.setenv("HOI4_USER_DIR", NO_USER_FOLDER)
     monkeypatch.setenv("HOI4_MAP_CACHE", MAP_CACHE)
+    monkeypatch.setenv("HOI4_GENCACHE_DIR", GENCACHE)
 
 
 def _is_live_test(path) -> bool:

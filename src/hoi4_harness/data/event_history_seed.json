@@ -1,0 +1,375 @@
+{
+ "AFG": {
+  "news.100": 1,
+  "news.113": 2,
+  "news.114": 1
+ },
+ "BEL": {
+  "country_capitulated.0": 12,
+  "news.101": 1,
+  "news.123": 3,
+  "news.140": 1,
+  "news.149": 4
+ },
+ "BUL": {
+  "bftb_news.1": 2,
+  "bftb_news.2": 10,
+  "bftb_news.5": 3,
+  "news.21": 8
+ },
+ "CHI": {
+  "country_capitulated.0": 1
+ },
+ "CHL": {
+  "CHL_news_events.6": 3,
+  "news.100": 1,
+  "news.101": 1,
+  "news.113": 1,
+  "news.132": 1,
+  "news.140": 1,
+  "news.147": 1,
+  "news.149": 1
+ },
+ "D08": {
+  "bftb_news.8": 1
+ },
+ "DEN": {
+  "news.289": 6
+ },
+ "ECU": {
+  "country_capitulated.0": 3
+ },
+ "ENG": {
+  "AAT_Sweden_ball_bearing.2": 2,
+  "AAT_norway_news.2": 5,
+  "DOD_yugoslavia.44": 5,
+  "DOD_yugoslavia.46": 1,
+  "DOD_yugoslavia.702": 2,
+  "ace_killed_by_ace.1": 3,
+  "ace_promoted.1": 6,
+  "ace_promoted.2": 1,
+  "bba_news.109": 1,
+  "bftb_greece.173": 5,
+  "bftb_greece.58": 1,
+  "bftb_turkey.126": 1,
+  "bftb_turkey.144": 1,
+  "britain.24": 5,
+  "britain.9": 5,
+  "election.14": 1,
+  "election.15": 3,
+  "generic.12": 1,
+  "generic.2": 2,
+  "mexico.4": 1,
+  "mtg_exile_government.2": 2,
+  "mtg_netherlands.4": 1,
+  "mtg_netherlands.67": 5,
+  "mtg_news.16": 1,
+  "mtg_news.18": 1,
+  "news.149": 1,
+  "news.218": 1,
+  "news.289": 5,
+  "news.333": 3,
+  "news.400": 1,
+  "news.55": 1,
+  "nsb_news.104": 3,
+  "usa.4": 1,
+  "wtt_news.40": 18,
+  "ww_congo.72": 5
+ },
+ "EST": {
+  "news.289": 4
+ },
+ "FIN": {
+  "aat_news.105": 12,
+  "country_capitulated.0": 1
+ },
+ "FRA": {
+  "country_capitulated.0": 9,
+  "news.100": 1,
+  "news.134": 2,
+  "news.140": 1
+ },
+ "GER": {
+  "AAT_Sweden_flashpoints.30": 7,
+  "AAT_Sweden_flashpoints.39": 7,
+  "AAT_Sweden_flashpoints.41": 7,
+  "AAT_Sweden_flashpoints.43": 7,
+  "AAT_Sweden_flashpoints.60": 1,
+  "AAT_finland_continuation_war.01": 6,
+  "AAT_finland_continuation_war.06": 5,
+  "AAT_germany.3": 3,
+  "AAT_norway_news.2": 17,
+  "AAT_norway_rikstanken.6": 9,
+  "BBA_italy_sends_military_support.1": 8,
+  "BBA_switzerland_trade.1": 7,
+  "BBA_switzerland_trade.11": 3,
+  "BBA_switzerland_trade.5": 6,
+  "BBA_switzerland_trade.8": 6,
+  "DOD_hungary.107": 1,
+  "DOD_hungary.60": 1,
+  "DOD_yugoslavia.3": 1,
+  "DOD_yugoslavia.34": 6,
+  "DOD_yugoslavia.70": 11,
+  "GER_inner_circle.01": 3,
+  "GER_inner_circle.03": 17,
+  "GER_inner_circle_himmler.00": 2,
+  "MTG_naval_treaty.10": 4,
+  "NSB_soviet_fascist_tsarist.32": 4,
+  "NSB_soviet_soviet_german_trade_agreement.1": 6,
+  "TOA_ven_blockade.2": 32,
+  "WW_hungary.1": 7,
+  "WW_hungary.26": 4,
+  "aat_news.100": 5,
+  "ace_died.1": 6,
+  "ace_killed_by_ace.1": 23,
+  "ace_killed_other_ace.1": 13,
+  "ace_promoted.1": 43,
+  "ace_promoted.2": 18,
+  "bba_news.109": 1,
+  "bftb_bulgaria_german_influence.2": 8,
+  "bftb_bulgaria_german_influence.5": 6,
+  "bftb_bulgaria_german_influence.8": 8,
+  "bftb_bulgarian_claims.5": 3,
+  "bftb_greece.166": 18,
+  "bftb_news.3": 1,
+  "bftb_turkey.126": 17,
+  "bftb_turkey.144": 6,
+  "denmark_occupation_event.2": 6,
+  "denmark_overlord_events.2": 2,
+  "denmark_overlord_events.27": 4,
+  "denmark_overlord_events.37": 6,
+  "denmark_overlord_events.41": 5,
+  "denmark_overlord_events.42": 1,
+  "france.14": 7,
+  "generic.2": 21,
+  "generic.7": 4,
+  "germany.1002": 2,
+  "germany.106": 8,
+  "germany.107": 2,
+  "germany.108": 4,
+  "germany.14": 18,
+  "germany.20": 8,
+  "germany.76": 5,
+  "germany_mefo_bills.1": 18,
+  "germany_mefo_bills.2": 18,
+  "germany_mefo_bills.3": 18,
+  "germany_mefo_bills.4": 6,
+  "italy.5": 8,
+  "lar_portugal_naval_blockade.1": 1,
+  "mexico.34": 4,
+  "mtg_netherlands.66": 9,
+  "news.100": 5,
+  "news.104": 1,
+  "news.124": 3,
+  "news.129": 1,
+  "news.140": 1,
+  "news.233": 6,
+  "news.234": 14,
+  "news.289": 21,
+  "news.310": 1,
+  "news.55": 2,
+  "political.33": 1,
+  "stability.21": 1,
+  "stability.3": 1,
+  "war_justification.17": 2,
+  "war_justification.18": 3,
+  "war_justification.19": 1,
+  "war_justification.2": 1,
+  "wtt_japan.109": 6,
+  "wtt_japan.113": 6,
+  "wuw_GER_diplomacy.100": 2,
+  "wuw_GER_diplomacy.102": 2,
+  "wuw_GER_diplomacy.103": 5,
+  "wuw_GER_diplomacy.112": 5,
+  "wuw_GER_diplomacy.24": 5,
+  "wuw_GER_diplomacy.25": 3,
+  "wuw_GER_diplomacy.3": 2,
+  "wuw_GER_legions.2": 8,
+  "wuw_GER_legions.7": 1,
+  "wuw_GER_legions.8": 6,
+  "wuw_GER_military_events.2": 1,
+  "wuw_GER_reichskommissariats.12": 1,
+  "wuw_GER_reichskommissariats.3": 4,
+  "wuw_GER_the_battle_of_britain.01": 9,
+  "ww_BEL_event_war.6": 7
+ },
+ "GRE": {
+  "country_capitulated.0": 5
+ },
+ "GSM": {
+  "country_capitulated.0": 1
+ },
+ "GXC": {
+  "country_capitulated.0": 3
+ },
+ "HAI": {
+  "nuke_dropped.1": 1,
+  "south_american_news.6": 1
+ },
+ "HOL": {
+  "SEA_japan_news_events.03": 3,
+  "country_capitulated.0": 13,
+  "mtg_news.11": 1,
+  "mtg_news.46": 19,
+  "news.100": 1
+ },
+ "HUN": {
+  "news.15": 8,
+  "news.299": 3,
+  "news.300": 1,
+  "news.302": 1,
+  "news.309": 1,
+  "wuw_HUN_news_events.2": 4
+ },
+ "ICE": {
+  "aat_news.1": 10,
+  "aat_news.2": 6
+ },
+ "IRE": {
+  "news.106": 1,
+  "news.149": 2
+ },
+ "IRQ": {
+  "country_capitulated.0": 1
+ },
+ "ITA": {
+  "bba_news.110": 2,
+  "news.100": 2,
+  "news.153": 1,
+  "wtt_news.40": 1
+ },
+ "JAP": {
+  "SEA_japan_news_events.02": 6,
+  "news.5": 3
+ },
+ "JOR": {
+  "country_capitulated.0": 5
+ },
+ "LAT": {
+  "country_capitulated.0": 3,
+  "news.100": 1,
+  "news.149": 1,
+  "news.289": 6
+ },
+ "LEB": {
+  "country_capitulated.0": 3
+ },
+ "LIT": {
+  "country_capitulated.0": 2,
+  "news.100": 3,
+  "news.149": 1,
+  "news.153": 1,
+  "news.289": 6
+ },
+ "LUX": {
+  "country_capitulated.0": 18,
+  "news.126": 1,
+  "news.149": 2,
+  "news.153": 4
+ },
+ "MEX": {
+  "mexico.31": 1
+ },
+ "NOR": {
+  "country_capitulated.0": 5,
+  "news.289": 6
+ },
+ "NXM": {
+  "country_capitulated.0": 2
+ },
+ "PAL": {
+  "country_capitulated.0": 6
+ },
+ "PER": {
+  "country_capitulated.0": 2
+ },
+ "PHI": {
+  "country_capitulated.0": 3
+ },
+ "POL": {
+  "country_capitulated.0": 18,
+  "news.104": 3,
+  "news.149": 4
+ },
+ "PRC": {
+  "country_capitulated.0": 3
+ },
+ "PRU": {
+  "south_american_news.1": 6
+ },
+ "RAJ": {
+  "news.283": 7
+ },
+ "ROM": {
+  "BA_romania_flavour.11": 1,
+  "BA_romania_flavour.25": 1,
+  "BA_romania_news.3": 8,
+  "DOD_romania.81": 1,
+  "news.100": 1,
+  "news.101": 3,
+  "news.323": 9
+ },
+ "SOV": {
+  "AAT_Sweden_ball_bearing.8": 1,
+  "AAT_finland_motti.01": 2,
+  "AAT_finland_national_defense.02": 1,
+  "AAT_finland_the_white_death.2": 2,
+  "AAT_finland_the_white_death.8": 2,
+  "AAT_norway_news.2": 3,
+  "MTG_naval_treaty.10": 1,
+  "NSB_soviet_five_year_plan.01": 1,
+  "aat_news.120": 3,
+  "bftb_turkey.79": 1,
+  "germany.15": 3,
+  "japan_border_conflict.1": 3,
+  "japan_border_conflict.3": 1,
+  "mutiny_event.3": 1,
+  "news.10": 8,
+  "news.11": 2,
+  "news.114": 1,
+  "news.12": 7,
+  "news.139": 2,
+  "news.147": 1,
+  "news.199": 8,
+  "news.236": 1,
+  "news.289": 6,
+  "news.33": 15,
+  "nsb_news.100": 5,
+  "nsb_news.101": 1,
+  "nsb_news.103": 6,
+  "soviet.4": 1,
+  "soviet.6": 2,
+  "soviet.8": 1,
+  "soviet.9": 1,
+  "stability.23": 1,
+  "stability.3": 1
+ },
+ "SPR": {
+  "lar_news.18": 1,
+  "news.100": 1,
+  "news.101": 2,
+  "news.114": 1,
+  "news.190": 2
+ },
+ "SWE": {
+  "news.149": 2,
+  "news.289": 6
+ },
+ "SWI": {
+  "news.100": 1,
+  "news.109": 2,
+  "news.154": 2
+ },
+ "SYR": {
+  "country_capitulated.0": 2
+ },
+ "TUR": {
+  "bftb_news.207": 1
+ },
+ "YUG": {
+  "country_capitulated.0": 8,
+  "news.113": 2,
+  "news.132": 1,
+  "news.140": 1
+ }
+}

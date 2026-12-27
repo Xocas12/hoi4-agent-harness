@@ -31,7 +31,11 @@ def test_the_yml_files_are_read_once_across_50_calls(tmp_path, monkeypatch):
     real = Path.read_text
 
     def counting(self, *args, **kwargs):
-        reads.append(self.name)
+        # #527/#508: only this playset's files count. Another thread's read (the process-list
+        # poll's /proc reads on Linux, whatever a leftover thread of an earlier test reads on
+        # macOS) lands in the same patched method and is not a localisation read.
+        if Path(self).is_relative_to(tmp_path):
+            reads.append(self.name)
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", counting)
@@ -59,3 +63,26 @@ def test_two_playsets_do_not_share_an_entry(tmp_path):
         'l_english:\n GER_focus:0 "Other playset"\n', encoding="utf-8-sig")
     assert pathchoice._localisation(one, {"GER_focus"}) == {"GER_focus": "Replaced name"}
     assert pathchoice._localisation(two, {"GER_focus"}) == {"GER_focus": "Other playset"}
+
+
+def test_527_a_read_by_another_thread_is_not_counted_as_a_localisation_read(tmp_path, monkeypatch):
+    """The count is of the playset's files only: a background thread reading some other file
+    while the 50 calls run (the macOS and Linux flakes, #527, #508) changes nothing."""
+    import threading
+
+    other = tmp_path.parent / f"{tmp_path.name}-elsewhere.txt"
+    other.write_text("not localisation", encoding="utf-8")
+    stop = threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            other.read_text(encoding="utf-8")
+
+    thread = threading.Thread(target=poll, daemon=True)
+    thread.start()
+    try:
+        test_the_yml_files_are_read_once_across_50_calls(tmp_path, monkeypatch)
+    finally:
+        stop.set()
+        thread.join(5)
+        other.unlink(missing_ok=True)

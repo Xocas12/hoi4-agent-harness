@@ -36,6 +36,30 @@ game's own, so installing the copies changes nothing until the model posts a wan
 there because some weights start at or below zero (vanilla abilities use `factor = -1`), which
 a factor alone would never raise.
 
+**The gate relies on file order, and a live check confirms it (#783).** The game applies an
+`ai_chance` / `ai_will_do` block's `add` and `factor` modifiers one after another, in the order
+the file lists them. A `factor` does not come before every `add`. That is why a `forbid` appended
+at the end holds even after an earlier `add = 100`. The live check was probe session P on
+2026-12-27: CFD_1939.hoi4, main 609f7d9, GER run by the game's AI, with the wants posted through
+the mailbox at 1939-09-16. The event was `GER_inner_circle.03` (WUW_Germany.txt), whose blocks in
+this game are:
+
+| option | vanilla block | with no want (session A, same start) | want posted |
+|---|---|---|---|
+| 1 (row 11323) | `base = 0`, two `add = 100` that need intrigue variables | not taken | `more` |
+| 2 (row 11324) | `base = 1`, `factor = 0.1` (alt-fascist AI) | not taken | `forbid` |
+| 3 (row 11325) | `base = 1`, `add = 100` (historical AI), `factor = 0.1` (alt-fascist AI) | not taken | `forbid` |
+| 4 (row 11326) | `base = 1`, `add = 100` (alt-fascist AI) | taken (`opt=4`, 1939.11.18) | `forbid` |
+
+In file order, option 4 is (1 + 100) x 0 = 0 and option 1 is (0 + 10) x 10 = 100, so option 1
+is taken. If factors came before adds, option 4 would be 1 x 0 + 100 = 100 against option 1's
+0 x 10 x 10 + 10 = 10, and option 4 would be taken about 9 times in 10. game.log shows
+`LLMB|v5|event|id=GER_inner_circle.03|opt=1|tag=GER` at 1939.11.18.01. The four posts were acked
+`ok=1` (`op=136`, args `(2, row, step)`). Option 1's own `add = 100` modifiers did not hold
+here. Had one held, option 1 would have stood at 100 against option 4's 101 without any want, yet
+option 4 was taken in every unsteered run from this start (rehearsal 10 S1, livechecks session A).
+The gate needs no change.
+
 Missing blocks (#451): a focus without `ai_will_do` and an event option without `ai_chance` get
 one, at the end of the entry, that weighs the game's default while no want is set:
 
@@ -143,9 +167,12 @@ unbranched (`value` tables), so its leaf in every country's op file is one line,
 `llmb_steer_want = yes`, and the 12 MB per-country budget (docs/live-channel.md) is untouched.
 
 `install` never overwrites a file at a copy's path that another patcher wrote (event_steer's
-event copies, focus_steer's tree copy): it leaves it, names it in `refused`, and that file's
-weights do not answer to wants. Two whole-file copies of one path cannot both load, so the
-owner of a path composes instead. `install` also removes its own copies that the new install
+event copies, focus_steer's tree copy). Two whole-file copies of one path cannot both load, so
+the owner of a path composes instead. `events/*.txt` is event_steer's: its copies carry these
+gates (`event_steer.compose`, the option lines and plan answers first, the gates last, which is
+what forbid needs, #783), and it takes over a copy `install` wrote. `install` checks that a
+copy it leaves carries a gate for every row its own copy would have, and names it in `refused`
+only when some are missing: only those weights do not answer to wants (#910). `install` also removes its own copies that the new install
 does not produce. It takes no lock: call it under the caller's install lock.
 
 The dispatch file's second line is `# catalog <fingerprint>` (`fingerprint(catalog)`: 12 hex
@@ -156,9 +183,14 @@ never sets a variable that gates a different entry. The switch is per process.
 Copies keep the original's byte-order mark and line endings (`read_text` reads with
 `newline=""`); the header line goes after the BOM.
 
-`Catalog.skipped` names the files the strict reader refused (vanilla:
-`common/national_focus/TSR_lingguang_incident_joint_branch.txt`, unbalanced braces);
-`generate_files` reports them in `refused`.
+The reader accepts two brace imbalances, both at the end of a file, because the game loads
+such files and reads them this way (#914): a stray `}` with nothing after it but more of them and
+comments is skipped (vanilla `common/national_focus/TSR_lingguang_incident_joint_branch.txt`,
+line 420), and one top-level entry left open at the end ends there (vanilla
+`common/doctrines/subdoctrines/sea/navy_submarine_doctrines.txt`, whose last doctrine,
+`long_range_submarines`, has no closing brace). The copies keep the imbalance, so the game reads
+them as it reads the originals. Any other imbalance is refused: `Catalog.skipped` names those
+files and `generate_files` reports them in `refused` (vanilla 1.20 has none).
 
 `patch_text` finds entries by id, so it composes with another patcher: 2c runs
 event_steer's option log patch first and `patch_text("event", ...)` over the result, writing one

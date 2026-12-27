@@ -27,6 +27,10 @@ Or type `hoi4-harness play-ai` in a terminal. It asks two questions:
 1. Which country will you play? (e.g. `GER` or `Germany`)
 2. Which countries should the AI play? (e.g. `SOV`, or `SOV, ENG`)
 
+A tag the playset does not define (a typo, or a mod's country under `--vanilla`) is refused
+before anything is changed, with the closest tags it knows (#887). A mod's own countries are
+accepted when the mod is in your playset.
+
 Then it:
 
 - backs up your game settings and adds the AI mod to your playset, after your own mods (your
@@ -42,8 +46,10 @@ In the game, choose **Single Player > 1936 (or 1939 with `--start 1939`) > your 
   line), type, press **Enter**. **Esc** goes back to the map. Click the panel's title to switch
   between AI countries; the **–** button folds it away.
 - The AI answers as a player. Its words bind nobody: what it does is its own call.
-- It decides its moves before the game starts. If a conversation changes its mind, it rewrites
-  its plan, and the new plan applies the next time you start the game.
+- It writes a plan before the game starts, and changes it while you play: what it decides
+  mid-game reaches the running game through the live channel within about a game hour
+  ([live-channel.md](live-channel.md); on by default). With `--no-live-channel` a revised plan
+  applies the next time you start the game.
 
 ## When you are done
 
@@ -63,7 +69,15 @@ hoi4-harness play-ai --brief SOV:sov.md             # a brief about one AI's cou
 hoi4-harness play-ai --brief setup.md               # the same brief for every AI country
 hoi4-harness play-ai --new                          # a new game: fresh plans, last game set aside
 hoi4-harness play-ai --start 1939                   # the bookmark you will pick; the AIs plan for it
+hoi4-harness play-ai --continue-save                # the game loads its Continue save by itself
+hoi4-harness play-ai --control general              # how much the AI takes over from the game's AI
+hoi4-harness play-ai --talk quiet                   # how much the AIs say on their own (quiet, normal, chatty)
+hoi4-harness play-ai --spectate                     # also see what the AIs say to each other
+hoi4-harness play-ai --vanilla                      # vanilla plus the AI mod, not your playset
 ```
+
+`hoi4-harness play-ai --help` lists every option. `--control` is in
+[control-levels.md](control-levels.md); the clock options are below.
 
 The step-by-step for one evening, with what to do when something breaks:
 [play-vs-llm.md](play-vs-llm.md).

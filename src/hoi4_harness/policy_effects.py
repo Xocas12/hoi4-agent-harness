@@ -252,8 +252,65 @@ def slot_free_trigger(slot: str | None, capacity: int | None, others: list[str])
             + " ".join(f"has_idea = {t}" for t in tokens) + " } }")
 
 
+#: The country variables an advisor's price is worked out in (#487): the price, the slot's cost
+#: factor plus one, and the political power left after paying it.
+ADVISOR_VARS = ("llmb_adv_c", "llmb_adv_f", "llmb_adv_left")
+#: The shared effect that takes the price worked out by ``advisor_price_effect``.
+ADVISOR_PAY = "llm_bridge_pl_pay"
+
+
+def advisor_price_effect(slot: str) -> str:
+    """The shared effect that prices a hire in ``slot`` (#487)."""
+    return f"llm_bridge_pl_price_{slot}"
+
+
+def advisor_price_effects(slots) -> dict[str, str]:
+    """Shared effects, name -> body, in the hiring country's scope (#487). The price of an
+    advisor is its base cost times one plus the slot's cost factor, as the screen shows it: the
+    ``<IdeaGroup>_cost_factor`` modifier, whose modified types include each advisor slot
+    (political_advisor, theorist, army_chief, navy_chief, air_chief, high_command:
+    modifiers_documentation.md, ``<IdeaGroup>_cost_factor``), read as ``modifier@<name>`` (the
+    country's modifier total, dynamic_variables_documentation.md; vanilla
+    SWE_scripted_effects.txt:824). A factor under -100% makes the hire free, never a gain.
+    Before calling one, ``llmb_adv_c`` holds the base cost; after it ``llmb_adv_c`` is the price
+    and ``llmb_adv_left`` the political power left after paying it. ``ADVISOR_PAY`` takes the
+    price (add_political_power of a variable, as GUARANTEE_PAY) and clears the three variables.
+    set_variable, add_to_variable, multiply_variable, subtract_from_variable, clear_variable:
+    effects_documentation.md; check_variable: triggers_documentation.md."""
+    c, f, left = ADVISOR_VARS
+    out = {}
+    for slot in sorted({s for s in slots if s and _SAFE_ID.match(s)}):
+        out[advisor_price_effect(slot)] = (
+            f"set_variable = {{ {f} = modifier@{slot}_cost_factor }} add_to_variable = {{ {f} = 1 }} "
+            f"if = {{ limit = {{ check_variable = {{ {f} < 0 }} }} set_variable = {{ {f} = 0 }} }} "
+            f"multiply_variable = {{ {c} = {f} }} "
+            f"set_variable = {{ {left} = political_power }} subtract_from_variable = {{ {left} = {c} }}")
+    out[ADVISOR_PAY] = (f"multiply_variable = {{ {c} = -1 }} add_political_power = {c} "
+                        f"clear_variable = {c} clear_variable = {f} clear_variable = {left}")
+    return out
+
+
+def advisor_price(slot: str | None, cost: float, *, inline: bool = False) -> tuple[str, str, str]:
+    """``(before, guard, charge)`` of a hire's price (#487): the base cost set and priced by the
+    slot's shared effect first, the guard that holds while the country can pay the price
+    (exactly the price is enough), and the charge. ``inline``: the shared effects' bodies written
+    out (the plan route, whose line runs where the politics file may not be loaded). Without a
+    slot (or a cost) the nominal cost is tested and charged, as before."""
+    if not cost:
+        return "", "", ""
+    if not slot or not _SAFE_ID.match(slot):
+        return "", f"has_political_power > {cost - 0.01:g}", f"add_political_power = -{cost:g}"
+    c, _f, left = ADVISOR_VARS
+    shared = advisor_price_effects([slot])
+    price = shared[advisor_price_effect(slot)] if inline else f"{advisor_price_effect(slot)} = yes"
+    pay = shared[ADVISOR_PAY] if inline else f"{ADVISOR_PAY} = yes"
+    return (f"set_variable = {{ {c} = {cost:g} }} {price}",
+            f"check_variable = {{ {left} > -0.01 }}", pay)
+
+
 def advisor_guard(character: str, token: str | None, cost: float, conditions: dict[str, list],
-                  slot_free: str | None = None, *, with_allowed: bool = True) -> tuple[str, str, str]:
+                  slot_free: str | None = None, *, with_allowed: bool = True,
+                  slot: str | None = None, inline: bool = False) -> tuple[str, str, str]:
     """``(refusal, guard, body)`` of one advisor hire in the country's scope: the role's
     ``allowed``/``visible``/``available`` blocks, the political power, not hired already, the
     slot's room (``slot_free``); the body hires and charges. ``refusal`` is "" when it can be
@@ -269,8 +326,11 @@ def advisor_guard(character: str, token: str | None, cost: float, conditions: di
                 "or whether it is already hired), which a country-scope guard cannot copy: "
                 "hire it on the screen"), "", ""
     parts = [_inline(*(blocks if with_allowed else blocks[1:]))]
-    if cost:
-        parts.append(f"has_political_power > {cost - 0.01:g}")
+    # With ``slot`` the price is the slot's (#487): the caller runs advisor_price's ``before``
+    # ahead of the guard (the guard reads the price it leaves).
+    _before, can_pay, charge = advisor_price(slot, cost, inline=inline)
+    if can_pay:
+        parts.append(can_pay)
     if token and _SAFE_ID.match(token):
         parts.append(f"NOT = {{ has_idea = {token} }}")
     if slot_free:
@@ -280,13 +340,19 @@ def advisor_guard(character: str, token: str | None, cost: float, conditions: di
     # = GER_character_token_air_chief"; every vanilla use names a token, e.g. IRQ_abd_al_ilah_regent),
     # which also picks the role of a character with several (#416 review).
     hire = token if token and _SAFE_ID.match(token) else character
-    body = f"activate_advisor = {hire}" + (f" add_political_power = -{cost:g}" if cost else "")
+    body = f"activate_advisor = {hire}" + (f" {charge}" if charge else "")
     return "", guard, body
+
+
+def advisor_clear() -> str:
+    """Clears the price variables after a hire's ``if``, taken or refused (#487)."""
+    return " ".join(f"clear_variable = {v}" for v in ADVISOR_VARS)
 
 
 def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
                  conditions: dict[str, list], country: str, *, effect_command: str = "eval_effect",
-                 console: bool = True, dlcs=None, slot_free: str | None = None) -> PolicyPlan:
+                 console: bool = True, dlcs=None, slot_free: str | None = None,
+                 slot: str | None = None) -> PolicyPlan:
     """The line that hires ``character`` as ``country``'s advisor: the role's own ``allowed``,
     ``visible`` and ``available`` blocks in the ``limit`` (the game evaluates them), the political
     power cost tested in it and taken after it, and a marker logged inside it. ``slot_free``: the
@@ -302,20 +368,25 @@ def plan_advisor(advisor: str, character: str, token: str | None, cost: float,
         return needs
     if S.tag_truth(allowed, country, dlcs) is False:
         return _refuse(f"its allowed block rules {country} out: this country never has this advisor")
-    refused, guard, body = advisor_guard(character, token, cost, conditions, slot_free)
+    refused, guard, body = advisor_guard(character, token, cost, conditions, slot_free, slot=slot,
+                                         inline=True)
     if refused:
         return _refuse(refused)
+    before = advisor_price(slot, cost, inline=True)[0]
     slot_note = ("an advisor of that slot hired from outside this country's own list (an event's "
                  "add_advisor_role), or a slot added by script, is not counted" if slot_free is not None
                  else "whether the slot is free (activate_advisor into a full slot is unverified)")
-    unchecked = [COST_MODIFIER_NOTE.format(names="army_advisor_cost_factor, navy_advisor_cost_factor, "
-                                                "air_advisor_cost_factor"),
+    cost_note = ([] if before else
+                 [COST_MODIFIER_NOTE.format(names=f"{slot or 'the slot'}_cost_factor")])
+    unchecked = [*cost_note,
                  slot_note,
                  "the role's visible/available blocks are evaluated here in country scope; where the "
                  "game evaluates them in another the guard fails closed (nothing is hired)"]
     return _finish(country, guard, body, cost, unchecked,
-                   f"{advisor} hired" + (f": {cost:g} political power spent" if cost else ""),
-                   effect_command, console)
+                   f"{advisor} hired" + (f": {cost:g} political power before the slot's cost "
+                                         "factor" if before else f": {cost:g} political power spent"
+                                         if cost else ""),
+                   effect_command, console, before=before, after=advisor_clear() if before else "")
 
 
 # --- occupation laws ----------------------------------------------------------------------
