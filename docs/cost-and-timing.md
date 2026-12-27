@@ -400,9 +400,10 @@ Honest failure modes, since they decide whether the numbers above survive contac
 Each LLM role can run on its own model: `--role-model ROLE=MODEL` (repeatable or comma
 separated) or `--models-config FILE` (`{"role_models": {"planner": "opus"}}`) on `baked`,
 `play-ai`, `debrief` and `review-run`; `HOI4_ROLE_MODELS` carries the same text. The roles are
-planner, goal_review, chat, quick, speak, decide, fact_guard, judge and debrief
+planner, goal_review, chat, quick, speak, decide, preanswer, fact_guard, urgent, judge and debrief
 (`src/hoi4_harness/role_models.py`). The defaults are unchanged: `--plan-model` for planner,
-goal_review, decide and debrief, `--chat-model` for chat, quick, speak and fact_guard, and
+goal_review, decide and debrief, `--chat-model` for chat, quick, speak, preanswer (the standing
+event answers asked in bulk, #915), urgent and fact_guard, and
 `review-run --model` for the judge. A goal review or a fact-guard resend gets a session of its own
 only when its role has a model of its own.
 

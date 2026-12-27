@@ -204,6 +204,15 @@ def _save_iso(path: Path) -> str | None:
     return BL._date_of(path)
 
 
+def past_end(save: Path, end_date: str) -> str | None:
+    """Why a leg from ``save`` would play nothing: its date is on or after the end date (#902)."""
+    started = _save_iso(save)
+    if started and started >= end_date:
+        return (f"the save {save.name} is at {started}, on or after the end date {end_date}: "
+                "nothing to play, the game was not started")
+    return None
+
+
 class Soak:
     def __init__(self, plan: Plan, rig: BL.RigPaths, run_dir: Path, driver: BL.Rig | None = None,
                  timing: Timing | None = None, log: Callable[[str], None] = print):
@@ -275,6 +284,9 @@ class Soak:
             save = self._next_save(n)
             if save is None:
                 return self._stop(STOPPED, "no autosave to start the next leg from")
+            past = past_end(self.rig.save_dir / save, self.plan.end_date)
+            if past:
+                return self._stop(STOPPED, past)
             leg = self._leg(n, save)
             legs.append(leg)
             self._write()
@@ -446,6 +458,13 @@ class Soak:
                          f"days a second; at {rate['busy']['other_cores']:g}: "
                          f"{rate['busy']['days_per_s']:g}")
             lines += ["", line + "."]
+        from .startup_clock import TARGET_S, report_lines
+
+        starts = (report_lines([self.session / t.lower() for t in self.plan.ais])
+                  if self.session.is_dir() else [])
+        if starts:
+            # #823: process start to the chat open, each responder start of the session
+            lines += ["", f"## Responder starts (target {TARGET_S:g} s)", ""] + [f"- {x}" for x in starts]
         rep = speed5.report(self.session) if self.session.is_dir() else {}
         if rep:
             lines += ["", "## Speed 5", "", "```", speed5.text(rep).rstrip(), "```"]
@@ -463,7 +482,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ai", help="the LLM countries, comma separated")
     ap.add_argument("--me", help="the save's player seat (never AI-run)")
     ap.add_argument("--end", help="the end date, YYYY-MM-DD")
-    ap.add_argument("--speed", type=int, default=5)
+    ap.add_argument("--speed", type=int, default=5, choices=range(1, 6), metavar="1-5")
     ap.add_argument("--clock-hold", dest="clock_hold", default="urgent",
                     choices=("pause", "slow", "urgent", "off"))
     ap.add_argument("--plan-gather", dest="plan_gather", type=float, default=30.0)
@@ -489,6 +508,8 @@ def main(argv=None) -> int:
         ap.error("needs " + ", ".join(missing))
     if speed5.game_hours(args.end) is None:
         ap.error("--end is a date, YYYY-MM-DD")
+    if not [t for t in args.ai.split(",") if t.strip()]:
+        ap.error("--ai names no country (e.g. --ai GER or --ai GER,SOV)")
     plan = Plan(save=args.save, ais=[t.strip().upper() for t in args.ai.split(",") if t.strip()],
                 seat=args.me.upper(), end_date=args.end, speed=args.speed, clock_hold=args.clock_hold,
                 plan_gather_s=args.plan_gather, name=args.name,
@@ -497,6 +518,10 @@ def main(argv=None) -> int:
                       game_dir=args.game_dir)
     if args.step == "plan":
         print(" ".join(play_ai_argv(plan, plan.save, rig, out / "session", first=True)))
+        past = past_end(rig.save_dir / plan.save, plan.end_date)
+        if past:
+            print(f"soak plan: {past}", file=sys.stderr)
+            return 1
         return 0
     if args.dll is None or not args.dll.is_file():
         ap.error("run needs --dll, a built llmb_cmd.dll")

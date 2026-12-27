@@ -1,0 +1,227 @@
+# LLM Bridge -- happenings a human player gets a message or popup for that no other file hooks
+# (docs/perception-coverage.md, package P3). One `happen` line each; src/hoi4_harness/event_lines.py
+# reads them: what touches the harness country (or its allies) is a line in its world news and,
+# where a human is interrupted, a wake; the rest reaches nobody, as the game tells nobody else.
+#
+# Several files may define the same on_action; the game runs every block.
+#
+# Hooks, all in common/on_actions/_documentation.md (1.20) "Unit Leader"; scopes from vanilla:
+#   on_army_leader_won_combat / on_army_leader_lost_combat
+#       ROOT the general (00_on_actions.txt:5712-5746 calls has_trait and
+#       add_timed_unit_leader_trait on it), FROM "is owner country" (00_on_actions.txt:5711, :5731).
+#   on_navy_leader_won_combat / on_navy_leader_lost_combat
+#       "THIS is the admiral, From is owner country, FromFrom is the combatant"
+#       (00_on_actions.txt:5751, :5755; 14_sea_on_actions.txt:4534 reads FROM.FROM's opponent).
+# Neither hook scopes the enemy or the place as a country or a state, so the line names the
+# leader and the owner only. Logged only when the owner is a harness country (a human player's
+# included): others' battles are nobody's message, and a world war fires these hooks hundreds of
+# times a day.
+#
+# Politics (#836), _documentation.md "Politics", "Diplomacy/War", "Wargoals":
+#   on_new_term_election    ROOT the country holding it (00_on_actions.txt:214 "# country", the
+#                           usa.6-12 election events it sends are country events of ROOT)
+#   on_border_war_lost      ROOT a state (00_on_actions.txt:502-508 sends `owner` china.14/16);
+#                           FROM is not documented, so the line names the state, its owner and
+#                           its controller
+#   on_wargoal_expire       ROOT the country whose war goal expired (00_on_actions.txt:378 sends
+#                           it war_justification.301, WarJustification.txt:824, "Wargoal
+#                           Expired"); FROM, the target, is not documented: the line carries it
+#                           and the harness drops it when the game leaves it unexpanded
+# 1.20 has no on_action for a civil war or a border war starting (none in _documentation.md or
+# among the exe's on_ strings), so a harness country's on_daily looks for them: has_civil_war and
+# has_border_war (COUNTRY scope, triggers_documentation.md:3474, :3330), has_border_war_with
+# (:3348, used by vanilla JAP.txt:3560 with a country). A country flag marks what was told, so
+# each start and end prints once whichever harness country looked first; a war already on when
+# the harness starts prints once, as on.
+#
+# A country's own progress (#837):
+#   on_mio_size_increased   "ROOT is MIO" (09_aat_on_actions.txt:5-6). No trigger leads from a MIO
+#                           to its country (dlc_page.py's note), but the IndustrialOrg loc object
+#                           promotes to Owner (loc_objects_documentation.md "IndustrialOrg"), so
+#                           every size-up prints with [ROOT.Owner.GetTag] and the harness keeps
+#                           its own. A few lines a month, world-wide.
+#   on_project_completion   "ROOT Tag FROM Project" (12_wuw_on_actions.txt:1804-1806). Not in
+#                           _documentation.md: defined by vanilla and an engine string of the 1.20
+#                           exe (mod_docs.PROBED_ON_ACTIONS says so). SpecialProject GetName.
+#   on_unit_leader_level_up FROM the owner, ROOT the leader (07_nsb_on_actions.txt:997-999);
+#                           UnitLeader GetName and GetLeaderSkill.
+#   aces                    "country, FROM = ace", PREV the enemy ace where there is one
+#                           (00_on_actions.txt:289-347): on_ace_promoted, on_ace_killed,
+#                           on_ace_killed_on_accident, on_ace_killed_by_ace,
+#                           on_aces_killed_each_other (ours died), on_ace_killed_other_ace (ours
+#                           shot down an enemy ace, PREV), on_non_ace_killed_other_ace (FROM the
+#                           enemy ace our pilots shot down). Ace GetFullName and GetAceType.
+#   on_pride_of_the_fleet_sunk  "FROM is the sinker, ROOT is the owner of the ship being sunk"
+#                           (04_mtg_on_actions.txt:3289); printed when either side is a harness
+#                           country, each told its side.
+on_actions = {
+	on_daily = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				every_country = {
+					limit = { has_civil_war = yes NOT = { has_country_flag = llmb_ev2_civil_war } }
+					set_country_flag = llmb_ev2_civil_war
+					log = "LLMB|v5|happen|k=civil_war|tag=[THIS.GetTag]|on=1"
+				}
+				every_country = {
+					limit = { has_country_flag = llmb_ev2_civil_war has_civil_war = no }
+					clr_country_flag = llmb_ev2_civil_war
+					log = "LLMB|v5|happen|k=civil_war|tag=[THIS.GetTag]|on=0"
+				}
+				every_country = {
+					limit = { has_border_war = yes NOT = { has_country_flag = llmb_ev2_border_war } }
+					set_country_flag = llmb_ev2_border_war
+					log = "LLMB|v5|happen|k=border_war|tag=[THIS.GetTag]|on=1"
+					every_country = {
+						limit = { has_border_war_with = PREV }
+						log = "LLMB|v5|happen|k=border_war_with|tag=[PREV.GetTag]|other=[THIS.GetTag]"
+					}
+				}
+				every_country = {
+					limit = { has_country_flag = llmb_ev2_border_war has_border_war = no }
+					clr_country_flag = llmb_ev2_border_war
+					log = "LLMB|v5|happen|k=border_war|tag=[THIS.GetTag]|on=0"
+				}
+			}
+		}
+	}
+	on_new_term_election = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=election|tag=[ROOT.GetTag]"
+			}
+		}
+	}
+	on_border_war_lost = {
+		effect = {
+			log = "LLMB|v5|happen|k=border_war_lost|state=[ROOT.GetID]|tag=[ROOT.Owner.GetTag]|ctl=[ROOT.Controller.GetTag]"
+		}
+	}
+	on_wargoal_expire = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=wargoal_expired|tag=[ROOT.GetTag]|other=[FROM.GetTag]"
+			}
+		}
+	}
+	on_mio_size_increased = {
+		effect = {
+			log = "LLMB|v5|happen|k=mio_size|tag=[ROOT.Owner.GetTag]|mio=[ROOT.GetName]"
+		}
+	}
+	on_project_completion = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=project_done|tag=[ROOT.GetTag]|project=[FROM.GetName]"
+			}
+		}
+	}
+	on_unit_leader_level_up = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=level_up|tag=[FROM.GetTag]|leader=[ROOT.GetName]|skill=[ROOT.GetLeaderSkill]"
+			}
+		}
+	}
+	on_ace_promoted = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=promoted|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|type=[FROM.GetAceType]"
+			}
+		}
+	}
+	on_ace_killed = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_on_accident = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=accident|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_by_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed_by_ace|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_aces_killed_each_other = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=both_killed|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_ace_killed_other_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=killed_enemy|tag=[ROOT.GetTag]|ace=[FROM.GetFullName]|enemy=[PREV.GetFullName]"
+			}
+		}
+	}
+	on_non_ace_killed_other_ace = {
+		effect = {
+			if = {
+				limit = { llm_bridge_is_harness = yes }
+				log = "LLMB|v5|happen|k=ace|ev=enemy_killed|tag=[ROOT.GetTag]|enemy=[FROM.GetFullName]"
+			}
+		}
+	}
+	on_pride_of_the_fleet_sunk = {
+		effect = {
+			if = {
+				limit = { OR = { llm_bridge_is_harness = yes FROM = { llm_bridge_is_harness = yes } } }
+				log = "LLMB|v5|happen|k=pride_sunk|tag=[ROOT.GetTag]|other=[FROM.GetTag]"
+			}
+		}
+	}
+	on_army_leader_won_combat = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=battle|dom=land|won=1|tag=[FROM.GetTag]|leader=[ROOT.GetName]"
+			}
+		}
+	}
+	on_army_leader_lost_combat = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=battle|dom=land|won=0|tag=[FROM.GetTag]|leader=[ROOT.GetName]"
+			}
+		}
+	}
+	on_navy_leader_won_combat = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=battle|dom=naval|won=1|tag=[FROM.GetTag]|leader=[THIS.GetName]"
+			}
+		}
+	}
+	on_navy_leader_lost_combat = {
+		effect = {
+			if = {
+				limit = { FROM = { llm_bridge_is_harness = yes } }
+				log = "LLMB|v5|happen|k=battle|dom=naval|won=0|tag=[FROM.GetTag]|leader=[THIS.GetName]"
+			}
+		}
+	}
+}

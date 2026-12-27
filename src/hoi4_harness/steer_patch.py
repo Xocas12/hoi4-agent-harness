@@ -52,7 +52,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .event_steer import _Doc
+from .event_steer import EDGES, _Doc
 
 # --- constants (frozen) ----------------------------------------------------------------------
 
@@ -399,7 +399,7 @@ def with_header(text: str) -> str:
 
 def scan(kind: str, text: str, rel: str = "", first_row: int = 1) -> list[Item]:
     """The items of one file's text, numbered from ``first_row``."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     out = []
     for n, entry in enumerate(_entries(kind, doc)):
         why = _verdict(kind, doc, entry)[0]
@@ -418,7 +418,7 @@ def patch_text(kind: str, text: str, rows: Mapping[str, int] | None = None) -> t
     :data:`DEFAULT_WEIGHT`). Entries are found by id, so it composes with another patcher's
     output (event_steer's option log lines). Returns the text and the number of entries
     gated."""
-    doc = _Doc(text)
+    doc = _Doc(text, strict=EDGES)
     spec = KIND_SPECS[kind]
     inserts: list[tuple[int, str]] = []
     count = 0
@@ -468,19 +468,28 @@ def build(index) -> Catalog:
         cached = _CACHE.get(id(index))
         if cached is not None and cached._index is index:
             return cached
-        found: list[Item] = []
-        skipped: dict[str, str] = {}
-        for kind in KINDS:
-            row = 1
-            for rel, path in source_files(index, kind).items():
-                try:
-                    got = scan(kind, read_text(path), rel, row)
-                except (OSError, UnicodeDecodeError, ValueError) as exc:
-                    skipped[rel] = f"{type(exc).__name__}: {exc}"
-                    continue
-                found += got
-                row += len(got)
-        catalog = Catalog(tuple(found), skipped)
+        from . import gencache
+
+        def scan_all():
+            found: list[Item] = []
+            skipped: dict[str, str] = {}
+            for kind in KINDS:
+                row = 1
+                for rel, path in source_files(index, kind).items():
+                    try:
+                        got = scan(kind, read_text(path), rel, row)
+                    except (OSError, UnicodeDecodeError, ValueError) as exc:
+                        skipped[rel] = f"{type(exc).__name__}: {exc}"
+                        continue
+                    found += got
+                    row += len(got)
+            return tuple(found), skipped
+
+        # #823: the scan is the playset's alone (10 s and more per responder start)
+        ps = gencache.playset_key(index)
+        found, skipped = gencache.memo("steer_catalog", ps and gencache.digest(ps, list(KINDS)),
+                                       scan_all)
+        catalog = Catalog(tuple(found), dict(skipped))
         catalog._index = index
         _CACHE[id(index)] = catalog
         return catalog
@@ -512,7 +521,7 @@ def _event_scan(index, catalog: Catalog) -> dict[str, frozenset[str]]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key in EVENT_KINDS and (event := doc.value(a + 1, b, "id")):
                 out[event] = frozenset(m.group(1) for m in _TAG3.finditer(text, a, b)
@@ -533,7 +542,7 @@ def _shared_reach(index, catalog: Catalog, roots: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for entry in _entries("focus", doc):
             if entry.parent in ("shared", "joint"):
                 needs = set()
@@ -560,7 +569,7 @@ def _tree_roots(index, catalog: Catalog, tree_ids: set[str]) -> set[str]:
             text = read_text(files[rel])
         except (KeyError, OSError, UnicodeDecodeError):
             continue
-        doc = _Doc(text)
+        doc = _Doc(text, strict=EDGES)
         for key, a, b in _children(doc, 0, len(text)):
             if key == "focus_tree" and doc.value(a + 1, b, "id") in tree_ids:
                 for m in re.finditer(r"(?<![A-Za-z0-9_])shared_focus\s*=\s*([A-Za-z0-9_.\-]+)", text[a:b]):
@@ -580,40 +589,71 @@ def tag_rows(index, tag: str) -> list[Item]:
     with _LOCK:
         cached = catalog._tags.get(tag)
         if cached is None:
-            try:
-                trees = list(index.trees_for(tag))
-            except Exception:  # noqa: BLE001 - an index without trees offers no focus rows
-                trees = []
-            tree_ids = {t.id for t in trees}
-            focus_ids = {f for t in trees for f in t.focuses}
-            focus_ids |= _shared_reach(index, catalog, _tree_roots(index, catalog, tree_ids)
-                                       | {s for t in trees for s in (t.shared or ())})
-            try:
-                decisions = {d.id for d in index.mod_context().decision_for(tag)}
-            except Exception:  # noqa: BLE001
-                decisions = set()
-            events = _event_scan(index, catalog)
-            keep = []
-            for item in catalog.items:
-                if not item.steerable:
-                    continue
-                if item.kind == "focus":
-                    ok = item.parent in tree_ids or item.id in focus_ids
-                elif item.kind == "decision":
-                    ok = item.id in decisions
-                elif item.kind == "event":
-                    named = events.get(item.parent, frozenset())
-                    ok = tag in named or not named
-                else:
-                    ok = True
-                if ok:
-                    keep.append((item.kind, item.row))
-            cached = catalog._tags[tag] = tuple(keep)
+            from . import gencache
+
+            # #823: the row table is the playset's and the tag's alone
+            ps = gencache.playset_key(index)
+            cached = catalog._tags[tag] = tuple(gencache.memo(
+                "steer_tag_rows", ps and gencache.digest(ps, tag),
+                lambda: _tag_keep(index, catalog, tag)))
     return [catalog.by_row(k, r) for k, r in cached]  # type: ignore[misc]
+
+
+def _tag_keep(index, catalog, tag: str) -> tuple:
+    """The (kind, row) pairs of :func:`tag_rows` (uncached)."""
+    try:
+        trees = list(index.trees_for(tag))
+    except Exception:  # noqa: BLE001 - an index without trees offers no focus rows
+        trees = []
+    tree_ids = {t.id for t in trees}
+    focus_ids = {f for t in trees for f in t.focuses}
+    focus_ids |= _shared_reach(index, catalog, _tree_roots(index, catalog, tree_ids)
+                               | {s for t in trees for s in (t.shared or ())})
+    try:
+        decisions = {d.id for d in index.mod_context().decision_for(tag)}
+    except Exception:  # noqa: BLE001
+        decisions = set()
+    events = _event_scan(index, catalog)
+    keep = []
+    for item in catalog.items:
+        if not item.steerable:
+            continue
+        if item.kind == "focus":
+            ok = item.parent in tree_ids or item.id in focus_ids
+        elif item.kind == "decision":
+            ok = item.id in decisions
+        elif item.kind == "event":
+            named = events.get(item.parent, frozenset())
+            ok = tag in named or not named
+        else:
+            ok = True
+        if ok:
+            keep.append((item.kind, item.row))
+    return tuple(keep)
 
 
 def generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
                    refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
+    """:func:`_generate_files` through the disk cache (#823): the playset's, the tags' and the
+    kinds' alone (its refusals are kept with it)."""
+    from . import gencache
+
+    tags = list(tags)
+    ps = gencache.playset_key(index)
+    key = ps and gencache.digest(ps, tags, list(kinds), plans)
+
+    def run():
+        notes: list[str] = []
+        return _generate_files(index, tags, kinds, notes, plans), notes
+
+    out, notes = gencache.memo("steer_files", key, run)
+    if refused is not None:
+        refused += notes
+    return dict(out)
+
+
+def _generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
+                    refused: list[str] | None = None, plans: bool = True) -> dict[str, str]:
     """``rel path -> text``: the copy of every file that holds a row of ``tags``' tables, with
     every steerable entry of the file gated (the same copy for any set of tags), first line
     :data:`HEADER`; and :data:`DISPATCH_FILE`. ``refused`` collects the files that could not be
@@ -795,10 +835,12 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     ``mb_ops.install_live``, under the same install lock, and before the game starts (the game
     reads these files at launch).
 
-    A file at a copy's path that another patcher wrote (event_steer's event copies, focus_steer's
-    tree) is left alone and named in ``refused``: two whole-file copies of one path cannot both
-    load, so the owner of that path must compose with :func:`patch_text` instead. A copy of ours
-    the new install does not produce (another set of tags, a changed playset) is removed."""
+    A file at a copy's path that another patcher wrote is left alone: two whole-file copies of
+    one path cannot both load, so the owner of that path composes with :func:`patch_text`.
+    ``events/*.txt`` is event_steer's (its copies carry these gates, ``event_steer.compose``);
+    such a copy is named in ``refused`` only when it lacks a gate this copy would have (#910).
+    A copy of ours the new install does not produce (another set of tags, a changed playset) is
+    removed."""
     tags = [str(t).upper() for t in tags]
     root = Path(mod_dir)
     files = generate_files(index, tags, kinds, refused=refused, plans=plans)
@@ -806,9 +848,11 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     for rel, text in files.items():
         path = root / rel
         if path.exists() and not owned(path):
-            if refused is not None:
-                refused.append(f"steer_patch: {rel} is another patcher's copy; it was left alone "
-                               "and its weights do not answer to wants")
+            missing = missing_gates(path, text)
+            if missing and refused is not None:
+                refused.append(f"steer_patch: {rel} is another patcher's copy without {missing} of "
+                               "its gates; it was left alone and those weights do not answer to "
+                               "wants until its owner composes it again")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="") as handle:
@@ -822,6 +866,20 @@ def install(mod_dir: Path, index, tags: Iterable[str], refused: list[str] | None
     bind_index(index)
     mark_installed(mod_dir)
     return written
+
+
+_GATE_VAR = re.compile(rf"\b{VAR_PREFIX}[a-z_]+?_\d+\b")
+
+
+def missing_gates(path: Path, text: str) -> int:
+    """How many of the gate variables in ``text`` (the copy this module would write) the file at
+    ``path`` does not carry; every one when it cannot be read (#910)."""
+    wanted = set(_GATE_VAR.findall(text))
+    try:
+        have = set(_GATE_VAR.findall(Path(path).read_text(encoding="utf-8-sig", errors="replace")))
+    except OSError:
+        return len(wanted) or 1
+    return len(wanted - have)
 
 
 def owned(path: Path) -> bool:

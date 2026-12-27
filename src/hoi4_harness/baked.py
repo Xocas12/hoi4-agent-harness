@@ -1330,23 +1330,27 @@ def _focus_owner(path: Path) -> str | None:
 
 
 def _focus_files(index, tag: str, focuses: list[str], refused: list[str]) -> dict[str, str]:
-    from . import focus_steer, steer_patch
+    from . import focus_steer, gencache, steer_patch
 
     ranks = {focus: rank for rank, focus in enumerate(focuses)}
     out = {}
     for path in focus_steer.tree_files(index, tag):
         rel = f"common/national_focus/{path.name}"
         try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
             # One copy per path (2b): with steer_patch installed this process, the copy carries
             # its gates too, so live wants keep working over the plan's flags.
             rows = focus_steer.gate_rows(index, rel) if steer_patch.bound() else {}
-            patched, count = focus_steer.compose(text, rows, ranks)
+            # #823: from the disk cache when the file, the gates and the path are unchanged
+            patched, count = gencache.of_file(
+                "focus_compose", path, lambda path=path, rows=rows: focus_steer.compose(
+                    path.read_text(encoding="utf-8-sig", errors="replace"), rows, ranks),
+                rows, ranks)
         except (OSError, ValueError) as exc:
             refused.append(f"focus path: {path.name} could not be patched ({exc})")
             continue
         if count:
             out[f"common/national_focus/{path.name}"] = focus_header(tag) + patched
+    gencache.flush()
     if not out:
         refused.append(f"focus path: no focus tree file for {tag} was found, so the AI picks focuses")
     return out
@@ -1690,7 +1694,10 @@ def system_prompt(tag: str, player: str, instructions: str | None = None, sheet:
 
     briefed = f"\n\n{brief_block(brief)}" if brief_block(brief) else ""
     ref = f"\n\nReference (ids from this game's files):\n{sheet}" if sheet else ""
+    from .agent.prompts import LATITUDE
+
     return f"""{framing(tag, start)} {others_text(tag, player, person)}
+{LATITUDE}
 The game as it stands decides who leads {tag} and what has happened: the save, the views and the
 news show it. An order is done when the game shows it done, not when you wrote it.{told}{briefed}
 

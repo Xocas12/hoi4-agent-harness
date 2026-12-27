@@ -1208,22 +1208,32 @@ def tables_file(tag: str) -> str:
 
 
 def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
-            states: Sequence[int] | dict | None = None, domains: dict | None = None) -> list[Path]:
+            states: Sequence[int] | dict | None = None, domains: dict | None = None,
+            memo_key: str | None = None) -> list[Path]:
     """Write the per-tag op tables, the tag dispatch and the number tables into ``mod_dir``.
 
     ``tables``: one Tables for every tag, or ``{tag: Tables}``. ``states``: the state ids the
     state-taking ops (front order, construction) get a leaf for, one list for every tag or
-    ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small)."""
+    ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small).
+    ``memo_key``: what the ops' bodies depend on beyond the tables (install_live: the playset
+    and the compiler's switches); given, each country's dispatch is read from the disk cache
+    when its tables, states and domains are those of an earlier install (#823)."""
     ops = list(ops)
     per_tag = {t.upper(): with_op_tables(tables[t.upper()] if isinstance(tables, dict) else tables, ops)
                for t in tags}
     written = []
     files = {DISPATCH_TAGS_FILE: dispatch_tags_text(tags)}
+    from . import gencache
+
     for tag in per_tag:
-        subs: dict[str, str] = {}
-        files[ops_file(tag)] = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains,
-                                             subs=subs)
-        files[sub_file(tag)] = sub_text(tag, subs)
+        def one(tag=tag):
+            subs: dict[str, str] = {}
+            text = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains, subs=subs)
+            return text, sub_text(tag, subs)
+
+        key = memo_key and gencache.digest(memo_key, tag, per_tag[tag].to_json(),
+                                           [[op.name, op.op] for op in ops], states, domains)
+        files[ops_file(tag)], files[sub_file(tag)] = gencache.memo("mb_dispatch", key, one)
     for rel, text in files.items():
         target = Path(mod_dir) / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1595,7 +1605,8 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     from .live_routes import live_ops_routes
 
     live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
-    written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces})
+    written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces},
+                      memo_key=_dispatch_key(channel.index, modules))
     if any(op.name == "surface_ops.surface" for op in ops):
         # The op's leaf calls llmb_sf_press_<TAG>: the press tree (or a stub) is written with the
         # op file, never one without the other (an undefined scripted effect is a load error).
@@ -1605,6 +1616,25 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     _stamp_tables(mod_dir, tags, channel.index, written)
     written.append(write_live_config(mod_dir, True))
     return written
+
+
+def _dispatch_key(index, modules) -> str | None:
+    """What the op bodies compiled through the baked compiler read besides the tables: the
+    playset, the domain modules asked for, and the per-process switches a leaf looks at
+    (steer_patch's dispatch installed, the production bands' countries). None (no caching) when
+    the playset cannot be keyed."""
+    from . import gencache
+
+    ps = gencache.playset_key(index)
+    if ps is None:
+        return None
+    try:
+        from . import production, steer_patch
+
+        switches = [steer_patch.bound(), sorted(production.LIVE_TAGS)]
+    except Exception:  # noqa: BLE001
+        return None
+    return gencache.digest(ps, None if modules is None else list(modules), switches)
 
 
 def _stamp_tables(mod_dir: Path, tags: Sequence[str], index, written: Sequence[Path]) -> None:

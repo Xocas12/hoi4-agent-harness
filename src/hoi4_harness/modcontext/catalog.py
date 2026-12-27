@@ -479,7 +479,12 @@ class SurfaceCatalog:
     def items(self, tag: str) -> list[SurfaceItem]:
         tag = tag.upper()
         if tag not in self._per_tag:
-            self._per_tag[tag] = self._build(tag)
+            from .. import gencache
+
+            # #823: one country's items are the playset's alone (12 s and more at a start)
+            ps = gencache.playset_key(self.ctx) if type(self) is SurfaceCatalog else None
+            key = ps and gencache.digest(ps, tag, self.allow_global, self.allow_cheats)
+            self._per_tag[tag] = gencache.memo("surface_items", key, lambda: self._build(tag))
         return self._per_tag[tag]
 
     def item(self, tag: str, ident: str) -> SurfaceItem | None:

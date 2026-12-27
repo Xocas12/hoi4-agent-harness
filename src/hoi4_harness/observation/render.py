@@ -207,10 +207,17 @@ def render_full(state: GameState, max_events: int = 6, max_fronts: int = 3,
         lines.append(trend)
     # Live 11-29 the brief read "fuel unknown | convoys unknown" above "Fuel 561,352 of 762,000;
     # convoys 301" from the save: what the live telemetry lacks is left out here, not denied.
+    # The rest of the top bar, live from the state line (#831, topbar_alerts.py), on this line
+    # because the INDEX Now block keeps only the brief's first lines. It replaces the save's fuel
+    # and convoys when it has its own.
+    from .. import topbar_alerts
+
+    bar = topbar_alerts.bits(state.raw.get("topbar") if isinstance(state.raw, dict) else None)
+    has = {b.split(" ", 1)[0] for b in bar}
     extra = "".join(
         f" | {label} {_val(state, field, fmt)}" for field, label, fmt in (
             ("fuel", "fuel", lambda v: f"{v:.0f}"), ("convoys", "convoys", str))
-        if state.known(field))
+        if state.known(field) and label not in has) + "".join(f" | {b}" for b in bar)
     lines.append(
         "Factories: {civ} / {mil} mil / {dock} dockyards{extra}".format(
             civ=_val(state, "civilian_factories") + " civ" + (

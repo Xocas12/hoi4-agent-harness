@@ -683,8 +683,12 @@ class IdentifierIndex:
                 if fid:
                     focuses[fid] = (S.block(body, "allow_branch") or [], S.block(body, "available") or [])
 
+            from . import gencache
+
             for path in self._focus_sources:
-                for key, _op, body in S.parse(path.read_text(encoding="utf-8-sig", errors="replace")):
+                # #823: parsed at every plan compile; a pure function of the file
+                for key, _op, body in gencache.of_file("script_parse", path, lambda path=path: S.parse(
+                        path.read_text(encoding="utf-8-sig", errors="replace"))):
                     if not isinstance(body, list):
                         continue
                     if key == "focus_tree":
@@ -695,6 +699,7 @@ class IdentifierIndex:
                             add(entry)
                     elif key == "shared_focus":
                         add(body)
+            gencache.flush()
             self._focus_cond = (countries, focuses)
         return self._focus_cond
 
@@ -1105,7 +1110,10 @@ def _strip_comment(line: str) -> str:
 
 
 def _parse(path: Path) -> dict:
-    return parse_clausewitz(_uncommented(path))
+    from . import gencache
+
+    # #823: the index parses the same game files at every responder start
+    return gencache.of_file("clausewitz", path, lambda: parse_clausewitz(_uncommented(path)))
 
 
 def _history_date(key) -> tuple[int, int, int] | None:
