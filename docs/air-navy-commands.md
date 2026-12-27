@@ -8,8 +8,12 @@ one `needs: class_tests`: it is posted only when the engine's validity wrapper c
 of each handle (#537, #542), because a handle of the wrong class can crash the game inside the
 raw check.
 
-All of them are `static`: read from the disassembly, not posted. A layout turns `confirmed`
-only when a rig post reads its effect back from a later save. Until then `recipe_for` refuses
+They were read from the disassembly. A layout turns `confirmed` only when a rig post reads its
+effect back from a later save. The P1b rig run (2026-12-27, GER run by the game's AI) confirmed
+seven: day/night, aggressiveness, SetMission, Transfer, the naval mission type, the engagement rule
+and repair mode. Two stay `static`: EnableMission applied the region but reset the wing's mission
+to 0, and NavalMissionAddRegion was refused by its own check (`guard=1`) for both regions tried.
+The rest are not posted yet. Until then `recipe_for` refuses
 each one unless the caller passes `allow_static`.
 
 Handles are written type first, as the game keeps them in memory: an air wing is type 69, an
