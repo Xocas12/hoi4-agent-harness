@@ -130,7 +130,15 @@ standing answers to events nothing announced:
 - **Answers:** the model chooses each option. An answer stands every time the event fires
   unless the model says `every_time: false`. An event it leaves out is the game's AI's: the
   harness never fills in an answer. Each event is its own order, so one that cannot go live does
-  not stop the rest. The answers are kept across a restart (#827).
+  not stop the rest. The answers are kept across a restart (#827). An answer that leaves every
+  event out (`{"answers": []}`) is taken as given: the game's AI answers those events and they
+  are not asked again. Only no answer, or one the desk cannot read, asks them again.
+- **After a load:** the start questions are asked before the game has loaded, so before the
+  desk knows whether the answers it restored from the run folder still hold (#827 decides on
+  the first dated line). They are ranked as if nothing restored had been asked. If the loaded
+  save turns out to be older, the restored answers are dropped. What this run asked, and the
+  answers it got, are kept (#915; livechecks B4 spent its 30 start slots on unlikely events
+  because the likeliest had been asked in the run before the load).
 
 The grader's `#915` clause reports the LLM's share of the firings that had a choice. It passes
 at 50%. Measured offline with a seed that left these runs out, the 3 start questions (30 events)
