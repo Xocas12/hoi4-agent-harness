@@ -813,6 +813,26 @@ def playset_refusal(mod_dir: Path, tag: str, user: Path | None, game_dir: Path,
     return check_installed(mod_dir, [tag], running_hash(user, game_dir), live=live)
 
 
+def _mod_dir_outside_user(mod_dir) -> str | None:
+    """Why ``baked`` must not start with this ``--mod-dir`` (#819), before any user folder is
+    read: the mod is installed into one user folder while the playset, saves and logs would be
+    read from another (HOI4_USER_DIR, else the default lookup). A responder started by hand
+    without play-ai's environment did that on the rig and read the default Documents folder."""
+    from . import paths
+
+    if not mod_dir:
+        return None
+    folder = Path(mod_dir).resolve().parent.parent          # <user>/mod/llm_bridge
+    override = paths.user_dir_override()
+    named = [override] if override is not None else list(paths.game_dirs())
+    if any(Path(p).resolve() == folder for p in named):
+        return None
+    where = f"HOI4_USER_DIR ({override})" if override is not None else "the default user folder"
+    return (f"--mod-dir {mod_dir} is not in {where}, the folder this responder would read the "
+            "playset, saves and logs from. Start responders through play-ai, or set HOI4_USER_DIR "
+            f"to {folder}.")
+
+
 def cmd_baked(args: argparse.Namespace) -> int:
     """``baked``: write a plan for an LLM country and compile it into the mod (docs/baked-plan.md)."""
     from . import baked, paths
@@ -830,6 +850,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
         person = player = None
     else:
         print("baked: pass --player TAG (the person's country) or --no-person", file=sys.stderr)
+        return 2
+    refused = _mod_dir_outside_user(args.mod_dir)
+    if refused:
+        print(f"baked: {refused}", file=sys.stderr)
         return 2
     user = paths.find_game_dir()
     mod_dir = Path(args.mod_dir) if args.mod_dir else (user / "mod" / "llm_bridge" if user else None)
