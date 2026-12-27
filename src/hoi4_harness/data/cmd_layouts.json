@@ -1866,6 +1866,985 @@
       "effect": "as read from the executable, not posted: puts a technology in one of a country's research slots, as a click in the research screen does",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0)."
+    },
+    "CStratAirSetMissionCommand": {
+      "class": "CStratAirSetMissionCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d8150",
+      "ctor_rva": "0x19d4c90",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "mission",
+          "offset": "0x40",
+          "width": 4,
+          "note": "a bit mask, one bit per mission in NAir MISSION_COMMAND_POWER_COSTS order (air superiority = 1, CAS = 2, interception = 4 ... training = 0x800): the save's mission type= is the same mask; the AI passes 0x800 for training (0x135bac8)"
+        },
+        {
+          "name": "enable",
+          "offset": "0x44",
+          "width": 1,
+          "default": 1,
+          "note": "1 sets the mission; the AI passes 0 with mission 0 to idle a wing (0x1363bcb)"
+        },
+        {
+          "name": "clear",
+          "offset": "0x45",
+          "width": 1,
+          "default": 1,
+          "note": "1 clears the wing's other missions first (the AI passes 1 at 0x135babf and 0x1363bc6)"
+        },
+        {
+          "name": "stop_training_at_max_xp",
+          "offset": "0x46",
+          "width": 1,
+          "default": 0
+        }
+      ],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "sets the mission of the listed air wings, as the air screen's mission buttons do",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df520: array (0x3ba6) of handles at +0x28, type (0xe1) +0x40, enable (0x2888) +0x44, clear (0x29f1) +0x45, stop_training_at_max_xp (0x4a84) +0x46. Ctor 0x19d4c90: rdx a handle appended at +0x28, r8d +0x40, r9b +0x44, stack byte +0x45. Factory allocates 0x48. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): mission=4 read back as mission 0 -> 4."
+    },
+    "CStratAirEnableMissionCommand": {
+      "class": "CStratAirEnableMissionCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7ff0",
+      "ctor_rva": "0x19d4af0",
+      "size": 96,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "region",
+          "offset": "0x58",
+          "width": 4,
+          "note": "the strategic region id (the save's mission strategic_region=)"
+        },
+        {
+          "name": "is_ai",
+          "offset": "0x5c",
+          "width": 1,
+          "default": 0,
+          "note": "0 as a player: Execute (0x19d5230) then detaches the wing from the army it supports (0xfe7e40); the AI's own calls set 1 (0xc4c5d2)"
+        }
+      ],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "assigns the listed air wings to a strategic region, keeping their mission, as dropping wings on a region does",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df3d0: air_wings (0x2fb5) handles at +0x28, strategic_region (0x2eee) +0x58, mission (0x2cba) handles at +0x40 (left empty: the AI passes none, 0xc4c5bd), is_ai (0x337b) +0x5c. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): region=8 was applied (region 0 -> 8), but the wing's mission went from 4 to 0, so it stays static until the order of SetMission and EnableMission a player's screen uses is read."
+    },
+    "CStratAirTransferCommand": {
+      "class": "CStratAirTransferCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d8220",
+      "ctor_rva": "0x19d4f00",
+      "size": 72,
+      "posted_by": [
+        "ai"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69,
+          "note": "the air wing's handle type: 69 in every 1.20 save read (air_wings id={ id type })"
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "base_type",
+          "offset": "0x30",
+          "width": 4,
+          "default": 65,
+          "note": "the air base's handle type: 65 in every 1.20 save read (strategic_air air_base id={ id type })"
+        },
+        {
+          "name": "base_id",
+          "offset": "0x34",
+          "width": 4
+        },
+        {
+          "name": "transfer_to_warehouse",
+          "offset": "0x38",
+          "width": 1,
+          "default": 0
+        },
+        {
+          "name": "is_ai",
+          "offset": "0x39",
+          "width": 1,
+          "default": 0,
+          "note": "0 as a player: Execute (0x19da2a0) then detaches the wing from an army (0xfe7e40)"
+        },
+        {
+          "name": "region",
+          "offset": "0x3c",
+          "width": 4,
+          "default": 0,
+          "note": "0, or the strategic region to fly in from the new base"
+        },
+        {
+          "name": "mission",
+          "offset": "0x40",
+          "width": 4,
+          "default": 0,
+          "note": "0, or the mission mask to fly there"
+        }
+      ],
+      "appends": [],
+      "effect": "rebases an air wing to another air base (a transfer that takes time), optionally with a region and mission",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df650: air_wings (0x2fb5) handle +0x28, air_base (0x2fb6) handle +0x30, transfer_to_warehouse (0x3396) +0x38, is_ai (0x337b) +0x39, strategic_region (0x2eee) +0x3c, mission (0x2cba) +0x40. Only the game's AI posts this class (0xc4c67c, 0x11431ca, 0x1363b1d, 0x1657060); the air screen's drag to a base is the same transfer. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): base 13 -> 141 read back; the wing's region went back to 0."
+    },
+    "CStratAirCancelTransferCommand": {
+      "class": "CStratAirCancelTransferCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7e70",
+      "ctor_rva": "0x19d4960",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69,
+          "note": "the air wing's handle type: 69 in every 1.20 save read (air_wings id={ id type })"
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "is_ai",
+          "offset": "0x30",
+          "width": 1,
+          "default": 0
+        }
+      ],
+      "appends": [],
+      "effect": "cancels an air wing's transfer to another base",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df2c0: air_wings (0x2fb5) handle +0x28, is_ai (0x337b) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CStratAirDayNightCommand": {
+      "class": "CStratAirDayNightCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7f90",
+      "ctor_rva": "0x19d4a90",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69,
+          "note": "the air wing's handle type: 69 in every 1.20 save read (air_wings id={ id type })"
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "period",
+          "offset": "0x30",
+          "width": 4,
+          "note": "0 day, 1 night, 2 day and night (every wing in the saves read has period=2, the default); the order is the localisation's, not confirmed; the validity check does not bound it, so the harness refuses other values"
+        }
+      ],
+      "appends": [],
+      "effect": "sets when an air wing flies its missions: day, night or both",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df380: air_wings (0x2fb5) handle +0x28, day (0x7c) +0x30. Ctor 0x19d4a90: the wing object's handle at +0x18 -> +0x28, r8d -> +0x30. The UI posts one per selected wing (0x165cfb0). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): period=0 read back as period 2 -> 0 in the next save."
+    },
+    "CStratAirChangeAggressivnessCommand": {
+      "class": "CStratAirChangeAggressivnessCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7ed0",
+      "ctor_rva": "0x19d49b0",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69,
+          "note": "the air wing's handle type: 69 in every 1.20 save read (air_wings id={ id type })"
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "level",
+          "offset": "0x30",
+          "width": 4,
+          "note": "0 to 2, NAir AGGRESSION_THRESHOLD { 0.0, 0.25, 0.5 }: read as 0 no retreat, 1 normal operations, 2 low intensity, not confirmed; the validity check does not bound it, so the harness refuses other values"
+        }
+      ],
+      "appends": [],
+      "effect": "sets an air wing's aggressiveness (no retreat, normal, low intensity)",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df310: air_wings (0x2fb5) handle +0x28, aggressiveness (0x2e92) +0x30. The UI posts one per selected wing (0x165ce20). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): level=0 then 2 read back as aggressiveness 2."
+    },
+    "CStratAirSplitCommand": {
+      "class": "CStratAirSplitCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d81c0",
+      "ctor_rva": "0x19d4ea0",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69,
+          "note": "the air wing's handle type: 69 in every 1.20 save read (air_wings id={ id type })"
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "split_amount",
+          "offset": "0x30",
+          "width": 4,
+          "note": "how many planes go to the new wing; the validity check (0x19dce40) hands it to 0xfe6da0 with the wing"
+        }
+      ],
+      "appends": [],
+      "effect": "splits planes off an air wing into a new wing at the same base",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df600: air_wings (0x2fb5) handle +0x28, split_amount (0x2f8e) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CDeleteAirWingCommand": {
+      "class": "CDeleteAirWingCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7820",
+      "ctor_rva": "0x19d3b10",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x40",
+          "width": 4,
+          "note": "the owner's tag index (the ctor copies a dword from its second argument)"
+        }
+      ],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "disbands the listed air wings; their planes go back to the stockpile",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19debc0: air_wing (0x3369) handles at +0x28, country (0x289a) from +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CNavalMissionSetTypeCommand": {
+      "class": "CNavalMissionSetTypeCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec350",
+      "ctor_rva": "0x13e50c0",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "mission",
+          "offset": "0x40",
+          "width": 4,
+          "note": "an index in NNavy MISSION_FUEL_COSTS order (0 hold, 1 patrol, 2 strike force, 3 convoy raiding, 4 convoy escort, 5 mine laying, 6 mine sweeping, 7 training, 8 reserve fleet, 9 naval invasion support): the save's task_force mission= is the same index (reserve fleets have 8)"
+        },
+        {
+          "name": "stop_training_at_max_xp",
+          "offset": "0x44",
+          "width": 1,
+          "default": 0
+        },
+        {
+          "name": "cancel",
+          "offset": "0x45",
+          "width": 1,
+          "default": 0,
+          "note": "1 ends the mission instead"
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "sets the mission of the listed task forces, as the navy screen's mission buttons do",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fb790: mission (0x2cba) +0x40, cancel (0x28e5) +0x45, stop_training_at_max_xp (0x4a84) +0x44, navy (0x289e) handles at +0x28. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): mission=1 read back as hold -> patrol. Minutes later the mission was hold again, most likely set by GER's own AI."
+    },
+    "CNavalMissionAddRegionCommand": {
+      "class": "CNavalMissionAddRegionCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec0c0",
+      "ctor_rva": "0x13e4340",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 61,
+          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "region",
+          "offset": "0x30",
+          "width": 4,
+          "note": "a strategic (sea) region id"
+        }
+      ],
+      "appends": [],
+      "effect": "adds a sea region to a task force's mission area",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found."
+    },
+    "CNavalMissionRemoveRegionCommand": {
+      "class": "CNavalMissionRemoveRegionCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec200",
+      "ctor_rva": "0x13e4850",
+      "size": 72,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 61,
+          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "appends": [
+        {
+          "name": "regions",
+          "offset": "0x30",
+          "fields": [
+            "region"
+          ]
+        }
+      ],
+      "effect": "removes sea regions from a task force's mission area",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CNavalMissionSetRegionsCommand": {
+      "class": "CNavalMissionSetRegionsCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec270",
+      "ctor_rva": "0x13e4950",
+      "size": 72,
+      "posted_by": [
+        "ai"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 61,
+          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "appends": [
+        {
+          "name": "regions",
+          "offset": "0x30",
+          "fields": [
+            "region"
+          ]
+        }
+      ],
+      "effect": "replaces a task force's mission area with the listed sea regions",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CSetNavyEngagementCommand": {
+      "class": "CSetNavyEngagementCommand",
+      "mode": "factory",
+      "factory_rva": "0x1403b40",
+      "ctor_rva": "0x1400360",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "rule",
+          "offset": "0x40",
+          "width": 4,
+          "note": "the save's mission navy_engagement_rule= (2 on the reserve fleets read); the meaning of each value is not confirmed"
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "sets the engagement rule of the listed task forces",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x140d0f0: navy (0x289e) handles at +0x28, navy_engagement_rule (0x342e) +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): rule 1 -> 0 read back."
+    },
+    "CNavyRepairModeCommand": {
+      "class": "CNavyRepairModeCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec710",
+      "ctor_rva": "0x13e6860",
+      "size": 80,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "has_mode",
+          "offset": "0x40",
+          "width": 1,
+          "default": 1
+        },
+        {
+          "name": "mode",
+          "offset": "0x44",
+          "width": 4,
+          "note": "the save's task_force repair_mode= (3 on the fleets read); values not confirmed"
+        },
+        {
+          "name": "has_split",
+          "offset": "0x48",
+          "width": 1,
+          "default": 0
+        },
+        {
+          "name": "split_unit",
+          "offset": "0x49",
+          "width": 1,
+          "default": 0
+        },
+        {
+          "name": "cancel_repairs",
+          "offset": "0x4a",
+          "width": 1,
+          "default": 0
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "sets the repair rule of the listed task forces",
+      "status": "confirmed",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fbc80: task_force (0x3b35) handles at +0x28, mode (0x30d8) +0x44 when +0x40, split_unit (0x2a9f) +0x49 when +0x48, cancel_repairs (0x3c98) +0x4a. Ctor 0x13e67f0 sets +0x40=1, +0x44=mode, +0x48/+0x49/+0x4a=0. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): repair mode 5 -> 0 read back."
+    },
+    "CSetFleetHomeBaseCommand": {
+      "class": "CSetFleetHomeBaseCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ecad0",
+      "ctor_rva": "0x13e7b80",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 61,
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "naval_base",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the naval base's province (the save's fleet home_base=)"
+        },
+        {
+          "name": "move",
+          "offset": "0x34",
+          "width": 1,
+          "default": 0,
+          "note": "1 also sends the fleet there"
+        }
+      ],
+      "appends": [],
+      "effect": "sets a fleet's home naval base",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fc220: fleet (0x3b34) handle +0x28, naval_base (0x31f6) +0x30, move (0x14d) +0x34. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CNavalMissionMoveCommand": {
+      "class": "CNavalMissionMoveCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec190",
+      "ctor_rva": "0x13e44d0",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "safe",
+          "offset": "0x40",
+          "width": 1,
+          "default": 0,
+          "note": "1 avoids enemy waters (the UI's safe path)"
+        },
+        {
+          "name": "province",
+          "offset": "0x44",
+          "width": 4,
+          "note": "the sea or port province to go to"
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "moves the listed task forces to a province",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+    },
+    "CMergeNaviesCommand": {
+      "class": "CMergeNaviesCommand",
+      "mode": "factory",
+      "factory_rva": "0x1403780",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "merge_to_first",
+          "offset": "0x40",
+          "width": 1,
+          "default": 1,
+          "note": "1 merges the others into the first listed"
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "merges the listed task forces into one, as the navy screen's merge button does",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x140ccd0: merge_to_first (0x3c73) +0x40, navy (0x289e) handles at +0x28. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CNavyDetachShipsAndMergeCommand": {
+      "class": "CNavyDetachShipsAndMergeCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ec5b0",
+      "size": 72,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "tf_type",
+          "offset": "0x40",
+          "width": 4,
+          "default": 61,
+          "note": "the task force the ships join"
+        },
+        {
+          "name": "tf_id",
+          "offset": "0x44",
+          "width": 4
+        }
+      ],
+      "appends": [
+        {
+          "name": "ships",
+          "offset": "0x28",
+          "fields": [
+            "ship_type",
+            "ship_id"
+          ]
+        }
+      ],
+      "effect": "moves the listed ships out of their task force into another one",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fbae0: navy (0x289e) handle +0x40, ships (0x2fe5) handles at +0x28 (ship type 51 in every save read). No poster found in the command map. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetFleetLeaderCommand": {
+      "class": "CSetFleetLeaderCommand",
+      "mode": "factory",
+      "factory_rva": "0x18d8f70",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "leader_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the admiral's unit leader handle: its type is not read from a save yet"
+        },
+        {
+          "name": "leader_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "fleet_type",
+          "offset": "0x30",
+          "width": 4,
+          "default": 61
+        },
+        {
+          "name": "fleet_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "appends": [],
+      "effect": "makes an admiral the fleet's commander",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x18f1770: leader (0x28b7) handle +0x28, fleet (0x3b34) handle +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CAssignAdmiralToNavyHeadquarter": {
+      "class": "CAssignAdmiralToNavyHeadquarter",
+      "mode": "factory",
+      "factory_rva": "0x18d7b30",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "hq_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 4713,
+          "note": "the naval headquarters handle: the save's naval_headquarter={ id type } (4713)"
+        },
+        {
+          "name": "hq_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "leader_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the admiral's unit leader handle"
+        },
+        {
+          "name": "leader_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "appends": [],
+      "effect": "assigns an admiral to a naval headquarters (a task force's commander)",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x18eff30: building (0x284f) handle +0x28, unit_leader (0x3042) handle +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetTaskForceAutoReinforcementCommand": {
+      "class": "CSetTaskForceAutoReinforcementCommand",
+      "mode": "factory",
+      "factory_rva": "0x13ece10",
+      "size": 72,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "auto_reinforcement",
+          "offset": "0x40",
+          "width": 1,
+          "default": 1
+        }
+      ],
+      "appends": [
+        {
+          "name": "task_forces",
+          "offset": "0x28",
+          "fields": [
+            "tf_type",
+            "tf_id"
+          ]
+        }
+      ],
+      "effect": "turns automatic reinforcement of the listed task forces on or off",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "navy",
+      "evidence": "Write 0x13fc4b0: task_force (0x3b35) handles at +0x28, auto_reinforcement (0x3b41) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CStratAirConsolidateCommand": {
+      "class": "CStratAirConsolidateCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7f30",
+      "size": 64,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "merges the listed air wings at one base into fewer, fuller wings",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df360: air_wings (0x2fb5) handles at +0x28; nothing else. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetWingReinforcementPriorityCommand": {
+      "class": "CSetWingReinforcementPriorityCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7e10",
+      "size": 56,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "wing_type",
+          "offset": "0x28",
+          "width": 4,
+          "default": 69
+        },
+        {
+          "name": "wing_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "priority",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the save's air wing priority= (1 on the wings read); values not confirmed"
+        }
+      ],
+      "appends": [],
+      "effect": "sets an air wing's reinforcement priority",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df270: air_wing (0x3369) handle +0x28, priority (0x8d) +0x30. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CSetWingReinforcementPreferenceCommand": {
+      "class": "CSetWingReinforcementPreferenceCommand",
+      "mode": "factory",
+      "factory_rva": "0x19d7db0",
+      "size": 72,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "setting",
+          "offset": "0x40",
+          "width": 1,
+          "note": "the save's reinforcement_setting= (1 on the wings read); values not confirmed"
+        }
+      ],
+      "appends": [
+        {
+          "name": "wings",
+          "offset": "0x28",
+          "fields": [
+            "wing_type",
+            "wing_id"
+          ]
+        }
+      ],
+      "effect": "sets which planes reinforce the listed wings (the reinforcement setting)",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Write 0x19df230: air_wings (0x2fb5) handles at +0x28, reinforcement_setting (0x4bd7) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
     }
   },
   "ai_modules": {
@@ -1926,6 +2905,18 @@
       "effect": "holds the four modules that play a country's spies for it: operatives (missions, recruiting, new operations), cryptology, the agency and its upgrades, and operations (launch, cancel, priority)",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1074). The country AI builds one of each per country (0x2c4d10); vtable slots 13 to 17 are the hourly, daily, weekly, monthly and yearly update (the base ones log Module.DailyUpdate and so on), and these classes override 14 and 15. Each keeps its owner at +0x40 and asks 0x2c0e40 for the country, whose tag is at +8."
+    }
+  },
+  "call_holds": {
+    "raids": {
+      "site_rva": "0x11536ab",
+      "target_rva": "0x1b0f360",
+      "target_sig": "4c8bdc574883ec50",
+      "tag_offset": "0x8",
+      "caller": "CAIMilitaryMinister vtable 0x2a11da0 slot 13 (0x1153510), the hourly update",
+      "status": "static",
+      "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire."
     }
   }
 }

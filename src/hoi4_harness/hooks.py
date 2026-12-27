@@ -42,6 +42,7 @@ PLUGINS: tuple[str, ...] = (
     "designs",
     "template_designer",
     "air_navy",
+    "airnavy_cmd",         # wing_order / fleet_order through the command DLL (#1084)
     "espionage",
     "faction_detail",
     "politics_live",       # the occupation law files a plan's set_occupation_law needs (#416)
