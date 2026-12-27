@@ -167,9 +167,9 @@ No new issue.
 
 | Sensed | In brief | Act g / i / s | Guidance | Fake game |
 |---|---|---|---|---|
-| save: `fuel_status` stock, max, gain, cost (`world_full.py:567-576`); live: **nothing** (`logtail.py:130-132` lists fuel as not emitted) | push, from the save: "Fuel X of Y; convoys N" (`world_full.py:963-967`) | steer `steer_army fuel`, `steer_production building synthetic_refinery` / `queue_construction synthetic_refinery` / same | right (`strategy.md:57`, `:408`) | "Oil is displayed but inert -- the mock has no fuel consumption" (`mock.py:373`) |
+| live: `fuel_k`, `max_fuel_k`, `fuelr` (`fuel_ratio`) and `convoys` on the daily state line, kept by the reader since #831 (`logtail.FIELDS`, `topbar_alerts.update`); save: `fuel_status` stock, max, gain, cost (`world_full.py:567-576`) | push, live: "fuel Nk of Mk (r%, +x.xk/day)" on the brief's Factories line, which the INDEX Now block carries (`topbar_alerts.bits`); from the save: "Fuel X of Y; convoys N" (`world_full.py:963-967`) | steer `steer_army fuel`, `steer_production building synthetic_refinery` / `queue_construction synthetic_refinery` / same | right (`strategy.md:57`, `:408`) | "Oil is displayed but inert -- the mock has no fuel consumption" (`mock.py:373`) |
 
-**Issues.** (a) Fuel is up to a month old in war because it is save-only; `fuel_k` and `max_fuel_k` are documented dynamic variables (first audit 4.4) and are still not on the state line. (b) The brief shows stock and capacity, not gain minus cost, which is already parsed (`world_full.py:576`): "days to empty" is one division away and absent. (c) Trends cover manpower and surrender only (`logtail.py:125`), not fuel.
+**Issues.** (a) Closed by #831: fuel is live (the state line's `fuel_k`, `max_fuel_k`, `fuelr`), with the daily change taken between two days' readings. (b) "Days to empty" is still not printed; the live daily change is the number it would come from. (c) The fuel change covers one day, not a trend.
 
 ## 12. Division design, templates, equipment designers
 
