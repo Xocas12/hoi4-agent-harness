@@ -997,7 +997,9 @@ class Responder:
             "You steer the country with rules: when a condition holds, orders run. Use the tools "
             "(mcp__hoi4__*): check_order and the order tools check an order, add_rule stages a rule, "
             "drop_rule takes one out, plan shows the plan in force"
-            + (", game_clock pauses the game or sets its speed"
+            + ((", game_clock pauses the game or sets its speed"
+                if getattr(self.clock_tool, "allow", "full") == "full"
+                else ", game_clock sets the game's speed (pausing is not yours in this game)")
                if getattr(self, "clock_tool", None) is not None else "")
             + ". A staged rule is not done: "
             + self._timing_text()
@@ -1711,6 +1713,12 @@ class Responder:
                 hour, still = now, time.monotonic()
         return hour
 
+    def _holds_for(self, alerts) -> bool:
+        """Whether these alerts hold the clock early (pace.urgent_for): under ``pause=own`` only an
+        urgent alert about this country does (#854); the urgent lane still gets the others."""
+        hold = self.urgent_hold if self.urgent is not None else self.clock_hold
+        return pace.urgent_for(hold, alerts)
+
     def _hold_early(self, why: str, urgent: bool = False) -> str | None:
         """The reason for a plan job was just seen: hold the clock now (#481), not when the job's
         thread gets to it. The job's own begin takes this hold over. Returns game.log's newest
@@ -1912,6 +1920,10 @@ class Responder:
             # the plan brief has the report
             if war and role not in ("plan", "goal_review") and hasattr(self, "_fronts"):
                 war = war_ledger.with_fronts(war, self._front_lines())
+            if war:                       # the army cards of the armies fighting now (#838)
+                from . import army_cards
+
+                war = war_ledger.with_fronts(war, army_cards.ledger_lines(self.tag))
             shown.append(war)
         # The World news (world_news.py): every prompt kind, not only the speak turn's (rehearsal
         # 5: GER's 6 speak turns in 3 years were the only ones that heard of other countries).
@@ -3497,7 +3509,7 @@ class Responder:
             if hold.mark_fn is None:
                 hold.mark_fn = self.mark
             pace.begin(hold, "; ".join(job.reasons[:2])[:160],
-                       urgent=_urgent(getattr(job, "alerts", ())))
+                       urgent=pace.urgent_for(hold, getattr(job, "alerts", ())))
             try:
                 return self._plan_job(job)
             finally:
@@ -3964,6 +3976,11 @@ class Responder:
             out += event_lines.detect_lines(
                 lines, self.tag, date, tally=self.__dict__.setdefault("_battles", event_lines.BattleTally()),
                 interest=self.interest())
+            # Our states bombed (#829): a wake when a state's damage rose.
+            from . import bomb_alerts
+
+            bombs = self.__dict__.setdefault("_bombs", bomb_alerts.BombWatch(self.tag))
+            out += bombs.lines(lines, getattr(getattr(self, "perception", None), "state_name", None), date)
         except Exception as exc:  # noqa: BLE001 - a detector must never stop the responder
             self._log(f"responder {self.tag}: line detectors: {exc}")
         ledger = getattr(self, "production", None)
@@ -4105,7 +4122,7 @@ class Responder:
             # written or the job's thread starts (#481).
             seen_hour = self._hold_early("something happened in the game: "
                                          + "; ".join(a.text for a in woke[:2]),
-                                         urgent=_urgent(routed))
+                                         urgent=self._holds_for(routed))
         if alerts:
             self.mark("alerts", idents=[a.ident for a in alerts][:20], fast=True)
         for a in notes:
@@ -4282,7 +4299,7 @@ class Responder:
         if woke:
             seen_hour = self._hold_early("something happened in the game: "
                                          + "; ".join(a.text for a in woke[:2]),
-                                         urgent=_urgent(routed))
+                                         urgent=self._holds_for(routed))
         if found:
             self.mark("alerts", idents=[a.ident for a in found][:20])
         if woke:

@@ -82,6 +82,8 @@ def snapshot(save_text: str, me: str, world, index=None) -> dict:
             convoys_lost[row["month"]] = convoys_lost.get(row["month"], 0) + row["convoys"]
     combats = [c for c in data["combats"] if _ours(c, me)]
     return {"date": data["date"], "ships": sum(tf["count"] for tf in mine),
+            "capitals": sum(n for tf in mine for kind, n in tf["ships"].items()
+                            if kind in AN.CAPITALS),
             "spotted": {(s["tag"], s["region"]) for s in seen},
             "supremacy": supremacy(data, me, friends, foes), "convoys_lost": convoys_lost,
             "combats": {(c["date"], c["location"]) for c in combats}, "combat_rows": combats,
@@ -250,9 +252,12 @@ def detect(prev_ctx, ctx) -> list:
     out = []
     if after["ships"] < before["ships"]:
         lost = before["ships"] - after["ships"]
-        out.append(L.make_alert("ship_lost", 2 if lost >= 2 else 1, me,
+        caps = max(0, before.get("capitals", 0) - after.get("capitals", 0))
+        big = caps > 0 or _big_loss(lost, before["ships"])
+        out.append(L.make_alert("ship_lost", 2 if big else 1, me,
                                 f"{lost} of your ships gone since {before['date']} "
-                                f"({before['ships']} -> {after['ships']})", date,
+                                f"({before['ships']} -> {after['ships']})"
+                                + (f", {caps} of them capital ships" if caps else ""), date,
                                 f"ship_lost:{me}:{date}"))
     for c in after["combat_rows"]:
         if (c["date"], c["location"]) in before["combats"]:
@@ -295,6 +300,16 @@ def _fields(rest: str) -> dict[str, str]:
     return dict(part.split("=", 1) for part in rest.split("|") if "=" in part)
 
 
+#: ship losses that wake the model on their own (#849, like #744's planes): this many ships at once,
+#: or this share of the navy; a capital ship (air_navy.CAPITALS) wakes whatever the count
+SHIP_WAKE = 3
+SHIP_WAKE_SHARE = 0.25
+
+
+def _big_loss(lost: int, was: int) -> bool:
+    return lost >= SHIP_WAKE or lost >= SHIP_WAKE_SHARE * max(was, 1)
+
+
 def alerts_from_line(line: str, me: str, game_date: str = "") -> list:
     """Alerts from one hourly navy line of game.log (the reflex layer's sensors), for ``me``."""
     m = _LINE.search(line)
@@ -309,7 +324,14 @@ def alerts_from_line(line: str, me: str, game_date: str = "") -> list:
             lost = int(float(f["was"])) - int(float(f["ships"]))
         except (KeyError, ValueError):
             return []
-        return [L.make_alert("ship_lost", 2, me, f"{lost} ship(s) lost within the hour "
+        try:
+            was = int(float(f["was"]))
+        except ValueError:
+            was = lost
+        # one hour's line has no ship types: only a big hour wakes; a capital ship lost wakes at
+        # the next save (``detect``), the rest is news (#849)
+        return [L.make_alert("ship_lost", 2 if _big_loss(lost, was) else 1, me,
+                             f"{lost} ship(s) lost within the hour "
                              f"({f['was']} -> {f['ships']})", game_date,
                              f"ship_lost_h:{me}:{game_date}:{f['ships']}")]
     if kind == "ctl":
