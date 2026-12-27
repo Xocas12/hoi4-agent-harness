@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -95,7 +96,7 @@ def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path):
         threading.Event().wait(0.01)
 
     def done_post(n):
-        out = G.guarded(post_of(n), autosave=auto, person=True, wait_s=5, sleep=sleep)
+        out = G.guarded(post_of(n), autosave=auto, person=True, wait_s=30, sleep=sleep)
         with gate:
             inside[0] -= 1
         return out
@@ -105,7 +106,7 @@ def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path):
     for t in threads:
         t.start()
     for t in threads:
-        t.join(10)
+        t.join(60)
     assert worst[0] == 1                                        # never two saves at once
     assert all(r is not None and r.path is not None for r in results)
     assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
@@ -125,14 +126,78 @@ def test_1090_a_crash_between_post_and_put_back_is_recovered_only_when_provably_
     assert auto.stat().st_mtime_ns == OLD_NS
     assert not copy.exists() and not record.exists()
 
-    # ours not yet recorded (crashed before the save was seen whole): the file is left alone
-    copy.write_bytes(b"HOI4txt\nold\n")
-    record.write_text(json.dumps({"had": True, "mtime_ns": OLD_NS, "ours": None}), encoding="utf-8")
+    # ours not yet recorded (crashed before the save was seen whole), and the autosave has changed:
+    # not provably ours, so the file is left alone and the person's copy is kept, loadable
+    person = b"HOI4txt\nthe person's own autosave\n"
+    copy.write_bytes(person)
+    record.write_text(json.dumps({"had": True, "mtime_ns": OLD_NS, "before": [OLD_NS, len(person)],
+                                  "posted": 0, "ours": None}), encoding="utf-8")
     auto.write_bytes(b"HOI4txt\nperhaps the game's own\n")
     G.configure(auto, person=True)
     assert auto.read_bytes() == b"HOI4txt\nperhaps the game's own\n"
+    (aside,) = auto.parent.glob("autosave_before_harness_*.hoi4")
+    assert aside.read_bytes() == person and aside.stat().st_mtime_ns == OLD_NS
     assert not copy.exists() and not record.exists()
-    G.configure(None, person=False)
+
+
+def test_1090_a_save_not_written_yet_keeps_the_copy_until_it_is_settled(tmp_path):
+    auto = _person_save(tmp_path)
+    copy, record = G._held(auto)
+    copy.write_bytes(auto.read_bytes())
+    st = auto.stat()
+    record.write_text(json.dumps({"had": True, "mtime_ns": OLD_NS, "before": [st.st_mtime_ns, st.st_size],
+                                  "posted": time.time(), "ours": None}), encoding="utf-8")
+    assert G.recover(auto).startswith("pending")
+    assert copy.exists() and record.exists()                  # never dropped while it may matter
+
+
+@pytest.mark.parametrize("settled_by", ["the next guarded save", "the end or the next start"])
+def test_1090_a_save_slower_than_the_wait_still_gives_the_person_their_autosave_back(tmp_path,
+                                                                                     settled_by):
+    auto = _person_save(tmp_path)
+    saved = G.guarded(lambda: True, autosave=auto, person=True, **_fast())   # nothing written yet
+    assert saved.path is None                                 # the caller hears "not written"
+    copy, record = G._held(auto)
+    assert copy.exists() and record.exists()                  # kept, not dropped
+    assert not (auto.parent / G.LOCK_NAME).exists()           # other saves need not wait
+    auto.write_bytes(b"HOI4txt\nthe harness's late save\n")    # the late write lands
+    if settled_by == "the next guarded save":
+        again = G.guarded(_game(auto, b"HOI4txt\nthe next harness save\n"), autosave=auto,
+                          person=True, **_fast())
+        assert again.path.read_bytes() == b"HOI4txt\nthe next harness save\n"
+    else:
+        G.configure(auto, person=True)
+        assert (auto.parent / G.KEEP_NAME).read_bytes() == b"HOI4txt\nthe harness's late save\n"
+    assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
+    assert auto.stat().st_mtime_ns == OLD_NS
+    assert not copy.exists() and not record.exists()
+
+
+def test_1090_a_save_that_does_not_wait_is_put_back_on_its_thread(tmp_path):
+    auto = _person_save(tmp_path)
+    before = set(threading.enumerate())
+    saved = G.guarded(_game(auto), autosave=auto, person=True, wait=False, **_fast())
+    assert saved.ack is True and saved.path is None
+    for t in set(threading.enumerate()) - before:
+        t.join(60)
+    assert (auto.parent / G.KEEP_NAME).read_bytes() == b"HOI4txt\nthe harness's save\n"
+    assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
+
+
+def test_1090_a_process_that_never_configured_the_guard_still_puts_the_autosave_back(tmp_path,
+                                                                                    monkeypatch):
+    import importlib.util
+
+    # a fresh copy of the module, as a process that never called configure has it
+    spec = importlib.util.spec_from_file_location("hoi4_harness._save_guard_fresh", G.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(__import__("sys").modules, spec.name, fresh)
+    spec.loader.exec_module(fresh)
+    auto = _person_save(tmp_path)
+    saved = fresh.guarded(_game(auto), autosave=auto, **_fast())
+    assert saved.path == auto.parent / fresh.KEEP_NAME
+    assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
+    assert auto.stat().st_mtime_ns == OLD_NS
 
 
 def test_1090_a_lock_left_by_a_dead_process_is_taken_over(tmp_path, monkeypatch):
@@ -219,5 +284,6 @@ def test_1090_the_routes_read_the_guarded_save():
 
 @pytest.fixture(autouse=True)
 def _reset():
+    G._CONFIG.update(autosave=None, person=True)
     yield
-    G.configure(None, person=False)
+    G._CONFIG.update(autosave=None, person=True)

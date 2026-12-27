@@ -1195,6 +1195,11 @@ def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = N
         saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
         return saves[-1] if saves else None
 
+    if user is not None:      # its save puts a person's own autosave back (#1090)
+        from . import save_guard
+
+        save_guard.configure(user / "save games" / "autosave.hoi4",
+                             person=bool(session.get("me")))
     link = (link_fn or cmdchannel.Link)([run / "pids.json"], save, dll, log=log)
     owner = session.get("clock_owner") or owner_for(session.get("me"))
     return Clock(link.channel, owner, game=lambda: link.pid)

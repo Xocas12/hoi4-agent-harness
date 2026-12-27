@@ -16,11 +16,21 @@ is their own autosave. Every post of ``CAutosave`` goes through :func:`guarded`
   byte with its own time; with no autosave before, ours is removed;
 * never puts the older copy over a save that is not ours: when the game wrote its own autosave
   meanwhile, the stamp differs and the game's stays;
-* after a crash between the post and the put-back, :func:`configure` (each start) finishes the
-  put-back when the autosave on disk is provably ours (its stamp is the one recorded), and
-  otherwise leaves the autosave alone (it may be the game's own, newer one).
+* a save slower than the wait: the caller hears "not written", the lock is let go, and the held
+  copy and its record stay. The next guarded save, the session's end or the next start settles
+  them: a write that landed within ``LATE_S`` of the post is the first after it, ours by the same
+  rule as one in time, so it is copied to ``llmb_fresh.hoi4`` and the person's autosave is put
+  back;
+* after a crash, or a watcher that gave up: the held copy and its record stay. The next guarded
+  save, the session's end or the next start settles them: put back when the autosave on disk is
+  provably ours (its stamp is the one recorded); still unwritten, kept until ``LATE_S`` has passed;
+  changed by a write later than ``LATE_S`` after the post (or a record without the post's time),
+  so not provably ours, the copy is kept as
+  ``autosave_before_harness_<time>.hoi4`` (loadable, with the autosave's own time) and logged.
+  A held copy of the person's autosave is never deleted while it might be the only one.
 
-Nobody playing: the post goes straight through (the autosave is the harness's to use).
+Nobody playing (``configure(..., person=False)``: a --no-person run): the post goes straight
+through. A process that never configured the guard counts a person as playing (the safe side).
 
 These routes do not share #1082's one-save-a-week limit: tactical micro and the command routes
 need a save of now to give their orders, and each already spaces its own asks (micro at most one
@@ -29,7 +39,9 @@ per ``HOI4_MICRO_ASK_EVERY_S``, prodcmd its ``fresh_s``). The guard only makes t
 
 from __future__ import annotations
 
+import atexit
 import json
+import logging
 import os
 import shutil
 import threading
@@ -38,15 +50,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+LOG = logging.getLogger(__name__)
+
 KEEP_NAME = "llmb_fresh.hoi4"
 HELD_SUFFIX = ".llmb-held"
 LOCK_NAME = ".llmb_save.lock"
 WAIT_S = 90.0
 STALE_S = 180.0
+#: How long a watcher waits for a save slower than the caller (wall seconds).
+LATE_S = 900.0
+#: How long a caller that does not wait waits for another harness save's lock.
+NO_WAIT_LOCK_S = 2.0
 REPLACE_TRIES = 40           # a reader holding the file open on Windows: retried, 0.25 s apart
 
 _LOCK = threading.RLock()
-_CONFIG: dict = {"autosave": None, "person": False}
+_CONFIG: dict = {"autosave": None, "person": True}
+_EXIT: list = []
 
 
 @dataclass
@@ -59,13 +78,24 @@ class Saved:
 
 
 def configure(autosave: Path | None, *, person: bool) -> None:
-    """Set at start by the session (cli): where the autosave is and whether a person plays.
-    Finishes a put-back a crash left undone."""
+    """Set at start by the session (cli, clock.for_session): where the autosave is and whether a
+    person plays. Settles what an earlier run left held, and again at the session's end."""
     with _LOCK:
         _CONFIG["autosave"] = Path(autosave) if autosave else None
         _CONFIG["person"] = bool(person)
+        if not _EXIT:
+            _EXIT.append(atexit.register(_at_exit))
     if autosave:
         recover(Path(autosave))
+
+
+def _at_exit() -> None:
+    auto = _CONFIG["autosave"]
+    if auto is not None:
+        try:
+            recover(auto, wait_s=1.0)
+        except Exception:  # noqa: BLE001 - leaving: the next start settles it
+            pass
 
 
 def _stamp(path: Path):
@@ -138,44 +168,89 @@ def _take(folder: Path, wait_s: float, clock, sleep) -> Path | None:
 
 # --- the put-back ---------------------------------------------------------------------------------
 
-def _put_back(autosave: Path, sleep) -> str:
-    """Put the person's autosave back if the file on disk is the harness's save. What was done."""
+def _settle(autosave: Path, sleep, *, redo: bool = False) -> str:
+    """What a held copy and its record come to. ``redo``: a new guarded save follows at once (it
+    copies the autosave again), so an autosave nothing has written yet needs no copy kept."""
     copy, record = _held(autosave)
     try:
         info = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         info = None
-    try:
-        if info is None:
-            return "nothing held"
-        ours = info.get("ours")
-        if ours is None or list(_stamp(autosave) or ()) != list(ours):
-            return "left: the autosave on disk is not the harness's save"
-        if not info.get("had"):
-            _unlink(autosave)
-            return "removed: there was no autosave before"
-        back = autosave.with_name(autosave.name + ".llmb-back")
-        shutil.copyfile(copy, back)
-        _replace(back, autosave, sleep)
-        os.utime(autosave, ns=(info["mtime_ns"], info["mtime_ns"]))
-        return "put back"
-    finally:
-        _unlink(copy)
+    if info is None:
+        if copy.exists():
+            return _keep_aside(autosave, copy, record, None)
+        return "nothing held"
+    now = _stamp(autosave)
+    ours = info.get("ours")
+    if ours is not None:
+        try:
+            if list(now or ()) != list(ours):
+                return "left: the autosave on disk is the game's own, newer one"
+            if not info.get("had"):
+                _unlink(autosave)
+                return "removed: there was no autosave before"
+            back = autosave.with_name(autosave.name + ".llmb-back")
+            shutil.copyfile(copy, back)
+            _replace(back, autosave, sleep)
+            os.utime(autosave, ns=(info["mtime_ns"], info["mtime_ns"]))
+            return "put back"
+        finally:
+            _unlink(copy)
+            _unlink(record)
+    before = info.get("before")
+    if (now is None and before is None) or (now is not None and before is not None
+                                            and list(now) == list(before)):
+        # nothing written since the post: the autosave on disk is still the person's own
+        if redo or time.time() - float(info.get("posted", 0)) > LATE_S:
+            _unlink(copy)
+            _unlink(record)
+            return "dropped: the autosave was never written over"
+        return "pending: the save asked for has not been written yet"
+    posted = float(info.get("posted", 0) or 0)
+    if now is not None and posted and posted <= now[0] / 1e9 <= posted + LATE_S:
+        # the first write after our post, within the time a save can take: ours, as in time
+        keep = autosave.parent / KEEP_NAME
+        tmp = keep.with_name(keep.name + ".tmp")
+        shutil.copyfile(autosave, tmp)
+        _replace(tmp, keep, sleep)
+        info["ours"] = list(now)
+        record.write_text(json.dumps(info), encoding="utf-8")
+        return _settle(autosave, sleep)
+    if not info.get("had"):
         _unlink(record)
+        return "left: an autosave was written that is not provably ours (there was none before)"
+    return _keep_aside(autosave, copy, record, info.get("mtime_ns"))
+
+
+def _keep_aside(autosave: Path, copy: Path, record: Path, mtime_ns) -> str:
+    """Not provably ours: the person's copy is kept, loadable, under a clear name, and logged."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside = autosave.with_name(f"autosave_before_harness_{stamp}.hoi4")
+    try:
+        os.replace(copy, aside)
+        if mtime_ns:
+            os.utime(aside, ns=(mtime_ns, mtime_ns))     # never the newest save on disk
+    except OSError as exc:
+        LOG.warning("save guard: the person's autosave copy stays at %s (%s)", copy, exc)
+        return f"kept at {copy}"
+    _unlink(record)
+    LOG.warning("save guard: the autosave changed while a harness save was outstanding and is not "
+                "provably the harness's; the person's previous autosave is kept as %s", aside)
+    return f"kept aside as {aside.name}"
 
 
 def recover(autosave: Path, sleep: Callable[[float], None] = time.sleep,
             clock: Callable[[], float] = time.monotonic, wait_s: float = 5.0) -> str:
-    """After a crash: the put-back a run left undone, only when provably ours. Under the lock, so
-    a save another process is making now is never taken for a crash's leftovers."""
-    _copy, record = _held(autosave)
-    if not record.exists():
+    """Settle a held copy left by a crash or a watcher that gave up. Under the lock, so a save
+    another process (or a watcher) is making now is never taken for leftovers."""
+    copy, record = _held(autosave)
+    if not record.exists() and not copy.exists():
         return "nothing held"
     lock = _take(autosave.parent, wait_s, clock, sleep)
     if lock is None:
         return "left: another harness save is being made"
     try:
-        return _put_back(autosave, sleep)
+        return _settle(autosave, sleep)
     finally:
         _unlink(lock)
 
@@ -199,19 +274,21 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         return Saved(ack, autosave if _written(autosave, before, wait_s, clock, sleep) else None)
 
     keep = Path(keep) if keep else autosave.parent / KEEP_NAME
-    lock = _take(autosave.parent, wait_s, clock, sleep)
+    # a caller that does not wait (micro, the clock) is not held up behind another save either
+    lock = _take(autosave.parent, wait_s if wait else min(wait_s, NO_WAIT_LOCK_S), clock, sleep)
     if lock is None:
         return Saved(None, None, "another harness save is still being written")
     copy, record = _held(autosave)
     try:
-        if record.exists():
-            _put_back(autosave, sleep)                     # a crash's leftovers first
+        if record.exists() or copy.exists():
+            _settle(autosave, sleep, redo=True)           # what an earlier save left first
         before = _stamp(autosave)
         if before is not None:
             shutil.copyfile(autosave, copy)
         record.write_text(json.dumps({"had": before is not None,
-                                      "mtime_ns": before[0] if before else None, "ours": None}),
-                          encoding="utf-8")
+                                      "mtime_ns": before[0] if before else None,
+                                      "before": list(before) if before else None,
+                                      "posted": time.time(), "ours": None}), encoding="utf-8")
         ack = post()
     except BaseException:
         _unlink(copy)
@@ -224,21 +301,32 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         _unlink(lock)
         return Saved(ack, None, "the game did not take the save request")
 
+    def take_ours() -> Path:
+        ours = _stamp(autosave)
+        info = json.loads(record.read_text(encoding="utf-8"))
+        info["ours"] = list(ours) if ours else None
+        record.write_text(json.dumps(info), encoding="utf-8")
+        tmp = keep.with_name(keep.name + ".tmp")
+        shutil.copyfile(autosave, tmp)
+        _replace(tmp, keep, sleep)
+        _settle(autosave, sleep)
+        return keep
+
     def finish() -> Path | None:
         try:
-            if not _written(autosave, before, wait_s, clock, sleep):
-                _unlink(copy)
-                _unlink(record)
-                return None
-            ours = _stamp(autosave)
-            info = json.loads(record.read_text(encoding="utf-8"))
-            info["ours"] = list(ours) if ours else None
-            record.write_text(json.dumps(info), encoding="utf-8")
-            tmp = keep.with_name(keep.name + ".tmp")
-            shutil.copyfile(autosave, tmp)
-            _replace(tmp, keep, sleep)
-            _put_back(autosave, sleep)
-            return keep
+            written = _written(autosave, before, wait_s, clock, sleep)
+        except BaseException:
+            _unlink(lock)
+            raise
+        if not written:
+            # slower than the wait: the lock is let go, the held copy and its record stay for the
+            # next guarded save, the session's end or the next start to settle
+            _unlink(lock)
+            LOG.warning("save guard: the save asked for was not written in %.0f s; the person's "
+                        "autosave copy is held at %s until it is settled", wait_s, copy)
+            return None
+        try:
+            return take_ours()
         finally:
             _unlink(lock)
 
