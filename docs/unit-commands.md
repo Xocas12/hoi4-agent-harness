@@ -226,6 +226,29 @@ check refuses is asked again in a later hour as a `CMoveCommand` to the same pro
 refused, that intent's other orders go as `CMoveCommand` too, since they share the destination.
 The refusal counts as one of the division's `MAX_TRIES`, and the caps are unchanged.
 
+## Why marches are refused live (#805, open)
+
+In the live bench runs (#734, #798), the game's own check refused 38 to 48 `CMoveCommand`
+marches a run, a third to a half of those posted. None of the refused divisions was retreating
+or on the rails in the save the controller read (#775). The refusals follow the division, not the
+province.
+
+A rig probe on 2026-12-27 posted 21 marches from the bench's start save (MICRO_PROBE1,
+1942.7.19.9, GER run by the plain AI; `C:/dev/hoi4-rehearse/micro/probe/march-probe.txt`):
+
+| case | posts | taken |
+|---|---|---|
+| not in battle, adjacent / 3-5 / 13-19 / 25-36 provinces away | 12 | 12 |
+| not in battle, into a province with a land battle | 2 | 2 |
+| in a battle, to an adjacent province / 15 away | 4 | 4 |
+| in a battle, 17 provinces away (state 228) | 1 | 0 |
+| the two marches the live run had refused (state 91 to province 552) | 2 | 2 |
+
+Distance, a battle where the division stands and a battle at the destination are not the rule.
+The marches the live run had refused were taken from the save that run started on, so what
+refuses them changes during play. Not yet tested: the order the AI gave the division that hour,
+who controls the destination by then, and whether it can still be reached over land.
+
 ## The crash, read offline (#537)
 
 From the minidump of the 2026-12-25 session and the executable on disk. Nothing in this section
