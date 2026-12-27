@@ -23,7 +23,9 @@ command line and the command DLL runs the clock. `scripts/bench_live.py` is the 
    (`autosave.before.hoi4`) so the last game's date is not read as this one's.
 2. Starts `hoi4-harness play-ai --me <the save's seat> --ai <country> --arm <arm> --new --start
    <bookmark> --clock harness --command-dll <dll> --continue-save BENCH_... --user-dir <rig>/user
-   --hook-docs --vanilla --runs <run>/session --talk quiet --no-debrief`.
+   --hook-docs --vanilla --runs <run>/session --talk quiet --no-debrief --control <profile>`, the
+   arm's own profile, or `commander` for an arm without one (play-ai's default before it became
+   `commander,micro=ai`, #1046, so runs before and after compare).
    - `llm`: the model plans and plays the country (responders, chat, holds), as in a rehearsal.
    - `plain`: no model and no plan: play-ai removes the country's plan files from the mod, starts
      no responder, and the game's own AI runs it.

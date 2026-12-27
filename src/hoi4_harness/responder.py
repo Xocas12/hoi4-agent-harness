@@ -971,14 +971,36 @@ class Responder:
 
     # --- the system prompts ------------------------------------------------------------------
 
+    def _who(self, tag: str) -> str:
+        """``Russian Republic (RUS)``: the name the game shows (the save's, else the playset's
+        start), else the tag alone; never the base game's name for a tag a mod reuses."""
+        from .playset_names import label
+
+        try:
+            name = self._tag_names().get(tag)
+        except Exception:  # noqa: BLE001 - a name is a help, never a blocker
+            name = None
+        return label(name or baked.PLAYSET["names"].get(tag), tag)
+
+    def _game_text(self) -> str:
+        """``Hearts of Iron IV 1.20``, and the mod when the playset has one."""
+        mod = baked.PLAYSET.get("mod")
+        if mod is None:
+            from .playset_names import mod_name
+
+            index = getattr(getattr(self.news, "events", None), "index", None)
+            mod = mod_name(getattr(index, "playset", None))
+        return "Hearts of Iron IV 1.20" + (f" with the mod {mod}" if mod else "")
+
     def _parties(self) -> str:
         who = []
         if self.person:
-            who.append(f"a person plays {self.person} and reads the chat as \"person\"")
+            who.append(f"a person plays {self._who(self.person)} and reads the chat as \"person\"")
         else:
             who.append("no person plays in this game (only LLM countries)")
         if self.llm_tags:
-            who.append("the other LLM-played countries are " + ", ".join(self.llm_tags))
+            who.append("the other LLM-played countries are "
+                       + ", ".join(self._who(t) for t in self.llm_tags))
         return "; ".join(who)
 
     def _timing_text(self) -> str:
@@ -996,11 +1018,11 @@ class Responder:
 
     def system_text(self, role: str) -> str:
         if self.person:
-            whom = f"to the person (they play {self.person}), to any other country"
+            whom = f"to the person (they play {self._who(self.person)}), to any other country"
         else:
             whom = "to any other country"
         common = (
-            f"You are {self.tag} in Hearts of Iron IV 1.20. You are in full control of {self.tag} "
+            f"You are {self._who(self.tag)} in {self._game_text()}. You are in full control of {self.tag} "
             f"and do as you please. {self._parties()[0].upper()}{self._parties()[1:]}.\n\n"
             + LATITUDE + "\n\n"
             "Your working folder is your country's view of the world, kept up to date by the "

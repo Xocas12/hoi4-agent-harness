@@ -410,6 +410,62 @@ KEY_POLL_MS = 30
 NOTICE_S = 6.0
 
 
+# --- the cursor (#1010) --------------------------------------------------------------------
+
+
+def panel_alpha(environ=None) -> float:
+    """The panel's opacity: 1.0 (an ordinary window) unless ``HOI4_OVERLAY_ALPHA`` asks for less.
+    Until the 12-27 live check the panel was always a layered window at 0.93, one of the
+    candidates for the cursor glitch over it; translucency is now the person's choice."""
+    import os
+
+    raw = (environ if environ is not None else os.environ).get("HOI4_OVERLAY_ALPHA", "").strip()
+    try:
+        value = float(raw) if raw else 1.0
+    except ValueError:
+        return 1.0
+    return min(1.0, max(0.3, value))
+
+
+def cursor_file(install: Path | None, user_dir: Path | None = None) -> Path | None:
+    """The game's own pointer, ``gfx/cursors/normal.cur``: from the last enabled mod that
+    replaces it (later mods win, as the game loads them; The New Order, Red Flood and others
+    ship their own), else from the game install. None when neither has one.
+
+    HOI4 1.20 draws no cursor of its own: hoi4.exe imports SetCursor, LoadCursorFromFileA and
+    CreateIconIndirect, never ShowCursor, and its pointers are the .cur and .ani files in
+    gfx/cursors, so Windows draws the game's pointer. Over the panel Windows draws the panel's
+    pointer instead; with this file both are the same picture."""
+    import re
+
+    from .baseai import enabled_mods
+
+    found = None
+    for entry in enabled_mods(user_dir) or []:
+        try:
+            text = (Path(user_dir) / entry).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        path = re.search(r'^\s*path\s*=\s*"([^"]+)"', text, re.M)
+        if not path:
+            continue
+        folder = Path(path.group(1))
+        if not folder.is_absolute():
+            folder = Path(user_dir) / folder
+        if (folder / "gfx" / "cursors" / "normal.cur").is_file():
+            found = folder / "gfx" / "cursors" / "normal.cur"
+    if found is None and install is not None:
+        vanilla = Path(install) / "gfx" / "cursors" / "normal.cur"
+        found = vanilla if vanilla.is_file() else None
+    return found
+
+
+def tk_cursor(path: Path | None):
+    """The Tk cursor spec for ``path`` (a one-item list, so a folder with spaces stays one
+    name), or the arrow."""
+    return ("@" + Path(path).as_posix(),) if path else "arrow"
+
+
 # --- Windows -------------------------------------------------------------------------------
 
 
@@ -551,6 +607,23 @@ class Win:  # pragma: no cover - needs Windows
         state = self.user32.GetAsyncKeyState
         return bool(state(0x11) & 0x8000) and bool(state(0x0D) & 0x8000)
 
+    def image_dir(self, pid: int) -> Path | None:
+        """The folder of ``pid``'s executable (the game install), read with
+        QueryFullProcessImageNameW; None when Windows will not say."""
+        kernel32 = self.ct.windll.kernel32
+        kernel32.OpenProcess.restype = self.wt.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))      # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            size = self.wt.DWORD(1024)
+            buf = self.ct.create_unicode_buffer(size.value)
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, self.ct.byref(size)):
+                return None
+            return Path(buf.value).parent
+        finally:
+            kernel32.CloseHandle(handle)
+
     def dpi(self, hwnd: int) -> int:
         """The DPI of the monitor ``hwnd`` is on (96 when Windows cannot say)."""
         try:
@@ -619,6 +692,10 @@ class Overlay:  # pragma: no cover - needs a display
         self.keep_view = False
         self._stamp = None
         self._column_stamp = None
+        #: One cursor over the whole panel (#1010): the game's own once it is found, else the arrow.
+        self.cursor = "arrow"
+        self._shown: dict[int, dict] = {}         # what each label shows, so a refresh that
+        self._tab_measured = None                 # changes nothing redraws nothing
         seen = getattr(model, "seen_path", None)
         self.places = Places(seen.parent / FILE_NAME if seen else None)
 
@@ -626,8 +703,10 @@ class Overlay:  # pragma: no cover - needs a display
         root.title("HOI4 chat")
         root.overrideredirect(True)
         root.attributes("-topmost", True)
-        root.attributes("-alpha", 0.93)
-        root.configure(bg=BORDER)
+        alpha = panel_alpha()
+        if alpha < 1.0:                           # a layered window only when asked for (#1010)
+            root.attributes("-alpha", alpha)
+        root.configure(bg=BORDER, cursor=self.cursor)
 
         frame = self.frame = tk.Frame(root, bg=BG, padx=6, pady=6)
         frame.pack(fill="both", expand=True, padx=2, pady=2)
@@ -640,27 +719,27 @@ class Overlay:  # pragma: no cover - needs a display
         right = tk.Frame(frame, bg=BG)
         right.pack(side="left", fill="both", expand=True)
         # The title bar is the handle the panel is dragged by (#1011).
-        head = self.head = tk.Frame(right, bg=BG, cursor="fleur")
+        head = self.head = tk.Frame(right, bg=BG, cursor=self.cursor)
         head.pack(fill="x")
-        self.title = tk.Label(head, bg=BG, fg=THEIRS, font=TITLE_FONT, anchor="w", cursor="fleur")
+        self.title = tk.Label(head, bg=BG, fg=THEIRS, font=TITLE_FONT, anchor="w", cursor=self.cursor)
         self.title.pack(side="left", fill="x", expand=True)
         for handle in (head, self.title):
             handle.bind("<ButtonPress-1>", lambda e: self.press(e, "move"))
             handle.bind("<B1-Motion>", self.motion)
             handle.bind("<ButtonRelease-1>", self.release)
-        fold_btn = tk.Label(head, text=" – ", bg=BG, fg=DIM, font=TITLE_FONT, cursor="hand2")
+        fold_btn = tk.Label(head, text=" – ", bg=BG, fg=DIM, font=TITLE_FONT, cursor=self.cursor)
         fold_btn.pack(side="right")
         fold_btn.bind("<Button-1>", lambda e: self.clicked(lambda: self.set_folded(True)))
-        size_btn = tk.Label(head, text=" ▭ ", bg=BG, fg=DIM, font=TITLE_FONT, cursor="hand2")
+        size_btn = tk.Label(head, text=" ▭ ", bg=BG, fg=DIM, font=TITLE_FONT, cursor=self.cursor)
         size_btn.pack(side="right")
         size_btn.bind("<Button-1>", lambda e: self.clicked(self.next_size))
         self.strip = tk.Label(right, bg=PANEL, fg=DIM, font=(FONT[0], FONT[1] - 1), anchor="w",
-                              cursor="hand2", padx=4)
+                              cursor=self.cursor, padx=4)
         self.strip.pack(fill="x", pady=(3, 3))
         self.strip.bind("<Button-1>", lambda e: self.clicked(self.toggle_alerts))
 
         self.text = tk.Text(right, bg=PANEL, fg=TEXT, font=FONT, wrap="word", height=9,
-                            relief="flat", borderwidth=0, padx=6, pady=4, cursor="arrow",
+                            relief="flat", borderwidth=0, padx=6, pady=4, cursor=self.cursor,
                             highlightthickness=0)
         self.text.pack(fill="both", expand=True)
         bold = (FONT[0], FONT[1], "bold")
@@ -683,8 +762,8 @@ class Overlay:  # pragma: no cover - needs a display
                                      anchor="w")
         self.typing_label.pack(fill="x")
         self.entry = tk.Entry(right, bg=PANEL, fg=TEXT, insertbackground=TEXT, font=FONT,
-                              relief="flat", highlightthickness=1, highlightbackground=BORDER,
-                              highlightcolor=THEIRS)
+                              cursor=self.cursor, relief="flat", highlightthickness=1,
+                              highlightbackground=BORDER, highlightcolor=THEIRS)
         self.entry.pack(fill="x", pady=(4, 0), ipady=3)
         self.hint = "Click here or press Ctrl+Enter to write..."
         self.show_entry()
@@ -696,13 +775,13 @@ class Overlay:  # pragma: no cover - needs a display
 
         # The grip at the lower right resizes the panel (#1011).
         grip = tk.Label(frame, text="◢", bg=BG, fg=BORDER, font=(FONT[0], FONT[1] - 2),
-                        cursor="bottom_right_corner")   # a cursor every Tk has (size_nw_se is Windows-only)
+                        cursor=self.cursor)
         grip.place(relx=1.0, rely=1.0, anchor="se")
         grip.bind("<ButtonPress-1>", lambda e: self.press(e, "size"))
         grip.bind("<B1-Motion>", self.motion)
         grip.bind("<ButtonRelease-1>", self.release)
 
-        self.tab = tk.Label(root, bg=BG, fg=THEIRS, font=TITLE_FONT, cursor="hand2", padx=10,
+        self.tab = tk.Label(root, bg=BG, fg=THEIRS, font=TITLE_FONT, cursor=self.cursor, padx=10,
                             pady=4)
         self.tab.bind("<Button-1>", lambda e: self.clicked(lambda: self.set_folded(False)))
 
@@ -754,23 +833,25 @@ class Overlay:  # pragma: no cover - needs a display
             child.destroy()
         for c in channels:
             selected = c.id == self.current
-            row = tk.Frame(self.column, bg=PANEL if selected else BG, cursor="hand2")
+            row = tk.Frame(self.column, bg=PANEL if selected else BG, cursor=self.cursor)
             row.pack(fill="x", pady=1)
-            tk.Frame(row, bg=c.colour or BORDER, width=6, height=14).pack(side="left", padx=(2, 4))
+            tk.Frame(row, bg=c.colour or BORDER, width=6, height=14,
+                     cursor=self.cursor).pack(side="left", padx=(2, 4))
             name = c.label if c.kind != "llm" else self.model.name(c.id)
             font = (FONT[0], FONT[1] - 1, "italic") if c.kind == "overheard" else (
                 FONT[0], FONT[1] - 1, "bold" if selected else "normal")
             ink = DIM if c.kind in ("overheard", "human") else (
                 FACTION_INK if c.kind == "faction" else TEXT)
             label = tk.Label(row, text=name[:18] + ("..." if c.typing else ""), bg=row["bg"],
-                             fg=ink, font=font, anchor="w")
+                             fg=ink, font=font, anchor="w", cursor=self.cursor)
             label.pack(side="left", fill="x", expand=True)
             if c.unread:
-                tk.Label(row, text=str(c.unread), bg=row["bg"], fg=THEIRS,
+                tk.Label(row, text=str(c.unread), bg=row["bg"], fg=THEIRS, cursor=self.cursor,
                          font=(FONT[0], FONT[1] - 2, "bold")).pack(side="right", padx=2)
             if c.badge:
                 tk.Label(self.column, text=f"    {c.badge}" + (f" · {c.status}" if c.status else ""),
-                         bg=BG, fg=DIM, font=(FONT[0], FONT[1] - 3), anchor="w").pack(fill="x")
+                         bg=BG, fg=DIM, font=(FONT[0], FONT[1] - 3), anchor="w",
+                         cursor=self.cursor).pack(fill="x")
             for widget in (row, label):
                 widget.bind("<Button-1>", lambda e, cid=c.id: self.clicked(lambda: self.select(cid)))
 
@@ -879,6 +960,55 @@ class Overlay:  # pragma: no cover - needs a display
         except Exception as exc:          # the panel must not die on one bad read
             print(f"chat overlay: {type(exc).__name__}: {exc}", file=sys.stderr)
         self.root.after(KEY_POLL_MS, self.poll_key)
+
+    def show(self, widget, **options) -> None:
+        """Configure ``widget`` only with what changed: on 12-27 every label was configured
+        again each second, a redraw under the pointer for nothing (#1010)."""
+        last = self._shown.setdefault(id(widget), {})
+        changed = {k: v for k, v in options.items() if last.get(k) != v}
+        if changed:
+            widget.configure(**changed)
+            last.update(changed)
+
+    def use_game_cursor(self) -> None:
+        """The game's own pointer over the whole panel (#1010), on Windows; the arrow
+        elsewhere or when the file is not found or Tk cannot read it."""
+        if sys.platform != "win32":
+            return
+        try:
+            from . import paths, setup_model
+
+            pid = self.lifetime.pid
+            image_dir = getattr(self.win, "image_dir", None)
+            user_dir = paths.user_dir_override() or next(
+                (d for d in paths.game_dirs() if (d / "dlc_load.json").is_file()), None)
+            # the followed game's own folder first (a stand-in's is Python's), then the install
+            found = None
+            for install in (image_dir(pid) if image_dir and pid else None,
+                            setup_model.find_install()):
+                found = found or (cursor_file(install, user_dir) if install else None)
+            spec = tk_cursor(found)
+        except Exception:                 # a pointer is cosmetic: never a reason to fail
+            spec = "arrow"
+        self.apply_cursor(spec)
+
+    def apply_cursor(self, spec) -> None:
+        """Set ``spec`` on every widget of the panel (and on rows drawn later)."""
+        tcl_error = getattr(self.tk, "TclError", Exception)
+        try:
+            self.root.configure(cursor=spec)
+        except tcl_error:
+            spec = "arrow"
+            self.root.configure(cursor=spec)
+        self.cursor = spec
+        stack = list(self.root.winfo_children())
+        while stack:
+            widget = stack.pop()
+            try:
+                widget.configure(cursor=spec)
+            except tcl_error:
+                pass
+            stack.extend(widget.winfo_children())
 
     def set_hotkey(self, on: bool) -> None:
         hotkey = getattr(self.win, "hotkey", None)
@@ -1025,15 +1155,15 @@ class Overlay:  # pragma: no cover - needs a display
         if self.current not in [c.id for c in channels]:
             self.current = GLOBAL
         channel = next(c for c in channels if c.id == self.current)
-        self.tab.configure(text=tab_text(channels, model.unread_alerts()))
+        self.show(self.tab, text=tab_text(channels, model.unread_alerts()))
         if self.folded:
             return
         self.draw_column(channels)
         where = {"global": "Everyone", "overheard": "Overheard (spectating)"}.get(
             channel.kind, channel.label if channel.kind != "llm" else model.name(channel.id))
-        self.title.configure(text=f"✉  {where}" + (f"  ·  {channel.badge}" if channel.badge else ""))
+        self.show(self.title, text=f"✉  {where}" + (f"  ·  {channel.badge}" if channel.badge else ""))
         strip, severity, unread = alert_strip(model)
-        self.strip.configure(text=(f"⚑ {unread} new  " if unread else "⚑ ") + (strip or "No alerts"),
+        self.show(self.strip, text=(f"⚑ {unread} new  " if unread else "⚑ ") + (strip or "No alerts"),
                              fg=SEVERITY_INK.get(severity, DIM) if strip else DIM)
         convo = model.conversation(self.current)
         stamp = (self.current, convo[-1].id if convo else 0, len(convo), tuple(sorted(self.expanded)),
@@ -1074,10 +1204,10 @@ class Overlay:  # pragma: no cover - needs a display
             self.follow, self.keep_view = follow, False
         notice = self.notice
         if notice and self.clock() < notice[1]:
-            self.typing_label.configure(text=notice[0], fg=WARN)      # #1016
+            self.show(self.typing_label, text=notice[0], fg=WARN)      # #1016
         elif not self.keys.typing:
             self.notice = None
-            self.typing_label.configure(text=model.typing_line(self.current), fg=DIM)
+            self.show(self.typing_label, text=model.typing_line(self.current), fg=DIM)
         if self.visible and not self.show_alerts:
             model.mark_read(self.current)
 
@@ -1091,8 +1221,12 @@ class Overlay:  # pragma: no cover - needs a display
         if self.folded:
             from .overlay_place import Box
 
-            self.root.update_idletasks()
-            w, h = self.tab.winfo_reqwidth() + 4, self.tab.winfo_reqheight() + 4
+            text = self.tab["text"]
+            if self._tab_measured is None or self._tab_measured[0] != text:
+                self.root.update_idletasks()      # only when the tab's text changed (#1010)
+                self._tab_measured = (text, self.tab.winfo_reqwidth() + 4,
+                                      self.tab.winfo_reqheight() + 4)
+            _, w, h = self._tab_measured
             rect = self.win.rect(self.game)
             x, y = place_folded(rect, w, h, self.start.started, anchor=(panel.x, panel.bottom))
             self.set_box(Box(x, y, w, h))
@@ -1108,6 +1242,7 @@ class Overlay:  # pragma: no cover - needs a display
                 return
             if game and game != getattr(self, "owner", None):
                 self.win.attach(self._outer(), game)
+                self.use_game_cursor()
                 if not getattr(self.win, "keeps_topmost", False):
                     self.root.attributes("-topmost", False)   # owned: above the game, not above all
                 self.owner = game
@@ -1177,7 +1312,9 @@ def run(tag: str | None = None, chat_path: Path | None = None,
                   file=sys.stderr)
             return run_window(chat_path, spectate=spectate, parent_pid=parent_pid, me=me, ais=ais,
                               alive=windowing.Alive(), channel=start_channel(tag))
-    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais)
+    # names off the UI thread: the panel opens at once, tags until the playset is read
+    model = default_model(chat_path, spectate=spectate, seen_name="overlay_seen.json", me=me, ais=ais,
+                          session_dir=Path(pid_file).parent if pid_file else None, background=True)
     parent_alive = None
     if parent_pid:
         win.process_alive(parent_pid)            # the handle is taken now, while it surely runs
@@ -1243,7 +1380,8 @@ def run_window(chat_path: Path | None = None, *, spectate: bool | None = None,
 
         try:
             window = ChatWindow(default_model(chat_path, spectate=spectate,
-                                              seen_name="overlay_seen.json", me=me, ais=ais))
+                                              seen_name="overlay_seen.json", me=me, ais=ais,
+                                              background=True))
         except tkinter.TclError as exc:
             print(f"chat-overlay: no display to open a window on ({exc}). Use `hoi4-harness chat` "
                   "in a terminal.", file=sys.stderr)

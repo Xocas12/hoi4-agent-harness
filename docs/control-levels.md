@@ -14,8 +14,9 @@ control profile says how far, per domain. It is set in one place, `--control`, a
 | `decide` | the choice itself: exact orders carried by the mod as an effect, and the decision desk asks at each decision point | carries the choice out; where the mod has no exact gate (production factories, answers to requests) it still weighs it |
 | `command` | as `decide`, carried by the command DLL as the UI's own command | nothing in that choice |
 
-`command` needs `--command-dll`. Without it the domain stays on the mod's route, and the start
-log says so.
+`command` needs the command DLL. play-ai builds it by default on Windows when it launches the
+game (`--no-command-dll` or `HOI4_COMMAND_DLL=off` turns it off, docs/play-ai.md). Without it the
+domain stays on the mod's route, and the start log says so.
 
 ## Domains
 
@@ -33,7 +34,7 @@ Only the levels a domain can honour are accepted. Anything else is refused with 
 | `production` | AI runs lines and market | `production_target`, `steer_production`, `steer_market` | also `add_production_line` and the desk's factory split (still weighed) | ProductionRoute (DLL): the lines are edited |
 | `construction` | AI builds | building targets | `queue_construction`, `queue_province_building` | - |
 | `templates` | AI designs templates | `steer_army` | `design_division_template`, `edit_template` | - |
-| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | - |
+| `projects` | AI runs special projects, designs, MIOs | which project next, MIO points | prototype options, `design_equipment`, MIO traits | ProjectRoute (DLL, #1020): `start_special_project` posted as `CStartProjectCommand`, after `CAttachScientistCommand` when the facility has no lead scientist, the projects screen's own commands at its cost; no script effect starts a project, so there is no mod fallback; unconfirmed, so it posts only with `unproven=projects` |
 | `intelligence` | AI runs the agency | missions, operations, upgrades, ciphers | - | - |
 | `navy` | AI runs the fleets | where and how they fight | - | - |
 | `air` | AI runs the air wings | missions by region | - | - |
@@ -51,7 +52,13 @@ A `-` is a level the code cannot honour today.
 | `advisor` | `strategy=steer`; every other domain is the AI's |
 | `general` | `strategy=steer`, `fronts=steer` |
 | `standard` | what play-ai did before profiles: the five desk kinds at `decide`, every order tool offered, no command route, `micro=ai`, `timing=command` |
-| `commander` | every domain at the highest level it has, `micro=command` included (the default, #814) |
+| `commander` | every domain at the highest level it has, `micro=command` included (#814) |
+
+With no `--control`, `--control-file` or `HOI4_CONTROL`, play-ai runs `commander,micro=ai` (#1046):
+the LLM keeps every domain, but the game's AI moves single divisions. `front_intent` is still
+offered (the fronts stay the LLM's) and its text promises no unit orders. `--control commander`
+gives the LLM unit micro as well. A session's profile is written whole, every level named, so a
+session started before keeps the micro level it recorded.
 
 ## Setting it
 
@@ -65,7 +72,7 @@ HOI4_CONTROL=advisor hoi4-harness play-ai ...
 The file is JSON: `{"preset": "general", "levels": {"micro": "command"}, "unproven": ["events"],
 "unpaired": false}`. A preset name first sets every level; each `domain=level` changes one.
 Order: the file, then `--control` over it (`HOI4_CONTROL` when neither is given), then the old
-flags. The resolved profile is printed at the start, written to `<run>/control.json` and passed to
+flags; with none of them, `commander,micro=ai`. The resolved profile is printed at the start, written to `<run>/control.json` and passed to
 every responder as `baked --control`.
 
 The old flags still work and are folded in:
@@ -74,7 +81,8 @@ The old flags still work and are folded in:
   (the plan's steering still applies, as it did). Kinds: focus, events, diplomacy, production,
   prototypes (the `projects` domain). `HOI4_DECISIONS` is read when no profile is given.
 - `--command-route WORD` sets the word's domain to `command`: `production`, `events`,
-  `diplomacy`, `fronts` (`micro`); `events-unproven` and `diplomacy-unproven` add `unproven`,
+  `diplomacy`, `projects`, `fronts` (`micro`); `events-unproven`, `diplomacy-unproven` and
+  `projects-unproven` add `unproven`,
   `fronts-unpaired` adds `unpaired` (the pairing check's control arm).
 
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives

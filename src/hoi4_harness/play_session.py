@@ -465,7 +465,11 @@ class Session:
 
         self.clock_owner = game_clock.owner_for(me or None, clock_owner)
         #: A built llmb_cmd.dll (play-ai --command-dll), or None: no command route, no clock hold.
-        self.command_dll = Path(command_dll) if command_dll else None
+        #: play-ai may pass a build still running (cli._DllBuild, with ``result()``): it is
+        #: resolved after the plans (:meth:`settle_dll`), so the build adds no start-up time.
+        self._dll_build = command_dll if hasattr(command_dll, "result") else None
+        self._command_dll = (None if self._dll_build is not None
+                             else Path(command_dll) if command_dll else None)
         self.clock_hold = clock_hold
         #: The pause setting as play-ai resolved it (pausing.py, #854): what each responder is
         #: given; None (an older caller): ``clock_hold`` is passed as it is.
@@ -687,7 +691,7 @@ class Session:
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "clock_hold": self.clock_hold, "pause": self.pause,
              "user_dir": str(self.user_dir),
-             "command_dll": str(self.command_dll) if self.command_dll else None,
+             "command_dll": str(self._dll_known()) if self._dll_known() else None,
              "continue_save": self.continue_save,
              # where this launch's lines start in each chat.out (appended across launches): the
              # grader reads a leg's own span (rehearsal_grade.Run.chat_out)
@@ -885,6 +889,10 @@ class Session:
         from .chat import GAME_DATE_FILE
 
         (self.dir / GAME_DATE_FILE).unlink(missing_ok=True)
+        # and the last game's country names (a cosmetic tag, an ideology) are not this game's
+        from .playset_names import LIVE_NAME
+
+        (self.dir / LIVE_NAME).unlink(missing_ok=True)
         env["HOI4_CHAT"] = str(self.chat)
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
@@ -1317,6 +1325,38 @@ class Session:
         except Exception as exc:  # noqa: BLE001 - the session has ended; say it and go
             self.out(f"No debrief: {exc}")
 
+    @property
+    def command_dll(self) -> Path | None:
+        if self._dll_build is not None:
+            self.settle_dll()
+        return self._command_dll
+
+    @command_dll.setter
+    def command_dll(self, value) -> None:
+        self._dll_build = None
+        self._command_dll = Path(value) if value else None
+
+    def settle_dll(self) -> None:
+        """Wait for a command DLL build play-ai started (cli._DllBuild) and record its path in
+        session.json (``hoi4-harness clock`` reads it there). Once; a no-op otherwise."""
+        build, self._dll_build = self._dll_build, None
+        if build is None:
+            return
+        path = build.result()
+        self._command_dll = Path(path) if path else None
+        record = self.dir / "session.json"
+        try:
+            data = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            data["command_dll"] = str(self._command_dll) if self._command_dll else None
+            record.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def _dll_known(self) -> Path | None:
+        """The DLL when it is known now, without waiting for a build (session.json's first write)."""
+        return None if self._dll_build is not None else self._command_dll
+
     def run(self) -> int:
         problems = self.check()
         if problems:
@@ -1349,6 +1389,7 @@ class Session:
         code = 0
         try:
             self.plans()
+            self.settle_dll()                  # the DLL built while the countries planned
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
