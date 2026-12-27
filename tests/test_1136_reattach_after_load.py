@@ -40,7 +40,9 @@ def test_1136_after_a_load_interleaved_countries_ask_for_discovery_and_attach_ag
     for tag in TAGS:
         assert s.channels[tag].cells == game.cells(tag)
     asked = _notes(tmp_path, "rediscover")
-    assert {r["tag"] for r in asked} == set(TAGS)
+    # one country rediscovers; once its new cells are confirmed the other's are no longer
+    # ambiguous (#1148: another slot's confirmed nodes are left out), so it may not need to
+    assert asked and {r["tag"] for r in asked} <= set(TAGS)
     beacons = {game.cells(t)[varnodes.BEACON] for t in TAGS}
     cells = {a for t in TAGS for a in game.cells(t).values()}
     for addr, data in game.mem.writes[mark:]:
