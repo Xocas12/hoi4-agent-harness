@@ -402,7 +402,7 @@ units, G 56 screens). As of the newest change to this file:
 
 Sensed at all: 231 of 251. Reaching the model at all: 231. Pushed or waking: 123.
 
-Covered with fresh saves on: 142 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 41.
+Covered with fresh saves on: 143 of 251. Covered at the defaults (a person playing, --fresh-save off): 101. Rows held back only by the save's age: 42.
 
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
