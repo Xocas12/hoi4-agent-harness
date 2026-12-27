@@ -44,6 +44,8 @@ CHECK_LOOKS_CAP_S = 4.0
 #: shows the game hour it was asked at (#816): the game has not moved since, so it is the game
 #: now. A paused game is the common case: its live channel answers nothing.
 MEMO_MAX_S = 300.0
+#: A country the save's country screen does not know: at most this many of its public facts.
+PUBLIC_FACTS, PUBLIC_CHARS = 10, 700
 #: Lines of the visible chat read for subjects besides the waking ones.
 THREAD_LINES = 6
 #: State names shorter than this are not matched in free text (too many false hits).
@@ -336,8 +338,15 @@ class TurnLooks:
             self.misses.append(f"states {ids}: {why}")
             # What the newest save has for the states the game did not answer for (#545).
             screens = out.get("screens") or ([out["screen"]] if "screen" in out else [])
-            lines = []
-            for screen in screens:
+            # The screens are in the order of the states the live look still owed (the first
+            # post that failed and every one after it), so a screen that is only an error (the
+            # save not read in time) is still known to be that state's (#816: such a state was
+            # said to have "nothing in the newest save" when the save had not been read yet).
+            pending = [i for i in ids if i not in self.states]
+            lines, late = [], set()
+            for sid, screen in zip(pending, screens, strict=False):
+                if isinstance(screen, dict) and screen.get("late"):
+                    late.add(sid)
                 line = saved_state_line(screen, self.me)
                 if line and isinstance(screen, dict) and int(screen["state"]) not in self.states:
                     self.saved[int(screen["state"])] = line
@@ -346,12 +355,17 @@ class TurnLooks:
             if lines:
                 self.looks.append(Look(what, lines, str(out.get("as_of") or "the newest save (not live)"),
                                        False, took, why))
-            if left or not (lines or rows):
-                self.looks.append(Look(f"states {', '.join(str(i) for i in left or ids)}", [],
-                                       "nothing: no live answer, and the save was not read in time"
-                                       if out.get("save_late") else
-                                       "nothing: no live answer and nothing in the newest save",
-                                       False, 0.0 if lines else took, why))
+            if not (lines or rows) and not left:
+                left = list(ids)
+            unread = [i for i in left if i in late or (out.get("save_late") and not screens)]
+            empty = [i for i in left if i not in unread]
+            spent = 0.0 if lines else took          # the look's time is counted once
+            for group, as_of in ((unread, "nothing: no live answer, and the save was not read in time"),
+                                 (empty, "nothing: no live answer and nothing in the newest save")):
+                if group:
+                    self.looks.append(Look(f"states {', '.join(str(i) for i in group)}", [], as_of,
+                                           False, spent, why))
+                    spent = 0.0
         return kept + [int(r["state"]) for r in rows if isinstance(r, dict) and r.get("state") is not None]
 
     def _from_memo(self, ids) -> list[int]:
@@ -399,11 +413,33 @@ class TurnLooks:
         why = str(out.get("why") or out.get("error") or out.get("note") or "no answer")
         self.misses.append(f"{tag}: {why}")
         line = saved_country_line(tag, out.get("screen"))
+        if line is None and not out.get("save_late"):
+            # The save's country screen knows only neighbours, enemies and the person's country
+            # (world.py); what the save shows anyone about any country is its public facts
+            # (#816: SOV's looks said "nothing in the newest save" all through the 12-27 run).
+            line = self._public_line(tag)
         nothing = ("nothing: no live answer, and the save was not read in time" if out.get("save_late")
                    else "nothing: no live answer and nothing in the newest save")
         self.looks.append(Look(tag, [line] if line else [],
                                str(out.get("as_of") or "not live") if line else nothing,
                                False, took, why))
+
+    def _public_line(self, tag: str) -> str | None:
+        """What the newest save shows anyone about ``tag`` (the ``public`` screen's facts: wars,
+        pacts, guarantees, faction, leader...), bounded like any save screen of a look."""
+        if self.fallback is None:
+            return None
+        bounded = getattr(self.sight, "_bounded", None)
+        screen = bounded(self.fallback) if callable(bounded) else self.fallback
+        try:
+            got = screen("public", str(tag))
+        except Exception:  # noqa: BLE001 - the save is a help, never a crash
+            return None
+        facts = got.get("facts") if isinstance(got, dict) and "error" not in got else None
+        if not facts:
+            return None
+        return (f"{tag}, as the newest save shows it to anyone: "
+                + "; ".join(str(f) for f in facts[:PUBLIC_FACTS]))[:PUBLIC_CHARS]
 
     def before(self, texts) -> None:
         texts = list(texts)
