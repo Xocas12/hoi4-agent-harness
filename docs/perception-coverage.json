@@ -2107,7 +2107,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`fleet_details.py` view `task_force_orders`: each of our task forces with its fleet, ship count, mission and engagement rule (`mission.navy_engagement_rule` 0..4 as the engagement button's five settings, `SHIP_ENGAGEMENT_BUTTON_AGGRESSIVENESS_1..5`); another country refused; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "`fleet_details.py` view `task_force_orders`: each of our task forces with its fleet, ship count, mission and engagement rule (`mission.navy_engagement_rule` 0..4 as the engagement button's five settings, `SHIP_ENGAGEMENT_BUTTON_AGGRESSIVENESS_1..5`); another country refused; as the game names them: (`NAVY_CARRIER_DEFENSIVE_STANCE`, localisation/english/core_l_english.yml:1555), (`CARRIER_OFFENSIVE_STANCE_DEFAULT_INDEX`, common/defines/00_defines.lua:1555); found against the 1.20.2.1 install (#1033)",
    "tests": [
     "tests/test_f33_f34_f37_fleet_details.py::test_f33_task_forces_show_their_mission_and_engagement_rule",
     "tests/test_f33_f34_f37_fleet_details.py::test_f33_f34_another_country_is_refused"
@@ -2119,7 +2119,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`fleet_details.py` view `pride_of_the_fleet`: the ship (`pride_of_the_fleet`), its class, design and task force, and when the last one was lost (`pride_of_the_fleet_date_lost`); checked on the 1944-12 rig save (GER: the Graf Zeppelin carrier, the last lost 1942.11.24); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "`fleet_details.py` view `pride_of_the_fleet`: the ship (`pride_of_the_fleet`), its class, design and task force, and when the last one was lost (`pride_of_the_fleet_date_lost`); checked on the 1944-12 rig save (GER: the Graf Zeppelin carrier, the last lost 1942.11.24); as the game names them: (`PRIDE_OF_THE_FLEET_COUNTRY_BONUS`, localisation/english/unit_l_english.yml:178); found against the 1.20.2.1 install (#1033)",
    "tests": [
     "tests/test_f33_f34_f37_fleet_details.py::test_f34_the_pride_of_the_fleet_and_when_the_last_was_lost",
     "tests/test_f33_f34_f37_fleet_details.py::test_f33_f34_another_country_is_refused"
@@ -2149,7 +2149,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`fleet_details.py` view `task_force_orders`, `refits`: each ship detached to refit (`detached_activity` moving_to_refit or refitting), named by its detached task force, the design it is getting (`refit_equipment_variant`) and the progress of its refit line (`refit_production_line`: produced of cost); checked on the 1944-12 rig save (CAN: HMCS St. Laurent to Basic Destroyer, 87%); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "`fleet_details.py` view `task_force_orders`, `refits`: each ship detached to refit (`detached_activity` moving_to_refit or refitting), named by its detached task force, the design it is getting (`refit_equipment_variant`) and the progress of its refit line (`refit_production_line`: produced of cost); checked on the 1944-12 rig save (CAN: HMCS St. Laurent to Basic Destroyer, 87%); as the game names them: (`NAVY_REFIT_PROGRESS_LIST_ENTRY`, localisation/english/core_l_english.yml:1500); found against the 1.20.2.1 install (#1033)",
    "tests": [
     "tests/test_f33_f34_f37_fleet_details.py::test_f37_a_ship_refitting_shows_the_new_design_and_the_progress"
    ]
@@ -2721,7 +2721,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`trade_treaty.py` view `auto_importing`: on or off, the factory budget, \"Prioritize oil when fuel is low\" and, while on, whether oil goes first now and that manual trades are blocked (`resources.auto_import_*`); own country only; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "`trade_treaty.py` view `auto_importing`: on or off, the factory budget, \"Prioritize oil when fuel is low\" and, while on, whether oil goes first now and that manual trades are blocked (`resources.auto_import_*`); own country only; as the game names them: (`TRADE_AUTO_IMPORT_DESC`, localisation/english/trade_l_english.yml:160); found against the 1.20.2.1 install (#1033)",
    "tests": [
     "tests/test_g54_g56_trade_treaty.py::test_g54_automatic_importing_on_with_its_budget_and_oil_first",
     "tests/test_g54_g56_trade_treaty.py::test_g54_another_countrys_trade_screen_is_refused"
@@ -2742,7 +2742,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`trade_treaty.py` view `naval_treaty`: the members the window lists (`global.MTG_naval_treaty_members`, which vanilla fills with every country meeting `has_naval_treaty_trigger`: one of the four `MTG_naval_treaty_*` ideas, read from each country's `politics`) and the signatories flag; open to every country, so no fog; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "`trade_treaty.py` view `naval_treaty`: the members the window lists (`global.MTG_naval_treaty_members`, which vanilla fills with every country meeting `has_naval_treaty_trigger`: one of the four `MTG_naval_treaty_*` ideas, read from each country's `politics`) and the signatories flag; open to every country, so no fog; found against the 1.20.2.1 install (#1033)",
    "tests": [
     "tests/test_g54_g56_trade_treaty.py::test_g56_the_treaty_window_lists_every_country_with_a_treaty_idea"
    ]
