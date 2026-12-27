@@ -117,3 +117,21 @@ def test_929_a_free_desk_applies_a_result_at_once(tmp_path):
     desk.mix["infantry_equipment"] = 10
     desk.settled("q1", SimpleNamespace(channel="plan", ok=False, text="refused"))
     assert desk.mix == {} and isinstance(desk, decisions.Desk)
+
+
+def test_929_the_event_share_counts_only_answers_live_before_the_firing(tmp_path):
+    """Acceptance (2): an answer still in the live queue when its event fired is the game AI's
+    in the #915 share, and the grade says how many were missed that way."""
+    from hoi4_harness import rehearsal_grade
+    from test_915_standing_event_answers import _grade, _run
+
+    rows = [{"kind": "events", "event": "a.1", "date": "1939-09-01", "llm": 1, "option": 1,
+             "what": "a.1: option 1 taken"},
+            {"kind": "events", "event": "a.2", "date": "1939-09-02", "llm": None, "option": 2,
+             "queued": 1, "what": "a.2: option 2 taken by the game's AI (the LLM's answer 1 was "
+                                  "still in the live queue)"},
+            {"kind": "events", "event": "a.3", "date": "1939-09-03", "llm": None, "option": 1,
+             "what": "a.3: option 1 taken by the game's AI (no answer stood)"}]
+    got = _grade(_run(tmp_path, rows))
+    assert got.verdict == rehearsal_grade.FAIL and "1 of 3" in got.evidence[0]
+    assert "1 fired with the answer still queued" in got.evidence[0]
