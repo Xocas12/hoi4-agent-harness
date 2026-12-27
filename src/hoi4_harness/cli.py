@@ -1502,6 +1502,86 @@ def _command_dll(asked: str | None, game_dir: Path, runs: Path, say) -> Path | N
     return dll
 
 
+#: $HOI4_COMMAND_DLL words that turn the command DLL off (--no-command-dll)
+DLL_OFF = frozenset({"off", "0", "no", "none", "false"})
+#: what a session loses without the DLL (the one line a failed default build prints)
+DLL_LOST = ("the harness cannot hold the game clock while an LLM country decides, and unit orders "
+            "and the command routes fall back to the mod's route")
+
+
+def _dll_request(args, environ=None, windows: bool | None = None) -> tuple[str | None, bool]:
+    """What play-ai's command DLL should be: ``(asked, by_default)``. ``--no-command-dll`` or
+    $HOI4_COMMAND_DLL=off: none. ``--command-dll [PATH]`` or $HOI4_COMMAND_DLL: that. Otherwise
+    ``build``, by default, on Windows when the session launches the game; else none, as before."""
+    from . import cmdchannel, plat
+
+    environ = os.environ if environ is None else environ
+    if getattr(args, "no_command_dll", False):
+        return None, False
+    asked = getattr(args, "command_dll", None) or environ.get(cmdchannel.ENV) or None
+    if asked and asked.strip().lower() in DLL_OFF:
+        return None, False
+    if asked:
+        return asked, False
+    windows = plat.is_windows() if windows is None else windows
+    if windows and not getattr(args, "no_launch", False):
+        return "build", True
+    return None, False
+
+
+class _DllBuild:
+    """play-ai's command DLL, built in a thread while the countries plan (about 10 s once, then
+    reused from the runs folder by cmdchannel.build_dll), resolved once where it is needed.
+    ``expected``: a DLL is asked for; :meth:`result` the path, or None after one line why."""
+
+    def __init__(self, asked: str | None, game_dir: Path, runs: Path, say, by_default: bool = False):
+        self.asked, self.by_default, self._say = asked, by_default, say
+        self._lines: list[str] = []
+        self._done = asked is None
+        self._path: Path | None = None
+        self._thread = None
+        if asked is None:
+            return
+        if asked != "build":           # a path: nothing to build, checked now
+            self._path = _command_dll(asked, game_dir, runs, say)
+            self._done = True
+            return
+        self._thread = threading.Thread(target=self._build, args=(game_dir, runs),
+                                        name="command-dll-build", daemon=True)
+        self._thread.start()
+
+    @property
+    def expected(self) -> bool:
+        return self._path is not None if self._done else self.asked is not None
+
+    def _build(self, game_dir: Path, runs: Path) -> None:
+        from . import cmdchannel
+
+        try:
+            self._path = _command_dll("build", game_dir, runs, self._lines.append)
+        except Exception as exc:  # noqa: BLE001 - never a refusal: the mod route stays
+            self._lines.append(f"the build raised {type(exc).__name__}: {exc}")
+            self._path = None
+        if self._path is None:
+            cc = cmdchannel.compiler()
+            why = ("no C compiler was found (set LLMB_CC to clang.exe from llvm-mingw, or put clang "
+                   "on PATH)" if cc is None else
+                   f"the build with {cc} failed (python mod/command_dll/build.py --exe "
+                   f"\"{Path(game_dir) / 'hoi4.exe'}\" --out <folder> shows why)")
+            off = "; --no-command-dll turns it off" if self.by_default else ""
+            self._lines = [f"Command DLL: could not be built: {why}. The game starts on the mod "
+                           f"route: {DLL_LOST}{off}."]
+
+    def result(self) -> Path | None:
+        if self._thread is not None:
+            self._thread.join()
+            self._thread = None
+            for line in self._lines:
+                self._say(line)
+        self._done = True
+        return self._path
+
+
 def _ranged(low: float, high: float, what: str):
     """An argparse type: a number from ``low`` to ``high``, refused with the range otherwise
     (#889: pace.from_env drops a value out of range, and the person would never know)."""
@@ -2027,7 +2107,11 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     from . import clock as game_clock
 
     owner = game_clock.owner_for(me or None, getattr(args, "clock", None))
-    command_dll = _command_dll(getattr(args, "command_dll", None), game_dir, runs, print)
+    asked_dll, by_default = _dll_request(args)
+    # Built in a thread while the countries plan (play_session.Session.run resolves it after
+    # plans()): the default adds no start-up time, and a failed build is one line, never a refusal.
+    command_dll = _DllBuild(asked_dll, game_dir, runs, print, by_default)
+    dll_on = command_dll.expected
     from . import pace as pace_mod
     from .responder import GATHER_ENV, GATHER_WAR_ENV
 
@@ -2047,18 +2131,18 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     llm_clock = {pausing.TOOL_NONE: "the LLM countries have no clock tool",
                  pausing.TOOL_SPEED: "the LLM countries may set the speed but not pause",
                  pausing.TOOL_FULL: "the LLM countries may pause and set the speed"}[allow]
-    if owner == game_clock.HARNESS and command_dll is not None and hold in pace_mod.PACED_MODES:
+    if owner == game_clock.HARNESS and dll_on and hold in pace_mod.PACED_MODES:
         print(f"The game clock is the harness's (pause={pause_setting}): {pace_mod.from_env().text()}"
               + (" about the country itself" if hold == pace_mod.OWN_MODE else "")
               + " while an LLM country decides (desk questions and other turns are answered with "
               f"the game running), and {llm_clock}.")
-    elif owner == game_clock.HARNESS and command_dll is not None and hold != "off":
+    elif owner == game_clock.HARNESS and dll_on and hold != "off":
         print(f"The game clock is the harness's (pause={pause_setting}): it is held ({hold}) while "
               f"an LLM country decides, and {llm_clock}.")
-    elif owner == game_clock.HARNESS and command_dll is not None:
+    elif owner == game_clock.HARNESS and dll_on:
         print(f"The game clock is the harness's (pause={pause_setting}): the harness never pauses "
               f"the game, and {llm_clock}.")
-    elif command_dll is not None:
+    elif dll_on:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
     elif owner == game_clock.HARNESS:
         # #878: no DLL, no hold. Said before the countries plan, so a person who asked the harness
@@ -2083,7 +2167,11 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    launch_game=not args.no_launch, debrief=args.debrief,
                                    talk=getattr(args, "talk", None) or "normal",
                                    vanilla=bool(getattr(args, "vanilla", False)),
-                                   decide=decide, clock_owner=owner, command_dll=command_dll,
+                                   decide=decide, clock_owner=owner,
+                                   # a build still running is resolved by the session after the
+                                   # plans; a path or none is passed as it is
+                                   command_dll=(command_dll if command_dll.asked == "build"
+                                                else command_dll.result()),
                                    clock_hold=hold, pause=pause_setting,
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
@@ -4034,13 +4122,20 @@ def build_parser() -> argparse.ArgumentParser:
                      metavar="PATH",
                      help="load llmb_cmd.dll into the game this session starts (the command "
                           "route, docs/llm-control-design.md): PATH to a built one, or no value "
-                          "to build it for the installed game (needs clang). Default: "
-                          "$HOI4_COMMAND_DLL, else off")
+                          "to build it for the installed game (needs clang: $LLMB_CC, PATH, or a "
+                          "common llvm-mingw install). Default: $HOI4_COMMAND_DLL, else on: built "
+                          "once while the countries plan and reused; on Windows when the session "
+                          "launches the game only. Without a compiler the game starts on the mod "
+                          "route and one line says what is lost")
+    play_ai.add_argument("--no-command-dll", dest="no_command_dll", action="store_true",
+                     help="no command DLL in this session (the mod route only; the same as "
+                          "HOI4_COMMAND_DLL=off)")
     play_ai.add_argument("--control", default=None, metavar="PRESET,DOMAIN=LEVEL,...",
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "decide, command. Default: $HOI4_CONTROL, else commander,micro=ai "
+                          "(#1046; --control commander gives unit micro too); --decide "
                           "and --command-route alone apply over standard, and with a profile "
                           "they are folded in")
     play_ai.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",
@@ -4236,7 +4331,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how much the LLM takes over from the game's AI (or an AI mod), per "
                           "domain (#641, docs/control-levels.md): a preset (advisor, general, "
                           "standard, commander) and/or domain=level pairs, levels ai, steer, "
-                          "decide, command. Default: $HOI4_CONTROL, else commander (#814); --decide "
+                          "decide, command. Default: $HOI4_CONTROL, else commander,micro=ai "
+                          "(#1046; --control commander gives unit micro too); --decide "
                           "and --command-route alone apply over standard, and with a profile "
                           "they are folded in")
     baked.add_argument("--control-file", dest="control_file", default=None, metavar="PATH",

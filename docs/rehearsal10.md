@@ -468,7 +468,7 @@ script, no computer-use tool, no person at the menus for this check (docs/no-inp
 1. **Launch.** In the rig, with the save chosen for the session in its `save games`:
 
    ```
-   hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll ^
+   hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll --control commander ^
        --user-dir C:/dev/hoi4-rehearse/user --hook-docs --continue-save <SAVE>
    ```
 
@@ -573,7 +573,7 @@ another session.
 **Launch.**
 
 ```
-hoi4-harness play-ai --me HAI --ai GER,SOV,ENG --new --start 1939 --clock player \
+hoi4-harness play-ai --me HAI --ai GER,SOV,ENG --new --start 1939 --clock player --control commander \
   --command-dll C:/dev/hoi4-rehearse/rehearsal10/dll/llmb_cmd.dll --continue-save R10_S1_1939.hoi4 \
   --vanilla --user-dir C:/dev/hoi4-rehearse/user --hook-docs --runs C:/dev/hoi4-rehearse/rehearsal10/S5/runs
 ```

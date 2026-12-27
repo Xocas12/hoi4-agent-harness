@@ -48,7 +48,8 @@ def run_play_ai(tmp_path, monkeypatch, capsys):
 
 def test_878_explicit_harness_clock_without_dll_names_the_missing_flag(run_play_ai):
     run, _ = run_play_ai
-    out, seen = run("--me", "GER", "--ai", "SOV", "--clock", "harness")
+    # #1046: the DLL is on by default on Windows; "without a DLL" is said
+    out, seen = run("--me", "GER", "--ai", "SOV", "--clock", "harness", "--no-command-dll")
     assert seen["clock_owner"] == "harness" and seen["command_dll"] is None
     line = next(x for x in out.splitlines() if x.startswith(NOBODY))
     assert "(--clock harness)" in line and "needs --command-dll" in line
@@ -57,7 +58,7 @@ def test_878_explicit_harness_clock_without_dll_names_the_missing_flag(run_play_
 
 def test_878_no_person_without_dll_says_nobody_holds_the_clock(run_play_ai):
     run, _ = run_play_ai
-    out, seen = run("--no-person", "--ai", "GER,SOV")
+    out, seen = run("--no-person", "--ai", "GER,SOV", "--no-command-dll")
     assert seen["clock_owner"] == "harness" and seen["command_dll"] is None
     line = next(x for x in out.splitlines() if x.startswith(NOBODY))
     assert "(--clock harness)" not in line and "needs --command-dll" in line
