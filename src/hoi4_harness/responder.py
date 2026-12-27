@@ -684,6 +684,8 @@ class Responder:
         self._mono = time.monotonic
         #: clock.ClockTool: the model's game_clock tool, under the same rule.
         self.clock_tool = clock_tool
+        #: fresh_save.FreshSave (#1082): asks the game for a save before a decision on an old one.
+        self.fresh_save = None
         #: ``clock_sweep() -> bool``: lifts a pause whose holder died (ClockHold.sweep).
         self.clock_sweep = clock_hold.sweep if clock_hold is not None else None
         #: clock.ClockPeek (#545): lets a held game run for the hours a live look needs.
@@ -1662,6 +1664,24 @@ class Responder:
 
     def _date(self) -> str | None:
         return getattr(self.news, "date", None)
+
+    def _fresh(self, *, demand: bool) -> bool:
+        """Ask for a fresh save when one is due (#1082): never raises, never waits."""
+        fresh = getattr(self, "fresh_save", None)
+        if fresh is None or fresh.effective == "off" or (not demand and fresh.effective != "weekly"):
+            return False
+        try:
+            from .fresh_save import file_date
+
+            now = self._now_date() or self._date() or ""
+            if not demand:
+                if not now or now[:10] == getattr(self, "_fresh_day", ""):
+                    return False                     # weekly: looked at once a game day
+                self._fresh_day = now[:10]
+            return fresh.maybe(file_date(self._save()), now, demand=demand)
+        except Exception as exc:  # noqa: BLE001 - a save not asked for leaves the old one
+            self._log(f"responder {self.tag}: fresh save: {type(exc).__name__}: {exc}")
+            return False
 
     def _order_date(self) -> str | None:
         """The game date an order went live (#516): the log's newest stamp, else the tick's."""
@@ -3647,6 +3667,7 @@ class Responder:
             + self._plan_done_line(self._now_date())
             + self._late_refused_text(late)
             + self._reflex_text())
+        self._fresh(demand=True)                                       # #1082
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
                   alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hold_hour,
@@ -4408,6 +4429,7 @@ class Responder:
         found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
         self._tree_health()
         found += self.line_alerts(lines)
+        self._fresh(demand=False)                                      # #1082: weekly
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
             self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE

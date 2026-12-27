@@ -433,7 +433,8 @@ class Session:
                  clock_owner: str | None = None, command_dll: Path | None = None,
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
-                 arm: str = "llm", control: str | None = None, pause: str | None = None):
+                 arm: str = "llm", control: str | None = None, pause: str | None = None,
+                 fresh_save: str | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -473,6 +474,8 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
+        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off with a person).
+        self.fresh_save = fresh_save
         #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
         #: every responder as ``baked --control``. None: the responders resolve their own.
         self.control = control
@@ -921,6 +924,7 @@ class Session:
                     + ["--clock", self.clock_owner, "--clock-hold", self.pause or self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
+                    + (["--fresh-save", self.fresh_save] if self.fresh_save else [])
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
             child = self._spawn_responder(tag, argv, env, flags)
