@@ -2018,7 +2018,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: view `air_missions` has wings, missions and an estimated superiority band, no results (`strategicairview.gui air_combat_damage_received`, `AIR_VIEW_DAMAGE_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route built: no trigger or variable reads a strategic region's air results (the STRATEGIC_REGION scope has only hidden_trigger and meta_trigger); the save keeps them per country under `strategic_air.<TAG>.history.<region>.history_queue` as unlabelled 89-number records, monthly (12) and yearly (5) only, while the screen shows the last sortie and the last day; decoding the 89 fields against `AIR_VIEW_DAMAGE_*` needs a rig comparison with the strategic air view, and guessed fields would show the model wrong numbers; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2056,7 +2056,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: no trigger reads an active ability (`has_ability` is an unlocked one: vanilla's own `allowed = { has_ability = siege_artillery }`, common/abilities/generic_leader_abilities.txt:168), no variable counts them, and the save keeps no ability state on a unit leader (no `abilit*` key in the 1944-12 rig save); only a command-DLL memory read would see them; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
@@ -2620,7 +2620,7 @@
    "sensed": "none",
    "reaches": "none",
    "status": "gap",
-   "where": "not read: `diplo_live.py` steers the AI's answer, it does not read the odds (`countrydiplomacyview.gui diplomacy_action_info_window`, `DIPLOMACY_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
+   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md))",
    "tests": []
   },
   {
