@@ -398,8 +398,17 @@ flag at +0x4c at 1 (0x10f6039, constructor 0x18cfb50).
 
 `orderassign.py` builds it from a text save: the army is one of the country's `orders_group`
 blocks, each division a member of another army of the country, at most 5 a post. It posts only
-with `unproven=True` and behind the class-test guard. The rig test of #869 decides whether it
-holds divisions where the new army of the 2026-12-26 probe did not.
+with `unproven=True` and behind the class-test guard.
+
+**The rig test of #869 (2026-12-27, run twice from the same save, the same result).** GER on the
+plain game AI, the ger_1942 bench save. Divisions 27 and 55 of Army 3 were assigned into Army 4
+(acked `posted=1|guard=0|check=wrapper`); 50 and 89 of the same army and state were only marched
+to a province of Army 4's main state. The next save had 27 and 55 in Army 4: the command does what
+was read. By day 1.5 the AI had moved 27 into Army 9; 55 stayed in Army 4 to day 7 but never left
+its state. Both marched divisions were in Army 4's state by day 7. So on an AI-run country an
+assignment changes the army, not where the division goes, and the AI may take it out again. The
+layout stays `static`: the command works, but it does not keep divisions at a destination. The
+script and saves are in the rig's `micro/probe869` folder.
 
 **The rig test** is in #537: a save first, the game paused, a handle that resolves to nothing,
 a save again, then one division into a new army in its own theatre. No division of another
