@@ -299,3 +299,14 @@ def _fresh_fog_ledger():
     fog.forget()
     yield
     fog.forget()
+
+
+@pytest.fixture(autouse=True)
+def _no_fog_reading_carried_over():
+    """The fog-of-war reading (micro/foe_sight.py, #840) is process-wide, published by any units
+    source that reads a save. One test's reading must not gate the next test's front picture."""
+    from hoi4_harness.micro import foe_sight
+
+    foe_sight.clear()
+    yield
+    foe_sight.clear()
