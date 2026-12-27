@@ -1395,6 +1395,10 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
     responder.clock_sweep = held.sweep
+    if user is not None:      # every harness save puts a person's own autosave back (#1090)
+        from . import save_guard
+
+        save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None)
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 

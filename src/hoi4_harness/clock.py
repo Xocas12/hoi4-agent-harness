@@ -308,8 +308,11 @@ class Clock:
     def save(self) -> None:
         """Ask the game for an autosave now (``CAutosave``; it writes ``autosave.hoi4`` within
         about 2 s, also while paused). The one way the harness saves: no key, no menu."""
-        ack = self._post(SAVE_COMMAND, flag=1)
-        if not ack.posted:
+        from . import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False).ack
+        if ack is None or not ack.posted:
             raise ClockRefused("the game did not take the save request")
 
     def set_speed(self, speed: int) -> None:

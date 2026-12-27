@@ -187,21 +187,20 @@ class EventRoute(_Route):
     def _save(self, channel) -> str:
         """The text of a save written now (prodcmd's rule: asked for, waited for until it stops
         growing, whole)."""
-        before = self._stamp()
-        ack = self._post(channel, SAVE, flag=1)
+        from . import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+        ack = saved.ack
+        if ack is None:
+            raise self._later(saved.why)
         if ack.refused or not ack.posted:
             raise self._later(f"the game did not take the save request ({ack.refused or 'refused'})")
-        end, last = self._clock() + self.save_wait_s, None
-        while self._clock() < end:
-            self._sleep(0.5)
-            stamp = self._stamp()
-            if stamp is not None and stamp != before and stamp == last:
-                break
-            last = stamp
-        else:
+        if saved.path is None:
             raise self._later("the game did not write the save that was asked for")
         try:
-            text = self.autosave.read_text(encoding="utf-8", errors="replace")
+            text = saved.path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             raise self._later(f"the save could not be read ({exc})") from exc
         if not text.startswith("HOI4txt"):

@@ -235,22 +235,16 @@ class ProductionRoute:
         if not force and self._read_at is not None and now - self._read_at < self.fresh_s:
             return
         self._read_at = None
-        before = self._stamp()
-        ack = self._post(channel, SAVE, flag=1)
-        if not ack.posted:
-            raise NotNow("the game did not take the save request", later=True)
-        end = now + self.save_wait_s
-        last = None
-        while self._clock() < end:
-            self._sleep(0.5)
-            stamp = self._stamp()
-            # written and no longer growing: the same stamp on two looks, half a second apart
-            if stamp is not None and stamp != before and stamp == last:
-                break
-            last = stamp
-        else:
+        from . import save_guard
+
+        # one path for every harness save: a person's own autosave is put back (#1090)
+        saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+        if saved.ack is None or not saved.ack.posted:
+            raise NotNow(saved.why or "the game did not take the save request", later=True)
+        if saved.path is None:
             raise NotNow("the game did not write the save that was asked for", later=True)
-        text = self.autosave.read_text(encoding="utf-8", errors="replace")
+        text = saved.path.read_text(encoding="utf-8", errors="replace")
         if not text.startswith("HOI4txt"):              # a binary save is never whole text: given up
             raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be read)")
         if not whole(text):
