@@ -15,6 +15,12 @@ icon of the strip, 67 `_instant` keys plus the diplomatic-request stack), `inter
 "Coverage matrix", [perception-audit.md](perception-audit.md), [interaction.md](interaction.md)).
 Every status below was checked against the code, not taken from those docs.
 
+That list was built top-down and under-samples screens, tooltips and map modes. A bottom-up
+enumeration of the install (every in-game window in `interface/*.gui`, the map modes, the
+notification and popup windows, the alert definitions in `common/alerts.txt`, the tooltip key
+families and the map icons) is in [perception-completeness.md](perception-completeness.md); the 18
+items it found with no row are A68, B31-B34, D23-D24, F26-F32 and G50-G53.
+
 ## How to read the columns
 
 **Sensed**: `live` = a mod log line (`LLMB|v5|<kind>`, `mod/llm_bridge/common/*`) or a live sight
@@ -132,6 +138,7 @@ run yet.
 | A65 | No cipher being decrypted / enemy cipher broken (crypto) | live | wake | `spy_page` `cipher_decrypted` (`on_fully_decrypted_cipher`) | partial: idle decryption not alerted |
 | A66 | Losing trains (`ALERT_LOSING_TRAINS`) | live | wake | `country_watch.py`: `num_equipment@train_equipment` daily -> wake when the count drops | covered (rig drill 2026-12-27: `trains=454` then `456` read live for GER; owner to compare with the logistics screen's train count, #935) |
 | A67 | Diplomatic requests waiting (the request icon stack) | live | wake | answered requests live (#844: evt 60/61, `diplo` access/lend-lease/guarantee lines, `perception._granted`); pending ones `dlc_page` `proposal` when the count rises between saves; `proposals` view | partial: a refused request, docking, air access and licence requests fire no hook |
+| A68 | Battle plans with no divisions assigned (`alert_battleplans_with_no_divs`, common/alerts.txt) | none | none | not built: the save's battle plans against the armies assigned to them would show it (`armies_view.py` reads the theatres and their orders); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## B. Popups, notifications and news (what the game interrupts the player with)
 
@@ -167,6 +174,10 @@ run yet.
 | B28 | Balance of power range entered | live | wake | `dlc` `k=bop` | covered |
 | B29 | Volunteers sent / recalled | live | wake | dlc volunteers | covered |
 | B30 | World tension changes | live | pull | weekly `tension` line, tension view | partial |
+| B31 | Our general wounded, ill, captured or released; an enemy general captured (notification centre, captured generals window) | none | none | not read: no reader of a leader's wounded, ill or captured state (`NOTIFICATION_OUR_GENERAL_*`, `NOTIFICATION_WE_CAPTURED_GENERAL`, `unitleaderwindow.gui capturedarmyleaderwindow`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B32 | Doctrine milestone or mastery reward unlocked (notification) | none | none | the notification is not sensed (`NOTIFICATION_MILESTONE_UNLOCKED`, `NOTIFICATION_REWARD_UNLOCKED`); the mastery it reports is in view `officer_corps` from the save (G18); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B33 | A focus completed for us by another country (`notifications/externally_completed_focus.gui`) | none | none | not read: B13 sees only our own completions (`FOCUS_SIDE_MESSAGE_UNLOCKED_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| B34 | Special project facility captured (`popupwindow.gui facility_captured_popup_window`) | none | none | not read: G26 lists our facilities from the save, not the capture; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## C. Top bar
 
@@ -216,6 +227,8 @@ run yet.
 | D20 | Strategic bombing damage on our states | live | wake | daily `bomb` lines (`mod/.../llm_bridge_bombing.txt`), `bomb_alerts.BombWatch` via `responder.line_alerts`; sights `*_d` | covered (#829): wakes when a state's damage rises, names the state and the damaged buildings |
 | D21 | Resistance and compliance of our occupied states | live | pull | sights `res`, `comp` (controller only) | covered |
 | D22 | Operative networks per state | save | pull | `world_full.read_networks` | partial |
+| D23 | Strategic locations: the province icon and the building limits they raise | none | none | not read: `common/strategic_locations` (natural harbour, defensive chokepoint, defensible coastline, favourable approach), `mapicons.gui strategic_location_mapicon`, province tooltip `STRATEGIC_LOCATION_*`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| D24 | Allied battle plans on the map (the allied plans toggle) | none | none | not read: `adapters/battle_plans.py` and `armies_view.py` read our own plans; `mapmodes_interface.gui button_allied_plans`; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## E. Other countries' states, as the map and intel views show them (owner priority)
 
@@ -266,6 +279,13 @@ run yet.
 | F23 | Trains have / wanted | save | pull | stock only | partial |
 | F24 | Supply hubs, out-of-supply divisions | save | pull | supply view | partial |
 | F25 | Convoy use for supply and trade | none | none | no route: 1.20 reads convoys owned (`num_of_convoys`, the top bar) and `convoy_threat` (D17), not convoys used for supply or trade | gap (no route, round 2) |
+| F26 | Air results per strategic region: damage done to divisions, trains, buildings, ships, and damage taken | none | none | not read: view `air_missions` has wings, missions and an estimated superiority band, no results (`strategicairview.gui air_combat_damage_received`, `AIR_VIEW_DAMAGE_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F27 | Division templates: composition and the designer's numbers (width, attack, defence, org, speed, cost) | save | pull | `template_designer.py` view `templates_detail` (the save's templates with the unit and equipment files); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
+| F28 | Army HQs: templates, which armies have one deployed, an HQ in combat | none | none | not read (`countryofficercorpview.gui armyhqtemplatewindow`, `ARMY_HQ_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F29 | Field officers, division medals and citations | none | none | not read (`unitleaderwindow.gui divisioncommanderwindow`, `division_medal_entry`, `common/unit_medals`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F30 | Active general abilities (command power abilities, shown on the unit counters) | none | none | not read (`abilitylist.gui`, `mapicons.gui active_ability_item`, `common/abilities`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F31 | Naval headquarters: location, range, the task forces they cover (No Compromise, No Surrender) | none | none | only the admiral per headquarters id is read (`air_navy.read_admirals`, shown on view `task_forces`); location and range are not (`building_roster.gui`, `naval_headquarter_mapicon`); A59 is the missing-admiral alert; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| F32 | Ship repair queue and repair priority | none | none | not read (`countryproductionlineview.gui navy_repair_window`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## G. Screens
 
@@ -320,6 +340,10 @@ run yet.
 | G47 | Statistics: casualties by war and enemy | save | pull | war casualties | partial |
 | G48 | Statistics: production and losses compared | live | pull | `country_watch.py` view `production_totals` (`total_equipment_produced_*`, weekly) | partial: own production totals; losses are the casualty rows, no comparison with others, #935 |
 | G49 | Game rules and difficulty | save | pull | `game_rules_info.py` | covered |
+| G50 | Equipment designs and variants with their stats (tank and plane designers, equipment overview, upgrade designer) | save | pull | `designs.py` view `designs` (designs with modules and stats, older-style variants, unlocked chassis and modules); no row listed it before; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | partial: from the save, up to a month old |
+| G51 | Diplomatic action acceptance: whether they would accept, and the reasons the tooltip lists | none | none | not read: `diplo_live.py` steers the AI's answer, it does not read the odds (`countrydiplomacyview.gui diplomacy_action_info_window`, `DIPLOMACY_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| G52 | Faction theaters and theater commanders | none | none | not read: `faction_detail.py` has members, influence, goals and rules (`factions/faction_ping_window.gui faction_theater_window`, `FACTION_THEATER_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
+| G53 | Resistance attack log (garrison log) | none | none | not read: G45 has resistance per state, not the attacks (`garrisonlogview.gui`, `GARRISON_LOG_*`); found by the completeness audit ([perception-completeness.md](perception-completeness.md)) | gap (completeness audit) |
 
 ## Where the model sees more than a human
 
@@ -342,21 +366,21 @@ run yet.
 
 ## Counts
 
-225 items (A 67 alerts, B 30 notifications, C 17 top bar, D 22 map, E 15 foreign states, F 25
-units, G 49 screens). As of the newest change to this file:
+243 items (A 68 alerts, B 34 notifications, C 17 top bar, D 24 map, E 15 foreign states, F 32
+units, G 53 screens). As of the newest change to this file:
 
 | | Items | Covered | Partial | Gap | Elsewhere |
 |---|---|---|---|---|---|
-| A Alert strip | 67 | 21 | 38 | 8 | 0 |
-| B Notifications | 30 | 21 | 9 | 0 | 0 |
+| A Alert strip | 68 | 21 | 38 | 9 | 0 |
+| B Notifications | 34 | 21 | 9 | 4 | 0 |
 | C Top bar | 17 | 12 | 5 | 0 | 0 |
-| D Map, own | 22 | 8 | 12 | 2 | 0 |
+| D Map, own | 24 | 8 | 12 | 4 | 0 |
 | E Foreign states | 15 | 9 | 5 | 1 | 0 |
-| F Units, air, navy, logistics | 25 | 4 | 19 | 2 | 0 |
-| G Screens | 49 | 17 | 31 | 1 | 0 |
-| **All** | **225** | **92** | **119** | **14** | **0** |
+| F Units, air, navy, logistics | 32 | 4 | 20 | 8 | 0 |
+| G Screens | 53 | 17 | 32 | 4 | 0 |
+| **All** | **243** | **92** | **121** | **30** | **0** |
 
-Sensed at all: 211 of 225. Reaching the model at all: 211. Pushed or waking: 109.
+Sensed at all: 213 of 243. Reaching the model at all: 213. Pushed or waking: 109.
 Most partials are save-only (up to a month old) where the human sees the thing live, or a pull where
 the human gets an alert icon. Recount with `python scripts/perception_counts.py` after editing a row.
 
@@ -364,6 +388,8 @@ History: 2026-12-27 audit at 4ac871bf: 61 covered, 101 partial, 59 gap, 4 elsewh
 reaching 167, pushed or waking 68). #829 (bombing damage, resources, occupation): D9, D20, E3, E6,
 E7, B22 to covered. #857 (enforcement): A9, A47, B15, F14, G10, G12 back to partial, because no test asserts the
 text the model is shown for them; B6 and B21 kept covered with new text tests.
+Completeness audit (perception-completeness.md): 18 rows added, 16 gap and 2 partial (F27, G50: read
+already, listed nowhere).
 
 ## Gaps ranked by how much a player leans on them in war
 

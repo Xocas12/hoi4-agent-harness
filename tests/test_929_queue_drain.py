@@ -45,12 +45,14 @@ def test_929_event_answers_go_ahead_of_the_diplomacy_backlog():
 class _Session:
     def __init__(self):
         self.ok = False
+        self.asked = 0
 
     def ready(self, tag):
         return self.ok
 
     def status(self, tag):
-        return "locating: the locate is running"
+        self.asked += 1
+        return f"locating ({self.asked * 7} s)"
 
     def deliver_order(self, tag, order, timeout_s=30.0):
         return SimpleNamespace(ok=1)
@@ -70,12 +72,14 @@ def test_929_the_drainer_says_where_its_idle_seconds_went(tmp_path):
     q._idle(2.0)                                   # nothing waits: empty, not idle
     q.put_order(_steer(1))
     assert q.step() is False
-    q._idle(5.0)
+    q._idle(2.0)
+    assert q.step() is False                       # the status counts on: "locating (14 s)"
+    q._idle(3.0)
     session.ok = True
     assert q.step() is True
     q.write_stats(force=True)
     got = json.loads((tmp_path / live_queue.STATS_FILE).read_text(encoding="utf-8"))
-    assert got["idle_s"] == {"not ready: locating: the locate is running": 5.0}
+    assert got["idle_s"] == {"not ready: locating": 5.0}  # one key whatever the seconds
     assert got["empty_s"] == 2.0 and got["posts"] == 1
     assert got["settle_s"] == 3.0 and got["slowest_settle"] == [3.0, "diplomacy_steer"]
 
