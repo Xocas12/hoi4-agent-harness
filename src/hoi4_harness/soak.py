@@ -475,7 +475,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ai", help="the LLM countries, comma separated")
     ap.add_argument("--me", help="the save's player seat (never AI-run)")
     ap.add_argument("--end", help="the end date, YYYY-MM-DD")
-    ap.add_argument("--speed", type=int, default=5)
+    ap.add_argument("--speed", type=int, default=5, choices=range(1, 6), metavar="1-5")
     ap.add_argument("--clock-hold", dest="clock_hold", default="urgent",
                     choices=("pause", "slow", "urgent", "off"))
     ap.add_argument("--plan-gather", dest="plan_gather", type=float, default=30.0)
@@ -501,6 +501,8 @@ def main(argv=None) -> int:
         ap.error("needs " + ", ".join(missing))
     if speed5.game_hours(args.end) is None:
         ap.error("--end is a date, YYYY-MM-DD")
+    if not [t for t in args.ai.split(",") if t.strip()]:
+        ap.error("--ai names no country (e.g. --ai GER or --ai GER,SOV)")
     plan = Plan(save=args.save, ais=[t.strip().upper() for t in args.ai.split(",") if t.strip()],
                 seat=args.me.upper(), end_date=args.end, speed=args.speed, clock_hold=args.clock_hold,
                 plan_gather_s=args.plan_gather, name=args.name,
