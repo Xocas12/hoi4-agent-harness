@@ -1047,7 +1047,7 @@
    "tests": [
     "tests/test_1028_person_requests.py"
    ],
-   "key": "CSetAutoDiplomaticResponseCommand"
+   "key": "answer_request"
   },
   {
    "id": "T1",
