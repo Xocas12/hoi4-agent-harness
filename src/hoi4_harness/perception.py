@@ -962,21 +962,25 @@ class Perception:
                                     f"evt|{kind}|{a}|{detail}"))
         if kind == NUKE:
             # #818: who dropped it on which state, whose it is and what it does; a bomb on us or
-            # an ally is urgent, one anywhere else still wakes the model.
+            # an ally is urgent, one by an ally or in a war of ours wakes, one between others is a
+            # note (#937: heard once, as the world hears it, not a wake for every LLM country).
             drop = nuclear.from_fields(f)
             if drop is None:
                 return None
-            lane = nuclear.lane(drop, me, interest, self._on_our_side)
+            lane = nuclear.lane(drop, me, interest, self._on_our_side,
+                                lambda t: self.ledger.at_war_with(t) is True)
             words = nuclear.text(drop, me)
             own = drop.hits(me)            # #854: a bomb on us, not on an ally or by a friend
             if not drop.targeted():
                 # A game started before the new mod line (on_actions load at game start): only
                 # the dropper. An enemy's bomb may be on us: urgent; the save names the state.
                 enemy = drop.dropper != me and self.ledger.at_war_with(drop.dropper) is True
-                lane = "urgent" if enemy or drop.dropper in interest else "wake"
+                lane = ("urgent" if enemy or drop.dropper == me
+                        else "wake" if self._on_our_side(drop.dropper) else "note")
                 words = nuclear.untargeted_text(drop.dropper, me, enemy)
                 own = enemy
-            return (lane, Alert("nuke", URGENT if lane == "urgent" else WAKE, me, words, iso,
+            severity = {"urgent": URGENT, "wake": WAKE}.get(lane, NOTE)
+            return (lane, Alert("nuke", severity, me, words, iso,
                                 f"evt|36|{a}|{drop.state if drop.state is not None else ''}|{stamp}",
                                 own=own))
         if kind in RELATION_KINDS and (a in interest or b in interest):

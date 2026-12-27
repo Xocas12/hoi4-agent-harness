@@ -9,7 +9,7 @@ from pathlib import Path
 from hoi4_harness import nuclear
 from hoi4_harness import perception as P
 from hoi4_harness.adapters.logtail import LogTailAdapter
-from hoi4_harness.alerts import URGENT, WAKE
+from hoi4_harness.alerts import NOTE, URGENT, WAKE
 from hoi4_harness.bridge_check import TELEMETRY_TRIGGERS
 from hoi4_harness.world_news import parse
 
@@ -58,11 +58,13 @@ def test_818_a_bomb_on_the_country_itself_is_urgent_and_names_the_state():
     assert "1 bomb" not in alert.text          # another country's stock is never shown
 
 
-def test_818_a_bomb_elsewhere_still_wakes_every_llm_country():
+def test_818_a_bomb_elsewhere_still_reaches_every_llm_country():
+    # #937: as a note (listed, not a wake) when it is between others; the text is the same.
     p = P.Perception(None, "GER")
     p.feed([DROP])
-    got = p.take()
-    assert [a.severity for a in got] == [WAKE]
+    assert p.take() == []                                    # no wake
+    got = p.take(NOTE)
+    assert [a.severity for a in got] == [NOTE]
     assert "USA dropped a nuclear bomb on Hiroshima (state 545), JAP's" in got[0].text
 
 
@@ -70,7 +72,7 @@ def test_818_a_bomb_on_an_ally_is_urgent():
     drop = nuclear.from_fields({"tag": "USA", "other": "JAP", "owner": "MAN", "kind": "36",
                                 "state": "600", "detail": "Mukden"})
     assert nuclear.lane(drop, "GER", {"GER"}, lambda t: t in ("GER", "JAP")) == "urgent"
-    assert nuclear.lane(drop, "GER", {"GER"}, lambda t: t == "GER") == "wake"
+    assert nuclear.lane(drop, "GER", {"GER"}, lambda t: t == "GER") == "note"     # #937
     assert "owned by MAN, held by JAP" in nuclear.text(drop, "GER")
 
 
@@ -97,7 +99,7 @@ def test_818_the_old_line_still_reads_as_a_drop_without_a_target():
     assert items and items[0].text.startswith("HAI dropped a nuclear bomb")
     p = P.Perception(None, "GER")
     p.feed([OLD])
-    assert [a.severity for a in p.take()] == [WAKE]
+    assert [a.severity for a in p.take(NOTE)] == [NOTE]      # #937: HAI is neither ally nor enemy
 
 
 def test_818_the_log_reader_feed_names_the_state(tmp_path):

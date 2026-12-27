@@ -133,9 +133,11 @@ def test_854_the_profile_pause_reaches_the_responders_clock(tmp_path):
 
 
 def _ally_nuke() -> alerts.Alert:
-    """What GER is told when the person (USA, a country of interest) bombs Japan."""
+    """What GER is told when USA bombs Japan, GER's ally. (Before #937 the person's bomb on anyone
+    was urgent; now a bomb is urgent on us or an ally.)"""
     p = P.Perception(None, "GER")
     p.set_interest(lambda: {"USA"})
+    p.ledger.allies["JAP"] = "1941-12-07"
     p.feed([DROP])
     got = [a for a in p.take() if a.kind == "nuke"]
     assert got and got[0].severity == alerts.URGENT
