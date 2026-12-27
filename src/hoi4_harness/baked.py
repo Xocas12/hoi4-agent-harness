@@ -3021,6 +3021,12 @@ class GameSight:
         if self._started:
             return self
         self._started = True
+        from . import save_worker
+
+        # #930: from here on the saves are parsed by a child of this process, so the chat, the
+        # looks and the live channel do not share the interpreter lock with a parse
+        # (HOI4_SAVE_WORKER=0 keeps them here).
+        save_worker.enable()
 
         def run() -> None:
             if not self.ready.is_set():

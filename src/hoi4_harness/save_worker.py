@@ -1,0 +1,575 @@
+"""The save's two parses in a process of their own (#930).
+
+A responder read every new save inside its own interpreter: the public world
+(world_public.read) and the own country (world.read_world), five to six seconds of CPU on a
+75 MB 1941 save and three times that beside a running game, once a game month. For that long
+its chat thread, its looks and the live channel shared the interpreter lock with the parse.
+
+``enable()`` (the long-running sight calls it) lets this process keep one child, started on the
+first big save. The child reads the file and parses; the asking thread waits on a pipe, which
+holds no interpreter lock, and gets back what the parse returns. With it come the save's bytes
+and the index of its braces, so the readers that come after (the pages and views that read the
+save's text) find in this process what a parse here would have left: the same bytes, no second
+read of the file, no second pass for the index.
+
+Whatever the child cannot do, the caller does itself, as before: ``public`` and ``own`` return
+None and the caller reads in its own process. That covers a child that cannot be started, one
+that died or did not answer in time, an answer that cannot be sent or read, and an error raised
+by the parse itself, which the caller's own read then raises where it always did.
+
+The child is ``python -m hoi4_harness.save_worker``: it answers on its standard output, reads
+its questions from its standard input, and ends when that closes, which is when its parent
+ends, however it ends. It opens no window.
+"""
+
+from __future__ import annotations
+
+import atexit
+import io
+import os
+import pickle
+import struct
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+#: ``0`` (or off, no, false) keeps every read in the asking process.
+ENV = "HOI4_SAVE_WORKER"
+#: Seconds one answer may take before the child is given up (a parse takes three to five
+#: seconds alone and several times that beside a running game), and the child's first word.
+TIMEOUT_ENV = "HOI4_SAVE_WORKER_TIMEOUT"
+TIMEOUT_S = 300.0
+HELLO_S = 60.0
+#: A save smaller than this is read where it is asked for: a test's save, a hand-made one.
+MIN_BYTES = 4 << 20
+#: How many children one process starts before it stops trying.
+MAX_STARTS = 3
+#: How many maps and name lists the child keeps (a responder has one of each).
+CONTEXTS = 2
+CREATE_NO_WINDOW = 0x08000000
+
+_HEAD = struct.Struct("<Q")
+_NAME = "hoi4_harness.save_worker"
+_OFF = ("0", "off", "no", "false")
+
+
+# --- one message: a small pickle, then its blobs as they are --------------------------------------
+
+
+def _send(stream, kind: str, meta: dict, blobs=()) -> None:
+    head = pickle.dumps((kind, meta, [len(b) for b in blobs]), protocol=pickle.HIGHEST_PROTOCOL)
+    stream.write(_HEAD.pack(len(head)))
+    stream.write(head)
+    for blob in blobs:
+        stream.write(blob)
+    stream.flush()
+
+
+def _exactly(stream, size: int):
+    data = stream.read(size) if size else b""
+    return data if data is not None and len(data) == size else None
+
+
+def _recv(stream):
+    """``(kind, meta, blobs)``, or None when the stream ended."""
+    head = _exactly(stream, _HEAD.size)
+    if head is None:
+        return None
+    body = _exactly(stream, _HEAD.unpack(head)[0])
+    if body is None:
+        return None
+    kind, meta, sizes = pickle.loads(body)
+    blobs = []
+    for size in sizes:
+        blob = _exactly(stream, size)
+        if blob is None:
+            return None
+        blobs.append(blob)
+    return kind, meta, blobs
+
+
+class _Out(pickle.Pickler):
+    """An answer with the save's text, the map and the name lists left out. Each is named, and
+    the reader puts its own in: the same text, decoded there from the same bytes (the answer's
+    offsets are offsets into it, and the index and the memos go by the text object), and the
+    map and the names it sent."""
+
+    def __init__(self, file, named: dict[int, str]):
+        super().__init__(file, protocol=pickle.HIGHEST_PROTOCOL)
+        self._named = named
+
+    def persistent_id(self, obj):
+        return self._named.get(id(obj))
+
+
+class _In(pickle.Unpickler):
+    def __init__(self, file, named: dict):
+        super().__init__(file)
+        self._named = named
+
+    def persistent_load(self, pid):
+        return self._named[pid]()
+
+
+# --- the child --------------------------------------------------------------------------------------
+
+
+def _with_bytes(meta: dict, blobs: list, data, have, index) -> None:
+    """Put the bytes an answer was parsed from, and the index of their braces, behind it, unless
+    the asker holds that version of the file already."""
+    from .adapters import savegame as sg
+    from .adapters import saveindex
+
+    held = sg.held_bytes()
+    key = held[0] if held is not None and held[1] is data else None
+    meta["key"], meta["data"], meta["index"] = key, False, False
+    if data is None or (key is not None and key == have):
+        return
+    meta["data"] = True
+    blobs.append(data)
+    if key is None:
+        return
+    found = index() if index is not None else None
+    if found is not None:
+        meta["index"] = True
+        blobs.append(pickle.dumps(saveindex.export(found), protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def _op_hello(state: dict, meta: dict, blobs: list):
+    return {"package": str(Path(__file__).resolve().parent), "pid": os.getpid(),
+            "python": tuple(sys.version_info[:3])}, []
+
+
+def _op_context(state: dict, meta: dict, blobs: list):
+    contexts = state["contexts"]
+    contexts[meta["number"]] = pickle.loads(blobs[0])
+    for number in sorted(contexts)[:-CONTEXTS]:
+        del contexts[number]
+    return {}, []
+
+
+def _op_public(state: dict, meta: dict, blobs: list):
+    from . import world_public as WP
+    from .adapters import saveindex
+
+    WP._KEEP_BYTES.on = True
+    try:
+        world = WP.read(Path(meta["path"]))
+    finally:
+        WP._KEEP_BYTES.on = False
+    data = world.__dict__.pop("_bytes", None)
+    out: dict = {}
+    parts = [pickle.dumps(world, protocol=pickle.HIGHEST_PROTOCOL)]
+    _with_bytes(out, parts, data, meta.get("have"), lambda: saveindex.of_bytes(data))
+    return out, parts
+
+
+def _op_own(state: dict, meta: dict, blobs: list):
+    from . import world as W
+    from .adapters import savegame as sg
+    from .adapters import saveindex
+
+    layer, names = state["contexts"][meta["context"]]
+    world = W.read_world(Path(meta["path"]), meta["me"], layer=layer, also=tuple(meta["also"]),
+                         division_names=names)
+    text, held = sg.held_text(), sg.held_bytes()
+    if text is None or held is None or held[0] != text[0]:
+        raise LookupError("the file changed while it was read")
+    named = {id(text[1]): "text"}
+    for name, thing in (("layer", layer), ("names", names)):
+        if thing is not None and thing is not False:
+            named[id(thing)] = name
+    body = io.BytesIO()
+    _Out(body, named).dump(world)
+    out: dict = {}
+    parts = [body.getvalue()]
+    _with_bytes(out, parts, held[1], meta.get("have"), lambda: saveindex.of(text[1]))
+    return out, parts
+
+
+_OPS = {"hello": _op_hello, "context": _op_context, "public": _op_public, "own": _op_own}
+_PAIR = {"public": "own", "own": "public"}
+
+
+def _forget() -> None:
+    """Let go of the save the child read: its bytes, its text, the index and the memos."""
+    import gc
+
+    from .adapters import savegame as sg
+    from .adapters import saveindex
+
+    sg.forget()
+    saveindex.forget()
+    gc.collect()
+
+
+def _serve(inp, out) -> None:
+    """Answer the questions on ``inp`` until it ends. One thread, and it reads only while it
+    has nothing else to do: on Windows a thread blocked reading the standard input stalls the
+    load of a DLL that looks at the standard handles when it starts (numpy's did, and the first
+    parse never began)."""
+    state: dict = {"contexts": {}}
+    answered: dict = {}                 # kind -> the file version last answered for
+    while True:
+        try:
+            ask = _recv(inp)
+        except Exception:  # noqa: BLE001 - a question that cannot be read ends the child
+            return
+        if ask is None:
+            return                      # the parent closed the pipe, or is gone
+        kind, meta, blobs = ask
+        try:
+            reply, parts = _OPS[kind](state, meta, blobs)
+            said = "ok"
+        except Exception as exc:  # noqa: BLE001 - the asker reads the save itself and gets the error
+            reply, parts, said = {"type": type(exc).__name__, "text": str(exc)[:2000]}, [], "error"
+        try:
+            _send(out, said, reply, parts)
+        except Exception:  # noqa: BLE001 - nobody is listening
+            return
+        key = reply.get("key") if said == "ok" else None
+        del reply, parts, blobs
+        if kind in _PAIR and key is not None:
+            # A save is read twice, the public world and the own country, in either order. The
+            # second read takes the bytes the first one left, and after it what the child held
+            # of the save goes (some 400 MB for a 75 MB save): the next save is another file.
+            if answered.get(_PAIR[kind]) == key:
+                answered.clear()
+                try:
+                    _forget()
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                answered[kind] = key
+
+
+def main() -> int:
+    inp, out = sys.stdin.buffer, sys.stdout.buffer
+    sys.stdout = sys.stderr             # a stray print must not land among the answers
+    os.environ[ENV] = "0"               # the child reads; it never starts a child
+    _serve(inp, out)
+    return 0
+
+
+# --- the asking process ---------------------------------------------------------------------------
+
+
+def _argv() -> list[str]:
+    return [sys.executable, "-m", _NAME]
+
+
+def _spawn() -> subprocess.Popen:
+    if not sys.executable:
+        raise OSError("no interpreter to start it with")
+    env = dict(os.environ)
+    root = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env[ENV] = "0"
+    kwargs: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+                    "env": env}
+    if os.name == "nt":
+        kwargs["creationflags"] = CREATE_NO_WINDOW      # no window over the game
+    return subprocess.Popen(_argv(), **kwargs)
+
+
+def _timeout() -> float:
+    try:
+        return float(os.environ.get(TIMEOUT_ENV) or TIMEOUT_S)
+    except ValueError:
+        return TIMEOUT_S
+
+
+class _Child:
+    """One child and the questions put to it, one at a time."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.RLock()
+        self.starts = 0
+        #: Why the last question had no answer (the child's own error, or what ended it).
+        self.error: str | None = None
+        #: No more children in this process (MAX_STARTS failed).
+        self.off = False
+        #: (id(layer), id(names)) -> (number, layer, names): kept so the ids stay theirs.
+        self.contexts: dict[tuple[int, int], tuple] = {}
+        self.sent: set[int] = set()
+        self.numbered = 0
+        self.counts = {"public": 0, "own": 0, "fallback": 0}
+        self._tail = b""
+
+    # -- the process ---------------------------------------------------------------------------
+
+    def _alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def _start(self) -> bool:
+        if self.off or self.starts >= MAX_STARTS:
+            self.off = True
+            return False
+        self.starts += 1
+        self.sent = set()
+        self._tail = b""
+        try:
+            self.proc = _spawn()
+        except Exception as exc:  # noqa: BLE001 - no child: every read stays here
+            self.proc = None
+            self.error = f"not started: {type(exc).__name__}: {exc}"
+            return False
+        threading.Thread(target=self._drain, args=(self.proc,), name="save-worker-stderr",
+                         daemon=True).start()
+        hello = self._exchange("hello", {}, wait=min(HELLO_S, _timeout()))
+        if hello is None:
+            return False
+        here = str(Path(__file__).resolve().parent)
+        if os.path.normcase(str(hello[0].get("package"))) != os.path.normcase(here):
+            self._drop(self.proc, f"another copy of the harness answered ({hello[0].get('package')})")
+            return False
+        return True
+
+    def _drain(self, proc) -> None:
+        try:
+            for line in proc.stderr:
+                self._tail = (self._tail + line)[-2000:]
+        except Exception:  # noqa: BLE001 - the pipe closed
+            pass
+
+    def _drop(self, proc, why: str) -> None:
+        said = self._tail.decode("utf-8", "replace").strip()
+        self.error = why + (f" | {said[-600:]}" if said else "")
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if self.proc is proc:
+            self.proc = None
+
+    def _exchange(self, kind: str, meta: dict, blobs=(), wait: float | None = None):
+        proc = self.proc
+        late = []
+        wait = _timeout() if wait is None else wait
+
+        def give_up() -> None:
+            late.append(True)
+            try:
+                proc.kill()                 # the read below then ends
+            except Exception:  # noqa: BLE001
+                pass
+
+        timer = threading.Timer(wait, give_up)
+        timer.daemon = True
+        timer.start()
+        why = "the worker ended"
+        try:
+            _send(proc.stdin, kind, meta, blobs)
+            answer = _recv(proc.stdout)
+        except Exception as exc:  # noqa: BLE001 - a broken pipe, an answer that cannot be read
+            answer, why = None, f"{type(exc).__name__}: {exc}"
+        finally:
+            timer.cancel()
+        if answer is None:
+            self._drop(proc, f"no answer in {wait:g} s" if late else why)
+            return None
+        got, reply, parts = answer
+        if got != "ok":
+            self.error = f"{reply.get('type')}: {reply.get('text')}"
+            return None
+        return reply, parts
+
+    def ask(self, kind: str, meta: dict, blobs=()):
+        """The answer ``(meta, blobs)``, or None when there is none (``error`` says why)."""
+        with self.lock:
+            if not self._alive() and not self._start():
+                return None
+            return self._exchange(kind, meta, blobs)
+
+    def ask_own(self, layer, names, meta: dict):
+        """``ask('own', ...)`` once the child has this map and these names."""
+        with self.lock:
+            if not self._alive() and not self._start():
+                return None
+            key = (id(layer), id(names))
+            found = self.contexts.get(key)
+            if found is None:
+                self.numbered += 1
+                found = self.contexts[key] = (self.numbered, layer, names)
+                for old in list(self.contexts)[:-CONTEXTS]:
+                    self.sent.discard(self.contexts.pop(old)[0])
+            number = found[0]
+            if number not in self.sent:
+                try:
+                    blob = pickle.dumps((layer, names), protocol=pickle.HIGHEST_PROTOCOL)
+                except Exception as exc:  # noqa: BLE001 - a map that cannot be sent
+                    self.error = f"the map or the names cannot be sent: {type(exc).__name__}: {exc}"
+                    return None
+                if self._exchange("context", {"number": number}, [blob]) is None:
+                    return None
+                self.sent.add(number)
+            if not self._alive():
+                return None
+            return self._exchange("own", {**meta, "context": number})
+
+    def close(self) -> None:
+        with self.lock:
+            proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()              # its read ends, and it with it
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+_ON = False
+_CHILD: _Child | None = None
+_GUARD = threading.Lock()
+
+
+def enable(on: bool = True) -> None:
+    """From here on this process may hand its saves to a child (the long-running sight; a
+    one-off reader and the tests read where they are)."""
+    global _ON
+    _ON = bool(on)
+
+
+def enabled() -> bool:
+    return _ON and (os.environ.get(ENV) or "1").strip().lower() not in _OFF
+
+
+def _child_for(path) -> _Child | None:
+    global _CHILD
+    if not enabled():
+        return None
+    try:
+        if Path(path).stat().st_size < MIN_BYTES:
+            return None
+    except OSError:
+        return None
+    with _GUARD:
+        if _CHILD is None:
+            _CHILD = _Child()
+            atexit.register(close)
+        return None if _CHILD.off else _CHILD
+
+
+def _adopt(meta: dict, blobs: list):
+    """The bytes an answer was parsed from, as this process holds them from here on (savegame's
+    own read of that version of the file finds them, and their index)."""
+    from .adapters import savegame as sg
+    from .adapters import saveindex
+
+    key = meta.get("key")
+    if meta.get("data"):
+        data = blobs[1]
+        if key is not None:
+            data = sg.adopt(key, data)
+            if meta.get("index") and data is blobs[1]:
+                saveindex.install(data, pickle.loads(blobs[2]))
+        return data
+    held = sg.held_bytes()
+    if key is None or held is None or held[0] != key:
+        raise LookupError("the bytes this answer was read from are not held here any more")
+    return held[1]
+
+
+def _failed(child: _Child, why: str | None = None) -> None:
+    child.counts["fallback"] += 1
+    if why:
+        child.error = why
+
+
+def public(path):
+    """``world_public.read(path)`` done by the child, with the save's bytes riding along as
+    ``_bytes`` (as under world_public._KEEP_BYTES); None when the caller is to read itself."""
+    child = _child_for(path)
+    if child is None:
+        return None
+    from .adapters import savegame as sg
+
+    held = sg.held_bytes()
+    answer = child.ask("public", {"path": str(path), "have": held[0] if held else None})
+    if answer is None:
+        _failed(child)
+        return None
+    try:
+        meta, blobs = answer
+        world = pickle.loads(blobs[0])
+        world.__dict__["_bytes"] = _adopt(meta, blobs)
+    except Exception as exc:  # noqa: BLE001 - an answer that cannot be taken: read here
+        _failed(child, f"{type(exc).__name__}: {exc}")
+        return None
+    child.counts["public"] += 1
+    return world
+
+
+def own(path, me: str, *, layer=None, also=(), division_names=None):
+    """``world.read_world(path, me, layer=..., also=..., division_names=...)`` done by the
+    child; None when the caller is to read itself."""
+    child = _child_for(path)
+    if child is None:
+        return None
+    from .adapters import savegame as sg
+
+    held = sg.held_bytes()
+    answer = child.ask_own(layer, division_names, {"path": str(path), "me": me, "also": tuple(also),
+                                                   "have": held[0] if held else None})
+    if answer is None:
+        _failed(child)
+        return None
+    try:
+        meta, blobs = answer
+        data = _adopt(meta, blobs)
+        key = meta["key"]
+        named = {"text": lambda: sg.text_of(key, data), "layer": lambda: layer,
+                 "names": lambda: division_names}
+        world = _In(io.BytesIO(blobs[0]), named).load()
+    except Exception as exc:  # noqa: BLE001
+        _failed(child, f"{type(exc).__name__}: {exc}")
+        return None
+    child.counts["own"] += 1
+    return world
+
+
+def stats() -> dict:
+    """What the child has done for this process: answers by kind, reads that fell back to this
+    process, children started, the last reason for no answer."""
+    child = _CHILD
+    out = {"on": enabled(), "starts": 0, "public": 0, "own": 0, "fallback": 0, "error": None,
+           "pid": None}
+    if child is not None:
+        out.update(child.counts)
+        out["starts"], out["error"] = child.starts, child.error
+        out["pid"] = child.proc.pid if child._alive() else None
+    return out
+
+
+def close() -> None:
+    """End the child (its parent's exit does the same: its pipe closes)."""
+    global _CHILD
+    with _GUARD:
+        child, _CHILD = _CHILD, None
+    if child is not None:
+        child.close()
+
+
+if __name__ == "__main__":
+    from hoi4_harness.save_worker import main as _main
+
+    raise SystemExit(_main())

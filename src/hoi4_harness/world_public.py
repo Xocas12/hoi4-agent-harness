@@ -1659,11 +1659,17 @@ class WorldWatch:
         self.reading = mark
         began = began or time.time()
         try:
-            _KEEP_BYTES.on = True
-            try:
-                world = read(path)
-            finally:
-                _KEEP_BYTES.on = False
+            from . import save_worker
+
+            # #930: parsed by the process's save worker when it has one (the bytes ride along
+            # the same way); whatever it cannot do, an unreadable save included, is read here.
+            world = save_worker.public(path)
+            if world is None:
+                _KEEP_BYTES.on = True
+                try:
+                    world = read(path)
+                finally:
+                    _KEEP_BYTES.on = False
         except (SaveUnreadable, OSError, ValueError, zipfile.BadZipFile) as exc:
             self._tries[mark] = self._tries.get(mark, 0) + 1
             self._failed(f"{path.name}: {exc}")

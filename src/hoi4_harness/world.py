@@ -2468,9 +2468,7 @@ class WorldObserver:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
                 before = faction_members(self.world)
-                self.world = read_world(path, self.me, layer=self.layer,
-                                        also=enemies + tuple(self.others),
-                                        division_names=self.names())
+                self.world = self._read(path, enemies + tuple(self.others))
                 if before is not None:
                     self.faction_changes = faction_changes(before, faction_members(self.world))
                 self.error = None
@@ -2489,6 +2487,19 @@ class WorldObserver:
                 raise
             self._key = key
         return self.world
+
+    def _read(self, path: Path, also: tuple[str, ...]) -> World:
+        """read_world for this country: by the process's save worker when it has one (#930:
+        the parse then holds no interpreter lock here), else here as before. Whatever the
+        worker cannot do, an unreadable save included, is done here, so an error is raised
+        where it always was."""
+        from . import save_worker
+
+        names = self.names()
+        world = save_worker.own(path, self.me, layer=self.layer, also=also, division_names=names)
+        if world is None:
+            world = read_world(path, self.me, layer=self.layer, also=also, division_names=names)
+        return world
 
     def _publish_ledger(self, world: World) -> None:
         """Read the save's intel ledger of this country and publish it (fog.publish): every gate
