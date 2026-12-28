@@ -181,7 +181,9 @@ The command DLL names a country by the engine's number: its 1-based place in the
 game built when it started. KaiserreduX and most conversions have a list of their own, so
 `country_index.py` (#1198) takes the number from the running game's newest text save and posts only
 when the playset's merged `common/country_tags` files give the same list. Otherwise the order is
-refused with the reason. A save older than the game process is not used.
+refused with the reason. A save older than the game process is not used: after a launch the session
+asks for one save as soon as the command channel is ready, once per game process for all its LLM
+countries, whatever `--fresh-save` says (#1206). A person's autosave is put back.
 
 **The switch.** These orders are off in such a mod until a live check has shown that the numbers
 name the right countries there:

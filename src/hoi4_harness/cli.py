@@ -1232,6 +1232,10 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say, person=person))
+    numbers = getattr(delivery, "country_numbers", None)
+    if numbers is not None:           # one save after a launch, for the country numbers (#1206)
+        numbers.fresh = getattr(responder, "fresh_save", None)
+        responder.country_numbers = numbers
     listeners = getattr(delivery, "listeners", None)
     if isinstance(listeners, list):
         listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
@@ -2027,6 +2031,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     game_dir = Path(args.game_dir)
 
     indexes = country_index.for_session(game_dir, Path(user), link, log=say)
+    if hasattr(delivery, "command_routes"):
+        delivery.country_numbers = indexes      # the runner gives it the first-save asker (#1206)
     autosave = Path(user) / "save games" / "autosave.hoi4"
     routes: dict = {}
     if "production" in built:

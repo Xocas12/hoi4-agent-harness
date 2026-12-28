@@ -10,7 +10,9 @@ sources that must agree:
 * the playset's merged ``common/country_tags`` files, in the order the game loads them.
 
 A wrong number would act for another country, so nothing is posted (``prodcmd.NotNow``) when they
-differ, when no save was written since the game started, and while the switch is off.
+differ, when no save was written since the game started, and while the switch is off. After a launch
+the session asks for that save itself, once per game process (:meth:`CountryIndexes.tick`, #1206),
+and an order that comes first waits for it.
 
 The order is fixed when the game starts: a civil war or a released country takes a tag that is on
 the list already (D01 and up, or its own). Nothing here relies on that: the newest save is read
@@ -35,6 +37,7 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,6 +45,8 @@ from . import cmdchannel, home, playset_names, prodcmd, save_guard
 from .prodcmd import NotNow
 
 SWITCH = "country_index.json"
+#: Seconds between two looks at whether the first save is still missing, and the longest wait for it.
+LOOK_S, FIRST_WAIT_S = 15.0, 90.0
 #: How every country's block begins in a 1.20 text save. The save breaks lines oddly inside some
 #: blocks, so the place in the line proves nothing; a format this does not match gives a list that
 #: differs from the files, and nothing is posted.
@@ -115,14 +120,25 @@ class CountryIndexes:
     process began (epoch seconds, None when not known): an older save may be another game's."""
 
     def __init__(self, game_dir: Path, mods: Callable[[], list[Path]], autosave: Path,
-                 started: Callable[[], float | None], *, log=None):
+                 started: Callable[[], float | None], *, log=None,
+                 clock=time.monotonic, sleep=time.sleep):
         self.game_dir, self.mods, self.started = Path(game_dir), mods, started
+        #: whether the command channel is in the game (for_session: the link's)
+        self.ready: Callable[[], bool] = lambda: True
         self.saves = (Path(autosave), Path(autosave).with_name(save_guard.KEEP_NAME))
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()                   # the desk, the chat and the holds ask
         self._read: tuple | None = None
         self._order: list[str] = []
         self._told = False
+        #: fresh_save.FreshSave, set by the runner: what the first save is asked through. None: an
+        #: order before the game's first save is refused.
+        self.fresh = None
+        self._clock, self._sleep = clock, sleep
+        self._look_at = float("-inf")
+        self._looking: threading.Thread | None = None
+        #: the game process (its start) whose first save was waited for in full and did not come
+        self._gave_up: float | None = None
 
     def __call__(self) -> dict[str, int]:
         mods = self.mods()
@@ -145,9 +161,9 @@ class CountryIndexes:
             raise NotNow(f"the running game's country list is not the playset's: {why}")
         return {tag: n for n, tag in enumerate(files, 1)}
 
-    def _saved(self) -> list[str]:
-        """The country order of the newest save this game wrote."""
-        started, found = self.started(), []
+    def _written(self, started: float | None) -> list[tuple]:
+        """The saves on disk that the game process begun at ``started`` wrote."""
+        found = []
         for path in self.saves:
             try:
                 st = path.stat()
@@ -155,6 +171,51 @@ class CountryIndexes:
                 continue
             if started is not None and st.st_mtime >= started:
                 found.append((st.st_mtime_ns, st.st_size, path))
+        return found
+
+    def _first(self, started: float | None) -> None:
+        """Get this game process its first save, by asking or by waiting for the one another
+        responder asked for. Waits at most ``FIRST_WAIT_S``, and in full once per process."""
+        if self.fresh is None or started is None or self._gave_up == started:
+            return
+        end = self._clock() + FIRST_WAIT_S
+        if self.fresh.first(started) or not self.fresh.first_asked(started):
+            return                                # written, or the game takes none now
+        while not self._written(started):
+            if self._clock() >= end:
+                self._gave_up = started
+                return
+            self._sleep(0.5)
+
+    def tick(self) -> None:
+        """From the responder's tick: have the game's first save made as soon as its command channel
+        is ready, so the opening orders find it. Never waits and never raises."""
+        now = self._clock()
+        if self.fresh is None or now < self._look_at or (self._looking and self._looking.is_alive()):
+            return
+        self._look_at = now + LOOK_S
+        self._looking = threading.Thread(target=self._look, name="first-save", daemon=True)
+        self._looking.start()
+
+    def _look(self) -> None:
+        try:
+            mods = self.mods()
+            if not own_tags(mods) or not self.ready():
+                return
+            playset = playset_names.playset_of(self.game_dir, mods)
+            started = self.started()
+            if playset is not None and switched_on(file_order(playset)) and not self._written(started):
+                self._first(started)
+        except Exception as exc:  # noqa: BLE001 - the order itself says what is wrong
+            self._log(f"country numbers: {type(exc).__name__}: {exc}")
+
+    def _saved(self) -> list[str]:
+        """The country order of the newest save this game wrote."""
+        started = self.started()
+        found = self._written(started)
+        if not found:
+            self._first(started)
+            found = self._written(started)
         if not found:
             raise NotNow("the running game has written no save yet to read its country list from",
                          later=True)
@@ -190,7 +251,9 @@ def for_session(game_dir: Path, user: Path, link, *, log=None) -> CountryIndexes
         pid = getattr(link, "pid", None)
         return cmdchannel.process_started(pid) if pid else None
 
-    return CountryIndexes(game_dir, mods, Path(user) / "save games" / "autosave.hoi4", started, log=log)
+    out = CountryIndexes(game_dir, mods, Path(user) / "save games" / "autosave.hoi4", started, log=log)
+    out.ready = lambda: link.channel() is not None
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
