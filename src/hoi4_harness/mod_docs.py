@@ -241,12 +241,19 @@ class Checker:
 
 def playset_defined(game_dir: Path) -> set[str]:
     """Scripted effects and triggers the game itself defines (common/scripted_*): the law and
-    decision guards the baked compiler copies from vanilla call them."""
+    decision guards the baked compiler copies from vanilla call them. Also its characters
+    (common/characters): a character's token is a scope (``DEN_christmas_moller = {
+    is_hired_as_advisor = yes }``, vanilla DEN.txt; the politics count, #1238)."""
     names: set[str] = set()
     for folder in ("common/scripted_effects", "common/scripted_triggers"):
         for path in sorted((Path(game_dir) / folder).glob("*.txt")):
             text = path.read_text(encoding="utf-8-sig", errors="replace")
             names.update(m.group(1) for m in re.finditer(r"(?m)^([A-Za-z_][\w.]*)\s*=\s*\{", text))
+    for path in sorted((Path(game_dir) / "common" / "characters").glob("*.txt")):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        for key, _op, value in parse(text):     # characters = { <token> = { ... } ... }
+            if key == "characters" and isinstance(value, list):
+                names.update(str(k) for k, _o, v in value if k and isinstance(v, list))
     return names
 
 
