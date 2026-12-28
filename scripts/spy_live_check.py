@@ -410,7 +410,7 @@ def main(argv: list[str]) -> int:
 def playset_index(game_dir: Path, mods: list[Path]):
     from hoi4_harness.identifiers import IdentifierIndex, Playset
 
-    return IdentifierIndex.build(Playset.from_paths(game_dir, *mods))
+    return IdentifierIndex.build(Playset.from_paths(game_dir, mods))
 
 
 if __name__ == "__main__":
