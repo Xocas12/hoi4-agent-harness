@@ -552,7 +552,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 "available_when": " ".join(x for x in (cat.get("available", ""), d["available"]) if x),
                 "once_only": d["once"], **({"nuke_type": d["nuke_type"]} if d["nuke_type"] else {}),
                 "detected_by": f"{cat.get('intel', '?')} intel",
-                **_detail(scan, index, me, d), "orders": raid_orders(me)}
+                **_detail(scan, index, me, d), "reach": REACH_NOTE, "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
     screen = _screen(scan, index, me, types)
@@ -569,7 +569,15 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions, targets, sources and the units of yours that qualify",
-            "orders": raid_orders(me)}
+            "reach": REACH_NOTE, "orders": raid_orders(me)}
+
+
+#: #1251: the raids screen offers only targets within reach; the game's own commands do not check
+#: it, and the harness has not got the screen's formula yet. Said wherever a raid is planned.
+REACH_NOTE = ("reach is not checked by the harness: the raids screen offers only targets your "
+              "unit can reach from its source, and the game does not refuse one out of reach "
+              "(the command power is spent and the raid cannot succeed), so judge the distance "
+              "from the source to the target yourself")
 
 
 #: Tags whose raid orders go through the command DLL in this process (cli._command_routes puts a

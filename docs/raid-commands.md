@@ -67,6 +67,15 @@ handle is a raid in phase 1 to 3. **It does not compare the raid's owner with an
 cancel naming another country's raid would be taken; the harness takes raid ids only from the
 country's own `raids.countries` entry.
 
+## Reach (#1251)
+
+The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
+interface fills: 0x16cfaa6 -> 0x13313f0). The game itself does not check it: CCreateRaidCommand's
+validity check (0x1bceb30) has no reach test, and "Path to raid target does not exist"
+(0x1076024) is a debug assert, not a refusal. Until the screen's formula is found, the raids view
+(`reach`) and every plan_raid answer say that reach was not checked, with the source and target
+planned for. No guessed formula stands in for it.
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,
