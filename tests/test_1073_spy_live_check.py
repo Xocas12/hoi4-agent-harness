@@ -106,7 +106,7 @@ def test_1073_a_stopped_clock_ends_the_session_with_the_reason(live, tmp_path, i
         s.wait(5)
 
 
-def test_1075_every_operative_on_offer_is_seen_whichever_list_the_save_has_it_in(index):  # noqa: F811
+def test_1219_every_operative_on_offer_is_seen_whichever_list_the_save_has_it_in(index):  # noqa: F811
     """KaiserreduX's recruits are all in the second list; the recruit screen shows the lists as one."""
     text = make_save({**Game(Path(".")).agency})
     both = re.sub(r"recruitable_operatives=", "recruitable_operatives_not_to_spy_master=", text)

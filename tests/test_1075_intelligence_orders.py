@@ -576,7 +576,7 @@ def test_1075_the_cli_wires_the_route_only_when_it_may_post(tmp_path, monkeypatc
     assert built or any("the steering orders stand" in s for s in said)
 
 
-def test_1075_a_mod_whose_country_numbers_are_not_confirmed_keeps_the_steers(tmp_path, monkeypatch):
+def test_1219_a_mod_whose_country_numbers_are_not_confirmed_keeps_the_steers(tmp_path, monkeypatch):
     """#1198: with no country number there is neither an order nor a hold, so nothing is offered."""
     from hoi4_harness import cli
     from hoi4_harness.prodcmd import NotNow
