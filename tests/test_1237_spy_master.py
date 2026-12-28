@@ -56,6 +56,27 @@ def test_1237_the_empty_seat_is_taken_and_the_save_says_so(tmp_path, index):  # 
 def test_1237_an_order_the_game_let_fall_is_not_done(tmp_path, index):  # noqa: F811
     got, game = take(tmp_path, index, deaf=True)
     assert game.posted and not got.ok and "spy master is nobody" in got.text
+    assert got.pending and "sent, not confirmed" in got.text
+
+
+def test_1237_a_command_whose_save_cannot_be_read_is_sent_not_confirmed(tmp_path, index):  # noqa: F811
+    game = Seats(tmp_path, upgrades=THREE)
+    r = route(game, index)
+    read = r._world
+
+    def world(channel, fresh=False):
+        if fresh:
+            raise OSError("in use")
+        return read(channel, fresh=fresh)
+    r._world = world
+    got = r(order("run_agency", action="become_spy_master"))
+    assert game.posted and got.pending and not got.ok
+    assert "sent, not confirmed" in got.text and "could not be read" in got.text
+
+
+def test_1237_a_refused_order_was_not_sent(tmp_path, index):  # noqa: F811
+    got, _game = take(tmp_path, index, seat="ITA")
+    assert not got.pending and "sent" not in got.text
 
 
 @pytest.mark.parametrize("kw,why", [

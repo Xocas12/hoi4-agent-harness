@@ -80,7 +80,7 @@ def test_1073_a_step_passes_on_what_the_save_shows_and_leaves_its_evidence(live,
 def test_1073_an_ack_alone_is_no_pass(live, tmp_path, index):  # noqa: F811
     s = session(live, tmp_path, index, deaf=True)
     assert not mission(live, s) and s.game.posted
-    assert "did not take effect" in s.said[-1] and (tmp_path / "out" / "FAIL_mission.hoi4").is_file()
+    assert "sent, not confirmed" in s.said[-1] and (tmp_path / "out" / "FAIL_mission.hoi4").is_file()
 
 
 def test_1074_the_held_month_and_the_release(live, tmp_path, index):  # noqa: F811

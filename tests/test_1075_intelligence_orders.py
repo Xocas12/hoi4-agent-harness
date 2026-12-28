@@ -467,7 +467,7 @@ def test_1075_an_order_the_next_save_does_not_show_is_not_reported_done(tmp_path
     game.deaf = True
     got = route(game, index)(order("set_operative_mission", operatives=[101], mission="control_trade",
                                    target="SWE"))
-    assert game.posted and not got.ok and "did not take effect" in got.text and "Bruno: idle" in got.text
+    assert game.posted and not got.ok and "sent, not confirmed" in got.text and "Bruno: idle" in got.text
 
 
 def test_1075_the_games_own_check_and_a_wrong_thread_are_said(tmp_path, index):
