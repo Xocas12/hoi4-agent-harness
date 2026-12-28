@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import test_1075_intelligence_orders as base
-from hoi4_harness import cmdchannel, hooks, spy_ops, spy_plan, spy_view
+from hoi4_harness import cli, cmdchannel, hooks, live_routes, spy_ops, spy_plan, spy_view, spycmd, tools
+from hoi4_harness.baked import Delivery
 from test_1073_spy_live_check import live  # noqa: F401
 from test_1075_intelligence_orders import LAY, Game, index, order, remember, route  # noqa: F401
 from test_1237_spy_master import THREE, save_with
@@ -103,6 +106,36 @@ def test_1246_a_confirmed_command_does_not_confirm_this_request(tmp_path, index)
     lay["commands"][ACTION]["actions"]["transfert_spymaster"]["status"] = "confirmed"
     (tmp_path / "b").mkdir()
     assert ask(tmp_path / "b", index, unproven=False, layouts=lay)[0].ok
+
+
+@pytest.mark.parametrize("unproven,own,offered", [
+    (False, "static", False), (True, "static", True), (False, "confirmed", True)])
+def test_1246_the_request_is_offered_by_its_own_status(tmp_path, monkeypatch, unproven, own, offered):
+    """The command confirmed and the request static, as after ORDERS_1942: by default the LLM is not
+    offered it, a call that names it is refused, and nothing is posted."""
+    lay = copy.deepcopy(LAY)
+    for entry in (*lay["commands"].values(), lay["ai_modules"]["intelligence"]):
+        entry["status"] = "confirmed"
+    lay["commands"][ACTION]["actions"]["transfert_spymaster"]["status"] = own
+    monkeypatch.setattr(live_routes, "_COMMAND", set())
+    monkeypatch.setattr(live_routes, "_REPLACED", {})
+    monkeypatch.setattr(live_routes, "_OPENED", set())
+    monkeypatch.setattr(cmdchannel, "load_layouts", lambda *a, **k: lay)
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: None)
+    delivery = Delivery("GER", None, enabled=False, queue=False)
+    args = SimpleNamespace(command_route="intelligence-unproven" if unproven else "intelligence",
+                           game_dir=str(tmp_path))
+    link = SimpleNamespace(channel=lambda: None, dll=Path("x.dll"))
+    monkeypatch.setattr(cli, "_command_link", lambda *a: link)
+    cli._command_routes(args, "GER", delivery, None, tmp_path, tmp_path, lambda line: None)
+    assert "run_agency" in delivery.command_routes
+    enum = tools.order_schema("run_agency")["properties"]["action"]["enum"]
+    assert ("ask_for_spy_master" in enum) is offered and "become_spy_master" in enum
+    assert ("ask_for_spy_master" in tools._description("run_agency")) is offered
+    wrong = tools.validate("run_agency", {"action": "ask_for_spy_master"})
+    assert (not wrong) is offered
+    if not offered:
+        assert "not confirmed" in wrong[0]
 
 
 def test_1246_the_recipe_carries_the_id_and_never_zero():

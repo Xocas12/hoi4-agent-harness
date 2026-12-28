@@ -143,6 +143,11 @@ operatives, not on score); and recruiting asks no strategy at all.
 
 ## Becoming spy master (#1237)
 
+Both spy master orders are left out of the tool the LLM sees, and refused if it names one, until
+their own layouts are confirmed: `CBecomeSpyMasterCommand` for `become_spy_master`, and the status of
+`actions.transfert_spymaster` for `ask_for_spy_master`. A confirmed `CDiplomaticActionCommand` does
+not turn the request on. `--command-route intelligence-unproven` offers both.
+
 `run_agency become_spy_master` posts the command the button posts while the faction's seat is empty
 (0x1ab3b80). The game's check (0x1ac4050, 0x1063fb0) wants an agency with three different upgrades, a
 faction, an empty seat and one faction initiative; the save has the seat as the first of the

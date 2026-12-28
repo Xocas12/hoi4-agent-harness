@@ -167,6 +167,14 @@ class SpyRoute(_Route):
         return (all(self._usable(name) for name in ("CSetOperativeMissionCommand", SAVE))
                 and (status == "confirmed" or (self.unproven and status == "static")))
 
+    def offers(self) -> tuple[str, ...]:
+        """The spy master orders whose own layout may be posted here, each by its own status."""
+        asks = cmdchannel.action_status(spy_plan.HANDOVER, layouts=self.layouts)
+        return tuple(action for action, may in (
+            ("become_spy_master", self._usable("CBecomeSpyMasterCommand")),
+            ("ask_for_spy_master", self._usable("CDiplomaticActionCommand")
+             and (asks == "confirmed" or (self.unproven and asks == "static")))) if may)
+
     def reset(self) -> None:
         self._last = None
         self._said.clear()

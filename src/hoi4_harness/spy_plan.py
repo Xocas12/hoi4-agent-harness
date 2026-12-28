@@ -359,7 +359,7 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
         if w.spy_master and (not asks or w.spy_master == w.tag):
             raise Refused("you are your faction's spy master already" if w.spy_master == w.tag else
                           f"{w.spy_master} is your faction's spy master, and the seat can be taken by "
-                          "this order only while it is empty (ask_for_spy_master asks for it)")
+                          "this order only while it is empty")
         done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
         if done < SPY_MASTER_UPGRADES:
             raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} different agency upgrades and "
