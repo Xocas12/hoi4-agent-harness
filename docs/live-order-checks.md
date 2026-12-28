@@ -81,17 +81,31 @@ Orders for ITA are marked I, orders for SWE are marked S.
 | LLM accepts a person | `S5`: `offer_docking_rights: ITA to HAI` waiting for the person's click |
 
 The refusal and the acceptance use the same pair and the same request, so only the answer differs
-between them. A refusal counts only if its request was posted (`posted=1`, no guard): a request the
+between them. HUN's request and the person's are posted by the rig with the command the game uses for
+one: HUN's AI did not think of it, and nobody clicked. The report has to say so. A refusal counts only if its request was posted (`posted=1`, no guard): a request the
 game never sent also leaves no treaty.
 
 ## If a step fails
 
-- `guard` on `ll-send1`: the game does not allow that request between the two now. Use
-  `offer_military_access` (SWE to ITA) in steps 1 to 3 in place of `non_aggression_pact`; it shows as
+Each fallback runs in the same launch, so one refusal by the game does not end the session. Give it
+as soon as the refusal is read, and carry on with the other checks.
+
+- `proj` refused at the scientist (the answer names `CAttachScientistCommand`): the same order with
+  scientist 2524, then 2523.
+- `proj` refused at the start, after the scientist: a second project in the same facility, which now
+  has its lead (so no scientist is named):
+
+      I {"id":"proj2","order":{"name":"start_special_project","arguments":{"project":"sp_land_military_engineering_vehicles","facility":9534}}}
+
+  Read it with `--project sp_land_military_engineering_vehicles`. If that is refused too, the last
+  resort is a second launch: a copy of `dll/autosave-1944-12-01.hoi4`, `--ai USA`, and
+  `{"project":"sp_commercial_nuclear_reactor","facility":12684}`, whose lead (5153) is in place.
+- `ll-send1` has a guard: the game does not allow a pact between the two now. Do steps 1 to 3 with
+  `offer_military_access` (SWE to ITA) in place of `non_aggression_pact`; it shows as
   `military_access: ITA in SWE`.
-- `guard` on `proj` after the scientist was attached: note it, and use the second save, which needs no
-  scientist: `dll/autosave-1944-12-01.hoi4`, `--ai USA`, `{"project":"sp_commercial_nuclear_reactor",
-  "facility":12684}`; its lead is 5153.
+- HUN's request has a guard: `docking_rights` in place of `military_access` in both of SWE's answers
+  and in `requestprobe.py`; it shows as `docking_rights: HUN in SWE`. If HUN is refused that as well,
+  ROM with `military_access`.
 - Always keep: every `S*` save, both `order-probe.out.jsonl`, `llmb_cmd.log`, `error.log`, `game.log`,
   the play-ai log, and each responder's `deliver.jsonl`.
 - Stop at once on a crash, a project in another facility, or a treaty with a third country.
