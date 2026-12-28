@@ -171,6 +171,8 @@ class Country:
     #: Politics (#416): ideas held (an advisor's idea token while hired), doctrines, experience,
     #: the advisors hired (their idea tokens) and the default occupation law.
     ideas: set[str] = field(default_factory=set)
+    #: Characters the country has recruited (has_character).
+    characters: set[str] = field(default_factory=set)
     doctrines: set[str] = field(default_factory=set)
     xp: dict[str, float] = field(default_factory=lambda: {"army": 0.0, "navy": 0.0, "air": 0.0})
     advisors: set[str] = field(default_factory=set)
@@ -650,6 +652,9 @@ class ScriptVM:
             return value == "yes"
         if key == "has_political_power":
             return {">": country.pp > float(value), "<": country.pp < float(value)}[op]
+        if key == "has_war_support":                  # #1211: 0-1, as the game's
+            held = country.stats.get("war_support", 0.0)
+            return {">": held > float(value), "<": held < float(value)}[op]
         if key == "has_war":
             return bool(country.wars) == (value == "yes")
         if key == "has_war_with":
@@ -664,6 +669,8 @@ class ScriptVM:
             return str(value) in self.countries
         if key == "has_idea":
             return str(value) in country.ideas
+        if key == "has_character":                    # #1152: a recruited character
+            return str(value) in country.characters
         if key == "has_doctrine":
             return str(value) in country.doctrines
         if key in ("has_army_experience", "has_navy_experience", "has_air_experience"):

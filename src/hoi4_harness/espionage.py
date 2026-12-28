@@ -1236,6 +1236,16 @@ def _ref(value) -> str | None:
     return None if value is None else str(value)
 
 
+def on_offer(agency: dict) -> list[dict]:
+    """Every operative on offer. The save writes up to three lists (``recruitable_operatives``,
+    ``.._not_to_spy_master``, ..) and the recruit screen offers them as one (0x161d3c0); a script's
+    own operatives (all of KaiserreduX's) are in the second."""
+    pool = agency.get("recruitment")
+    return [op for key, ops in (pool.items() if isinstance(pool, dict) else ())
+            if str(key).startswith("recruitable_operatives") for op in _items(ops)
+            if isinstance(op, dict)]
+
+
 def read_operatives(agency: dict) -> list[dict]:
     out = []
     for op in _items(agency.get("operative")):
@@ -1303,8 +1313,9 @@ def read_ledger(block: dict, order: list[str], me: str) -> dict[str, dict[str, f
         tag = order[i - 1]
         if tag == me:
             continue
-        out[tag] = {k: min(100.0, round(_f(entry.get(k)), 1))
-                    for k in ("civilian", "army", "navy", "airforce") if entry.get(k) is not None}
+        # A level of 0 is left out of the save's row: it is 0, as the ledger screen shows (#1209).
+        out[tag] = {k: min(100.0, round(_f(entry.get(k, 0)), 1))
+                    for k in ("civilian", "army", "navy", "airforce")}
     return out
 
 
@@ -1327,10 +1338,8 @@ def read_agency(block: dict) -> dict:
         if t.get("decryption") == "yes":
             one["selected"] = True
         ciphers.append(one)
-    offered = [op for op in _items((agency.get("recruitment") or {}).get("recruitable_operatives"))
-               if isinstance(op, dict)]
     pool = [{k: v for k, v in one.items() if k != "status"}
-            for one in read_operatives({"operative": offered})]
+            for one in read_operatives({"operative": on_offer(agency)})]
     captured = [{"country": c.get("country"), "intel": {k: round(_f(v), 1) for k, v in
                                                          (c.get("intel") or {}).items()}}
                 for c in _items(agency.get("captured")) if isinstance(c, dict)]

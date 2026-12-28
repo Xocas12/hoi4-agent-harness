@@ -843,6 +843,39 @@ for _alias in ALIASES:
 OFFER_LIMIT = 150
 
 
+#: ``LLMB|v5|act|tag=SOV|item=<id>[|target=EST]|ok=0|fail=<clause label>``: a press the guard stopped.
+_ACT_FAIL = re.compile(r"LLMB\|v5\|act\|tag=(?P<tag>\w+)\|item=(?P<item>[^|]+)"
+                       r"(?:\|target=(?P<target>[^|]+))?\|ok=0\|fail=(?P<fail>[\w.]+)")
+#: Characters of a failed clause's script in the note (the screen's tooltip is about this long).
+WHY_CHARS = 300
+
+
+@hooks.news
+def news(line: str, tag: str) -> str | None:
+    """A press the game's guard stopped, with the clause that did not hold, as the decision's
+    tooltip shows it to a person (#1214: V1-B's 29 Baltic ultimatums each came back as "political
+    power, or the order's own condition" while the game had logged category.visible)."""
+    if "|act|" not in line or "|ok=0|" not in line:
+        return None
+    m = _ACT_FAIL.search(line)
+    if m is None or m["tag"].upper() != str(tag).upper():
+        return None
+    ident, fail, target = m["item"], m["fail"], m["target"]
+    what = f"{ident}" + (f" on {target}" if target and not target.startswith("[") else "")
+    script = ""
+    cat = catalog_for()
+    item = cat.item(m["tag"].upper(), ident) if cat is not None else None
+    for clause in getattr(item, "guard", ()) or ():
+        if clause.label == fail:
+            script = clause.readable or clause.script
+            break
+    if script:
+        script = " ".join(str(script).split())
+        script = script if len(script) <= WHY_CHARS else script[:WHY_CHARS - 3] + "..."
+        return f"the game refused {what}: its {fail} condition does not hold ({script})"
+    return f"the game refused {what}: its {fail} condition does not hold"
+
+
 def offer_text(tag: str, cat=None) -> str:
     """The country's pressable items, for the press tool's description (empty without a playset)."""
     cat = cat if cat is not None else catalog_for()

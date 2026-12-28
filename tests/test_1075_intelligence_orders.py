@@ -576,6 +576,26 @@ def test_1075_the_cli_wires_the_route_only_when_it_may_post(tmp_path, monkeypatc
     assert built or any("the steering orders stand" in s for s in said)
 
 
+def test_1219_a_mod_whose_country_numbers_are_not_confirmed_keeps_the_steers(tmp_path, monkeypatch):
+    """#1198: with no country number there is neither an order nor a hold, so nothing is offered."""
+    from hoi4_harness import cli
+    from hoi4_harness.prodcmd import NotNow
+
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: pytest.fail("no hold"))
+    link = SimpleNamespace(channel=lambda: None)
+
+    def off(later):
+        def indexes():
+            raise NotNow("the country numbers are not confirmed", later=later)
+        return indexes
+    said, delivery = [], Delivery("GER", None, enabled=False, queue=False)
+    cli._intelligence_route("GER", delivery, link, tmp_path, off(False), None, True, said.append)
+    assert not delivery.command_routes and not espionage.ROUTED and "steering orders stand" in said[0]
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: None)      # no save yet: it passes
+    cli._intelligence_route("GER", delivery, link, tmp_path, off(True), None, True, said.append)
+    assert set(delivery.command_routes) == set(spycmd.ORDERS)
+
+
 def test_1075_the_view_gives_the_ids_the_orders_take(index):
     espionage.ROUTED.add("GER")
     out = espionage._overview(ctx(index), espionage.Picture(

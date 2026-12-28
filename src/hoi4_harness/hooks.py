@@ -221,6 +221,9 @@ class PlanOrder:
 
 
 VIEWS: dict[str, View] = {}
+#: Names a model reaches for that a view answers under another name (#1217: V1-B asked for
+#: "decisions" 13 times and "decision" 7, which the surfaces view shows).
+VIEW_ALIASES: dict[str, str] = {"decisions": "surfaces", "decision": "surfaces"}
 ORDERS: dict[str, PlanOrder] = {}
 NEWS: list[Callable[[str, str], str | None]] = []
 MOD_FILES: list[Callable[[object, str, dict, list], dict[str, str]]] = []

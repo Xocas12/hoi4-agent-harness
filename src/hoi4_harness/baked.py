@@ -2912,6 +2912,12 @@ class GameSight:
         self.tree_error: str | None = None
         #: The own-country read the log pass started because the watch is behind (#612).
         self._catching: threading.Thread | None = None
+        #: #1173: how many of those reads were made, and what the last one says of itself for
+        #: the responder's log. A catch-up read takes no save turn (it is the own side alone,
+        #: and what keeps the tree off an older save while the watch is busy), so its line
+        #: says whose turn it ran beside: a soak then shows how often that was another pass.
+        self.catch_ups = 0
+        self.caught_up: str | None = None
         #: Seconds of the parts of the last ``_after_save`` (#1173): the tree's rebuild, the
         #: views as files, the factions and names, the responder's own listeners.
         self.save_parts: dict[str, float] = {}
@@ -3184,9 +3190,40 @@ class GameSight:
             # Not the save the watch is parsing now, nor one still being written.
             if not stale and (mark == reading[:2] or time.time() - mark[1] < CATCH_UP_SETTLE_S):
                 return
+            beside, began = self._turn_holder(), time.monotonic()
             observer.refresh(state)
+            self._caught(path, observer, time.monotonic() - began,
+                         f"the own picture was {age} game days behind" if stale
+                         else "the watch was inside a pass", beside)
         except Exception as exc:  # noqa: BLE001 - the tree keeps the picture it has
             self.tree_error = f"catch-up: {_where(exc)}"
+
+    def _turn_holder(self) -> str:
+        """Whose save turn it is at this moment, as the end of the catch-up read's line; ''
+        for a responder that takes no turns."""
+        path = getattr(getattr(self.watch, "turn", None), "path", None)
+        if path is None:
+            return ""
+        try:
+            from .save_turn import holder
+
+            now = holder(path)
+        except Exception:  # noqa: BLE001 - the read is made whatever its line can say
+            return ""
+        if now is None:
+            return "; the save turn was nobody's"
+        return "; the save turn was " + ("its own" if now.pid == os.getpid() else f"{now.tag}'s")
+
+    def _caught(self, path: Path, observer, took: float, why: str, beside: str) -> None:
+        """The line of one catch-up read (#1173), for the responder's log (_tree_health)."""
+        try:
+            self.catch_ups += 1
+            date = getattr(observer.world, "date", None)
+            self.caught_up = (f"catch-up read {self.catch_ups}: {path.name}"
+                              + (f" (save of {date})" if date else "") +
+                              f" in {took:.1f} s, own side only, with no save turn ({why}){beside}")
+        except Exception:  # noqa: BLE001 - a line, nothing the read depends on
+            pass
 
     def read_now(self) -> bool:
         """Read the newest save now, in this thread."""

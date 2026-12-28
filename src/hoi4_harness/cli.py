@@ -1432,6 +1432,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                             game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
+        responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
@@ -2197,7 +2198,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
                         say) -> None:
     """The intelligence screens' orders by command (#1075) and the hold on the AI's spies (#1074),
     when their layouts may be posted; otherwise the agency stays with the AI and its steers."""
-    from . import espionage, live_routes, spycmd
+    from . import espionage, live_routes, prodcmd, spycmd
 
     command_routes = getattr(delivery, "command_routes", None)
     if not isinstance(command_routes, dict):
@@ -2213,6 +2214,13 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
             "the game's AI runs the agency and the steering orders stand, until they are confirmed "
             "or --command-route names intelligence-unproven")
         return
+    try:
+        indexes()
+    except prodcmd.NotNow as exc:
+        if not exc.later:       # a mod whose country numbers are not confirmed (#1198): no order, no hold
+            say(f"decisions: the intelligence commands post nothing in this game ({exc}): the "
+                "game's AI runs the agency and the steering orders stand")
+            return
     for name in spycmd.ORDERS:
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
@@ -2395,7 +2403,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
-                                   fresh_save=getattr(args, "fresh_save", None))
+                                   fresh_save=getattr(args, "fresh_save", None),
+                                   answer_ticks=args.answer_ticks)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -4327,6 +4336,11 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
                          help="how much the LLM countries say on their own (normal); replies to you "
                               "and lines at a war on your country or its fall are not affected")
+    play_ai.add_argument("--answer-ticks", dest="answer_ticks", choices=("uncertain", "game"),
+                         default="uncertain",
+                         help="the diplomacy window's yes and no marks for AI countries: a question "
+                              "mark, since an LLM country answers for itself (uncertain, the "
+                              "default), or the game's own guess (game)")
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true", default=True,
                          help="deliver orders into the running game through the live memory channel "
                               "(the default, #360)")
