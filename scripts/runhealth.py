@@ -7,7 +7,8 @@ whole and closed at once, and a half-written last line is left out.
 Per country: model calls, errors and timeouts (usage.jsonl, the turns that reached the model; the
 turns the responder marked failed in timeline.jsonl and chat.out are counted beside them), the
 longest stretch without a successful call, the last chat reply, the live channel, orders posted
-through it against orders acknowledged ok=1, and restarts.
+through it against orders acknowledged ok=1, restarts, and failures that keep repeating (#1199: the
+responder's failures.json, else the same error line many times in chat.out).
 """
 
 from __future__ import annotations
@@ -163,6 +164,34 @@ def order_lines(folder: Path, found: list[dict]) -> list[str]:
             + (", ".join(f"{k} {v}" for k, v in sorted(delivered.items())) or "none")] + cond
 
 
+#: The same error line this many times in chat.out is reported as a repeating failure (#1199), for
+#: runs from before failures.json.
+REPEAT_LINES = 20
+
+
+def failure_lines(folder: Path, chat_out: str) -> list[str]:
+    """Failures a responder swallowed again and again: its failures.json (#1199), and for an older
+    run the error lines chat.out repeats at least REPEAT_LINES times. [] when there are none."""
+    found: dict[str, int] = {}
+    try:
+        recorded = json.loads(text_of(folder / "failures.json") or "[]")
+    except ValueError:
+        recorded = []
+    for row in recorded if isinstance(recorded, list) else []:
+        if isinstance(row, dict) and int(row.get("count") or 0) >= 2:
+            found[f"{row.get('where')}: {row.get('error')}"] = int(row["count"])
+    said = Counter(line.strip() for line in chat_out.splitlines() if "Error" in line)
+    for line, n in said.items():
+        text = line.split(": ", 1)[1] if line.startswith("responder ") and ": " in line else line
+        if n >= REPEAT_LINES and not any(text.startswith(k) or k in text for k in found):
+            found[text] = n
+    if not found:
+        return []
+    out = [f"REPEATED FAILURES: {len(found)} kind(s), {sum(found.values())} time(s) in all"]
+    out += [f"  {n}x {text[:200]}" for text, n in sorted(found.items(), key=lambda kv: -kv[1])[:5]]
+    return out
+
+
 def country_report(session: Path, tag: str, dates: Dates, start: float, end: float) -> list[str]:
     folder = session / tag.lower()
     usage = [r for r in rows(folder / "usage.jsonl") if isinstance(r.get("ts"), (int, float))]
@@ -200,6 +229,7 @@ def country_report(session: Path, tag: str, dates: Dates, start: float, end: flo
                f"{max(0, starts - 1)}; the file keeps the last 20), play-ai lines about its "
                f"responder ending {len(said)}")
     out += [f"  {line}" for line in said[-3:]]
+    out += failure_lines(folder, chat_out)
     return out
 
 
