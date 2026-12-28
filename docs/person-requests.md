@@ -6,7 +6,8 @@ person's request for the LLM's country within a game hour, on its own reasons. T
 that answer AI countries (`diplomacy_steer`) are never set for a person, because the screen would
 print them ("has strategic reasons to accept", #1042).
 
-**Status: confirmed live** ([live-order-checks.md](live-order-checks.md)), except the person's own clicks.
+**Status:** TO FILL (requests, refuse and accept): the live proof ([live-order-checks.md](live-order-checks.md)). The person's own clicks are
+not part of it.
 It posts with `diplomacy=command` (the default profile) and the command DLL. Without them
 the chat is told not to promise anything about a person's request.
 

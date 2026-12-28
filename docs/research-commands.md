@@ -4,8 +4,8 @@
 `CSetResearchCommand`, the command a click in the research screen posts. Before it, an LLM country
 could only name a technology for the game's AI to take when a slot freed (`steer_research`).
 
-**The layout is `confirmed`**: read from hoi4.exe 1.20.2.1, checked by `cmdmap.check_layouts`, and its
-effect read back from a save ([live-order-checks.md](live-order-checks.md)). The order is offered with
+**The layout is `confirmed`**: read from hoi4.exe 1.20.2.1, checked by `cmdmap.check_layouts`, and marked so
+for the live check. TO FILL (research): the live proof ([live-order-checks.md](live-order-checks.md)). The order is offered with
 `research=command` (the default profile) and the command DLL.
 
 ## The order

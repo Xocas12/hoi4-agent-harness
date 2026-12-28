@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **157** | **49** | **3** | **37** | **67** | **1** |
 
-Of the exact rows, 31 are proven live, 16 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 21 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -97,7 +97,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| R1 | Pick a technology to research (and cancel one) | `CSetResearchCommand`, `CUnlockResearchCommand` | exact | live | research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand, #1089); steer_research (live) names the AI's next one | the AI never replaces a technology under way, it only fills empty slots (0x13a5bac); emptying a slot and paying experience for a technology (CUnlockResearchCommand) are not carried |
+| R1 | Pick a technology to research (and cancel one) | `CSetResearchCommand`, `CUnlockResearchCommand` | exact | static | research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand, #1089); steer_research (live) names the AI's next one | the AI never replaces a technology under way, it only fills empty slots (0x13a5bac); emptying a slot and paying experience for a technology (CUnlockResearchCommand) are not carried |
 | R2 | Choose between exclusive technologies | `CSetXORResearchCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetXORResearchCommand |
 | R3 | Take a grand doctrine | `NDoctrines::CUnlockGrandDoctrineCommand` | exact | static | doctrines=command: DoctrineRoute posts CUnlockGrandDoctrineCommand (unproven=doctrines); the mod's set_doctrine charges the base cost (no reductions: costlier) | - |
 | R4 | Take a subdoctrine | `NDoctrines::CUnlockSubDoctrineCommand` | exact | static | as R3, CUnlockSubDoctrineCommand | - |
@@ -139,7 +139,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 |---|---|---|---|---|---|---|
 | D1 | Improve relations | - | steer | offline | diplomacy_steer improve_relation | every send is CDiplomaticActionCommand (D-rows list it once, D3) |
 | D2 | Guarantee independence; revoke a guarantee | - | exact | live | diplomacy_act guarantee; revoke_guarantee (15 political power) | - |
-| D3 | Offer a non-aggression pact | `CDiplomaticActionCommand` | exact | live | diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact | - |
+| D3 | Offer a non-aggression pact | `CDiplomaticActionCommand` | exact | static | diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact | - |
 | D4 | Offer military access | - | exact | static | as D3, COfferMilitaryAccessAction (offer_military_access) | - |
 | D5 | Request military access, docking rights or air base access | - | steer | offline | set_ai_directive / diplomacy_steer where listed | - |
 | D6 | Invite into our faction | - | exact | static | as D3, COfferJoinFactionAction (offer_join_faction) | - |
@@ -160,7 +160,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D21 | Ask for or give control of a state | - | steer | offline | diplomacy_steer ask_for_state_control, give_state_control | - |
 | D22 | Raise our autonomy, reduce a subject's | `CPromoteAutonomyCommand`, `CRemoveAutonomyCommand` | steer | offline | diplomacy_steer increase_autonomy, reduce_autonomy | - |
 | D23 | Transfer spymaster or an agency head to an ally | - | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL |
-| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand` | exact | live | diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender | owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md); rig run pending |
+| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand` | exact | static | diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender | owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md); rig run pending |
 | D25 | Naval blockade (Battle for the Bosporus action) | - | steer | offline | naval_blockade (at launch, not live) | - |
 | D26 | Peace conference bids and turns | `CEndTurnPeaceConferenceCommand`, `CPassPeaceConferenceCommand`, `CDonePeaceConferenceCommand` | steer | live | peace_aims: the AI bids for the LLM's aims at the conference's price | - |
 | D27 | Offer or accept peace (surrender) | - | steer | offline | accept_surrender / refuse_surrender directives | - |
@@ -170,7 +170,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D31 | Faction programs, upgrades and research | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand`, `NFactions::CSetFactionUpgradeCommand`, `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | steer | offline | faction_initiative_priority program | - |
 | D32 | Faction theaters and the faction commander | `NFactions::CCreateFactionTheater`, `NFactions::CModifyFactionTheater`, `NFactions::CClearFactionTheater`, `NFactions::CFactionSetCommanderCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CCreateFactionTheater |
 | D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand |
-| D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | exact | live | diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute, #1028) | the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender |
+| D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | exact | static | diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute, #1028) | the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender |
 
 ## Trade and the market
 
@@ -282,7 +282,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| X1 | Start a special project in a facility | `CStartProjectCommand` | exact | live | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers | owner priority 1 |
+| X1 | Start a special project in a facility | `CStartProjectCommand` | exact | static | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers | owner priority 1 |
 | X2 | Attach or remove a scientist | `CAttachScientistCommand`, `CUnattachScientistCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand |
 | X3 | Stop a special project | `CStopProjectCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand |
 | X4 | Pick a prototype reward option | `CPrototypeRewardOptionCommand` | exact | offline | prefer_prototype_option: the reward can only come with the picked option when the game rolls it | not verified in a game |

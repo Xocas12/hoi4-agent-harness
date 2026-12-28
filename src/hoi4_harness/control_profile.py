@@ -288,7 +288,8 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-#: diplomacy, projects and research left it with the live run of docs/live-order-checks.md.
+#: diplomacy, projects and research are not in it; tests/test_1020_live_evidence.py fails until
+#: the live run that allows this is written down.
 UNPROVEN = ("events", "focus", "doctrines", "raids", "intelligence", "air", "navy")
 #: What ``unproven=`` still reads: a profile saved before a domain was confirmed names it, and
 #: must load (there it changes nothing).

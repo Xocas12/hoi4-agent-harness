@@ -292,8 +292,8 @@ page names for UI-only commands.
 
 ### Events and diplomacy through the command route (#502)
 
-`play-ai --command-dll [PATH] --command-route events,diplomacy`. **The diplomacy command is
-confirmed live** ([live-order-checks.md](live-order-checks.md)). The event command is only read from
+`play-ai --command-dll [PATH] --command-route events,diplomacy`. The diplomacy command
+needs no `unproven` word. TO FILL (requests, refuse and accept): the live proof ([live-order-checks.md](live-order-checks.md)). The event command is only read from
 the 1.20.2.1 executable: its layout is `static`, so `events` is wired and posts nothing, and
 `events-unproven` posts it as read, which is what rehearsal 10 does. Every reason a route
 stays on the mod route is logged (`events GER: command route not used: ...`).

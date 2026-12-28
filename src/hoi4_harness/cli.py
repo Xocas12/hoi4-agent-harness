@@ -1986,7 +1986,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     stays on it alone, with the reason logged, whenever the DLL is not in the game or a layout
     is not confirmed. The event layout is read from the executable and not yet posted, so
     ``events`` posts nothing until it is confirmed; ``events-unproven`` posts it as read (the
-    rehearsal's word). Diplomacy, projects and research are confirmed (docs/live-order-checks.md).
+    rehearsal's word). Diplomacy, projects and research need no such word.
     The ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
     from . import decisions, deskcmd, prodcmd
 

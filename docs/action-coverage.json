@@ -280,7 +280,7 @@
     "CUnlockResearchCommand"
    ],
    "grade": "exact",
-   "proof": "live",
+   "proof": "static",
    "route": "research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand, #1089); steer_research (live) names the AI's next one",
    "where": "researchcmd.py, tech_view.py",
    "tests": [
@@ -657,7 +657,7 @@
     "CDiplomaticActionCommand"
    ],
    "grade": "exact",
-   "proof": "live",
+   "proof": "static",
    "route": "diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact",
    "where": "deskcmd.py DiplomacyRoute",
    "tests": [
@@ -896,7 +896,7 @@
     "CIncomingDiplomaticActionActingCommand"
    ],
    "grade": "exact",
-   "proof": "live",
+   "proof": "static",
    "route": "diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
    "where": "person_requests.py, deskcmd.py, diplo_live.py",
    "tests": [
@@ -1039,7 +1039,7 @@
     "CSetAutoDiplomaticResponseCommand"
    ],
    "grade": "exact",
-   "proof": "live",
+   "proof": "static",
    "note": "the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender",
    "route": "diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute, #1028)",
    "where": "person_requests.py, deskcmd.py",
@@ -2048,7 +2048,7 @@
     "CStartProjectCommand"
    ],
    "grade": "exact",
-   "proof": "live",
+   "proof": "static",
    "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
