@@ -2378,7 +2378,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
-                                   fresh_save=getattr(args, "fresh_save", None))
+                                   fresh_save=getattr(args, "fresh_save", None),
+                                   # #1093: each country's start is read ahead while it plans
+                                   warmup=True)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")

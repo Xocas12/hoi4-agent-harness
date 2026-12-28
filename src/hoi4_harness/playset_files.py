@@ -46,6 +46,16 @@ _HASHES: dict[tuple, str] = {}
 _HASH_LOCK = threading.Lock()
 
 
+def remember_hash(game_dir: Path, mod_folders, value: str) -> None:
+    """Keep ``value``, which the caller has just got from :func:`_playset_hash` for these
+    folders, as their hash for the process, unless one is remembered already (#1093: the cache's
+    own stamp walks a playset afresh for every index, and :func:`playset_hash` then walked the
+    same tens of thousands of files once more). A remembered hash is never replaced."""
+    key = (str(Path(game_dir)), tuple(str(Path(f)) for f in mod_folders))
+    with _HASH_LOCK:
+        _HASHES.setdefault(key, value)
+
+
 def forget_hashes() -> None:
     """Drop the remembered hashes (a test that changes a mod's files in place)."""
     with _HASH_LOCK:

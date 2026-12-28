@@ -1973,7 +1973,7 @@ def with_goals(plan: dict, chosen: dict | None) -> dict:
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None, world: str | None = None,
               lookup=None, *, person: bool = True, start: str | None = None,
-              brief: str | None = None) -> tuple[dict, Compiled]:
+              brief: str | None = None, before_compile=None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
     progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes.
     ``person=False``: ``player`` is another LLM country, not a person, so a ``say`` to the
@@ -1981,7 +1981,8 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
 
     Without ``instructions`` the model first sets its own goals and path (set_goals, #467); the
     plan carries them. ``brief``: the person's brief (situation.py), read before the goals and
-    kept in the prompt."""
+    kept in the prompt. ``before_compile``: called once, after the model's plan has arrived and
+    before it is compiled (play-ai waits there for the country's read-ahead, #1093)."""
     watch = (player,) if person else ()
     playset_text.use(getattr(getattr(channel, "index", None), "playset", None))
     if not PLAYSET["names"] and PLAYSET["mod"] is None:
@@ -2001,6 +2002,8 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     plan = with_goals(ask_looking(client, tag, player, ask_text, instructions, sheet, lookup,
                                   person=person, start=start, brief=brief), chosen)
     last_answer["plan"] = plan
+    if before_compile is not None:
+        before_compile()
     compiled = compile_plan(plan, tag, channel, watch)
     for _ in range(retries):
         if not compiled.refused:
