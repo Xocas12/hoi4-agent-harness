@@ -348,7 +348,7 @@ def _pass_parts(sight) -> str:
     if not parts:
         return ""
     bits = []
-    taken = getattr(watch, "last_turn", None)
+    taken = getattr(watch, "pass_turn", None)   # this pass's own turn (not the watch's last ask)
     if taken is not None:
         bits.append(f"turn {taken.waited:.1f} s ({taken.how})")
     built = getattr(sight, "save_parts", None) or {}
@@ -4592,6 +4592,11 @@ class Responder:
             self._watch_screens_said = screens
             self._log(f"responder {self.tag}: world tree: the save's usual screens rendered by the "
                       f"watch in {screens:.1f} s ({len(getattr(watch, 'prewarmed', ()) or ())} screens)")
+        caught = getattr(self.sight, "caught_up", None)
+        if isinstance(caught, str) and caught != getattr(self, "_catch_up_said", None):
+            # #1173: a read made outside the save turns (baked.GameSight._read_newer)
+            self._catch_up_said = caught
+            self._log(f"responder {self.tag}: world tree: {caught}")
         errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
         for label, name in (("save watch", "error"), ("save listener", "listener_error")):
             found = getattr(watch, name, None)

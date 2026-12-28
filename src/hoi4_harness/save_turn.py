@@ -138,6 +138,9 @@ class Turn:
         self.pid = os.getpid() if pid is None else int(pid)
         #: The last answer ``take`` gave.
         self.last: Taken | None = None
+        #: Whether ``take`` is waiting behind another holder right now: it has looked, and the
+        #: turn was not free.
+        self.waiting = False
         self._fd: int | None = None             # the handle the lock is on, while the turn is held
         self._mine = ""
 
@@ -169,6 +172,8 @@ class Turn:
         except Exception as exc:  # noqa: BLE001 - without a turn the save is read as it always was
             out = Taken(False, self._clock() - began, f"no turn ({type(exc).__name__}: {exc})"[:200])
             self._say(out.how)
+        finally:
+            self.waiting = False
         self.last = out
         return out
 
@@ -199,6 +204,7 @@ class Turn:
                                else "after another country")
                     return Taken(True, waited, how, self._mine)
                 looks += 1
+                self.waiting = True
                 now = _read(fd)
                 if now is not None:
                     behind = now.tag
