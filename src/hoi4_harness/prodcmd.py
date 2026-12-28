@@ -17,8 +17,8 @@ writes while paused), not from an older one: the AI moves factories every day.
 The route leaves the lines alone, and says so in the order's text, when the mod's order is not in
 the game (refused, or only in the plan), the DLL is not in the game, a layout it needs is not
 confirmed for this build, the save cannot be read, or the target is a ship (dockyard lines are not
-proven). A new line is not opened when the playset replaces the country tags (the tag index is
-the place in common/country_tags) or the country has no design of its own. Causes that pass (no
+proven). A new line is not opened when the country's number is not known (country_index.py: a
+playset with its own country tags) or the country has no design of its own. Causes that pass (no
 game loaded yet, the mod's order still queued, no save written) keep the target for the next
 month's review.
 """
@@ -116,7 +116,7 @@ _TAG = re.compile(r"\s*([A-Z][A-Z0-9]{2})\s*=")
 def tag_indexes(game_dir: Path, mods=()) -> dict[str, int]:
     """Tag -> the index the engine knows a country by: its 1-based place in the install's
     common/country_tags files, read in name order. NotNow when a mod of the playset has
-    country tags of its own: the order is then the merged one, which is not worked out here."""
+    country tags of its own: country_index.py then takes the numbers from the running game's save."""
     for mod in mods:
         if any((Path(mod) / "common" / "country_tags").glob("*.txt")):
             raise NotNow(f"the playset's {Path(mod).name} changes the country tags")

@@ -1974,7 +1974,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
     ``events-unproven`` and ``diplomacy-unproven`` post them as read (the rehearsal's words).
     The ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
-    from . import decisions, deskcmd, prodcmd
+    from . import country_index, decisions, deskcmd, prodcmd
 
     asked = [k for k in _asked_routes(args) if k not in FRONT_ROUTES]
     if not asked:
@@ -2010,17 +2010,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         return decisions.routes_for(delivery.deliver)
     game_dir = Path(args.game_dir)
 
-    def indexes() -> dict[str, int]:
-        # Read when a line is to be opened, and refused when the playset cannot be read: the
-        # engine takes a new line for whatever country the index names.
-        from .playset_files import enabled_mod_dirs
-
-        try:
-            mods = [f for f in enabled_mod_dirs(user)[1] if f.is_dir()]
-        except Exception as exc:  # noqa: BLE001
-            raise prodcmd.NotNow(f"the playset could not be read ({type(exc).__name__}: {exc})") from exc
-        return prodcmd.tag_indexes(game_dir, mods)
-
+    indexes = country_index.for_session(game_dir, Path(user), link, log=say)
     autosave = Path(user) / "save games" / "autosave.hoi4"
     routes: dict = {}
     if "production" in built:
