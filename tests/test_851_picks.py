@@ -163,8 +163,8 @@ def test_851_the_install_writes_the_countrys_probe_and_it_passes_the_static_chec
     # a role whose conditions test the character itself has no probe, and says why
     assert "id=SWE_odd_one|" not in effect and "# SWE_odd_one: its conditions test the character" in effect
     # the item's own blocks are the limits the game runs
-    assert "else_if = { limit = { has_war_support > 0.5 } log" in effect
-    assert "else_if = { limit = { swe_has_academy = yes } log" in effect
+    assert "else_if = { limit = { has_war_support > 0.5 } set_temp_variable = { llmb_pk_t = 2 }" in effect
+    assert "else_if = { limit = { swe_has_academy = yes } set_temp_variable = { llmb_pk_t = 2 }" in effect
     on_actions = files[picks.on_actions_file("SWE")]
     assert "limit = { tag = SWE llm_bridge_is_harness = yes }" in on_actions
     assert "llmb_SWE_emit_picks = yes" in on_actions
@@ -172,8 +172,13 @@ def test_851_the_install_writes_the_countrys_probe_and_it_passes_the_static_chec
     mine = [m for m in checker.missing if "picks" in str(m[0])]
     assert mine == [], mine
     body = effect.split("llmb_SWE_emit_picks = {", 1)[1]
-    for word in ("activate_advisor", "add_ideas", "add_political_power", "country_event", "set_variable"):
+    for word in ("activate_advisor", "add_ideas", "add_political_power", "country_event"):
         assert word not in body, word
+    # #1211: the only state the probe keeps is its own (what each row last printed)
+    import re
+    kept = re.findall(r"\b(?:set|add_to|subtract_from|clear)_variable = \{ (\w+)", body)
+    assert kept and all(v.startswith("llmb_pk_") for v in kept), kept
+    assert all(f.startswith("llmb_pk_") for f in re.findall(r"_country_flag = (\w+)", body))
     assert picks.files(index, "not a tag", {}, []) == {}
 
 

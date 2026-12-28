@@ -160,10 +160,11 @@ class SpyRoute(_Route):
     _save = EventRoute._save
 
     def usable(self) -> bool:
-        """Every command of the route, and the hold, may be posted in this game."""
+        """The hold, a save and a mission may be posted in this game. An order whose own command
+        is not confirmed says so when it is given (:meth:`_recipe`)."""
         lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
         status = ((lay.get("ai_modules") or {}).get(WHAT) or {}).get("status")
-        return (all(self._usable(name) for name in (*COMMANDS, SAVE))
+        return (all(self._usable(name) for name in ("CSetOperativeMissionCommand", SAVE))
                 and (status == "confirmed" or (self.unproven and status == "static")))
 
     def reset(self) -> None:

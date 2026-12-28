@@ -359,8 +359,9 @@ def templates_view(ctx, ident):
                    if len(listed) > MAX_TEMPLATES else {}),
                 "note": "numbers are the designer's sums with the newest equipment you have, before "
                         "doctrines, research bonuses and spirits; id=<template name> for the "
-                        "detail. edit_template adds battalions or support companies for army "
-                        "experience; design_division_template makes a new template."}
+                        "detail. Templates change only through the plan written before "
+                        "launch: edit_template adds battalions or support companies for army "
+                        "experience, design_division_template makes a new template."}
     found = [t for t in templates if t.name.lower() == ident.strip().lower()]
     if not found:
         return {"error": f"no template {ident!r}",

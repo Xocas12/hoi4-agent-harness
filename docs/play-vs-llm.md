@@ -66,6 +66,7 @@ Useful extras:
 | `--model opus` | the model that writes the plan (`sonnet` by default; `haiku` is faster and weaker) |
 | `--chat-model sonnet` | the chat model (`haiku` by default; sonnet answers better and uses far more of the subscription: on 12-17 Sonnet chat sessions were $28 of a $30 night) |
 | `--talk quiet` / `--talk chatty` | how much the LLM says on its own (`normal` by default); see below |
+| `--answer-ticks game` | the diplomacy window's own yes and no marks. By default (`uncertain`, a box in the setup window) every AI country shows a question mark there and "They decide for themselves", since the game's mark is its AI's guess and an LLM answers for itself (#1232) |
 | `--new` | a new game: last time's chat, plans and history for this matchup are set aside (`<folder>.old-<time>`) and the LLM plans from the bookmark |
 | `--ai GER,SOV` | more than one LLM country |
 | `--no-live-channel` | revised plans wait for the next launch instead of going into the running game (the live channel is on by default, #360) |

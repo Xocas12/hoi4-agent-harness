@@ -465,7 +465,8 @@ class Session:
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
-                 fresh_save: str | None = None, warmup: bool = False):
+                 fresh_save: str | None = None, answer_ticks: str = "uncertain",
+                 warmup: bool = False):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: #1093: read each country's start ahead in its own process while its model plans
         #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
@@ -519,8 +520,10 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
-        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off with a person).
+        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off in every game, #1199).
         self.fresh_save = fresh_save
+        #: play-ai --answer-ticks (#1232): the diplomacy window's yes and no marks (answer_ticks.py).
+        self.answer_ticks = answer_ticks
         #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
         #: every responder as ``baked --control``. None: the responders resolve their own.
         self.control = control
@@ -722,6 +725,9 @@ class Session:
         from . import ai_allowed
 
         ai_allowed.restrict(self.mod_dir, self.ais, replace=True)
+        from . import answer_ticks
+
+        self.out(answer_ticks.install(self.mod_dir, self.answer_ticks))     # #1232
         entries, folders = enabled_mod_dirs(self.user_dir)
         self.mod_folders = [f for f in folders if f.is_dir()]
         if stale(self.mod_dir, self.user_dir):

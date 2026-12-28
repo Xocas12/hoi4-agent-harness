@@ -1425,8 +1425,15 @@ class WorldWatch:
         #: its own thread, and what it holds serves every look meanwhile. ``check`` called by
         #: anything else (the first read, a one-off reader) takes no turn.
         self.turn = None
-        #: save_turn.Taken of the last new save the watch thread asked the turn for.
+        #: save_turn.Taken of the last new save the watch thread asked the turn for; None when
+        #: the asking itself broke, and before the first.
         self.last_turn = None
+        #: The turn the last finished pass was read in, set with ``last_parts``: what the save
+        #: line says of that pass. None for a pass that took none (the first read, a watch
+        #: with nobody to take turns with). Not ``last_turn``: by the time the line is written
+        #: the watch may have asked for the next save's turn.
+        self.pass_turn = None
+        self._turn_now = None                   # the turn of the poll under way, for its pass
         #: Seconds of the parts of the last finished pass, in their order (#1173): the public
         #: parse, the sections, the own picture, the header, publishing it, the listeners.
         self.last_parts: dict[str, float] = {}
@@ -1597,7 +1604,8 @@ class WorldWatch:
                 if self.me else set())
         from . import hooks
         hooks.load()
-        plugin = hooks.VIEWS.get((view or "").lower())
+        key = (view or "").lower()
+        plugin = hooks.VIEWS.get(hooks.VIEW_ALIASES.get(key, key))
         if plugin is not None:
             try:
                 return plugin.fn(self._context(), ident)
@@ -1680,8 +1688,10 @@ class WorldWatch:
             return False
         return (str(path), stat.st_mtime, stat.st_size) != key and stat.st_mtime > key[1]
 
-    def check(self, settle_seconds: float = 5.0) -> bool:
-        """Read the newest save if it is new and the game has finished writing it."""
+    def check(self, settle_seconds: float = 5.0, *, read: bool = True) -> bool:
+        """Read the newest save if it is new and the game has finished writing it. With
+        ``read`` False a save that is there to read is left for the next call (the watch's
+        thread, in a poll that asked for no save turn: ``_take_turn``)."""
         try:
             date = _game_date(self.state() if self.state is not None else None)
         except Exception:  # noqa: BLE001 - without a live date every finished save is a candidate
@@ -1713,6 +1723,8 @@ class WorldWatch:
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
                 or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
             return False
+        if not read:
+            return False                        # #1173: there to read only now; the next poll asks
         try:
             return self._pass(path, mark, settle_seconds)
         finally:
@@ -1872,7 +1884,8 @@ class WorldWatch:
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
         lap("listeners")
-        # before last_pass: whoever sees the new pass finds its parts
+        # before last_pass: whoever sees the new pass finds its parts, and the turn it was read in
+        self.pass_turn = self._turn_now
         self.last_parts = {name: round(seconds, 2) for name, seconds in took.items()}
         self.last_pass = (str(world.date or "?"), time.time() - began)
         return True
@@ -1908,35 +1921,56 @@ class WorldWatch:
         self.polling = True
         try:
             while not self._stop.is_set():
-                taken = None
-                try:
-                    taken = self._take_turn()
-                    # stopped while it waited for its turn: a closing responder reads no save
-                    if not self._stop.is_set() and self.check():
-                        self.prewarm()
-                except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
-                    self.error = f"{type(exc).__name__}: {exc}"
-                finally:
-                    self._give_turn(taken)
+                self._poll()
                 self._stop.wait(self.poll)
         finally:
             self.polling = False
 
-    def _take_turn(self):
+    def _poll(self) -> None:
+        """One poll of the watch's thread: the save turn, the newest save if it is new, the
+        usual screens, and the turn given back whatever the pass did."""
+        taken = None
+        try:
+            read, taken = self._take_turn()
+            self._turn_now = taken
+            # stopped while it waited for its turn: a closing responder reads no save
+            if not self._stop.is_set():
+                if not read:
+                    self.check(read=False)      # what a poll does where no save is there to read
+                elif self.check():
+                    self.prewarm()
+        except Exception as exc:  # noqa: BLE001 - the watch must never take the chat down
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self._turn_now = None
+            self._give_turn(taken)
+
+    def _take_turn(self) -> tuple:
         """#1173: before the watch's thread reads a new save, its turn among the session's
         responders (save_turn.Turn), waited for here: this thread holds nothing meanwhile, so
-        the tick, the chat and the looks go on with the picture held. None when there is no
-        new save to read, or no turn to take. Which save is read is decided after the wait
-        (check): the newest one then."""
+        the tick, the chat and the looks go on with the picture held. Which save is read is
+        decided after the wait (check): the newest one then.
+
+        ``(read, taken)``: whether this poll may read a save, and the turn it took (None:
+        none was asked for, or the asking broke). Where the responders take turns, a save is
+        read only by a poll that asked for the turn. ``_due`` here and ``check`` after it each
+        look at the folder, and a save becomes one to read between two looks: the game
+        finished it five seconds ago by the second and not yet by the first. Every save
+        crosses that line once, so now and then one did between these two, and it was read
+        beside the others' with no turn asked for, under the turn of the save before it in
+        the log. Such a save now waits for the next poll, which asks."""
         turn = self.turn
-        if turn is None or self._due() is None:
-            return None
+        if turn is None:
+            return True, None                   # nobody to take turns with: read as it always was
+        if self._due() is None:
+            return False, None
         try:
             taken = turn.take(self._stop)
         except Exception:  # noqa: BLE001 - a courtesy: without it the save is read as before
-            return None
+            self.last_turn = None
+            return True, None
         self.last_turn = taken
-        return taken
+        return True, taken
 
     def _give_turn(self, taken) -> None:
         if taken is None or self.turn is None:

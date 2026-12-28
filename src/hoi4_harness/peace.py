@@ -722,17 +722,23 @@ def live_cells(aim: dict, index) -> tuple[int, list[int]]:
     return head, cells
 
 
-def live_args(args: dict, index) -> dict:
+def live_args(args: dict, index, tag: str | None = None) -> dict:
     """A ``peace_aims`` order's arguments as the op's (``head``, ``c1``..``c7``), for
     ``mb_ops.normalise_order``. Already-translated arguments pass through. ``mb_ops.OpError``
-    names what is wrong: the order's own refusal, or more aims than one post carries."""
+    names what is wrong: the order's own refusal, or more aims than one post carries. ``tag``:
+    the ordering country. The game has no branch for a country aim at itself, and would
+    acknowledge one (#1191)."""
     from .mb_ops import NOT_LIVE_ITEM, OpError
 
     names = {"head", *(f"c{i}" for i in range(1, CELLS + 1))}
     if isinstance(args, dict) and set(args) == names:
         return dict(args)
     try:
-        head, cells = live_cells(aims(args, "", index), index)
+        aim = aims(args, "", index)
+        for key in (*COUNTRY_AIMS, "drop_countries"):
+            if tag and tag.upper() in aim[key]:
+                raise hooks.OrderError(f"{key}: {tag.upper()} is your own country")
+        head, cells = live_cells(aim, index)
     except hooks.OrderError as exc:
         # marked not live, so Delivery reports it refused (ok false), not "goes into the plan"
         raise OpError(f"{ORDER} as given is {NOT_LIVE_ITEM}: {exc}") from None
