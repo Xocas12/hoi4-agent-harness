@@ -420,6 +420,7 @@ def test_1233_the_rig_probe_leaves_a_debt_the_next_process_pays_once(game, tmp_p
     monkeypatch.setattr(cmdchannel, "connect", lambda *a, **k: game)
     monkeypatch.setattr(prodcmd, "tag_indexes", lambda *a: {"GER": 5})
     monkeypatch.setattr(identifiers.IdentifierIndex, "build", lambda *a, **k: index())
+    monkeypatch.setattr(identifiers.Playset, "from_paths", lambda *a, **k: None)
     monkeypatch.setattr(R, "LiveLink", lambda *a, **k: SimpleNamespace(
         start=lambda: SimpleNamespace(session=None, stop=lambda: None)))
     monkeypatch.setattr(templatecmd, "charger", lambda delivery, tag: game.charge)
