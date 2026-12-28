@@ -384,8 +384,9 @@ static int class_byte(void) {
 #endif
 }
 
-/* Validate a built command, then post it or destroy it, and write its ack. */
-static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEGER t0,
+/* Validate a built command, then post it or destroy it, and write its ack. Whether the session
+ * took it. */
+static int check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEGER t0,
                            LARGE_INTEGER f, int paused, int speed, const char *extra) {
     LARGE_INTEGER t1;
     int path;
@@ -396,7 +397,7 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
         llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
              "|speed=%d%s", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
              (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra);
-        return;
+        return 0;
     }
     /* The session owns the command from here: it frees a dropped one itself. */
     uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
@@ -404,6 +405,7 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
     llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|check=%s|lax=%d|us=%lld|paused=%d"
          "|speed=%d%s", r->seq, r->ctor_rva, ok, CHECK_NAME[path], class_byte(),
          (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra);
+    return ok;
 }
 
 typedef void *(*ctor_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -1370,26 +1372,104 @@ static uint8_t *own_template(const uint8_t *country, uint64_t handle) {
     return NULL;
 }
 
+/* The running game's country with this tag index, or NULL. */
+static const uint8_t *template_country(const template_msg_t *m, int32_t *tag) {
+    const uint8_t *game = *(uint8_t **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) return NULL;
+    garray_t countries; memcpy(&countries, game + G_COUNTRIES, sizeof countries);
+    if (!countries.data || countries.count <= m->country || countries.count > 0xffff
+        || countries.cap < countries.count) return NULL;
+    *tag = m->country;
+    const uint8_t *country = ((uint8_t *(*)(int32_t *))RVA(m->fn[TF_COUNTRY].rva))(tag);
+    int32_t of;
+    if (!country || country != ((uint8_t **)countries.data)[m->country]) return NULL;
+    memcpy(&of, country + C_TAG, 4);
+    return of == m->country ? country : NULL;
+}
+/* The country's army experience in hundred-thousandths of a point, or -1. */
+static int64_t template_xp(const template_msg_t *m, int32_t *tag) {
+    const uint8_t *xp = ((const uint8_t *(*)(int32_t *))RVA(m->fn[TF_EXPERIENCE].rva))(tag);
+    if (!xp) return -1;
+    int64_t have; memcpy(&have, xp + X_ARMY, 8);        /* 1/32768 of a point */
+    return have < 0 || have > (1ll << 40) ? -1 : have * 100000 / 32768;
+}
+/* How many of the country's templates have the message's new name and design (the base only, for
+ * an edit), and the handle of the last one. */
+static int template_done(const template_msg_t *m, const uint8_t *country, const uint8_t *const *unit,
+                         uint64_t *handle) {
+    garray_t list; memcpy(&list, country + C_TEMPLATES, sizeof list);
+    if (!list.data || list.count < 0 || list.cap < list.count || list.count > 100000) return 0;
+    int n = 0;
+    for (int32_t i = 0; i < list.count; i++) {
+        const uint8_t *t = ((uint8_t **)list.data)[i];
+        uint64_t h, len;
+        if (!t) continue;
+        memcpy(&h, t + T_HANDLE, 8);
+        if ((m->flags & TPL_EDIT) && h != m->base) continue;
+        if (*(void *const *)(t + T_DATA) != RVA(m->data_vtable)) continue;
+        const char *is = data_name(t + T_DATA, &len);
+        if (!is || len != strlen(m->now_name) || memcmp(is, m->now_name, len) != 0
+            || !grids_hold(t + T_DATA, m, unit, 1)) continue;
+        n++; *handle = h;
+    }
+    return n;
+}
+
+/* The template command that was posted last, until the game has run it: what the harness still has
+ * to collect of the price is known only from what the game took. Looked at once a frame on the
+ * game's main thread: the experience is read just before and just after the change shows, so what
+ * else moves it hardly comes between. */
+#define TPL_WAIT_MS 60000
+static struct {
+    int on, before;
+    template_msg_t m;
+    const uint8_t *unit[TPL_NAMES];
+    const void *game;
+    int64_t xp, full, asked;
+    ULONGLONG since;
+} g_tw;
+
+static void template_watch(void) {
+    if (!g_tw.on || check_path() != CHECK_WRAPPER) return;
+    const char *why = NULL;
+    int32_t tag;
+    uint64_t handle = 0;
+    const uint8_t *country = NULL;
+    int64_t xp = -1;
+    if (*(void **)RVA(LLMB_GAME_GLOBAL_RVA) != g_tw.game) why = "another game";
+    else if (!(country = template_country(&g_tw.m, &tag))) why = "no such country";
+    else if ((xp = template_xp(&g_tw.m, &tag)) < 0) why = "the country's experience cannot be read";
+    if (!why && template_done(&g_tw.m, country, g_tw.unit, &handle) > g_tw.before) {
+        g_tw.on = 0;
+        llmb_log("LLMB|v5|dll|applied|seq=%u|taken=%lld|full=%lld|asked=%lld|type=%u|id=%u", g_tw.m.seq,
+                 (long long)(g_tw.xp - xp), (long long)g_tw.full, (long long)g_tw.asked,
+                 (uint32_t)handle, (uint32_t)(handle >> 32));
+        return;
+    }
+    if (!why && GetTickCount64() - g_tw.since > TPL_WAIT_MS) why = "the change did not show in time";
+    if (why) {
+        g_tw.on = 0;
+        llmb_log("LLMB|v5|dll|unapplied|seq=%u|%s", g_tw.m.seq, why);
+        return;
+    }
+    g_tw.xp = xp;
+}
+
 /* The command for a template message, or NULL with *why. *full and *asked: the designer's price and
  * what the game will take from this country (hundred-thousandths of a point of experience): an
  * AI-run country is asked NAI.DIVISION_TEMPLATE_XP_COST_FACTOR of the price, so a country
  * that cannot pay the full one is refused here, and the harness collects the rest. */
 static void *build_template(const template_msg_t *m, const char **why, int64_t *full, int64_t *asked) {
     const char *name[TPL_NAMES];
+    if (g_tw.on) { *why = "the last template change is still on its way"; return NULL; }
     if ((*why = template_msg_bad(m, name)) != NULL) return NULL;
     if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
     if ((*why = template_fns_bad(m)) != NULL) return NULL;
 #define TFN(i) RVA(m->fn[i].rva)
-    const uint8_t *game = *(uint8_t **)RVA(LLMB_GAME_GLOBAL_RVA);
-    if (!game) { *why = "no game yet"; return NULL; }
-    garray_t countries; memcpy(&countries, game + G_COUNTRIES, sizeof countries);
-    if (!countries.data || countries.count <= m->country || countries.count > 0xffff
-        || countries.cap < countries.count) { *why = "no such country"; return NULL; }
-    int32_t tag = m->country;
-    const uint8_t *country = ((uint8_t *(*)(int32_t *))TFN(TF_COUNTRY))(&tag);
-    int32_t of;
-    if (!country || country != ((uint8_t **)countries.data)[m->country]
-        || (memcpy(&of, country + C_TAG, 4), of != m->country)) { *why = "no such country"; return NULL; }
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) { *why = "no game yet"; return NULL; }
+    int32_t tag, of;
+    const uint8_t *country = template_country(m, &tag);
+    if (!country) { *why = "no such country"; return NULL; }
 
     void *table = *(void **)RVA(m->unit_table);
     if (!table) { *why = "no unit types yet"; return NULL; }
@@ -1428,12 +1508,16 @@ static void *build_template(const template_msg_t *m, const char **why, int64_t *
      * says has no destructor to trust, and is left. */
     if (*(void **)work != RVA(m->data_vtable)) { *why = "the copy is not a template"; return NULL; }
     void *obj = NULL;
+    uint64_t handle;
     int changed = 0, fits = 1;
     for (uint32_t i = 0; i < m->cells; i++) {
         const tpl_cell_t *c = &m->cell[i];
         const grid_t *g = (const grid_t *)(work + D_GRID + c->grid * D_GRID_STEP);
         changed |= c->was != c->now;
         if (c->now && (!grid_sane(g) || c->x >= g->w || c->y >= g->h)) fits = 0;
+    }
+    if ((m->flags & TPL_EDIT) && !changed && strcmp(m->was_name, m->now_name) == 0) {
+        *why = "nothing changes"; goto done;
     }
     if (!fits) { *why = "the design does not fit the game's grid"; goto done; }
     if (changed) {
@@ -1469,12 +1553,9 @@ static void *build_template(const template_msg_t *m, const char **why, int64_t *
     }
     ((void *(*)(int64_t *, int64_t, int32_t *))TFN(TF_AI_COST))(asked, *full, &tag);
     if (*full < 0 || *asked < 0 || *full > 100000000000ll) { *why = "the price makes no sense"; goto done; }
-    const uint8_t *xp = ((const uint8_t *(*)(int32_t *))TFN(TF_EXPERIENCE))(&tag);
-    if (!xp) { *why = "the country's experience cannot be read"; goto done; }
-    int64_t have; memcpy(&have, xp + X_ARMY, 8);        /* 1/32768 of a point */
-    if (have < 0 || have > (1ll << 40) || have * 100000 / 32768 < *full) {
-        *why = "not enough army experience"; goto done;
-    }
+    const int64_t have = template_xp(m, &tag);
+    if (have < 0) { *why = "the country's experience cannot be read"; goto done; }
+    if (have < *full) { *why = "not enough army experience"; goto done; }
     obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(m->size);
     if (!obj) { *why = "operator_new null"; goto done; }
     memset(obj, 0, m->size);
@@ -1485,6 +1566,13 @@ static void *build_template(const template_msg_t *m, const char **why, int64_t *
         obj = NULL; *why = "the constructor made another command";
     } else if (!(m->flags & TPL_EDIT)) {
         ((uint8_t *)obj)[0x28 + D_LOCKED] = 0;          /* as the designer's duplicate does */
+    }
+    if (obj) {                                          /* for template_watch, once it is posted */
+        g_tw.m = *m; g_tw.xp = have; g_tw.full = *full; g_tw.asked = *asked;
+        memset(g_tw.unit, 0, sizeof g_tw.unit);
+        memcpy(g_tw.unit, unit, m->names * sizeof unit[0]);
+        g_tw.game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+        g_tw.before = template_done(m, country, unit, &handle);
     }
 done:
     (*(dtor_t **)work)[0](work, 1);
@@ -1506,7 +1594,8 @@ static void post_template(const template_msg_t *m) {
     recipe3_t r; memset(&r, 0, sizeof r);
     r.seq = m->seq; r.ctor_rva = m->fn[TF_CTOR].rva;
     char extra[64]; snprintf(extra, sizeof extra, "|full=%lld|asked=%lld", (long long)full, (long long)asked);
-    check_and_post(&r, obj, sink, t0, f, clock_paused(), clock_speed(), extra);
+    g_tw.on = check_and_post(&r, obj, sink, t0, f, clock_paused(), clock_speed(), extra);
+    g_tw.since = GetTickCount64();
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */
@@ -1567,6 +1656,7 @@ static void drain_queue(void) {
 
 static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
     if (InterlockedExchange(&g_ready, 1) == 0) llmb_log("LLMB|v5|dll|present|first frame");
+    template_watch();
     drain_queue();
     return g_present_orig(swap, sync, flags);
 }

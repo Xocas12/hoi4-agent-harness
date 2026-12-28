@@ -798,6 +798,8 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_actions(img, data, name, lay, opnew)
         elif lay.get("mode") == "raid":
             out += _check_raid(img, name, lay, cls, text, tva)
+        elif lay.get("mode") == "template":
+            out += _check_template(img, name, lay, cls, text, tva)
         for obj in lay.get("objects") or () if lay.get("mode") == "factory" else ():
             out += _check_object(img, name, obj, cls, text, tva)
     for what, mod in sorted((layouts.get("ai_modules") or {}).items()):
@@ -974,6 +976,52 @@ def _check_raid(img: Image, name: str, lay: dict, cls: dict, text: bytes, tva: i
                       ("source_province_slot", res.get("source_province_slot"))):
         if slot not in (0, 1):
             out.append(f"{name}: {key} {slot!r} is not one of the province getter's two slots")
+    return out
+
+
+def _table_before(text: bytes, tva: int, lookup: int, table: int) -> bool:
+    """Whether some code loads ``table`` (``mov rcx, [rip+table]``) shortly before it calls
+    ``lookup``."""
+    for m in re.finditer(rb"\xe8(....)", text, re.S):
+        if tva + m.end() + struct.unpack("<i", m.group(1))[0] != lookup:
+            continue
+        lo = max(0, m.start() - 60)
+        for g in re.finditer(rb"\x48\x8b\x0d(....)", text[lo:m.start()], re.S):
+            if tva + lo + g.end() + struct.unpack("<i", g.group(1))[0] == table:
+                return True
+    return False
+
+
+def _check_template(img: Image, name: str, lay: dict, cls: dict, text: bytes, tva: int) -> list[str]:
+    """A ``template`` layout (#1233): the vtables are the command's and CDivisionTemplateData's;
+    every function starts with the layout's bytes; the constructor copies the design with
+    ``copy``; the three cell setters each run ``recompute``; and the image loads the unit table
+    before it calls the lookup."""
+    from .cmdchannel import TEMPLATE_FNS
+
+    out: list[str] = []
+    if int(lay["vtable_rva"], 16) != cls["vtable"]:
+        out.append(f"{name}: vtable_rva {lay['vtable_rva']} is not the class's ({cls['vtable']:#x})")
+    want = class_vtable(img.data, ".?AVCDivisionTemplateData@@")
+    if int(lay["data_vtable_rva"], 16) != want:
+        out.append(f"{name}: data_vtable_rva {lay['data_vtable_rva']} is not CDivisionTemplateData's "
+                   f"({want and hex(want)})")
+    fns = lay.get("functions") or {}
+    rva = {k: int((fns.get(k) or {}).get("rva", "0x0"), 16) for k in TEMPLATE_FNS}
+    for key in TEMPLATE_FNS:
+        o = img.off(rva[key])
+        sig = bytes.fromhex((fns.get(key) or {}).get("sig", ""))
+        if o is None or len(sig) != 8 or img.data[o:o + 8] != sig:
+            out.append(f"{name}: {key} {rva[key]:#x} does not start with the layout's bytes")
+    if rva["ctor"] != int(lay["ctor_rva"], 16):
+        out.append(f"{name}: functions.ctor is not ctor_rva")
+    if rva["copy"] not in _calls(img, rva["ctor"]):
+        out.append(f"{name}: the constructor does not call copy {rva['copy']:#x}")
+    for key in ("set_line", "set_support", "set_regimental"):
+        if rva["recompute"] not in _calls(img, rva[key]):
+            out.append(f"{name}: {key} does not call recompute {rva['recompute']:#x}")
+    if not _table_before(text, tva, rva["unit_find"], int(lay["unit_table_rva"], 16)):
+        out.append(f"{name}: nothing looks a unit up in unit_table_rva {lay['unit_table_rva']}")
     return out
 
 

@@ -204,6 +204,66 @@ class Recipe:
                             *kinds, *vals, self.blob.ljust(BLOB_BYTES, b"\0"))
 
 
+#: struct template_msg_t in llmb_cmd.c (#1233): a whole division template for the designer's two save
+#: commands, a message of its own (v5). Head; the 15 functions the DLL calls, each with its first
+#: bytes; the counts; the base's name and the new one; the cells; the unit types' names.
+_RECIPE5 = struct.Struct("<4Ii3IQ" + "I8s" * 15 + "2HI64s64s800s1024s4x")
+RECIPE5_BYTES = _RECIPE5.size
+RECIPE5_MAGIC = 0x354D4C4C         # "LLM5"
+TPL_EDIT = 1
+TPL_CELLS, TPL_NAMES, TPL_TEXT, TPL_NAME = 160, 40, 1024, 64
+#: The functions of a template layout, in the DLL's order (enum TF_*); the last is ``ctor_rva``.
+TEMPLATE_FNS = ("copy", "new", "set_line", "set_support", "set_regimental", "recompute", "modifiable",
+                "unit_find", "symbol", "assign", "cost", "ai_cost", "country", "experience", "ctor")
+#: A template's three grids, as a cell names them.
+GRIDS = ("regiments", "support", "regimental_support")
+
+
+@dataclass(frozen=True)
+class TemplateRecipe:
+    """A template command (#1233). ``cells``: ``(grid, x, y, was, now)`` with unit type ids or
+    None; every cell the base has must be there, or the DLL refuses the message as out of date.
+    ``base``: the template's ``(type, id)``, None for a design from nothing."""
+    size: int
+    country: int
+    now_name: str
+    cells: tuple
+    fns: tuple                      # ((rva, 8 bytes), ...) in TEMPLATE_FNS' order
+    vtables: tuple                  # the command's, the template data's, the unit table's global
+    base: tuple | None = None
+    was_name: str = ""
+    edit: bool = False
+    name: str = field(default="", compare=False)
+    flags = 0
+    wire = 5
+
+    def __post_init__(self):
+        if self.edit and self.base is None:
+            raise ValueError("an edit names the template it changes")
+        for text in (self.was_name, self.now_name):
+            if len(text.encode("utf-8")) >= TPL_NAME or "\0" in text:
+                raise ValueError(f"a template name is at most {TPL_NAME - 1} bytes")
+        if not self.now_name:
+            raise ValueError("a template has a name")
+        if len(self.cells) > TPL_CELLS or len({c[:3] for c in self.cells}) != len(self.cells):
+            raise ValueError("too many template cells, or one given twice")
+
+    def pack(self, seq: int = 0) -> bytes:
+        names = sorted({u for c in self.cells for u in c[3:] if u})
+        text = b"".join(n.encode("ascii") + b"\0" for n in names)
+        if len(names) > TPL_NAMES or len(text) > TPL_TEXT or not all(map(_NAME.match, names)):
+            raise ValueError("the template's unit types do not fit a recipe")
+        at = {n: i for i, n in enumerate(names, 1)}
+        cells = b"".join(struct.pack("<5B", GRIDS.index(g), x, y, at.get(was, 0), at.get(now, 0))
+                         for g, x, y, was, now in self.cells)
+        kind, ident = self.base or (0, 0)
+        fns = [v for rva, sig in self.fns for v in (rva, sig)]
+        return _RECIPE5.pack(RECIPE5_MAGIC, seq, TPL_EDIT if self.edit else 0, self.size, self.country,
+                             *self.vtables, kind | ident << 32, *fns, len(self.cells), len(names),
+                             len(text), self.was_name.encode("utf-8"), self.now_name.encode("utf-8"),
+                             cells, text)
+
+
 LAYOUTS = Path(__file__).resolve().parent / "data" / "cmd_layouts.json"
 
 
@@ -273,6 +333,8 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
         return _named_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "raid":
         return _raid_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "template":
+        return _template_recipe(name, cmd, values)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -307,6 +369,24 @@ def _whole(name: str, values: dict, key: str, low: int = 0) -> int:
     if not low <= n <= 0x7FFFFFFF:
         raise ValueError(f"{name}: {key} {n} is out of range")
     return n
+
+
+def _template_recipe(name: str, cmd: dict, values: dict) -> TemplateRecipe:
+    """``"mode": "template"`` (#1233): ``country`` (a tag index), ``now_name``, ``cells``, and for a
+    change or a copy ``base`` (the save's ``(type, id)``) and ``was_name``."""
+    fns = [(int(f["rva"], 16), bytes.fromhex(f["sig"])) for f in
+           (cmd["functions"][k] for k in TEMPLATE_FNS)]
+    if any(len(sig) != 8 for _rva, sig in fns) or fns[-1][0] != int(cmd["ctor_rva"], 16):
+        raise ValueError(f"{name}: the layout's functions are not whole")
+    base = values.get("base")
+    if base is not None and not (len(base) == 2 and all(0 < int(v) < 1 << 32 for v in base)):
+        raise ValueError(f"{name}: {base!r} is not a template's id")
+    return TemplateRecipe(int(cmd["size"]), _whole(name, values, "country", 1), str(values["now_name"]),
+                          tuple(tuple(c) for c in values["cells"]), tuple(fns),
+                          tuple(int(cmd[k], 16) for k in ("vtable_rva", "data_vtable_rva",
+                                                          "unit_table_rva")),
+                          None if base is None else tuple(int(v) for v in base),
+                          str(values.get("was_name") or ""), bool(cmd["edit"]))
 
 
 def _event_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
@@ -530,6 +610,39 @@ class Ack:
     #: country's modules were held back since the game started. None on any other ack.
     held: int | None = None
     skipped: int | None = None
+    #: A template command's price (#1233), in hundred-thousandths of a point of army experience:
+    #: the designer's, and what the game asks of this country. None on any other ack.
+    full: int | None = None
+    asked: int | None = None
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What became of a posted template command (#1233, llmb_cmd.c template_watch): the game ran it
+    (``ok``) and the country's army experience fell by ``taken`` meanwhile, or the DLL stopped
+    waiting (``why``). ``handle``: the template's ``(type, id)``."""
+    seq: int
+    ok: bool
+    taken: int = 0
+    full: int = 0
+    asked: int = 0
+    handle: tuple = (0, 0)
+    why: str = ""
+
+
+def parse_applied(line: str) -> Applied | None:
+    """An Applied from a DLL log line; None for any other line."""
+    parts = line.strip().split("|")
+    if len(parts) < 6 or parts[:3] != ["LLMB", "v5", "dll"] or parts[3] not in ("applied", "unapplied"):
+        return None
+    kv = dict(p.split("=", 1) for p in parts[4:] if "=" in p)
+    try:
+        if parts[3] == "unapplied":
+            return Applied(int(kv["seq"]), False, why=parts[-1])
+        return Applied(int(kv["seq"]), True, int(kv["taken"]), int(kv["full"]), int(kv["asked"]),
+                       (int(kv["type"]), int(kv["id"])))
+    except (KeyError, ValueError):
+        return None
 
 
 def parse_ack(line: str) -> Ack | None:
@@ -558,7 +671,8 @@ def parse_ack(line: str) -> Ack | None:
                speed=None if speed is None or speed < 0 else speed, line=line.strip(),
                check=check if check in VALIDATION_PATHS else "",
                lax=None if lax is None or lax < 0 else lax,
-               held=num("hold"), skipped=num("skipped"))
+               held=num("hold"), skipped=num("skipped"),
+               full=num("full"), asked=num("asked"))
 
 
 #: How the DLL asks a command whether it is valid (#542).
@@ -773,6 +887,8 @@ class CommandChannel:
     gate: object = field(default=None, repr=False, compare=False)
     #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
     _late: set[int] = field(default_factory=set)
+    #: seq -> what became of a posted template command (#1233), until it is asked for.
+    _applied: dict[int, Applied] = field(default_factory=dict, repr=False, compare=False)
     #: #681: a command whose ack did not come in time is still queued in the DLL (it drains its
     #: queue on the next frame). The same command (its packed bytes, seq 0) -> (seq, when):
     #: posting it again first asks ``late(seq)``.
@@ -836,6 +952,11 @@ class CommandChannel:
                 ack = parse_ack(line)
                 if ack is not None:
                     self._seen[ack.seq] = ack
+                done = parse_applied(line)
+                if done is not None:
+                    self._applied[done.seq] = done
+                    for old in list(self._applied)[:-ACKS_KEPT]:
+                        del self._applied[old]
             del self._acks[:-ACKS_KEPT]
             for seq in list(self._seen)[:-ACKS_KEPT]:      # other processes' acks, never asked for
                 if seq not in self._late:
@@ -895,6 +1016,12 @@ class CommandChannel:
                 self._late.discard(seq)
         return ack
 
+    def applied(self, seq: int) -> Applied | None:
+        """What became of the template command ``seq``, once the DLL has said (#1233)."""
+        self.deliver()
+        with self._lock:
+            return self._applied.pop(seq, None)
+
     def forget(self, seq: int) -> None:
         with self._lock:
             self._late.discard(seq)
@@ -918,6 +1045,9 @@ class CommandChannel:
 # Exercised only in the rig (live probes P2/P3). It reuses memchannel's gate: a PID must be a live
 # ``game`` row in a pids.json, and the save must be text and non-ironman, before anything is
 # injected. The channel logic above is what the offline tests cover.
+
+_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|")
+
 
 class DllLog:
     """The DLL's log, read from where it ended when this object was made: the DLL appends, so a
@@ -947,7 +1077,7 @@ class DllLog:
         mine = f" (pid {self.pid})" if self.pid is not None else ""
         for line in lines:
             line = line.strip()
-            for n in (3, 4):
+            for n in (3, 4, 5):
                 if f"llmb_cmd recipe v{n}{mine}" in line:
                     v3 = max(v3, n)
             if not self._mine(line):
@@ -1007,7 +1137,8 @@ class DllLog:
         return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
     def acks(self) -> list[str]:
-        """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
+        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|`` and ``|dll|unapplied|``
+        lines since the last call."""
         if not self.path.exists():
             return []
         with open(self.path, "rb") as fh:
@@ -1016,7 +1147,7 @@ class DllLog:
         end = chunk.rfind(b"\n") + 1                     # a half-written last line waits
         self.pos += end
         text = chunk[:end].decode("utf-8", errors="replace")
-        return [ln.strip() for ln in text.splitlines() if "|dll|ack|" in ln or "|dll|refused|" in ln]
+        return [ln.strip() for ln in text.splitlines() if any(w in ln for w in _ACK_LINES)]
 
 
 class WindowsTransport:
