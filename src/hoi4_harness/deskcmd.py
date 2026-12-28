@@ -1275,7 +1275,8 @@ class AirNavyRoute(_Route):
                 ack = self._send(channel, plan)
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
                 follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
-                out.append(f"{claim.what}: undone by the AI ({claim.undone} of {anc.MAX_UNDONE}), "
+                out.append(f"{claim.what}: undone by {claim.by or 'the game'} ({claim.undone} of "
+                           f"{anc.MAX_UNDONE}), "
                            + ("posted again" if ok else "could not be posted again") + follow)
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")

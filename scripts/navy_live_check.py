@@ -217,12 +217,43 @@ def vanilla(s: Session) -> None:
                              action="disband", wing=36))
     s.step("refuse_disband", refused(s, "wing_order", lambda: sorted(s.world().wings),
                                      action="disband", wing=999999))
-    def kept():
-        s.wait(10)
-        t = tf(s, 585)
-        return True, (f"10 days on ({s.date}): TF 585 mission {t.mission} regions {t.regions} "
-                      f"home {t.home}; wing 40 x{wing(s, 40).planes}")
-    s.trial("kept_10_days", kept)
+    def held_10_days():
+        """Part two of the air and navy pass (#1235): the orders still hold 10 game days on, or
+        each change is explained by repair or fuel. Each day records who changed what on the
+        units the run ordered; nothing is posted here, so a change is the game's. Mission,
+        engagement and repair moving together is the military minister's naval AI (0x114be50,
+        under CAIMilitaryMinister slots 13 and 14); a task force that only moves is the engine's
+        repair or refuel. Expected to fail for navy while the game's AI is not held."""
+        def snap():
+            w = s.world()
+            out = {f"tf {i}": (t.mission, tuple(t.regions), t.engagement, t.repair, t.location)
+                   for i, t in w.task_forces.items() if i in (585, 590, 599)}
+            out.update({f"wing {i}": (x.mission, x.region, x.base, x.period)
+                        for i, x in w.wings.items() if i in (28, 40)})
+            return out
+        last, lines, ai = snap(), [], 0
+        for _day in range(10):
+            s.wait(1)
+            now = snap()
+            for unit, was in last.items():
+                cur = now.get(unit)
+                if cur == was:
+                    continue
+                if cur is None:
+                    who = "gone"
+                elif unit.startswith("tf") and cur[4] != was[4] and cur[:4] == was[:4]:
+                    who = "moved only (engine: repair or refuel, or a move under way)"
+                elif unit.startswith("tf") and cur[0] != was[0] and cur[2:4] != was[2:4]:
+                    who = "game AI (mission, engagement and repair together)"
+                    ai += 1
+                else:
+                    who = "game AI or engine, not told apart"
+                    ai += 1
+                lines.append(f"{s.date} {unit}: {was} -> {cur} [{who}]")
+            last = now
+        says = "; ".join(lines) or f"nothing changed in 10 days ({s.date})"
+        return ai == 0, says
+    s.step("held_10_days", held_10_days)
 
 
 PLANS = {"vanilla": vanilla}

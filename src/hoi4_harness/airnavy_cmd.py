@@ -455,6 +455,22 @@ class Claim:
     posted_hour: int | None
     undone: int = 0
     held: bool | None = None
+    by: str = ""
+
+
+def undone_by(w: World, c: Claim, together: int) -> str:
+    """Who most likely moved a claim back (#1235). Nothing the harness posts changes it, so it is
+    the game: the military minister's AI (CAIMilitaryMinister, hourly and daily) resets a task
+    force's mission, engagement and repair together; a task force in port with only its mission
+    changed may also have been sent there by the engine to repair or refuel, as a person's is."""
+    if c.kind == "wing":
+        return "the game's air AI"
+    t = w.task_forces.get(c.id)
+    if together > 1:
+        return "the game's naval AI (several of its settings changed at once)"
+    if t is not None and t.location in (t.home, None):
+        return "the game's naval AI, or the engine sending it to port to repair or refuel"
+    return "the game's naval AI"
 
 
 class Standing:
@@ -492,6 +508,10 @@ class Standing:
         """The claims to post again now (their undo counted); drops the ones that do not hold."""
         due: list[Claim] = []
         with self.lock:
+            moved: dict[tuple[str, int], int] = {}
+            for c in self.claims.values():
+                if shows(w, c.kind, c.id, c.check) is False:
+                    moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
             for key, c in list(self.claims.items()):
                 got = shows(w, c.kind, c.id, c.check)
                 if got is None:
@@ -511,10 +531,11 @@ class Standing:
                     continue                    # at most once per AI planning cycle
                 c.undone += 1
                 c.held = False
+                c.by = undone_by(w, c, moved.get((c.kind, c.id), 0))
                 if c.undone >= MAX_UNDONE:
                     del self.claims[key]
                     self.notes.append(
-                        f"your order does not hold: {c.what}. The game's AI moved "
+                        f"your order does not hold: {c.what}. {c.by[0].upper()}{c.by[1:]} moved "
                         f"{c.kind.replace('_', ' ')} {c.id} back {c.undone} times; it is no longer "
                         "posted again. Steer the AI instead (air_mission, naval_mission_priority) "
                         "or give another order")
@@ -526,7 +547,8 @@ class Standing:
     def text(self) -> list[str]:
         with self.lock:
             return [f"{c.what}: " + ("holding" if c.held else "not shown yet" if c.held is None
-                                     else f"undone by the AI {c.undone} time(s), posted again")
+                                     else f"undone by {c.by or 'the game'} {c.undone} time(s), "
+                                     "posted again")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:

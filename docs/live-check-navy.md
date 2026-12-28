@@ -63,7 +63,7 @@ task forces 590, 593 and 596, so those regions are known to be valid for GER.
 | rebase_then_cancel | `wing_order` rebase wing 28 to base 141, then cancel_rebase | wing 28 still at base 13 two days later |
 | disband | `wing_order` disband, wing 36 | wing 36 gone within a day |
 | refuse_disband | `wing_order` disband, wing 999999 | refused, wings unchanged |
-| kept_10_days (note only) | none | TF 585's mission, regions and home ten days on: does GER's AI undo them? |
+| held_10_days (part two) | none | each game day for 10 days, who changed what on TF 585, 590, 599 and wings 28, 40: passes only when nothing the game's AI did undid an order (a move alone, repair or fuel, is the engine's). Expected to FAIL for navy while the AI is not held: record it as that, not as a pass |
 
 P1b history matters for two steps:
 
@@ -92,6 +92,11 @@ country's units.
 
 Each layout whose steps pass turns `confirmed` in `data/cmd_layouts.json`, with this run's
 evidence. A layout whose step fails stays `static`, with the failure written into its evidence.
+
+The pass for air and navy has two parts: the order took effect (the steps above), and it
+still held 10 days on or each change is explained by repair or fuel (held_10_days). The second
+part is expected to fail for navy until the game's AI is kept off the LLM's fleets; it is
+recorded as a fail with who changed what, not as a pass.
 
 The draft PR flips all eight with the evidence "TO FILL", and
 `tests/test_1235_navy_evidence.py` fails for each one until the text says what the later save
