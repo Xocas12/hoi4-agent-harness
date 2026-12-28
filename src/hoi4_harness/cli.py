@@ -1428,6 +1428,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                             game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
+        responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
