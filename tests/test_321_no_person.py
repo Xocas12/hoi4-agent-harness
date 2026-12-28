@@ -85,7 +85,7 @@ def test_321_baked_no_person_passes_no_person_to_the_plan_and_the_tree(tmp_path,
 
     def make_plan(client, channel, tag, player, **kw):
         seen["plan"] = {"player": player, **kw}
-        return {"rules": []}, SimpleNamespace(rules=[], refused=[])
+        return {"rules": []}, SimpleNamespace(rules=[], refused=[], waiting=[])
 
     monkeypatch.setattr(baked, "make_plan", make_plan)
     monkeypatch.setattr(baked, "install", lambda *a: [])
