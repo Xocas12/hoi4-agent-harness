@@ -1139,8 +1139,14 @@ class AirNavyRoute(_Route):
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
+        values = dict(plan.values)
+        if any(f.get("name") == "country" for f in self._layout(plan.command).get("fields", ())) \
+                and "country" not in values:
+            # CDeleteAirWingCommand carries the owner's country index (#1235: it was never passed,
+            # so every disband failed in recipe_for before reaching the game)
+            values["country"] = self.indexes()[self.tag]
         recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
-                                       class_tests=True, **plan.values)
+                                       class_tests=True, **values)
         try:
             return channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
