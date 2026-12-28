@@ -3,9 +3,10 @@
 What a player does on the intelligence agency and operations screens (La Resistance), as commands
 inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as a file.
 
-**Everything here is `static`**: read from the disassembly, checked against the image by
-`cmdmap.check_layouts`, and not posted. A layout becomes `confirmed` in `cmd_layouts.json` only
-when a rig run has posted it and a later save shows the effect.
+Read from the disassembly and checked against the image by `cmdmap.check_layouts`. The commands
+the orders below use, and the hold, are `confirmed`: the P8 rig run (`scripts/spy_live_check.py`)
+posted them and later saves showed the effect. Still `static`, and so not posted: becoming spy
+master, the immediate upgrade, auto launch and repeat after the start, and the equipment priority.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |
@@ -38,8 +39,8 @@ An operative, a recruit on offer and a running operation are handles `{type, id}
 
 ## The orders (#1075, #1076)
 
-At `intelligence=command`, with the command DLL and `--command-route intelligence-unproven` until
-the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
+At `intelligence=command` (the commander profile's default) with the command DLL (`spycmd.py`,
+`spy_plan.py`):
 
 | Order | Command |
 | --- | --- |

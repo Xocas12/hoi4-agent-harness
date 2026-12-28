@@ -1862,7 +1862,7 @@
     "CIntelligenceAgencyCancelCreationCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "without the command route the AI founds it; steer_intelligence factories weighs its spending",
    "route": "run_agency found, cancel_founding (intelligence=command)",
    "where": "spycmd.py",
@@ -1880,7 +1880,7 @@
     "CIntelligenceAgencyCancelUpgradeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1912,7 +1912,7 @@
     "CSetOperativeMissionCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "set_operative_mission (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1935,7 +1935,7 @@
     "CSetCountryOperationsPriorityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
@@ -1952,7 +1952,7 @@
     "CActivateActiveDecryptionBonuses"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_decryption (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1968,7 +1968,7 @@
     "CDismissOperativeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "by the command only: no script effect does it",
    "route": "dismiss_operative (intelligence=command)",
    "where": "spycmd.py",
