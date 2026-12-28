@@ -390,7 +390,7 @@ def test_1075_the_agency_is_founded_by_order(tmp_path, index):
     ("run_agency", dict(action="queue_upgrade", upgrade="nope"), "no agency upgrade 'nope'"),
     ("run_agency", dict(action="unqueue_upgrade", upgrade="upgrade_passive_defense"), "is not queued"),
     ("run_agency", dict(action="cancel_upgrade"), "is not under way"),
-    ("run_agency", dict(action="become_spy_master"), "needs 3 agency upgrades and you have 1"),
+    ("run_agency", dict(action="become_spy_master"), "needs 3 different agency upgrades and you have 1"),
     ("hire_operative", dict(operative=999), "999 is not on offer (on offer: 200 Dora, 201 Emil)"),
     ("dismiss_operative", dict(operative=102), "Clara is captured"),
     ("set_operative_mission", dict(operatives=[300], mission="none"), "300 is not an operative of yours"),
