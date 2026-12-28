@@ -1644,12 +1644,13 @@ def _fresh_save_args(parser) -> None:
     from . import fresh_save
 
     parser.add_argument("--fresh-save", dest="fresh_save", choices=fresh_save.MODES, default=None,
-                        help="with a person playing: ask the game for a save when the LLM is about "
-                             "to decide on one more than a game week old (on_demand), also once a "
-                             "game week (weekly), or never (off, the default). The person's own "
-                             "autosave is put back; the harness keeps its copy as "
-                             f"{fresh_save.KEEP_NAME}. Nobody playing: on demand. At most one save a "
-                             "game week")
+                        help="ask the game for a save when the LLM is about to decide on one more "
+                             "than a game week old (on_demand), also once a game week (weekly), or "
+                             "never (off, the default in every game, a person playing or not, until "
+                             "the cost of a save is measured, #1199). At most one save a game week "
+                             "for the whole session, none while a save a week old or newer is on "
+                             "disk. A person's own autosave is put back; the harness keeps its copy "
+                             f"as {fresh_save.KEEP_NAME}")
 
 
 def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sight, say):
@@ -1679,6 +1680,7 @@ def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sigh
     return fresh_save.FreshSave(Path(user) / "save games" / "autosave.hoi4", post=post,
                                 mode=getattr(args, "fresh_save", None) or "off",
                                 person=person is not None, reading=reading, log=say,
+                                tag=getattr(args, "tag", "") or "",
                                 shared=link.pid_files[0].parent / "fresh_save.date")
 
 

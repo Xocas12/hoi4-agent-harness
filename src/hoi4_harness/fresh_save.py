@@ -5,17 +5,25 @@ writes once a game month at most (its shortest autosave interval). This asks the
 save (``CAutosave`` through the command DLL; no key, no menu) when a decision is due and the
 newest save is older than a game week.
 
-The limits (the coordinator's ruling, 2026-12-28):
+The limits:
 
-* **Nobody playing** (every country is the game's AI or an LLM): asked on demand, at the start
-  of a planning turn, when the newest save is more than ``WEEK_DAYS`` game days behind.
-* **A person playing**: the setting ``fresh_save`` decides: ``off`` (the default: never),
-  ``on_demand`` (as above) or ``weekly`` (also on a new game day once the save is a week old).
-  ``CAutosave`` writes ``autosave.hoi4``, the person's own autosave: it is copied aside first and
-  put back, byte for byte, once the harness has taken its copy (``KEEP_NAME``, one file, reused),
-  unless the game wrote another autosave in between, which then stays.
-* At most one save per ``WEEK_DAYS`` game days, and never while the last one is still being
-  written or read (``reading()``).
+* **Off by default, in every game** (#1199): the setting ``fresh_save`` decides, with a person
+  playing or not: ``off`` (never), ``on_demand`` (at the start of a planning turn, when the
+  newest save is more than ``WEEK_DAYS`` game days behind) or ``weekly`` (also on a new game day
+  once the save is a week old). Until #1199 nobody-playing games were ``on_demand`` whatever the
+  setting said, but no save was ever asked for (the responder's call failed every time). The
+  default stays off until the rig has measured what a save costs (P6): every save the game
+  writes is read by every responder, the largest slowdown of the V1-B game.
+* **One save per session per ``WEEK_DAYS`` game days**, whoever asks: the responders of a game
+  share one file next to its pid file (``shared``) and decide under one lock, so two LLM
+  countries never both ask in the same week. None is asked for while the newest save in the
+  folder, whatever wrote it (the game's own autosave, another harness save), is a week old or
+  less, nor while the last one is still being written or read (``reading()``).
+* ``CAutosave`` writes ``autosave.hoi4``, a person's own autosave: through ``save_guard`` it is
+  copied aside first and put back, byte for byte, once the harness has taken its copy
+  (``KEEP_NAME``, one file, reused), unless the game wrote another autosave in between.
+* Every save asked for is logged with the country and the game date (``fresh save: GER asked
+  ...``), so a soak shows how many it adds.
 
 A save freezes the game for a moment (rig measurement: scripts/measure_save_freeze.py).
 """
@@ -28,11 +36,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from . import lockfile
 from .save_guard import KEEP_NAME
 
 MODES = ("off", "on_demand", "weekly")
 WEEK_DAYS = 7
 WAIT_S = 90.0
+#: Seconds a responder waits for the session's decision lock before it lets this turn go by.
+DECIDE_WAIT_S = 2.0
 
 
 def _days(a: str, b: str) -> int | None:
@@ -57,6 +68,20 @@ def _stamp(path: Path):
     return st.st_mtime_ns, st.st_size
 
 
+def newest_save(folder: Path) -> Path | None:
+    """The newest ``.hoi4`` in ``folder`` by the time it was written, or None."""
+    found = []
+    try:
+        for path in Path(folder).glob("*.hoi4"):
+            try:
+                found.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue                  # replaced this instant
+    except OSError:
+        return None
+    return max(found)[1] if found else None
+
+
 def file_date(path: Path | None) -> str:
     """The in-game date in a text save's header, ``YYYY-MM-DD``; "" when it has none."""
     import re
@@ -77,7 +102,7 @@ class FreshSave:
     returns False when it could not); ``reading()`` is True while a save is being read."""
 
     def __init__(self, autosave: Path, *, post: Callable[[], object], mode: str = "off",
-                 person: bool = False, keep_dir: Path | None = None,
+                 person: bool = False, keep_dir: Path | None = None, tag: str = "",
                  reading: Callable[[], bool] | None = None, log: Callable[[str], None] | None = None,
                  shared: Path | None = None,
                  wait_s: float = WAIT_S, clock: Callable[[], float] = time.monotonic,
@@ -86,6 +111,7 @@ class FreshSave:
             raise ValueError(f"fresh_save is one of {', '.join(MODES)}, not {mode!r}")
         self.autosave = Path(autosave)
         self.post, self.mode, self.person = post, mode, bool(person)
+        self.tag = tag.upper()
         self.keep = Path(keep_dir or self.autosave.parent) / KEEP_NAME
         self.reading = reading or (lambda: False)
         self._log = log or (lambda text: None)
@@ -101,14 +127,18 @@ class FreshSave:
 
     @property
     def effective(self) -> str:
-        """``on_demand`` when nobody plays; the setting when a person does."""
-        return self.mode if self.person else "on_demand"
+        """The setting, with a person playing or not (#1199: off by default in every game)."""
+        return self.mode
+
+    def newest_date(self) -> str:
+        """The game date of the newest save in the autosave's folder ("" when none can be read)."""
+        return file_date(newest_save(self.autosave.parent))
 
     def due(self, save_date: str, game_date: str, *, demand: bool) -> str:
         """Why no save is asked for now, or "" when one is due."""
         mode = self.effective
         if mode == "off":
-            return "the fresh_save setting is off while a person plays"
+            return "the fresh_save setting is off"
         if not demand and mode != "weekly":
             return "on demand only: no decision is due"
         if self.busy:
@@ -126,11 +156,26 @@ class FreshSave:
     def maybe(self, save_date: str, game_date: str, *, demand: bool, wait: bool = False) -> bool:
         """Ask for a save if one is due (on a thread unless ``wait``). True when one was started."""
         with self._lock:
-            why = self.due(save_date, game_date, demand=demand)
-            if why:
-                return False
-            self.busy, self.asked_on = True, game_date[:10]
-            self._share(game_date[:10])
+            if self.due(save_date, game_date, demand=demand):
+                return False                      # the cheap answer, before the session's lock
+            held = (lockfile.acquire(Path(str(self.shared) + ".lock"), DECIDE_WAIT_S)
+                    if self.shared is not None else None)
+            if self.shared is not None and held is None:
+                return False                      # another responder is deciding: it may ask
+            try:
+                # again under the session's lock: another country may have asked meanwhile
+                why = self.due(save_date, game_date, demand=demand)
+                if why:
+                    return False
+                self.busy, self.asked_on = True, game_date[:10]
+                self._share(game_date[:10])
+            finally:
+                if held is not None:
+                    held.release()
+        age = _days(save_date, game_date)
+        self._log(f"fresh save: {self.tag or 'a responder'} asked for a save on {game_date[:10]} "
+                  f"({'on demand' if demand else 'weekly'}; the newest save is "
+                  + (f"{age} game days old)" if age is not None else "of no readable date)"))
         if wait:
             self._run()
         else:
@@ -160,9 +205,10 @@ class FreshSave:
     def _run(self) -> None:
         try:
             got = self.request()
-            self._log(f"fresh save: {'written' if got else 'not written'}")
+            self._log(f"fresh save: {self.tag or 'a responder'}'s save "
+                      + (f"written ({got.name})" if got else "not written"))
         except Exception as exc:  # noqa: BLE001 - a save that did not come leaves the old one
-            self._log(f"fresh save: {type(exc).__name__}: {exc}")
+            self._log(f"fresh save: {self.tag or 'a responder'}'s save: {type(exc).__name__}: {exc}")
         finally:
             self.busy = False
 

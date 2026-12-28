@@ -120,6 +120,10 @@ QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet
 QUICK_QUIET_FIELD = ", \"quiet_days\": <0-60, only if they asked for quiet or lifted it>"
 QUICK_QUIET = " In your JSON answer that is the quiet_days field; leave it out otherwise."
 
+#: The same swallowed failure this many times and the responder warns once and only counts it
+#: from then on, in FAILURES_FILE in its run folder (#1199).
+REPEAT_WARN = 3
+FAILURES_FILE = "failures.json"
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
 #: what a person sees from another player who is typing (#338).
@@ -1841,17 +1845,44 @@ class Responder:
         if fresh is None or fresh.effective == "off" or (not demand and fresh.effective != "weekly"):
             return False
         try:
-            from .fresh_save import file_date
-
             now = self._now_date() or self._date() or ""
             if not demand:
                 if not now or now[:10] == getattr(self, "_fresh_day", ""):
                     return False                     # weekly: looked at once a game day
                 self._fresh_day = now[:10]
-            return fresh.maybe(file_date(self._save()), now, demand=demand)
+            # the newest save in the saves folder, whatever wrote it (#1199: this called a
+            # LiveLink method the Responder does not have, and failed every time)
+            return fresh.maybe(fresh.newest_date(), now, demand=demand)
         except Exception as exc:  # noqa: BLE001 - a save not asked for leaves the old one
-            self._log(f"responder {self.tag}: fresh save: {type(exc).__name__}: {exc}")
+            self._swallowed("fresh save", exc)
             return False
+
+    def _swallowed(self, where: str, exc: BaseException) -> None:
+        """Log an exception a helper swallows. The same one (where, type, text) is logged its first
+        ``REPEAT_WARN - 1`` times, then one WARNING says it keeps failing and it is only counted:
+        in ``failures.json`` in the run folder, which runhealth reports (#1199: one failed 636
+        times in V1-B and nobody saw it)."""
+        text = f"{where}: {type(exc).__name__}: {exc}"
+        counts = self.__dict__.setdefault("_failures", {})
+        row = counts.setdefault(text, {"where": where, "error": f"{type(exc).__name__}: {exc}",
+                                       "count": 0, "first": time.time()})
+        row["count"] += 1
+        row["last"] = time.time()
+        row["date"] = getattr(self, "_log_date_seen", None) or self._date()
+        if row["count"] < REPEAT_WARN:
+            self._log(f"responder {self.tag}: {text}")
+        elif row["count"] == REPEAT_WARN:
+            self._log(f"responder {self.tag}: WARNING: {text} has now failed {REPEAT_WARN} times "
+                      f"the same way; it is not logged again, only counted in failures.json "
+                      f"(scripts/runhealth.py shows it)")
+        try:
+            path = Path(self.run_dir) / FAILURES_FILE
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(sorted(counts.values(), key=lambda r: -r["count"]), indent=1),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+        except (OSError, TypeError, AttributeError):
+            pass
 
     def _order_date(self) -> str | None:
         """The game date an order went live (#516): the log's newest stamp, else the tick's."""

@@ -66,10 +66,12 @@ def table(total, by_section) -> list[str]:
 
 
 def fresh_line(total) -> str:
-    """What the --fresh-save setting buys (#1082): the save-read rows held back only by the
-    save's age count as covered when it is on (or unattended), partial at a person's default."""
-    return (f"Covered with fresh saves on: {total['covered'] + total['save_age']} of {total['items']}. "
-            f"Covered at the defaults (a person playing, --fresh-save off): {total['covered']}. "
+    """What the --fresh-save setting would buy (#1082): the save-read rows held back only by the
+    save's age count as covered when it is on, partial at the default (off in every game, #1199).
+    Unproven live: the fresh save never ran in a real game before #1199."""
+    return (f"Covered with fresh saves on: {total['covered'] + total['save_age']} of {total['items']} "
+            f"(depends on #1199, unproven live). "
+            f"Covered at the defaults (--fresh-save off): {total['covered']}. "
             f"Rows held back only by the save's age: {total['save_age']}.")
 
 
