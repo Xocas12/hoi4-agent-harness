@@ -1243,6 +1243,9 @@ class Responder:
         self.live_rules = live_rules.LiveRules(
             self.tag, self.run_dir, fire=self._fire_rule, probe=self._probe_cond,
             plan_off=self._plan_off, items=items, log=self._log)
+        from . import picks
+
+        self.live_rules.seat_free = lambda slot, tag=self.tag: picks.seat_free(tag, slot)
         self.delivery.listeners.append(self._on_live_result)
         self.delivery.probe_listeners.append(self._on_probe)
         if self.perception is not None:
@@ -1539,8 +1542,24 @@ class Responder:
         rule (the planning turn reads it); an order refused twice in a row for the same reason is
         held (out of the rule and the live copy, no longer posted) and the model is told. Returns
         the orders still to be tried."""
+        from .picks import seat_of
+
         retry = []
         for order in orders:
+            slot = seat_of(why) if order.get("name") == "hire_advisor" else None
+            if slot:
+                # #1261: a full slot is not a reason that two tries settle. The rule waits for a
+                # seat (live_rules.wait_seat) and the model hears once who holds the slot.
+                waits = f"waits for a free seat in {slot}, not sent until one frees up"
+                plan_readback.note_refused(rule, order, why, date, waits=waits)
+                live_rules = getattr(self, "live_rules", None)
+                if live_rules is not None:
+                    live_rules.wait_seat(str(rid), slot)
+                args = ", ".join(f"{k}={v}" for k, v in (order.get("arguments") or {}).items())
+                facts.append(f"rule {rid}: {order.get('name')}({args}) was refused: {why}; it "
+                             f"{waits}, or until you change the rule")
+                retry.append(order)
+                continue
             if plan_readback.note_refused(rule, order, why, date):
                 live_rules = getattr(self, "live_rules", None)
                 if live_rules is not None:
