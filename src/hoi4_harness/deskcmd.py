@@ -1135,13 +1135,15 @@ class AirNavyRoute(_Route):
         return lay["commands"].get(name) or {}
 
     def _allowed(self, name: str) -> bool:
-        """A layout is posted when it is confirmed, or static with its domain opted in as
-        unproven (#1248: by its own status, not a hand-kept list of domains; the tools offered
-        and the prompt read the same)."""
+        """A layout is posted when its domain is opted in as unproven, or when the layout is
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same;
+        #1248: the tools offered read this too)."""
+        from .control_profile import UNPROVEN
         lay = self._layout(name)
-        if lay.get("domain") in self.unproven_domains:
+        domain = lay.get("domain")
+        if domain in self.unproven_domains:
             return lay.get("status") in ("confirmed", "static")
-        return lay.get("status") == "confirmed"
+        return lay.get("status") == "confirmed" and domain not in UNPROVEN
 
     def _actions(self, kind: str) -> dict[str, bool]:
         """``{action: can be posted}`` for ``wing_order`` or ``fleet_order`` in this game."""

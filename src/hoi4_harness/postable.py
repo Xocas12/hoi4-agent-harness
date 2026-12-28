@@ -51,9 +51,14 @@ class _Probe:
 
 
 def _air_navy(domain: str, unproven: bool, lay: dict) -> bool:
-    """Air and navy go per action: the domain posts when one action's command may."""
+    """Air and navy go per action: the domain posts when one action's command may, by
+    AirNavyRoute._allowed's rule (a confirmed layout waits while its domain is in
+    control_profile.UNPROVEN, unless unproven= opts it in)."""
     from .airnavy_cmd import ACTION_COMMANDS
+    from .control_profile import UNPROVEN
 
+    if not unproven and domain in UNPROVEN:
+        return False
     commands = lay.get("commands") or {}
     return any(layout_ok(c, unproven, lay) for c in set(ACTION_COMMANDS.values())
                if c and (commands.get(c) or {}).get("domain") == domain)

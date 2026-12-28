@@ -122,12 +122,13 @@ regions, change back.
 static and `unproven=air` / `unproven=navy` is not given, nothing is posted and the steering
 orders stay the LLM's means.
 
-Each action posts by its own layout's status (#1248): a confirmed layout posts at the default
-profile, a static one only with `unproven=air` / `unproven=navy`. The tool offers only the
+Each action posts by its own layout's status (#1248): a confirmed layout once its domain has
+left `control_profile.UNPROVEN` (the gate PR takes it out with the layout flips), a confirmed or
+static one with `unproven=air` / `unproven=navy`. The tool offers only the
 actions that can post (`airnavy_cmd.ACTION_COMMANDS`, `AirNavyRoute.offers` and `withheld`);
 the others are taken out of the action list and named in the description with the reason, and
 a kind with nothing but `release` left is not offered at all. Flipping a layout to confirmed in
-`cmd_layouts.json` brings its action back with no other edit, and the role table's "not
+`cmd_layouts.json` (with the domain out of `UNPROVEN`) brings its action back with no other edit, and the role table's "not
 confirmed yet" follows the same status (`postable.domain_posts`).
 
 - `wing_order`: action `mission` (wings, mission), `region` (wings, region), `rebase` (wing,

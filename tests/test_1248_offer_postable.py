@@ -60,21 +60,32 @@ def test_1248_every_action_names_its_command_and_each_command_has_a_layout():
             assert lay[command]["domain"] == ("air" if kind == "wing_order" else "navy")
 
 
-def test_1248_a_confirmed_layout_posts_at_the_default_profile():
+def test_1248_at_the_default_profile_no_wing_or_fleet_order_posts_or_is_offered():
+    # air and navy are in control_profile.UNPROVEN until their gate PR (#1239) lifts them
+    r = airnavy(navy())
+    assert not r._allowed("CNavalMissionSetTypeCommand")
+    assert not r._allowed("CStratAirSetMissionCommand")
+    assert not r.offers("fleet_order") and not r.offers("wing_order")
+
+
+@pytest.fixture
+def lifted(monkeypatch):
+    """As after the gate PR takes air and navy out of UNPROVEN."""
+    monkeypatch.setattr(control_profile, "UNPROVEN", tuple(
+        d for d in control_profile.UNPROVEN if d not in ("air", "navy")))
+
+
+def test_1248_fleet_order_offers_only_the_actions_whose_layouts_can_post(lifted):
     r = airnavy(navy())
     assert r._allowed("CNavalMissionSetTypeCommand")
     assert not r._allowed("CNavalMissionAddRegionCommand")
-
-
-def test_1248_fleet_order_offers_only_the_actions_whose_layouts_can_post():
-    r = airnavy(navy())
     assert r.offers("fleet_order")
     held = r.withheld("fleet_order")["action"]
     assert set(held) == {"add_region", "remove_region", "set_regions", "home_base", "move"}
     assert "CNavalMissionMoveCommand" in held["move"]
 
 
-def test_1248_a_kind_with_only_release_left_is_not_offered():
+def test_1248_a_kind_with_only_release_left_is_not_offered(lifted):
     r = airnavy(navy(CNavalMissionSetTypeCommand="static", CSetNavyEngagementCommand="static",
                      CNavyRepairModeCommand="static"))
     assert not r.offers("fleet_order")
@@ -85,7 +96,7 @@ def test_1248_unproven_navy_still_offers_every_action():
     assert r.offers("fleet_order") and r.withheld("fleet_order") == {}
 
 
-def test_1248_a_domain_not_at_command_offers_nothing():
+def test_1248_a_domain_not_at_command_offers_nothing(lifted):
     r = airnavy(navy(), domains=("air",))
     assert not r.offers("fleet_order")
 
@@ -119,7 +130,7 @@ def test_1248_a_carried_kind_that_cannot_post_is_listed_with_the_reason(clean):
     assert "not confirmed" in live_routes.hidden(["start_special_project"])["start_special_project"]
 
 
-def test_1248_withheld_actions_leave_the_schema_the_check_and_the_description(clean):
+def test_1248_withheld_actions_leave_the_schema_the_check_and_the_description(clean, lifted):
     r = airnavy(navy())
     live_routes.carry_by_command(anc.ORDERS)
     live_routes.offer_only_postable({k: r for k in anc.ORDERS})
@@ -139,9 +150,13 @@ def test_1248_the_role_table_gap_follows_the_layouts(monkeypatch):
                         lambda path=None: layouts(**{n: "confirmed" for n in names}))
     assert prof.route_gap("raids", True) == ""
     monkeypatch.setattr(postable, "layouts", lambda path=None: navy())
+    assert prof.route_gap("navy", True) == postable.GAP      # navy is in UNPROVEN
+    monkeypatch.setattr(control_profile, "UNPROVEN", tuple(
+        d for d in control_profile.UNPROVEN if d != "navy"))
     assert prof.route_gap("navy", True) == ""
     monkeypatch.setattr(postable, "layouts", lambda path=None: navy(
         CNavalMissionSetTypeCommand="static", CSetNavyEngagementCommand="static",
         CNavyRepairModeCommand="static"))
     assert prof.route_gap("navy", True) == postable.GAP
+    monkeypatch.undo()          # the shipped UNPROVEN and layouts: unproven=navy posts
     assert control_profile.parse("commander,unproven=navy").route_gap("navy", True) == ""
