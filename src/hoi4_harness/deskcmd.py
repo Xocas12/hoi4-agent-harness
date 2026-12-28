@@ -932,6 +932,19 @@ class DoctrineRoute(_Route):
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
 RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+
+
+def _reach_note(args: dict, values: dict) -> str:
+    """#1251: plan_raid's word on reach, with the source and target it planned for."""
+    from . import projects_raids, raid_plan
+
+    where = []
+    if values.get("source_province"):
+        where.append(f"source {values.get('source', 'base')} at province {values['source_province']}")
+    target = raid_plan._target_text(args)                     # noqa: SLF001 - same module family
+    if target and target != "?":
+        where.append(f"target {target}")
+    return projects_raids.REACH_NOTE + (f" ({', '.join(where)})" if where else "")
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
@@ -992,6 +1005,7 @@ class RaidRoute(_Route):
                 values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
                 note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
+                note = "; ".join(x for x in (note, _reach_note(args, values)) if x)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
@@ -1007,7 +1021,8 @@ class RaidRoute(_Route):
                                                raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
         except raid_plan.Refused as exc:
             self._log(f"raids {self.tag}: {name} refused: {exc}; nothing posted")
-            return Delivered("live", False, text=f"{name} refused: {exc}")
+            reach = f". Note: {_reach_note(args, {})}" if name == "plan_raid" else ""
+            return Delivered("live", False, text=f"{name} refused: {exc}{reach}")
         except NotNow as exc:
             if exc.later:
                 self._log(f"raids {self.tag}: {name} not posted: {exc}")
