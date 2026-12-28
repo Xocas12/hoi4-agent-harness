@@ -528,6 +528,47 @@ A set inside a parsed world (`World.enemies`) comes back equal but is not walked
 the read in the responder would walk it. That order was never the same from one process to the
 next either (strings hash differently in each), and every page sorts before it writes.
 
+Several responders beside one game (#1173). In the V1-B soak four responders used about one
+and a half cores each all the time, more together than the game's three, and the game ran at
+0.14 days a second against 0.25 to 0.31 at the start of the soak before it. Its logs showed two
+things: every responder read each new save at the same moment (47 to 78 s a pass, 35 to 48 s of
+it the tree's rebuild), and a tree pass of about two seconds was made for every game day (29 to
+38 % of each responder's time). Four changes follow. What they give is for the next soak to
+measure; nothing here was timed beside a game.
+
+* One save pass at a time. The responders of one play-ai session take turns (`save_turn.py`):
+  a lock on `save_turn.lock` in the session's folder, taken through the operating system
+  (`oslock.py`) by the watch's thread before it reads a new save and given back after the pass
+  and its screens. It is free the moment its holder's process ends. A responder waits for its
+  turn for at most 60 s (`HOI4_SAVE_TURN_WAIT`, 0 for no turns), then reads beside the holder
+  and says so. A holder that has had the turn for more than 120 s is not waited for at all.
+  The wait is the watch thread's own: the tick, the chat and the looks go on with the picture
+  held. A responder's first read and a one-off reader take no turn, and a responder started
+  without a session's pid file has nobody to take turns with.
+* The save worker's child runs below normal priority on Windows; the responder itself keeps
+  its priority. An answer that has not come after 10 s (or half the answer's timeout, if that
+  is less) puts the child back to normal until it has answered.
+  `HOI4_SAVE_WORKER_PRIORITY=normal` leaves it at the responder's priority.
+* The tree's log pass starts no sooner after the last one's start than four times what that
+  one took, never sooner than 1 s and never later than 10 s (`responder.TREE_SHARE`,
+  `TREE_MIN_S`, `TREE_MAX_S`). No line is skipped: the lines wait for the pass. The prompt of
+  any turn still has every line the tick has read: lines that are held back when a prompt is
+  built are asked for, the tick passes them at once, and the prompt reads the tree after that
+  (`Responder._tree_settle`). A line from the person and an urgent wake ask sooner, when the
+  turn begins (`Responder.tree_now`), so the pass is made while the turn takes its looks. A
+  prompt built on another thread than the tick's waits for the pass for at most 3 s
+  (`TREE_WAIT_S`), and not at all for a tick that has been inside one pass for that long (a
+  save's build beside it). With no line held back nothing is asked for and no prompt waits.
+  The log says when a prompt went on without the lines, and a chat turn's row has the wait as
+  `tree_wait_s` in its stages.
+* The lines say where the time went. The build line ends with the seconds of each part (`log`,
+  `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
+  last line: how many, their seconds, the ticks whose pass was held back, the passes asked
+  for. The save line names the wait for the turn, each part of the watch's pass (`public`,
+  `sections`, `own`, `header`, `publish`, `listeners`), the sight's share of the listeners
+  (`tree`, `views`, `names`, `others`) and the seconds and CPU of the save worker's last
+  answers. The screens the watch renders after a save have a line of their own.
+
 ## 9. The sample
 
 `docs/world-file-sample/` is the tree after three builds on real data, cut to 28 files: the
