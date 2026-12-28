@@ -68,7 +68,8 @@ def test_1073_the_layouts_need_the_class_tests_and_say_what_proved_them():
         cmd = LAY["commands"][name]
         assert (cmd["mode"], cmd["needs"]) == ("factory", "class_tests"), name
         assert cmd["status"] == ("static" if name in STATIC else "confirmed"), name
-        assert name == SPY_MASTER or "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
+        if name != SPY_MASTER:
+            assert "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
         assert ("rig run" in cmd["evidence"]) is (name not in STATIC), name
         assert ("not posted" in cmd["effect"]) is (name in STATIC), name
         if name in STATIC:
