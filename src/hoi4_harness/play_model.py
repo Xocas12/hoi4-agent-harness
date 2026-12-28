@@ -80,6 +80,7 @@ class Choices:
     direct: bool = True             # the command DLL
     debrief: bool = True
     spectate: bool = False
+    uncertain_ticks: bool = True    # the diplomacy window's yes and no marks (answer_ticks.py)
     load_last_save: bool = False
     game_dir: str = ""
 
@@ -151,6 +152,8 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         out.append("--no-debrief")
     if choices.spectate:
         out.append("--spectate")
+    if not choices.uncertain_ticks:
+        out += ["--answer-ticks", "game"]
     if choices.load_last_save and not choices.new:
         out.append("--continue-save")
     if choices.game_dir:

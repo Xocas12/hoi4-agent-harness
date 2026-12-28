@@ -2378,7 +2378,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
-                                   fresh_save=getattr(args, "fresh_save", None))
+                                   fresh_save=getattr(args, "fresh_save", None),
+                                   answer_ticks=args.answer_ticks)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -4310,6 +4311,11 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
                          help="how much the LLM countries say on their own (normal); replies to you "
                               "and lines at a war on your country or its fall are not affected")
+    play_ai.add_argument("--answer-ticks", dest="answer_ticks", choices=("uncertain", "game"),
+                         default="uncertain",
+                         help="the diplomacy window's yes and no marks for AI countries: a question "
+                              "mark, since an LLM country answers for itself (uncertain, the "
+                              "default), or the game's own guess (game)")
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true", default=True,
                          help="deliver orders into the running game through the live memory channel "
                               "(the default, #360)")
