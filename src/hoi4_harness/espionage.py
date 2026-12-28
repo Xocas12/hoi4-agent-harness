@@ -1303,8 +1303,9 @@ def read_ledger(block: dict, order: list[str], me: str) -> dict[str, dict[str, f
         tag = order[i - 1]
         if tag == me:
             continue
-        out[tag] = {k: min(100.0, round(_f(entry.get(k)), 1))
-                    for k in ("civilian", "army", "navy", "airforce") if entry.get(k) is not None}
+        # A level of 0 is left out of the save's row: it is 0, as the ledger screen shows (#1209).
+        out[tag] = {k: min(100.0, round(_f(entry.get(k, 0)), 1))
+                    for k in ("civilian", "army", "navy", "airforce")}
     return out
 
 
