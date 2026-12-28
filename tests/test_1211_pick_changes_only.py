@@ -150,9 +150,13 @@ def test_1211_the_end_line_count_still_rejects_a_run_with_a_line_lost(index):
     assert probe.runs == 0 and probe.gaps == 2
 
 
+def _session(pid: int):
+    return SimpleNamespace(mem=SimpleNamespace(pid=pid, create_time=1.0))
+
+
 class _Delivery:
     def __init__(self):
-        self.session = object()
+        self.session = _session(100)
         self.posted: list[tuple] = []
 
     def probe(self, op, args, key):
@@ -165,10 +169,11 @@ def test_1211_the_responder_asks_once_per_attach_reload_and_rejected_run():
     assert asker.tick(delivery) and not asker.tick(delivery)
     assert asker.tick(delivery, rewinds=1) and not asker.tick(delivery, rewinds=1)
     assert asker.tick(delivery, rewinds=1, gaps=1) and not asker.tick(delivery, rewinds=1, gaps=1)
-    delivery.session = object()                             # a new game process: ask again
+    delivery.session = _session(200)                        # a new game process: ask again
     assert asker.tick(delivery, rewinds=1, gaps=1)
     assert [p[0] for p in delivery.posted] == [picks.FULL_OP] * 4
     assert asker.tick(type("Offline", (), {"session": None})()) is False
+    assert asker.tick(type("Unattached", (), {"session": _session(0)})()) is False
 
 
 def test_1211_the_responder_tick_posts_the_full_set_request():

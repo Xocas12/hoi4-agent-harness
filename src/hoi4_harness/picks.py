@@ -250,10 +250,12 @@ class FullRequester:
         self.sent: tuple | None = None
 
     def tick(self, delivery, rewinds: int = 0, gaps: int = 0) -> bool:
-        session = getattr(delivery, "session", None)
-        if session is None:
+        from .owner_sweep import token
+
+        attached = token(getattr(delivery, "session", None))   # the game process; None: no channel
+        if attached is None:
             return False
-        key = (id(session), rewinds, gaps)
+        key = (attached, rewinds, gaps)
         if self.sent == key:
             return False
         item = delivery.probe(FULL_OP, {}, f"picks_full|{rewinds}")
