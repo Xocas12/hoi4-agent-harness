@@ -580,8 +580,9 @@ ODDS: dict = {}
 ODDS_PER_VIEW = 4
 ODDS_NONE = ("not available: the command DLL is not in this game, and the chances are read from "
              "the game, never estimated")
-ODDS_WORDS = ("the game's own figures for this raid, read from the game now (its outcome roll's "
-              "inputs; they move with air superiority, interception, anti-air and intel)")
+ODDS_WORDS = ("the game's own figures for this raid, read from the game's functions now (its "
+              "outcome roll's inputs; they move with air superiority, interception, anti-air and "
+              "intel); not yet compared with the raids screen")
 
 
 def _add_odds(me: str, mine: list[dict]) -> None:

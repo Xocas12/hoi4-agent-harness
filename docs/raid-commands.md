@@ -97,8 +97,9 @@ The DLL reads them for one raid on the game's main thread with the game's own fu
 mismatch, a handle that is not a raid, off the main thread or without a game. The raids view
 puts the four chances on each of the country's raids still to launch (`odds`, the newest four),
 and launch_raid's answer names the odds it was given at. Without the DLL the view says they are
-not available: the harness never estimates them. The query is `static` until a rig run compares
-a reading with the raids screen (`raidprobe odds raid=<id>`).
+not available: the harness never estimates them. Status: read from the game's functions, not yet
+compared with the screen. The query is `static` until a first live reading (`raidprobe odds
+raid=<id>`, RIG_QUEUE P5b owner check 10) is compared with the raids screen.
 
 ## The DLL's raid mode
 

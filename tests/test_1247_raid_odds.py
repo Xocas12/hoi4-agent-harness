@@ -201,6 +201,7 @@ def test_1247_the_raids_view_shows_the_games_odds_or_says_they_are_not_available
         assert asked == [491]
         assert live["odds"]["success_or_better"] == 0.87
         assert "the game's own figures" in live["odds"]["source"]
+        assert "not yet compared with the raids screen" in live["odds"]["source"]
         projects_raids.ODDS["GER"] = lambda rid: "not available: no game yet"
         view = projects_raids.raids(S.SaveScan(SAVE), None, "GER", None)
         assert next(r for r in view["your_raids"] if r["id"] == 491)["odds"] == (
