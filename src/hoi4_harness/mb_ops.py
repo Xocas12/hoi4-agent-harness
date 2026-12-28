@@ -1538,6 +1538,17 @@ def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
         source = index if index is not None else TablesIndex(tables) if tables is not None else None
         args = live_args(args, source)      # the whole order in the op's eight cells (wave 2d)
     if index is not None:
+        if name in ("hire_advisor", "fire_advisor") and args.get("advisor_id"):
+            # The picks alert and view name an advisor by its idea token (viktor_schutze); the live
+            # table holds character ids (GER_viktor_schutze). V1-B: 10 of GER's 17 hires went
+            # into the plan for that, and the alert woke it again each week (#1207).
+            character = getattr(index, "advisor_character", None)
+            try:
+                found = character(str(args["advisor_id"])) if character else None
+            except Exception:  # noqa: BLE001
+                found = None
+            if found:
+                args["advisor_id"] = found
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)
             found = resolve(str(args["state"])) if resolve else None
