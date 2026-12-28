@@ -149,7 +149,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
     _D("templates", "division templates", (AI, STEER, DECIDE), {
         AI: "the game's AI designs and picks division templates",
         STEER: "you weigh which kinds of division it builds (steer_army)",
-        DECIDE: "you design and edit templates yourself"},
+        DECIDE: "you design and edit templates in the plan written before launch; no order "
+                "changes a template in a running game yet, where the game's AI does it"},
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
