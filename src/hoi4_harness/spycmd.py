@@ -250,9 +250,14 @@ class SpyRoute(_Route):
         if ok and not self.holder.held:
             says += ("; the game's AI still runs your spies as well in this game and may change "
                      "this")
-        text = f"{name} {what}: posted as the intelligence screen's own command; the next save: {says}"
+        text = f"{name} {what}: "
+        if ok:
+            text += f"posted as the intelligence screen's own command; the next save: {says}"
+        else:       # #1237: the game took it, so it is not a failure and not to be sent twice blindly
+            text += (f"{UNCONFIRMED}: the game took the command, but the save after it does not show "
+                     f"it: {says}. Look at intelligence_agency before you send it again")
         self._log(f"intelligence {self.tag}: {text}")
-        return Delivered("live", ok, text=text if ok else f"{text} (it did not take effect)")
+        return Delivered("live", ok, pending=not ok, text=text)
 
     def _single(self, channel, name: str, args: dict, before: spy_plan.World,
                 board: spy_ops.Board) -> tuple[str, bool, str]:
@@ -262,7 +267,7 @@ class SpyRoute(_Route):
         try:
             return what, *spy_plan.shown(name, args, before, self._world(channel, fresh=True)[0])
         except Exception as exc:  # noqa: BLE001 - posted all the same
-            return what, True, f"the save after it could not be read ({exc})"
+            return what, False, f"the save after it could not be read ({exc})"
 
     def _operation(self, channel, name: str, args: dict, before: spy_plan.World,
                    board: spy_ops.Board) -> tuple[str, bool, str]:
@@ -278,7 +283,7 @@ class SpyRoute(_Route):
             try:
                 now = self._world(channel, fresh=True)[1].ops.get(op.id)
             except Exception as exc:  # noqa: BLE001 - posted all the same
-                return what, True, f"the save after it could not be read ({exc})"
+                return what, False, f"the save after it could not be read ({exc})"
             done = now is not None and now.started if starts else now is None
             return what, done, (f"{op.id} is no longer among your operations" if now is None
                                 else f"{op.id} {now.text}")
@@ -291,7 +296,7 @@ class SpyRoute(_Route):
             try:
                 after = self._world(channel, fresh=True)[1]
             except Exception as exc:  # noqa: BLE001 - created all the same
-                return what, True, (f"the save after it could not be read ({exc}): see "
+                return what, False, (f"the save after it could not be read ({exc}): see "
                                     "intelligence_agency, then crew_operation for its operatives")
             op = next((o for i, o in after.ops.items() if i not in board.ops
                        and o.kind == args.get("operation")
@@ -315,7 +320,7 @@ class SpyRoute(_Route):
         try:
             world, after = (self._world(channel, fresh=bool(seats)))
         except Exception as exc:  # noqa: BLE001 - posted all the same
-            return what, not trouble, f"the save after it could not be read ({exc}){trouble}"
+            return what, False, f"the save after it could not be read ({exc}){trouble}"
         now = after.ops.get(op.id)
         if now is None:
             return what, False, f"operation {op.id} is no longer in preparation{trouble}"
@@ -329,6 +334,9 @@ class SpyRoute(_Route):
         # an operation that was created stands, whoever of its crew is missing
         return what, name == "prepare_operation" or not left, says + trouble
 
+
+#: An order the game took and no save has shown.
+UNCONFIRMED = "sent, not confirmed"
 
 #: What the engine's own check asks that the harness leaves to it.
 _HINT = {
