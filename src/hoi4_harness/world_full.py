@@ -378,6 +378,8 @@ def read_agency(block: dict, chars: Characters | None, scientists_by_id=None) ->
     agency = block.get("intelligence_agency")
     if not isinstance(agency, dict):
         return {}
+    from .espionage import on_offer
+
     operatives = []
     for op in sg._as_list(agency.get("operative")):
         if not isinstance(op, dict):
@@ -390,7 +392,7 @@ def read_agency(block: dict, chars: Characters | None, scientists_by_id=None) ->
                            "state": op.get("state") or "?", "mission": mission or None,
                            "nationalities": _strs(op.get("nationalities"))})
     pool = []
-    for op in _items(_dig(agency, "recruitment", "recruitable_operatives")):
+    for op in on_offer(agency):
         if isinstance(op, dict):
             pool.append({"name": pretty(op.get("name")), "skill": _int(op.get("skill")),
                          "traits": [pretty(t.replace("operative_", "")) for t in _strs(op.get("traits"))]})

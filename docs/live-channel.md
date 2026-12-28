@@ -389,6 +389,36 @@ only when such an order is posted.
 
 Rig check: `scripts/diplo_tag_probe.py` (two posts that change nothing visible in the game).
 
+## An order that meets nothing is refused (#1191)
+
+Some ops carry a number the op file does not branch on: a scripted effect or an ai_strategy block
+picks it up. If no branch has that number, the leaf still acknowledges `ok=1` and nothing happens.
+
+- Such an op declares its branches (`LiveOp.branches`): the values of its cells that find something,
+  read from what the install writes. The install puts them in `llmb_mb_branches_<TAG>.json`, and
+  `mb_ops.encode` refuses any other post with the reason, before it reaches the game.
+- An op that carries a number without declaring its branches is left out of the install, with a
+  warning. `mb_ops.ANSWERS_ITSELF` lists the few that cannot miss, and why.
+- This holds in vanilla too: a spy order against a country without blocks was acknowledged and
+  ignored, and is now refused. The files the game reads do not change.
+- With mods, spy missions, operations and decryption, `raid_priority`, convoy raiding and the market
+  steers reach every country that holds land at the start or in a later bookmark
+  (`diplo_live.table_for`, as the diplomacy steers). The others are refused with that reason. A mod's
+  own operations and agency upgrades have rows after vanilla's.
+
+## The same country numbers, or no post (#1194)
+
+With mods, the number tables of an install carry an id (`tables.id`) made from its op numbers and
+every table that holds countries. The installed op file answers op 99 with `ok=1` for its own id and
+`ok=3` for any other. A session asks once per country before its first post, and posts nothing when
+the answer is no: the running game loaded another install, and a number would name another country. A
+running game cannot load another mod, so one answer is enough. Vanilla has no id and is not asked.
+
+A save keeps two kinds of country number: the spy steers (`llmb_esp_more`, `llmb_esp_much_more`) and
+the states a peace aim gives away. When the save was written with another numbering
+(`llmb_mb_saved_table`), op 99 drops both and logs `LLMB|v5|tables|tag=GER|dropped|...`, so the
+orders have to be given again.
+
 ## Time to attach
 
 Bound: **attach <= game.log's lag (the first line opens the gate) + locate + 2 game hours

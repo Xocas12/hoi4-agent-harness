@@ -34,7 +34,8 @@ def _asker(tmp_path: Path, **kw) -> tuple[F.FreshSave, list]:
 
 def test_1082_when_a_save_is_due_by_setting_person_age_and_week(tmp_path):
     nobody, _ = _asker(tmp_path, mode="off", person=False)
-    assert nobody.effective == "on_demand"
+    assert nobody.effective == "off"                      # #1199: off in every game by default
+    nobody, _ = _asker(tmp_path, mode="on_demand", person=False)
     assert nobody.due("1942-07-01", "1942-07-20", demand=True) == ""
     assert "on demand only" in nobody.due("1942-07-01", "1942-07-20", demand=False)
     assert "6 game days old" in nobody.due("1942-07-14", "1942-07-20", demand=True)
@@ -52,8 +53,8 @@ def test_1082_when_a_save_is_due_by_setting_person_age_and_week(tmp_path):
 
 def test_1082_one_save_a_week_for_the_game_across_responders(tmp_path):
     shared = tmp_path / "fresh_save.date"
-    ger, ger_posts = _asker(tmp_path, person=False, shared=shared)
-    ita, ita_posts = _asker(tmp_path, person=False, shared=shared)
+    ger, ger_posts = _asker(tmp_path, person=False, shared=shared, mode="on_demand")
+    ita, ita_posts = _asker(tmp_path, person=False, shared=shared, mode="on_demand")
     assert ger.maybe("1942-07-01", "1942-07-20", demand=True, wait=True)
     assert not ita.maybe("1942-07-01", "1942-07-22", demand=True, wait=True)
     assert (len(ger_posts), len(ita_posts)) == (1, 0)
@@ -84,12 +85,10 @@ def test_1082_nobody_playing_uses_the_autosave_and_keeps_no_copy(tmp_path):
 
 def test_1082_the_responder_asks_at_a_planning_turn_and_weekly_once_a_day(tmp_path):
     calls = []
-    fake = SimpleNamespace(effective="on_demand",
+    fake = SimpleNamespace(effective="on_demand", newest_date=lambda: "1942-07-01",
                            maybe=lambda s, g, demand: calls.append((s, g, demand)) or True)
-    save = tmp_path / "x.hoi4"
-    save.write_text('HOI4txt\ndate="1942.7.1.12"\n', encoding="utf-8")
     owner = SimpleNamespace(fresh_save=fake, tag="GER", _now_date=lambda: "1942-07-20",
-                            _date=lambda: "1942-07-20", _save=lambda: save, _log=lambda t: None)
+                            _date=lambda: "1942-07-20", _log=lambda t: None)
     assert Responder._fresh(owner, demand=True) is True
     assert Responder._fresh(owner, demand=False) is False              # on demand: no daily look
     fake.effective = "weekly"

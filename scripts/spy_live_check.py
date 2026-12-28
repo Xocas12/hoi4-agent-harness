@@ -1,0 +1,418 @@
+"""The one rig session that proves the intelligence orders and the hold on the game's spy AI
+(#1073 to #1076): every order through spycmd.SpyRoute, the route the LLM's orders take, each judged
+by what a later save shows, never by the DLL's ack alone.
+
+    python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
+        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 [--plan kx]
+
+Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
+had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
+``report.json`` (per step: pass, the order's own text, what the save showed), ``steps/NN-*.txt`` (the
+country's agency and operations as the save writes them, after each step), and whole saves at the
+start, at the end and at each failure. Run again with the same ``--out`` it goes on after the last
+passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
+
+Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER). Rig only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from hoi4_harness import cmdchannel, spy_ops, spy_plan, spycmd  # noqa: E402
+from hoi4_harness.prodcmd import NotNow  # noqa: E402
+
+INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
+#: The hold is asked for again before every step; a dead script loses it after this long.
+HOLD_S = 1800
+
+
+def day(text: str) -> date:
+    y, m, d = (int(x) for x in text.split(".")[:3])
+    return date(y, m, min(d, 28) if m == 2 else d)
+
+
+class Stop(Exception):
+    """The session cannot go on."""
+
+
+class Side:
+    """One country as the last save shows it."""
+
+    def __init__(self, text: str, tag: str):
+        self.w, self.b = spy_plan.world(text, tag), spy_ops.board(text, tag)
+
+    def spies(self) -> dict:
+        """What only an order, or the AI, changes: compared across the held month."""
+        return {"missions": {o.id: f"{o.mission} {o.target} {o.state or ''}".strip()
+                             for o in self.w.operatives.values() if o.status not in spy_plan.BUSY},
+                "ciphers": sorted(c.target for c in self.w.ciphers.values() if c.working),
+                "queue": list(self.w.queue), "operations": sorted(self.b.ops)}
+
+
+class Session:
+    def __init__(self, route_of, save, hold, out: Path, *, sleep=time.sleep, clock=time.monotonic,
+                 say=print, poll_s: float = 20.0, stuck_s: float = 900.0):
+        self.route_of, self._save, self._hold = route_of, save, hold
+        self.out, self.sleep, self.clock, self.say = out, sleep, clock, say
+        self.poll_s, self.stuck_s = poll_s, stuck_s
+        self.text = ""
+        self.report = {"steps": {}, "notes": []}
+        self.tags: set[str] = set()
+        for route in route_of.values():         # every save a route asks for is this session's too
+            route._save = self._kept(route._save)                               # noqa: SLF001
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "steps").mkdir(exist_ok=True)
+        old = out / "report.json"
+        if old.is_file():
+            self.report = json.loads(old.read_text(encoding="utf-8"))
+
+    def _kept(self, save):
+        def fn(channel):
+            self.text = save(channel)
+            return self.text
+        return fn
+
+    # --- the game ---
+    def save(self) -> str:
+        self.text = self._save()
+        return self.text
+
+    def side(self, tag: str) -> Side:
+        return Side(self.text, tag)
+
+    @property
+    def date(self) -> str:
+        found = re.search(r'\ndate="?([\d.]+)', self.text[:4096])
+        return found.group(1) if found else ""
+
+    def hold(self, seconds: int = HOLD_S) -> dict:
+        said = {}
+        for tag in sorted(self.tags):
+            ack = self._hold(tag, seconds)
+            if not ack or ack.refused or ack.held is None:
+                raise Stop(f"no hold for {tag}: {getattr(ack, 'refused', '') or 'no answer'}")
+            said[tag] = {"held": ack.held, "skipped": ack.skipped}
+        return said
+
+    def wait(self, days: int, until=None) -> bool:
+        """Saves now and then until ``days`` game days have passed, or ``until()`` is true."""
+        start, last, since = day(self.date), self.date, self.clock()
+        while (day(self.date) - start).days < days:
+            if until is not None and until():
+                return True
+            self.sleep(self.poll_s)
+            if self.tags:
+                self.hold()
+            self.save()
+            if self.date != last:
+                last, since = self.date, self.clock()
+            elif self.clock() - since > self.stuck_s:
+                raise Stop(f"the game's clock has not moved from {last}: let it run")
+        return until is None or bool(until())
+
+    def order(self, tag: str, name: str, **args) -> tuple[bool, str]:
+        got = self.route_of[tag]({"name": name, "arguments": args})
+        return got.ok, got.text
+
+    # --- the record ---
+    def step(self, name: str, tag: str, run) -> bool:
+        if self.report["steps"].get(name, {}).get("pass"):
+            return True
+        began = self.date
+        try:
+            if self.tags:
+                self.hold()
+            ok, says = run()
+        except Stop:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a step that breaks is a failed step
+            ok, says = False, f"{type(exc).__name__}: {exc}"
+        number = len(self.report["steps"]) + 1
+        self.report["steps"][name] = {"pass": bool(ok), "from": began, "to": self.date, "says": says}
+        blocks = "\n".join(self.raw(tag, key) for key in ("intelligence_agency", "operations"))
+        (self.out / "steps" / f"{number:02d}-{name}.txt").write_text(blocks, encoding="utf-8")
+        if not ok:
+            self.keep(f"FAIL_{name}")
+        self.write()
+        self.say(f"{'PASS' if ok else 'FAIL'} {name} ({self.date}): {says}")
+        return bool(ok)
+
+    def trial(self, name: str, tag: str, run) -> None:
+        """An order tried for the record; it does not count (the state may not allow it)."""
+        try:
+            self.report["notes"].append({name: run()[1], "date": self.date})
+        except Exception as exc:  # noqa: BLE001 - only a note
+            self.report["notes"].append({name: f"{type(exc).__name__}: {exc}"})
+        self.write()
+
+    def raw(self, tag: str, key: str) -> str:
+        at = self.text.find(f"\n\t{tag}={{")
+        start = self.text.find(f"\n\t\t{key}={{", at)
+        end = self.text.find("\n\t\t}", start)
+        nxt = self.text.find("\n\t}\n", at)
+        return self.text[start:end + 4] if 0 <= at < start < (nxt if nxt > 0 else start + 1) else ""
+
+    def keep(self, name: str) -> None:
+        (self.out / f"{name}.hoi4").write_text(self.text, encoding="utf-8", newline="\n")
+
+    def write(self) -> None:
+        (self.out / "report.json").write_text(json.dumps(self.report, indent=1), encoding="utf-8")
+
+
+# --- the proofs -------------------------------------------------------------------------------
+
+
+def doing(s: Session, tag: str, ident: int, mission: str, state: int = 0) -> bool:
+    one = s.side(tag).w.operatives.get(ident)
+    return one is not None and one.mission == mission and (not state or one.state == state)
+
+
+def simple(s: Session, tag: str, order: str, proof, **args):
+    """An order, and a proof read from the save after it."""
+    def run():
+        ok, text = s.order(tag, order, **args)
+        shown = bool(proof(s.side(tag)))
+        return ok and shown, text + ("" if shown else " | THE SAVE DOES NOT SHOW IT")
+    return run
+
+
+def later(s: Session, days: int, proof, what: str):
+    def run():
+        ok = s.wait(days, proof)
+        return ok, f"{what}: {'yes' if ok else 'NO'}, by {s.date}"
+    return run
+
+
+def prepare(s: Session, tag: str, note: str, **args):
+    """Prepare an operation and remember its id under ``note``."""
+    def run():
+        had = set(s.side(tag).b.ops)
+        ok, text = s.order(tag, "prepare_operation", **args)
+        new = [o for i, o in s.side(tag).b.ops.items() if i not in had]
+        s.report[note] = new[0].id if new else None
+        crewed = bool(new) and set(args["operatives"]) <= set(new[0].slots)
+        return ok and crewed, text
+    return run
+
+
+def undisturbed(s: Session, tag: str, days: int):
+    """Nobody but the orders moves a held country's spies: nothing changes in ``days``."""
+    def run():
+        was = s.side(tag).spies()
+        first = s.hold()[tag]["skipped"]
+        s.wait(days)
+        now, last = s.side(tag).spies(), s.hold()[tag]["skipped"]
+        left = {k: v for k, v in was["missions"].items() if k in now["missions"]}
+        same = (all(now["missions"][k] == v for k, v in left.items())
+                and set(now["ciphers"]) <= set(was["ciphers"])      # one can be finished
+                and set(now["operations"]) <= set(was["operations"])
+                and set(now["queue"]) <= set(was["queue"]))
+        return same and last > first, (f"{days} days held, calls held back {first} -> {last}; "
+                                       f"was {json.dumps(was)}; is {json.dumps(now)}")
+    return run
+
+
+def handed_back(s: Session, tag: str, idle: int, days: int):
+    """The hold is what stops the AI: an idle operative stays idle under it for ``days`` and is
+    given work by the AI soon after the hold is let go."""
+    def run():
+        roster = s.side(tag).w.operatives
+        if idle not in roster:
+            return False, f"operative {idle} was not hired, so there is no idle one to watch"
+        if roster[idle].mission != "none":
+            ok, text = s.order(tag, "set_operative_mission", operatives=[idle], mission="none")
+        else:
+            ok, text = True, ""
+        if not ok:
+            return False, text
+        s.wait(days)
+        if not doing(s, tag, idle, "none"):
+            return False, "the idle operative was given work under the hold"
+        before, tags = s.date, set(s.tags)
+        s.hold(0)
+        s.tags = set()
+        worked = s.wait(20, lambda: not doing(s, tag, idle, "none"))
+        s.tags = tags
+        return worked, (f"idle under the hold until {before}; released, then "
+                        + (f"the AI gave it work by {s.date}" if worked else "still idle after 20 days"))
+    return run
+
+
+def vanilla(s: Session) -> None:
+    """R10_S4d_1941.hoi4 (1941.9.14). GER: 7 of 7 operatives, ENG's cipher decrypted, operation
+    43243 one factory day short of ready. SPR: no agency."""
+    g, sp = "GER", "SPR"
+    s.tags = {g, sp}
+    s.step("mission", g, simple(s, g, "set_operative_mission", lambda x: doing(
+        s, g, 19698, "build_intel_network", 361), operatives=[19698], mission="build_intel_network",
+        state=361))
+    s.step("mission_counter", g, simple(s, g, "set_operative_mission", lambda x: doing(
+        s, g, 17769, "counter_intelligence"), operatives=[17769], mission="counter_intelligence"))
+    s.step("cipher_use", g, simple(s, g, "run_decryption", lambda x: x.w.ciphers["ENG"].in_use,
+                                   target="ENG", action="use"))
+    s.step("cipher_stop", g, simple(s, g, "run_decryption", lambda x: not x.w.ciphers["SOV"].working,
+                                    target="SOV", action="stop"))
+    s.step("cipher_start", g, simple(s, g, "run_decryption", lambda x: x.w.ciphers["SOV"].working,
+                                     target="SOV", action="start"))
+    s.step("upgrade_cancel", g, simple(
+        s, g, "run_agency", lambda x: x.w.upgrading != "upgrade_crypto_strength_2",
+        action="cancel_upgrade"))
+    for up in ("upgrade_portable_radios", "upgrade_diplo_training"):
+        s.step(f"upgrade_queue_{up[8:]}", g, simple(
+            s, g, "run_agency", lambda x, up=up: up in (x.w.upgrading, *x.w.queue),
+            action="queue_upgrade", upgrade=up))
+    s.step("upgrade_unqueue", g, simple(
+        s, g, "run_agency", lambda x: "upgrade_diplo_training" not in x.w.queue,
+        action="unqueue_upgrade", upgrade="upgrade_diplo_training"))
+    s.step("found", sp, simple(s, sp, "run_agency", lambda x: x.w.founding, action="found"))
+    s.step("found_cancel", sp, simple(s, sp, "run_agency", lambda x: not x.w.founding,
+                                      action="cancel_founding"))
+    s.step("found_again", sp, simple(s, sp, "run_agency", lambda x: x.w.founding, action="found"))
+    s.step("operation_prepare", g, prepare(s, g, "first", operation="operation_infiltrate_civilian",
+                                           target="SOV", operatives=[17769]))
+    s.step("operation_crew", g, simple(
+        s, g, "crew_operation", lambda x: {17769, 9541} <= set(
+            x.b.ops[s.report["first"]].slots), operation=s.report.get("first"),
+        operatives=[17769, 9541]))
+    s.step("operation_cancel", g, simple(
+        s, g, "cancel_operation", lambda x: s.report["first"] not in x.b.ops,
+        operation=s.report.get("first")))
+    # a second one, prepared and left alone: the AI would crew it, launch it or drop it
+    s.step("operation_left", g, prepare(s, g, "second", target="SOV", operatives=[17769],
+                                        operation="operation_infiltrate_armed_forces_airforce"))
+    s.step("operation_ready", g, later(s, 15, lambda: not spy_ops.lacks(
+        s.side(g).b.ops[43243], s.side(g).w, None), "operation 43243 has its factories and operatives"))
+    s.step("operation_launch", g, simple(s, g, "launch_operation",
+                                         lambda x: x.b.ops[43243].started, operation=43243))
+    s.step("dismiss", g, simple(s, g, "dismiss_operative", lambda x: 9541 not in x.w.operatives
+                                or x.w.operatives[9541].status == "on_disband", operative=9541))
+
+    def hire():
+        s.wait(40, lambda: len(s.side(g).w.operatives) < s.side(g).w.slots)
+        ok, text = s.order(g, "hire_operative", operative=1020)
+        return ok and 1020 in s.side(g).w.operatives, text
+    s.step("hire", g, hire)
+    s.step("network_grows", g, later(s, 30, lambda: s.side(g).w.networks.get("USA", {}).get(361, 0)
+                                     > 0, "operative 19698 has built a network in Maryland (361)"))
+    s.step("upgrade_builds", g, later(s, 35, lambda: s.side(g).w.upgrades.get(
+        "upgrade_portable_radios", 0) > 0, "upgrade_portable_radios is done"))
+    s.step("founded", sp, later(s, 35, lambda: s.side(sp).w.founded, "SPR's agency is founded"))
+    s.step("hold_quiet_month", g, undisturbed(s, g, 30))
+    s.step("hold_released", g, handed_back(s, g, 1020, 5))
+    s.trial("spy_master", "SOV", simple(s, "SOV", "run_agency", lambda x: True,
+                                        action="become_spy_master"))
+
+
+def kx(s: Session) -> None:
+    """KX_1936_GER.hoi4 (1936.1.1): GER has an agency, three recruits and no slot open yet."""
+    g = "GER"
+    s.tags = {g}
+    s.step("upgrade_queue", g, simple(
+        s, g, "run_agency", lambda x: "upgrade_passive_defense" in (x.w.upgrading, *x.w.queue),
+        action="queue_upgrade", upgrade="upgrade_passive_defense"))
+
+    def hire():
+        s.wait(45, lambda: s.side(g).w.slots > 0)
+        ok, text = s.order(g, "hire_operative", operative=350)
+        return ok and 350 in s.side(g).w.operatives, text
+    s.step("hire", g, hire)
+    s.step("mission", g, simple(s, g, "set_operative_mission", lambda x: doing(
+        s, g, 350, "counter_intelligence"), operatives=[350], mission="counter_intelligence"))
+    s.step("upgrade_builds", g, later(s, 35, lambda: s.side(g).w.upgrades.get(
+        "upgrade_passive_defense", 0) > 0, "upgrade_passive_defense is done"))
+    s.step("hold_quiet", g, undisturbed(s, g, 10))
+    s.step("hold_released", g, handed_back(s, g, 350, 5))
+
+
+PLANS = {"vanilla": vanilla, "kx": kx}
+
+
+def run(s: Session, plan) -> int:
+    try:
+        plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}}[plan.__name__]
+        s.tags = plan_tags
+        if plan is kx:
+            s.save()                    # a mod's country numbers are read from this game's save
+        s.report["hold"] = s.hold()
+        s.say(f"held: {s.report['hold']}. Let the clock run now.")
+        s.save()
+        if not s.report["steps"]:
+            s.keep("START")
+        plan(s)
+        s.keep("END")
+        s.hold(0)
+    except (Stop, NotNow) as exc:                       # NotNow: no country number, no save
+        s.report["stopped"] = str(exc)
+        if s.text:
+            s.keep("STOPPED")
+        s.write()
+        s.say(f"STOPPED: {exc}")
+        return 2
+    s.report.pop("stopped", None)
+    s.write()
+    bad = [n for n, x in s.report["steps"].items() if not x["pass"]]
+    s.say(f"{len(s.report['steps']) - len(bad)} of {len(s.report['steps'])} passed"
+          + (f"; failed: {', '.join(bad)}" if bad else ""))
+    return 1 if bad else 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    for name in ("--pids", "--dll", "--user-dir", "--out"):
+        ap.add_argument(name, type=Path, required=True)
+    ap.add_argument("--pid", type=int, required=True)
+    ap.add_argument("--game-dir", type=Path, default=INSTALL)
+    ap.add_argument("--plan", choices=sorted(PLANS), default="vanilla")
+    a = ap.parse_args(argv)
+    from types import SimpleNamespace
+
+    from hoi4_harness import baked, prodcmd
+    from hoi4_harness.playset_files import enabled_mod_dirs
+
+    autosave = a.user_dir / "save games" / "autosave.hoi4"
+    channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=autosave, dll=a.dll.resolve())
+    mods = [m for m in enabled_mod_dirs(a.user_dir)[1] if m.is_dir()]
+    try:
+        from hoi4_harness import country_index  # 1198: a mod's own country numbers
+        indexes = country_index.for_session(a.game_dir, a.user_dir, SimpleNamespace(pid=a.pid),
+                                            log=print)
+    except ImportError:
+        def indexes():
+            return prodcmd.tag_indexes(a.game_dir, mods)
+    index = playset_index(a.game_dir, mods) if a.plan == "kx" else \
+        baked.offline_channel(a.game_dir, "GER").index
+    log = (a.out / "orders.log")
+    a.out.mkdir(parents=True, exist_ok=True)
+
+    def note(line: str) -> None:
+        with log.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    routes = {t: spycmd.SpyRoute(t, lambda order, rule=None: None, lambda: channel, autosave, indexes,
+                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SOV")}
+
+    def hold(tag: str, seconds: int):
+        return channel.post_wait(cmdchannel.hold(spycmd.WHAT, indexes()[tag], seconds,
+                                                 allow_static=True), 10.0)
+    shutil.copy2(a.pids, a.out / "pids.json")
+    session = Session(routes, lambda: routes["GER"]._save(channel), hold, a.out)    # noqa: SLF001
+    return run(session, PLANS[a.plan])
+
+
+def playset_index(game_dir: Path, mods: list[Path]):
+    from hoi4_harness.identifiers import IdentifierIndex, Playset
+
+    return IdentifierIndex.build(Playset.from_paths(game_dir, mods))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

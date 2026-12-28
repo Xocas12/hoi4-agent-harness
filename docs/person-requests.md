@@ -46,8 +46,10 @@ tested before the automatic response. A player gets no choice there either.
 
 - The LLM's automatic responses are on nobody's screen but its own: the readers of 0xda60b0 in the
   interface (0x1d17580, 0x1d17f00, 0x1d1c290, 0x1692880) pass the viewer's own country.
-- The send window still prints the game AI's guess ("They will accept" / "will NOT accept"), and
-  that can differ from the answer. The send button depends only on the request being legal
+- The send window's tick or cross and its "They will accept" / "will NOT accept" are the game AI's
+  guess, and that can differ from the answer. play-ai puts a question mark and a neutral line there
+  for every AI country (#1232, `answer_ticks.py`; `--answer-ticks game` turns it off). The reasons
+  and their numbers under it still add up the AI's guess: no mod can change them. The send button depends only on the request being legal
   (0x1d315a0 -> 0x11c8810), so they can send it either way. The chat says so when it promises.
 
 ## What still cannot be done
@@ -60,7 +62,8 @@ tested before the automatic response. A player gets no choice there either.
   set.
 - Answer peace proposals, foreign manpower, expeditionary forces, volunteers and market access this
   way. Peace is left out on purpose; the rest are not laid out here.
-- Change the guess on the person's send window.
+- Change the reasons and numbers of the guess on the person's send window, or mark one country and
+  not another there: a picture does not know whose window it is in.
 
 ## Bookkeeping
 

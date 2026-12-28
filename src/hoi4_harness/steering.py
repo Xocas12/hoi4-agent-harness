@@ -269,17 +269,26 @@ def regions(playset) -> tuple[set[str], set[str]]:
     return every, sea
 
 
+def steer_tags(index) -> list[str]:
+    """The playset's countries with a block per steer that names a country: modgen.DEFAULT_TAGS,
+    and in a mod the countries of its own that hold land (diplo_live.table_for, #1191)."""
+    from .diplo_live import table_for
+
+    steer = table_for(index).steer
+    return [tag for tag in index.tags if tag in steer]
+
+
 def known_ids(index) -> dict[str, set[str]]:
     """What the playset has, by steer source, cached on the index."""
     cached = getattr(index, "_steer_known", None)
     if cached is None:
-        from .modgen import DEFAULT_TAGS
-
         every, sea = regions(index.playset)
-        # The tags the mod has blocks for (modgen.DEFAULT_TAGS), as for directives.
+        # The tags the mod has blocks for (steer_tags), as for directives.
         cached = {"region": every, "naval_region": sea,
                   "archetype": index.equipment_archetypes(),
-                  "tag": {tag for tag in index.tags if tag in DEFAULT_TAGS}}
+                  "tag": set(steer_tags(index))}
+        if not getattr(index.playset, "is_vanilla", True):
+            cached["any_tag"] = set(index.tags)     # so a refusal says why (#1191)
         index._steer_known = cached
     return cached
 
@@ -368,6 +377,10 @@ def refusal(area: str, kind: str, ident: str | None, level: str,
                         "Resources come by trade: steer_market trade_desire <TAG> (a country "
                         "that exports it) raises the AI's wish to trade with them, and the "
                         "trade law sets how much can be imported.")
+            if spec.source == "tag" and str(ident) in (known or {}).get("any_tag", ()):
+                from .mb_ops import NO_LAND
+
+                return f"{kind} cannot name {ident}: {NO_LAND}"
             return f"{ident!r} is not {what} in this playset"
     elif spec.ids:
         if not ident:
