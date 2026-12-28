@@ -288,8 +288,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
+UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "research",
             "intelligence", "air", "navy")
+#: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
+#: changes nothing their confirmed layouts need). raids: launch and the raid AI hold passed live
+#: (#1218).
+PROVEN = ("raids",)
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -554,7 +558,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
-    bad = unproven_set - set(UNPROVEN)
+    bad = unproven_set - set(UNPROVEN) - set(PROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     try:

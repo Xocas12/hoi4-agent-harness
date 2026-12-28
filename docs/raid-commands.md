@@ -121,8 +121,8 @@ that one call at its own function, through a jump placed within reach of it; tha
 at once when the raid AI's country (its tag at +8) is held, and calls 0x1b0f360 otherwise. So
 every other country's raid AI, and the rest of the held country's AI, run as before.
 
-- Off by default. Only a country whose raids go by command with `raids-unproven` is held
-  (`deskcmd.RAID_HOLDS`), while `call_holds.raids` is `static`; raids stay in `UNPROVEN`.
+- Every country whose raids go by command is held (`deskcmd.RAID_HOLDS`): `call_holds.raids`
+  is confirmed from the V1 raid pass and raids have left `UNPROVEN` (#1218).
 - Nothing is patched unless the call site is `call 0x1b0f360` (E8 and its operand), the
   operand is 4-byte aligned, and 0x1b0f360 starts with the layout's 8 bytes; a mismatch is
   refused by name. The DLL also checks the game build (PE timestamp) at load, and a hold is taken
@@ -151,8 +151,9 @@ At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRou
 The raids view (`raids`) lists the country's command power and bombs, the types it has a
 qualifying unit for (with what it is short of), and per type (`id=<type>`) the target kinds, the
 sources it can start from and the units that qualify. Everything else is the engine's check, as
-for a click. Without the route the three orders are refused with the reason; while the layouts
-are `static` they post only with `unproven=raids` (`--command-route raids-unproven`). The raid
+for a click. Without the route the three orders are refused with the reason. All three layouts
+are confirmed (create and cancel #1114, launch #1218), so they post under the default profile;
+an older `unproven=raids` is still taken and changes nothing. The raid
 phases are the executable's (0x2a0b1a0): NONE, ASSEMBLING, PREPARING, PREPARED, IN_PROGRESS,
 ENDED. A captured general's rescue is not carried yet: the leader's handle is not read from the
 save.
