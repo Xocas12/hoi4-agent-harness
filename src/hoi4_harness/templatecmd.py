@@ -466,7 +466,11 @@ class TemplateRoute(_Route):
                 if not ask_save or not channel or self._clock() < self._next_save:
                     return "whether the game made the last change is not known yet"
                 self._next_save = self._clock() + SAVES_S
-                self._check(self._save(channel))
+                text = self._save(channel)
+                if rec["state"] == "sent" and rec.get("seq") and rec["pid"] == os.getpid():
+                    self._heard(rec, channel, 0.0)      # the DLL's queue is in order: an answer is there
+                if rec["state"] in ("sent", "check"):
+                    self._check(text)
             rec = self._open()
             if rec is None:
                 return ""

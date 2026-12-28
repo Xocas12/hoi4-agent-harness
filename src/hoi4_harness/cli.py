@@ -2010,7 +2010,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "research-unproven": ("research", True), "intelligence": ("intelligence", False),
              "intelligence-unproven": ("intelligence", True), "air": ("air", False),
              "air-unproven": ("air", True), "navy": ("navy", False),
-             "navy-unproven": ("navy", True)}
+             "navy-unproven": ("navy", True), "templates": ("templates", False),
+             "templates-unproven": ("templates", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -2019,7 +2020,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research", "intelligence", "air", "navy")
+                         "raids", "research", "intelligence", "air", "navy", "templates")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2145,6 +2146,24 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_research is not offered until it is, or until --command-route names "
                 "research-unproven")
         built = [k for k in built if k != "research"]      # not a desk kind: no desk route
+    if "templates" in built:
+        from . import live_routes, templatecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = templatecmd.TemplateRoute(tag, link.channel, autosave, indexes, index,
+                                          templatecmd.charger(delivery, tag), run_dir,
+                                          unproven=unproven["templates"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[templatecmd.ORDER] = route
+            templatecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([templatecmd.ORDER])
+            say("decisions: set_template goes through the command route (the division designer's own "
+                "command, at the designer's full price)")
+        else:
+            say("decisions: templates have a command route, but its layouts are not confirmed: "
+                "set_template is not offered until they are, or until --command-route names "
+                "templates-unproven")
+        built = [k for k in built if k != "templates"]     # not a desk kind: no desk route
     if "intelligence" in built:
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
                             unproven["intelligence"], say)

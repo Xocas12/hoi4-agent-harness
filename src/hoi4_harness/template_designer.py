@@ -95,6 +95,8 @@ class UnitData:
     subs: dict[str, SubUnit] = field(default_factory=dict)
     equipment: dict[str, Equipment] = field(default_factory=dict)
     defines: dict[str, float] = field(default_factory=dict)
+    #: :data:`REGIMENT_NEEDS`, one number a row of the regimental support
+    regiment_needs: list[int] = field(default_factory=list)
 
 
 def _num(val, default: float = 0.0) -> float:
@@ -160,10 +162,10 @@ def load_units(index) -> UnitData:
         script = D._read(path)
         for name, number in re.findall(r"^\s*(?:[A-Za-z]+\.)*([A-Z0-9_]+)\s*=\s*(-?[0-9.]+)", script, re.M):
             values[name] = float(number)
-        for number in re.findall(REGIMENT_NEEDS + r"\s*=\s*\{\s*([0-9]+)", script):
-            values[REGIMENT_NEEDS] = float(number)
+        for row in re.findall(REGIMENT_NEEDS + r"\s*=\s*\{([0-9\s]*)\}", script):
+            data.regiment_needs = [int(n) for n in row.split()]
     data.defines = {k: values[k] for k in (*COST_DEFINES, *GRID_DEFINES, *REGIMENT_DEFINES,
-                                           REGIMENT_NEEDS, AI_FACTOR) if k in values}
+                                           AI_FACTOR) if k in values}
     try:
         index._llmb_units = data
     except AttributeError:
@@ -361,8 +363,21 @@ def _unlocked_units(index, units: UnitData, own) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {"battalions": [], "support": []}
     for sub in sorted(units.subs.values(), key=lambda s: s.id):
         if unusable(index, units, own, sub) is None:
-            out["support" if sub.group in SUPPORT_GROUPS else "battalions"].append(sub.id)
+            if sub.group not in SUPPORT_GROUPS:
+                out["battalions"].append(sub.id)
+                continue
+            if sub.divisional:
+                out["support"].append(sub.id)
+            if sub.regimental:
+                out.setdefault("regimental", []).append(sub.id)
     return out
+
+
+def _live(tag: str) -> bool:
+    """Whether ``set_template`` reaches this country's running game (#1233)."""
+    from . import templatecmd
+
+    return tag.upper() in templatecmd.ROUTES
 
 
 @view("templates_detail", "your division templates with the designer's numbers (width, soft/hard "
@@ -390,9 +405,12 @@ def templates_view(ctx, ident):
                    if len(listed) > MAX_TEMPLATES else {}),
                 "note": "numbers are the designer's sums with the newest equipment you have, before "
                         "doctrines, research bonuses and spirits; id=<template name> for the "
-                        "detail. Templates change only through the plan written before "
-                        "launch: edit_template adds battalions or support companies for army "
-                        "experience, design_division_template makes a new template."}
+                        "detail. " + ("set_template makes, copies, changes or renames a template "
+                                      "now, for the designer's army experience." if _live(own.tag) else
+                                      "Templates change only through the plan written before "
+                                      "launch: edit_template adds battalions or support companies "
+                                      "for army experience, design_division_template makes a new "
+                                      "template.")}
     found = [t for t in templates if t.name.lower() == ident.strip().lower()]
     if not found:
         return {"error": f"no template {ident!r}",
@@ -410,7 +428,9 @@ def templates_view(ctx, ident):
     d = units.defines
     return {"view": "templates_detail", "id": t.name, "obsolete": t.obsolete, "locked": t.locked,
             "columns": {str(k): v for k, v in sorted(columns.items())},
-            "support": [k for k, _y in t.support], "totals": got["totals"], "per_sub_unit": per,
+            "support": [k for k, _y in t.support],
+            **({"regimental_support": {str(x): k for k, x, _y in t.regimental}} if t.regimental else {}),
+            **({"division_cap": t.cap} if t.cap else {}), "template_id": t.ident[1], "totals": got["totals"], "per_sub_unit": per,
             "edit_prices": {"battalion": d.get("BASE_DIVISION_BRIGADE_CHANGE_COST"),
                             "new_column": d.get("BASE_DIVISION_BRIGADE_GROUP_COST"),
                             "support_company": d.get("BASE_DIVISION_SUPPORT_SLOT_COST"),

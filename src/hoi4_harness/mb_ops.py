@@ -222,6 +222,7 @@ ANSWERS_ITSELF = {
     "steer_patch.want": "the dispatch sets the answer itself",
     "steer_patch.want_pick": "the dispatch sets the answer itself",
     "steer_patch.want_rows": "the dispatch sets the answer itself",
+    "templatecmd.template_charge": "the body sets the answer itself: paid, or too little",
     "surface_ops.surface": "the press tree sets the answer itself",
     "world_sight.states": "a read: the answer lists what it found",
 }
