@@ -1063,6 +1063,7 @@ class RaidRoute(_Route):
         if not got or not got["held"]:
             projects_raids.HELD.discard(self.tag)
             return f"raid AI hold refused: {ack.refused or ack.line}"
+        self.last_hold = got                    # the DLL's counters, for the rig probe (#1213)
         fresh = self.tag not in projects_raids.HELD
         projects_raids.HELD.add(self.tag)
         return (f"raid AI held ({got['skipped']} daily runs skipped so far)" if fresh else "")

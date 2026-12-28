@@ -107,6 +107,11 @@ def _hold(route, seconds: int, said: list[str], sleep=None, clock=None) -> int:
         got = route.keep_hold()
         if got:
             print(f"hold: {got}", flush=True)
+        counts = getattr(route, "last_hold", None)
+        if counts and counts != getattr(route, "_printed", None):
+            route._printed = counts                                    # noqa: SLF001 - a probe
+            print(f"hold: patched={counts.get('patched')} skipped={counts.get('skipped')}",
+                  flush=True)
         ok = ok or route.tag in projects_raids.HELD
         for line in said:
             print("log:", line)

@@ -149,6 +149,7 @@ def test_1213_the_probe_holds_for_the_time_asked_renewing_each_minute(capsys):
 
         def keep_hold(self):
             calls.append(t[0])
+            self.last_hold = {"held": True, "patched": True, "skipped": len(calls) // 2}
             projects_raids.HELD.add("GER")
             return "raid AI held (0 daily runs skipped so far)" if len(calls) == 1 else ""
 
@@ -162,6 +163,8 @@ def test_1213_the_probe_holds_for_the_time_asked_renewing_each_minute(capsys):
     assert calls == [0.0, 60.0, 120.0]
     out = capsys.readouterr().out
     assert "raid AI held" in out and "lapses 180 s" in out
+    # the DLL's counters, printed when they change: skipped rises while the AI is held
+    assert "skipped=0" in out and "skipped=1" in out and out.count("skipped=1") == 1
 
 
 def test_1213_a_live_probe_order_needs_the_game_and_scan_does_not(capsys):
