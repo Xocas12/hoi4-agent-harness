@@ -72,8 +72,9 @@ def test_1125_the_doc_reports_covered_with_fresh_saves_on_and_at_the_defaults():
     line = next(x for x in text.splitlines() if x.startswith("Covered with fresh saves on: "))
     assert line == pc.fresh_line(total)
     saved = sum(1 for x in text.splitlines() if re.match(r"^\| [A-G]\d+ \|.*\| partial: save age", x))
-    m = re.match(r"Covered with fresh saves on: (\d+) of (\d+)\. Covered at the defaults \(a person "
-                 r"playing, --fresh-save off\): (\d+)\. Rows held back only by the save's age: (\d+)\.", line)
+    m = re.match(r"Covered with fresh saves on: (\d+) of (\d+) \(depends on #1199, unproven live\)\. "
+                 r"Covered at the defaults \(--fresh-save off\): (\d+)\. Rows held back only by the "
+                 r"save's age: (\d+)\.", line)
     assert m and int(m[1]) == int(m[3]) + saved and int(m[4]) == saved and int(m[2]) == total["items"]
 
 
@@ -83,6 +84,6 @@ def test_1125_a_save_age_row_counts_only_with_fresh_saves_on():
             "| X2 | b | save | pull | w | partial: save age (text tested) |\n"
             "| X3 | c | save | pull | w | partial: no text test |\n").replace("X", "A")
     total, _ = pc.count(rows)
-    assert pc.fresh_line(total) == ("Covered with fresh saves on: 2 of 3. Covered at the defaults "
-                                    "(a person playing, --fresh-save off): 1. Rows held back only by "
-                                    "the save's age: 1.")
+    assert pc.fresh_line(total) == ("Covered with fresh saves on: 2 of 3 (depends on #1199, unproven "
+                                    "live). Covered at the defaults (--fresh-save off): 1. Rows held "
+                                    "back only by the save's age: 1.")
