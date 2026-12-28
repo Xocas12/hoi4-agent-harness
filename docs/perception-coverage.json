@@ -157,7 +157,7 @@
     "tests/test_246_missions.py::test_alerts_once_per_mission_under_the_warning",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "A15",
@@ -1360,7 +1360,7 @@
     "tests/test_misc_projects.py::test_nukes_held_reactors_owned_and_projects",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "C14",
@@ -1885,7 +1885,7 @@
     "tests/test_448_own_screens.py::test_448_training_lines_with_progress_manpower_equipment_and_totals",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "F4",
@@ -2001,7 +2001,7 @@
    "tests": [
     "tests/test_t9a_navy_air.py::test_air_page_shows_wings_bases_contacts_and_fog"
    ],
-   "untested": "save age: the page header states the save's date (\"Air force (GER, save 1939-09-01)\"); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the page header states the save's date (\"Air force (GER, save 1939-09-01)\"); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "F14",
@@ -2104,7 +2104,7 @@
     "tests/test_world_full.py::test_supply_hubs_railways_trucks_and_divisions_short_of_supply",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "F23",
@@ -2297,7 +2297,7 @@
     "tests/test_spirits.py::test_the_government_header_and_the_view_show_them",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G3",
@@ -2322,7 +2322,7 @@
     "tests/test_world_full.py::test_politics_laws_spirits_advisors_and_leaders",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G5",
@@ -2347,7 +2347,7 @@
     "tests/test_spirits.py::test_the_government_header_and_the_view_show_them",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G7",
@@ -2360,7 +2360,7 @@
     "tests/test_misc_projects.py::test_leader_traits_advisors_and_high_command",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G8",
@@ -2440,7 +2440,7 @@
     "tests/test_world_full.py::test_research_slots_points_doctrines_decisions_and_focus",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G15",
@@ -2478,7 +2478,7 @@
     "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G18",
@@ -2515,7 +2515,7 @@
     "tests/test_production.py::test_production_view",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G21",
@@ -2549,7 +2549,7 @@
     "tests/test_vis_own.py::test_gap12_trade_is_the_export_deals_both_ways_not_the_delivery_routes",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G24",
@@ -2562,7 +2562,7 @@
     "tests/test_t9b_spy_dlc.py::test_market_lists_own_contracts_and_every_sellers_offers_only",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G25",
@@ -2575,7 +2575,7 @@
     "tests/test_production.py::test_mio_view",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G26",
@@ -2589,7 +2589,7 @@
     "tests/test_world_full.py::test_special_projects_facilities_and_scientists",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G27",
@@ -2602,7 +2602,7 @@
     "tests/test_production.py::test_construction_view_queue_and_slots",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
    ],
-   "untested": "save age: the look answer carries the save's date (save_date); unattended, #1082's on-demand save keeps it within a game week, but with a person playing and --fresh-save off (the default) it can be a month old"
+   "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
   {
    "id": "G28",

@@ -479,7 +479,7 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
-        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off with a person).
+        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off in every game, #1199).
         self.fresh_save = fresh_save
         #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
         #: every responder as ``baked --control``. None: the responders resolve their own.
