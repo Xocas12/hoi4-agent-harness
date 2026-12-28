@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hoi4_harness import cmdchannel, spy_ops, spy_plan, spycmd  # noqa: E402
+from hoi4_harness.prodcmd import NotNow  # noqa: E402
 
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 #: The hold is asked for again before every step; a dead script loses it after this long.
@@ -340,6 +341,8 @@ def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}}[plan.__name__]
         s.tags = plan_tags
+        if plan is kx:
+            s.save()                    # a mod's country numbers are read from this game's save
         s.report["hold"] = s.hold()
         s.say(f"held: {s.report['hold']}. Let the clock run now.")
         s.save()
@@ -348,7 +351,7 @@ def run(s: Session, plan) -> int:
         plan(s)
         s.keep("END")
         s.hold(0)
-    except Stop as exc:
+    except (Stop, NotNow) as exc:                       # NotNow: no country number, no save
         s.report["stopped"] = str(exc)
         if s.text:
             s.keep("STOPPED")
@@ -402,8 +405,6 @@ def main(argv: list[str]) -> int:
                                                  allow_static=True), 10.0)
     shutil.copy2(a.pids, a.out / "pids.json")
     session = Session(routes, lambda: routes["GER"]._save(channel), hold, a.out)    # noqa: SLF001
-    if a.plan == "kx":
-        session.save()                          # the country numbers are read from this game's save
     return run(session, PLANS[a.plan])
 
 
