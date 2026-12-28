@@ -288,8 +288,11 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "air", "navy")
+#: diplomacy, projects and research left it with the live run of docs/live-order-checks.md.
+UNPROVEN = ("events", "focus", "doctrines", "raids", "intelligence", "air", "navy")
+#: What ``unproven=`` still reads: a profile saved before a domain was confirmed names it, and
+#: must load (there it changes nothing).
+_UNPROVEN_WORDS = tuple(d for d, option in ROUTE_WORDS.values() if option == "unproven")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -554,7 +557,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
-    bad = unproven_set - set(UNPROVEN)
+    bad = unproven_set - set(_UNPROVEN_WORDS)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     try:

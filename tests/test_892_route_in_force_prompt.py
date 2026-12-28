@@ -41,16 +41,18 @@ def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_the
     assert lines["production"] == CP.DOMAINS["production"].does[CP.COMMAND]
     assert lines["micro"] == CP.DOMAINS["micro"].does[CP.COMMAND]
     for name in CP.UNPROVEN:
-        # raids (#1023), research (#1089), intelligence (#1075), air and navy (#1084) have no
+        # raids (#1023), intelligence (#1075), air and navy (#1084) have no
         # mod route: their steer stands and the commands are not posted
-        steered = name in ("raids", "research", "intelligence", "air", "navy")
+        steered = name in ("raids", "intelligence", "air", "navy")
         route = "its commands are not posted" if steered else "by the mod's route"
         assert "command layout is not confirmed" in lines[name] and route in lines[name]
     proven = CP.parse("commander,unproven=events,unproven=focus")
     lines = _lines(proven.prompt_text(dll=True))
     assert lines["events"] == CP.DOMAINS["events"].does[CP.COMMAND]
     assert lines["focus"] == CP.DOMAINS["focus"].does[CP.COMMAND]
-    assert "not confirmed" in lines["diplomacy"]
+    assert "not confirmed" in lines["doctrines"]
+    for name in ("diplomacy", "projects", "research"):      # confirmed live: nothing to switch on
+        assert lines[name] == CP.DOMAINS[name].does[CP.COMMAND], name
     # not known: as written, as before
     assert _lines(COMMANDER.prompt_text()) == {n: CP.DOMAINS[n].does[CP.COMMAND] for n in COMMAND}
 

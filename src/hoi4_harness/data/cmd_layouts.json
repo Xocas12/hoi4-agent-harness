@@ -234,7 +234,7 @@
         }
       ],
       "effect": "as read from the executable; posted in rehearsal 10 (its dll/llmb_cmd.log has three posted=1 acks for ctor 0x1187440, then one guard refusal), the effect not yet confirmed from a save: sends a diplomatic action from one country to another, as the diplomacy screen's button does",
-      "status": "static",
+      "status": "confirmed",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The access, docking and air base actions (#1028) have the same constructor arguments (made by type in 0x1388bd0 at 0x1388daa, 0x1388ef2, 0x1389026 and 0x1389073 with 0x78 bytes). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. Not read: whether the engine accepts the post for an actor no human plays"
     },
     "CSetAutoDiplomaticResponseCommand": {
@@ -269,7 +269,7 @@
         }
       ],
       "effect": "as read from the executable, not posted: sets a country's automatic answer to one kind of diplomatic request, as the diplomacy screen's Auto Responses do",
-      "status": "static",
+      "status": "confirmed",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1028). Vtable 0x2a13d80, factory 0x118f6b0 (operator_new(0x38), zeroes +0x28 and +0x31), ctor 0x1189210(this, &tag, action id, optional<bool>). Validity slot +0x48 is always true (0x189040); +0xa0 0x11c7940 tests that the sender controls the country, as the unit commands do. Execute 0x11917a0 calls 0xdaf520(country diplomacy data, id, the 16 bits at +0x30, 1), which writes or erases the entry of the map at +0x360. The map is read when a request is executed: 0x1190fe0 calls 0xda60b0(recipient's diplomacy data, &out, action+8) and, when an answer is there, writes 2 (accept) or 1 (decline) to action+0x68 and carries it out in the same call, with no test of who runs the recipient. Saved in the country's diplomacy block as diplo_action_acceptance, only when not empty"
     },
     "CStrategicRedeploymentCommand": {
@@ -1133,7 +1133,7 @@
       ],
       "needs": "class_tests",
       "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
-      "status": "static",
+      "status": "confirmed",
       "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The UI builds it with the constructor 0x1f74140 and r9b=1 at 0x1c3cc48 and 0x1cbfbc0, then posts it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
     },
     "CStartProjectCommand": {
@@ -1171,7 +1171,7 @@
       ],
       "needs": "class_tests",
       "effect": "starts a special project in a facility, as the projects screen's start button does",
-      "status": "static",
+      "status": "confirmed",
       "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
     },
     "CIntelligenceAgencyCreationCommand": {
@@ -1864,7 +1864,7 @@
         }
       ],
       "effect": "as read from the executable, not posted: puts a technology in one of a country's research slots, as a click in the research screen does",
-      "status": "static",
+      "status": "confirmed",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0)."
     },
     "CStratAirSetMissionCommand": {

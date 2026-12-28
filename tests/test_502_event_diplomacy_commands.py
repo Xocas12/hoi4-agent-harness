@@ -131,20 +131,25 @@ def steer(target, action, said):
                                                      "answer": said}}
 
 
+def _static():
+    """The layouts with the diplomacy one only read from the executable, as a new build has it."""
+    lay = json.loads(json.dumps(LAY))
+    lay["commands"]["CDiplomaticActionCommand"]["status"] = "static"
+    return lay
+
+
 # --- the layouts and their recipes ------------------------------------------------------------
 
-def test_502_both_layouts_are_static_and_say_they_were_not_posted():
-    for name, mode in (("CSelectEventOptionCommand", "pending_event"),
-                       ("CDiplomaticActionCommand", "action")):
-        cmd = LAY["commands"][name]
-        assert cmd["status"] == "static" and cmd["mode"] == mode, name
-        assert "not posted" in cmd["evidence"] and cmd["effect"].startswith("as read from the executable")
-        assert not cmdchannel.confirmed(name)
+def test_502_the_event_layout_is_static_and_the_diplomacy_one_confirmed():
+    event, action = (LAY["commands"][n] for n in ("CSelectEventOptionCommand",
+                                                  "CDiplomaticActionCommand"))
+    assert event["status"] == "static" and event["mode"] == "pending_event"
+    assert "not posted" in event["evidence"] and event["effect"].startswith("as read from the executable")
+    assert not cmdchannel.confirmed("CSelectEventOptionCommand")
+    assert action["mode"] == "action" and cmdchannel.confirmed("CDiplomaticActionCommand")
     with pytest.raises(ValueError, match="not confirmed"):
         cmdchannel.recipe_for("CSelectEventOptionCommand", pending_id=1, country=1, option=0)
-    with pytest.raises(ValueError, match="not confirmed"):
-        cmdchannel.recipe_for("CDiplomaticActionCommand", action="non_aggression_pact", actor=1,
-                              target=2)
+    cmdchannel.recipe_for("CDiplomaticActionCommand", action="non_aggression_pact", actor=1, target=2)
     # the fields the issue named wrongly: +0x28 is the pending id, +0xe8 the option
     notes = {a["name"]: a["note"] for a in LAY["commands"]["CSelectEventOptionCommand"]["args"]}
     assert "+0x28" in notes["pending_id"] and "+0xe8" in notes["option"] and "+0x34" in notes["country"]
@@ -359,7 +364,7 @@ def test_502_an_answer_to_a_request_stays_with_the_mod_route(tmp_path):
 
 def test_502_the_diplomacy_route_falls_back_with_a_reason(tmp_path):
     game = Game(tmp_path)
-    r = diplomacy(game, unproven=False)                    # the layout is only read
+    r = diplomacy(game, unproven=False, layouts=_static())     # another build: only read
     assert r.sendable == ()
     assert r(steer("POL", "non_aggression_pact", "send")).text == "steered" and game.posted == []
     assert any("CDiplomaticActionCommand's layout is not confirmed" in line for line in r.said)
@@ -497,7 +502,7 @@ def test_502_the_desk_offers_a_send_only_on_the_command_route(tmp_path):
     assert game.posted == [("action", 0x1188110, 120, GER, POL)]
     # negative: with the layout only read, the question is the one it always was and nothing is sent
     game2 = Game(tmp_path)
-    route2 = diplomacy(game2, unproven=False)
+    route2 = diplomacy(game2, unproven=False, layouts=_static())
     desk2, asked2 = _desk(tmp_path, route2, reply)
     orders2 = _orders(desk2, asked2, reply)
     assert "You can also send" not in asked2[0] and '"send"' not in asked2[0]

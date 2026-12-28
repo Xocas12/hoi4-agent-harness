@@ -119,12 +119,10 @@ def test_1089_days_left_counts_the_penalty_falling_day_by_day():
 
 # --- the layout, the recipe and the DLL's builder ------------------------------------------------
 
-def test_1089_the_layout_is_static_and_its_recipe_carries_the_slot_and_the_flags():
-    assert LAY["commands"][researchcmd.RESEARCH]["status"] == "static"
+def test_1089_the_layout_is_confirmed_and_its_recipe_carries_the_slot_and_the_flags():
+    assert LAY["commands"][researchcmd.RESEARCH]["status"] == "confirmed"
     values = dict(country=5, technology="armor_tech_2", slot=3, use_experience=0, use_bonus=1, quiet=1)
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.recipe_for(researchcmd.RESEARCH, **values)
-    r = cmdchannel.recipe_for(researchcmd.RESEARCH, allow_static=True, **values)
+    r = cmdchannel.recipe_for(researchcmd.RESEARCH, **values)
     assert r.args == (5, 2, 3, 0x4003, 0x33bf40, 0xb22720, 0b110, 0, 0) and r.blob == b"armor_tech_2\0"
     with pytest.raises(ValueError, match="slot 300 is out of range"):
         cmdchannel.recipe_for(researchcmd.RESEARCH, allow_static=True, **{**values, "slot": 300})
@@ -209,7 +207,10 @@ def test_1089_the_engines_own_refusal_and_an_unproven_layout_are_said(tmp_path):
     got = route(game)(order(technology="tanks"))
     assert not got.ok and got.guard and "game's own check" in got.text
     quiet = Game(tmp_path)
-    got = route(quiet, unproven=False)(order(technology="tanks"))
+    r = route(quiet, unproven=False)
+    r.layouts = {**LAY, "commands": {**LAY["commands"], researchcmd.RESEARCH: {
+        **LAY["commands"][researchcmd.RESEARCH], "status": "static"}}}  # another build: only read
+    got = r(order(technology="tanks"))
     assert not got.ok and "not confirmed" in got.text and quiet.posted == []
 
 
@@ -226,12 +227,12 @@ def wire(tmp_path, monkeypatch, words):
 
 
 def test_1089_set_research_is_offered_only_where_its_route_can_post(tmp_path, monkeypatch):
-    delivery, said = wire(tmp_path, monkeypatch, "research")
+    delivery, _said = wire(tmp_path, monkeypatch, "events")
     assert "set_research" not in delivery.command_routes and not live_routes.is_live("set_research")
-    assert any("research-unproven" in line for line in said)
-    delivery, _said = wire(tmp_path, monkeypatch, "research-unproven")
-    assert isinstance(delivery.command_routes["set_research"], researchcmd.ResearchRoute)
-    assert live_routes.is_live("set_research")
+    for word in ("research", "research-unproven"):          # the old word still reads
+        delivery, _said = wire(tmp_path, monkeypatch, word)
+        assert isinstance(delivery.command_routes["set_research"], researchcmd.ResearchRoute)
+        assert live_routes.is_live("set_research")
     profile = control_profile.parse("standard,research=command,unproven=research")
     assert profile.route_words() == ["research-unproven"]
     names = {s.name for s in tools.order_specs("GER", live=True, profile=profile)}
@@ -241,4 +242,4 @@ def test_1089_set_research_is_offered_only_where_its_route_can_post(tmp_path, mo
 def test_1089_the_coverage_table_and_the_spec_agree():
     rows = json.loads((ROOT / "docs" / "action-coverage.json").read_text(encoding="utf-8"))
     row = next(r for r in rows["rows"] if r["id"] == "R1")
-    assert (row["grade"], row["proof"]) == ("exact", "static") and "set_research" in row["route"]
+    assert (row["grade"], row["proof"]) == ("exact", "live") and "set_research" in row["route"]

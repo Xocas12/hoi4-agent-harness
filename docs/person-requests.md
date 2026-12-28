@@ -6,8 +6,8 @@ person's request for the LLM's country within a game hour, on its own reasons. T
 that answer AI countries (`diplomacy_steer`) are never set for a person, because the screen would
 print them ("has strategic reasons to accept", #1042).
 
-**Status: read from hoi4.exe 1.20.2.1 and tested offline. Nothing here has been posted into a game.**
-It posts only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without them
+**Status: confirmed live** ([live-order-checks.md](live-order-checks.md)), except the person's own clicks.
+It posts with `diplomacy=command` (the default profile) and the command DLL. Without them
 the chat is told not to promise anything about a person's request.
 
 ## What the LLM can do: `answer_request`
@@ -73,7 +73,7 @@ timeline. If the person later plays that save without the harness, a no that sto
 
 `scripts/requestprobe.py` posts each step and prints what the save shows; no click is needed.
 
-1. SOV on the LLM side with `diplomacy=command,unproven=diplomacy`; the seat (the person) a country
+1. SOV on the LLM side with `diplomacy=command`; the seat (the person) a country
    with a border to it. Post `answer_request` accept `docking_rights`: the seat's incoming list holds
    `offer_docking_rights` from SOV. The same for `air_base_access` and `military_access`.
 2. Post refuse `military_access`, then have the seat send that request. Pass: refused at once, and

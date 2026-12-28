@@ -292,10 +292,10 @@ page names for UI-only commands.
 
 ### Events and diplomacy through the command route (#502)
 
-`play-ai --command-dll [PATH] --command-route events,diplomacy`. **Both commands are read from
-the 1.20.2.1 executable and have not been posted into a game.** Their layouts are `static`, so
-with these words the routes are wired and post nothing; `events-unproven` and
-`diplomacy-unproven` post them as read, which is what rehearsal 10 does. Every reason a route
+`play-ai --command-dll [PATH] --command-route events,diplomacy`. **The diplomacy command is
+confirmed live** ([live-order-checks.md](live-order-checks.md)). The event command is only read from
+the 1.20.2.1 executable: its layout is `static`, so `events` is wired and posts nothing, and
+`events-unproven` posts it as read, which is what rehearsal 10 does. Every reason a route
 stays on the mod route is logged (`events GER: command route not used: ...`).
 
 **Events** (`deskcmd.EventRoute`, `CSelectEventOptionCommand`). The command is the event
