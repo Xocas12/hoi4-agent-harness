@@ -757,9 +757,12 @@ class PlayPane:                                                 # pragma: no cov
         self.v_direct = tk.BooleanVar(value=c.direct)
         self.v_debrief = tk.BooleanVar(value=c.debrief)
         self.v_spectate = tk.BooleanVar(value=c.spectate)
+        self.v_ticks = tk.BooleanVar(value=c.uncertain_ticks)
         for text, var in (("Let it give orders directly (the command DLL)", self.v_direct),
                           ("Tell me afterwards what it was doing", self.v_debrief),
-                          ("Show me what AI countries say to each other", self.v_spectate)):
+                          ("Show me what AI countries say to each other", self.v_spectate),
+                          ("Show AI countries' answers as uncertain in the diplomacy window",
+                           self.v_ticks)):
             ttk.Checkbutton(ai, text=text, variable=var).grid(row=rows, column=0, columnspan=2,
                                                               sticky="w")
             rows += 1
@@ -1065,7 +1068,8 @@ class PlayPane:                                                 # pragma: no cov
             talk=changed(talk[self.v_talk.get()], "talk"),
             pause=changed(pause[self.v_pause.get()], "pause"), tell=tell,
             direct=bool(self.v_direct.get()), debrief=bool(self.v_debrief.get()),
-            spectate=bool(self.v_spectate.get()), load_last_save=bool(self.v_load.get()))
+            spectate=bool(self.v_spectate.get()), uncertain_ticks=bool(self.v_ticks.get()),
+            load_last_save=bool(self.v_load.get()))
 
     # running -----------------------------------------------------------------
 
