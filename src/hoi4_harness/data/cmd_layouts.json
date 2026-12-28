@@ -1525,7 +1525,7 @@
       "needs": "class_tests",
       "effect": "as read from the executable, not posted: makes the country the spy master of its faction (BECOME_SPYMASTER_PP_COST political power)",
       "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4050, execute 0x1ac1f20."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4050, execute 0x1ac1f20. TO FILL: 'P8b passed' (then confirmed) or 'P8b did not pass' (then static), with the save that showed it."
     },
     "CCreateOperationCommand": {
       "mode": "factory",

@@ -51,12 +51,24 @@ STATIC = {"CIntelligenceAgencyUpgradeCommand", "CBecomeSpyMasterCommand",
           "CSetCountryOperationsPriorityCommand"}
 
 
+SPY_MASTER = "CBecomeSpyMasterCommand"
+
+
+def test_1237_the_spy_master_seat_is_decided_by_p8b():
+    """Fails until P8b has run: its result decides whether become_spy_master is offered."""
+    cmd = LAY["commands"][SPY_MASTER]
+    assert "TO FILL" not in cmd["evidence"], "P8b has not decided become_spy_master yet"
+    passed = "P8b passed" in cmd["evidence"]
+    assert passed or "P8b did not pass" in cmd["evidence"]
+    assert cmd["status"] == ("confirmed" if passed else "static")
+
+
 def test_1073_the_layouts_need_the_class_tests_and_say_what_proved_them():
     for name in NAMES:
         cmd = LAY["commands"][name]
         assert (cmd["mode"], cmd["needs"]) == ("factory", "class_tests"), name
         assert cmd["status"] == ("static" if name in STATIC else "confirmed"), name
-        assert "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
+        assert name == SPY_MASTER or "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
         assert ("rig run" in cmd["evidence"]) is (name not in STATIC), name
         assert ("not posted" in cmd["effect"]) is (name in STATIC), name
         if name in STATIC:
