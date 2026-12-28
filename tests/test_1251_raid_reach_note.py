@@ -27,7 +27,11 @@ def test_1251_the_raids_view_says_reach_is_not_checked():
     view = projects_raids.raids(S.SaveScan('date="1941.7.20.12"\n'), None, "GER", None)
     assert view["reach"] == projects_raids.REACH_NOTE
     assert "reach is not checked by the harness" in view["reach"]
-    assert "the game does not refuse one out of reach" in view["reach"]
+    assert "cancelled at the next daily update" in view["reach"]
+    assert "not yet seen in a game" in view["reach"]
+    assert "command power comes back is unverified" in view["reach"]
+    for name in projects_raids.UNLIMITED_AI_RANGE:
+        assert name in view["reach"]
 
 
 def test_1251_a_raid_types_detail_says_it_too(index):  # noqa: F811
