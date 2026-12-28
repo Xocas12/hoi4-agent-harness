@@ -4,8 +4,8 @@ What a player does on the intelligence agency and operations screens (La Resista
 inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as a file.
 
 Read from the disassembly and checked against the image by `cmdmap.check_layouts`. The commands
-the orders below use, and the hold, are `confirmed`: the P8 rig run (`scripts/spy_live_check.py`)
-posted them and later saves showed the effect. Still `static`, and so not posted: becoming spy
+the orders below use, and the hold, are marked `confirmed`. TO FILL: the rig run
+(`scripts/spy_live_check.py`) and what its saves showed. Still `static`, and so not posted: becoming spy
 master, the immediate upgrade, auto launch and repeat after the start, and the equipment priority.
 
 | Command | What it does | Factory | Size |

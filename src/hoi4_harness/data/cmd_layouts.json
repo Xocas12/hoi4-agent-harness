@@ -1191,7 +1191,7 @@
       "needs": "class_tests",
       "effect": "starts the creation of the intelligence agency (AGENCY_CREATION_FACTORIES civilian factories for AGENCY_CREATION_DAYS)",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4850, execute 0x1ac27c0. The check: a country; no agency (+0xc0) and none being created (+0xc1); at least [0x33f11b0] free civilian factories. CIntelligenceAgencyAI builds it at 0x138a1d7 through 0x1abfb90. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4850, execute 0x1ac27c0. The check: a country; no agency (+0xc0) and none being created (+0xc1); at least [0x33f11b0] free civilian factories. CIntelligenceAgencyAI builds it at 0x138a1d7 through 0x1abfb90. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CIntelligenceAgencyCancelCreationCommand": {
       "mode": "factory",
@@ -1210,7 +1210,7 @@
       "needs": "class_tests",
       "effect": "stops the creation of the agency",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac47a0, execute 0x1ac25a0. The check: no agency yet and one being created. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac47a0, execute 0x1ac25a0. The check: no agency yet and one being created. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CIntelligenceAgencyQueueUpgradeCommand": {
       "mode": "factory",
@@ -1248,7 +1248,7 @@
       "needs": "class_tests",
       "effect": "adds an agency upgrade to the queue, or takes it out",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac48c0, execute 0x1ac28b0. The check when adding: the agency exists, the upgrade is available (0x66d840) and its level, the one under way and the queued ones are below its maximum (0x1065120: levels +0x60, current +0xd0, queue +0xd8, maximum +0x21c of the upgrade); when removing: it is queued (0x10686d0). Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac48c0, execute 0x1ac28b0. The check when adding: the agency exists, the upgrade is available (0x66d840) and its level, the one under way and the queued ones are below its maximum (0x1065120: levels +0x60, current +0xd0, queue +0xd8, maximum +0x21c of the upgrade); when removing: it is queued (0x10686d0). TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CIntelligenceAgencyUpgradeCommand": {
       "mode": "factory",
@@ -1317,7 +1317,7 @@
       "needs": "class_tests",
       "effect": "stops the agency upgrade under way",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4800, execute 0x1ac2650. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4800, execute 0x1ac2650. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CRecruitOperativeCommand": {
       "mode": "factory",
@@ -1351,7 +1351,7 @@
       "needs": "class_tests",
       "effect": "recruits an operative on offer into a free slot",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5810, execute 0x1ac2bf0. Constructor 0x1abfc80(obj, &tag, operative). The check asks only for a country and an operative: whether a slot is free (0x10651c0: agency created, operatives +0xfc below the slots +0x108 and +0x10c) is asked by its callers, so the harness asks it. COperativesAi posts it for recruitable_operatives[0] at 0x1164b8e. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5810, execute 0x1ac2bf0. Constructor 0x1abfc80(obj, &tag, operative). The check asks only for a country and an operative: whether a slot is free (0x10651c0: agency created, operatives +0xfc below the slots +0x108 and +0x10c) is asked by its callers, so the harness asks it. COperativesAi posts it for recruitable_operatives[0] at 0x1164b8e. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CDismissOperativeCommand": {
       "mode": "factory",
@@ -1382,7 +1382,7 @@
       "needs": "class_tests",
       "effect": "dismisses an operative",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4610, execute 0x1ac2380. Constructor 0x1abfa00. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4610, execute 0x1ac2380. Constructor 0x1abfa00. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CSetOperativeMissionCommand": {
       "mode": "factory",
@@ -1450,7 +1450,7 @@
       "needs": "class_tests",
       "effect": "gives operatives a mission, or none (they go idle)",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6920, execute 0x1ac35f0. Constructor 0x1ac0220 (no arguments) sets the operative array at +0x30 and the mission at +0x48 (vtable 0x29deb18). The check, in its words: Invalid country tag; No operatives; then per mission type (0x104d8d0): 3, 6 and 7 take a country and no state, 4 a state, 1, 2, 5 and 8 a country and a state of it (state +0xcc), 5 an ideology group too; above 8 is refused. Execute leaves out operatives that are not the country's (+0x120). Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6920, execute 0x1ac35f0. Constructor 0x1ac0220 (no arguments) sets the operative array at +0x30 and the mission at +0x48 (vtable 0x29deb18). The check, in its words: Invalid country tag; No operatives; then per mission type (0x104d8d0): 3, 6 and 7 take a country and no state, 4 a state, 1, 2, 5 and 8 a country and a state of it (state +0xcc), 5 an ideology group too; above 8 is refused. Execute leaves out operatives that are not the country's (+0x120). TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CStartStopDecryptionCommand": {
       "mode": "factory",
@@ -1481,7 +1481,7 @@
       "needs": "class_tests",
       "effect": "starts or stops decrypting a country's cipher",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6f60, execute 0x1ac3960. The check: the target can be decrypted (0x149cd10) and is not already being decrypted (start) or is (stop). CCryptologyAI builds it at 0x137f1f1 and 0x137f252 through 0x1ac0290. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6f60, execute 0x1ac3960. The check: the target can be decrypted (0x149cd10) and is not already being decrypted (start) or is (stop). CCryptologyAI builds it at 0x137f1f1 and 0x137f252 through 0x1ac0290. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CActivateActiveDecryptionBonuses": {
       "mode": "factory",
@@ -1506,7 +1506,7 @@
       "needs": "class_tests",
       "effect": "spends a broken cipher on its active bonuses (CRYPTO_CRYPTO_ACTIVE_BONUS_DURATION days)",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac3e60, execute 0x1ac1e40. The check: the cipher is fully decrypted (0x149ce10) and its bonuses are not already active. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac3e60, execute 0x1ac1e40. The check: the cipher is fully decrypted (0x149ce10) and its bonuses are not already active. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CBecomeSpyMasterCommand": {
       "mode": "factory",
@@ -1585,7 +1585,7 @@
       "needs": "class_tests",
       "effect": "starts preparing an operation against a country; its operatives are then named one slot at a time (CReserveOperativeForOperationCommand)",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac42e0 (0x1ac40d0), execute 0x1ac2210 (0x1231f40). Constructor 0x1abf900(obj, symbol, &tag, &target, province, auto_commence, repeat, &operatives). The check: invalid tag; invalid target; the operation is one of the country's (0x1231870); it can be prepared (0xad39f0) and its target is allowed (0xad3820). The operative array at +0x30 (12-byte elements) is left empty here. COperativesAi posts it at 0x1167aa6. Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac42e0 (0x1ac40d0), execute 0x1ac2210 (0x1231f40). Constructor 0x1abf900(obj, symbol, &tag, &target, province, auto_commence, repeat, &operatives). The check: invalid tag; invalid target; the operation is one of the country's (0x1231870); it can be prepared (0xad39f0) and its target is allowed (0xad3820). The operative array at +0x30 (12-byte elements) is left empty here. COperativesAi posts it at 0x1167aa6. TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CReserveOperativeForOperationCommand": {
       "mode": "factory",
@@ -1645,7 +1645,7 @@
       "needs": "class_tests",
       "effect": "puts an operative in a slot of an operation being prepared, or empties the slot",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076). Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076). TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CLaunchOperationCommand": {
       "mode": "factory",
@@ -1675,7 +1675,7 @@
       "needs": "class_tests",
       "effect": "launches an operation that is ready",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5680 (0x1ac4be0), execute 0x1ac2b40. The check: invalid tag; invalid operation instance; then 0x1ac4be0, the test COperationsAI makes before it launches one. COperationsAI posts it at 0x13b0b20 (constructor 0x1abfc40). Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5680 (0x1ac4be0), execute 0x1ac2b40. The check: invalid tag; invalid operation instance; then 0x1ac4be0, the test COperationsAI makes before it launches one. COperationsAI posts it at 0x13b0b20 (constructor 0x1abfc40). TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CDeleteOperationCommand": {
       "mode": "factory",
@@ -1712,7 +1712,7 @@
       "needs": "class_tests",
       "effect": "cancels an operation",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac45f0 (0x1ac4300), execute 0x1ac2260. COperationsAI posts it weekly at 0x13b09f8 (constructor 0x1abf9c0) for an operation that can no longer run or that it scores at or below OPERATION_AI_MINIMUM_SCORE ([0x33f5c90]). Confirmed on the P8 rig run (scripts/spy_live_check.py): a later save showed the effect."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac45f0 (0x1ac4300), execute 0x1ac2260. COperationsAI posts it weekly at 0x13b09f8 (constructor 0x1abf9c0) for an operation that can no longer run or that it scores at or below OPERATION_AI_MINIMUM_SCORE ([0x33f5c90]). TO FILL: the rig run (scripts/spy_live_check.py) and the save that showed the effect."
     },
     "CSetOperationAutoCommenceCommand": {
       "mode": "factory",

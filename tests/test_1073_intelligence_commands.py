@@ -45,7 +45,7 @@ def _image():
     return cmdmap, data
 
 
-#: Laid out and not run in the P8 session.
+#: Laid out, and not run in a game.
 STATIC = {"CIntelligenceAgencyUpgradeCommand", "CBecomeSpyMasterCommand",
           "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
           "CSetCountryOperationsPriorityCommand"}
@@ -56,7 +56,8 @@ def test_1073_the_layouts_need_the_class_tests_and_say_what_proved_them():
         cmd = LAY["commands"][name]
         assert (cmd["mode"], cmd["needs"]) == ("factory", "class_tests"), name
         assert cmd["status"] == ("static" if name in STATIC else "confirmed"), name
-        assert ("P8 rig run" in cmd["evidence"]) is (name not in STATIC), name
+        assert "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
+        assert ("rig run" in cmd["evidence"]) is (name not in STATIC), name
         assert ("not posted" in cmd["effect"]) is (name in STATIC), name
         if name in STATIC:
             with pytest.raises(ValueError, match="static, not confirmed"):

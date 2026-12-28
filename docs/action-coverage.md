@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **157** | **49** | **3** | **37** | **67** | **1** |
 
-Of the exact rows, 32 are proven live, 15 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 21 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -260,13 +260,13 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| I1 | Found the intelligence agency | `CIntelligenceAgencyCreationCommand`, `CIntelligenceAgencyCancelCreationCommand` | exact | live | run_agency found, cancel_founding (intelligence=command) | without the command route the AI founds it; steer_intelligence factories weighs its spending |
-| I2 | Agency upgrades | `CIntelligenceAgencyQueueUpgradeCommand`, `CIntelligenceAgencyUpgradeCommand`, `CIntelligenceAgencyCancelUpgradeCommand` | exact | live | run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command) | without the command route: agency_upgrade, steer_intelligence branch (steer, live) |
+| I1 | Found the intelligence agency | `CIntelligenceAgencyCreationCommand`, `CIntelligenceAgencyCancelCreationCommand` | exact | static | run_agency found, cancel_founding (intelligence=command) | without the command route the AI founds it; steer_intelligence factories weighs its spending |
+| I2 | Agency upgrades | `CIntelligenceAgencyQueueUpgradeCommand`, `CIntelligenceAgencyUpgradeCommand`, `CIntelligenceAgencyCancelUpgradeCommand` | exact | static | run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command) | without the command route: agency_upgrade, steer_intelligence branch (steer, live) |
 | I3 | Recruit an operative | `CRecruitOperativeCommand` | exact | live | recruit_operative: only into a slot the game opened (create_operative_leader bypass_recruitment) | at intelligence=command hire_operative picks the operative (static) |
-| I4 | An operative's mission | `CSetOperativeMissionCommand` | exact | live | set_operative_mission (intelligence=command) | all eight missions; without the command route: spy_mission (steer, live) |
-| I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | exact | live | prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command) | retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live) |
-| I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | exact | live | run_decryption (intelligence=command) | without the command route: decrypt_cipher (steer, live) |
-| I7 | Dismiss an operative | `CDismissOperativeCommand` | exact | live | dismiss_operative (intelligence=command) | by the command only: no script effect does it |
+| I4 | An operative's mission | `CSetOperativeMissionCommand` | exact | static | set_operative_mission (intelligence=command) | all eight missions; without the command route: spy_mission (steer, live) |
+| I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | exact | static | prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command) | retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live) |
+| I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | exact | static | run_decryption (intelligence=command) | without the command route: decrypt_cipher (steer, live) |
+| I7 | Dismiss an operative | `CDismissOperativeCommand` | exact | static | dismiss_operative (intelligence=command) | by the command only: no script effect does it |
 | I8 | Become spymaster | `CBecomeSpyMasterCommand` | exact | static | run_agency become_spy_master (intelligence=command) | without the command route: steer_intelligence spymaster (steer, offline) |
 
 ## Supply
