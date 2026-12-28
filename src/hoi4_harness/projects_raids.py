@@ -552,10 +552,11 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 "available_when": " ".join(x for x in (cat.get("available", ""), d["available"]) if x),
                 "once_only": d["once"], **({"nuke_type": d["nuke_type"]} if d["nuke_type"] else {}),
                 "detected_by": f"{cat.get('intel', '?')} intel",
-                **_detail(scan, index, me, d), "reach": REACH_NOTE, "orders": raid_orders(me)}
+                **_detail(scan, index, me, d), "reach": reach_note(me), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
     _add_odds(me, mine)
+    _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
     against = [{"by": tag, **_instance(r)} for tag, r in found
                if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
@@ -570,7 +571,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions, targets, sources and the units of yours that qualify",
-            "reach": REACH_NOTE, "orders": raid_orders(me)}
+            "reach": reach_note(me), "orders": raid_orders(me)}
 
 
 #: #1251: the raids screen offers only targets within reach; the create command does not check it,
@@ -587,6 +588,19 @@ REACH_NOTE = ("reach is not checked by the harness: the raids screen offers only
               + ", ".join(UNLIMITED_AI_RANGE) + " in the base game) are not cancelled for your "
               "country, out of reach or not, but a person could not plan them out of reach either. "
               "Judge the distance from the source to the target yourself")
+#: #1256: the same when the command DLL can read reach for the country
+REACH_READ = ("reach is read from the game where the command DLL can: plan_raid refuses a target "
+              "the game's reach test puts out of reach (path, max_distance and the unit's range, "
+              "without the unlimited_ai_range exemption the engine gives AI countries, which a "
+              "person never gets), and each raid of yours still to launch shows in_reach. A source "
+              "the game measures with its pathfinder (a naval base, a building) and any read that "
+              "fails are not checked: judge those yourself. A raid out of reach is cancelled at the "
+              "game's next daily update (read from its code, not yet seen in a game)")
+
+
+def reach_note(me: str) -> str:
+    """#1251 / #1256: the view's word on reach for this country."""
+    return REACH_READ if me in REACH else REACH_NOTE
 
 
 #: #1247: tag -> ``odds(raid_id) -> dict | str`` (deskcmd.RaidRoute.odds), the raids screen's
@@ -616,6 +630,41 @@ def _add_odds(me: str, mine: list[dict]) -> None:
         row["odds"] = ({"chances": got["chances"], "success_or_better": got["success_or_better"],
                         "risk_level": got["risk_level"], "source": ODDS_WORDS}
                        if isinstance(got, dict) else got)
+
+
+#: #1256: tag -> ``reach(raid_id) -> dict | str`` (deskcmd.RaidRoute.reach), whether a raid's unit
+#: reaches its target, read from the game through the command DLL; cli._command_routes fills it.
+REACH: dict = {}
+#: at most this many of a country's raids are read per view (each is one DLL query)
+REACH_PER_VIEW = 4
+REACH_UNCHECKED = "not checked"
+
+
+def _add_reach(me: str, mine: list[dict]) -> None:
+    """In reach or not for each of the country's raids still to launch, newest first, as the
+    game's reach test reads it (without its unlimited_ai_range step, which a person never gets).
+    No answer is "not checked", never "in reach"."""
+    live = [r for r in mine if r.get("phase") in ("ASSEMBLING", "PREPARING", "PREPARED") and "id" in r]
+    ask = REACH.get(me)
+    for row in sorted(live, key=lambda r: -r["id"])[:REACH_PER_VIEW]:
+        if ask is None:
+            row["in_reach"] = f"{REACH_UNCHECKED}: the command DLL is not in this game"
+            continue
+        try:
+            got = ask(row["id"])
+        except Exception as exc:  # noqa: BLE001 - a view never fails on a read
+            got = f"{type(exc).__name__}: {exc}"
+        if isinstance(got, dict) and got.get("in_reach") is not None:
+            row["in_reach"] = (
+                f"yes: path {got['length']}" + (f" within the unit's range {got['unit_range']}"
+                                                 if got["unit_range"] is not None else "")
+                if got["in_reach"] else
+                f"no: {got['why']} (path {got['length']}, unit's range {got['unit_range']}, "
+                f"max_distance {got['max_distance']}); the game cancels it at its next daily update")
+            row["in_reach"] += " (the game's distance units, read from the game now)"
+        else:
+            why = got.get("why") if isinstance(got, dict) else got
+            row["in_reach"] = f"{REACH_UNCHECKED}: {why}"
 
 
 #: Tags whose raid orders go through the command DLL in this process (cli._command_routes puts a
