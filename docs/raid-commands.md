@@ -77,6 +77,29 @@ the target's holder when the type's `launchable` asks for it, and a bomb is in s
 nuclear type. The save writes `victim_country` only once a raid has ended, so the holder of a
 live raid's target is read from the target's province (its controller) or state.
 
+## A raid's odds (#1247)
+
+The raids screen shows a raid's chances; the save does not carry them. The game's outcome roll
+(0x1076220) combines four figures, all of which move with the moment (air superiority, the
+target's interception, anti-air, intel):
+
+- F, the type's success factors: 0x162e670(type + 0x9a8, out, raid). The raid AI launches on F
+  alone against ai_min_success_chance (0x1b0f11e).
+- R, the risk dial's modifier: 0x1631100(out, the raid's risk at +0x40).
+- D, the disaster share (it reads the risk too): 0x162e1c0.
+- C, the critical share of a success: 0x162ce70.
+
+Success S = clamp(F + R, 0, 1 - D). A roll under S * C is CRITICAL_SUCCESS, under S SUCCESS,
+under S + D FAILURE, else LIMITED_SUCCESS. 1.0 is 100000.
+
+The DLL reads them for one raid on the game's main thread with the game's own functions
+(FLAG_ODDS, layouts `queries.raid_odds`). It posts and writes nothing, and refuses on any byte
+mismatch, a handle that is not a raid, off the main thread or without a game. The raids view
+puts the four chances on each of the country's raids still to launch (`odds`, the newest four),
+and launch_raid's answer names the odds it was given at. Without the DLL the view says they are
+not available: the harness never estimates them. The query is `static` until a rig run compares
+a reading with the raids screen (`raidprobe odds raid=<id>`).
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,

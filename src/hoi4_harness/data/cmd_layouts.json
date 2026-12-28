@@ -2918,5 +2918,30 @@
       "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
       "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire."
     }
+  },
+  "queries": {
+    "raid_odds": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "success_rva": "0x162e670",
+      "success_sig": "40534883ec204883",
+      "disaster_rva": "0x162e1c0",
+      "disaster_sig": "48895c241048896c",
+      "critical_rva": "0x162ce70",
+      "critical_sig": "40534883ec204883",
+      "risk_rva": "0x1631100",
+      "risk_sig": "85d2743183ea0174",
+      "handle_type": 84,
+      "type_offset": "0x98",
+      "factors_offset": "0x9a8",
+      "risk_offset": "0x40",
+      "phase_offset": "0x38",
+      "scale": 100000,
+      "status": "static",
+      "effect": "reads one raid's odds with the game's own functions; posts nothing and writes nothing",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1247). The outcome roll 0x1076220 (called at 0x26fa58) takes the success factors F = 0x162e670(type + 0x9a8, out, raid), the risk dial's modifier R = 0x1631100(out, [raid + 0x40]) (RAID_LOW/MEDIUM/HIGH_RISK_SETTING_SUCCESS_MODIFIER), the disaster share D = 0x162e1c0 (reads the risk at [raid + 0x40] for RAID_*_RISK_SETTING_DISASTER_MODIFIER) and the critical share C = 0x162ce70; success S = clamp(F + R, 0, 1 - D); a roll under S * C is CRITICAL_SUCCESS (outcome 4), under S SUCCESS (3), under S + D FAILURE (1), else LIMITED_SUCCESS (2). 1.0 is 100000 (0x186a0). The raid's type is at [raid + 0x98] (0xaf2530 reads ai_min_success_chance from it), its phase at +0x38 (0x1079db3). 0x580e30 is the command checks' is-a-raid test (CExecuteRaidCommand 0x1bcf520) and 0x228e830 resolves the handle (Execute 0x1bce04a). The raid AI launches on F alone against ai_min_success_chance (0x1b0f11e-0x1b0f13a); the screen's figure has not been compared with a reading yet."
+    }
   }
 }

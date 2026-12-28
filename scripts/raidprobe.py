@@ -9,12 +9,14 @@ raids screen's command, the phase the next save shows).
     python scripts/raidprobe.py ... launch raid=480
     python scripts/raidprobe.py ... cancel raid=480
     python scripts/raidprobe.py ... hold 900
+    python scripts/raidprobe.py ... odds raid=491
     python scripts/raidprobe.py scan <save.hoi4> [GER ENG ...]
 
 ``hold`` keeps the country's raid AI held (#1120) for that many seconds, renewed as the responder
 does, so a prepared raid waits for launch_raid instead of the AI launching or cancelling it.
 ``scan`` reads a save offline, no game (#1213): per country, the raids still to launch with their
-victim, the war and how far prepared, bombs in stock and strategic bomber wings.
+victim, the war and how far prepared, bombs in stock and strategic bomber wings. ``odds`` reads
+one raid's chances from the game (#1247, read only): compare them with the raids screen.
 
 ``view`` prints the raids view of a save asked for now (one type's detail with its id). The
 layouts are posted as read (``unproven``): this is the rig run that confirms them. Rig only: never
@@ -50,7 +52,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--user-dir", type=Path)
     ap.add_argument("--tag", default="GER")
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
-    ap.add_argument("what", choices=("view", "plan", "launch", "cancel", "hold", "scan"))
+    ap.add_argument("what", choices=("view", "plan", "launch", "cancel", "hold", "scan", "odds"))
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args(argv)
 
@@ -82,6 +84,11 @@ def main(argv: list[str]) -> int:
         view = projects_raids.raids(S.SaveScan(text), index, a.tag, a.rest[0] if a.rest else None)
         print(json.dumps(view, indent=1, default=str)[:20000])
         return 0
+    if a.what == "odds":
+        args = {k: _value(v) for k, v in (kv.split("=", 1) for kv in a.rest)}
+        got = route.odds(int(args.get("raid", 0)))
+        print(json.dumps(got, indent=1) if isinstance(got, dict) else got)
+        return 0 if isinstance(got, dict) else 1
     if a.what == "hold":
         return _hold(route, int(a.rest[0]) if a.rest else 900, said)
     args = {k: _value(v) for k, v in (kv.split("=", 1) for kv in a.rest)}

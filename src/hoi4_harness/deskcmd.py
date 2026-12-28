@@ -920,6 +920,16 @@ class DoctrineRoute(_Route):
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
 RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+
+
+def odds_text(got) -> str:
+    """#1247: the chances a launch was given at, in a line, or why they are not known."""
+    if not isinstance(got, dict):
+        return f"its chances were {got}" if got else ""
+    c = {k: round(v * 100) for k, v in got["chances"].items()}
+    return (f"launched at the game's own odds read just before: critical success {c['critical_success']}%"
+            f", success {c['success']}%, limited success {c['limited_success']}%, failure "
+            f"{c['failure']}%")
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
@@ -991,6 +1001,11 @@ class RaidRoute(_Route):
                         else raid_plan.cancel(args, world))
                 command = RAID_LAUNCH if name == "launch_raid" else RAID_CANCEL
                 what = f"raid {raid.id} ({raid.type} on {raid.target})"
+                if name == "launch_raid":
+                    try:
+                        note = odds_text(self.odds(raid.id))
+                    except Exception as exc:  # noqa: BLE001 - the odds never stop a launch
+                        note = f"its chances could not be read ({type(exc).__name__}: {exc})"
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                                raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
         except raid_plan.Refused as exc:
@@ -1027,6 +1042,28 @@ class RaidRoute(_Route):
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
                                             f"command; {after}")
+
+    def odds(self, raid_id: int):
+        """#1247: the raids screen's chances for one of this country's raids, read from the game
+        through the command DLL (cmdchannel.raid_odds_ack), or a string saying why not."""
+        try:
+            recipe = cmdchannel.raid_odds(int(raid_id), layouts=self.layouts,
+                                          allow_static=self.unproven)
+        except (ValueError, KeyError) as exc:
+            return f"not available: {exc}"
+        channel = self.channel()
+        if channel is None:
+            return "not available: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return f"not available: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return "not available: no answer from the command DLL yet"
+        if ack.refused:
+            return f"not available: {ack.refused}"
+        got = cmdchannel.raid_odds_ack(ack.line)
+        return got if got else f"not available: the DLL's answer could not be read ({ack.line})"
 
     #: The raid AI hold's lease (#1120): the DLL lets the country go by itself this long after the
     #: last renewal, and the responder renews it every HOLD_RENEW_S.
