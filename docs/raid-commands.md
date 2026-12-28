@@ -101,6 +101,24 @@ not available: the harness never estimates them. Status: read from the game's fu
 compared with the screen. The query is `static` until a first live reading (`raidprobe odds
 raid=<id>`, RIG_QUEUE P5b owner check 10) is compared with the raids screen.
 
+## Reach (#1251)
+
+The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
+interface fills: 0x16cfaa6 -> 0x13313f0). CCreateRaidCommand's validity check (0x1bceb30) has no
+reach test, and "Path to raid target does not exist" (0x1076024) is a debug assert, not a refusal.
+
+The game's reach test is 0x1635340 (read from hoi4.exe 1.20, not yet seen live). In order: a type
+with `unlimited_ai_range` is in reach for an AI country; the path length from source to target
+(0x1635450) must exist; it must not pass the type's `max_distance`; and it must not pass the unit's
+range times (1 + the type's `range_factor`) (0x150a2d0). The daily raid update (0x1079606) runs it
+for every raid not yet launched and cancels a failing one with raid_canceled_cannot_reach_source.
+Whether the command power comes back is unverified. An LLM country is an AI country to the engine,
+so the types with `unlimited_ai_range` (in the base game JAP_pearl_harbor_strike,
+INS_militia_port_raid and AST_malaya_communist_foothold_raid) are never cancelled for it.
+
+Until the harness reads reach itself, the raids view (`reach`) and every plan_raid answer say that
+reach was not checked, with the source and target planned for. No guessed formula stands in for it.
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,

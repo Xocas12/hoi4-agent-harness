@@ -552,7 +552,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 "available_when": " ".join(x for x in (cat.get("available", ""), d["available"]) if x),
                 "once_only": d["once"], **({"nuke_type": d["nuke_type"]} if d["nuke_type"] else {}),
                 "detected_by": f"{cat.get('intel', '?')} intel",
-                **_detail(scan, index, me, d), "orders": raid_orders(me)}
+                **_detail(scan, index, me, d), "reach": REACH_NOTE, "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
     _add_odds(me, mine)
@@ -570,7 +570,23 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions, targets, sources and the units of yours that qualify",
-            "orders": raid_orders(me)}
+            "reach": REACH_NOTE, "orders": raid_orders(me)}
+
+
+#: #1251: the raids screen offers only targets within reach; the create command does not check it,
+#: and the harness does not check it yet. Read from hoi4.exe 1.20 (not seen live): the daily raid
+#: update (0x1079606) cancels a raid not yet launched whose source can no longer reach the target,
+#: except for types with unlimited_ai_range, which an LLM country (an AI to the engine) never loses.
+#: Said wherever a raid is planned.
+UNLIMITED_AI_RANGE = ("JAP_pearl_harbor_strike", "INS_militia_port_raid",
+                      "AST_malaya_communist_foothold_raid")
+REACH_NOTE = ("reach is not checked by the harness: the raids screen offers only targets your "
+              "unit can reach from its source. Read from the game's code, not yet seen in a game: "
+              "a raid planned out of reach is cancelled at the next daily update, and whether the "
+              "command power comes back is unverified. Types with unlimited_ai_range ("
+              + ", ".join(UNLIMITED_AI_RANGE) + " in the base game) are not cancelled for your "
+              "country, out of reach or not, but a person could not plan them out of reach either. "
+              "Judge the distance from the source to the target yourself")
 
 
 #: #1247: tag -> ``odds(raid_id) -> dict | str`` (deskcmd.RaidRoute.odds), the raids screen's
