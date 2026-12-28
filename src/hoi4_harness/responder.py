@@ -4843,6 +4843,9 @@ class Responder:
             news += (read_dated() if read_dated is not None
                      else [(self._date(), n) for n in self.news.read()])
             lines = list(getattr(self.news, "lines", []) or [])
+            from .mb_ops import dropped_notes
+
+            news += [(self._date(), text) for text in dropped_notes(lines, self.tag)]    # #1206
             if self.news.month and self.news.month != self.month:
                 self.month = self.news.month
                 label = f"{self.month[0]}-{self.month[1]:02d}"
@@ -4872,6 +4875,9 @@ class Responder:
         self._tree_health()
         found += self.line_alerts(lines)
         self._fresh(demand=False)                                      # #1082: weekly
+        numbers = getattr(self, "country_numbers", None)
+        if numbers is not None:
+            numbers.tick()                                             # #1206: a launch's first save
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
             self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE

@@ -22,6 +22,9 @@ The limits:
 * ``CAutosave`` writes ``autosave.hoi4``, a person's own autosave: through ``save_guard`` it is
   copied aside first and put back, byte for byte, once the harness has taken its copy
   (``KEEP_NAME``, one file, reused), unless the game wrote another autosave in between.
+* **One more, whatever the setting** (``first``, #1206): the country numbers of a mod with its own
+  country tags come from a save this game process wrote (country_index.py). When there is none,
+  one is asked for per game process, by whichever responder gets there first.
 * Every save asked for is logged with the country and the game date (``fresh save: GER asked
   ...``), so a soak shows how many it adds.
 
@@ -44,6 +47,8 @@ WEEK_DAYS = 7
 WAIT_S = 90.0
 #: Seconds a responder waits for the session's decision lock before it lets this turn go by.
 DECIDE_WAIT_S = 2.0
+#: Next to the pid file: the start time of the game process whose first save was asked for (#1206).
+FIRST_NAME = "first_save.started"
 
 
 def _days(a: str, b: str) -> int | None:
@@ -182,6 +187,54 @@ class FreshSave:
             threading.Thread(target=self._run, name="fresh-save", daemon=True).start()
         return True
 
+    def first(self, started: float, date: str = "") -> bool:
+        """Ask for the one save of the game process that began at ``started``, whatever the setting
+        says, and wait until it is written. True when this call asked and the game took it. False:
+        another responder of the session has asked (its save is on the way), or the game took none
+        (a menu, a loading screen): that ask does not count, and the caller may try again."""
+        if self.shared is None:
+            return False
+        claim, mine = self.shared.with_name(FIRST_NAME), f"{started:.3f}"
+        with self._lock:
+            held = lockfile.acquire(Path(str(self.shared) + ".lock"), DECIDE_WAIT_S)
+            if held is None:
+                return False
+            try:
+                if self.busy or self.first_asked(started):
+                    return False
+                claim.write_text(mine, encoding="utf-8")
+                self.busy = True
+                if date:                          # it is this week's save as well
+                    self.asked_on = date[:10]
+                    self._share(date[:10])
+            except OSError:
+                return False
+            finally:
+                held.release()
+        who, took = self.tag or "a responder", False
+        self._log(f"fresh save: {who} asked for this game's first save (the country numbers of a "
+                  "mod with its own country tags are read from it)")
+        try:
+            saved = self._guarded()
+            took = bool(saved.ack)
+            self._log(f"fresh save: {who}'s first save " + (f"written ({saved.path.name})" if saved.path
+                                                            else f"not written ({saved.why or 'late'})"))
+        except Exception as exc:  # noqa: BLE001 - tried again by the caller
+            self._log(f"fresh save: {who}'s first save: {type(exc).__name__}: {exc}")
+        finally:
+            if not took:
+                claim.unlink(missing_ok=True)
+            self.busy = False
+        return took
+
+    def first_asked(self, started: float) -> bool:
+        """Whether a responder of the session has asked for that process's first save."""
+        try:
+            return (self.shared.with_name(FIRST_NAME).read_text(encoding="utf-8")
+                    == f"{started:.3f}") if self.shared else False
+        except OSError:
+            return False
+
     def _shared_date(self) -> str:
         if self.shared is None:
             return ""
@@ -216,9 +269,11 @@ class FreshSave:
         """Ask for the save and wait until it is whole, through the one path of every harness save
         (save_guard, #1090): with a person, the harness's copy is kept in ``keep`` and the person's
         autosave is put back. The path of the fresh save, or None."""
+        return self._guarded().path
+
+    def _guarded(self):
         from . import save_guard
 
-        saved = save_guard.guarded(lambda: self.post(), autosave=self.autosave, person=self.person,
-                                   keep=self.keep, wait_s=self.wait_s, clock=self._clock,
-                                   sleep=self._sleep)
-        return saved.path
+        return save_guard.guarded(lambda: self.post(), autosave=self.autosave, person=self.person,
+                                  keep=self.keep, wait_s=self.wait_s, clock=self._clock,
+                                  sleep=self._sleep)

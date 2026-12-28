@@ -1264,6 +1264,15 @@ def check_leaf(tag: str, number: int, saved: int) -> str:
             f'log = "LLMB|v5|tables|tag={tag}|refused|table={number}|posted=[?llmb_mb_a0]"\n}}')
 
 
+def dropped_notes(lines, tag: str) -> list[str]:
+    """What the LLM is told when :func:`check_leaf` dropped a save's old numbers (#1206)."""
+    if any(f"LLMB|v5|tables|tag={tag.upper()}|dropped|" in line for line in lines):
+        return ["This save was made with another list of countries (the mods changed). The spying "
+                "priorities you had set, and any states you had marked to give away in a peace, were "
+                "dropped: set them again if you still want them."]
+    return []
+
+
 #: ``set_variable = { llmb_mb_ok = N }`` (N = 1, 2) in a generated op file.
 _OK_SET = re.compile(r"set_variable = \{ llmb_mb_ok = ([12]) \}")
 
