@@ -809,6 +809,8 @@ class Responder:
         self.feedback: list[str] = []
         #: What the plan job did last, for the next chat prompt (never sent to anyone: #338).
         self.plan_news: list[str] = []
+        #: #1223: lines of the waiting launch orders' thread, for the next tick's news.
+        self._late_news: list[str] = []
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
@@ -1950,6 +1952,31 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"templates-{self.tag}")
         self._template_thread = thread
+        thread.start()
+        return thread
+
+    def waiting_tick(self) -> threading.Thread | None:
+        """#1223: launch orders that needed a save, once one has been read, on a side thread (they
+        may go out live). What came of them is told with the next news."""
+        from . import plan_waiting
+
+        last = getattr(self, "_waiting_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        if self.run_dir is None or not (Path(self.run_dir) / plan_waiting.FILE).exists():
+            return None
+
+        def run() -> None:
+            try:
+                for line in plan_waiting.settle(self):
+                    self._log(f"responder {self.tag}: {line}")
+                    self._late_news.append(line)
+            except Exception as exc:  # noqa: BLE001 - tried again at the next tick
+                self._log(f"responder {self.tag}: launch orders that wait for a save: "
+                          f"{type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"waiting-{self.tag}")
+        self._waiting_thread = thread
         thread.start()
         return thread
 
@@ -4974,6 +5001,8 @@ class Responder:
                             self._rebuilt_at[role] = self.clock()
                     except Exception:  # noqa: BLE001
                         pass
+        while self._late_news:
+            news.append((self._date(), self._late_news.pop(0)))
         self.probe_after_reload()
         self.ask_owner_sweep()
         self.ask_picks_full()
@@ -5046,6 +5075,7 @@ class Responder:
             self.template_tick()
         except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
             self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+        self.waiting_tick()
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

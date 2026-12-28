@@ -1063,6 +1063,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")
+    from . import plan_waiting
+
+    if not getattr(args, "restarted", False):       # the game reads this plan: what it lacks (#1223)
+        plan_waiting.write(run_dir, compiled.waiting)
+    for entry in plan_waiting.read(run_dir):
+        print(f"not in the launch plan: {plan_waiting.words(entry)}: it needs a save, and none has been "
+              "read yet. Once one is read it goes to the running game, or the LLM is told that it was "
+              "dropped")
     if plan.get("summary"):
         print(f"plan: {plan['summary']}")
     if not args.chat:

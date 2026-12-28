@@ -95,6 +95,11 @@ class OrderError(ValueError):
     """A plan order that cannot compile: the message says why, for the model to fix."""
 
 
+class NeedsSave(OrderError):
+    """An order read from the newest save, when none has been read yet (#1223): it can be compiled
+    later, unchanged."""
+
+
 @dataclass
 class ViewContext:
     index: object = None

@@ -21,6 +21,10 @@ reloaded, docs/inbox.md). So the model plans **before the game starts**:
    condition; a law or decision also carries the game's own conditions as its guard.
 
 What could not be compiled is named and sent back to the model once; what still fails is left out.
+An order that lacks only a save (`edit_template`, `design_equipment` with a parent) is not a
+failure: it is kept in `<run>/plan_waiting.json`, and once the first save has been read it goes to
+the running game under its rule's condition (`edit_template` as `set_template`). An order nothing can
+carry there leaves the plan, and the LLM is told (#1223, `plan_waiting.py`).
 
 ## What it controls
 
