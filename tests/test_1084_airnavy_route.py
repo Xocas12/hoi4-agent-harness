@@ -219,10 +219,8 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     got = off({"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
                                                      "region": 8}})
     assert not got.ok and "not confirmed" in got.text
-    # A confirmed layout still waits while its domain is in control_profile.UNPROVEN.
-    got = off({"name": "fleet_order", "arguments": {"action": "mission", "task_force": 7156,
-                                                     "mission": "patrol"}})
-    assert not got.ok and "not confirmed" in got.text
+    # #1248: a confirmed layout posts by its own status (no hand-kept list of domains holds it)
+    assert off._allowed("CNavalMissionSetTypeCommand")        # noqa: SLF001
 
 
 def test_1084_a_standing_order_is_posted_again_once_per_cycle_and_dropped_after_three_undos():
@@ -264,7 +262,12 @@ def test_1084_keep_reposts_what_the_ai_undid():
     assert lines and "posted again" in lines[0] and len(ch.recipes) == 2
 
 
-def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_do_not_post():
+def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_do_not_post(
+        monkeypatch):
+    from hoi4_harness import postable
+    from test_892_route_in_force_prompt import _all_static
+
+    monkeypatch.setattr(postable, "layouts", lambda path=None: _all_static())   # #1248
     p = CP.parse("commander")
     assert {"wing_order", "fleet_order"} <= p.offered_kinds()
     assert "air" in p.route_words() and "navy" in p.route_words()
