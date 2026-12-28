@@ -987,7 +987,7 @@ class RaidRoute(_Route):
                                                country=self._index(self.tag), **values)
                 raid = None
             else:
-                raid = (raid_plan.launch(args, world, self._types()) if name == "launch_raid"
+                raid = (raid_plan.launch(args, world, self._types(), self.index) if name == "launch_raid"
                         else raid_plan.cancel(args, world))
                 command = RAID_LAUNCH if name == "launch_raid" else RAID_CANCEL
                 what = f"raid {raid.id} ({raid.type} on {raid.target})"
@@ -1063,6 +1063,7 @@ class RaidRoute(_Route):
         if not got or not got["held"]:
             projects_raids.HELD.discard(self.tag)
             return f"raid AI hold refused: {ack.refused or ack.line}"
+        self.last_hold = got                    # the DLL's counters, for the rig probe (#1213)
         fresh = self.tag not in projects_raids.HELD
         projects_raids.HELD.add(self.tag)
         return (f"raid AI held ({got['skipped']} daily runs skipped so far)" if fresh else "")
