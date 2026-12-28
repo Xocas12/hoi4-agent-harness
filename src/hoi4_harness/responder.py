@@ -1290,6 +1290,42 @@ class Responder:
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
 
+    def ask_picks_full(self) -> bool:
+        """#1211: the pick probe prints changes only, so ask for one full set once the live
+        channel is attached (this responder's picture starts empty) and after each reload it sees
+        (the game's changes are then counted from the save's states), and after a run the reader
+        rejected for a lost line. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_picks_full", None)
+        if requester is None:
+            from .picks import FullRequester
+
+            requester = self._picks_full = FullRequester()
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            from .picks import probe_for
+
+            gaps = int(getattr(probe_for(self.tag), "gaps", 0) or 0)
+        except Exception:  # noqa: BLE001 - no reader yet: no gap
+            gaps = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds, gaps)
+        except Exception as exc:  # noqa: BLE001 - a request never stops the tick
+            self._log(f"responder {self.tag}: picks full set request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("picks_full_asked", rewinds=rewinds, gaps=gaps)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
+
     def ask_owner_sweep(self) -> bool:
         """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
         channel is attached, and again after each reload this responder sees. The game's stored
@@ -4918,6 +4954,7 @@ class Responder:
                         pass
         self.probe_after_reload()
         self.ask_owner_sweep()
+        self.ask_picks_full()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
