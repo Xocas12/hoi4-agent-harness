@@ -1,0 +1,1166 @@
+HOI4txt
+date="1942.12.23.14"
+countries={
+	GER={
+		characters={
+			character_status={
+				character={ id=1908 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1800 type=73 }
+				country_leader=yes
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1837 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1886 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1849 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1880 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1899 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1835 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1904 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1857 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1910 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1854 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1917 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1807 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1918 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1900 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=11089 type=73 }
+				country_leader=yes
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1911 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1922 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1877 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1874 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1856 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1823 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1912 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1863 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1839 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1925 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1822 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1832 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1801 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1826 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1827 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1842 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1924 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1873 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1867 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1844 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1894 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1821 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1841 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1885 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1834 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1830 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1815 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1838 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1860 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1816 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1921 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1895 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1852 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1843 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1905 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1853 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1898 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1810 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1930 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1836 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1813 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1891 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1824 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1919 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1928 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1872 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1933 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1858 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1926 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1916 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1907 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1870 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1833 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1887 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1876 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1883 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1840 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1879 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1889 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1901 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1845 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1855 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1923 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1809 type=73 }
+				country_leader=yes
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1935 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1884 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1902 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1831 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1932 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1893 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1865 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1906 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1934 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1892 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1931 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1828 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1808 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1820 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1864 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1811 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1915 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1802 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1848 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1850 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1920 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1896 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1871 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1878 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1869 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1890 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1847 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1903 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1927 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1806 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1875 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1818 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1929 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=yes
+			}
+			character_status={
+				character={ id=1881 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1846 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1817 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1913 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1888 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1851 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1868 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1862 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1814 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1819 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1897 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1803 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1804 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1805 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1866 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1825 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1859 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1812 type=73 }
+				country_leader=yes
+				advisor=no
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1829 type=73 }
+				country_leader=no
+				advisor=no
+				unit_leader=yes
+				scientist=no
+			}
+			character_status={
+				character={ id=1909 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1914 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			character_status={
+				character={ id=1861 type=73 }
+				country_leader=no
+				advisor=yes
+				unit_leader=no
+				scientist=no
+			}
+			appointed_advisors={
+				{
+					slot="political_advisor"
+					character={ id=1895 type=73 }
+				}
+ {
+					slot="high_command"
+					character={ id=1873 type=73 }
+				}
+ {
+					slot="high_command"
+					character={ id=1879 type=73 }
+				}
+ {
+					slot="navy_chief"
+					character={ id=1856 type=73 }
+				}
+ {
+					slot="political_advisor"
+					character={ id=1894 type=73 }
+				}
+ {
+					slot="theorist"
+					character={ id=1824 type=73 }
+				}
+ {
+					slot="air_chief"
+					character={ id=1870 type=73 }
+				}
+ {
+					slot="army_chief"
+					character={ id=1865 type=73 }
+				}
+ {
+					slot="high_command"
+					character={ id=1822 type=73 }
+				}
+ 			}
+			recruit_scientist={
+				scientist={ id=12287 type=73 }
+				scientist={ id=12288 type=73 }
+				scientist={ id=12289 type=73 }
+				scientist={ id=12290 type=73 }
+			}
+		}
+	}
+}
+character_manager={
+	historical={
+		character={
+			id={ id=1894 type=73 }
+			token="GER_franz_seldte"
+			template="GER_franz_seldte"
+			name="GER_franz_seldte"
+			country="GER"
+			gender=male
+			portraits={
+				army={
+					small="GFX_portrait_GER_franz_seldte_small"
+				}
+			}
+			advisors={
+				advisor={
+					slot="political_advisor"
+					template="GER_franz_seldte"
+					idea_token="GER_franz_seldte"
+					political_power=150
+					traits={
+"GER_reich_minister_for_labor"
+					}
+				}
+			}
+			variables={
+				random={ 1624410577 337478217 }
+			}
+		}
+		character={
+			id={ id=1895 type=73 }
+			token="GER_hanns_kerrl"
+			template="GER_hanns_kerrl"
+			name="GER_hanns_kerrl"
+			country="GER"
+			gender=male
+			portraits={
+				army={
+					small="GFX_portrait_GER_hanns_kerrl_small"
+				}
+			}
+			advisors={
+				advisor={
+					slot="political_advisor"
+					template="GER_hanns_kerrl"
+					idea_token="GER_hanns_kerrl"
+					political_power=150
+					traits={
+"GER_reich_minister_of_church_affairs"
+					}
+				}
+			}
+			variables={
+				random={ 1624410577 337478217 }
+			}
+		}
+		character={
+			id={ id=1896 type=73 }
+			token="GER_reinhard_heydrich"
+			template="GER_reinhard_heydrich"
+			name="GER_reinhard_heydrich"
+			country="GER"
+			gender=male
+			portraits={
+				army={
+					small="GFX_portrait_GER_reinhard_heydrich_small"
+				}
+			}
+			advisors={
+				advisor={
+					slot="political_advisor"
+					template="GER_reinhard_heydrich"
+					idea_token="GER_reinhard_heydrich"
+					political_power=150
+					traits={
+"GER_reich_security_main_office_director_lar"
+					}
+				}
+			}
+			variables={
+				random={ 1624410577 337478217 }
+			}
+		}
+		character={
+			id={ id=1897 type=73 }
+			token="GER_wilhelm_canaris"
+			template="GER_wilhelm_canaris"
+			name="GER_wilhelm_canaris"
+			country="GER"
+			gender=male
+			portraits={
+				army={
+					small="GFX_idea_ger_wilhelm_canaris"
+				}
+			}
+			advisors={
+				advisor={
+					slot="political_advisor"
+					template="GER_wilhelm_canaris"
+					idea_token="GER_wilhelm_canaris"
+					political_power=150
+					traits={
+"head_of_the_abwehr"
+					}
+				}
+			}
+			variables={
+				random={ 1624410577 337478217 }
+			}
+		}
+	}
+}
+faction={
+	upgrades={
+		slots={
+			{
+				owner="GER"
+				advisor=GER_wilhelm_canaris
+				spymaster_change_date="1941.2.27.22"
+				modifier={
+					name="HSpymaster!"
+				}
+				spymaster={
+					name="HSpymaster!"
+				}
+			}
+			{
+				modifier={
+					name="Head of Cryptology"
+					decryption_power_factor=0.05
+				}
+				spymaster={
+					name="Head of Cryptology"
+					decryption_power_factor=0.1
+				}
+			}
+			{
+				modifier={
+					name="Head of Counter Intelligence"
+					intelligence_agency_defense=0.05
+				}
+				spymaster={
+					name="Head of Counter Intelligence"
+					intelligence_agency_defense=0.1
+				}
+			}
+			{
+				owner="GER"
+				advisor=GER_reinhard_heydrich
+				spymaster_change_date="1941.2.28.23"
+				modifier={
+					name="Head of Operations"
+					intelligence_operation_speed=0.05
+				}
+				spymaster={
+					name="Head of Operations"
+					intelligence_operation_speed=0.1
+				}
+			}
+		}
+	}
+}
