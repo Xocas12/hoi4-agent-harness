@@ -168,10 +168,7 @@ def test_851_the_install_writes_the_countrys_probe_and_it_passes_the_static_chec
     on_actions = files[picks.on_actions_file("SWE")]
     assert "limit = { tag = SWE llm_bridge_is_harness = yes }" in on_actions
     assert "llmb_SWE_emit_picks = yes" in on_actions
-    # the playset's scripted triggers (swe_has_academy) and characters (a scope, #1238)
-    defined = mod_docs.playset_defined(index.playset.game_dir)
-    assert {"swe_has_academy", "SWE_per_edvin_skold"} <= defined
-    checker = mod_docs.check(MOD, extra=list(files.items()), also_defined=defined)
+    checker = mod_docs.check(MOD, extra=list(files.items()), also_defined={"swe_has_academy"})
     mine = [m for m in checker.missing if "picks" in str(m[0])]
     assert mine == [], mine
     body = effect.split("llmb_SWE_emit_picks = {", 1)[1]

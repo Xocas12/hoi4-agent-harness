@@ -314,9 +314,8 @@ def mod_texts(index, tag: str) -> dict[str, str]:
     snapshot = mod_docs.load_snapshot()
     defined = _defined(index)
 
-    def unknown(text: str, scopes: set[str] = frozenset()) -> list[str]:
-        # ``scopes``: the row's own character, whose token is a scope (#1238)
-        checker = mod_docs.Checker(snapshot, defined | scopes)
+    def unknown(text: str) -> list[str]:
+        checker = mod_docs.Checker(snapshot, defined)
         checker.file(effect_file(tag), f"llmb_probe = {{ {text} }}")
         return sorted({k for _rel, k, _w in checker.missing})
 
@@ -337,7 +336,7 @@ def mod_texts(index, tag: str) -> dict[str, str]:
             left_out.append(f"{p.id}: {refused}")
             continue
         lines = _probe(p, len(kept))
-        words = unknown("\n".join(lines), {p.character} if p.kind == "a" and p.character else set())
+        words = unknown("\n".join(lines))
         if words:
             left_out.append(f"{p.id}: its conditions use {', '.join(words)}, which the game's "
                             "documentation does not list")

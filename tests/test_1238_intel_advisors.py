@@ -124,3 +124,31 @@ def test_1238_the_live_check_prints_known_mismatch_for_the_four_names_only(tmp_p
     assert _run_check(tmp_path / "c", ["GER_franz_seldte"]) == 1    # Kerrl missing: a real miss
     line = [line for line in capsys.readouterr().out.splitlines() if line.startswith("2 ")][0]
     assert line.endswith("FAIL") and "GER_hanns_kerrl" in line
+
+
+def test_1238_a_character_scope_passes_only_in_the_generated_files_for_tested_tokens():
+    """The static check accepts ``<character> = { is_hired_as_advisor = yes }`` only in the
+    politics and picks effect files, and only for a token the same file tests with
+    ``has_character``: a misspelt token, or the form in a hand-written file, still fails."""
+    from hoi4_harness import mod_docs
+
+    body = ("x = {{ if = {{ limit = {{ has_character = GER_wilhelm_canaris "
+            "{tok} = {{ is_hired_as_advisor = yes }} }} add_political_power = 1 }} }}\n")
+
+    def missing(rel: str, tok: str) -> set[str]:
+        checker = mod_docs.Checker(mod_docs.load_snapshot(), set())
+        checker.file(rel, body.format(tok=tok))
+        return {key for _f, key, _w in checker.missing}
+
+    gen = "common/scripted_effects/llm_bridge_politics.txt"
+    probe = "common/scripted_effects/llmb_GER_picks.txt"
+    assert missing(gen, "GER_wilhelm_canaris") == set()
+    assert missing(probe, "GER_wilhelm_canaris") == set()
+    assert missing(gen, "GER_wilhelm_canariz") == {"GER_wilhelm_canariz"}
+    assert missing("common/scripted_effects/hand_written.txt",
+                   "GER_wilhelm_canaris") == {"GER_wilhelm_canaris"}
+    # a non-character trigger inside the scope is not a character block
+    checker = mod_docs.Checker(mod_docs.load_snapshot(), set())
+    checker.file(gen, body.format(tok="GER_wilhelm_canaris").replace(
+        "is_hired_as_advisor = yes", "has_war_support > 0.5"))
+    assert "GER_wilhelm_canaris" in {key for _f, key, _w in checker.missing}
