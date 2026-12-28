@@ -4,6 +4,7 @@ that takes each command as the DLL and the game would (half the price, as from a
 
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -50,6 +51,16 @@ START = {2: {"name": "Infanterie", "cells": {**INF, ("support", 0, 0): "engineer
          5: {"name": "Stab", "cells": {("regiments", 0, 0): "infantry", ("support", 0, 0): "hq_company"}}}
 
 
+def _unit(block, *more):
+    return f"\t\t\t{block}={{\n" + "".join(f"\t\t\t\t{m}\n" for m in more) + "\t\t\t}\n"
+
+
+USES = "division_template_id={{ id={} type=52 }}"
+USED = ("\t\tunits={\n" + _unit("division", "id={ id=9 type=51 }", USES.format(2)) * 2
+        + _unit("division", USES.format(3)) + "\t\t}\n\t\tdeployment={\n"
+        + _unit("military_deployment_conveyor", USES.format(2)) + "\t\t}\n")
+
+
 class Game:
     """The DLL and the game: the save when asked, the template changed, ``factor`` of the price
     taken; and the mod's side of the charge, with its variable in the save."""
@@ -86,8 +97,8 @@ class Game:
         ident = r.base[1] if r.edit else max(self.templates) + 1
         self.templates[ident] = {"name": r.now_name, "cells": {tuple(c[:3]): c[4] for c in r.cells if c[4]}}
         self.xp -= asked / UNIT
-        self.done[self.seq] = cmdchannel.Applied(self.seq, True, asked - round(self.noise * UNIT), full, asked,
-                                                 (52, ident))
+        self.done[self.seq] = cmdchannel.Applied(self.seq, True, asked - round(self.noise * UNIT), full,
+                                                 asked, (52, ident))
 
     def late(self, seq):
         return None
@@ -120,7 +131,7 @@ class Game:
                         f'{t.get("extra", "")}\t\tcountry="GER"\n{grids}\t}}\n')
         var = f"\t\tvariables={{\n\t\t\tllmb_tpl_paid={self.paid}\n\t\t}}\n" if self.paid else ""
         return ('HOI4txt\nplayer="POL"\ndate="1939.7.2.1"\ncountries={\n\tGER={\n\t\ttechnology={\n'
-                f"\t\t\ttechnologies={{\n\t\t\t}}\n\t\t}}\n{var}\t}}\n}}\n"
+                f"\t\t\ttechnologies={{\n\t\t\t}}\n\t\t}}\n{var}{USED}\t}}\n}}\n"
                 f'division_templates={{\n{"".join(rows)}}}\nchecksum="abc"')
 
     def clock(self):
@@ -172,7 +183,8 @@ def test_1233_battalions_and_companies_are_added_and_removed(game, tmp_path):
     assert cells["regiments", 2, 0] == "artillery_brigade"                       # another group: a new column
     assert cells["support", 0, 1] == "recon" and cells["regimental_support", 1, 0] == "inf_guns"
     got = give(r, action="edit", template="Infanterie", remove_support=["engineer"],
-               remove_battalions=[{"type": "infantry", "count": 1, "column": 1}, {"type": "artillery_brigade"}],
+               remove_battalions=[{"type": "infantry", "count": 1, "column": 1},
+                                  {"type": "artillery_brigade"}],
                remove_regimental=[{"type": "inf_guns"}])
     assert got.ok, got.text
     cells = game.templates[2]["cells"]
@@ -193,7 +205,8 @@ def test_1233_battalions_and_companies_are_added_and_removed(game, tmp_path):
      "5 columns of 5"),
     (dict(action="edit", template="Infanterie", add_battalions=[{"type": "medium_armor", "column": 1}]),
      "one kind of battalion group"),
-    (dict(action="edit", template="Infanterie", add_battalions=["late_armor"]), "late_armor is not researched"),
+    (dict(action="edit", template="Infanterie", add_battalions=["late_armor"]),
+     "late_armor is not researched"),
     (dict(action="edit", template="Infanterie", add_support=["dlc_company"]), "needs No Such DLC"),
     (dict(action="edit", template="Infanterie", add_support=["hq_company"]), "only in an Army HQ"),
     (dict(action="edit", template="Infanterie", add_support=["at_battery"]), "only in the regimental"),
@@ -354,11 +367,13 @@ def test_1233_the_charge_is_one_op_that_answers_for_itself():
 
 def test_1233_a_newer_save_says_whether_the_template_is_still_as_ordered(game, tmp_path, monkeypatch):
     from hoi4_harness import designs
-    r = route(game, tmp_path)
+    said = []
+    r = route(game, tmp_path, log=said.append)
     assert give(r, **ADD).ok
     monkeypatch.setattr(designs, "own_save", lambda tag, ctx=None: SimpleNamespace(text=now[0], tag=tag))
     now = [game.text()]
-    assert r.kept() == ["Infanterie: as ordered"]
+    assert r.kept() == ["Infanterie: as ordered, used by 2 divisions and 1 training lines"]
+    assert "0 of 1 charges were not read" in said[-1]
     del game.templates[2]["cells"]["support", 0, 1]
     now[0] = game.text()
     assert r.kept()[0].startswith("Infanterie: not as ordered: 6 infantry")
@@ -387,3 +402,34 @@ def test_1233_the_command_route_word_puts_the_order_on_the_route(tmp_path, monke
         cli._command_routes(args, "GER", delivery, index(), tmp_path, tmp_path, said.append)
         assert (templatecmd.ORDER in delivery.command_routes) is on, said
         assert ("GER" in templatecmd.ROUTES) is on
+
+
+def test_1233_the_rig_probe_leaves_a_debt_the_next_process_pays_once(game, tmp_path, monkeypatch, capsys):
+    """scripts/templateprobe.py: a new process a call; --leave holds the charge back, settle pays it."""
+    import importlib.util
+
+    from hoi4_harness import identifiers, prodcmd
+    from hoi4_harness import responder as R
+    spec = importlib.util.spec_from_file_location(
+        "templateprobe", Path(__file__).resolve().parents[1] / "scripts" / "templateprobe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    saves = tmp_path / "save games"
+    saves.mkdir()
+    game.autosave = saves / "autosave.hoi4"
+    monkeypatch.setattr(cmdchannel, "connect", lambda *a, **k: game)
+    monkeypatch.setattr(prodcmd, "tag_indexes", lambda *a: {"GER": 5})
+    monkeypatch.setattr(identifiers.IdentifierIndex, "build", lambda *a, **k: index())
+    monkeypatch.setattr(R, "LiveLink", lambda *a, **k: SimpleNamespace(
+        start=lambda: SimpleNamespace(session=None, stop=lambda: None)))
+    monkeypatch.setattr(templatecmd, "charger", lambda delivery, tag: game.charge)
+    base = ["--pid", "1", "--pids", "x", "--dll", "x", "--user-dir", str(tmp_path), "--mod-dir", "x",
+            "--run", str(tmp_path / "run"), "--tag", "GER"]
+    assert probe.main([*base, "--leave", "owed", "order", json.dumps(ADD)]) == 0
+    assert game.xp == 95 and game.charges == []
+    assert probe.main([*base, "settle"]) == 0 and probe.main([*base, "settle"]) == 0
+    assert game.xp == 90 and len(game.charges) == 1
+    capsys.readouterr()
+    assert probe.main([*base, "show"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["last_paid"] == 1 and got["templates"][0]["divisions"] == 2

@@ -75,7 +75,11 @@ new template order is taken while one is unpaid.
 
 `common/ai_templates/_documentation.md` in the game says its AI does not change a template in place:
 it copies the best match and changes the copy. At each newer save the responder logs whether every
-ordered template is `as ordered`, `marked obsolete`, `not as ordered` or `gone`.
+ordered template is `as ordered`, `marked obsolete`, `not as ordered` or `gone`, how many divisions and
+training lines use it (`division_template_id` in `units.division` and in
+`deployment.military_deployment_conveyor`), and how many charges could not be read from the
+experience. `scripts/templateprobe.py` gives one order, or prints the same for every template, in a
+rig game.
 
 ## Not here yet
 

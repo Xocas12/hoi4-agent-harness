@@ -34,6 +34,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -362,6 +363,28 @@ def _in_save(rec: dict, text: str, tag: str) -> bool:
                for t in T.read_templates(text, tag))
 
 
+_USER = re.compile(r"^(\t+)(division|military_deployment_conveyor)=\{$", re.M)
+
+
+def in_use(text: str, tag: str) -> dict[int, tuple[int, int]]:
+    """``{template id: (divisions, training lines)}`` of a country, from a save: every
+    ``units.division`` and ``deployment.military_deployment_conveyor`` names its template in
+    ``division_template_id``."""
+    from .deskcmd import _country
+
+    text = S.SaveScan(text).text
+    span = _country(text, tag)
+    out: dict[int, list[int]] = {}
+    found = list(_USER.finditer(text, *span)) if span else []
+    for m, end in zip(found, [n.start() for n in found[1:]] + [span[1] if span else 0], strict=True):
+        key = f"\n{m[1]}\tdivision_template_id={{ id="
+        at = text.find(key, m.end(), end)
+        if at >= 0:
+            ident = int(text[at + len(key):text.index(" ", at + len(key))])
+            out.setdefault(ident, [0, 0])[m[2] != "division"] += 1
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 class TemplateRoute(_Route):
     """``route(order, rule) -> Delivered`` for ``set_template`` (Delivery.command_routes)."""
 
@@ -526,7 +549,8 @@ class TemplateRoute(_Route):
 
     def kept(self) -> list[str]:
         """What a newer save says of the templates ordered (the last order on each): logged once a
-        save, a template that is no longer as ordered among them."""
+        save, a template that is no longer as ordered among them, with who uses it, and how many
+        prices could not be read from the experience."""
         from .designs import own_save
         from .tech_view import save_date
 
@@ -536,14 +560,20 @@ class TemplateRoute(_Route):
             return []
         self._seen = own
         names = {t.name: t for t in T.read_templates(own.text, self.tag)}
-        out = []
+        used, out = in_use(own.text, self.tag), []
         for name, rec in last.items():
             if _in_save(rec, own.text, self.tag):
                 said = "as ordered" + (", marked obsolete" if names[name].obsolete else "")
             else:
                 said = f"not as ordered: {T._shape(names[name])}" if name in names else "gone"
+            if name in names:
+                divisions, lines = used.get(names[name].ident[1], (0, 0))
+                said += f", used by {divisions} divisions and {lines} training lines"
             out.append(f"{name}: {said}")
-        self._log(f"templates {self.tag}: in the save of {save_date(own.text)}: " + "; ".join(out))
+        known = [r for r in self.orders if "took" in r]
+        unread = sum(r["how"] != "read" for r in known)
+        self._log(f"templates {self.tag}: in the save of {save_date(own.text)}: " + "; ".join(out)
+                  + f". {unread} of {len(known)} charges were not read from the experience")
         return out
 
     # the order

@@ -102,7 +102,8 @@ def test_1233_the_log_says_v5_and_what_the_game_took(tmp_path):
     log = tmp_path / "llmb_cmd.log"
     log.write_text("")
     read = cmdchannel.DllLog(log, 9)
-    log.write_text("llmb_cmd recipe v5 (pid 9)\nLLMB|v5|dll|applied|seq=4|taken=10|full=20|asked=10|type=52|id=7\n"
+    log.write_text("llmb_cmd recipe v5 (pid 9)\n"
+                   "LLMB|v5|dll|applied|seq=4|taken=10|full=20|asked=10|type=52|id=7\n"
                    "LLMB|v5|dll|unapplied|seq=5|another game\n")
     assert read.recipe_version() == 5
     channel = cmdchannel.CommandChannel(Pipe(5, read.acks()), tmp_path / "x.dll")
