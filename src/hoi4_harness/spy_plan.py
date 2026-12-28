@@ -184,8 +184,7 @@ def _agency(scan: S.SaveScan, out: World) -> None:
         one = _operative(op)
         if one is not None:
             out.operatives[one.id] = one
-    pool = agency.get("recruitment") if isinstance(agency.get("recruitment"), dict) else {}
-    for op in E._items(pool.get("recruitable_operatives")):
+    for op in E.on_offer(agency):
         one = _operative(op)
         if one is not None:
             out.recruits[one.id] = one

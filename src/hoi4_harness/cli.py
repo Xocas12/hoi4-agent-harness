@@ -2180,7 +2180,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
                         say) -> None:
     """The intelligence screens' orders by command (#1075) and the hold on the AI's spies (#1074),
     when their layouts may be posted; otherwise the agency stays with the AI and its steers."""
-    from . import espionage, live_routes, spycmd
+    from . import espionage, live_routes, prodcmd, spycmd
 
     command_routes = getattr(delivery, "command_routes", None)
     if not isinstance(command_routes, dict):
@@ -2196,6 +2196,13 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
             "the game's AI runs the agency and the steering orders stand, until they are confirmed "
             "or --command-route names intelligence-unproven")
         return
+    try:
+        indexes()
+    except prodcmd.NotNow as exc:
+        if not exc.later:       # a mod whose country numbers are not confirmed (#1198): no order, no hold
+            say(f"decisions: the intelligence commands post nothing in this game ({exc}): the "
+                "game's AI runs the agency and the steering orders stand")
+            return
     for name in spycmd.ORDERS:
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
