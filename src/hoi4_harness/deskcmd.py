@@ -987,7 +987,7 @@ class RaidRoute(_Route):
                                                country=self._index(self.tag), **values)
                 raid = None
             else:
-                raid = (raid_plan.launch(args, world, self._types()) if name == "launch_raid"
+                raid = (raid_plan.launch(args, world, self._types(), self.index) if name == "launch_raid"
                         else raid_plan.cancel(args, world))
                 command = RAID_LAUNCH if name == "launch_raid" else RAID_CANCEL
                 what = f"raid {raid.id} ({raid.type} on {raid.target})"

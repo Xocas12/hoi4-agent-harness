@@ -190,6 +190,14 @@ class Raid:
     victim: str
     outcome: str = ""
     target: str = ""
+    #: the target's province (a building's location or a province target) or state; the save
+    #: writes victim_country only once a raid has ended (#1213), so a live raid's victim is
+    #: read from here
+    province: int | None = None
+    state: int | None = None
+    #: hours prepared so far (the type's days_to_prepare * 24 when done) and days since PREPARED
+    prep_hours: float | None = None
+    days_launchable: int | None = None
 
 
 @dataclass
@@ -374,10 +382,43 @@ def raids_of(scan: S.SaveScan) -> list[Raid]:
             where = (f"{building.get('template')} at province {building.get('location')}" if building
                      else f"province {target.get('province')}" if target.get("province")
                      else f"state {target.get('state')}" if target.get("state") else "?")
+            province = building.get("location") if building else target.get("province")
             out.append(Raid(rid, str(entry["tag"]), str(raid.get("type") or ""),
                             str(raid.get("phase") or ""), str(raid.get("victim_country") or ""),
-                            str(raid.get("outcome") or ""), where))
+                            str(raid.get("outcome") or ""), where, _maybe_int(province),
+                            _maybe_int(target.get("state")), _maybe_float(raid.get("prep_time")),
+                            _maybe_int(raid.get("nr_days_launchable"))))
     return out
+
+
+def _maybe_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _maybe_float(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def victim_of(raid: Raid, w: World, index) -> str:
+    """The country a raid hits: the save's victim_country once written, else who holds the target
+    now (the province's controller, else its state's controller or owner). '' when not known."""
+    if raid.victim:
+        return raid.victim
+    sid = raid.state
+    if raid.province is not None:
+        if raid.province in w.prov_ctl:
+            return w.prov_ctl[raid.province]
+        sid = province_state(index).get(raid.province)
+    if sid is None or sid not in w.states:
+        return ""
+    owner, ctl = w.states[sid]
+    return ctl or owner
 
 
 def world(text: str, me: str) -> World:
@@ -727,14 +768,48 @@ def own_raid(args: dict, w: World, phases: frozenset, what: str) -> Raid:
     return found
 
 
-def launch(args: dict, w: World, types: dict) -> Raid:
+def launch(args: dict, w: World, types: dict, index=None) -> Raid:
+    """``launch_raid``'s checks: the launch button's. The engine's own launch (0x1079d90) only
+    asserts CanLaunch() and launches anyway, so these are the only guard (#1213)."""
     found = own_raid(args, w, LAUNCHABLE, "launch_raid")
     d = types.get(found.type) or {}
-    if "has_war_with" in str(d.get("launchable") or "") and found.victim and found.victim not in w.enemies:
-        raise Refused(f"raid {found.id} is launched only at war with {found.victim}, and you are not")
+    if "has_war_with" in str(d.get("launchable") or ""):
+        victim = victim_of(found, w, index)
+        if not victim:
+            raise Refused(f"raid {found.id}'s target ({found.target}) is held by no country the "
+                          "save names, so the war its launch needs cannot be checked")
+        if victim not in w.enemies:
+            raise Refused(f"raid {found.id} is launched only at war with {victim}, and you are not")
     if d.get("nukes") and w.nukes.get(_nuke_kind(d), 0) < d["nukes"]:
         raise Refused(f"raid {found.id} drops a {_nuke_kind(d).replace('_', ' ')} and none is in stock")
     return found
+
+
+def candidates(text: str, types: dict, index, tags) -> list[dict]:
+    """#1213, for the rig's launch and nuke checks, offline: per country in ``tags``, its raids
+    still to launch (with the victim, the war and how far prepared), its bombs and its strategic
+    bomber wings."""
+    out = []
+    for tag in tags:
+        w = world(text, tag)
+        raids = []
+        for r in w.raids:
+            if r.tag != tag or r.phase not in CANCELLABLE:
+                continue
+            d = types.get(r.type) or {}
+            victim = victim_of(r, w, index)
+            days = d.get("days_to_prepare")
+            raids.append({"raid": r.id, "type": r.type, "phase": r.phase, "target": r.target,
+                          "victim": victim, "at_war": bool(victim) and victim in w.enemies,
+                          "prepared_days": None if r.prep_hours is None else round(r.prep_hours / 24, 1),
+                          "days_to_prepare": days, "days_launchable": r.days_launchable,
+                          "nukes": d.get("nukes") or 0})
+        bombers = [{"wing": x.id, "planes": x.planes, "state": x.state}
+                   for x in w.wings.values() if "strat" in x.definition.lower() and x.planes >= 10]
+        out.append({"country": tag, "date": w.date, "command_power": round(w.command_power, 1),
+                    "nukes": {k: v for k, v in w.nukes.items() if v}, "raids": raids,
+                    "strategic_bomber_wings": bombers, "enemies": sorted(w.enemies)})
+    return out
 
 
 def cancel(args: dict, w: World) -> Raid:

@@ -67,6 +67,16 @@ handle is a raid in phase 1 to 3. **It does not compare the raid's owner with an
 cancel naming another country's raid would be taken; the harness takes raid ids only from the
 country's own `raids.countries` entry.
 
+The launch (#1213) checks even less. CExecuteRaidCommand's check (0x1bcf520) asks only that the
+handle is a raid ("#~ invalid raid instance"). Its Execute (0x1bce020) calls 0x1079d90, which
+asserts CanLaunch() (phase PREPARED, the unit group still fits 0x150a020, the target check
+0x10759b0, the type's `launchable` 0xaf1ac0) only when the game's asserts are on, and then
+launches whatever the answer: 0x158c6d0, then phase IN_PROGRESS (0x1075ca0). So the harness's own
+check is the only guard: the raid is the country's own and PREPARED, the country is at war with
+the target's holder when the type's `launchable` asks for it, and a bomb is in stock for a
+nuclear type. The save writes `victim_country` only once a raid has ended, so the holder of a
+live raid's target is read from the target's province (its controller) or state.
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,
