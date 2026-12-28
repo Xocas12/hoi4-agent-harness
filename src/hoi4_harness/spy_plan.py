@@ -50,13 +50,17 @@ MISSIONS = {
 STATE_AND_COUNTRY = frozenset({"build_intel_network", "quiet_network", "boost_ideology",
                                "propaganda"})
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
-                  "cancel_upgrade", "become_spy_master")
+                  "cancel_upgrade", "become_spy_master", "ask_for_spy_master")
 CIPHER_ACTIONS = ("start", "stop", "use")
 #: NOperatives.INTEL_NETWORK_MIN_VP_TO_TARGET and BECOME_SPYMASTER_MIN_UPGRADES
 #: (00_defines.lua), when the playset's defines cannot be read.
 MIN_VP, SPY_MASTER_UPGRADES = 15.0, 3
 #: BECOME_SPYMASTER_FI_COST: the faction initiative the seat costs (political power without that DLC)
 SPY_MASTER_INITIATIVE = 1.0
+#: ASSUME_FACTION_SPYMASTER_COOLDOWN_DAYS: how long after a change the seat may not change again
+SPY_MASTER_COOLDOWN = 180
+#: the request the button sends when an ally holds the seat (#1246), as the save and the game name it
+HANDOVER = "transfert_spymaster"
 OTHER_IDEOLOGIES = "can_boost_other_ideologies"
 #: An operative's save ``state`` -> why the screen offers it no mission.
 BUSY = {"on_capture": "is captured", "on_cooldown": "is in hiding or hurt and not available yet",
@@ -126,6 +130,9 @@ class World:
     faction: set[str] = field(default_factory=set)
     #: who holds the faction's spy master seat ('' empty), and our own faction initiative
     spy_master: str = ""
+    seat_since: str = ""
+    #: our request for the seat is among those the save lists as made
+    seat_asked: bool = False
     initiative: float = 0.0
     #: our subjects and our overlord
     bound: set[str] = field(default_factory=set)
@@ -259,6 +266,10 @@ def _seat(scan: S.SaveScan, out: World) -> None:
     slots = E._items(upgrades.get("slots")) if isinstance(upgrades, dict) else []
     if slots and isinstance(slots[0], dict):
         out.spy_master = str(slots[0].get("owner") or "")
+        out.seat_since = str(slots[0].get("spymaster_change_date") or "")
+    made = (scan.country(out.tag, "diplomacy") or {}).get("proposed_diplo_action")
+    out.seat_asked = any(isinstance(one, dict) and one.get("action") == HANDOVER
+                         for one in (made if isinstance(made, list) else [made]))
     if block:
         ours = faction_detail._members_data(scan).get(out.tag, {})         # noqa: SLF001
         out.initiative = float(ours.get("initiative") or 0.0)
@@ -305,6 +316,16 @@ def world(text: str, me: str) -> World:
 # --- the checks -------------------------------------------------------------------------------
 
 
+def _days(since: str, now: str) -> int | None:
+    """Whole days between two of the save's dates (a year of 365 days, as the game counts)."""
+    try:
+        (y0, m0, d0), (y1, m1, d1) = ([int(x) for x in t.split(".")[:3]] for t in (since, now))
+    except ValueError:
+        return None
+    ends = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    return (y1 - y0) * 365 + ends[m1 - 1] + d1 - ends[m0 - 1] - d0
+
+
 def _agency_needed(w: World) -> None:
     if not w.founded:
         raise Refused("your intelligence agency is still being founded" if w.founding
@@ -328,13 +349,17 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
             raise Refused("no agency is being founded")
         return "CIntelligenceAgencyCancelCreationCommand", {}
     _agency_needed(w)
-    if action == "become_spy_master":
+    if action in ("become_spy_master", "ask_for_spy_master"):
+        asks = action == "ask_for_spy_master"
         if not w.faction:
             raise Refused("you are in no faction")
-        if w.spy_master:
+        if asks and not w.spy_master:
+            raise Refused("your faction has no spy master to ask: the seat is empty "
+                          "(become_spy_master)")
+        if w.spy_master and (not asks or w.spy_master == w.tag):
             raise Refused("you are your faction's spy master already" if w.spy_master == w.tag else
                           f"{w.spy_master} is your faction's spy master, and the seat can be taken by "
-                          "this order only while it is empty")
+                          "this order only while it is empty (ask_for_spy_master asks for it)")
         done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
         if done < SPY_MASTER_UPGRADES:
             raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} different agency upgrades and "
@@ -342,7 +367,13 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
         if 0 < w.initiative < SPY_MASTER_INITIATIVE:        # 0: perhaps a game without the DLC
             raise Refused(f"the seat costs {SPY_MASTER_INITIATIVE:g} faction initiative and you have "
                           f"{w.initiative:g}")
-        return "CBecomeSpyMasterCommand", {}
+        if not asks:
+            return "CBecomeSpyMasterCommand", {}
+        since = _days(w.seat_since, w.date)
+        if since is not None and since < SPY_MASTER_COOLDOWN:
+            raise Refused(f"{w.spy_master} took the seat {since} days ago, and it cannot change "
+                          f"hands again before {SPY_MASTER_COOLDOWN} days have passed")
+        return "CDiplomaticActionCommand", {"action": HANDOVER, "to": w.spy_master}
     upgrade = str(args.get("upgrade") or "")
     if action == "cancel_upgrade":
         if not w.upgrading or upgrade not in ("", w.upgrading):
@@ -560,6 +591,13 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             return after.spy_master == after.tag, (
                 f"your faction's spy master is {after.spy_master or 'nobody'}; {after.slots_max} "
                 f"operative slots (they were {before.slots_max})")
+        if action == "ask_for_spy_master":
+            if after.spy_master == after.tag:
+                return True, f"{before.spy_master} gave you the seat: you are your faction's spy master"
+            # what the save proves and no more: a request listed, and who holds the seat
+            return after.seat_asked and not before.seat_asked, (
+                f"{after.spy_master or 'nobody'} holds the seat"
+                + ("; your request is listed as made, and no answer shows" if after.seat_asked else ""))
         says = (f"{after.upgrading or 'no upgrade'} is under way, "
                 f"queued: {', '.join(after.queue) or 'none'}")
         count = [w.upgrades.get(up, 0) + w.queue.count(up) + (w.upgrading == up)

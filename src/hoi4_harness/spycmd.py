@@ -184,6 +184,10 @@ class SpyRoute(_Route):
         """``(command, values, what it is in words)``."""
         if name == "run_agency":
             command, values = spy_plan.agency(args, world, self.index)
+            if "to" in values:                  # #1246: a request to an ally, not a command of ours
+                to = values.pop("to")
+                return command, {**values, "actor": self._index(self.tag),
+                                 "target": self._index(to)}, f"ask_for_spy_master to {to}"
             return command, values, " ".join(x for x in (str(args.get("action")),
                                                          values.get("upgrade", "")) if x)
         if name == "hire_operative":
@@ -201,6 +205,10 @@ class SpyRoute(_Route):
     def _recipe(self, command: str, values: dict):
         if not self._usable(command):
             raise NotNow(f"{command}'s layout is not confirmed for this game build")
+        if "action" in values and command == "CDiplomaticActionCommand" and not (
+                cmdchannel.action_status(values["action"], layouts=self.layouts) == "confirmed"
+                or self.unproven):
+            raise NotNow(f"the request {values['action']} is not confirmed for this game build")
         return cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                      class_tests=True, country=self._index(self.tag), **values)
 
@@ -345,6 +353,7 @@ _HINT = {
     "CIntelligenceAgencyQueueUpgradeCommand": ": the upgrade's own condition does not hold",
     "CBecomeSpyMasterCommand": ": it costs political power or faction initiative, or your faction "
                                "has a spy master",
+    "CDiplomaticActionCommand": ": the spy master may not be asked for the seat now",
     "CCreateOperationCommand": ": the operation's own conditions do not hold for that target "
                                "(intelligence_agency, id=<operation>)",
     "CLaunchOperationCommand": ": its conditions do not hold now, or its equipment is not all "

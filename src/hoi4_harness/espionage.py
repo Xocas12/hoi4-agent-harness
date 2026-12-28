@@ -981,12 +981,14 @@ _OPERATIVE = {"operative": {"type": "integer", "minimum": 1,
              "(DLL). action: found (5 civilian factories for 30 days), cancel_founding, "
              "queue_upgrade (30 days each, one at a time, its civilian factories held meanwhile), "
              "unqueue_upgrade, cancel_upgrade (the one under way), become_spy_master (of your "
-             "faction: at least 3 upgrades, and political power or faction initiative). The game's "
+             "faction, while the seat is empty: 3 different upgrades and 1 faction initiative), "
+             "ask_for_spy_master (asks the ally who holds the seat for it: the same, 180 days after "
+             "the seat last changed; the ally answers yes or no, and you pay on a yes). The game's "
              "own check decides, and you are told what the next save shows.",
              {"type": "object", "properties": {
                  "action": {"type": "string", "enum": ["found", "cancel_founding", "queue_upgrade",
                                                        "unqueue_upgrade", "cancel_upgrade",
-                                                       "become_spy_master"]},
+                                                       "become_spy_master", "ask_for_spy_master"]},
                  "upgrade": {"type": "string",
                              "description": "The upgrade id (intelligence_agency, id=upgrades)."}},
               "required": ["action"]})
