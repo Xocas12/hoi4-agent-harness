@@ -31,7 +31,7 @@ class Session:
         self.saves.mkdir()
         (root / "dll").write_bytes(b"MZ")
         self.root, self.person, self.said, self.posts = root, person, [], []
-        self.at_menu = False
+        self.at_menu, self.slow = False, 0.0
         self.attached = True
         self.started = time.time() - 100
         monkeypatch.setattr(playset_files, "enabled_mod_dirs",
@@ -48,6 +48,7 @@ class Session:
         if self.at_menu:
             return SimpleNamespace(posted=False, refused="no game yet")
         self.posts.append(recipe.name)
+        time.sleep(self.slow)
         (self.saves / "autosave.hoi4").write_bytes(text(FILES).encode())
         return SimpleNamespace(posted=True, refused=None)
 
@@ -74,7 +75,8 @@ def test_1206_the_session_asks_once_when_the_channel_is_ready_with_fresh_save_of
     s.attached = False
     settle(ger)
     assert s.posts == []                                      # the game is not up yet
-    s.attached, ger._look_at = True, 0
+    assert not any("first save" in line for line in s.said)   # and it is not even tried
+    s.attached, ger._look_at, s.slow = True, 0, 1.0           # both look before the save is there
     threads = [threading.Thread(target=settle, args=(n,)) for n in (ger, rus)]
     [t.start() for t in threads]
     [t.join(30) for t in threads]
