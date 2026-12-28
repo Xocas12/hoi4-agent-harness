@@ -801,6 +801,44 @@ def detect_raids(prev_ctx, ctx) -> list:
 
 # --- nukes ----------------------------------------------------------------------------------
 
+#: #1228: the raid type that drops each kind of bomb (common/raids/nuclear_raids.txt)
+STRIKE_OF = {"nuclear_bomb": "nuclear_strike", "thermonuclear_bomb": "thermonuclear_strike"}
+
+
+def bomb_stock(text: str, me: str) -> dict[str, int]:
+    """The country's own bombs in a save: ``countries.<TAG>.nukes``, nuclear then thermonuclear."""
+    block = S.SaveScan(text).country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    return {kind: int(S.num(e.get("amount"))) for kind, e in zip(NUKE_TYPES, stocks, strict=False)}
+
+
+def bomb_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
+    """#1228: a WAKE alert for each kind of bomb whose stock rose."""
+    out = []
+    for kind in NUKE_TYPES:
+        was, now = before.get(kind, 0), after.get(kind, 0)
+        if now > was:
+            name = kind.replace("_", " ")
+            out.append(Alert("bomb_ready", 2, me,
+                             f"you now hold {now} {name}{'s' if now != 1 else ''} (was {was}): "
+                             f"plan_raid type={STRIKE_OF[kind]} drops one from an air base with a "
+                             "strategic bomber wing in reach; the launch needs a war with the "
+                             "target (nukes and raids views)", date,
+                             f"{me}:bomb_ready:{kind}:{now}:{date}"))
+    return out
+
+
+@detector
+def detect_bombs(prev_ctx, ctx) -> list:
+    """#1228: the country's own bomb stock rose since the previous save."""
+    if prev_ctx is None or ctx is None:
+        return []
+    old, new = save_text_of(prev_ctx), save_text_of(ctx)
+    if not old or not new or old == new:
+        return []
+    me = str(ctx.tag).upper()
+    return bomb_alerts(bomb_stock(old, me), bomb_stock(new, me), me, save_date(new))
+
 
 def _reactors(scan: S.SaveScan, me: str, kinds) -> list[dict]:
     """``states.<id>.buildings.<reactor>`` in states the country owns."""

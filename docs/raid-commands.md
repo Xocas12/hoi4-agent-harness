@@ -137,6 +137,8 @@ every other country's raid AI, and the rest of the held country's AI, run as bef
   is read only by the define loader and the raid AI (0x1b0f148), so a held country's prepared raid
   does not expire; the engine's own checks above still drop it. A raid turning PREPARED wakes the
   LLM (`raid_ready`), with the launch order and the date the AI would cancel it if the hold lapsed.
+- A rise in the country's own bomb stock (sp_nuclear_bomb completed, a kept test bomb, a reactor)
+  wakes the LLM too (`bomb_ready`, #1228), naming plan_raid with the strike type that drops it.
 
 ## The LLM's orders (#1023)
 
