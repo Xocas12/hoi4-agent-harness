@@ -216,12 +216,10 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     off = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: Channel(), Path("x"),
                                lambda: {}, None, unproven=())
     off._save = lambda channel: save()            # noqa: SLF001
-    got = off({"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
-                                                     "region": 8}})
-    assert not got.ok and "not confirmed" in got.text
-    # A confirmed layout still waits while its domain is in control_profile.UNPROVEN.
-    got = off({"name": "fleet_order", "arguments": {"action": "mission", "task_force": 7156,
-                                                     "mission": "patrol"}})
+    # #1235: air and navy have left control_profile.UNPROVEN, so a confirmed layout posts
+    # (test_1235_navy_evidence); a static one (the air region) still waits.
+    got = off({"name": "wing_order", "arguments": {"action": "region", "wings": [28],
+                                                    "region": 7}})
     assert not got.ok and "not confirmed" in got.text
 
 
@@ -270,7 +268,8 @@ def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_
     assert "air" in p.route_words() and "navy" in p.route_words()
     assert "air-unproven" in CP.parse("commander,unproven=air").route_words()
     line = next(x for x in p.prompt_text(dll=True).splitlines() if "(air=command)" in x)
-    assert "not confirmed" in line and "its commands are not posted" in line
+    # #1235: air has left UNPROVEN; its layouts are posted by their own status
+    assert "not confirmed" not in line
     assert "wing_order" not in CP.parse("standard").offered_kinds()
 
 

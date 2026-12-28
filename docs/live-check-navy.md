@@ -93,6 +93,14 @@ country's units.
 Each layout whose steps pass turns `confirmed` in `data/cmd_layouts.json`, with this run's
 evidence. A layout whose step fails stays `static`, with the failure written into its evidence.
 
+The draft PR flips all eight with the evidence "TO FILL", and
+`tests/test_1235_navy_evidence.py` fails for each one until the text says what the later save
+showed (ok=1 alone is not a pass). A layout whose step failed goes back to `static` and drops
+the "P10 rig run" suffix, so the PR turns on only the actions that passed. The same PR takes air
+and navy out of `control_profile.UNPROVEN` (into `PROVEN`, so `unproven=air` / `unproven=navy`
+is still taken and still posts what stays static): one merge brings the passed actions to the
+default profile. With #1248, an action whose layout is still static is not offered.
+
 | Layout | Step |
 | --- | --- |
 | CNavalMissionSetRegionsCommand | set_regions |
