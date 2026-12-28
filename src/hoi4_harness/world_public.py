@@ -1586,7 +1586,8 @@ class WorldWatch:
                 if self.me else set())
         from . import hooks
         hooks.load()
-        plugin = hooks.VIEWS.get((view or "").lower())
+        key = (view or "").lower()
+        plugin = hooks.VIEWS.get(hooks.VIEW_ALIASES.get(key, key))
         if plugin is not None:
             try:
                 return plugin.fn(self._context(), ident)
