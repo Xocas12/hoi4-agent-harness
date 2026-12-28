@@ -5,6 +5,7 @@ the executable and ``static``: nothing here is posted into a game. The game is a
 each recipe as the DLL would, and the DLL's builders are compiled against a stand-in engine."""
 
 import copy
+import json
 import os
 import struct
 import subprocess
@@ -562,7 +563,9 @@ def test_502_command_route_words_wire_the_two_routes(tmp_path, monkeypatch):
     assert isinstance(got["diplomacy"], deskcmd.DiplomacyRoute) and got["diplomacy"].unproven is False
     assert got["events"].autosave == tmp_path / "save games" / "autosave.hoi4"
     assert got["production"] is delivery.deliver and got["focus"] is delivery.deliver
-    assert any("diplomacy-unproven" in line for line in said)             # how to post the unread layout
+    assert not any("diplomacy-unproven" in line for line in said)         # confirmed: no switch to name
+    routes("events")
+    assert any("events-unproven" in line for line in said)                # how to post the unread layout
     got = routes("events,events-unproven,prototypes")
     assert got["events"].unproven is True and got["diplomacy"] is delivery.deliver
     assert any("prototypes has no command route" in line for line in said)

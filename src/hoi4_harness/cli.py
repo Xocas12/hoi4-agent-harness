@@ -1984,9 +1984,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     not a desk kind), #725, posted only as ``focus-unproven`` / ``doctrines-unproven`` until
     their layouts are confirmed. Each delivers the mod's order as well and
     stays on it alone, with the reason logged, whenever the DLL is not in the game or a layout
-    is not confirmed. The event and diplomacy layouts are read from the executable and not yet
-    posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
-    ``events-unproven`` and ``diplomacy-unproven`` post them as read (the rehearsal's words).
+    is not confirmed. The event layout is read from the executable and not yet posted, so
+    ``events`` posts nothing until it is confirmed; ``events-unproven`` posts it as read (the
+    rehearsal's word). Diplomacy, projects and research are confirmed (docs/live-order-checks.md).
     The ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
     from . import decisions, deskcmd, prodcmd
 
@@ -2053,9 +2053,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, delivery.deliver, link.channel, indexes,
                                                      unproven=unproven["diplomacy"], log=say)
         say("decisions: diplomacy goes through the command route as well as the mod (a send is "
-            "posted as the diplomacy screen's command"
-            + ("" if unproven["diplomacy"] else "; its layout is not confirmed, so nothing is "
-               "posted until it is, or until --command-route names diplomacy-unproven") + ")")
+            "posted as the diplomacy screen's command)")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
             from . import live_routes, person_requests
@@ -2103,9 +2101,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 unproven=unproven["projects"], log=say)
             live_routes.carry_by_command([projectcmd.ORDER])
             say("decisions: start_special_project goes through the projects screen's own commands "
-                "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
-                             "so nothing is posted until they are, or until --command-route "
-                             "names projects-unproven"))
+                "(#1020)")
         built = [k for k in built if k != "projects"]      # not a desk kind: no desk route
     if "raids" in built:
         from . import live_routes, projects_raids
@@ -4364,8 +4360,8 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
-                          "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "docs/llm-decisions.md; events-unproven posts "
+                          "the event layout, which is not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
@@ -4569,8 +4565,8 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--command-route", dest="command_route", default=None, metavar="KINDS",
                      help="the kinds carried out through the command DLL as well as the mod, "
                           "comma separated: production, events, diplomacy (#502, "
-                          "docs/llm-decisions.md; events-unproven and diplomacy-unproven post "
-                          "the two layouts that are not yet confirmed), focus and doctrines "
+                          "docs/llm-decisions.md; events-unproven posts "
+                          "the event layout, which is not yet confirmed), focus and doctrines "
                           "(#725, docs/control-levels.md; focus-unproven and doctrines-unproven "
                           "post their layouts as read; set_doctrine goes by command instead of "
                           "the mod), raids (#1023, docs/raid-commands.md: plan_raid, launch_raid "
