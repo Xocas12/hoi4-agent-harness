@@ -2172,7 +2172,25 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                    "until they are, or until --command-route names air-unproven / navy-unproven"
                    if closed else "") + ")")
         built = [k for k in built if k not in ("air", "navy")]   # not desk kinds
+    _offer_only_postable(delivery, say)
     return decisions.routes_for(delivery.deliver, routes, built)
+
+
+def _offer_only_postable(delivery, say) -> None:
+    """#1248: a kind a command route carries is offered only when the route can post it, and
+    an action it cannot post is taken out of the kind's choices (by the layouts' status)."""
+    from . import live_routes
+
+    command_routes = getattr(delivery, "command_routes", None)
+    if not isinstance(command_routes, dict):
+        return
+    for kind in live_routes.offer_only_postable(command_routes):
+        say(f"decisions: {kind} is not offered: its command layouts are not confirmed for this "
+            "game build, so the command route cannot post it")
+    for kind in sorted(command_routes):
+        for arg, values in live_routes.withheld_values(kind).items():
+            say(f"decisions: {kind} {arg} {', '.join(values)} not offered: their command layouts "
+                "are not confirmed for this game build")
 
 
 def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index, unproven: bool,
