@@ -512,6 +512,10 @@ def _instance(raid: dict) -> dict:
            "victim": raid.get("victim_country")}
     if raid.get("outcome"):
         out["outcome"] = raid.get("outcome")
+    bombs = int(S.num(raid.get("nukes"))) if raid.get("nukes") is not None else 0
+    if bombs > 0:
+        # #1274: the game has put this many bombs on the raid; its launch needs no more from stock
+        out["bombs_on_raid"] = bombs
     if source:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
