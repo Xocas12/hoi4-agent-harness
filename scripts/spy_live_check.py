@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover] [--skip step,step]
+        [--plan kx|spymaster|handover|rest] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -15,7 +15,9 @@ passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
 
 Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER),
 ``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA),
-``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused). Rig only.
+``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
+every order no other plan has given, then handover's steps, then ITA asks for a second post).
+Rig only.
 """
 
 from __future__ import annotations
@@ -180,9 +182,10 @@ class Session:
 # --- the proofs -------------------------------------------------------------------------------
 
 
-def doing(s: Session, tag: str, ident: int, mission: str, state: int = 0) -> bool:
+def doing(s: Session, tag: str, ident: int, mission: str, state: int = 0, target: str = "") -> bool:
     one = s.side(tag).w.operatives.get(ident)
-    return one is not None and one.mission == mission and (not state or one.state == state)
+    return (one is not None and one.mission == mission and (not state or one.state == state)
+            and (not target or one.target == target))
 
 
 def simple(s: Session, tag: str, order: str, proof, **args):
@@ -208,7 +211,7 @@ def prepare(s: Session, tag: str, note: str, **args):
         ok, text = s.order(tag, "prepare_operation", **args)
         new = [o for i, o in s.side(tag).b.ops.items() if i not in had]
         s.report[note] = new[0].id if new else None
-        crewed = bool(new) and set(args["operatives"]) <= set(new[0].slots)
+        crewed = bool(new) and set(args.get("operatives", ())) <= set(new[0].slots)
         return ok and crewed, text
     return run
 
@@ -414,7 +417,7 @@ def ask_for_seat(s: Session, tag: str, days: int):
 def handover(s: Session) -> None:
     """V1B_1942-01-12.hoi4: GER has held the Axis seat since 1941.2.27 and ITA can pay for it (9
     different upgrades, 4.5 initiative). USA, in ENG's faction, has 0.05 initiative."""
-    s.tags = {"ITA"}
+    s.tags = s.tags | {"ITA"}
 
     def refused():
         was = s.side("USA").w.spy_master
@@ -425,13 +428,86 @@ def handover(s: Session) -> None:
     s.step("handover_answered", "ITA", ask_for_seat(s, "ITA", 30))
 
 
-PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover}
+#: The missions no other plan gives, each possible for ENG in V1B_1942-01-12.hoi4.
+MISSIONS = (("quiet_network", {"state": 6}), ("propaganda", {"state": 6}),
+            ("boost_ideology", {"state": 6}), ("root_out_resistance", {"state": 116}),
+            ("control_trade", {"target": "SWE"}), ("diplomatic_pressure", {"target": "SWE"}))
+
+
+def takes_post(s: Session, tag: str, post: str, order: str = "take_faction_post", days: int = 0):
+    """A faction post taken, or asked of the ally who holds it: ours in the save, and paid for."""
+    def run():
+        s.save()
+        number, was = spy_plan.POSTS[post], s.side(tag).w
+        ok, text = s.order(tag, "run_agency", action=order, post=post)
+        if not ok and "sent, not confirmed" not in text:
+            return False, text
+        if days:
+            s.wait(days, lambda: s.side(tag).w.posts[number].owner == tag)
+        now = s.side(tag).w
+        paid = was.initiative - now.initiative
+        return now.posts[number].owner == tag and paid > 0.5, (
+            f"{text} | {post}: {was.posts[number].owner or 'empty'} -> "
+            f"{now.posts[number].owner or 'empty'}, initiative {was.initiative:g} -> "
+            f"{now.initiative:g}, operative slots {was.slots_max} -> {now.slots_max}")
+    return run
+
+
+def rest(s: Session) -> None:
+    """V1B_1942-01-12.hoi4 (1942.1.17). ENG: operation 49552 (resistance, against GER) is in
+    preparation, 18704 is GER's captive, networks of 100 in GER and 90 in ITA. GER is not held: its
+    AI must answer ITA. No two steps use the same operative or operation, but for the missions,
+    which 10572 does in turn."""
+    e, it = "ENG", "ITA"
+    s.tags = {e, it}
+    for mission, where in MISSIONS:
+        s.step(f"mission_{mission}", e, simple(
+            s, e, "set_operative_mission", lambda x, m=mission, w=where: doing(s, e, 10572, m, **w),
+            operatives=[10572], mission=mission, **where))
+    boost = 49552
+    s.step("operation_move", e, simple(
+        s, e, "change_operation", lambda x: boost in x.b.ops, operation=boost, change="move", state=6))
+    for on in (True, False):
+        s.step(f"operation_repeat_{'on' if on else 'off'}", e, simple(
+            s, e, "change_operation", lambda x, on=on: x.b.ops[boost].repeat == on,
+            operation=boost, change="repeat", on=on))
+    for word in ("normal", "high"):
+        s.step(f"operations_priority_{word}", e, simple(
+            s, e, "run_agency", lambda x, w=word: x.w.priority == spy_plan.PRIORITIES[w],
+            action="operations_priority", priority=word))
+    s.step("faction_post", e, takes_post(s, e, "operations"))
+    # one aimed at a state, one that needs a token: prepared, seen, taken back
+    for name, args in (("state", {"operation": "operation_make_resistance_contacts", "target": it,
+                                  "state": 1}),
+                       ("token", {"operation": "operation_steal_tech_army", "target": "GER"})):
+        s.step(f"operation_{name}", e, prepare(s, e, name, **args))
+        s.step(f"operation_{name}_cancel", e, simple(
+            s, e, "cancel_operation", lambda x, n=name: s.report.get(n) not in x.b.ops,
+            operation=s.report.get(name)))
+    s.step("rescue_prepare", e, prepare(s, e, "rescue", operation="operation_rescue_operative",
+                                        target="GER", operatives=[10257]))
+    s.step("rescue_auto_launch", e, simple(
+        s, e, "change_operation", lambda x: s.report["rescue"] in x.b.ops
+        and (x.b.ops[s.report["rescue"]].auto or x.b.ops[s.report["rescue"]].started),
+        operation=s.report.get("rescue"), change="auto_launch", on=True))
+    s.step("rescue_starts_by_itself", e, later(
+        s, 15, lambda: s.side(e).b.ops[s.report["rescue"]].started,
+        "the game launched the rescue with no order to launch"))
+    handover(s)
+    s.step("post_answered", it, takes_post(s, it, "operations", "ask_for_faction_post", 30))
+    # 35 days and a chance of failing: what became of the captive is a note
+    s.trial("rescue_ended", e, later(
+        s, 45, lambda: s.side(e).w.operatives.get(18704) is not None
+        and s.side(e).w.operatives[18704].status != "on_capture", "operative 18704 is free"))
+
+
+PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
-                     "handover": {"ITA"}}[plan.__name__]
+                     "handover": {"ITA"}, "rest": {"ENG", "ITA"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
@@ -491,7 +567,8 @@ def main(argv: list[str]) -> int:
         with log.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     routes = {t: spycmd.SpyRoute(t, lambda order, rule=None: None, lambda: channel, autosave, indexes,
-                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SWE", "USA", "ITA")}
+                                 index, unproven=True, log=note) 
+              for t in ("GER", "SPR", "SWE", "USA", "ITA", "ENG")}
 
     def hold(tag: str, seconds: int):
         return channel.post_wait(cmdchannel.hold(spycmd.WHAT, indexes()[tag], seconds,

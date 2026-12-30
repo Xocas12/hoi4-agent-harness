@@ -38,6 +38,8 @@ class Shape:
     select: str = ""
     resistance: bool = False
     tokens: tuple[str, ...] = ()
+    #: tokens that hide it: what it would earn is held already (``visible``'s ``NOT``)
+    unless: tuple[str, ...] = ()
     risk: float | None = None
     bonus: float | None = None
 
@@ -96,8 +98,10 @@ def _shapes(index) -> dict[str, Shape]:
                     select = "strategic_region" if kind and kind.group(1) == "strategic_region" \
                         else "state"
                 tokens = " ".join(_blocks(body, "required_tokens")).split()
+                unless = [t for v in _blocks(body, "visible") for n in _blocks(v, "NOT")
+                          for t in re.findall(r"\btoken\s*=\s*(\w+)", n)]
                 out[ident] = Shape(select, any(re.search(r"has_resistance\s*=\s*yes", s)
-                                               for s in states), tuple(tokens),
+                                               for s in states), tuple(tokens), tuple(unless),
                                    _number(body, "risk_chance"), _number(body, "outcome_extra_chance"))
     return out
 
@@ -191,6 +195,9 @@ def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
     if missing:
         raise Refused(f"it needs {', '.join(missing)} in {target}, which an earlier operation "
                       "there gives")
+    had = [t for t in shape.unless if t in b.tokens.get(target, ())]
+    if had:
+        raise Refused(f"you have {', '.join(had)} in {target} already, which is what it gives")
     values = {"target": number(target), "operation": kind,
               "auto_commence": int(bool(args.get("auto_launch"))),
               "repeat": int(bool(args.get("repeat")))}
