@@ -67,6 +67,34 @@ handle is a raid in phase 1 to 3. **It does not compare the raid's owner with an
 cancel naming another country's raid would be taken; the harness takes raid ids only from the
 country's own `raids.countries` entry.
 
+The launch (#1213) checks even less. CExecuteRaidCommand's check (0x1bcf520) asks only that the
+handle is a raid ("#~ invalid raid instance"). Its Execute (0x1bce020) calls 0x1079d90, which
+asserts CanLaunch() (phase PREPARED, the unit group still fits 0x150a020, the target check
+0x10759b0, the type's `launchable` 0xaf1ac0) only when the game's asserts are on, and then
+launches whatever the answer: 0x158c6d0, then phase IN_PROGRESS (0x1075ca0). So the harness's own
+check is the only guard: the raid is the country's own and PREPARED, the country is at war with
+the target's holder when the type's `launchable` asks for it, and a confirmed bomb is in stock (#1265) for a
+nuclear type. The save writes `victim_country` only once a raid has ended, so the holder of a
+live raid's target is read from the target's province (its controller) or state.
+
+## Reach (#1251)
+
+The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
+interface fills: 0x16cfaa6 -> 0x13313f0). CCreateRaidCommand's validity check (0x1bceb30) has no
+reach test, and "Path to raid target does not exist" (0x1076024) is a debug assert, not a refusal.
+
+The game's reach test is 0x1635340 (read from hoi4.exe 1.20, not yet seen live). In order: a type
+with `unlimited_ai_range` is in reach for an AI country; the path length from source to target
+(0x1635450) must exist; it must not pass the type's `max_distance`; and it must not pass the unit's
+range times (1 + the type's `range_factor`) (0x150a2d0). The daily raid update (0x1079606) runs it
+for every raid not yet launched and cancels a failing one with raid_canceled_cannot_reach_source.
+Whether the command power comes back is unverified. An LLM country is an AI country to the engine,
+so the types with `unlimited_ai_range` (in the base game JAP_pearl_harbor_strike,
+INS_militia_port_raid and AST_malaya_communist_foothold_raid) are never cancelled for it.
+
+Until the harness reads reach itself, the raids view (`reach`) and every plan_raid answer say that
+reach was not checked, with the source and target planned for. No guessed formula stands in for it.
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,
@@ -137,6 +165,32 @@ every other country's raid AI, and the rest of the held country's AI, run as bef
   is read only by the define loader and the raid AI (0x1b0f148), so a held country's prepared raid
   does not expire; the engine's own checks above still drop it. A raid turning PREPARED wakes the
   LLM (`raid_ready`), with the launch order and the date the AI would cancel it if the hold lapsed.
+- A rise in the country's own bomb stock (sp_nuclear_bomb completed, a kept test bomb, a reactor)
+  wakes the LLM too (`bomb_ready`, #1228), naming plan_raid with the strike type that drops it.
+
+## Bomb stock (#1265)
+
+The save's `countries.<TAG>.nukes = { { amount nukes_ready } { amount nukes_ready } }` is not a
+stock. `amount` is production progress toward the next bomb, in the defines'
+`NUCLEAR_BOMB_PRODUCTION_SCALE` / `THERMONUCLEAR_BOMB_PRODUCTION_SCALE` (2555 in vanilla 1.20; a
+mod can change them, and the harness reads them from the playset's defines). V1-B's USA had
+amount=1018.79, nukes_ready=0 and no bomb on 1943-08-01. What `nukes_ready` holds is not
+confirmed, so the harness does not read it as bombs either.
+
+The bombs are the game's own count, the trigger `num_of_nukes`: vanilla tests it before taking a
+bomb away (`num_of_nukes > 0` then `add_nuclear_bombs = -1`, nuclear_projects.txt:787-789). The
+bridge keeps it as the country variable `llmb_nukes` (llm_bridge_telemetry.txt) for every
+country the harness runs, so it is in the same save the checks read (`raid_plan.bomb_counts`).
+It is read as fission bombs; no trigger counts thermonuclear ones. Every check fails closed: a
+nuclear plan or launch with no confirmed count is refused with that reason, a thermonuclear one
+always (until a count is confirmed), `bomb_ready` fires only when the confirmed count rises, and
+the nukes and raids views show the bombs and the production progress apart. Still to see live:
+which save field moves when `add_nuclear_bombs` gives a bomb (RIG_QUEUE.md, the nuke fallback).
+
+A bomb the game has put on a raid is written on the raid record, `nukes=1` (#1274): V1-B's USA
+raid 535 carried it from ASSEMBLING on 1944-02-01 until the AI launched it to SUCCESS on
+1944-03-08. That bomb counts for that raid's launch only (`raid_plan.bombs_to_find`), never for
+another raid or a new plan, and the raids view shows it as `bombs_on_raid` in `your_raids`.
 
 ## The LLM's orders (#1023)
 
@@ -144,8 +198,8 @@ At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRou
 
 | order | arguments | the screen's checks made from the save before posting |
 |---|---|---|
-| `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a bomb of its `nuke_type` in stock; the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
-| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a bomb in stock for a nuclear type |
+| `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a confirmed bomb of its `nuke_type` in stock (#1265); the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
+| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a confirmed bomb in stock for a nuclear type (#1265), unless the raid record already carries it (#1274) |
 | `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED |
 
 The raids view (`raids`) lists the country's command power and bombs, the types it has a

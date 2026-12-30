@@ -120,6 +120,10 @@ QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet
 QUICK_QUIET_FIELD = ", \"quiet_days\": <0-60, only if they asked for quiet or lifted it>"
 QUICK_QUIET = " In your JSON answer that is the quiet_days field; leave it out otherwise."
 
+#: The same swallowed failure this many times and the responder warns once and only counts it
+#: from then on, in FAILURES_FILE in its run folder (#1199).
+REPEAT_WARN = 3
+FAILURES_FILE = "failures.json"
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
 #: what a person sees from another player who is typing (#338).
@@ -256,6 +260,18 @@ PROBE_OPS_FILE = "probe-ops.jsonl"
 FRONT_PROBE_FILE = "front-intent-probe.jsonl"
 FRONT_PROBE_OUT = "front-intent-probe.out.jsonl"
 FRONT_PROBE_SEEN = "front-intent-probe.seen"
+#: The rig's way to give this country any one order without a model (#1222): one JSON object a line,
+#: ``{"id": ..., "order": {"name": ..., "arguments": {...}}}``, delivered as the LLM's own order is
+#: (the desk's route for a decision kind, else the delivery's), its answer a row of
+#: ORDER_PROBE_OUT. Read only with ORDER_PROBE_ENV=1, which only a rig run sets; how far it was
+#: read is kept in ORDER_PROBE_SEEN.
+ORDER_PROBE_ENV = "HOI4_RIG_ORDERS"
+ORDER_PROBE_FILE = "order-probe.jsonl"
+ORDER_PROBE_OUT = "order-probe.out.jsonl"
+ORDER_PROBE_SEEN = "order-probe.seen"
+#: The orders the decision desk's own routes carry (decisions.py's table): name -> kind.
+DESK_ORDERS = {"pick_focus": "focus", "answer_events": "events", "diplomacy_steer": "diplomacy",
+               "production_target": "production", "prefer_prototype_option": "prototypes"}
 #: The only ops a probe may ask for: they change nothing in the game.
 PROBE_OPS = ("echo", "noop")
 #: What the chat is, as a fact (#467: no persona, no tone; it was VOICE, #333/#338). Whether it
@@ -348,7 +364,7 @@ def _pass_parts(sight) -> str:
     if not parts:
         return ""
     bits = []
-    taken = getattr(watch, "last_turn", None)
+    taken = getattr(watch, "pass_turn", None)   # this pass's own turn (not the watch's last ask)
     if taken is not None:
         bits.append(f"turn {taken.waited:.1f} s ({taken.how})")
     built = getattr(sight, "save_parts", None) or {}
@@ -1274,6 +1290,42 @@ class Responder:
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
 
+    def ask_picks_full(self) -> bool:
+        """#1211: the pick probe prints changes only, so ask for one full set once the live
+        channel is attached (this responder's picture starts empty) and after each reload it sees
+        (the game's changes are then counted from the save's states), and after a run the reader
+        rejected for a lost line. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_picks_full", None)
+        if requester is None:
+            from .picks import FullRequester
+
+            requester = self._picks_full = FullRequester()
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            from .picks import probe_for
+
+            gaps = int(getattr(probe_for(self.tag), "gaps", 0) or 0)
+        except Exception:  # noqa: BLE001 - no reader yet: no gap
+            gaps = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds, gaps)
+        except Exception as exc:  # noqa: BLE001 - a request never stops the tick
+            self._log(f"responder {self.tag}: picks full set request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("picks_full_asked", rewinds=rewinds, gaps=gaps)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
+
     def ask_owner_sweep(self) -> bool:
         """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
         channel is attached, and again after each reload this responder sees. The game's stored
@@ -1710,14 +1762,9 @@ class Responder:
             return date, watch_mod.log_hour(log)
         return date, watch_mod.game_hour(date)
 
-    def front_probe(self) -> list[dict]:
-        """New rows of FRONT_PROBE_FILE, each given to the front desk as one ``front_intent``
-        call; the answers, appended to FRONT_PROBE_OUT. Nothing without the desk. A row that is
-        not a front intent call is answered as refused, never run as anything else."""
-        fronts = getattr(self, "fronts", None)
-        if fronts is None:
-            return []
-        path, seen = self.run_dir / FRONT_PROBE_FILE, self.run_dir / FRONT_PROBE_SEEN
+    def _probe_rows(self, name: str, mark: str) -> list:
+        """The rows added to a probe file since ``mark``: each line's JSON (None when it is not)."""
+        path, seen = self.run_dir / name, self.run_dir / mark
         try:
             offset = int(seen.read_text(encoding="utf-8").strip() or 0)
         except (OSError, ValueError):
@@ -1735,14 +1782,61 @@ class Responder:
             return []
         # the mark first: a crash mid-call must not state the same intent again at the restart
         seen.write_text(str(offset + end + 1), encoding="utf-8")
-        answers = []
+        rows = []
         for line in data[:end].decode("utf-8", "replace").splitlines():
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
+                rows.append(json.loads(line))
             except ValueError:
-                row = None
+                rows.append(None)
+        return rows
+
+    def order_probe(self) -> threading.Thread | None:
+        """New rows of ORDER_PROBE_FILE, given in order on one side thread (a command route may
+        wait for a save). While one batch runs, later rows wait in the file."""
+        if os.environ.get(ORDER_PROBE_ENV) != "1":
+            return None
+        last = getattr(self, "_order_probe_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        rows = self._probe_rows(ORDER_PROBE_FILE, ORDER_PROBE_SEEN)
+        if not rows:
+            return None
+        self._order_probe_thread = threading.Thread(
+            target=lambda: [self._probe_order(row) for row in rows], daemon=True,
+            name=f"order-probe-{self.tag}")
+        self._order_probe_thread.start()
+        return self._order_probe_thread
+
+    def _probe_order(self, row) -> None:
+        order = row.get("order") if isinstance(row, dict) else None
+        answer = {"id": row.get("id") if isinstance(row, dict) else None, "tag": self.tag,
+                  "order": order, "ok": False, "date": self._now_date()}
+        if not isinstance(order, dict) or not order.get("name"):
+            answer["text"] = "not an order row"
+        else:
+            route = (getattr(self, "desk_routes", None) or {}).get(DESK_ORDERS.get(order["name"]))
+            try:
+                got = route(order) if route is not None else self.delivery.deliver(order)
+                answer.update(ok=bool(got.ok), channel=got.channel, guard=bool(got.guard),
+                              pending=bool(got.pending), text=got.text)
+            except Exception as exc:  # noqa: BLE001 - the answer says what failed
+                answer["text"] = f"{type(exc).__name__}: {exc}"
+        self._log(f"responder {self.tag}: order probe {answer['id']}: "
+                  f"{'ok' if answer['ok'] else 'not ok'}: {answer['text']}")
+        with (self.run_dir / ORDER_PROBE_OUT).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(answer, sort_keys=True, default=str) + "\n")
+
+    def front_probe(self) -> list[dict]:
+        """New rows of FRONT_PROBE_FILE, each given to the front desk as one ``front_intent``
+        call; the answers, appended to FRONT_PROBE_OUT. Nothing without the desk. A row that is
+        not a front intent call is answered as refused, never run as anything else."""
+        fronts = getattr(self, "fronts", None)
+        if fronts is None:
+            return []
+        answers = []
+        for row in self._probe_rows(FRONT_PROBE_FILE, FRONT_PROBE_SEEN):
             args = row.get("front_intent") if isinstance(row, dict) else None
             if not isinstance(args, dict):
                 ok, text = False, "not a front_intent row"
@@ -1913,17 +2007,44 @@ class Responder:
         if fresh is None or fresh.effective == "off" or (not demand and fresh.effective != "weekly"):
             return False
         try:
-            from .fresh_save import file_date
-
             now = self._now_date() or self._date() or ""
             if not demand:
                 if not now or now[:10] == getattr(self, "_fresh_day", ""):
                     return False                     # weekly: looked at once a game day
                 self._fresh_day = now[:10]
-            return fresh.maybe(file_date(self._save()), now, demand=demand)
+            # the newest save in the saves folder, whatever wrote it (#1199: this called a
+            # LiveLink method the Responder does not have, and failed every time)
+            return fresh.maybe(fresh.newest_date(), now, demand=demand)
         except Exception as exc:  # noqa: BLE001 - a save not asked for leaves the old one
-            self._log(f"responder {self.tag}: fresh save: {type(exc).__name__}: {exc}")
+            self._swallowed("fresh save", exc)
             return False
+
+    def _swallowed(self, where: str, exc: BaseException) -> None:
+        """Log an exception a helper swallows. The same one (where, type, text) is logged its first
+        ``REPEAT_WARN - 1`` times, then one WARNING says it keeps failing and it is only counted:
+        in ``failures.json`` in the run folder, which runhealth reports (#1199: one failed 636
+        times in V1-B and nobody saw it)."""
+        text = f"{where}: {type(exc).__name__}: {exc}"
+        counts = self.__dict__.setdefault("_failures", {})
+        row = counts.setdefault(text, {"where": where, "error": f"{type(exc).__name__}: {exc}",
+                                       "count": 0, "first": time.time()})
+        row["count"] += 1
+        row["last"] = time.time()
+        row["date"] = getattr(self, "_log_date_seen", None) or self._date()
+        if row["count"] < REPEAT_WARN:
+            self._log(f"responder {self.tag}: {text}")
+        elif row["count"] == REPEAT_WARN:
+            self._log(f"responder {self.tag}: WARNING: {text} has now failed {REPEAT_WARN} times "
+                      f"the same way; it is not logged again, only counted in failures.json "
+                      f"(scripts/runhealth.py shows it)")
+        try:
+            path = Path(self.run_dir) / FAILURES_FILE
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(sorted(counts.values(), key=lambda r: -r["count"]), indent=1),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+        except (OSError, TypeError, AttributeError):
+            pass
 
     def _order_date(self) -> str | None:
         """The game date an order went live (#516): the log's newest stamp, else the tick's."""
@@ -4592,6 +4713,11 @@ class Responder:
             self._watch_screens_said = screens
             self._log(f"responder {self.tag}: world tree: the save's usual screens rendered by the "
                       f"watch in {screens:.1f} s ({len(getattr(watch, 'prewarmed', ()) or ())} screens)")
+        caught = getattr(self.sight, "caught_up", None)
+        if isinstance(caught, str) and caught != getattr(self, "_catch_up_said", None):
+            # #1173: a read made outside the save turns (baked.GameSight._read_newer)
+            self._catch_up_said = caught
+            self._log(f"responder {self.tag}: world tree: {caught}")
         errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
         for label, name in (("save watch", "error"), ("save listener", "listener_error")):
             found = getattr(watch, name, None)
@@ -4812,6 +4938,9 @@ class Responder:
             news += (read_dated() if read_dated is not None
                      else [(self._date(), n) for n in self.news.read()])
             lines = list(getattr(self.news, "lines", []) or [])
+            from .mb_ops import dropped_notes
+
+            news += [(self._date(), text) for text in dropped_notes(lines, self.tag)]    # #1206
             if self.news.month and self.news.month != self.month:
                 self.month = self.news.month
                 label = f"{self.month[0]}-{self.month[1]:02d}"
@@ -4825,6 +4954,7 @@ class Responder:
                         pass
         self.probe_after_reload()
         self.ask_owner_sweep()
+        self.ask_picks_full()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
@@ -4841,6 +4971,9 @@ class Responder:
         self._tree_health()
         found += self.line_alerts(lines)
         self._fresh(demand=False)                                      # #1082: weekly
+        numbers = getattr(self, "country_numbers", None)
+        if numbers is not None:
+            numbers.tick()                                             # #1206: a launch's first save
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
             self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
@@ -4867,6 +5000,10 @@ class Responder:
             self.front_probe()
         except Exception as exc:  # noqa: BLE001 - a rig file must never stop the tick
             self._log(f"responder {self.tag}: front intent probe: {type(exc).__name__}: {exc}")
+        try:
+            self.order_probe()
+        except Exception as exc:  # noqa: BLE001 - as above
+            self._log(f"responder {self.tag}: order probe: {type(exc).__name__}: {exc}")
         try:
             self.watch_tick()
         except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick

@@ -55,6 +55,8 @@ CIPHER_ACTIONS = ("start", "stop", "use")
 #: NOperatives.INTEL_NETWORK_MIN_VP_TO_TARGET and BECOME_SPYMASTER_MIN_UPGRADES
 #: (00_defines.lua), when the playset's defines cannot be read.
 MIN_VP, SPY_MASTER_UPGRADES = 15.0, 3
+#: BECOME_SPYMASTER_FI_COST: the faction initiative the seat costs (political power without that DLC)
+SPY_MASTER_INITIATIVE = 1.0
 OTHER_IDEOLOGIES = "can_boost_other_ideologies"
 #: An operative's save ``state`` -> why the screen offers it no mission.
 BUSY = {"on_capture": "is captured", "on_cooldown": "is in hiding or hurt and not available yet",
@@ -122,6 +124,9 @@ class World:
     other_ideologies: bool = False
     enemies: set[str] = field(default_factory=set)
     faction: set[str] = field(default_factory=set)
+    #: who holds the faction's spy master seat ('' empty), and our own faction initiative
+    spy_master: str = ""
+    initiative: float = 0.0
     #: our subjects and our overlord
     bound: set[str] = field(default_factory=set)
     #: a member of a faction we fight (it need not be at war with us itself)
@@ -184,8 +189,7 @@ def _agency(scan: S.SaveScan, out: World) -> None:
         one = _operative(op)
         if one is not None:
             out.operatives[one.id] = one
-    pool = agency.get("recruitment") if isinstance(agency.get("recruitment"), dict) else {}
-    for op in E._items(pool.get("recruitable_operatives")):
+    for op in E.on_offer(agency):
         one = _operative(op)
         if one is not None:
             out.recruits[one.id] = one
@@ -246,6 +250,20 @@ def _countries(scan: S.SaveScan, out: World) -> None:
                 out.cores[tag] = frozenset(int(s) for s in m.group(2).split() if s.isdigit())
 
 
+def _seat(scan: S.SaveScan, out: World) -> None:
+    """The faction's spy master seat: the first of its ``upgrades.slots`` (0x149f780 with 0)."""
+    from . import faction_detail
+
+    block = faction_detail._faction_of(scan, out.tag)                      # noqa: SLF001
+    upgrades = block.get("upgrades") if block else None
+    slots = E._items(upgrades.get("slots")) if isinstance(upgrades, dict) else []
+    if slots and isinstance(slots[0], dict):
+        out.spy_master = str(slots[0].get("owner") or "")
+    if block:
+        ours = faction_detail._members_data(scan).get(out.tag, {})         # noqa: SLF001
+        out.initiative = float(ours.get("initiative") or 0.0)
+
+
 def world(text: str, me: str) -> World:
     """The intelligence screens' reading of ``me`` in a text save."""
     from . import mapmodes
@@ -258,6 +276,7 @@ def world(text: str, me: str) -> World:
     _networks(scan, out)
     _lands(text, out)
     _countries(scan, out)
+    _seat(scan, out)
     politics = scan.country(me, "politics") or {}
     out.ideology = str(politics.get("ruling_party") or "")
     out.ideas = tuple(str(i) for i in E._items(politics.get("ideas")) if isinstance(i, str))
@@ -312,10 +331,17 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
     if action == "become_spy_master":
         if not w.faction:
             raise Refused("you are in no faction")
-        done = sum(w.upgrades.values())
+        if w.spy_master:
+            raise Refused("you are your faction's spy master already" if w.spy_master == w.tag else
+                          f"{w.spy_master} is your faction's spy master, and the seat can be taken by "
+                          "this order only while it is empty")
+        done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
         if done < SPY_MASTER_UPGRADES:
-            raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} agency upgrades and you "
-                          f"have {done}")
+            raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} different agency upgrades and "
+                          f"you have {done}")
+        if 0 < w.initiative < SPY_MASTER_INITIATIVE:        # 0: perhaps a game without the DLC
+            raise Refused(f"the seat costs {SPY_MASTER_INITIATIVE:g} faction initiative and you have "
+                          f"{w.initiative:g}")
         return "CBecomeSpyMasterCommand", {}
     upgrade = str(args.get("upgrade") or "")
     if action == "cancel_upgrade":
@@ -531,7 +557,9 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             return not after.founding, ("the agency is still being founded" if after.founding
                                         else "no agency is being founded")
         if action == "become_spy_master":
-            return True, f"{after.slots_max} operative slots (they were {before.slots_max})"
+            return after.spy_master == after.tag, (
+                f"your faction's spy master is {after.spy_master or 'nobody'}; {after.slots_max} "
+                f"operative slots (they were {before.slots_max})")
         says = (f"{after.upgrading or 'no upgrade'} is under way, "
                 f"queued: {', '.join(after.queue) or 'none'}")
         count = [w.upgrades.get(up, 0) + w.queue.count(up) + (w.upgrading == up)

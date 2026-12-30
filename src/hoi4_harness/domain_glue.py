@@ -119,6 +119,7 @@ except ImportError:
         args_schema: dict
         effect_body: Callable[[str, dict], str]
         description: str = ""
+        branches: Callable | None = None
 
 
 def save_text_of(ctx) -> str:

@@ -390,7 +390,7 @@ def test_1075_the_agency_is_founded_by_order(tmp_path, index):
     ("run_agency", dict(action="queue_upgrade", upgrade="nope"), "no agency upgrade 'nope'"),
     ("run_agency", dict(action="unqueue_upgrade", upgrade="upgrade_passive_defense"), "is not queued"),
     ("run_agency", dict(action="cancel_upgrade"), "is not under way"),
-    ("run_agency", dict(action="become_spy_master"), "needs 3 agency upgrades and you have 1"),
+    ("run_agency", dict(action="become_spy_master"), "needs 3 different agency upgrades and you have 1"),
     ("hire_operative", dict(operative=999), "999 is not on offer (on offer: 200 Dora, 201 Emil)"),
     ("dismiss_operative", dict(operative=102), "Clara is captured"),
     ("set_operative_mission", dict(operatives=[300], mission="none"), "300 is not an operative of yours"),
@@ -467,7 +467,7 @@ def test_1075_an_order_the_next_save_does_not_show_is_not_reported_done(tmp_path
     game.deaf = True
     got = route(game, index)(order("set_operative_mission", operatives=[101], mission="control_trade",
                                    target="SWE"))
-    assert game.posted and not got.ok and "did not take effect" in got.text and "Bruno: idle" in got.text
+    assert game.posted and not got.ok and "sent, not confirmed" in got.text and "Bruno: idle" in got.text
 
 
 def test_1075_the_games_own_check_and_a_wrong_thread_are_said(tmp_path, index):
@@ -574,6 +574,26 @@ def test_1075_the_cli_wires_the_route_only_when_it_may_post(tmp_path, monkeypatc
     assert started == (["GER"] if built else []) and espionage.ROUTED == ({"GER"} if built else set())
     assert live_routes.is_live("run_agency") is built
     assert built or any("the steering orders stand" in s for s in said)
+
+
+def test_1219_a_mod_whose_country_numbers_are_not_confirmed_keeps_the_steers(tmp_path, monkeypatch):
+    """#1198: with no country number there is neither an order nor a hold, so nothing is offered."""
+    from hoi4_harness import cli
+    from hoi4_harness.prodcmd import NotNow
+
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: pytest.fail("no hold"))
+    link = SimpleNamespace(channel=lambda: None)
+
+    def off(later):
+        def indexes():
+            raise NotNow("the country numbers are not confirmed", later=later)
+        return indexes
+    said, delivery = [], Delivery("GER", None, enabled=False, queue=False)
+    cli._intelligence_route("GER", delivery, link, tmp_path, off(False), None, True, said.append)
+    assert not delivery.command_routes and not espionage.ROUTED and "steering orders stand" in said[0]
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: None)      # no save yet: it passes
+    cli._intelligence_route("GER", delivery, link, tmp_path, off(True), None, True, said.append)
+    assert set(delivery.command_routes) == set(spycmd.ORDERS)
 
 
 def test_1075_the_view_gives_the_ids_the_orders_take(index):

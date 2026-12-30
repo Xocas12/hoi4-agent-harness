@@ -136,7 +136,15 @@ def test_416_ger_gets_leaves_for_its_own_names_only(ger):
     assert "activate_advisor = albert_kesselring" in body and "NOT = { has_idea = albert_kesselring }" in body
     assert body.index("llmb_mb_ok = 2") < body.index("if = {") < body.index("llmb_mb_ok = 1")
     slot = shared("llm_bridge_pl_slot_free_air_chief", P.TRIGGERS_FILE)
-    assert "count_triggers = { amount = 1" in slot and "has_idea = goering" in slot
+    assert "check_variable = { llmb_pl_sn < 1 }" in slot
+    # #1152: the slot counts the country's own characters' ideas, has_idea only behind
+    # has_character (a foreign role's idea is "not a valid Idea" to the game)
+    counted = body.index("llm_bridge_pl_slot_count_air_chief = yes")
+    assert counted < body.index("llm_bridge_pl_slot_free_air_chief")
+    count = shared("llm_bridge_pl_slot_count_air_chief")
+    assert ("if = { limit = { has_character = GER_hermann_goring } if = { limit = { has_idea = goering "
+            "GER_hermann_goring = { is_hired_as_advisor = yes } } "
+            "add_to_temp_variable = { llmb_pl_sn = 1 } } }") in count
     sub = shared("llm_bridge_pl_doctrine_armored_spearhead")
     assert "OR = { has_doctrine = " in sub and "set_sub_doctrine = armored_spearhead" in sub
     text = ger["text"]
@@ -163,10 +171,10 @@ def test_416_the_generated_ops_are_documented_script(ger):
                  "set_occupation_law_where_available",
                  "has_idea", "has_army_experience"):
         assert word in checker.used, word
-    # count_triggers is a container to the checker (its body is walked, not looked up)
-    assert "count_triggers = { amount = " in (MOD / P.TRIGGERS_FILE).read_text(encoding="utf-8")
-    docs = (INSTALL / "documentation" / "triggers_documentation.md").read_text(encoding="utf-8")
-    assert "\n## count_triggers\n" in docs
+    # #1152: no trigger tests another country's advisor idea (the slot is counted in an effect)
+    triggers = (MOD / P.TRIGGERS_FILE).read_text(encoding="utf-8")
+    assert "count_triggers" not in triggers and "has_idea =" not in triggers.split("\n\n", 1)[1]
+    assert "has_character" in checker.used
 
 
 @needs_game
@@ -220,6 +228,8 @@ def test_416_posts_ack_ok_1_when_the_guard_holds_and_ok_2_when_it_does_not(ger, 
     assert post("set_doctrine", doctrine="new_mobile_warfare") == 2        # held already
     # the air chief's slot is full (Goering): refused, nothing spent
     ger_vm.pp = 500
+    ger_vm.characters.add("GER_hermann_goring")
+    ger_vm.hired.add("GER_hermann_goring")
     ger_vm.ideas.add("goering")
     assert post("hire_advisor", advisor_id="GER_albert_kesselring") == 2
     assert ger_vm.pp == 500 and not ger_vm.advisors

@@ -562,9 +562,10 @@ def _day(text: str) -> tuple[int, ...] | None:
 
 def reconcile(base: dict, lines: list[str], me: str, asof: str = "") -> tuple[dict, list[str]]:
     """Fold ``intelb`` lines into a ledger. A band that matches the ledger level keeps the exact
-    value; one band away replaces it by the band's lower end (newer, cautious); further off it is
-    dropped and named in the returned problems (an Alert for the caller). A line dated before
-    ``asof``, the date of the ledger's save, is skipped: the save is newer."""
+    value; one band away replaces it by the band's lower end (newer, cautious), as does a band the
+    ledger has no value for (#1209); further off it is dropped and named in the returned problems
+    (an Alert for the caller). A line dated before ``asof``, the date of the ledger's save, is
+    skipped: the save is newer."""
     Intel = _intel_cls()
     out = dict(base)
     problems: list[str] = []
@@ -583,7 +584,9 @@ def reconcile(base: dict, lines: list[str], me: str, asof: str = "") -> tuple[di
         for kind, band in bands.items():
             had = merged.get(kind)
             if had is None:
-                bad.append(f"{kind} band {band} with no ledger value")
+                # Nothing in the save to check it against (a country the ledger has no row for):
+                # the live band is what the intel screen shows, so its lower end stands (#1209).
+                merged[kind] = modlines.floor(band)
                 continue
             had_band = modlines.band_of(had)
             if abs(band - had_band) > 1:

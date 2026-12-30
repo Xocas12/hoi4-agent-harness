@@ -149,7 +149,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
     _D("templates", "division templates", (AI, STEER, DECIDE), {
         AI: "the game's AI designs and picks division templates",
         STEER: "you weigh which kinds of division it builds (steer_army)",
-        DECIDE: "you design and edit templates yourself"},
+        DECIDE: "you design and edit templates in the plan written before launch; no order "
+                "changes a template in a running game yet, where the game's AI does it"},
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
@@ -455,8 +456,11 @@ class Profile:
             return ""
         if not dll:
             return "no command DLL is loaded in this game"
-        if domain in UNPROVEN and domain not in self.unproven:
-            return "its command layout is not confirmed yet, so nothing is posted through the DLL"
+        from . import postable
+
+        # #1248: from the layouts' status and unproven=, as the route itself decides
+        if postable.domain_posts(domain, domain in self.unproven) is False:
+            return postable.GAP
         return ""
 
     def _does(self, name: str, dll: bool | None) -> str:

@@ -2117,6 +2117,28 @@ class Session:
                 raise OpError(why)
         return encode_installed(op_name, args, tables, op_table)
 
+    def _same_tables(self, tag: str, ch, timeout_s: float) -> NotReady | None:
+        """None once the running game has confirmed that it numbers the countries as this session's
+        installed tables do (#1194, mb_ops.OP_TABLES); a NotReady that says why not until then.
+        Asked once per country: a running game cannot load another mod, so its answer stands.
+        Vanilla's tables carry no number, and nothing is asked."""
+        from .diplo_live import OTHER_TABLE
+        from .mb_ops import OK_RAN, OK_TABLE, OK_UNKNOWN, OP_TABLES, TABLES_ID
+
+        number = getattr(self.tables_for(tag)[0], "extra", {}).get(TABLES_ID)
+        agreed = self.__dict__.setdefault("_tables_agreed", {})
+        if not number or agreed.get(tag) == OK_RAN:
+            return None
+        if tag not in agreed:
+            got = ch.post(OP_TABLES, [int(number[0])], timeout_s=timeout_s)
+            if isinstance(got, NotReady):
+                return got
+            if not isinstance(got, Ack) or got.ok not in (OK_RAN, OK_TABLE, OK_UNKNOWN):
+                return NotReady("the running game has not confirmed its country numbers yet")
+            agreed[tag] = got.ok        # 0: its mod is from an install without the check
+        return None if agreed[tag] == OK_RAN else NotReady(OTHER_TABLE.format(where="running game"),
+                                                           transient=False)
+
     def post(self, tag: str, op_name: str, args: dict, timeout_s: float = 30.0):
         from .mb_ops import OpError
 
@@ -2128,7 +2150,9 @@ class Session:
         except OpError as exc:
             return NotReady(str(exc), transient=False)
         with self.lock:
-            out = ch.post(op, numbers, timeout_s=timeout_s)
+            out = self._same_tables(tag.upper(), ch, timeout_s)
+            if out is None:
+                out = ch.post(op, numbers, timeout_s=timeout_s)
             self.write_metrics()
             return out
 
@@ -2156,7 +2180,7 @@ class Session:
             return deliver_pick(self, tag, order, timeout_s=timeout_s)
         try:
             tables, op_table_ = self.tables_for(tag)
-            order = normalise_order(order, getattr(self, "index", None), tables)
+            order = normalise_order(order, getattr(self, "index", None), tables, tag)
             op_name, args = order_to_op(order, op_table_)
         except OpError as exc:
             return NotReady(str(exc), transient=False)
