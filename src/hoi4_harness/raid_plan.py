@@ -198,6 +198,9 @@ class Raid:
     #: hours prepared so far (the type's days_to_prepare * 24 when done) and days since PREPARED
     prep_hours: float | None = None
     days_launchable: int | None = None
+    #: #1274: bombs the game has already put on this raid (the raid record's ``nukes=``; V1-B's
+    #: USA raid 535 carried nukes=1 from ASSEMBLING to its launch). They count for this raid only.
+    bombs: int = 0
 
 
 NUKE_KINDS = ("nuclear_bomb", "thermonuclear_bomb")
@@ -440,7 +443,8 @@ def raids_of(scan: S.SaveScan) -> list[Raid]:
                             str(raid.get("phase") or ""), str(raid.get("victim_country") or ""),
                             str(raid.get("outcome") or ""), where, _maybe_int(province),
                             _maybe_int(target.get("state")), _maybe_float(raid.get("prep_time")),
-                            _maybe_int(raid.get("nr_days_launchable"))))
+                            _maybe_int(raid.get("nr_days_launchable")),
+                            _maybe_int(raid.get("nukes")) or 0))
     return out
 
 
@@ -831,10 +835,17 @@ def launch(args: dict, w: World, types: dict, index=None) -> Raid:
                           "save names, so the war its launch needs cannot be checked")
         if victim not in w.enemies:
             raise Refused(f"raid {found.id} is launched only at war with {victim}, and you are not")
-    short = bomb_short(w.nukes.get(_nuke_kind(d)), int(d.get("nukes") or 0), _nuke_kind(d))
+    short = bomb_short(w.nukes.get(_nuke_kind(d)), bombs_to_find(found, d), _nuke_kind(d))
     if short:
         raise Refused(f"raid {found.id}: {short}")
     return found
+
+
+def bombs_to_find(raid: Raid, d: dict) -> int:
+    """#1274: how many of the type's bombs a launch still needs from the country's stock. A bomb
+    the game has already put on the raid (its record's ``nukes=``) is no longer in the stock the
+    game counts, so it counts here, and for this raid only."""
+    return max(0, int(d.get("nukes") or 0) - max(0, raid.bombs))
 
 
 def candidates(text: str, types: dict, index, tags) -> list[dict]:
@@ -855,7 +866,7 @@ def candidates(text: str, types: dict, index, tags) -> list[dict]:
                           "victim": victim, "at_war": bool(victim) and victim in w.enemies,
                           "prepared_days": None if r.prep_hours is None else round(r.prep_hours / 24, 1),
                           "days_to_prepare": days, "days_launchable": r.days_launchable,
-                          "nukes": d.get("nukes") or 0})
+                          "nukes": d.get("nukes") or 0, "bombs_on_raid": r.bombs})
         bombers = [{"wing": x.id, "planes": x.planes, "state": x.state}
                    for x in w.wings.values() if "strat" in x.definition.lower() and x.planes >= 10]
         out.append({"country": tag, "date": w.date, "command_power": round(w.command_power, 1),

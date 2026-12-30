@@ -187,6 +187,11 @@ always (until a count is confirmed), `bomb_ready` fires only when the confirmed 
 the nukes and raids views show the bombs and the production progress apart. Still to see live:
 which save field moves when `add_nuclear_bombs` gives a bomb (RIG_QUEUE.md, the nuke fallback).
 
+A bomb the game has put on a raid is written on the raid record, `nukes=1` (#1274): V1-B's USA
+raid 535 carried it from ASSEMBLING on 1944-02-01 until the AI launched it to SUCCESS on
+1944-03-08. That bomb counts for that raid's launch only (`raid_plan.bombs_to_find`), never for
+another raid or a new plan, and the raids view shows it as `bombs_on_raid` in `your_raids`.
+
 ## The LLM's orders (#1023)
 
 At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRoute`):
@@ -194,7 +199,7 @@ At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRou
 | order | arguments | the screen's checks made from the save before posting |
 |---|---|---|
 | `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a confirmed bomb of its `nuke_type` in stock (#1265); the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
-| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a confirmed bomb in stock for a nuclear type (#1265) |
+| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a confirmed bomb in stock for a nuclear type (#1265), unless the raid record already carries it (#1274) |
 | `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED |
 
 The raids view (`raids`) lists the country's command power and bombs, the types it has a
