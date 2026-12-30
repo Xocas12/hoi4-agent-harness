@@ -1985,7 +1985,7 @@
    ],
    "grade": "exact",
    "proof": "static",
-   "route": "run_agency become_spy_master (intelligence=command)",
+   "route": "run_agency become_spy_master, ask_for_spy_master (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
     "tests/test_1075_intelligence_orders.py"
