@@ -813,17 +813,97 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
     return out, results
 
 
+#: ``HOI4_LIVE_AHEAD=0``: a live install computes everything under the install lock, as it did
+#: before #1264.
+LIVE_AHEAD_ENV = "HOI4_LIVE_AHEAD"
+
+
+def live_ahead(mod_dir: Path, tag: str, channel, *, states=None, index=None,
+               plan: dict | None = None, person: str | None = None, first=(),
+               profile=None, peers=()) -> list[str]:
+    """What :func:`install_live_for` computes from ``tag``'s own inputs, computed before the
+    install lock is asked for and left in the disk cache (#1264): the op files, the MIO and
+    project files, and the steer files for the countries whose op files are in the mod now (and
+    for those with ``peers``, the session's other LLM countries: the set the last of them to
+    install asks for). Every country's helper waits for that one lock, so what is computed under
+    it is computed one country at a time (122 s for four countries in the V1-B start, 33 s for
+    the slowest alone); this runs in all of them at once.
+
+    Nothing is written into the mod, and the process is left as it was found: the install that
+    follows is the same code as before and finds its results in the cache, or, where its inputs
+    turned out to be others (another country installed in between), computes them itself as it
+    always did. Returns the parts computed (``ops``, ``files``, ``steer``). Never raises."""
+    from . import gencache, mb_ops
+
+    done: list[str] = []
+    if os.environ.get(LIVE_AHEAD_ENV, "1").strip() == "0" or not gencache.enabled():
+        return done
+    mod_dir = Path(mod_dir)
+    index = index if index is not None else getattr(channel, "index", None)
+    if index is None or gencache.playset_key(index) is None:
+        return done                 # nothing could be kept: the install would compute it all again
+    # _install_steer installs for an index with a playset; the op files are compiled after it
+    steer = getattr(index, "playset", None) is not None
+    try:
+        with mb_ops.bound_as_install(mod_dir, channel.index, steer=steer):
+            if mb_ops.dispatch_ahead([tag.upper()], channel, states=states, plan=plan,
+                                     person=person, first=first):
+                done.append("ops")
+            try:
+                from . import mio, projects_raids
+
+                mio.live_mod_files(index, tag, plan)            # as _write_live_files asks
+                projects_raids.live_mod_files(index, tag)
+                done.append("files")
+            except Exception:  # noqa: BLE001 - the install asks again and handles it as before
+                pass
+    except Exception as exc:  # noqa: BLE001 - the install computes it under the lock, as before
+        _logger.warning("live install of %s: not computed ahead (%s: %s)", tag, type(exc).__name__, exc)
+    if steer:
+        try:
+            from . import steer_patch
+
+            kinds, plans = ((steer_patch.KINDS, True) if profile is None
+                            else (profile.patch_kinds(), profile.plan_copies()))
+            now = _live_tags(mod_dir) | {tag.upper()}
+            later = now | {str(p).upper() for p in peers if p}
+            for tags in dict.fromkeys((tuple(sorted(now)), tuple(sorted(later)))):
+                steer_patch.generate_files(index, list(tags), kinds, plans=plans)
+            done.append("steer")
+        except Exception as exc:  # noqa: BLE001
+            _logger.warning("steer files of %s: not computed ahead (%s: %s)", tag,
+                            type(exc).__name__, exc)
+    return done
+
+
+def _told(told, what: str) -> None:
+    if told is not None:
+        try:
+            told(what)
+        except Exception:  # noqa: BLE001 - a caller's stopwatch must not stop an install
+            pass
+
+
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
                      plan: dict | None = None, person: str | None = None,
-                     first=(), profile=None, strong: bool | None = None) -> list[Path]:
+                     first=(), profile=None, strong: bool | None = None,
+                     peers=(), told=None) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
-    country's install patched first is left alone)."""
+    country's install patched first is left alone).
+
+    What it computes from the country's own inputs is computed first, before the lock
+    (:func:`live_ahead`, #1264; ``peers``: the session's other LLM countries). ``told`` is
+    called with ``computed`` when that is done and with ``locked`` when the lock is held."""
     from . import mb_ops
 
     mod_dir = Path(mod_dir)
+    live_ahead(mod_dir, tag, channel, states=states, index=index, plan=plan, person=person,
+               first=first, profile=profile, peers=peers)
+    _told(told, "computed")
     with _INSTALL_LOCK, install_lock(mod_dir):
+        _told(told, "locked")
         index = index if index is not None else getattr(channel, "index", None)
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)

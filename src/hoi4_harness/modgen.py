@@ -904,9 +904,15 @@ def write_playset_tags(mod_dir: Path, tags) -> list[Path]:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(item.text, encoding="utf-8-sig" if item.bom else "utf-8", newline="\n")
         written.append(target)
-    use_slot_tags(slots)
-    use_playset_tags(targets)
+    use_tags_of(tags)
     return written
+
+
+def use_tags_of(tags) -> None:
+    """Make the slot table and the directive targets of a playset with the country tags ``tags``
+    this process's, as :func:`write_playset_tags` does, without writing a file."""
+    use_slot_tags(slot_tags(tags))
+    use_playset_tags(target_tags(tags))
 
 
 def defined_hooks(mod_root: Path | None = None) -> tuple[str, ...]:

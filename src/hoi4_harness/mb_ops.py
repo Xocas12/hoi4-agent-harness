@@ -36,6 +36,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -1387,24 +1388,20 @@ def load_branches(mod_dir: Path, tag: str) -> dict[str, tuple[tuple[int, ...], f
     return out
 
 
-def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
-            states: Sequence[int] | dict | None = None, domains: dict | None = None,
-            memo_key: str | None = None, check: bool = False) -> list[Path]:
-    """Write the per-tag op tables, the tag dispatch and the number tables into ``mod_dir``.
-
-    ``tables``: one Tables for every tag, or ``{tag: Tables}``. ``states``: the state ids the
-    state-taking ops (front order, construction) get a leaf for, one list for every tag or
-    ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small).
-    ``memo_key``: what the ops' bodies depend on beyond the tables (install_live: the playset
-    and the compiler's switches); given, each country's dispatch is read from the disk cache
-    when its tables, states and domains are those of an earlier install (#823). ``check``: write
-    op 99 and the number it compares (:func:`table_ids`), for a playset with mods (#1194)."""
+def dispatch_files(tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
+                   states: Sequence[int] | dict | None = None, domains: dict | None = None,
+                   memo_key: str | None = None, check: bool = False
+                   ) -> tuple[dict[str, str], dict[str, Tables], dict[str, dict]]:
+    """``(files, tables, op table)`` for :func:`install`, whose arguments these are: each tag's op
+    file and shared-body file (rel path -> text, computed or read from the disk cache), the tables
+    with the ops' own, and the op table. Nothing is written, so :func:`dispatch_ahead` can call it
+    before the install lock is taken (#1264); the install under the lock then finds the files in
+    the cache."""
     ops = list(ops)
     table_ops = op_table(ops)
     per_tag = {t.upper(): with_op_tables(tables[t.upper()] if isinstance(tables, dict) else tables, ops)
                for t in tags}
-    written = []
-    files = {DISPATCH_TAGS_FILE: dispatch_tags_text(tags)}
+    files: dict[str, str] = {}
     from . import gencache
 
     for tag in per_tag:
@@ -1419,6 +1416,26 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequ
         key = memo_key and gencache.digest(memo_key, tag, per_tag[tag].to_json(),
                                            [[op.name, op.op] for op in ops], states, domains, ids)
         files[ops_file(tag)], files[sub_file(tag)] = gencache.memo("mb_dispatch", key, one)
+    return files, per_tag, table_ops
+
+
+def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
+            states: Sequence[int] | dict | None = None, domains: dict | None = None,
+            memo_key: str | None = None, check: bool = False) -> list[Path]:
+    """Write the per-tag op tables, the tag dispatch and the number tables into ``mod_dir``.
+
+    ``tables``: one Tables for every tag, or ``{tag: Tables}``. ``states``: the state ids the
+    state-taking ops (front order, construction) get a leaf for, one list for every tag or
+    ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small).
+    ``memo_key``: what the ops' bodies depend on beyond the tables (install_live: the playset
+    and the compiler's switches); given, each country's dispatch is read from the disk cache
+    when its tables, states and domains are those of an earlier install (#823). ``check``: write
+    op 99 and the number it compares (:func:`table_ids`), for a playset with mods (#1194)."""
+    ops = list(ops)
+    dispatch, per_tag, table_ops = dispatch_files(tags, tables, ops, states=states, domains=domains,
+                                                  memo_key=memo_key, check=check)
+    written = []
+    files = {DISPATCH_TAGS_FILE: dispatch_tags_text(tags), **dispatch}
     for rel, text in files.items():
         target = Path(mod_dir) / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1795,30 +1812,34 @@ def region_id(index, text: str) -> int | None:
     return None
 
 
-def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
-                 modules: Sequence[str] | None = None, plan: dict | None = None,
-                 target_tags: Sequence[str] | None = None, person: str | None = None,
-                 first: Sequence[str] = ()) -> list[Path]:
-    """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
-    op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
-    session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
-    from . import playset_text
-    from .modgen import write_live_config, write_playset_tags
+def _bind_live(mod_dir: Path, index, *, write: bool = True) -> list[Path]:
+    """Make what the op bodies read besides their tables this process's, for ``index``'s playset:
+    the prices, the slot table and the directive targets, the diplomacy table, the region index
+    and the installed mod's effect files, in the order a live install has always set them.
+    ``write`` (the install, under the install lock): the files that hold the slot table, the
+    targets and the diplomacy table are written into ``mod_dir`` as well; returns the diplomacy
+    files. Without it only the state is set and nothing is written (:func:`bound_as_install`).
+    :class:`_Bound` takes and puts back everything that is set here: keep the two together."""
+    from . import diplo_live, modgen, playset_text
 
-    index = channel.index
     playset_text.use(getattr(index, "playset", None))    # the leaves charge this playset's prices (#1160)
     if getattr(index, "playset", None) is not None and getattr(index, "tags", None):
         # the slot table and the directive targets for the playset's country tags (#703), so the
         # ai.targets rows below have their blocks and every harness country has a slot
-        write_playset_tags(mod_dir, index.tags)
-    from . import diplo_live
-
+        if write:
+            modgen.write_playset_tags(mod_dir, index.tags)
+        else:
+            modgen.use_tags_of(index.tags)
     # the countries the diplomacy ops name and their numbers, before all_ops builds them (#1184)
-    diplo_files = diplo_live.install(mod_dir, index)
+    if write:
+        diplo_files = diplo_live.install(mod_dir, index)
+    else:
+        diplo_live.bind(diplo_live.table_for(index))
+        diplo_files = []
     try:
         from .air_navy import bind_index
 
-        bind_index(channel.index)       # the region ops check sea against land (their leaves)
+        bind_index(index)               # the region ops check sea against land (their leaves)
     except Exception:  # noqa: BLE001
         pass
     from .faction_detail import EFFECTS_FILE as FACTION_FILE
@@ -1829,6 +1850,61 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     from .politics_live import bind_mod_dir as bind_politics
 
     bind_politics(mod_dir)              # shared_names falls back to the committed file if absent
+    return diplo_files
+
+
+class _Bound:
+    """What :func:`_bind_live` sets in this process, as it is now, so that it can be put back
+    (:func:`bound_as_install` binds for the length of a compute and leaves the process as it
+    found it). One field for each thing set there."""
+
+    def __init__(self):
+        from . import air_navy, diplo_live, faction_detail, modgen, playset_text, politics_live
+
+        self.prices = playset_text.current()
+        self.slots, self.targets = modgen.slot_table(), modgen._PLAYSET_TAGS[0]
+        self.diplo, self.diplo_ops = diplo_live._BOUND[0], diplo_live.LIVE_OPS
+        self.regions = air_navy._LIVE_INDEX[0]
+        self.faction, self.politics = faction_detail._INSTALLED[0], politics_live._INSTALLED[0]
+
+    def restore(self) -> None:
+        from . import air_navy, diplo_live, faction_detail, modgen, playset_text, politics_live
+
+        playset_text._current = self.prices
+        modgen.use_slot_tags(self.slots)
+        modgen.use_playset_tags(self.targets)
+        diplo_live._BOUND[0], diplo_live.LIVE_OPS = self.diplo, self.diplo_ops
+        air_navy.bind_index(self.regions)
+        faction_detail.bind_mod_dir(self.faction)
+        politics_live.bind_mod_dir(self.politics)
+
+
+@contextmanager
+def bound_as_install(mod_dir: Path, index, *, steer: bool = False):
+    """For the length of the block this process reads what a live install into ``mod_dir`` makes
+    it read (:func:`_bind_live`, without the files), and after it what it read before: the block
+    computes what the install computes, before the install lock is taken (#1264), and the install
+    that follows finds the process as it would have without the block. ``steer``: steer_patch's
+    switch is on in the block, as it is once baked.install_live_for has installed its dispatch,
+    which it does before the op files are compiled."""
+    from . import steer_patch
+
+    held = _Bound()
+    try:
+        _bind_live(mod_dir, index, write=False)
+        if steer:
+            with steer_patch.as_installed(mod_dir):
+                yield
+        else:
+            yield
+    finally:
+        held.restore()
+
+
+def _live_parts(channel, tags: Sequence[str], *, modules, plan, target_tags, person, first
+                ) -> tuple[dict[str, Tables], dict[str, list[int]], list[LiveOp]]:
+    """``(tables, province domains, ops)`` of a live install for ``tags``, once :func:`_bind_live`
+    has run: what :func:`install` is given."""
     per_tag, provinces = {}, {}
     for tag in tags:
         per_tag[tag.upper()], domains = live_tables(channel.index, tag, target_tags=target_tags,
@@ -1843,9 +1919,55 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
                      "(declare LiveOp.branches)", ", ".join(loose))
         ops = [op for op in ops if op.name not in loose]
     live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
+    return per_tag, provinces, ops
+
+
+def _checked(index) -> bool:
+    """A playset with mods gets op 99 and the number it compares (#1194)."""
+    return not getattr(getattr(index, "playset", None), "is_vanilla", True)
+
+
+def dispatch_ahead(tags: Sequence[str], channel, *, states=None,
+                   modules: Sequence[str] | None = None, plan: dict | None = None,
+                   target_tags: Sequence[str] | None = None, person: str | None = None,
+                   first: Sequence[str] = ()) -> bool:
+    """Compute the op files :func:`install_live` is about to write for ``tags`` and leave them in
+    the disk cache, where the install finds them (#1264). Call inside :func:`bound_as_install`:
+    the files are kept under what the op bodies read when they are compiled, so a block that set
+    something else than the install will have (steer_patch's switch, say, when its install then
+    fails) keeps them under another key, and the install computes its own as before. Nothing is
+    written into the mod. False when nothing can be kept (the cache off, a playset without a
+    key): the install would only compute everything a second time."""
+    from . import gencache
+
+    index = channel.index
+    if not gencache.enabled():
+        return False
+    key = _dispatch_key(index, modules)
+    if key is None:
+        return False
+    per_tag, provinces, ops = _live_parts(channel, tags, modules=modules, plan=plan,
+                                          target_tags=target_tags, person=person, first=first)
+    dispatch_files(tags, per_tag, ops, states=states, domains={"province": provinces},
+                   memo_key=key, check=_checked(index))
+    return True
+
+
+def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
+                 modules: Sequence[str] | None = None, plan: dict | None = None,
+                 target_tags: Sequence[str] | None = None, person: str | None = None,
+                 first: Sequence[str] = ()) -> list[Path]:
+    """Everything ``--live-channel`` needs in the installed mod: the switch on, the per-country
+    op tables compiled through the baked compiler (``channel``: baked.offline_channel or the
+    session's console channel), and the number tables. Call under baked._INSTALL_LOCK."""
+    from .modgen import write_live_config
+
+    index = channel.index
+    diplo_files = _bind_live(mod_dir, index)
+    per_tag, provinces, ops = _live_parts(channel, tags, modules=modules, plan=plan,
+                                          target_tags=target_tags, person=person, first=first)
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces},
-                      memo_key=_dispatch_key(channel.index, modules),
-                      check=not getattr(getattr(index, "playset", None), "is_vanilla", True))
+                      memo_key=_dispatch_key(index, modules), check=_checked(index))
     written += [write_branches(mod_dir, tag, index, ops) for tag in tags]
     if any(op.name == "surface_ops.surface" for op in ops):
         # The op's leaf calls llmb_sf_press_<TAG>: the press tree (or a stub) is written with the

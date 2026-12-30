@@ -49,6 +49,7 @@ import json
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -967,6 +968,26 @@ def mark_installed(mod_dir: Path) -> bool:
 def bound() -> bool:
     """The op has its leaf: the dispatch is installed."""
     return "installed" in _BOUND
+
+
+@contextmanager
+def as_installed(mod_dir: Path):
+    """The switch on for the length of the block, as it is once :func:`install` has put the
+    dispatch into ``mod_dir``, and after the block as it was before. For what a live install
+    computes with the switch on, computed before the install lock is taken
+    (mb_ops.bound_as_install, #1264): the ops' leaves are the same text whatever the mod folder
+    holds, and nothing in the block reads the folder."""
+    with _LOCK:
+        had = _BOUND.get("installed")
+        _BOUND["installed"] = str(mod_dir)
+    try:
+        yield
+    finally:
+        with _LOCK:
+            if had is None:
+                _BOUND.pop("installed", None)
+            else:
+                _BOUND["installed"] = had
 
 
 #: The order that weighs one doctrine (#641): ``{"doctrine": <id>, "level": <step>}``.
