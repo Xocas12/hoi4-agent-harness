@@ -555,6 +555,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 **_detail(scan, index, me, d), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    _add_odds(me, mine)
     screen = _screen(scan, index, me, types)
     against = [{"by": tag, **_instance(r)} for tag, r in found
                if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
@@ -570,6 +571,35 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions, targets, sources and the units of yours that qualify",
             "orders": raid_orders(me)}
+
+
+#: #1247: tag -> ``odds(raid_id) -> dict | str`` (deskcmd.RaidRoute.odds), the raids screen's
+#: chances read from the game through the command DLL; cli._command_routes fills it.
+ODDS: dict = {}
+#: at most this many of a country's raids are read per view (each is one DLL query)
+ODDS_PER_VIEW = 4
+ODDS_NONE = ("not available: the command DLL is not in this game, and the chances are read from "
+             "the game, never estimated")
+ODDS_WORDS = ("the game's own figures for this raid, read from the game's functions now (its "
+              "outcome roll's inputs; they move with air superiority, interception, anti-air and "
+              "intel); not yet compared with the raids screen")
+
+
+def _add_odds(me: str, mine: list[dict]) -> None:
+    """The game's chances on each of the country's raids still to launch, newest first."""
+    live = [r for r in mine if r.get("phase") in ("ASSEMBLING", "PREPARING", "PREPARED") and "id" in r]
+    ask = ODDS.get(me)
+    for row in sorted(live, key=lambda r: -r["id"])[:ODDS_PER_VIEW]:
+        if ask is None:
+            row["odds"] = ODDS_NONE
+            continue
+        try:
+            got = ask(row["id"])
+        except Exception as exc:  # noqa: BLE001 - a view never fails on a read
+            got = f"not available: {type(exc).__name__}: {exc}"
+        row["odds"] = ({"chances": got["chances"], "success_or_better": got["success_or_better"],
+                        "risk_level": got["risk_level"], "source": ODDS_WORDS}
+                       if isinstance(got, dict) else got)
 
 
 #: Tags whose raid orders go through the command DLL in this process (cli._command_routes puts a

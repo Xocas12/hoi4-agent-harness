@@ -71,6 +71,8 @@ OBJECTS_MAX = 3
 #: No command: hold one country's raid AI by pointing the one call that runs it at the DLL
 #: (``call_holds`` in the layouts, #1120). See ``call_hold``.
 FLAG_CALL_HOLD = 4096
+#: no command: read one raid's odds from the game (#1247)
+FLAG_ODDS = 8192
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -841,6 +843,57 @@ def call_hold_ack(line: str) -> dict | None:
                 "skipped": int(kv.get("skipped", "0"))}
     except ValueError:
         return None
+
+
+#: the raid outcomes in the order the game's roll tests them (0x1076220), for the words
+ODDS_OUTCOMES = ("critical_success", "success", "failure", "limited_success")
+_ODDS_FNS = ("israid", "resolve", "success", "disaster", "critical", "risk")
+
+
+def raid_odds(raid_id: int, *, layouts: dict | None = None, allow_static: bool = False) -> Recipe:
+    """The read-only query for one raid's odds (#1247): the DLL calls the game's own functions
+    (the layouts' ``queries.raid_odds``) and answers ``odds=1|factors=F|risk=R|disaster=D|
+    critical=C``; nothing is posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_odds")
+    if q is None:
+        raise ValueError("no raid odds query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid odds query is {q['status']}, not confirmed in the rig")
+    if not 0 < int(raid_id) <= 0xFFFFFFFF:
+        raise ValueError(f"raid {raid_id} is not an id")
+    rva = [int(q[f"{n}_rva"], 16) for n in _ODDS_FNS]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _ODDS_FNS)
+    if len(sig) != 8 * len(_ODDS_FNS):
+        raise ValueError("every raid odds signature is 8 bytes")
+    offs = (int(q["type_offset"], 16) | int(q["factors_offset"], 16) << 16
+            | int(q["risk_offset"], 16) << 32 | int(q["phase_offset"], 16) << 48)
+    args = (int(raid_id), int(q["handle_type"]), rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            rva[4] | rva[5] << 32, offs)
+    return Recipe(0, 0x28, args, sig, FLAG_ODDS, name="raid odds")
+
+
+def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
+    """The four outcome chances of an odds answer, as the game's roll combines its figures
+    (0x1076220): success S = clamp(F + R, 0, 1 - D); critical = S * C; plain success = S - that;
+    failure = D; limited success = the rest. None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("odds") != "1":
+        return None
+    try:
+        f, rk, d, c = (int(kv[k]) for k in ("factors", "risk", "disaster", "critical"))
+        raid, phase, level = int(kv["raid"]), int(kv["phase"]), int(kv["level"])
+    except (KeyError, ValueError):
+        return None
+    d = min(max(d, 0), scale)
+    s = min(max(f + rk, 0), scale - d)
+    crit = s * min(max(c, 0), scale) // scale
+    out = {"critical_success": crit, "success": s - crit, "failure": d,
+           "limited_success": scale - s - d}
+    return {"raid": raid, "phase": phase, "risk_level": level,
+            "chances": {k: round(v / scale, 4) for k, v in out.items()},
+            "success_or_better": round(s / scale, 4),
+            "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
 
 
 def recipe_version(transport) -> int:

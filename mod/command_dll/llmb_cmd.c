@@ -153,7 +153,9 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        /* no command: hold some of the game's AI modules for one country, for a while (#1074) */
        FLAG_HOLD = 2048,
        /* no command: one country's raid AI stands still while the LLM runs its raids (#1120) */
-       FLAG_CALL_HOLD = 4096 };
+       FLAG_CALL_HOLD = 4096,
+       /* no command: read one raid's odds from the game, as the raids screen shows them (#1247) */
+       FLAG_ODDS = 8192 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -163,7 +165,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x1fffu
+#define KNOWN_FLAGS 0x3fffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -1184,6 +1186,65 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
              g_ch.skipped[tag], CHECK_NAME[check_path()], class_byte(), paused, speed);
 }
 
+/* FLAG_ODDS (#1247): one raid's odds, read with the game's own functions, the ones its outcome
+ * roll (0x1076220) combines: the success factors, the risk dial's modifier, the disaster share
+ * and the critical share. Nothing is posted and nothing is written. Every function's first bytes
+ * must be the recipe's, the handle must be a raid (the command checks' own test), and only on the
+ * game's main thread. args: raid id, handle type, israid|resolve<<32, success|disaster<<32,
+ * critical|risk<<32, type_off|factors_off<<16|risk_off<<32|phase_off<<48; blob: the six
+ * functions' first 8 bytes in that order. */
+#define ODDS_FNS 6
+typedef uint8_t (*odds_israid_t)(const uint32_t *handle);
+typedef void *(*odds_resolve_t)(const uint32_t *handle);
+typedef int64_t *(*odds_factor_t)(void *factors, int64_t *out, void *raid);
+typedef int64_t *(*odds_risk_t)(int64_t *out, int32_t risk);
+
+static void raid_odds(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    uint32_t fn[ODDS_FNS] = {0};
+    if (r->flags != FLAG_ODDS || c->wire != 4 || r->argc != 6 || !r->arg[0]
+        || r->arg[0] > 0xffffffffu || r->arg[1] > 0xffffu)
+        why = "bad odds recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad odds recipe";
+    for (int i = 0; !why && i < ODDS_FNS; i++) {
+        fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi)
+            why = "an odds function is not in the game's code";
+    }
+    const uint64_t offs = r->arg[5];
+    const uint32_t type_off = (uint32_t)(offs & 0xffff), factors_off = (uint32_t)((offs >> 16) & 0xffff),
+                   risk_off = (uint32_t)((offs >> 32) & 0xffff), phase_off = (uint32_t)(offs >> 48);
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = 0; !why && i < ODDS_FNS; i++)
+        if (memcmp(RVA(fn[i]), r->blob + i * CALL_SIG, CALL_SIG) != 0)
+            why = "an odds function's first bytes are not the recipe's (another game build?)";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    char *raid = NULL;
+    if (((odds_israid_t)RVA(fn[0]))(handle)) raid = (char *)((odds_resolve_t)RVA(fn[1]))(handle);
+    char *type = raid ? *(char **)(raid + type_off) : NULL;
+    if (!raid || !type) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq,
+                 handle[0]);
+        return;
+    }
+    int64_t f = 0, d = 0, cr = 0, rk = 0;
+    ((odds_factor_t)RVA(fn[2]))(type + factors_off, &f, raid);
+    ((odds_factor_t)RVA(fn[3]))(type + factors_off, &d, raid);
+    ((odds_factor_t)RVA(fn[4]))(type + factors_off, &cr, raid);
+    int32_t risk, phase;
+    memcpy(&risk, raid + risk_off, 4);
+    memcpy(&phase, raid + phase_off, 4);
+    ((odds_risk_t)RVA(fn[5]))(&rk, risk);
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|odds=1|raid=%u|phase=%d|level=%d"
+             "|factors=%lld|risk=%lld|disaster=%lld|critical=%lld|check=%s|lax=%d|us=0|paused=%d"
+             "|speed=%d", r->seq, handle[0], phase, risk, (long long)f, (long long)rk,
+             (long long)d, (long long)cr, CHECK_NAME[check_path()], class_byte(), paused, speed);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -1202,6 +1263,10 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_CALL_HOLD) && !(r->flags & ~KNOWN_FLAGS)) {
         hold_call(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_ODDS) && !(r->flags & ~KNOWN_FLAGS)) {
+        raid_odds(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
