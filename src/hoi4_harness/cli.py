@@ -1319,8 +1319,11 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
+            # #1282: play-ai names the session's LLM countries to every helper, and each one's
+            # install allows exactly those; a hand-started run may not be alone, so it adds itself
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong):
+                                               first=first, profile=profile, strong=strong,
+                                               llm=sorted({*llm_tags, tag}) if llm_tags else None):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
