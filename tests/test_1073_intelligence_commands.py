@@ -46,7 +46,7 @@ def _image():
 
 
 #: Laid out, and not run in a game.
-STATIC = {"CIntelligenceAgencyUpgradeCommand", "CBecomeSpyMasterCommand",
+STATIC = {"CIntelligenceAgencyUpgradeCommand",
           "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
           "CSetCountryOperationsPriorityCommand"}
 
@@ -55,7 +55,7 @@ SPY_MASTER = "CBecomeSpyMasterCommand"
 
 
 def test_1237_the_spy_master_seat_is_decided_by_p8b():
-    """Fails until P8b has run: its result decides whether become_spy_master is offered."""
+    """Its status follows what P8b showed, and the evidence says which."""
     cmd = LAY["commands"][SPY_MASTER]
     assert "TO FILL" not in cmd["evidence"], "P8b has not decided become_spy_master yet"
     passed = "P8b passed" in cmd["evidence"]

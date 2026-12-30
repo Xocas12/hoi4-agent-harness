@@ -1523,9 +1523,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: makes the country the spy master of its faction (BECOME_SPYMASTER_PP_COST political power)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4050, execute 0x1ac1f20. TO FILL: 'P8b passed' (then confirmed) or 'P8b did not pass' (then static), with the save that showed it."
+      "effect": "makes the country the spy master of its faction while the seat is empty (1 faction initiative, or BECOME_SPYMASTER_PP_COST political power without the faction DLC)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4050, execute 0x1ac1f20. P8b passed: rig run of 2026-12-30 (scripts/spy_live_check.py --plan spymaster, V1B_1941-07-03): posted for USA with the game paused, ack posted=1 guard=0; the next save, the same hour, 1941.7.4.2, names USA in the empty seat and faction initiative went from 16 to 15; USA still held it on 1941.7.11.5."
     },
     "CCreateOperationCommand": {
       "mode": "factory",

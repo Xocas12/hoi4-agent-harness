@@ -5,8 +5,9 @@ inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as 
 
 Read from the disassembly and checked against the image by `cmdmap.check_layouts`. The commands
 the orders below use, and the hold, are marked `confirmed`. TO FILL: the rig run
-(`scripts/spy_live_check.py`) and what its saves showed. Still `static`, and so not posted: becoming spy
-master, the immediate upgrade, auto launch and repeat after the start, and the equipment priority.
+(`scripts/spy_live_check.py`) and what its saves showed. Becoming
+spy master was proven by its own run, P8b (2026-12-30: USA took the empty seat and paid 1 faction
+initiative). Still `static`, and so not posted: the immediate upgrade, auto launch and repeat after the start, and the equipment priority.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |

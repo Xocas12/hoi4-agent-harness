@@ -511,8 +511,8 @@ def test_1075_the_agency_is_the_models_by_default_and_an_old_profile_still_reads
     game = Game(tmp_path)
     r = route(game, index, unproven=False)
     assert r.usable() and r(order("hire_operative", operative=200)).ok and r.holder.beat()
-    got = r(order("run_agency", action="become_spy_master"))          # not proven: still not posted
-    assert not got.ok and len(game.posted) == 1
+    assert r._usable("CBecomeSpyMasterCommand")                        # P8b (#1237)
+    assert not r._usable("CIntelligenceAgencyUpgradeCommand")
     assert CP.parse("commander,unproven=intelligence") == CP.parse("commander")
     assert CP.parse("commander").route_gap("intelligence", True) == ""
 
