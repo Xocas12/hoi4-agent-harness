@@ -1134,7 +1134,159 @@
       "needs": "class_tests",
       "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
       "status": "static",
-      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The UI builds it with the constructor 0x1f74140 and r9b=1 at 0x1c3cc48 and 0x1cbfbc0, then posts it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The scientist picker builds it with the constructor 0x1f74140 and r9b=1 at 0x1cbfbc0 and the game's AI at 0x1c3cc48; both post it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+    },
+    "CRecruitScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75050",
+      "ctor_rva": "0x1f74480",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "scientist_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the character handle of an entry of the country's recruit pool (characters.recruit_scientist, type 73)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the recruiting country's tag index"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "recruits a scientist from the country's pool at the screen's price in political power",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75050 allocates 0x38; validity 0x1f75b00 asks for a country and a valid scientist handle, and reads the price for its tooltip only; Execute 0x1f75410 takes the character out of the pool (0x117b200) and subtracts the price (0x1177fb0: RECRUIT_SCIENTIST_COST by the number of scientists available) without asking whether the country can pay, so projectcmd refuses that from the save. Not posted in the rig yet."
+    },
+    "CUnattachScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f751d0",
+      "ctor_rva": "0x1f74870",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "scientist_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "program_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the facility's program handle (type 83)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "takes a scientist out of a special project facility, at once when it is idle, in DAYS_TO_REMOVE_SCIENTIST days when a project runs",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f751d0 allocates 0x38; tokens 0x4005 -> +0x28 (scientist), 0x4008 -> +0x30 (program); validity 0x1f75f80. The scientist picker posts it at 0x1cbfb6b before it attaches another lead. Not posted in the rig yet."
+    },
+    "CStopProjectCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75170",
+      "ctor_rva": "0x1f747a0",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "project_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the project's handle in the country's project_pool (type 86)"
+        },
+        {
+          "name": "project_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "cancels a running special project: DEFAULT_STOP_PROJECT_DAYS days until the facility is free",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75170 allocates 0x30; Execute calls 0x10712d0(project, 0), which does nothing for a completed project or one that waits for a reward (state 3) and else sets state 2 (stopping); 0x1070240 ends it and gives the points back only when no iteration was finished. The projects screen posts it at 0x1f7176b, the game's AI never does. Not posted in the rig yet."
+    },
+    "CDismantleFacilityCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74f80",
+      "ctor_rva": "0x1f742c0",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "starts dismantling a special project facility (DISMANTLE_FACILITY_DAYS)",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. Not posted in the rig yet."
+    },
+    "CAbortDismantleFacilityCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74eb0",
+      "ctor_rva": "0x1f74070",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "stops the dismantling of a special project facility",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. Not posted in the rig yet."
     },
     "CStartProjectCommand": {
       "mode": "factory",
