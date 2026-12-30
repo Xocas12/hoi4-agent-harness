@@ -369,6 +369,9 @@ class Delivered:
         return self.channel == "live"
 
 
+#: The orders that only steer a MIO's next trait point (mio.py): an ack is not the trait taken.
+MIO_TRAIT_ORDERS = ("unlock_mio_trait", "prefer_mio_trait")
+
 #: Seconds Delivery.deliver waits for the ack when the channel is ready and the queue empty
 #: (#349: the responder's apply must not hold the plan lock for the 30 s an ack may take).
 QUICK_ACK_S = 3.0
@@ -492,6 +495,15 @@ class Delivery:
             if refused is not None:
                 return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
                                   refused)
+        if name in MIO_TRAIT_ORDERS:
+            # #1285: a trait the last save shows out of reach is refused before it is posted,
+            # naming what is missing (the game's guard would ack ok=2 and say nothing)
+            from .mio import trait_refusal
+
+            refused = trait_refusal(self.tag, args, self.index)
+            if refused is not None:
+                return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
+                                  refused)
         if self.queue is not None:
             return self._enqueue(order, rule)
         why = self.why_not_live()
@@ -603,6 +615,12 @@ class Delivery:
                     from . import focus_steer
 
                     extra = focus_steer.note(self.tag, getattr(self.session, "run_dir", None))
+                if name in MIO_TRAIT_ORDERS and not ((order or {}).get("arguments") or {}).get("clear"):
+                    # #1285: the ack is the flag set, not the trait taken
+                    return Delivered("live", True, text=(
+                        f"{name} set live (ack after {result.wall_s:.1f} s): the MIO's next trait "
+                        "point goes to it. It is NOT taken yet; the status line says when a save "
+                        "shows it not applied, and why")), "", True
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours}){extra}"), "", True
             if result.ok == 2 and name == "queue_province_building":
@@ -620,6 +638,14 @@ class Delivery:
 
                 # #673: which rules the guard checks, so the model can tell which one failed
                 why = guarantee_refused()
+            if result.ok == 2 and name in MIO_TRAIT_ORDERS:
+                from .mio import trait_refusal
+
+                # #1285: the guard carries the trait's own conditions; name the one that failed
+                why = (trait_refusal(self.tag, args, self.index)
+                       or "the game's guard said no: the MIO is not on the screen, the trait or one "
+                          "exclusive with it is taken, or its own conditions do not hold (view mio "
+                          "id=<MIO> lists them)")
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
