@@ -80,7 +80,7 @@ def test_1073_a_step_passes_on_what_the_save_shows_and_leaves_its_evidence(live,
 def test_1073_an_ack_alone_is_no_pass(live, tmp_path, index):  # noqa: F811
     s = session(live, tmp_path, index, deaf=True)
     assert not mission(live, s) and s.game.posted
-    assert "did not take effect" in s.said[-1] and (tmp_path / "out" / "FAIL_mission.hoi4").is_file()
+    assert "sent, not confirmed" in s.said[-1] and (tmp_path / "out" / "FAIL_mission.hoi4").is_file()
 
 
 def test_1074_the_held_month_and_the_release(live, tmp_path, index):  # noqa: F811
@@ -113,3 +113,21 @@ def test_1219_every_operative_on_offer_is_seen_whichever_list_the_save_has_it_in
     assert set(spy_plan.world(both, "GER").recruits) == {200, 201}
     agency = {"intelligence_agency": SaveScan(both).country("GER", "intelligence_agency")}
     assert [o["id"] for o in espionage.read_agency(agency)["recruitable"]] == [200, 201]
+
+
+def test_1074_the_held_days_count_from_the_last_order(live, tmp_path, index):  # noqa: F811
+    s = session(live, tmp_path, index)
+    live.quiet_from_here(s, "GER")
+    s.wait(8)
+    day_was = s.game.days
+    assert s.step("quiet", "GER", live.undisturbed(s, "GER", 10)), s.said
+    assert s.game.days - day_was <= 4                               # eight of the ten were waited already
+
+
+def test_1073_a_step_left_out_is_not_a_pass(live, tmp_path, index):  # noqa: F811
+    s = session(live, tmp_path, index)
+    s.skip = {"mission"}
+    assert not mission(live, s) and not s.game.posted
+    assert s.report["steps"]["mission"]["skipped"] is True
+    s.skip = set()
+    assert mission(live, s)

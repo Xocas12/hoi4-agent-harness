@@ -4,7 +4,7 @@ source: save | as of 1938-06-01 | file: you/brief.md
 Forces and map (save of 1938-06-01, 22 days old, so older than the live lines above; own army in full, others as your intel and the map show them; inspect_world for more):
 Army: 115 divisions, org 48, manpower 100%
 Templates in use: "Gvardia" x67: width 18, 9 infantry; support artillery; "Gornostrelkovaya Diviziya" x13: width 24, 12 mountaineers; support artillery, engineer; "Mekhanizirovaniy Korpus" x12: width 18, 5 light armor + 4 motorized; "NKVD Pogranichnaya Diviziya" x2: width 12, 6 infantry; support military police
-Experience: army 89, navy 78, air 50 (army 89 is unspent: design_template edits a template, steer_spending sets what the AI spends it on)
+Experience: army 89, navy 78, air 50 (army 89 is unspent: steer_spending sets what the AI spends it on)
 Army condition: 6 out of supply 6+ days in Onega, Vladivostok, 7 under 30% org (inspect_world view=divisions)
 Battles (0 yours, 1 seen; the bar is an estimate from organisation left and lost per hour; inspect_world view=battles):
 - Sungkiang [plains]: MAN attack 2 div vs JAP 1 div, 8d; attacker ahead (attacker 56%)

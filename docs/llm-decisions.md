@@ -275,7 +275,8 @@ The engine does not cap what a line asks for at what the country has (+88 was ta
 with a handful of factories), and it takes a new line for any country index. So an over-ask goes
 on the family's first line as asked, and a new line is opened only for the country's own design,
 with the index from the install's `common/country_tags`, and only when the playset can be read
-and has no country tags of its own; the line must then be in that country's save.
+(a mod with country tags of its own: [playsets.md](playsets.md#direct-orders-in-a-mod-with-its-own-country-tags));
+the line must then be in that country's save.
 
 The lines are left alone, with the reason in the order's text, when the DLL is not in the game,
 a layout is not confirmed for the game build (`data/cmd_layouts.json`), the save cannot be read,

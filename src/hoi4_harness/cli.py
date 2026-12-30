@@ -1232,6 +1232,10 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say, person=person))
+    numbers = getattr(delivery, "country_numbers", None)
+    if numbers is not None:           # one save after a launch, for the country numbers (#1206)
+        numbers.fresh = getattr(responder, "fresh_save", None)
+        responder.country_numbers = numbers
     listeners = getattr(delivery, "listeners", None)
     if isinstance(listeners, list):
         listeners.append(desk.settled)  # a queued order that ends in the plan leaves the mix (#578)
@@ -1428,6 +1432,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                             game_log, llm_tags, person, say, user=user)
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
+        responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
@@ -1658,12 +1663,13 @@ def _fresh_save_args(parser) -> None:
     from . import fresh_save
 
     parser.add_argument("--fresh-save", dest="fresh_save", choices=fresh_save.MODES, default=None,
-                        help="with a person playing: ask the game for a save when the LLM is about "
-                             "to decide on one more than a game week old (on_demand), also once a "
-                             "game week (weekly), or never (off, the default). The person's own "
-                             "autosave is put back; the harness keeps its copy as "
-                             f"{fresh_save.KEEP_NAME}. Nobody playing: on demand. At most one save a "
-                             "game week")
+                        help="ask the game for a save when the LLM is about to decide on one more "
+                             "than a game week old (on_demand), also once a game week (weekly), or "
+                             "never (off, the default in every game, a person playing or not, until "
+                             "the cost of a save is measured, #1199). At most one save a game week "
+                             "for the whole session, none while a save a week old or newer is on "
+                             "disk. A person's own autosave is put back; the harness keeps its copy "
+                             f"as {fresh_save.KEEP_NAME}")
 
 
 def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sight, say):
@@ -1693,6 +1699,7 @@ def _fresh_save(args, person: str | None, run_dir: Path, user: Path | None, sigh
     return fresh_save.FreshSave(Path(user) / "save games" / "autosave.hoi4", post=post,
                                 mode=getattr(args, "fresh_save", None) or "off",
                                 person=person is not None, reading=reading, log=say,
+                                tag=getattr(args, "tag", "") or "",
                                 shared=link.pid_files[0].parent / "fresh_save.date")
 
 
@@ -1988,7 +1995,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     posted, so ``events`` and ``diplomacy`` post nothing until they are confirmed;
     ``events-unproven`` and ``diplomacy-unproven`` post them as read (the rehearsal's words).
     The ``fronts`` words are the front desk's (``_front_command``), not a decision kind's."""
-    from . import decisions, deskcmd, prodcmd
+    from . import country_index, decisions, deskcmd, prodcmd
 
     asked = [k for k in _asked_routes(args) if k not in FRONT_ROUTES]
     if not asked:
@@ -2024,17 +2031,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         return decisions.routes_for(delivery.deliver)
     game_dir = Path(args.game_dir)
 
-    def indexes() -> dict[str, int]:
-        # Read when a line is to be opened, and refused when the playset cannot be read: the
-        # engine takes a new line for whatever country the index names.
-        from .playset_files import enabled_mod_dirs
-
-        try:
-            mods = [f for f in enabled_mod_dirs(user)[1] if f.is_dir()]
-        except Exception as exc:  # noqa: BLE001
-            raise prodcmd.NotNow(f"the playset could not be read ({type(exc).__name__}: {exc})") from exc
-        return prodcmd.tag_indexes(game_dir, mods)
-
+    indexes = country_index.for_session(game_dir, Path(user), link, log=say)
+    if hasattr(delivery, "command_routes"):
+        delivery.country_numbers = indexes      # the runner gives it the first-save asker (#1206)
     autosave = Path(user) / "save games" / "autosave.hoi4"
     routes: dict = {}
     if "production" in built:
@@ -2385,7 +2384,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
-                                   fresh_save=getattr(args, "fresh_save", None))
+                                   fresh_save=getattr(args, "fresh_save", None),
+                                   answer_ticks=args.answer_ticks)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -4317,6 +4317,11 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
                          help="how much the LLM countries say on their own (normal); replies to you "
                               "and lines at a war on your country or its fall are not affected")
+    play_ai.add_argument("--answer-ticks", dest="answer_ticks", choices=("uncertain", "game"),
+                         default="uncertain",
+                         help="the diplomacy window's yes and no marks for AI countries: a question "
+                              "mark, since an LLM country answers for itself (uncertain, the "
+                              "default), or the game's own guess (game)")
     play_ai.add_argument("--live-channel", dest="live_channel", action="store_true", default=True,
                          help="deliver orders into the running game through the live memory channel "
                               "(the default, #360)")

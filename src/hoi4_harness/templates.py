@@ -134,7 +134,7 @@ def brief_lines(templates: list[Template], xp: dict[str, float], *, top: int = 4
         text = "  Experience: " + ", ".join(f"{k} {v:.0f}" for k, v in xp.items())
         army = xp.get("army")
         if army is not None and army >= ARMY_XP_IDLE:
-            text += (f" (army {army:.0f} is unspent: design_template edits a template, "
+            text += (f" (army {army:.0f} is unspent: "
                      "steer_spending sets what the AI spends it on)")
         lines.append(text)
     return lines

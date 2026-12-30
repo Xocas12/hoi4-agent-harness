@@ -543,12 +543,22 @@ measure; nothing here was timed beside a game.
   turn for at most 60 s (`HOI4_SAVE_TURN_WAIT`, 0 for no turns), then reads beside the holder
   and says so. A holder that has had the turn for more than 120 s is not waited for at all.
   The wait is the watch thread's own: the tick, the chat and the looks go on with the picture
-  held. A responder's first read and a one-off reader take no turn, and a responder started
-  without a session's pid file has nobody to take turns with.
-* The save worker's child runs below normal priority on Windows; the responder itself keeps
-  its priority. An answer that has not come after 10 s (or half the answer's timeout, if that
-  is less) puts the child back to normal until it has answered.
-  `HOI4_SAVE_WORKER_PRIORITY=normal` leaves it at the responder's priority.
+  held. A responder started without a session's pid file has nobody to take turns with.
+  Where turns are taken, the watch's thread reads a save only in a poll that asked for the
+  turn: a poll decides once whether a save is there to read, and one that turns up between
+  that look and the read's own (a save counts once the game finished it 5 s ago) waits for
+  the next poll. The save line gives each pass the turn it was read in. Two reads take no
+  turn. One is a responder's first read at its start. The other is the catch-up read (the own
+  side alone, when a newer save lands while the watch is inside a pass, or the own picture
+  is more than 45 game days behind): it has a log line of its own, `catch-up read N: ...`,
+  which says whose save turn it ran beside.
+* The save worker's child runs at the responder's priority. `HOI4_SAVE_WORKER_PRIORITY=below_normal`
+  starts it below normal on Windows instead; the responder itself keeps its priority, and an
+  answer that has not come after 10 s (or half the answer's timeout, if that is less) puts the
+  child back to normal until it has answered. It is off by default: a PC with every core busy
+  gives a process below normal next to nothing, so the save is read late exactly where a full
+  game runs, and no gain for the game's pace has been measured (in V1-B the children used
+  under a tenth of a core each).
 * The tree's log pass starts no sooner after the last one's start than four times what that
   one took, never sooner than 1 s and never later than 10 s (`responder.TREE_SHARE`,
   `TREE_MIN_S`, `TREE_MAX_S`). No line is skipped: the lines wait for the pass. The prompt of

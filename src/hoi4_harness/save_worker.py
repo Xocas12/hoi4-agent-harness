@@ -21,12 +21,14 @@ The child is ``python -m hoi4_harness.save_worker``: it answers on its standard 
 its questions from its standard input, and ends when that closes, which is when its parent
 ends, however it ends. It opens no window.
 
-On Windows the child runs below normal priority (#1173): a parse is seconds of CPU that only
-the save watch waits for, and four responders' children beside a running game took the cores
-the game wanted. The responder itself keeps its priority: it answers the chat. A PC with every
-core busy gives a process below normal next to nothing, so an answer that has not come after
-``PATIENCE_S`` puts the child back to normal until it has answered.
-``HOI4_SAVE_WORKER_PRIORITY=normal`` leaves the child at the responder's priority.
+The child runs at the responder's priority. On Windows ``HOI4_SAVE_WORKER_PRIORITY=below_normal``
+starts it below normal instead (#1173): a parse is seconds of CPU that only the save watch
+waits for. That is not the default. A PC with every core busy, which a full game beside four
+responders is, gives a process below normal next to nothing, so the save is read late exactly
+there; and in the one soak whose processes were looked at (V1-B) the children were not what
+took the game's cores: none reached a tenth of a core. With it on, the responder itself keeps
+its priority, and an answer that has not come after ``PATIENCE_S`` puts the child back to
+normal until it has answered.
 """
 
 from __future__ import annotations
@@ -57,14 +59,16 @@ MAX_STARTS = 3
 #: How many maps and name lists the child keeps (a responder has one of each).
 CONTEXTS = 2
 CREATE_NO_WINDOW = 0x08000000
-#: ``normal`` keeps the child at its parent's priority; anything else, and nothing, starts it
-#: below normal (Windows only: elsewhere a process cannot take its priority back).
+#: ``below_normal`` starts the child below normal priority (Windows only: elsewhere a process
+#: cannot take its priority back). ``normal``, any other word and nothing keep it at its
+#: parent's.
 PRIORITY_ENV = "HOI4_SAVE_WORKER_PRIORITY"
+_BELOW = ("below_normal", "below-normal", "below normal", "belownormal")
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 NORMAL_PRIORITY_CLASS = 0x00000020
-#: Seconds one answer may take below normal before the child is put back to normal for the
-#: rest of it (at most half of what the answer may take at all). Short on purpose: on a PC
-#: with every core busy a process below normal gets next to nothing, and a save's two parses
+#: Seconds one answer of a child below normal may take before the child is put back to normal
+#: for the rest of it (at most half of what the answer may take at all). Short on purpose: on a
+#: PC with every core busy a process below normal gets next to nothing, and a save's two parses
 #: must not cost the responders' save turn (save_turn.WAIT_S) its minute.
 PATIENCE_S = 10.0
 
@@ -283,11 +287,20 @@ def _argv() -> list[str]:
 
 
 def _low_priority() -> bool:
-    """Whether a child started now runs below normal priority (#1173)."""
-    return os.name == "nt" and (os.environ.get(PRIORITY_ENV) or "").strip().lower() != "normal"
+    """Whether a child started now runs below normal priority (#1173): only when asked for."""
+    return os.name == "nt" and (os.environ.get(PRIORITY_ENV) or "").strip().lower() in _BELOW
 
 
-def _spawn() -> subprocess.Popen:
+def _after(seconds: float, call) -> threading.Timer:
+    """``call`` after ``seconds``, on a daemon timer already started. The one place where the
+    waits of an exchange meet the clock: a test puts its own timer here and says when it fires."""
+    timer = threading.Timer(seconds, call)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _spawn(low: bool = False) -> subprocess.Popen:
     if not sys.executable:
         raise OSError("no interpreter to start it with")
     env = dict(os.environ)
@@ -298,7 +311,7 @@ def _spawn() -> subprocess.Popen:
                     "env": env}
     if os.name == "nt":
         kwargs["creationflags"] = CREATE_NO_WINDOW      # no window over the game
-        if _low_priority():
+        if low:
             # #1173: the child alone. This process, which answers the chat, stays as it is.
             kwargs["creationflags"] |= BELOW_NORMAL_PRIORITY_CLASS
     return subprocess.Popen(_argv(), **kwargs)
@@ -377,7 +390,7 @@ class _Child:
         self._tail = b""
         try:
             self.low = _low_priority()
-            self.proc = _spawn()
+            self.proc = _spawn(self.low)
         except Exception as exc:  # noqa: BLE001 - no child: every read stays here
             self.proc = None
             self.error = f"not started: {type(exc).__name__}: {exc}"
@@ -430,9 +443,7 @@ class _Child:
             except Exception:  # noqa: BLE001
                 pass
 
-        timer = threading.Timer(wait, give_up)
-        timer.daemon = True
-        timer.start()
+        timer = _after(wait, give_up)
         lifted = []
 
         def lift() -> None:
@@ -442,9 +453,7 @@ class _Child:
 
         hurry = None
         if self.low:
-            hurry = threading.Timer(min(PATIENCE_S, wait / 2), lift)
-            hurry.daemon = True
-            hurry.start()
+            hurry = _after(min(PATIENCE_S, wait / 2), lift)
         why = "the worker ended"
         try:
             _send(proc.stdin, kind, meta, blobs)

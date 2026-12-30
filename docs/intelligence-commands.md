@@ -142,6 +142,15 @@ strategy (the game's `generic_operation_strats.txt`, national files) names it; a
 negative score is still assigned when an operative is free (0x1164c40 filters on targets and
 operatives, not on score); and recruiting asks no strategy at all.
 
+## Becoming spy master (#1237)
+
+`run_agency become_spy_master` posts the command the button posts while the faction's seat is empty
+(0x1ab3b80). The game's check (0x1ac4050, 0x1063fb0) wants an agency with three different upgrades, a
+faction, an empty seat and one faction initiative; the save has the seat as the first of the
+faction's `upgrades.slots` and the initiative in `faction_system`. It is done when a later save names
+the country there. When an ally holds the seat, a player asks that ally by a diplomatic request
+instead: the harness has no order for that yet, and says who holds the seat.
+
 ## The hold
 
 `FLAG_HOLD` (2048) posts nothing. It names a country, a number of seconds and the module slots
