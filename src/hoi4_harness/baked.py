@@ -409,7 +409,7 @@ class Delivery:
         #: ``() -> game.log's path``, set by the responder: names a refused press's condition.
         self.game_log_of = None
         #: (item, target) -> (words, game date) of a press the game refused (#1296).
-        self._refused_press: dict[tuple[str, str], tuple[str, str]] = {}
+        self._refused_press: dict[tuple[str, str], tuple] = {}
         self.listeners: list = []
         #: ``(listener, seconds, order name)`` of the settle listeners that held the drainer (#929)
         self.slow_listeners: list = []
@@ -725,13 +725,21 @@ class Delivery:
         found = surface_ops.logged_refusal(log, self.tag, item) if log else None
         if found:
             words = surface_ops.refusal_words(self.tag, item, found[0])
-            self._refused_press[(item, target)] = (words, found[1])
+            self._refused_press[(item, target)] = (words, found[1], self._offer(item))
         else:
             words = "a condition or the cost is not met (the game's note names which)"
         why = f"the game refused {what}: {words}"
         return Delivered("plan", False, guard=True,
                          text=f"{name} did nothing: {why}. Do not order it again until that "
                               "has changed"), why
+
+    def _offer(self, item: str) -> tuple[str | None, str]:
+        """How the screen shows ``item``, and the date of the probe that says so."""
+        from . import surface_page
+
+        data = surface_page.page_data(self.tag, self.index)
+        state = surface_page.on_screen(self.tag, self.index).get(item)
+        return state, str(data.get("date") or "")
 
     def _unchanged_refusal(self, name: str, args: dict) -> Delivered | None:
         """A press refused less than REFUSAL_HELD_DAYS ago that the screen still does not offer
@@ -740,20 +748,19 @@ class Delivery:
         held = self._refused_press.get(key)
         if held is None:
             return None
-        from . import surface_page
+        from .surface_probe import PRESS_NOW, UNCHECKED
         from .world_news import iso_day
 
-        data = surface_page.page_data(self.tag, self.index)
-        pressable = any(
-            row["id"] == key[0] and row["state"] == "press now"
-            for groups in (data.get("screens") or {}).values()
-            for group in groups for row in group.get("items", ()))
+        state, probed = self._offer(key[0])
+        # offered again: by a newer probe, or in a state it was not in when it was refused
+        offered = state == PRESS_NOW and (probed != held[2][1] or held[2][0] != state)
+        offered = offered or (state == UNCHECKED and held[2][0] not in (state, PRESS_NOW))
         try:
-            since = (_Date.fromisoformat(iso_day(data.get("date") or ""))
+            since = (_Date.fromisoformat(iso_day(probed))
                      - _Date.fromisoformat(iso_day(held[1]))).days
         except (ValueError, TypeError):
             since = None
-        if pressable or since is None or since >= REFUSAL_HELD_DAYS:
+        if offered or since is None or since >= REFUSAL_HELD_DAYS:
             del self._refused_press[key]
             return None
         what = key[0] + (f" on {key[1]}" if key[1] else "")

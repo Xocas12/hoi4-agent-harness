@@ -169,9 +169,13 @@ def resolve(cat, tag: str, kind: str, args: dict) -> tuple[SurfaceItem, str | No
     item = cat.item(tag, ident)
     if item is None:
         ids = [it.id for it in cat.items(tag) if it.kind in PRESSABLE_KINDS]
-        close = difflib.get_close_matches(ident, ids, n=3)
-        raise PressError(f"{tag} has no item {ident!r}" + (f"; did you mean {', '.join(close)}?" if close
-                                                          else ""))
+        # only what the screen shows may be suggested (#1296)
+        from . import surface_page
+
+        seen = surface_page.on_screen(tag, getattr(getattr(cat, "ctx", None), "index", None))
+        close = difflib.get_close_matches(ident, [i for i in ids if i in seen], n=3)
+        raise PressError(f"{ident!r} is not on {tag}'s screen" + (
+            f"; did you mean {', '.join(close)}?" if close else ""))
     if item.kind not in PRESSABLE_KINDS:
         raise PressError(f"{item.id} is a {item.kind}: something to read, not to press")
     if kind == "take_decision" and item.kind not in ("decision", "targeted_decision"):

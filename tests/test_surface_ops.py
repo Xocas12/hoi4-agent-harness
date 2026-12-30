@@ -199,7 +199,7 @@ def test_428_fire_only_once_and_cooldowns_track_the_harness_own_takes(cat):
 def test_428_refused_items_say_why_and_steered_items_go_to_the_ai(cat, monkeypatch):
     # a variable cost is pressed with a live test since #649; a refused item still says why
     assert "political_power" in press(cat, "FIN", {"item": "FIN_priced_by_script"})
-    with pytest.raises(PressError, match="has no item"):
+    with pytest.raises(PressError, match="is not on FIN's screen"):
         press(cat, "FIN", {"item": "FIN_no_such_thing"})
     with pytest.raises(PressError, match="not a decision"):
         press(cat, "FIN", {"decision_id": "fin_reform_inlay.fin_push_reform"}, kind="take_decision")
