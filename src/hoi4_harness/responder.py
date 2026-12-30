@@ -1109,7 +1109,8 @@ class Responder:
         long as the outage should last: the plan hold's watchdog would let it go in 15 min);
         let it go when the LLM answers again. A person can unpause it all the same."""
         base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
-        if state == "offline" and base is not None and self._llm_hold is None:
+        if state == "offline" and base is not None and self._llm_hold is None \
+                and not llm_status.unpaused(self.llm_health.folder):
             try:
                 from . import clock as game_clock
 
@@ -1126,6 +1127,47 @@ class Responder:
                 hold.end()
             except Exception as exc:  # noqa: BLE001
                 self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    #: Seconds between two looks at the clock while this country's offline hold stands.
+    LLM_HOLD_LOOK_S = 15.0
+
+    def _llm_hold_tick(self) -> bool:
+        """While the offline hold stands: a game seen running means a person unpaused it (no
+        hold lets it run while one is in its ``think`` phase, except a hold delivering orders or
+        a live look, which are left alone). Then every country's offline hold is given up, with
+        no command to the game and the record of our pause cleared, and none is taken again in
+        this outage: the LLM coming back must not resume a game the person paused, and one
+        country's hold must not keep a game paused that the person runs. True: given up."""
+        hold = getattr(self, "_llm_hold", None)
+        if hold is None or self._mono() - getattr(self, "_llm_hold_looked", float("-inf")) \
+                < self.LLM_HOLD_LOOK_S:
+            return False
+        self._llm_hold_looked = self._mono()
+        from . import clock as game_clock
+
+        try:
+            if not hold._file().exists():
+                # another country gave every offline hold up: let ours go, the record is not ours
+                self._llm_hold = None
+                hold.abandon(clear=False)
+                return True
+            others = game_clock.live_holds(hold.folder, skip=hold._file())
+            if any(o.get("phase") in ("apply", "peek") for o in others):
+                return False
+            if hold.clock.state().paused:
+                return False
+        except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+            self._log(f"responder {self.tag}: LLM offline hold look: {type(exc).__name__}: {exc}")
+            return False
+        llm_status.mark_unpaused(self.llm_health.folder)
+        for path in hold.folder.glob("*-llm-offline.hold"):
+            path.unlink(missing_ok=True)
+        self._llm_hold = None
+        hold.abandon()
+        self._log(f"responder {self.tag}: the game runs while the LLM is offline (a person "
+                  "unpaused it): every offline hold is given up for this outage")
+        self.mark("llm_hold_given_up")
+        return True
 
     def _llm_probe_tick(self) -> threading.Thread | None:
         """While offline, one small call when a probe is due, on a side thread: a held game makes
@@ -4996,6 +5038,7 @@ class Responder:
         out: dict = {"chat": None, "woke": [], "speak": None}
         self._tick_thread = threading.current_thread()
         self.kick.clear()
+        self._llm_hold_tick()
         self._llm_probe_tick()
         if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
             # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)

@@ -327,3 +327,112 @@ def test_1271_e_a_soak_stops_with_a_save_when_the_llm_goes_offline_and_resumes_f
     state = soak3.run(resume=True)
     assert state["legs"][1]["save"] == "SOAK_t_leg2.hoi4" and state["legs"][1]["why"] == "end date"
     assert not (soak3.session / LS.STATUS_FILE).exists()
+
+
+# --- (c) a person who unpauses during the outage owns the clock from then on ------------------
+
+
+def _held_world(tmp_path, monkeypatch, tags=("GER", "SOV")):
+    """LLM countries whose sessions may pause (pause=urgent and the like) on one fake game."""
+    from test_481_clock_hold import FakeGame
+    from test_481_clock_hold import hold as make_hold
+
+    game = FakeGame(paused=False, speed=3)
+    w = World(tmp_path, monkeypatch, person=None, llm=tuple(t for t in tags))
+    clock = Clock()
+    rs = {}
+    for tag in tags:
+        r = w.responder(tag, plan=limited)
+        base = make_hold(game, tmp_path, name=f"{tag.lower()}-urgent")
+        r.urgent_hold, r.llm_health.pausing, r.llm_health.clock = base, True, clock
+        rs[tag] = r
+    return game, rs, clock
+
+
+def _offline(r):
+    from hoi4_harness.responder import Job
+
+    r.plan_job(Job(reasons=["news"]))
+
+
+def _back(r, clock):
+    r.quick_session.script = lambda text, session, **_: Reply(text="OK")
+    clock.t = max(clock.t, r.llm_health.reset + LS.AFTER_RESET_S)
+    probe = r._llm_probe_tick()
+    probe.join(5)
+    assert not r.llm_health.is_offline
+
+
+def _tick(r):
+    r._llm_hold_looked = float("-inf")       # the look's 15 s spacing is not what is tested
+    r.tick()
+
+
+def test_1271_c_a_person_pauses_after_unpausing_and_the_llm_coming_back_leaves_it_paused(
+        tmp_path, monkeypatch):
+    game, rs, clock = _held_world(tmp_path, monkeypatch)
+    for r in rs.values():
+        _offline(r)
+    assert game.paused and all(r._llm_hold is not None for r in rs.values())
+    game.paused = False                      # the person unpauses, in the game's own UI
+    _tick(rs["GER"])
+    game.paused = True                       # ... plays a while, and pauses again
+    sent = len(game.posts())
+    for r in rs.values():
+        _back(r, clock)
+        _tick(r)
+    assert game.paused, "the LLM coming back resumed a game the person had paused"
+    assert len(game.posts()) == sent         # no resume, no speed put back
+    for r in rs.values():
+        r.close()
+
+
+def test_1271_c_a_person_unpauses_and_no_offline_hold_keeps_the_game_paused_after(
+        tmp_path, monkeypatch):
+    game, rs, clock = _held_world(tmp_path, monkeypatch, tags=("GER", "SOV", "ENG"))
+    _offline(rs["GER"])
+    _offline(rs["SOV"])
+    assert game.paused
+    game.paused = False                      # the person unpauses
+    _tick(rs["GER"])
+    # GER is back and decides under a hold of its own; when it ends the game runs again
+    _back(rs["GER"], clock)
+    base = rs["GER"].urgent_hold
+    assert base.begin("a decision") and game.paused
+    base.end()
+    assert not game.paused, "SOV's offline hold kept the game paused that the person runs"
+    assert not list(Path(base.folder).glob("*-llm-offline.hold"))
+    # SOV lets its hold go without a word to the game, and a country offline later in the same
+    # outage does not pause it again
+    sent = len(game.posts())
+    rs["SOV"].quick_session.script = limited         # SOV's probe: still the limit
+    _tick(rs["SOV"])
+    if rs["SOV"]._llm_probe is not None:
+        rs["SOV"]._llm_probe.join(5)
+    assert rs["SOV"].llm_health.is_offline
+    assert rs["SOV"]._llm_hold is None and len(game.posts()) == sent
+    _offline(rs["ENG"])
+    assert rs["ENG"].llm_health.is_offline and rs["ENG"]._llm_hold is None and not game.paused
+    for r in rs.values():
+        r.close()
+
+
+def test_1271_c_the_game_running_for_another_countrys_orders_is_not_an_unpause(tmp_path, monkeypatch):
+    import os
+
+    game, rs, _clock = _held_world(tmp_path, monkeypatch, tags=("GER",))
+    r = rs["GER"]
+    _offline(r)
+    assert game.paused
+    folder = Path(r.urgent_hold.folder)
+    for phase in ("apply", "peek"):
+        (folder / "sov-plan.hold").write_text(json.dumps(
+            {"pid": os.getpid(), "t": time.time(), "phase": phase, "name": "sov-plan"}),
+            encoding="utf-8")
+        game.paused = False                  # the orders run the game for a while
+        _tick(r)
+        assert r._llm_hold is not None and (folder / "ger-llm-offline.hold").is_file()
+    (folder / "sov-plan.hold").unlink()
+    _tick(r)                                 # nobody delivers now: that is a person
+    assert r._llm_hold is None
+    r.close()

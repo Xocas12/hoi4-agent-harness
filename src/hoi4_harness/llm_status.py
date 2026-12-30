@@ -129,6 +129,27 @@ def offline(folder: Path) -> dict[str, dict]:
             if isinstance(c, dict) and c.get("state") == "offline"}
 
 
+def mark_unpaused(folder: Path, now: float | None = None) -> None:
+    """A person ran the game during this outage: no country holds it again until the outage
+    is over (#1271)."""
+    from .chat import FileLock
+
+    try:
+        with FileLock(Path(folder) / STATUS_FILE):
+            data = read(folder)
+            data["unpaused"] = round(time.time() if now is None else now, 1)
+            tmp = Path(folder) / (STATUS_FILE + ".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            tmp.replace(Path(folder) / STATUS_FILE)
+    except (OSError, TimeoutError):
+        pass
+
+
+def unpaused(folder: Path) -> bool:
+    """A person has run the game during the outage now going on."""
+    return bool(read(folder).get("unpaused"))
+
+
 def when_back(rows: dict[str, dict]) -> str:
     """When the offline countries should be back, in words."""
     resets = sorted({str(c.get("reset_words") or "") for c in rows.values()} - {""})
@@ -280,6 +301,8 @@ class Health:
                     data["announced"] = {"at": row["since"], "kind": row["kind"]}
                 elif state == "online":
                     data["back"] = row["back"]
+                    if not down:
+                        data["unpaused"] = None             # the next outage may hold again
                     if announced and not down:
                         notice = self._back_text(row)
                         data["announced"] = None
