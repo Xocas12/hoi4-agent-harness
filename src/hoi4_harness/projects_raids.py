@@ -542,6 +542,15 @@ def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
             row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
 
 
+def _keep_live(rows: list[dict], cap: int) -> list[dict]:
+    """#1305: every raid that has not ended, then the newest ended ones up to ``cap`` rows, in
+    the save's order: a raid being prepared or under way never drops out of the view."""
+    live = [i for i, r in enumerate(rows) if r.get("phase") != "ENDED"]
+    ended = [i for i, r in enumerate(rows) if r.get("phase") == "ENDED"]
+    keep = set(live) | set(ended[max(0, len(ended) - max(0, cap - len(live))):])
+    return [r for i, r in enumerate(rows) if i in keep]
+
+
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     """The raid icons of the alert strip in the game's words (#1139, row A54; localisation
     alert_raid_available_* and alert_raid_launchable_*): the raid types a unit of yours qualifies
@@ -552,8 +561,8 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     can = [r["id"] for r in screen.get("types_with_a_unit_of_yours") or [] if "short_of" not in r]
     if can:
         names = S.loc(index, {f"raid_type_{i}" for i in can}) if index is not None else {}
-        out.append("Raids available: the following raids can be created: " + ", ".join(
-            S.clean(names.get(f"raid_type_{i}", "")) or i for i in can))
+        shown = dict.fromkeys(S.clean(names.get(f"raid_type_{i}", "")) or i for i in can)  # #1305
+        out.append("Raids available: the following raids can be created: " + ", ".join(shown))
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
@@ -590,7 +599,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     for row in rows:
         row["name"] = S.clean(names.get(f"raid_type_{row['id']}", "")) or row["id"]
     strip = raid_strip(index, screen, mine)
-    return {"view": "raids", "country": me, "your_raids": mine[-15:],
+    return {"view": "raids", "country": me, "your_raids": _keep_live(mine, 15),
             **({"alert_strip": strip} if strip else {}),
             "detected_raids_against_you": against[-15:], "raid_types": rows, **screen,
             "note": "a raid type shows on the raids screen only when its category and type are "

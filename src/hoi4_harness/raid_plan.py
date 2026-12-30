@@ -856,14 +856,14 @@ def bombs_to_find(raid: Raid, d: dict) -> int:
 
 def candidates(text: str, types: dict, index, tags) -> list[dict]:
     """#1213, for the rig's launch and nuke checks, offline: per country in ``tags``, its raids
-    still to launch (with the victim, the war and how far prepared), its bombs and its strategic
-    bomber wings."""
+    not ended, under way included (#1305; with the phase, the victim, the war and how far
+    prepared), its bombs and its strategic bomber wings."""
     out = []
     for tag in tags:
         w = world(text, tag)
         raids = []
         for r in w.raids:
-            if r.tag != tag or r.phase not in CANCELLABLE:
+            if r.tag != tag or r.phase not in CANCELLABLE | {"IN_PROGRESS"}:     # #1305
                 continue
             d = types.get(r.type) or {}
             victim = victim_of(r, w, index)
