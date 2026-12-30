@@ -275,11 +275,15 @@ def _game_of(playset) -> str:
         held = _GAME.get(id(playset))
         if held is not None and held[0]() is playset:
             return held[1]
-    from .playset_files import _playset_hash
+    from . import playset_files
 
     # the playset hash walked afresh (playset_files remembers its hashes per process by folder)
-    found = (_playset_hash(Path(playset.game_dir), [Path(m.path) for m in playset.mods])
-             + "-" + game_fingerprint(Path(playset.game_dir)))
+    game, mods = Path(playset.game_dir), [Path(m.path) for m in playset.mods]
+    walked = playset_files._playset_hash(game, mods)
+    # #1093: and kept as these folders' hash when none is remembered yet, so the stamp the
+    # tables carry (playset_files.playset_stamp) is not a second walk of the same folders
+    playset_files.remember_hash(game, mods, walked)
+    found = walked + "-" + game_fingerprint(game)
     try:
         ref = weakref.ref(playset)
     except TypeError:
@@ -344,34 +348,107 @@ def _path(kind: str, key: str) -> Path:
     return cache_dir() / kind / key[:2] / f"{key}.pkl"
 
 
+#: Windows refuses to open or replace a file while another process has it open in the middle
+#: of the same thing, which is momentary: the read or the write is tried again for this long
+#: (#1093: with a process per country, several read and rewrite one bundle in the same second).
+BUSY_WAIT_S = 5.0
+#: Where "another process holds it" is a moment's state and worth the wait: Windows only. A
+#: refused open elsewhere is a file this user may not read, which no wait changes.
+_BUSY_PASSES = os.name == "nt"
+#: How many waits may run out before this process stops waiting (a folder it may not use).
+_BUSY_LEFT = {"n": 3}
+#: A temporary file older than this was left by a process that died while writing.
+TMP_STALE_S = 600.0
+
+
+def _busy_until() -> float | None:
+    """When a wait for a held file ends, or None where no wait is worth it."""
+    if not _BUSY_PASSES or _BUSY_LEFT["n"] <= 0:
+        return None
+    return time.monotonic() + BUSY_WAIT_S
+
+
 def _load(path: Path):
-    try:
-        with path.open("rb") as handle:
-            return pickle.load(handle)
-    except FileNotFoundError:
-        return _MISS
-    except Exception:  # noqa: BLE001 - a damaged entry is a miss, and goes
-        _count("errors")
+    deadline = None
+    while True:
         try:
-            path.unlink()
-        except OSError:
-            pass
-        return _MISS
+            with path.open("rb") as handle:
+                return pickle.load(handle)
+        except FileNotFoundError:
+            return _MISS
+        except PermissionError:
+            # held by another process (it is being written into place): the file is sound, so
+            # it stays, and it is read again in a moment
+            if deadline is None:
+                deadline = _busy_until()
+            if deadline is None or time.monotonic() >= deadline:
+                if deadline is not None:
+                    _BUSY_LEFT["n"] -= 1
+                _count("errors")
+                return _MISS
+            time.sleep(0.02)
+        except Exception:  # noqa: BLE001 - a damaged entry is a miss, and goes
+            _count("errors")
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            return _MISS
 
 
-def _store(path: Path, value) -> None:
+def _replace(tmp: Path, path: Path) -> None:
+    """``os.replace``, tried again while another process holds ``path`` open."""
+    deadline = None
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if deadline is None:
+                deadline = _busy_until()
+            if deadline is None or time.monotonic() >= deadline:
+                if deadline is not None:
+                    _BUSY_LEFT["n"] -= 1
+                raise
+            time.sleep(0.02)
+
+
+def _store(path: Path, value) -> bool:
+    """Write ``value`` to ``path`` (a temporary file moved into place). True when it is there;
+    False leaves nothing behind."""
+    tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         with tmp.open("wb") as handle:
             pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except Exception:  # noqa: BLE001 - a cache that cannot write is only slower
         _count("errors")
-        return
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return False
     _WRITES["n"] += 1
     if _WRITES["n"] % 50 == 1:
         prune()
+    return True
+
+
+def _turn(mark: Path, wait: float) -> Path | None:
+    """This process's turn at what ``mark`` names (rewriting a bundle): the lease on it
+    (:func:`_lease`), waited for up to ``wait`` seconds. None when another process still has
+    it."""
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        lease = _lease(mark)
+        if lease is not None:
+            return lease
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.02)
 
 
 def _lease(path: Path) -> Path | None:
@@ -395,6 +472,25 @@ def _lease(path: Path) -> Path | None:
         return path          # cannot lease (read-only folder): compute without one
 
 
+def _release(lease: Path) -> None:
+    """Give a lease back. On Windows the file cannot be removed in the instant a waiting
+    process reads it (:func:`_lease_dead`), and a lease left behind with a live holder's number
+    in it stops every other process until that holder exits: tried again until it is gone
+    (#1093, where three writers of one bundle stopped for good at the first flush)."""
+    deadline = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            lease.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                _count("errors")
+                return
+            time.sleep(0.002)
+
+
 def _lease_dead(lease: Path) -> bool:
     """The lease's holder has exited, or it is older than :data:`LEASE_STALE_S`."""
     try:
@@ -408,6 +504,11 @@ def _lease_dead(lease: Path) -> bool:
     from .clock import _pid_alive
 
     return not _pid_alive(pid)
+
+
+def held(kind: str, key: str | None) -> bool:
+    """An entry of ``kind`` is stored under ``key`` (nothing is read or computed)."""
+    return key is not None and enabled() and _path(kind, key).is_file()
 
 
 def memo(kind: str, key: str | None, compute):
@@ -443,10 +544,7 @@ def memo(kind: str, key: str | None, compute):
         return value
     finally:
         if lease is not None and lease != path:
-            try:
-                lease.unlink()
-            except OSError:
-                pass
+            _release(lease)
 
 
 def prune(limit: int = LIMIT_BYTES) -> int:
@@ -456,14 +554,25 @@ def prune(limit: int = LIMIT_BYTES) -> int:
         return 0
     entries = []
     total = 0
-    for pattern in ("*.pkl", "*.sqlite"):       # .sqlite: the English table (modcontext/surface.py)
-        for path in root.rglob(pattern):
-            try:
-                st = path.stat()
-            except OSError:
-                continue
-            entries.append((st.st_mtime, st.st_size, path))
-            total += st.st_size
+    now = time.time()
+    for path in root.rglob("*"):
+        suffix = path.suffix
+        if suffix not in (".pkl", ".sqlite", ".tmp"):   # .sqlite: the English table (surface.py)
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if suffix == ".tmp":
+            # what a process that died while writing left (#1093); a live writer's is seconds old
+            if now - st.st_mtime > TMP_STALE_S:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            continue
+        entries.append((st.st_mtime, st.st_size, path))
+        total += st.st_size
     gone = 0
     for _mtime, size, path in sorted(entries):
         if total <= limit:
@@ -481,8 +590,10 @@ class _Bundle:
     """Many small entries of one kind in one file (#823): a responder start reads a thousand
     game files' parses, and a thousand cache files cost more to open than to parse on a
     Windows machine the game keeps busy. Keyed by each source file's path, size and time, so a
-    hit reads neither the source nor its own file. Loaded once per process; new entries are
-    written by :func:`flush` (merged with what other processes wrote meanwhile)."""
+    hit reads neither the source nor its own file. Loaded once per process, and read again on
+    a miss when another process has written it since (#1093: a country's warm-up process reads
+    the game files while play-ai waits for the model, and play-ai then finds them here); new
+    entries are written by :func:`flush` (merged with what other processes wrote meanwhile)."""
 
     #: A bundle past this many bytes keeps only the entries this process used.
     LIMIT = 400 * 1024 ** 2
@@ -493,19 +604,49 @@ class _Bundle:
         self.data: dict | None = None
         self.new: dict = {}
         self.used: set = set()
+        #: The bundle file's size and time when this process last read or wrote it.
+        self.seen: tuple | None = None
+        #: After a flush that could not write: no flush from :meth:`get` before this time.
+        self.later = 0.0
 
     def path(self) -> Path:
         return cache_dir() / "bundles" / f"{self.kind}-{code_version()}.pkl"
 
+    def _stamp(self) -> tuple | None:
+        try:
+            st = os.stat(self.path())
+        except OSError:
+            return None
+        return (st.st_size, st.st_mtime_ns)
+
     def _ensure(self) -> dict:
         if self.data is None:
+            self.seen = self._stamp()
             got = _load(self.path())
             self.data = got if isinstance(got, dict) else {}
         return self.data
 
+    def _newer(self) -> bool:
+        """Take in what another process wrote to the bundle since this one last read it. True
+        when the file had changed. One ``stat`` when it had not."""
+        stamp = self._stamp()
+        if stamp is None or stamp == self.seen:
+            return False
+        got = _load(self.path())
+        if not isinstance(got, dict):
+            return False                    # not readable now: looked at again at the next miss
+        self.seen = stamp
+        data = self._ensure()
+        for key, raw in got.items():
+            data.setdefault(key, raw)
+        return True
+
     def get(self, key, compute):
         with self.lock:
-            held = self._ensure().get(key)
+            data = self._ensure()
+            held = data.get(key)
+            if held is None and self._newer():
+                held = data.get(key)
             if held is not None:
                 self.used.add(key)
         if held is not None:
@@ -520,28 +661,51 @@ class _Bundle:
             data = self._ensure()
             data[key] = self.new[key] = raw
             self.used.add(key)
-            due = len(self.new) >= 400
+            due = len(self.new) >= 400 and time.monotonic() >= self.later
         if due:
             self.flush()
         return value
 
-    def flush(self) -> None:
+    def flush(self, wait: float | None = None) -> bool:
+        """Write the new entries into the bundle file, with what other processes wrote. The
+        read, the merge and the write are one process's at a time (a lease on the file, waited
+        for up to ``wait`` seconds): two processes that flushed in the same moment each wrote
+        the file without the other's entries. False when the entries could not be written now
+        (the turn did not come, or the file is held): they stay new, and a later flush writes
+        them."""
         with self.lock:
             if not self.new:
-                return
+                return True
             path = self.path()
-            on_disk = _load(path)
-            merged = dict(on_disk) if isinstance(on_disk, dict) else {}
-            merged.update(self.new)
-            _store(path, merged)
+            mark = path.with_name(path.name + ".write")
+            turn = _turn(mark, BUSY_WAIT_S if wait is None else wait)
+            if turn is None:
+                self.later = time.monotonic() + 2.0
+                return False
             try:
-                if path.stat().st_size > self.LIMIT:
-                    merged = {k: v for k, v in merged.items() if k in self.used}
-                    _store(path, merged)
-            except OSError:
-                pass
-            self.data = merged
-            self.new = {}
+                on_disk = _load(path)
+                if not isinstance(on_disk, dict) and self._stamp() is not None:
+                    # there, and not readable now: never written over
+                    self.later = time.monotonic() + 2.0
+                    return False
+                merged = dict(on_disk) if isinstance(on_disk, dict) else {}
+                merged.update(self.new)
+                if not _store(path, merged):
+                    self.later = time.monotonic() + 2.0
+                    return False
+                try:
+                    if path.stat().st_size > self.LIMIT:
+                        merged = {k: v for k, v in merged.items() if k in self.used}
+                        _store(path, merged)
+                except OSError:
+                    pass
+                self.data = merged
+                self.new = {}
+                self.seen = self._stamp()
+                return True
+            finally:
+                if turn != mark:            # mark itself: a folder that takes no lease
+                    _release(turn)
 
 
 _BUNDLES: dict[tuple[str, str], _Bundle] = {}
@@ -591,15 +755,24 @@ def of_files(kind: str, paths, read) -> list:
     return out
 
 
-def flush() -> None:
-    """Write every bundle's new entries (the end of a loop over the playset's files)."""
+def flush(tries: int = 1) -> bool:
+    """Write every bundle's new entries (the end of a loop over the playset's files). True
+    when every bundle is written; a bundle another process held is tried again up to ``tries``
+    times in all (a warm-up process, whose only product is what it writes here)."""
     with _BUNDLES_LOCK:
         bundles = list(_BUNDLES.values())
-    for bundle in bundles:
-        try:
-            bundle.flush()
-        except Exception:  # noqa: BLE001 - a cache that cannot write is only slower
-            _count("errors")
+    for _ in range(max(1, tries)):
+        left = []
+        for bundle in bundles:
+            try:
+                if not bundle.flush():
+                    left.append(bundle)
+            except Exception:  # noqa: BLE001 - a cache that cannot write is only slower
+                _count("errors")
+        bundles = left
+        if not bundles:
+            return True
+    return False
 
 
 atexit.register(flush)
