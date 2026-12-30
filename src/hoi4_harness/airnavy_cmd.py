@@ -92,6 +92,8 @@ class Wing:
     region: int
     period: int
     allowed: int
+    #: the air base a transfer under way goes to (the save's transferring_to), else None (#1235)
+    transferring: int | None = None
 
 
 @dataclass
@@ -106,6 +108,8 @@ class TaskForce:
     home: int
     engagement: int | None
     repair: int | None
+    #: the provinces of a move under way, in order (the save's path), empty when it lies still
+    path: tuple[int, ...] = ()
 
 
 @dataclass
@@ -116,6 +120,12 @@ class World:
     task_forces: dict[int, TaskForce] = field(default_factory=dict)
     fleets: dict[int, str] = field(default_factory=dict)
     hour: int | None = None
+    #: province -> naval base level; state -> (owner, controller); province -> its controller
+    #: where it differs; me and my faction (#1235: a home base must be a port you may use)
+    naval_bases: dict[int, int] = field(default_factory=dict)
+    states: dict[int, tuple[str, str]] = field(default_factory=dict)
+    prov_ctl: dict[int, str] = field(default_factory=dict)
+    friends: set[str] = field(default_factory=set)
 
 
 def _hour(text: str) -> int | None:
@@ -165,7 +175,9 @@ def world(text: str, me: str) -> World:
                     wid, str(x.get("name") or "?"), str(pool.get("definition") or "?"),
                     an._int(x.get("count")), base, an._int(mission.get("type")),  # noqa: SLF001
                     an._int(mission.get("strategic_region")),  # noqa: SLF001
-                    an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")))  # noqa: SLF001
+                    an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")),  # noqa: SLF001
+                    an._int(x["transferring_to"]) if "transferring_to" in x  # noqa: SLF001
+                    and str(x.get("transfer_cancelled") or "no") != "yes" else None)
     pos = 0
     for after in an._starts(text, "fleet={"):                   # noqa: SLF001
         if after <= pos:
@@ -192,8 +204,43 @@ def world(text: str, me: str) -> World:
                 an._int(mission.get("mission")), [r for r in regions if r],  # noqa: SLF001
                 an._int(tf.get("location")), an._int(fleet.get("home_base")),  # noqa: SLF001
                 an._int(mission["navy_engagement_rule"]) if "navy_engagement_rule" in mission else None,  # noqa: SLF001
-                an._int(tf["repair_mode"]) if "repair_mode" in tf else None)  # noqa: SLF001
+                an._int(tf["repair_mode"]) if "repair_mode" in tf else None,  # noqa: SLF001
+                tuple(an._int(p) for p in (tf["path"].get("_items", [])  # noqa: SLF001
+                                           if isinstance(tf.get("path"), dict) else [])))
+    _ports(text, w, me)
     return w
+
+
+def _ports(text: str, w: World, me: str) -> None:
+    """The naval bases and who holds them, as raid_plan reads them for a raid's source."""
+    from . import mapmodes, raid_plan
+
+    rw = raid_plan.World(me)
+    try:
+        raid_plan._states(text, rw)                             # noqa: SLF001
+        raid_plan._provinces(text, rw)                          # noqa: SLF001
+    except Exception:  # noqa: BLE001 - a save without them: no port is known
+        return
+    w.naval_bases, w.states = rw.naval_bases, rw.states
+    w.friends = {me}
+    try:
+        facts = mapmodes.read_save(text)
+    except Exception:  # noqa: BLE001 - controllers as the states say
+        facts = None
+    if facts is not None:
+        w.prov_ctl = dict(facts.prov_ctl)
+        found = facts.faction_of(me)
+        w.friends |= set(found.members) if found else set()
+
+
+def port_holder(w: World, province: int, index) -> str:
+    """Who holds the naval base at ``province``: '' when there is none there."""
+    from . import raid_plan
+
+    if not w.naval_bases.get(province):
+        return ""
+    owner, ctl = w.states.get(raid_plan.province_state(index).get(province, -1), ("", ""))
+    return w.prov_ctl.get(province, ctl or owner) or "?"
 
 
 # --- the orders as the screens would take them --------------------------------------------------
@@ -325,6 +372,9 @@ def plan_wing(args: dict, w: World, index=None) -> Plan:
         return Plan("CStratAirTransferCommand", {**single, "base_id": base},
                     f"wing {x.id} rebased to air base {base}", "wing", (x.id,), ("base", base))
     if action == "cancel_rebase":
+        if x.transferring is None:
+            raise Refused(f"wing {x.id} is not being transferred in the last save (a transfer "
+                          "within reach can finish within hours): nothing to cancel")
         return Plan("CStratAirCancelTransferCommand", single, f"wing {x.id}'s rebase cancelled")
     if action == "period":
         p = str(args.get("period") or "").lower()
@@ -404,6 +454,13 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
             raise Refused("home_base needs province, the naval base's province")
+        held = port_holder(w, int(prov), index) if w.naval_bases else "?"
+        if not held:
+            raise Refused(f"province {prov} has no naval base in the last save; a fleet is based "
+                          "only at a naval base")
+        if held != "?" and w.friends and held not in w.friends:
+            raise Refused(f"the naval base at province {prov} is held by {held}, not by you or "
+                          "your faction")
         return Plan("CSetFleetHomeBaseCommand", {"tf_id": t.fleet, "naval_base": int(prov),
                                                  "move": 1 if args.get("move") else 0},
                     f"fleet {t.fleet} based at province {prov}")
@@ -455,6 +512,22 @@ class Claim:
     posted_hour: int | None
     undone: int = 0
     held: bool | None = None
+    by: str = ""
+
+
+def undone_by(w: World, c: Claim, together: int) -> str:
+    """Who most likely moved a claim back (#1235). Nothing the harness posts changes it, so it is
+    the game: the military minister's AI (CAIMilitaryMinister, hourly and daily) resets a task
+    force's mission, engagement and repair together; a task force in port with only its mission
+    changed may also have been sent there by the engine to repair or refuel, as a person's is."""
+    if c.kind == "wing":
+        return "the game's air AI"
+    t = w.task_forces.get(c.id)
+    if together > 1:
+        return "the game's naval AI (several of its settings changed at once)"
+    if t is not None and t.location in (t.home, None):
+        return "the game's naval AI, or the engine sending it to port to repair or refuel"
+    return "the game's naval AI"
 
 
 class Standing:
@@ -492,6 +565,10 @@ class Standing:
         """The claims to post again now (their undo counted); drops the ones that do not hold."""
         due: list[Claim] = []
         with self.lock:
+            moved: dict[tuple[str, int], int] = {}
+            for c in self.claims.values():
+                if shows(w, c.kind, c.id, c.check) is False:
+                    moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
             for key, c in list(self.claims.items()):
                 got = shows(w, c.kind, c.id, c.check)
                 if got is None:
@@ -511,10 +588,11 @@ class Standing:
                     continue                    # at most once per AI planning cycle
                 c.undone += 1
                 c.held = False
+                c.by = undone_by(w, c, moved.get((c.kind, c.id), 0))
                 if c.undone >= MAX_UNDONE:
                     del self.claims[key]
                     self.notes.append(
-                        f"your order does not hold: {c.what}. The game's AI moved "
+                        f"your order does not hold: {c.what}. {c.by[0].upper()}{c.by[1:]} moved "
                         f"{c.kind.replace('_', ' ')} {c.id} back {c.undone} times; it is no longer "
                         "posted again. Steer the AI instead (air_mission, naval_mission_priority) "
                         "or give another order")
@@ -526,7 +604,8 @@ class Standing:
     def text(self) -> list[str]:
         with self.lock:
             return [f"{c.what}: " + ("holding" if c.held else "not shown yet" if c.held is None
-                                     else f"undone by the AI {c.undone} time(s), posted again")
+                                     else f"undone by {c.by or 'the game'} {c.undone} time(s), "
+                                     "posted again")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:

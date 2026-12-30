@@ -1267,8 +1267,14 @@ class AirNavyRoute(_Route):
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
+        values = dict(plan.values)
+        if any(f.get("name") == "country" for f in self._layout(plan.command).get("fields", ())) \
+                and "country" not in values:
+            # CDeleteAirWingCommand carries the owner's country index (#1235: it was never passed,
+            # so every disband failed in recipe_for before reaching the game)
+            values["country"] = self.indexes()[self.tag]
         recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
-                                       class_tests=True, **plan.values)
+                                       class_tests=True, **values)
         try:
             return channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
@@ -1499,7 +1505,8 @@ class AirNavyRoute(_Route):
                 ack = self._send(channel, plan)
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
                 follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
-                out.append(f"{claim.what}: undone by the AI ({claim.undone} of {anc.MAX_UNDONE}), "
+                out.append(f"{claim.what}: undone by {claim.by or 'the game'} ({claim.undone} of "
+                           f"{anc.MAX_UNDONE}), "
                            + ("posted again" if ok else "could not be posted again") + follow)
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")

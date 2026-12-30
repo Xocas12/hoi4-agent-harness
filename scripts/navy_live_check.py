@@ -1,0 +1,626 @@
+"""The one rig session for the static navy and air layouts (#1235): every order goes through
+deskcmd.AirNavyRoute, the route the LLM's fleet_order and wing_order take. Each order is judged by
+what a later save shows, never by the DLL's ack alone.
+
+    python scripts/navy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
+        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P10
+
+Start it once the game is loaded (R10_S4c_1941.hoi4, GER run by the game's AI) and running at speed
+1 or 2. Everything it finds goes to ``--out``:
+
+- ``report.json``: per step, the pass, the route's own words, and the dates it ran between;
+- ``steps/NN-*.txt``: GER's task forces and wings as the save shows them after each step;
+- whole saves at the start, at the end and at each failure.
+
+Run it again with the same ``--out`` and it goes on after the last passed step. Exit 0: all passed;
+1: some failed; 2: it could not run. Rig only: never the person's game.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from hoi4_harness import airnavy_cmd as anc  # noqa: E402
+from hoi4_harness import cmdchannel, deskcmd  # noqa: E402
+from hoi4_harness.prodcmd import NotNow  # noqa: E402
+
+INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
+TAG = "GER"
+
+
+def day(text: str) -> date:
+    y, m, d = (int(x) for x in text.split(".")[:3])
+    return date(y, m, min(d, 28) if m == 2 else d)
+
+
+class Stop(Exception):
+    """The session cannot go on."""
+
+
+class Session:
+    def __init__(self, order, save, out: Path, *, sleep=time.sleep, clock=time.monotonic,
+                 say=print, poll_s: float = 20.0, stuck_s: float = 900.0, tick=None, filt=None):
+        self._order, self._save, self.out = order, save, out
+        #: called on every poll and after every order: the AI filter's lease (#1275)
+        self.tick = tick or (lambda: None)
+        #: switches the AI filter on (True) or off (False); None on a tree without it
+        self.filt = filt
+        self.sleep, self.clock, self.say = sleep, clock, say
+        self.poll_s, self.stuck_s = poll_s, stuck_s
+        self.text = ""
+        self.report: dict = {"steps": {}, "notes": []}
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "steps").mkdir(exist_ok=True)
+        old = out / "report.json"
+        if old.is_file():
+            self.report = json.loads(old.read_text(encoding="utf-8"))
+
+    def save(self) -> str:
+        self.text = self._save()
+        return self.text
+
+    def world(self) -> anc.World:
+        return anc.world(self.text, TAG)
+
+    @property
+    def date(self) -> str:
+        found = re.search(r'\ndate="?([\d.]+)', self.text[:4096])
+        return found.group(1) if found else ""
+
+    def wait(self, days: int, until=None) -> bool:
+        """Saves now and then until ``days`` game days have passed, or ``until()`` is true."""
+        if not self.text:
+            self.save()
+        start, last, since = day(self.date), self.date, self.clock()
+        while (day(self.date) - start).days < days:
+            if until is not None and until():
+                return True
+            self.sleep(self.poll_s)
+            self.tick()
+            self.save()
+            if self.date != last:
+                last, since = self.date, self.clock()
+            elif self.clock() - since > self.stuck_s:
+                raise Stop(f"the game's clock has not moved from {last}: let it run")
+        return until is None or bool(until())
+
+    def order(self, name: str, **args) -> tuple[bool, str]:
+        got = self._order({"name": name, "arguments": args})
+        self.tick()
+        self.save()                       # the route read one before the post; this is after it
+        return bool(got.ok), str(got.text)
+
+    def step(self, name: str, run) -> bool:
+        if self.report["steps"].get(name, {}).get("pass"):
+            return True
+        began = self.date
+        try:
+            ok, says = run()
+        except Stop:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a step that breaks is a failed step
+            ok, says = False, f"{type(exc).__name__}: {exc}"
+        number = len(self.report["steps"]) + 1
+        self.report["steps"][name] = {"pass": bool(ok), "from": began, "to": self.date, "says": says}
+        (self.out / "steps" / f"{number:02d}-{name}.txt").write_text(self.picture(),
+                                                                     encoding="utf-8")
+        if not ok:
+            self.keep(f"FAIL_{name}")
+        self.write()
+        self.say(f"{'PASS' if ok else 'FAIL'} {name} ({self.date}): {says}")
+        return bool(ok)
+
+    def trial(self, name: str, run) -> None:
+        """Recorded, never a pass or a fail (what the game's AI does on its own)."""
+        try:
+            self.report["notes"].append({name: run()[1], "date": self.date})
+        except Exception as exc:  # noqa: BLE001 - only a note
+            self.report["notes"].append({name: f"{type(exc).__name__}: {exc}"})
+        self.write()
+
+    def picture(self) -> str:
+        w = self.world() if self.text else anc.World()
+        lines = [f"date {self.date}"]
+        lines += [f"task force {t.id} fleet {t.fleet} home {t.home} at {t.location} mission "
+                  f"{t.mission} regions {t.regions}" for t in w.task_forces.values()]
+        lines += [f"wing {x.id} base {x.base} {x.kind} x{x.planes} mission {x.mission} region "
+                  f"{x.region}" for x in w.wings.values()]
+        return "\n".join(lines) + "\n"
+
+    def keep(self, name: str) -> None:
+        if self.text:
+            (self.out / f"{name}.hoi4").write_text(self.text, encoding="utf-8", newline="\n")
+
+    def write(self) -> None:
+        (self.out / "report.json").write_text(json.dumps(self.report, indent=1), encoding="utf-8")
+
+
+# --- the proofs -------------------------------------------------------------------------------
+
+
+def tf(s: Session, ident: int):
+    return s.world().task_forces.get(ident)
+
+
+def wing(s: Session, ident: int):
+    return s.world().wings.get(ident)
+
+
+def posted(s: Session, order: str, proof, days: int = 0, **args):
+    """An order the route must post, and what a save after it must show (within ``days``)."""
+    def run():
+        ok, text = s.order(order, **args)
+        shown = bool(proof()) or (days > 0 and s.wait(days, proof))
+        return ok and shown, text + ("" if shown else " | THE SAVE DOES NOT SHOW IT")
+    return run
+
+
+def refused(s: Session, order: str, unchanged, **args):
+    """An order that must be refused, and a save after it that shows nothing changed. Refused by
+    our own check, nothing was posted, so a change in the save is the game's AI or the engine,
+    recorded but not a fail (P10N's refuse_split: the AI merged a wing back meanwhile)."""
+    def run():
+        before = unchanged()
+        ok, text = s.order(order, **args)
+        same = unchanged() == before
+        ours = not ok and posted_nothing(text)
+        note = "" if same else (" | the save changed (not ours: nothing was posted)" if ours
+                                else " | THE SAVE CHANGED")
+        return (not ok) and (same or ours), text + note
+    return run
+
+
+def posted_nothing(text: str) -> bool:
+    """The route's words for an order nothing was posted for: all but the game's own refusal
+    (deskcmd.AirNavyRoute: "... refused by the game's own check")."""
+    return "refused by the game's own check" not in text
+
+
+def vanilla(s: Session) -> None:
+    """R10_S4c_1941.hoi4 (1941.1.10), GER. Task forces 585 and 599 (fleet 'Flotta 5', home 241)
+    hold with no regions, at sea off the Cape of Africa (585 at 2519, 599 at 8504, both region 65);
+    590, 593 and 596 patrol 173, 206 and 207, so those three are regions GER's own AI uses.
+    Wings: 40 (base 13, 100 fighters, no mission), 28 (base 13), 36 (base 221, 11 fighters).
+    3552 is GER's other naval base (the reserve fleet's home, in Western France); 8504 is a sea
+    province, so no base."""
+    s.step("patrol", posted(s, "fleet_order", lambda: tf(s, 585).mission == 1,
+                            action="mission", task_force=585, mission="patrol"))
+    s.step("set_regions", posted(s, "fleet_order", lambda: tf(s, 585).regions == [206],
+                                 action="set_regions", task_force=585, region=206))
+    s.step("add_region", posted(s, "fleet_order", lambda: 207 in tf(s, 585).regions,
+                                action="add_region", task_force=585, region=207))
+    s.step("remove_region", posted(s, "fleet_order", lambda: tf(s, 585).regions == [207],
+                                   action="remove_region", task_force=585, region=206))
+    s.step("refuse_land_region", refused(s, "fleet_order", lambda: tf(s, 585).regions,
+                                         action="add_region", task_force=585, region=6))
+    s.step("home_base", posted(s, "fleet_order", lambda: tf(s, 585).home == 3552
+                               and tf(s, 599).home == 3552,
+                               action="home_base", task_force=585, province=3552))
+    s.step("refuse_home_base", refused(s, "fleet_order", lambda: tf(s, 585).home,
+                                       action="home_base", task_force=585, province=8504))
+    s.step("move", posted(s, "fleet_order", lambda: tf(s, 599).location == 2519, days=5,
+                          action="move", task_forces=[599], province=2519))
+    s.step("split", split_step(s, 40))
+    s.step("refuse_split", refused(s, "wing_order", lambda: wing(s, 40).planes,
+                                   action="split", wing=40, planes=500))
+
+    def rebase_then_cancel():
+        ok, text = s.order("wing_order", action="rebase", wing=28, base=141)
+        if not ok:
+            return False, "the rebase itself was not posted: " + text
+        if wing(s, 28).base == 141:
+            return False, ("the rebase was already done in the save read straight after it, so "
+                           "there was nothing to cancel: " + text)
+        ok, text2 = s.order("wing_order", action="cancel_rebase", wing=28)
+        s.wait(2)
+        kept = wing(s, 28).base == 13
+        return ok and kept, f"{text} / {text2} | base after 2 days: {wing(s, 28).base}"
+    s.step("rebase_then_cancel", rebase_then_cancel)
+    s.step("disband", posted(s, "wing_order", lambda: wing(s, 36) is None, days=1,
+                             action="disband", wing=36))
+    s.step("refuse_disband", refused(s, "wing_order", lambda: sorted(s.world().wings),
+                                     action="disband", wing=999999))
+    # held against what was ordered (patrol over 207 after remove_region), not day against day:
+    # P10N's pass compared the AI's hold with itself (#1235, withdrawn 12-30)
+    s.step("held_10_days", held_step(s, {585: (1, [207])}, {}))
+
+
+# --- shared steps (P10N's fixes) ---------------------------------------------------------------
+
+
+def split_step(s: Session, ident: int):
+    """Half the wing split off: the old wing keeps the rest and a new wing at the same base (the
+    base it has when the order goes; in P10N the AI had moved wing 40 from 13 to 131) has half."""
+    def run():
+        x = wing(s, ident)
+        if x is None or x.planes < 2:
+            return False, f"SETUP: wing {ident} is gone or has under 2 planes"
+        was, base, planes = set(s.world().wings), x.base, x.planes
+        half = planes // 2
+        return posted(s, "wing_order", lambda: wing(s, ident).planes == planes - half and any(
+            y.id not in was and y.base == base and y.planes == half
+            for y in s.world().wings.values()), action="split", wing=ident, planes=half)()
+    return run
+
+
+def claims_of(s: Session, tfs: dict, wings: dict) -> list[tuple[str, str, object, object]]:
+    """Each claimed field next to what the save shows now: (unit, field, claimed, shown)."""
+    w, out = s.world(), []
+    for i, (mission, regions) in tfs.items():
+        t = w.task_forces.get(i)
+        out += [(f"tf {i}", "mission", mission, t.mission if t else None),
+                (f"tf {i}", "regions", sorted(regions), sorted(t.regions) if t else None)]
+    for i, (mission, region) in wings.items():
+        x = w.wings.get(i)
+        out += [(f"wing {i}", "mission", mission, x.mission if x else None),
+                (f"wing {i}", "region", region, x.region if x else None)]
+    return out
+
+
+def held_step(s: Session, tfs: dict, wings: dict, days: int = 10):
+    """Part two of the pass (#1235), as P10N should have checked it: the orders are given at day
+    0, must show in the save at day 0, and every day after is compared with them, not with the
+    day before (P10N compared the AI's hold with the AI's hold: TF 585's patrol had been reset 11
+    days before its window). ``tfs``: task force -> (mission, regions); ``wings``: wing ->
+    (mission bits, region), the values the day-0 orders claimed."""
+    def run():
+        start = claims_of(s, tfs, wings)
+        off = [f"{u} {f}: ordered {c}, save shows {v}" for u, f, c, v in start if c != v]
+        if off:
+            return False, f"SETUP: the day-0 orders do not show at {s.date}: " + "; ".join(off)
+        lost: dict = {}
+        for _day in range(days):
+            s.wait(1)
+            for u, f, c, v in claims_of(s, tfs, wings):
+                if c != v and (u, f) not in lost:
+                    lost[(u, f)] = f"{s.date} {u} {f}: ordered {c}, save shows {v}"
+        says = "; ".join(lost.values()) or f"all {len(start)} ordered values held to {s.date}"
+        return not lost, says
+    return run
+
+
+def day0_orders(s: Session, tf_id: int, regions: list[int], wing_id: int, wing_region: int):
+    """Patrol over ``regions`` for the task force, then the region and air superiority for the
+    wing, as the LLM gives them. Returns the claims, or None and the first order that did not go."""
+    steps = [("fleet_order", {"action": "mission", "task_force": tf_id, "mission": "patrol"}),
+             ("fleet_order", {"action": "set_regions", "task_force": tf_id, "region": regions[0]})]
+    steps += [("fleet_order", {"action": "add_region", "task_force": tf_id, "region": r})
+              for r in regions[1:]]
+    steps += [("wing_order", {"action": "region", "wing": wing_id, "region": wing_region}),
+              ("wing_order", {"action": "mission", "wing": wing_id, "mission": "air_superiority"})]
+    for name, args in steps:
+        ok, text = s.order(name, **args)
+        if not ok:
+            return None, f"{name} {args}: {text}"
+    s.wait(1, lambda: tf(s, tf_id) is not None and tf(s, tf_id).mission == 1
+           and sorted(tf(s, tf_id).regions) == sorted(regions))
+    return ({tf_id: (1, list(regions))}, {wing_id: (1, wing_region)}), ""
+
+
+# --- the P10N retest (P10R): only P10N's failed steps, plus P10F's filter run ------------------
+
+#: sea regions tried one by one (add, then remove) on two task forces: the game's own check wants
+#: a per-region value (map region +0xa8 > 0, 0xdbf6a0) that is not in the save
+SWEEP = (206, 207, 173, 174, 16, 42, 43, 65)
+
+
+_STACK_ROW = re.compile(r"^(\d+);0;(-?[\d.]+);-?[\d.]+;(-?[\d.]+);", re.M)
+
+
+def positions(game_dir: Path) -> dict[int, tuple[float, float]]:
+    """Province -> where the game stands its units (map/unitstacks.txt, type 0), map pixels."""
+    try:
+        text = (game_dir / "map" / "unitstacks.txt").read_text(encoding="utf-8-sig",
+                                                               errors="replace")
+    except OSError:
+        return {}
+    return {int(m.group(1)): (float(m.group(2)), float(m.group(3)))
+            for m in _STACK_ROW.finditer(text)}
+
+
+def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = None) -> dict:
+    """The units and targets each step uses, picked from the save in front of it and run through
+    the planner the route uses, so a step fails on the game, never on a choice our own check
+    refuses. What cannot be picked is None, with the reason in 'why'."""
+    from hoi4_harness import air_navy as an
+    from hoi4_harness import raid_plan
+
+    w = s.world()
+    why: list[str] = []
+    out: dict = {}
+    far = sorted(w.task_forces.values(), key=lambda t: (t.location == t.home, t.id))
+    patrolling = [t for t in w.task_forces.values() if t.mission == 1 and t.regions]
+    out["tf_far"] = far[0].id if far else None
+    out["tf_patrol"] = patrolling[0].id if patrolling else None
+    if not patrolling:
+        why.append("no task force patrols regions now (the sweep's control)")
+    t = w.task_forces.get(out["tf_far"]) if out["tf_far"] else None
+    ports = []
+    for p in sorted(w.naval_bases):
+        held = anc.port_holder(w, p, index)
+        if held in w.friends and (t is None or p != t.home):
+            ports.append((held != TAG, -w.naval_bases[p], p))
+    out["home"] = sorted(ports)[0][2] if ports else None
+    if out["home"] is None:
+        why.append("no friendly port other than the fleet's home")
+    mover = next((x for x in w.task_forces.values() if len(x.path) > 2), None)
+    if mover:
+        out["move"] = (mover.id, mover.path[2])
+    else:
+        away = next((x for x in w.task_forces.values() if x.home and x.location != x.home), None)
+        out["move"] = (away.id, away.home) if away else None
+    if out["move"] is None:
+        why.append("no task force under way or away from home")
+    # idle wings first (no mission to disturb), then the largest
+    wings = sorted(w.wings.values(), key=lambda x: (x.mission != 0, -x.planes, x.id))
+    out["split"] = wings[0].id if wings and wings[0].planes >= 2 else None
+    rest = [x for x in wings if x.id != out["split"]]
+    out["rebase"] = None
+    if rest:
+        x = rest[0]
+        bases = [b for b in sorted(w.usable_bases) if b != x.base and b in w.bases]
+
+        def spot(base):
+            state = (w.bases.get(base) or {}).get("state")
+            prov = raid_plan.state_province(index, state) if state else None
+            return (where or {}).get(prov) if prov else None
+        here = spot(x.base)
+        if bases and here:
+            # the farthest base: its transfer takes longest, so the cancel finds it under way
+            # (the step still checks the save shows it under way, and says SETUP if not)
+            far = max(bases, key=lambda b: ((spot(b) or here)[0] - here[0]) ** 2
+                      + ((spot(b) or here)[1] - here[1]) ** 2)
+            if spot(far):
+                out["rebase"] = (x.id, x.base, far)
+    if out["rebase"] is None:
+        why.append("no second wing with another usable base")
+    prov_region, _names, _sea = an.region_map(index)
+    out["air"] = None
+    for x in rest[1:]:
+        if x.allowed and not x.allowed & 1:
+            continue
+        state = (w.bases.get(x.base) or {}).get("state")
+        prov = raid_plan.state_province(index, state) if state else None
+        rid = prov_region.get(prov) if prov else None
+        if rid:
+            out["air"] = (x.id, rid)
+            break
+    if out["air"] is None:
+        why.append("no third wing that flies air superiority over a known home region")
+    checks = []
+    if out["home"]:
+        checks.append(lambda: anc.plan_fleet({"action": "home_base", "task_force": out["tf_far"],
+                                              "province": out["home"]}, w, index))
+    if out["move"]:
+        checks.append(lambda: anc.plan_fleet({"action": "move", "task_forces": [out["move"][0]],
+                                              "province": out["move"][1]}, w, index))
+    if out["split"]:
+        checks.append(lambda: anc.plan_wing({"action": "split", "wing": out["split"],
+                                             "planes": w.wings[out["split"]].planes // 2},
+                                            w, index))
+    if out["rebase"]:
+        checks.append(lambda: anc.plan_wing({"action": "rebase", "wing": out["rebase"][0],
+                                             "base": out["rebase"][2]}, w, index))
+    if out["air"]:
+        checks.append(lambda: anc.plan_wing({"action": "region", "wing": out["air"][0],
+                                             "region": out["air"][1]}, w, index))
+    for check in checks:
+        try:
+            check()
+        except anc.Refused as exc:
+            why.append(f"our planner refuses a choice: {exc}")
+    out["why"] = why
+    return out
+
+
+def retest(s: Session, index=None, where=None) -> None:
+    """P10R: P10N's failed steps, each target picked and pre-checked on the save in front of it;
+    then the held-orders step twice on the same game, AI filter off (recorded, expected to fail:
+    in P10N the AI reset a patrol within a day) and on (graded: must hold)."""
+    if s.filt is not None:
+        s.filt(True)
+    pick = choose(s, index, where)
+    s.trial("choices", lambda: (True, json.dumps(pick)))
+    accepted: dict[int, list[int]] = {}
+
+    def sweep(tf_id, readd: bool):
+        """``readd``: the control. A region the task force already patrols (the AI gave it) is
+        removed and given back once: refused too means the game's check refuses our posts
+        whatever the region, not that this task force cannot reach it."""
+        def run():
+            got, control = [], readd
+            for r in SWEEP:
+                t = tf(s, tf_id)
+                if t is None:
+                    return True, f"task force {tf_id} is gone; " + "; ".join(got)
+                if r in t.regions:
+                    if not control:
+                        got.append(f"{r}: already held")
+                        continue
+                    control = False
+                    ok, text = s.order("fleet_order", action="remove_region", task_force=tf_id,
+                                       region=r)
+                    gone = ok and s.wait(1, lambda r=r: r not in tf(s, tf_id).regions)
+                    got.append(f"{r}: held, removed {'yes' if gone else 'NO'} ({text})")
+                    if not gone:
+                        continue
+                ok, text = s.order("fleet_order", action="add_region", task_force=tf_id, region=r)
+                shown = ok and s.wait(1, lambda r=r: tf(s, tf_id) is not None
+                                      and r in tf(s, tf_id).regions)
+                got.append(f"{r}: {'TAKEN' if shown else 'refused'} ({text})")
+                if shown:
+                    accepted.setdefault(tf_id, []).append(r)
+                    s.order("fleet_order", action="remove_region", task_force=tf_id, region=r)
+            return True, "; ".join(got)
+        return run
+    for key in ("tf_far", "tf_patrol"):
+        if pick[key]:
+            s.trial(f"region_sweep_tf{pick[key]}", sweep(pick[key], key == "tf_patrol"))
+    a = pick["tf_far"]
+    good = accepted.get(a, [])
+    if len(good) < 2:
+        s.step("set_regions", lambda: (False, f"the game took {good} of {list(SWEEP)} on task "
+                                              f"force {a}: see the region_sweep notes"))
+    else:
+        s.step("patrol", posted(s, "fleet_order", lambda: tf(s, a).mission == 1, days=1,
+                                action="mission", task_force=a, mission="patrol"))
+        s.step("set_regions", posted(s, "fleet_order", lambda: tf(s, a).regions == [good[0]],
+                                     days=1, action="set_regions", task_force=a, region=good[0]))
+        s.step("add_region", posted(s, "fleet_order", lambda: good[1] in tf(s, a).regions,
+                                    days=1, action="add_region", task_force=a, region=good[1]))
+        s.step("remove_region", posted(s, "fleet_order", lambda: tf(s, a).regions == [good[1]],
+                                       days=1, action="remove_region", task_force=a,
+                                       region=good[0]))
+    if pick["home"] and tf(s, a) is not None:
+        fleet = tf(s, a).fleet
+        s.step("home_base", posted(s, "fleet_order", lambda: all(
+            t.home == pick["home"] for t in s.world().task_forces.values() if t.fleet == fleet),
+            days=1, action="home_base", task_force=a, province=pick["home"]))
+    s.step("refuse_home_base", refused(s, "fleet_order", lambda: tf(s, a).home,
+                                       action="home_base", task_force=a, province=8504))
+    if pick["move"]:
+        m, target = pick["move"]
+        # taken: the game planned the route there (the path ends at it) or it has arrived
+        s.step("move", posted(s, "fleet_order", lambda: tf(s, m) is not None and (
+            tf(s, m).location == target or (tf(s, m).path or (None,))[-1] == target),
+            days=2, action="move", task_forces=[m], province=target))
+    if pick["split"]:
+        s.step("split", split_step(s, pick["split"]))
+        s.step("refuse_split", refused(s, "wing_order", lambda: None, action="split",
+                                       wing=pick["split"], planes=100000))
+    if pick["rebase"]:
+        r, home, far_base = pick["rebase"]
+
+        def rebase_then_cancel():
+            ok, text = s.order("wing_order", action="rebase", wing=r, base=far_base)
+            if not ok:
+                return False, "the rebase itself was not posted: " + text
+            x = wing(s, r)
+            if x is None or x.transferring != far_base:
+                return False, (f"SETUP: the save after the rebase shows wing {r} at base "
+                               f"{x and x.base}, transferring to {x and x.transferring}: nothing "
+                               f"under way to cancel (base {far_base} too near?): {text}")
+            ok, text2 = s.order("wing_order", action="cancel_rebase", wing=r)
+            s.wait(2)
+            x = wing(s, r)
+            kept = x is not None and x.base == home and x.transferring is None
+            return ok and kept, (f"{text} / {text2} | after 2 days: base {x and x.base}, "
+                                 f"transferring {x and x.transferring}")
+        s.step("rebase_then_cancel", rebase_then_cancel)
+        s.step("refuse_cancel_rebase", refused(s, "wing_order", lambda: wing(s, r).base,
+                                               action="cancel_rebase", wing=r))
+    if pick["air"]:
+        wid, rid = pick["air"]
+        s.step("wing_region", posted(s, "wing_order", lambda: wing(s, wid).region == rid, days=1,
+                                     action="region", wing=wid, region=rid))
+        s.step("wing_mission", posted(s, "wing_order", lambda: bool(wing(s, wid).mission & 1),
+                                      days=1, action="mission", wing=wid,
+                                      mission="air_superiority"))
+    if not good or not pick["air"]:
+        s.step("held_10_days_filter_on", lambda: (False, "SETUP: no region the game takes or no "
+                                                         "wing to order: see choices"))
+        return
+    regions, (wid, rid) = good[:2], pick["air"]
+    for phase, on in (("filter_off", False), ("filter_on", True)):
+        if s.filt is None and on:
+            s.step(f"held_10_days_{phase}", lambda: (False, "this tree has no AI filter (#1279)"))
+            continue
+        if s.filt is not None:
+            s.filt(on)
+        claims, err = day0_orders(s, a, regions, wid, rid)
+        run = (lambda e=err: (False, "SETUP: " + e)) if claims is None else held_step(s, *claims)
+        if on:
+            s.step(f"held_10_days_{phase}", run)
+        else:    # expected to fail without the filter: recorded, not graded
+            s.trial(f"held_10_days_{phase}", run)
+    if s.filt is not None:
+        s.filt(False)
+        s.trial("after_release", lambda: (True, f"filter released at {s.date}: the AI's next "
+                                                "orders to the held units show in later saves"))
+
+
+PLANS = {"vanilla": vanilla, "retest": retest}
+
+
+def run(s: Session, plan) -> int:
+    try:
+        s.save()
+        if not s.report["steps"]:
+            s.keep("START")
+        plan(s)
+        s.keep("END")
+    except (Stop, NotNow) as exc:
+        s.report["stopped"] = str(exc)
+        s.keep("STOPPED")
+        s.write()
+        s.say(f"STOPPED: {exc}")
+        return 2
+    s.report.pop("stopped", None)
+    s.write()
+    bad = [n for n, x in s.report["steps"].items() if not x["pass"]]
+    s.say(f"{len(s.report['steps']) - len(bad)} of {len(s.report['steps'])} passed"
+          + (f"; failed: {', '.join(bad)}" if bad else ""))
+    return 1 if bad else 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    for name in ("--pids", "--dll", "--user-dir", "--out"):
+        ap.add_argument(name, type=Path, required=True)
+    ap.add_argument("--pid", type=int, required=True)
+    ap.add_argument("--game-dir", type=Path, default=INSTALL)
+    ap.add_argument("--plan", choices=sorted(PLANS), default="vanilla")
+    a = ap.parse_args(argv)
+    from hoi4_harness import baked, prodcmd
+    from hoi4_harness.playset_files import enabled_mod_dirs
+
+    autosave = a.user_dir / "save games" / "autosave.hoi4"
+    channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=autosave, dll=a.dll.resolve())
+    mods = [m for m in enabled_mod_dirs(a.user_dir)[1] if m.is_dir()]
+
+    def indexes():
+        return prodcmd.tag_indexes(a.game_dir, mods)
+    index = baked.offline_channel(a.game_dir, TAG).index
+    a.out.mkdir(parents=True, exist_ok=True)
+    log = a.out / "orders.log"
+
+    def note(line: str) -> None:
+        with log.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    import inspect
+
+    held = "filtered" in inspect.signature(deskcmd.AirNavyRoute).parameters   # #1279's tree
+    route = deskcmd.AirNavyRoute(TAG, lambda order, rule=None: None, lambda: channel, autosave,
+                                 indexes, index, domains=("air", "navy"),
+                                 unproven=("air", "navy"), log=note,
+                                 **({"filtered": ()} if held else {}))
+    tick = filt = None
+    if held:
+        def tick():
+            said = route.keep_filter()
+            if said:
+                note(f"ai filter: {said}")
+
+        def filt(on: bool) -> None:
+            route.filtered = {"air", "navy"} if on else set()
+            note(f"ai filter {'ON' if on else 'OFF'}: "
+                 + (route.keep_filter() if on else route.release_filter()))
+    shutil.copy2(a.pids, a.out / "pids.json")
+    session = Session(route, lambda: route._save(channel), a.out,   # noqa: SLF001
+                      tick=tick, filt=filt)
+    plan = PLANS[a.plan]
+    where = positions(a.game_dir)
+    return run(session, (lambda s: plan(s, index, where)) if a.plan == "retest" else plan)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

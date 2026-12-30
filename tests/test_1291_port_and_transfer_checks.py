@@ -1,0 +1,103 @@
+"""#1291: two orders the game's own check lets through, so our check has to stop them. The game
+takes home_base to any province that exists (SetFleetHomeBase, 0x13f7f80): P10N based two task
+forces at sea province 8504. And it refuses cancel_rebase without saying why when no transfer is
+under way (0xfe6a80), which our planner did not check at all."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import airnavy_cmd as anc
+
+INDEX = SimpleNamespace(states={
+    "1": SimpleNamespace(provinces=["241", "242"]),     # GER's: a port at 241, none at 242
+    "2": SimpleNamespace(provinces=["3552"]),           # ITA's (GER's faction)
+    "3": SimpleNamespace(provinces=["1903"]),           # SPR's (not in it)
+    "4": SimpleNamespace(provinces=["777"]),            # GER's state, port occupied by ENG
+})
+
+
+def world(**over) -> anc.World:
+    w = anc.World(
+        task_forces={585: anc.TaskForce(585, 5790, "TF 1", "Flotta 5", 0, [], 2542, 241, 1, 5)},
+        naval_bases={241: 10, 3552: 5, 1903: 3, 777: 2},
+        states={1: ("GER", ""), 2: ("ITA", ""), 3: ("SPR", ""), 4: ("GER", "")},
+        prov_ctl={777: "ENG"}, friends={"GER", "ITA"})
+    for k, v in over.items():
+        setattr(w, k, v)
+    return w
+
+
+def home(w, province):
+    return anc.plan_fleet({"action": "home_base", "task_force": 585, "province": province}, w,
+                          INDEX)
+
+
+def test_1291_home_base_refuses_a_province_with_no_naval_base():
+    for province in (8504, 242):                         # a sea province; land with no port
+        with pytest.raises(anc.Refused, match=f"province {province} has no naval base"):
+            home(world(), province)
+
+
+def test_1291_home_base_refuses_a_port_held_by_someone_else():
+    with pytest.raises(anc.Refused, match="held by SPR, not by you or your faction"):
+        home(world(), 1903)
+    with pytest.raises(anc.Refused, match="held by ENG"):    # the province's own controller
+        home(world(), 777)
+
+
+def test_1291_home_base_takes_my_port_and_my_faction_s():
+    assert home(world(), 241).values["naval_base"] == 241
+    assert home(world(), 3552).values["naval_base"] == 3552
+
+
+def test_1291_home_base_with_nothing_known_does_not_refuse():
+    assert home(world(naval_bases={}), 8504).values["naval_base"] == 8504
+
+
+SAVE = """date="1941.1.20.12"
+strategic_air={{
+\tair_base={{
+\t\tid={{ id=4 type=65 }}
+\t\tstate=1
+\t\tcountries={{
+\t\t\tcountry="GER"
+\t\t}}
+\t}}
+\tGER={{
+\t\tair_wing_pool={{
+\t\t\tdefinition=fighter
+\t\t\tair_base={{ id=4 type=65 }}
+\t\t\tair_wings={{
+\t\t\t\tid={{ id=28 type=69 }}
+\t\t\t\tcount=100
+\t\t\t\tname="JG 54"
+{transfer}\t\t\t}}
+\t\t}}
+\t}}
+}}
+"""
+
+
+def cancel(transfer: str):
+    w = anc.world(SAVE.format(transfer=transfer), "GER")
+    return anc.plan_wing({"action": "cancel_rebase", "wing": 28}, w)
+
+
+def test_1291_cancel_rebase_refused_with_no_transfer_under_way():
+    with pytest.raises(anc.Refused, match="wing 28 is not being transferred"):
+        cancel("")
+
+
+def test_1291_cancel_rebase_refused_once_already_cancelled():
+    with pytest.raises(anc.Refused, match="not being transferred"):
+        cancel("\t\t\t\ttransferring_to=141\n\t\t\t\ttransfer_progress=0.2\n"
+               "\t\t\t\ttransfer_cancelled=yes\n")
+
+
+def test_1291_cancel_rebase_posted_while_a_transfer_is_under_way():
+    plan = cancel("\t\t\t\ttransferring_to=141\n\t\t\t\ttransfer_progress=0.2\n"
+                  "\t\t\t\ttransfer_cancelled=no\n")
+    assert plan.command == "CStratAirCancelTransferCommand"
