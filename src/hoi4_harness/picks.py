@@ -198,9 +198,16 @@ def _probe(p: Pick, i: int = 0) -> list[str]:
             # roles of a character another country holds (CZE_sergej_ingr in ENG's list) woke ENG
             # with "you can take" it, and has_idea on such a role's idea is a script error.
             drawn = f"has_character = {p.character} {drawn}".strip()
+        held = [f"\t\tif = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 3 }} }}"]
+        if p.kind == "a" and p.character and _WORD.match(p.character):
+            # #1238: a character in a faction intelligence slot (V1-B: Canaris, Heydrich, Turing,
+            # Menzies) keeps its idea but is not hired in its slot: greyed out, not held.
+            hired = f"has_idea = {p.id} {p.character} = {{ is_hired_as_advisor = yes }}"
+            held = [f"\t\tif = {{ limit = {{ {hired} }} set_temp_variable = {{ {t} = 3 }} }}",
+                    f"\t\telse_if = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 1 }} }}"]
         state = [f"\tset_temp_variable = {{ {t} = 0 }}",
                  f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}",
-                 f"\t\tif = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 3 }} }}",
+                 *held,
                  f"\t\telse_if = {{ limit = {{ {available or 'always = yes'} }} "
                  f"set_temp_variable = {{ {t} = 2 }} }}",
                  f"\t\telse = {{ set_temp_variable = {{ {t} = 1 }} }}",
@@ -349,7 +356,8 @@ def mod_texts(index, tag: str) -> dict[str, str]:
             "# The end line counts the pick lines (the reader keeps a run only when it saw all of them)",
             "# and carries the political power and the three experience pools (country dynamic",
             "# variables political_power, army_experience, navy_experience, air_experience). has_idea,",
-            "# has_character, has_variable, check_variable, else_if, set_variable, add_to_variable:",
+            "# has_character, is_hired_as_advisor (in the character's scope, by its token, as vanilla",
+            "# DEN.txt writes it), has_variable, check_variable, else_if, set_variable, add_to_variable:",
             "# triggers_documentation.md, effects_documentation.md. It writes only its own temp and",
             "# country variables (llmb_pk_*), its flag and log lines.",
             "#",
