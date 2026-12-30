@@ -67,6 +67,7 @@ from . import (
     chat_facts,
     control_profile,
     goal_review,
+    llm_status,
     manpower_words,
     pace,
     person_requests,
@@ -1063,6 +1064,88 @@ class Responder:
             self.urgent_session = factory(urgent_lane.ROLE, self._write_system(urgent_lane.ROLE),
                                           self.tree_dir, tools.PLAN_SCHEMA, configs[urgent_lane.ROLE])
             self.urgent = urgent_lane.Lane(self, self.urgent_session, self.urgent_host, urgent_hold)
+        self._wire_llm_health()
+
+    # --- is the LLM online (#1271) -------------------------------------------------------------
+
+    def _wire_llm_health(self) -> None:
+        """Every model call of this country goes through llm_status.Health: while the LLM is
+        offline (a usage limit, a failed login, an outage) the call is not made, except a probe
+        now and then, the person is told once, and the game is held when the harness may pause."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        self.llm_health = llm_status.Health(
+            self.tag, self.run_dir.parent, tags=[self.tag, *self.llm_tags], push=self._llm_notice,
+            mark=self.mark, log=self._log, pausing=base is not None, on_change=self._llm_changed)
+        self._llm_hold = None
+        self._llm_probe: threading.Thread | None = None
+        for name in ("chat_session", "plan_session", "speak_session", "quick_session",
+                     "review_session", "fact_guard_session", "urgent_session"):
+            session = getattr(self, name, None)
+            if session is not None:
+                self._gate_session(session)
+
+    def _gate_session(self, session) -> None:
+        ask = session.ask
+        health = self.llm_health
+
+        def gated(*args, **kwargs):
+            why = health.gate()
+            if why is not None:
+                from .agent.llm.claude_session import Reply
+
+                return Reply(is_error=True, error=why)
+            reply = ask(*args, **kwargs)
+            health.result(reply)
+            return reply
+
+        session.ask = gated
+
+    def _llm_notice(self, text: str, state: str) -> None:
+        self.feed.push("", "info", text, severity="urgent" if state == "offline" else "info",
+                       date=self._date(), audience="person", key=f"llm-{state}")
+
+    def _llm_changed(self, state: str, row: dict) -> None:
+        """Hold the game while offline, when the harness may pause it (its own hold, kept as
+        long as the outage should last: the plan hold's watchdog would let it go in 15 min);
+        let it go when the LLM answers again. A person can unpause it all the same."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        if state == "offline" and base is not None and self._llm_hold is None:
+            try:
+                from . import clock as game_clock
+
+                hold = game_clock.ClockHold(base.clock, f"{self.tag.lower()}-llm-offline",
+                                            base.folder, max_s=self.llm_health.hold_s(),
+                                            log=self._log, mark=self.mark)
+                if hold.begin(f"the LLM is offline: {row.get('kind')}"):
+                    self._llm_hold = hold
+            except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+                self._log(f"responder {self.tag}: LLM offline hold: {type(exc).__name__}: {exc}")
+        elif state == "online" and self._llm_hold is not None:
+            hold, self._llm_hold = self._llm_hold, None
+            try:
+                hold.end()
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    def _llm_probe_tick(self) -> threading.Thread | None:
+        """While offline, one small call when a probe is due, on a side thread: a held game makes
+        no news, so no turn would ever find out that the LLM is back."""
+        health = getattr(self, "llm_health", None)
+        if health is None or not health.probe_due() or getattr(self, "quick_session", None) is None:
+            return None
+        if self._llm_probe is not None and self._llm_probe.is_alive():
+            return None
+
+        def run() -> None:
+            try:
+                self.quick_session.ask("Reply with the word OK.", deadline_s=60.0)
+            except Exception as exc:  # noqa: BLE001 - a probe is a note
+                self._log(f"responder {self.tag}: LLM probe: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"llm-probe-{self.tag}")
+        self._llm_probe = thread
+        thread.start()
+        return thread
 
     # --- the system prompts ------------------------------------------------------------------
 
@@ -4913,6 +4996,7 @@ class Responder:
         out: dict = {"chat": None, "woke": [], "speak": None}
         self._tick_thread = threading.current_thread()
         self.kick.clear()
+        self._llm_probe_tick()
         if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
             # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)
             self._hold_swept = time.monotonic()
