@@ -3,7 +3,7 @@
 by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
-        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 [--plan kx]
+        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 [--plan kx|spymaster]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -12,7 +12,8 @@ country's agency and operations as the save writes them, after each step), and w
 start, at the end and at each failure. Run again with the same ``--out`` it goes on after the last
 passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
 
-Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER). Rig only.
+Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER),
+``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA). Rig only.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ class Side:
 
     def spies(self) -> dict:
         """What only an order, or the AI, changes: compared across the held month."""
-        return {"missions": {o.id: f"{o.mission} {o.target} {o.state or ''}".strip()
+        return {"missions": {str(o.id): f"{o.mission} {o.target} {o.state or ''}".strip()
                              for o in self.w.operatives.values() if o.status not in spy_plan.BUSY},
                 "ciphers": sorted(c.target for c in self.w.ciphers.values() if c.working),
                 "queue": list(self.w.queue), "operations": sorted(self.b.ops)}
@@ -68,6 +69,7 @@ class Session:
         self.text = ""
         self.report = {"steps": {}, "notes": []}
         self.tags: set[str] = set()
+        self.skip: set[str] = set()
         for route in route_of.values():         # every save a route asks for is this session's too
             route._save = self._kept(route._save)                               # noqa: SLF001
         out.mkdir(parents=True, exist_ok=True)
@@ -128,6 +130,10 @@ class Session:
     def step(self, name: str, tag: str, run) -> bool:
         if self.report["steps"].get(name, {}).get("pass"):
             return True
+        if name in self.skip:
+            self.report["steps"][name] = {"pass": False, "skipped": True, "says": "left out (--skip)"}
+            self.write()
+            return False
         began = self.date
         try:
             if self.tags:
@@ -205,12 +211,20 @@ def prepare(s: Session, tag: str, note: str, **args):
     return run
 
 
+def quiet_from_here(s: Session, tag: str) -> None:
+    """The held days ``undisturbed`` judges start now, so that later waits count towards them."""
+    s.report.setdefault("quiet", {"from": s.date, "was": s.side(tag).spies(),
+                                  "skipped": s.hold()[tag]["skipped"]})
+    s.write()
+
+
 def undisturbed(s: Session, tag: str, days: int):
-    """Nobody but the orders moves a held country's spies: nothing changes in ``days``."""
+    """Nobody but the orders moves a held country's spies: what stood at ``quiet_from_here`` (or
+    stands now) has not changed when ``days`` have passed since."""
     def run():
-        was = s.side(tag).spies()
-        first = s.hold()[tag]["skipped"]
-        s.wait(days)
+        quiet_from_here(s, tag)
+        was, first = s.report["quiet"]["was"], s.report["quiet"]["skipped"]
+        s.wait(days - (day(s.date) - day(s.report["quiet"]["from"])).days)
         now, last = s.side(tag).spies(), s.hold()[tag]["skipped"]
         left = {k: v for k, v in was["missions"].items() if k in now["missions"]}
         same = (all(now["missions"][k] == v for k, v in left.items())
@@ -296,6 +310,7 @@ def vanilla(s: Session) -> None:
                                          lambda x: x.b.ops[43243].started, operation=43243))
     s.step("dismiss", g, simple(s, g, "dismiss_operative", lambda x: 9541 not in x.w.operatives
                                 or x.w.operatives[9541].status == "on_disband", operative=9541))
+    quiet_from_here(s, g)               # the last order to these spies: the waits below run inside it
 
     def hire():
         s.wait(40, lambda: len(s.side(g).w.operatives) < s.side(g).w.slots)
@@ -309,8 +324,38 @@ def vanilla(s: Session) -> None:
     s.step("founded", sp, later(s, 35, lambda: s.side(sp).w.founded, "SPR's agency is founded"))
     s.step("hold_quiet_month", g, undisturbed(s, g, 30))
     s.step("hold_released", g, handed_back(s, g, 1020, 5))
-    s.trial("spy_master", "SOV", simple(s, "SOV", "run_agency", lambda x: True,
-                                        action="become_spy_master"))
+    # SWE's faction has no spy master and SWE is 0.08 initiative short in the save. Its AI may take
+    # the seat first, so this is a note; the spymaster plan is the step that counts.
+    s.trial("spy_master_SWE", "SWE", take_seat(s, "SWE", 15))
+
+
+def take_seat(s: Session, tag: str, days: int = 0):
+    """The faction's empty spy master seat, taken by the order and paid for in initiative."""
+    def run():
+        s.save()
+        s.wait(days, lambda: s.side(tag).w.initiative >= 1 or bool(s.side(tag).w.spy_master))
+        was = s.side(tag).w
+        if was.spy_master:
+            return False, f"{was.spy_master} held the seat before the order"
+        ok, text = s.order(tag, "run_agency", action="become_spy_master")
+        now = s.side(tag).w
+        paid = was.initiative - now.initiative
+        return ok and now.spy_master == tag and paid > 0.5, (
+            f"{text} | seat: {now.spy_master or 'empty'}, initiative {was.initiative:g} -> "
+            f"{now.initiative:g}")
+    return run
+
+
+def spymaster(s: Session) -> None:
+    """V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA leads a faction whose seat is empty, with
+    19 different upgrades and 16 initiative."""
+    s.tags = {"USA"}
+    s.step("spy_master", "USA", take_seat(s, "USA"))
+
+    def stays():
+        s.wait(3)
+        return s.side("USA").w.spy_master == "USA", f"seat: {s.side('USA').w.spy_master} on {s.date}"
+    s.step("spy_master_stays", "USA", stays)
 
 
 def kx(s: Session) -> None:
@@ -334,12 +379,12 @@ def kx(s: Session) -> None:
     s.step("hold_released", g, handed_back(s, g, 350, 5))
 
 
-PLANS = {"vanilla": vanilla, "kx": kx}
+PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster}
 
 
 def run(s: Session, plan) -> int:
     try:
-        plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}}[plan.__name__]
+        plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
@@ -372,6 +417,7 @@ def main(argv: list[str]) -> int:
         ap.add_argument(name, type=Path, required=True)
     ap.add_argument("--pid", type=int, required=True)
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
+    ap.add_argument("--skip", default="", help="steps to leave out, comma separated")
     ap.add_argument("--plan", choices=sorted(PLANS), default="vanilla")
     a = ap.parse_args(argv)
     from types import SimpleNamespace
@@ -398,13 +444,14 @@ def main(argv: list[str]) -> int:
         with log.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     routes = {t: spycmd.SpyRoute(t, lambda order, rule=None: None, lambda: channel, autosave, indexes,
-                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SOV")}
+                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SWE", "USA")}
 
     def hold(tag: str, seconds: int):
         return channel.post_wait(cmdchannel.hold(spycmd.WHAT, indexes()[tag], seconds,
                                                  allow_static=True), 10.0)
     shutil.copy2(a.pids, a.out / "pids.json")
     session = Session(routes, lambda: routes["GER"]._save(channel), hold, a.out)    # noqa: SLF001
+    session.skip = {name.strip() for name in a.skip.split(",") if name.strip()}
     return run(session, PLANS[a.plan])
 
 
