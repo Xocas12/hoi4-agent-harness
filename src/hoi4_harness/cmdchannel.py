@@ -73,6 +73,8 @@ OBJECTS_MAX = 3
 FLAG_CALL_HOLD = 4096
 #: no command: read one raid's odds from the game (#1247)
 FLAG_ODDS = 8192
+#: no command: read whether one raid or one plan is in reach, from the game (#1256)
+FLAG_REACH = 16384
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -894,6 +896,98 @@ def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
             "chances": {k: round(v / scale, 4) for k, v in out.items()},
             "success_or_better": round(s / scale, 4),
             "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
+
+
+#: #1256: where a reach plan's tail starts in the blob (the names must end before it), as in
+#: llmb_cmd.c REACH_TAIL; and the reach verdicts the DLL gives, with the words for each
+REACH_TAIL = 72
+REACH_WHY = {"no_path": "the game finds no path from the source to the target",
+             "max_distance": "the path is longer than the raid type's max_distance",
+             "range": "the path is longer than the unit's range"}
+
+
+def _reach_query(layouts: dict | None, allow_static: bool) -> dict:
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_reach")
+    if q is None:
+        raise ValueError("no raid reach query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid reach query is {q['status']}, not confirmed in the rig")
+    return q
+
+
+def _hex(q: dict, key: str) -> int:
+    return int(q[key], 16)
+
+
+def raid_reach(raid_id: int, *, layouts: dict | None = None, allow_static: bool = False) -> Recipe:
+    """The read-only reach query for one of the country's raids (#1256): the DLL reads the path
+    length, the type's max_distance and the unit's range with the game's functions (the layouts'
+    ``queries.raid_reach``) and answers ``reach=1|verdict=...``; nothing is posted."""
+    q = _reach_query(layouts, allow_static)
+    if not 0 < int(raid_id) <= 0xFFFFFFFF:
+        raise ValueError(f"raid {raid_id} is not an id")
+    fns = ("israid", "resolve", "path", "range", "country")
+    rva = [_hex(q, f"{n}_rva") for n in fns]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in fns)
+    if len(sig) != 8 * len(fns):
+        raise ValueError("every raid reach signature is 8 bytes")
+    offs = (_hex(q, "source_offset") | _hex(q, "target_offset") << 16
+            | _hex(q, "unit_offset") << 32 | _hex(q, "type_offset") << 48)
+    offs2 = (_hex(q, "max_flag_offset") | _hex(q, "max_value_offset") << 16
+             | _hex(q, "owner_offset") << 32 | _hex(q, "owner_tag_offset") << 48)
+    args = (int(raid_id), int(q["handle_type"]), rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            rva[4], offs, offs2)
+    return Recipe(0, 0x28, args, sig, FLAG_REACH, name="raid reach")
+
+
+def raid_reach_plan(*, layouts: dict | None = None, allow_static: bool = False, **values) -> Recipe:
+    """The reach query for a plan not yet posted (#1256): the raid recipe ``values`` make
+    (``_raid_recipe``, the same objects the DLL would find for the raid), with the reach
+    functions after the names; nothing is built or posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = _reach_query(lay, allow_static)
+    raid = recipe_for("CCreateRaidCommand", layouts=lay, allow_static=allow_static, **values)
+    if len(raid.blob) > REACH_TAIL:
+        raise ValueError(f"the raid's names take {len(raid.blob)} bytes, more than {REACH_TAIL} "
+                         "for a reach query")
+    tail = struct.pack("<IIIHH", _hex(q, "path_rva"), _hex(q, "range_rva"), _hex(q, "country_rva"),
+                       _hex(q, "max_flag_offset"), _hex(q, "max_value_offset"))
+    tail += b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in ("path", "range", "country"))
+    blob = raid.blob.ljust(REACH_TAIL, b"\0") + tail
+    return Recipe(0, 0x28, raid.args, blob, FLAG_REACH | FLAG_RAID, name="raid reach")
+
+
+def raid_reach_ack(line: str, scale: int = 100000) -> dict | None:
+    """A reach answer: ``in_reach`` True or False, or None when not checked (a source the
+    pathfinder measures), with the path length, max_distance and the unit's range in the game's
+    distance units (the raw fixed-point numbers / ``scale``, the unit max_distance is written in;
+    not yet compared with the screen) and why. None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("reach") != "1":
+        return None
+    try:
+        out = {"raid": int(kv["raid"])} if "raid" in kv else {"plan_target": int(kv["plan"])}
+        out["source"] = int(kv["source"])
+        if kv.get("unchecked"):
+            return {**out, "in_reach": None,
+                    "why": "not checked: this source's path is measured by the game's pathfinder, "
+                           "which the harness does not call"}
+        verdict = kv["verdict"]
+        length, maxv, rng = int(kv["length"]), int(kv["max"]), int(kv["range"])
+        maxset, rangeok, pathok = kv["maxset"] == "1", kv["rangeok"] == "1", kv["pathok"] == "1"
+    except (KeyError, ValueError):
+        return None
+    if verdict not in ("in", *REACH_WHY):
+        return None
+    out.update(in_reach=verdict == "in", verdict=verdict,
+               length=round(length / scale, 1) if pathok else None,
+               max_distance=round(maxv / scale, 1) if maxset else None,
+               unit_range=round(rng / scale, 1) if rangeok else None,
+               raw={"length": length, "max": maxv, "range": rng})
+    if verdict != "in":
+        out["why"] = REACH_WHY[verdict]
+    return out
 
 
 def recipe_version(transport) -> int:

@@ -155,7 +155,9 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        /* no command: one country's raid AI stands still while the LLM runs its raids (#1120) */
        FLAG_CALL_HOLD = 4096,
        /* no command: read one raid's odds from the game, as the raids screen shows them (#1247) */
-       FLAG_ODDS = 8192 };
+       FLAG_ODDS = 8192,
+       /* no command: read whether a raid or a plan is in reach, from the game (#1256) */
+       FLAG_REACH = 16384 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -165,7 +167,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x3fffu
+#define KNOWN_FLAGS 0x7fffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -698,19 +700,21 @@ static void *province_of(char *game, uint32_t slot, uint32_t id) {
     return ((getter_t)vt[slot])(self, id);
 }
 
-static void *build_raid(const cmd_t *c, const char **why) {
+/* The raid type, target, source and unit a raid recipe names, found in the game (#1022). Shared
+ * by build_raid and the reach query's plan mode (#1256), which builds no command. 0 and *why on
+ * any refusal. */
+static int raid_parts(const cmd_t *c, const char **why, raid_target_t *target_out,
+                      raid_source_t *source_out, raid_unit_t *unit_out, void **rtype_out) {
     typedef uint32_t *(*symfind_t)(uint32_t *out, const char *name, uint32_t fallback);
     typedef void *(*lookup_t)(void *table, uint32_t sym);
     typedef void *(*init_t)(building_desc_t *d);
     typedef void *(*resolve_t)(building_desc_t *d);
-    typedef void *(*raid_ctor_t)(void *, int32_t *, void *, raid_target_t *, raid_source_t *,
-                                 raid_unit_t *, int32_t, uint8_t);
     const recipe3_t *r = &c->r;
-    if (c->wire != 4 || r->argc != 12) { *why = "a raid recipe has twelve arguments"; return NULL; }
+    if (c->wire != 4 || r->argc != 12) { *why = "a raid recipe has twelve arguments"; return 0; }
     for (int i = 0; i < 12; i++)
-        if (r->kind[i] != ARG_IMM) { *why = "a raid recipe has plain arguments"; return NULL; }
+        if (r->kind[i] != ARG_IMM) { *why = "a raid recipe has plain arguments"; return 0; }
     const uint32_t tkind = r->arg[1] & 0xff, skind = (r->arg[1] >> 8) & 0xff;
-    const uint32_t risk = (r->arg[1] >> 16) & 0xff, autol = (r->arg[1] >> 24) & 0xff;
+    const uint32_t autol = (r->arg[1] >> 24) & 0xff;
     const uint32_t stag = (uint32_t)(r->arg[1] >> 32);
     const uint64_t symfind = r->arg[8] & 0xffffffffu, table = r->arg[8] >> 32;
     const uint64_t lookup = r->arg[9] & 0xffffffffu, init = r->arg[9] >> 32;
@@ -723,47 +727,47 @@ static void *build_raid(const cmd_t *c, const char **why) {
         || !in_text(symfind) || !in_text(lookup) || !in_text(init) || !in_text(resolve)
         || in_text(table) || table < 0x1000 || table + 8 > g_image_size
         || arr < 0x28 || arr > 0x4000 || cnt < 0x28 || cnt > 0x4000) {
-        *why = "bad raid recipe"; return NULL;
+        *why = "bad raid recipe"; return 0;
     }
     /* the names: the raid type, then the two templates, each ended inside the blob */
     const char *names[3]; size_t at = 0;
     for (int i = 0; i < 3; i++) {
         const void *nul = at < c->blob_len ? memchr(r->blob + at, 0, c->blob_len - at) : NULL;
-        if (!nul) { *why = "a raid recipe carries three names"; return NULL; }
+        if (!nul) { *why = "a raid recipe carries three names"; return 0; }
         names[i] = (const char *)r->blob + at;
         at = (size_t)((const char *)nul - (const char *)r->blob) + 1;
     }
-    if (!*names[0]) { *why = "a raid recipe names its raid type"; return NULL; }
+    if (!*names[0]) { *why = "a raid recipe names its raid type"; return 0; }
     if ((tkind == 2) != (*names[1] != 0) || (skind == 5) != (*names[2] != 0)) {
-        *why = "a building target or source, and only that, names its template"; return NULL;
+        *why = "a building target or source, and only that, names its template"; return 0;
     }
     if ((skind == 3 || skind == 4) ? !r->arg[4] : !r->arg[3]) {
-        *why = "the raid source has no province or ship"; return NULL;
+        *why = "the raid source has no province or ship"; return 0;
     }
-    if (tkind == 3 && !r->arg[7]) { *why = "a leader target has no leader"; return NULL; }
-    if (r->arg[5] && r->arg[6]) { *why = "a raid takes one unit"; return NULL; }
-    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    if (tkind == 3 && !r->arg[7]) { *why = "a leader target has no leader"; return 0; }
+    if (r->arg[5] && r->arg[6]) { *why = "a raid takes one unit"; return 0; }
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return 0; }
     char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
-    if (!game) { *why = "no game yet"; return NULL; }
+    if (!game) { *why = "no game yet"; return 0; }
     void *types = *(void **)RVA(table);
-    if (!types) { *why = "no raid types yet"; return NULL; }
+    if (!types) { *why = "no raid types yet"; return 0; }
     uint32_t sym = NO_SYMBOL;
     ((symfind_t)RVA(symfind))(&sym, names[0], NO_SYMBOL);
     void *rtype = sym == NO_SYMBOL ? NULL : ((lookup_t)RVA(lookup))(types, sym);
-    if (!rtype) { *why = "the raid type finds nothing in the game"; return NULL; }
+    if (!rtype) { *why = "the raid type finds nothing in the game"; return 0; }
 
     raid_target_t target; memset(&target, 0, sizeof target);
     const uint32_t tid = (uint32_t)r->arg[2];
     if (tkind == 0 || tkind == 3) {
         void *p = province_of(game, tslot, tid);
-        if (!p) { *why = "the target province finds nothing in the game"; return NULL; }
+        if (!p) { *why = "the target province finds nothing in the game"; return 0; }
         if (tkind == 0) target.province = p;
         else { target.leader_province = p; target.leader = r->arg[7]; }
     } else if (tkind == 1) {
         int32_t count; memcpy(&count, game + cnt, sizeof count);
         void **states = *(void ***)(game + arr);
         if (!states || (int32_t)tid >= count || !states[tid]) {
-            *why = "the target state finds nothing in the game"; return NULL;
+            *why = "the target state finds nothing in the game"; return 0;
         }
         target.state = states[tid];
     } else {
@@ -771,10 +775,10 @@ static void *build_raid(const cmd_t *c, const char **why) {
         ((init_t)RVA(init))(&d);
         uint32_t tsym = NO_SYMBOL;
         ((symfind_t)RVA(symfind))(&tsym, names[1], NO_SYMBOL);
-        if (tsym == NO_SYMBOL) { *why = "the target building finds nothing in the game"; return NULL; }
+        if (tsym == NO_SYMBOL) { *why = "the target building finds nothing in the game"; return 0; }
         d.location = (int32_t)tid; d.template_sym = tsym;
         target.building = ((resolve_t)RVA(resolve))(&d);
-        if (!target.building) { *why = "the target building finds nothing in the game"; return NULL; }
+        if (!target.building) { *why = "the target building finds nothing in the game"; return 0; }
     }
 
     raid_source_t source; memset(&source, 0, sizeof source);
@@ -785,14 +789,25 @@ static void *build_raid(const cmd_t *c, const char **why) {
     } else if (skind == 5) {
         uint32_t ssym = NO_SYMBOL;
         ((symfind_t)RVA(symfind))(&ssym, names[2], NO_SYMBOL);
-        if (ssym == NO_SYMBOL) { *why = "the source building finds nothing in the game"; return NULL; }
+        if (ssym == NO_SYMBOL) { *why = "the source building finds nothing in the game"; return 0; }
         source.building.location = (int32_t)r->arg[3]; source.building.template_sym = ssym;
         source.building.tag = (int32_t)stag;
     } else {
         source.province = province_of(game, sslot, (uint32_t)r->arg[3]);
-        if (!source.province) { *why = "the source province finds nothing in the game"; return NULL; }
+        if (!source.province) { *why = "the source province finds nothing in the game"; return 0; }
     }
-    raid_unit_t unit = {r->arg[5], r->arg[6]};
+    unit_out->army = r->arg[5]; unit_out->air_wing = r->arg[6];
+    *target_out = target; *source_out = source; *rtype_out = rtype;
+    return 1;
+}
+
+static void *build_raid(const cmd_t *c, const char **why) {
+    typedef void *(*raid_ctor_t)(void *, int32_t *, void *, raid_target_t *, raid_source_t *,
+                                 raid_unit_t *, int32_t, uint8_t);
+    const recipe3_t *r = &c->r;
+    raid_target_t target; raid_source_t source; raid_unit_t unit; void *rtype = NULL;
+    if (!raid_parts(c, why, &target, &source, &unit, &rtype)) return NULL;
+    const uint32_t risk = (r->arg[1] >> 16) & 0xff, autol = (r->arg[1] >> 24) & 0xff;
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
     if (!obj) { *why = "operator_new null"; return NULL; }
     /* #709: the country goes by reference; the constructor copies it (1bccc2e: mov eax, [rdx]),
@@ -1245,6 +1260,125 @@ static void raid_odds(const cmd_t *c, int paused, int speed) {
              (long long)d, (long long)cr, CHECK_NAME[check_path()], class_byte(), paused, speed);
 }
 
+/* FLAG_REACH (#1256): can a raid's unit reach its target from its source, read with the game's own
+ * functions, the pieces of its reach test 0x1635340: the path length (0x1635450), the type's
+ * max_distance (a flag and a value on the type) and the unit's range (0x150a2d0, the unit's range
+ * times 1 + the type's range_factor). The test's first step, unlimited_ai_range for an AI country,
+ * is left out on purpose: an LLM country is an AI one to the engine, and a person gets no such
+ * reach. Nothing is posted and nothing is written; one raid or one plan per call.
+ * Two modes:
+ *   a raid: flags FLAG_REACH; args raid id, handle type, israid|resolve<<32, path|range<<32,
+ *     country (low half), src_off|tgt_off<<16|unit_off<<32|type_off<<48,
+ *     maxflag_off|maxval_off<<16|owner_off<<32|owner_tag_off<<48;
+ *     blob: the first 8 bytes of israid, resolve, path, range, country.
+ *   a plan: flags FLAG_REACH|FLAG_RAID; the raid recipe's twelve arguments and three names (the
+ *     raid it would build, raid_parts finds the same objects), the names inside REACH_TAIL bytes,
+ *     then from REACH_TAIL: path, range and country RVAs (4 bytes each), maxflag_off and
+ *     maxval_off (2 each), then the three functions' first 8 bytes.
+ * A naval base or building source is measured by the engine's pathfinder (0xefdb70, 0xefdbb0):
+ * not called here, the answer says unchecked=pathfinder. */
+#define REACH_TAIL 72
+typedef void *(*reach_path_t)(void *source, int64_t *out, void *target);
+typedef void *(*reach_range_t)(void *unit, int64_t *out, void *country, void *type);
+typedef void *(*reach_country_t)(const int32_t *tag);
+enum { REACH_ISRAID, REACH_RESOLVE, REACH_PATH, REACH_RANGE, REACH_COUNTRY, REACH_FNS };
+
+static void reach_answer(const recipe3_t *r, const char *what, uint32_t id, const raid_source_t *src,
+                         void *target, void *unit, char *type, void *country, const uint32_t *fn,
+                         uint32_t maxflag_off, uint32_t maxval_off, int paused, int speed) {
+    if (src->type == 2 || src->type == 5) {
+        llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|reach=1|%s=%u|source=%d"
+                 "|unchecked=pathfinder|check=%s|lax=%d|us=0|paused=%d|speed=%d", r->seq, what, id,
+                 src->type, CHECK_NAME[check_path()], class_byte(), paused, speed);
+        return;
+    }
+    int64_t path[2] = {0, 0}, range[2] = {0, 0}, maxval = 0;
+    ((reach_path_t)RVA(fn[REACH_PATH]))((void *)src, path, target);
+    ((reach_range_t)RVA(fn[REACH_RANGE]))(unit, range, country, type);
+    const uint8_t maxset = *(const uint8_t *)(type + maxflag_off);
+    memcpy(&maxval, type + maxval_off, 8);
+    const int pathok = (uint8_t)path[1] != 0, rangeok = (uint8_t)range[1] != 0;
+    const char *verdict = !pathok ? "no_path"
+        : (maxset && path[0] > maxval) ? "max_distance"
+        : (rangeok && range[0] < path[0]) ? "range" : "in";
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|reach=1|%s=%u|source=%d|verdict=%s"
+             "|length=%lld|pathok=%d|maxset=%d|max=%lld|range=%lld|rangeok=%d|check=%s|lax=%d|us=0"
+             "|paused=%d|speed=%d", r->seq, what, id, src->type, verdict, (long long)path[0], pathok,
+             maxset, (long long)maxval, (long long)range[0], rangeok, CHECK_NAME[check_path()],
+             class_byte(), paused, speed);
+}
+
+static void raid_reach(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    const int plan = (r->flags & FLAG_RAID) != 0;
+    uint32_t fn[REACH_FNS] = {0};
+    const uint8_t *sig[REACH_FNS] = {0};
+    uint32_t maxflag_off = 0, maxval_off = 0;
+    if ((r->flags & ~(uint32_t)FLAG_RAID) != FLAG_REACH || c->wire != 4
+        || r->argc != (plan ? 12u : 7u) || c->blob_len < REACH_TAIL + 16 + 3 * CALL_SIG)
+        why = "bad reach recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad reach recipe";
+    if (!why && plan) {
+        const uint8_t *t = r->blob + REACH_TAIL;
+        for (int i = 0; i < 3; i++) memcpy(&fn[REACH_PATH + i], t + 4 * i, 4);
+        uint16_t o[2]; memcpy(o, t + 12, 4);
+        maxflag_off = o[0]; maxval_off = o[1];
+        for (int i = 0; i < 3; i++) sig[REACH_PATH + i] = t + 16 + i * CALL_SIG;
+        if (!memchr(r->blob, 0, REACH_TAIL)) why = "a reach plan's names run into its tail";
+    } else if (!why) {
+        if (!r->arg[0] || r->arg[0] > 0xffffffffu || r->arg[1] > 0xffffu) why = "bad reach recipe";
+        for (int i = 0; i < REACH_FNS; i++) {
+            fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
+            sig[i] = r->blob + i * CALL_SIG;
+        }
+        maxflag_off = (uint32_t)(r->arg[6] & 0xffff); maxval_off = (uint32_t)((r->arg[6] >> 16) & 0xffff);
+    }
+    if (!why && (maxflag_off < 0x100 || maxflag_off > 0x4000 || maxval_off < 0x100 || maxval_off > 0x4000))
+        why = "bad reach recipe";
+    for (int i = plan ? REACH_PATH : 0; !why && i < REACH_FNS; i++)
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi)
+            why = "a reach function is not in the game's code";
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = plan ? REACH_PATH : 0; !why && i < REACH_FNS; i++)
+        if (memcmp(RVA(fn[i]), sig[i], CALL_SIG) != 0)
+            why = "a reach function's first bytes are not the recipe's (another game build?)";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    if (plan) {
+        raid_target_t target; raid_source_t source; raid_unit_t unit; void *rtype = NULL;
+        if (!raid_parts(c, &why, &target, &source, &unit, &rtype)) {
+            llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return;
+        }
+        const int32_t tag = (int32_t)r->arg[0];
+        void *country = ((reach_country_t)RVA(fn[REACH_COUNTRY]))(&tag);
+        if (!country) { llmb_log("LLMB|v5|dll|refused|seq=%u|the country finds nothing in the game", r->seq); return; }
+        reach_answer(r, "plan", (uint32_t)r->arg[2], &source, &target, &unit, (char *)rtype, country,
+                     fn, maxflag_off, maxval_off, paused, speed);
+        return;
+    }
+    const uint64_t offs = r->arg[5], offs2 = r->arg[6];
+    const uint32_t src_off = (uint32_t)(offs & 0xffff), tgt_off = (uint32_t)((offs >> 16) & 0xffff),
+                   unit_off = (uint32_t)((offs >> 32) & 0xffff), type_off = (uint32_t)(offs >> 48),
+                   owner_off = (uint32_t)((offs2 >> 32) & 0xffff), owner_tag_off = (uint32_t)(offs2 >> 48);
+    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    char *raid = NULL;
+    if (((odds_israid_t)RVA(fn[REACH_ISRAID]))(handle))
+        raid = (char *)((odds_resolve_t)RVA(fn[REACH_RESOLVE]))(handle);
+    char *type = raid ? *(char **)(raid + type_off) : NULL;
+    char *owner = raid ? *(char **)(raid + owner_off) : NULL;
+    if (!raid || !type || !owner) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq, handle[0]);
+        return;
+    }
+    int32_t tag; memcpy(&tag, owner + owner_tag_off, 4);
+    void *country = ((reach_country_t)RVA(fn[REACH_COUNTRY]))(&tag);
+    if (!country) { llmb_log("LLMB|v5|dll|refused|seq=%u|the raid's country finds nothing in the game", r->seq); return; }
+    reach_answer(r, "raid", handle[0], (const raid_source_t *)(raid + src_off), raid + tgt_off,
+                 raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -1267,6 +1401,10 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_ODDS) && !(r->flags & ~KNOWN_FLAGS)) {
         raid_odds(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_REACH) && !(r->flags & ~KNOWN_FLAGS)) {
+        raid_reach(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))

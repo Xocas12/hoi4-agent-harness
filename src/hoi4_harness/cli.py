@@ -2126,6 +2126,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 command_routes[name] = route
             projects_raids.ROUTED.add(tag.upper())
             projects_raids.ODDS[tag.upper()] = route.odds          # #1247
+            projects_raids.REACH[tag.upper()] = route.reach        # #1256
             if unproven["raids"]:
                 # #1120: the LLM runs this country's raids, so the game's raid AI is held for it
                 # (static until a rig run proves it; only with raids-unproven, as the layouts)

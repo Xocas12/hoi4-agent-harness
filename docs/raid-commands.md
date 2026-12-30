@@ -101,6 +101,52 @@ not available: the harness never estimates them. Status: read from the game's fu
 compared with the screen. The query is `static` until a first live reading (`raidprobe odds
 raid=<id>`, RIG_QUEUE P5b owner check 10) is compared with the raids screen.
 
+## Reach (#1251)
+
+The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
+interface fills: 0x16cfaa6 -> 0x13313f0). CCreateRaidCommand's validity check (0x1bceb30) has no
+reach test, and "Path to raid target does not exist" (0x1076024) is a debug assert, not a refusal.
+
+The game's reach test is 0x1635340 (read from hoi4.exe 1.20, not yet seen live). In order: a type
+with `unlimited_ai_range` is in reach for an AI country; the path length from source to target
+(0x1635450) must exist; it must not pass the type's `max_distance`; and it must not pass the unit's
+range times (1 + the type's `range_factor`) (0x150a2d0). The daily raid update (0x1079606) runs it
+for every raid not yet launched and cancels a failing one with raid_canceled_cannot_reach_source.
+Whether the command power comes back is unverified. An LLM country is an AI country to the engine,
+so the types with `unlimited_ai_range` (in the base game JAP_pearl_harbor_strike,
+INS_militia_port_raid and AST_malaya_communist_foothold_raid) are never cancelled for it.
+
+Until the harness reads reach itself, the raids view (`reach`) and every plan_raid answer say that
+reach was not checked, with the source and target planned for. No guessed formula stands in for it.
+
+## Reading reach from the game (#1256)
+
+The DLL reads reach with the game's own functions (FLAG_REACH, layouts `queries.raid_reach`),
+for one raid by id or for one plan before it is posted (the raid recipe's own values: the DLL finds
+the same type, target, source and unit it would build the raid from, and builds nothing). It takes
+steps 2 to 4 of 0x1635340: the path length (0x1635450), the type's `max_distance` (+0xbc0 set,
++0xbb8 the value) and the unit's range (0x150a2d0). It never takes step 1: the engine counts an
+LLM country as an AI one and would give it unlimited range on the three types above, which a
+person never gets. Nothing is posted or written. It refuses on any byte mismatch, a handle that is
+not a raid, off the game's main thread or without a game.
+
+The path length switches on the source kind. An air base, rocket site, carrier or submarine is
+measured by 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres with the
+map's horizontal wrap: a pure read. A naval base or a building is measured by the engine's
+pathfinder (0xefdb70, 0xefdbb0). The DLL does not call it, because nothing yet shows it is safe to
+call from where the DLL runs or that it writes nothing that matters; those answer
+`unchecked=pathfinder`, and the harness says "not checked".
+
+plan_raid asks before posting. Out of reach (no path, past `max_distance`, past the unit's range),
+it is refused with the two numbers and the reason, and nothing is posted. In reach, the answer says
+so with the numbers. No answer, a refusal or a pathfinder source keeps the not-checked note
+(#1251): never "in reach". The raids view puts `in_reach` on the country's raids still to launch
+(the newest four, one query each). Numbers are the game's fixed point / 100000, the unit
+`max_distance` is written in. Status: read from the game's functions, not yet seen live. The
+query is `static` until a throwaway launch runs `raidprobe reach raid=<id>` on a raid the AI
+planned (must answer in reach) and plans one clearly out of reach (must be refused, nothing
+posted): RIG_QUEUE.md.
+
 ## The DLL's raid mode
 
 `FLAG_RAID` (512), recipe v4, twelve plain arguments and three names (`cmdchannel._raid_recipe`,

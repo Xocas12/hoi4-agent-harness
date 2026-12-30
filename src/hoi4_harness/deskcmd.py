@@ -930,6 +930,41 @@ def odds_text(got) -> str:
     return (f"launched at the game's own odds read just before: critical success {c['critical_success']}%"
             f", success {c['success']}%, limited success {c['limited_success']}%, failure "
             f"{c['failure']}%")
+
+
+def _reach_note(args: dict, values: dict) -> str:
+    """#1251: plan_raid's word on reach, with the source and target it planned for."""
+    from . import projects_raids, raid_plan
+
+    where = []
+    if values.get("source_province"):
+        where.append(f"source {values.get('source', 'base')} at province {values['source_province']}")
+    target = raid_plan._target_text(args)                     # noqa: SLF001 - same module family
+    if target and target != "?":
+        where.append(f"target {target}")
+    return projects_raids.REACH_NOTE + (f" ({', '.join(where)})" if where else "")
+
+
+def reach_refusal(got: dict) -> str:
+    """#1256: why a plan out of reach is refused, with the game's numbers."""
+    limit = (f"max_distance {got['max_distance']}" if got["verdict"] == "max_distance"
+             else f"the unit's range {got['unit_range']}" if got["verdict"] == "range" else "")
+    nums = f" (path {got['length']} against {limit}, in the game's distance units)" if limit else ""
+    return (f"out of reach: {got['why']}{nums}, read from the game; the raids screen would not "
+            "offer this target to this unit from this source")
+
+
+def reach_text(got, args: dict, values: dict) -> str:
+    """#1256: plan_raid's word on reach: in reach with the numbers when the game said so, else the
+    not-checked note (#1251) with why."""
+    if isinstance(got, dict) and got.get("in_reach"):
+        cap = got["unit_range"] if got["unit_range"] is not None else got["max_distance"]
+        return (f"in reach, read from the game: path {got['length']}"
+                + (f" within {cap}" if cap is not None else "") + " (the game's distance units)")
+    why = got.get("why") if isinstance(got, dict) else got
+    return _reach_note(args, values) + (f"; the reach query said: {why}" if why else "")
+
+
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
@@ -990,6 +1025,10 @@ class RaidRoute(_Route):
                 values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
                 note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
+                reach = self.reach_plan(values)
+                if isinstance(reach, dict) and reach.get("in_reach") is False:
+                    raise raid_plan.Refused(reach_refusal(reach))
+                note = "; ".join(x for x in (note, reach_text(reach, args, values)) if x)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
@@ -1010,7 +1049,9 @@ class RaidRoute(_Route):
                                                raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
         except raid_plan.Refused as exc:
             self._log(f"raids {self.tag}: {name} refused: {exc}; nothing posted")
-            return Delivered("live", False, text=f"{name} refused: {exc}")
+            reach = (f". Note: {_reach_note(args, {})}"
+                     if name == "plan_raid" and not str(exc).startswith("out of reach") else "")
+            return Delivered("live", False, text=f"{name} refused: {exc}{reach}")
         except NotNow as exc:
             if exc.later:
                 self._log(f"raids {self.tag}: {name} not posted: {exc}")
@@ -1042,6 +1083,44 @@ class RaidRoute(_Route):
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
                                             f"command; {after}")
+
+    def _read(self, make, parse):
+        """One read-only DLL query (#1247, #1256): ``make()`` the recipe, ``parse(line)`` the
+        answer; a string saying why there is none."""
+        try:
+            recipe = make()
+        except (ValueError, KeyError) as exc:
+            return f"not available: {exc}"
+        channel = self.channel()
+        if channel is None:
+            return "not available: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return f"not available: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return "not available: no answer from the command DLL yet"
+        if ack.refused:
+            return f"not available: {ack.refused}"
+        got = parse(ack.line)
+        return got if got else f"not available: the DLL's answer could not be read ({ack.line})"
+
+    def reach(self, raid_id: int):
+        """#1256: whether one of this country's raids is in reach, read from the game through the
+        command DLL (cmdchannel.raid_reach_ack), or a string saying why not."""
+        return self._read(lambda: cmdchannel.raid_reach(int(raid_id), layouts=self.layouts,
+                                                        allow_static=self.unproven),
+                          cmdchannel.raid_reach_ack)
+
+    def reach_plan(self, values: dict):
+        """#1256: whether a plan is in reach before it is posted: the raid recipe's own values."""
+        def make():
+            return cmdchannel.raid_reach_plan(layouts=self.layouts, allow_static=self.unproven,
+                                              country=self._index(self.tag), **values)
+        try:
+            return self._read(make, cmdchannel.raid_reach_ack)
+        except Exception as exc:  # noqa: BLE001 - a failed read is "not checked", never a refusal
+            return f"not available: {type(exc).__name__}: {exc}"
 
     def odds(self, raid_id: int):
         """#1247: the raids screen's chances for one of this country's raids, read from the game
