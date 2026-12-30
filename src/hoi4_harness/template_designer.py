@@ -43,6 +43,13 @@ COST_DEFINES = ("BASE_DIVISION_BRIGADE_GROUP_COST", "BASE_DIVISION_BRIGADE_CHANG
                 "BASE_DIVISION_SUPPORT_SLOT_COST")
 GRID_DEFINES = ("MAX_DIVISION_BRIGADE_WIDTH", "MAX_DIVISION_BRIGADE_HEIGHT",
                 "MAX_DIVISION_SUPPORT_HEIGHT")
+#: The regimental support row (1.19): its size, its price beside a support company's.
+REGIMENT_DEFINES = ("MAX_REGIMENTAL_SUPPORT_WIDTH", "MAX_REGIMENTAL_SUPPORT_HEIGHT",
+                    "REGIMENTAL_SUPPORT_SLOT_COST_MULTIPLIER")
+#: How many battalions a regiment needs for the first company of its row; the define is a list.
+REGIMENT_NEEDS = "REGIMENTAL_SUPPORT_REQUIRED_BATTALIONS"
+#: What an AI-run country pays of a template's price.
+AI_FACTOR = "DIVISION_TEMPLATE_XP_COST_FACTOR"
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _\-.'()]{0,59}$")
 #: Templates the overview gives numbers for (obsolete ones last); the rest are listed by name.
 MAX_TEMPLATES = 40
@@ -67,6 +74,11 @@ class SubUnit:
     hq_only: bool = False
     #: ``required_dlc``: the DLCs it needs (any of them).
     dlcs: tuple[str, ...] = ()
+    #: ``divisional = no`` / ``regimental = no``: not a support company of the division / of a
+    #: regiment (#1233). A regiment's takes only the groups listed (none listed: any).
+    divisional: bool = True
+    regimental: bool = True
+    regiment_groups: tuple[str, ...] = ()
 
 
 @dataclass
@@ -83,6 +95,8 @@ class UnitData:
     subs: dict[str, SubUnit] = field(default_factory=dict)
     equipment: dict[str, Equipment] = field(default_factory=dict)
     defines: dict[str, float] = field(default_factory=dict)
+    #: :data:`REGIMENT_NEEDS`, one number a row of the regimental support
+    regiment_needs: list[int] = field(default_factory=list)
 
 
 def _num(val, default: float = 0.0) -> float:
@@ -121,7 +135,10 @@ def load_units(index) -> UnitData:
                     scale={k: _num(D._get(body, k)) for k in SCALED if D._get(body, k) is not None},
                     speed_scale=_num(D._get(body, "maximum_speed")),
                     hq_only=str(D._get(body, "allow_in_non_army_hq")) == "no",
-                    dlcs=tuple(D._words(D._get(body, "required_dlc"))))
+                    dlcs=tuple(D._words(D._get(body, "required_dlc"))),
+                    divisional=str(D._get(body, "divisional")) != "no",
+                    regimental=str(D._get(body, "regimental")) != "no",
+                    regiment_groups=tuple(D._words(D._get(body, "allowed_battalion_groups"))))
     raw: dict[str, list] = {}
     for path in index.playset.layered("common/units/equipment"):
         if "/modules/" in path.as_posix() or "/upgrades/" in path.as_posix():
@@ -142,9 +159,13 @@ def load_units(index) -> UnitData:
                                           str(D._get(body, "is_archetype")) == "yes", stats)
     values: dict[str, float] = {}
     for path in index.playset.layered("common/defines", "*.lua"):
-        for name, number in re.findall(r"^\s*([A-Z0-9_]+)\s*=\s*(-?[0-9.]+)", D._read(path), re.M):
+        script = D._read(path)
+        for name, number in re.findall(r"^\s*(?:[A-Za-z]+\.)*([A-Z0-9_]+)\s*=\s*(-?[0-9.]+)", script, re.M):
             values[name] = float(number)
-    data.defines = {k: values[k] for k in COST_DEFINES + GRID_DEFINES if k in values}
+        for row in re.findall(REGIMENT_NEEDS + r"\s*=\s*\{([0-9\s]*)\}", script):
+            data.regiment_needs = [int(n) for n in row.split()]
+    data.defines = {k: values[k] for k in (*COST_DEFINES, *GRID_DEFINES, *REGIMENT_DEFINES,
+                                           AI_FACTOR) if k in values}
     try:
         index._llmb_units = data
     except AttributeError:
@@ -231,6 +252,19 @@ class Template:
     support: list[tuple[str, int]]             # (type, row)
     obsolete: bool
     locked: bool
+    #: #1233: the save's ``(type, id)``, the regimental support ``(type, column, row)`` and the cap
+    ident: tuple[int, int] = (0, 0)
+    regimental: list[tuple[str, int, int]] = field(default_factory=list)
+    cap: int = 0
+    support_cells: list[tuple[str, int, int]] = field(default_factory=list)
+
+
+def _cells(block) -> list[tuple[str, int, int]]:
+    from .adapters import savegame as sg
+
+    return [(kind, int(_num(pos.get("x"))), int(_num(pos.get("y"))))
+            for kind, places in (block if isinstance(block, dict) else {}).items()
+            if not kind.startswith("_") for pos in sg._as_list(places) if isinstance(pos, dict)]
 
 
 def read_templates(text: str, tag: str) -> list[Template]:
@@ -241,16 +275,15 @@ def read_templates(text: str, tag: str) -> list[Template]:
     for t in sg._as_list(block.get("division_template")):
         if not isinstance(t, dict) or t.get("country") != tag:
             continue
-        regs = [(kind, int(_num(pos.get("x"))), int(_num(pos.get("y"))))
-                for kind, places in (t.get("regiments") or {}).items() if not kind.startswith("_")
-                for pos in sg._as_list(places) if isinstance(pos, dict)]
-        sup = [(kind, int(_num(pos.get("y"))))
-               for kind, places in (t.get("support") or {}).items() if not kind.startswith("_")
-               for pos in sg._as_list(places) if isinstance(pos, dict)]
+        regs, sup, row = (_cells(t.get(k)) for k in ("regiments", "support", "regimental_support"))
+        ident = t.get("id") if isinstance(t.get("id"), dict) else {}
         out.append(Template(str(t.get("name", "")), sorted(regs, key=lambda r: (r[1], r[2])),
-                            sorted(sup, key=lambda s: s[1]),
+                            sorted(((k, y) for k, _x, y in sup), key=lambda s: s[1]),
                             str(t.get("obsolete", "")).lower() == "yes",
-                            str(t.get("is_locked", "")).lower() == "yes"))
+                            str(t.get("is_locked", "")).lower() == "yes",
+                            (int(_num(ident.get("type"))), int(_num(ident.get("id")))),
+                            sorted(row, key=lambda r: (r[1], r[2])), int(_num(t.get("division_cap"))),
+                            sorted(sup, key=lambda r: (r[1], r[2]))))
     return out
 
 
@@ -330,8 +363,21 @@ def _unlocked_units(index, units: UnitData, own) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {"battalions": [], "support": []}
     for sub in sorted(units.subs.values(), key=lambda s: s.id):
         if unusable(index, units, own, sub) is None:
-            out["support" if sub.group in SUPPORT_GROUPS else "battalions"].append(sub.id)
+            if sub.group not in SUPPORT_GROUPS:
+                out["battalions"].append(sub.id)
+                continue
+            if sub.divisional:
+                out["support"].append(sub.id)
+            if sub.regimental:
+                out.setdefault("regimental", []).append(sub.id)
     return out
+
+
+def _live(tag: str) -> bool:
+    """Whether ``set_template`` reaches this country's running game (#1233)."""
+    from . import templatecmd
+
+    return tag.upper() in templatecmd.ROUTES
 
 
 @view("templates_detail", "your division templates with the designer's numbers (width, soft/hard "
@@ -359,9 +405,12 @@ def templates_view(ctx, ident):
                    if len(listed) > MAX_TEMPLATES else {}),
                 "note": "numbers are the designer's sums with the newest equipment you have, before "
                         "doctrines, research bonuses and spirits; id=<template name> for the "
-                        "detail. Templates change only through the plan written before "
-                        "launch: edit_template adds battalions or support companies for army "
-                        "experience, design_division_template makes a new template."}
+                        "detail. " + ("set_template makes, copies, changes or renames a template "
+                                      "now, for the designer's army experience." if _live(own.tag) else
+                                      "Templates change only through the plan written before "
+                                      "launch: edit_template adds battalions or support companies "
+                                      "for army experience, design_division_template makes a new "
+                                      "template.")}
     found = [t for t in templates if t.name.lower() == ident.strip().lower()]
     if not found:
         return {"error": f"no template {ident!r}",
@@ -379,7 +428,10 @@ def templates_view(ctx, ident):
     d = units.defines
     return {"view": "templates_detail", "id": t.name, "obsolete": t.obsolete, "locked": t.locked,
             "columns": {str(k): v for k, v in sorted(columns.items())},
-            "support": [k for k, _y in t.support], "totals": got["totals"], "per_sub_unit": per,
+            "support": [k for k, _y in t.support],
+            **({"regimental_support": {str(x): k for k, x, _y in t.regimental}} if t.regimental else {}),
+            **({"division_cap": t.cap} if t.cap else {}),
+            "template_id": t.ident[1], "totals": got["totals"], "per_sub_unit": per,
             "edit_prices": {"battalion": d.get("BASE_DIVISION_BRIGADE_CHANGE_COST"),
                             "new_column": d.get("BASE_DIVISION_BRIGADE_GROUP_COST"),
                             "support_company": d.get("BASE_DIVISION_SUPPORT_SLOT_COST"),

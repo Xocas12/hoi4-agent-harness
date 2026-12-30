@@ -1931,6 +1931,28 @@ class Responder:
         thread.start()
         return thread
 
+    def template_tick(self) -> threading.Thread | None:
+        """#1233: collect what a division template's price still wants, and look at a newer save for
+        the templates ordered, on a side thread (a save may have to be asked for)."""
+        from . import templatecmd
+
+        if templatecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_template_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                templatecmd.tick(self.tag)
+            except Exception as exc:  # noqa: BLE001 - the tick must never kill its thread
+                self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"templates-{self.tag}")
+        self._template_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -5020,6 +5042,10 @@ class Responder:
             self.raid_hold_tick()
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+        try:
+            self.template_tick()
+        except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
+            self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
