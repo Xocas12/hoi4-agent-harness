@@ -164,6 +164,10 @@ class PlanError(ValueError):
     """A plan, a rule or a condition that cannot be compiled."""
 
 
+class WaitsForSave(PlanError):
+    """An order that cannot be compiled only because no save has been read yet (#1223)."""
+
+
 # --- conditions ------------------------------------------------------------------------
 
 
@@ -259,6 +263,8 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if name in hooks.ORDERS:
         try:
             lines = hooks.ORDERS[name].fn(dict(args), tag, getattr(channel, "index", None))
+        except hooks.NeedsSave as exc:
+            raise WaitsForSave(f"{name} {json.dumps(args)}: {exc}") from None
         except ValueError as exc:      # hooks.OrderError, or a plugin's own check
             raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
         return list(lines), 0.0
@@ -1112,6 +1118,9 @@ class Compiled:
     #: Rules the live channel already delivered (``"delivered": "live"``): kept in the plan,
     #: not compiled, so a relaunch does not run them a second time.
     live: list[str] = field(default_factory=list)
+    #: ``{"rule", "order"}`` of each order left out only because no save has been read yet
+    #: (#1223): plan_waiting gives them to the running game once one has.
+    waiting: list[dict] = field(default_factory=list)
 
 
 def _focus_ids(plan: dict, known: dict | None = None) -> list[str]:
@@ -1168,6 +1177,7 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     answers: dict[str, int] = {}
     events: dict | None = None
     delivered: list[str] = []
+    waiting: list[dict] = []
     for number, rule in enumerate(plan.get("rules") or [], 1):
         rid = str((rule or {}).get("id") or f"r{number}")
         where = f"rule {rid}"
@@ -1207,6 +1217,9 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
                     lines, need = _event_order(action, events, answers), 0.0
                 else:
                     lines, need = _order(channel, tag, action)
+            except WaitsForSave:
+                waiting.append({"rule": rid, "order": action})
+                continue
             except PlanError as exc:
                 refused.append(f"{where}: {exc}")
                 continue
@@ -1226,6 +1239,8 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
             orders.append(f"if = {{ limit = {{ {limit_order} }} {body} }}")
             done_flags.append(done)
         if not orders:
+            if any(w["rule"] == rid for w in waiting):
+                continue
             refused.append(f"{where}: no order in it could be compiled, so it was left out")
             continue
         note = " ".join(str(rule.get("why") or "").split())[:200]
@@ -1281,7 +1296,8 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     # The event files are shared by every AI country, so install() writes them (event_steer).
     return Compiled(files, names, refused, answers=answers,
                     index=index if hasattr(index, "playset") else None,
-                    say_files=say_files, says=say_ids, live=delivered)
+                    say_files=say_files, says=say_ids, live=delivered,
+                    waiting=waiting)
 
 
 def _compile_says(plan: dict, tag: str, tags, watch: tuple[str, ...], refused: list[str],

@@ -303,6 +303,7 @@ def remember(monkeypatch):
     monkeypatch.setattr(espionage, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())
     monkeypatch.setattr(live_routes, "_REPLACED", {})
+    monkeypatch.setattr(live_routes, "_OPENED", set())
 
 
 def route(game, index, unproven=True, **kw):

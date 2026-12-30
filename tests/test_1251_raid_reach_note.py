@@ -23,7 +23,8 @@ def test_1251_a_refused_plan_says_it_too_and_a_launch_does_not(tmp_path, index):
     assert projects_raids.REACH_NOTE not in got.text
 
 
-def test_1251_the_raids_view_says_reach_is_not_checked():
+def test_1251_the_raids_view_says_reach_is_not_checked(monkeypatch):
+    monkeypatch.setattr(projects_raids, "REACH", {})        # no DLL read for GER (#1256)
     view = projects_raids.raids(S.SaveScan('date="1941.7.20.12"\n'), None, "GER", None)
     assert view["reach"] == projects_raids.REACH_NOTE
     assert "reach is not checked by the harness" in view["reach"]
@@ -34,7 +35,8 @@ def test_1251_the_raids_view_says_reach_is_not_checked():
         assert name in view["reach"]
 
 
-def test_1251_a_raid_types_detail_says_it_too(index):  # noqa: F811
+def test_1251_a_raid_types_detail_says_it_too(index, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(projects_raids, "REACH", {})        # no DLL read for GER (#1256)
     view = projects_raids.raids(S.SaveScan('date="1941.7.20.12"\n'), index, "GER", "nuclear_strike")
     assert "error" not in view, view
     assert view["reach"] == projects_raids.REACH_NOTE

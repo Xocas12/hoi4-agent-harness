@@ -43,7 +43,7 @@ static int run(int cls, uint32_t seq) {
     t_cmd cmd = {t_vtable, cls};
     recipe3_t r; memset(&r, 0, sizeof r); r.seq = seq; r.ctor_rva = 0x1234;
     LARGE_INTEGER f, t0; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
-    check_and_post(&r, &cmd, NULL, t0, f, 1, 2);
+    check_and_post(&r, &cmd, NULL, t0, f, 1, 2, "");
     return 0;
 }
 
