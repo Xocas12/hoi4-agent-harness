@@ -822,6 +822,33 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_object(img, name, obj, cls, text, tva)
     for what, mod in sorted((layouts.get("ai_modules") or {}).items()):
         out += _check_modules(img, data, what, mod)
+    if layouts.get("ai_filter"):
+        out += _check_filter(img, data, layouts["ai_filter"])
+    return out
+
+
+def _check_filter(img: Image, data: bytes, f: dict) -> list[str]:
+    """The ``ai_filter`` (#1275): the AI post's call site has its bytes, and each class has the
+    vtable given, its slot 9 the check given, and the check the first bytes given."""
+    out = []
+    site = int(f["post_site_rva"], 16)
+    o = img.off(site)
+    if o is None or data[o:o + 5] != bytes.fromhex(f["post_site_sig"]):
+        out.append(f"ai_filter: the AI post's call site {site:#x} is not {f['post_site_sig']}")
+    for name, k in sorted(f["classes"].items()):
+        vt = class_vtable(data, f".?AV{name}@@")
+        if vt != int(k["vtable_rva"], 16):
+            out.append(f"ai_filter {name}: vtable {k['vtable_rva']} is not the class's "
+                       f"({vt if vt is None else hex(vt)})")
+            continue
+        got = _slots(img, vt)
+        check = int(k["check_rva"], 16)
+        if len(got) <= 9 or got[9] != check:
+            out.append(f"ai_filter {name}: slot 9 is not {k['check_rva']}")
+            continue
+        o = img.off(check)
+        if o is None or data[o:o + 8] != bytes.fromhex(k["check_sig"]):
+            out.append(f"ai_filter {name}: {k['check_rva']} does not start {k['check_sig']}")
     return out
 
 

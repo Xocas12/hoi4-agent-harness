@@ -1933,6 +1933,32 @@ class Responder:
         thread.start()
         return thread
 
+    def ai_filter_tick(self) -> threading.Thread | None:
+        """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
+        holds), on a side thread (the post waits for its ack). The DLL gives the units back to the
+        game's AI by itself when renewals stop."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        if route is None:
+            return None
+        last = getattr(self, "_ai_filter_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                said = route.keep_filter()
+                if said:
+                    self._log(f"responder {self.tag}: {said}")
+            except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
+                self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"aifilter-{self.tag}")
+        self._ai_filter_thread = thread
+        thread.start()
+        return thread
+
     def template_tick(self) -> threading.Thread | None:
         """#1233: collect what a division template's price still wants, and look at a newer save for
         the templates ordered, on a side thread (a save may have to be asked for)."""
@@ -5072,6 +5098,10 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
         try:
+            self.ai_filter_tick()
+        except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
+            self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
             self.template_tick()
         except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
             self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
@@ -5279,6 +5309,18 @@ class Responder:
         except (AttributeError, TypeError, OSError):
             return True
 
+    def _release_ai_filter(self) -> None:
+        """#1275: the fleets and wings go back to the game's AI when this responder stops."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        try:
+            said = route.release_filter() if route is not None else ""
+        except Exception as exc:  # noqa: BLE001 - the lease lets go all the same
+            said = f"AI filter not released: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"responder {self.tag}: {said}")
+
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
@@ -5293,6 +5335,7 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
+        self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
         # The commit thread is read under its lock: _queue_commit assigns it and starts it under

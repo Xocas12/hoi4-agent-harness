@@ -968,6 +968,9 @@ def reach_text(got, args: dict, values: dict) -> str:
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
+#: tag -> AirNavyRoute, for the countries whose claimed fleets and wings the DLL's AI filter
+#: holds (#1275); the responder renews the list (keep_filter) and releases it at close.
+AI_FILTERS: dict[str, AirNavyRoute] = {}
 
 
 class RaidRoute(_Route):
@@ -1223,7 +1226,8 @@ class AirNavyRoute(_Route):
 
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
-                 unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0, **kw):
+                 unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0,
+                 filtered=(), **kw):
         super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
         from .airnavy_cmd import Standing
 
@@ -1231,6 +1235,13 @@ class AirNavyRoute(_Route):
         self.domains, self.unproven_domains = set(domains), set(unproven)
         self.book = Standing()
         self.keep_every_s, self._kept = keep_every_s, float("-inf")
+        #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
+        self.filtered = set(filtered) & self.domains
+        self._fleet_of: dict[int, int] = {}
+        self._filter_installed, self._filter_sent, self._filter_at = False, None, float("-inf")
+        self._filter_gen = 0
+        #: the DLL's last answer to a list: {"held", "blocked", ...} (the rig's count, #1275)
+        self.last_filter: dict | None = None
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -1310,6 +1321,7 @@ class AirNavyRoute(_Route):
         try:
             channel = self._ready()
             world = anc.world(self._save(channel), self.tag)
+            self._fleets(world)
             plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
             if plan.release:
                 self.book.claim(plan, world.hour)
@@ -1368,6 +1380,106 @@ class AirNavyRoute(_Route):
         return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
                 f"{len(got)} (it may take effect within the hour)")
 
+    # --- the AI filter (#1275) ------------------------------------------------------------------
+    #: The DLL gives the units back to the game's AI by itself this long after the last list, so
+    #: a responder that is gone, or a person who stopped it, leaves no unit without the AI for
+    #: longer. The responder renews every FILTER_RENEW_S from its tick, which planning turns and
+    #: the 20 s re-finds do not stop: two renewals may be missed before anything lapses.
+    FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
+
+    def _fleets(self, world) -> None:
+        self._fleet_of = {t.id: t.fleet for t in world.task_forces.values()}
+
+    def held_units(self) -> list[tuple[str, int]]:
+        """``(kind, id)`` of what the AI filter holds: the wings and task forces the LLM claimed
+        in a filtered domain, and the fleet of each such task force (the home base order names the
+        fleet). A unit gone from the country's own (sunk, captured, handed over) left the claims
+        at the last pass, and so the list."""
+        with self.book.lock:
+            keys = sorted({(k[0], k[1]) for k in self.book.claims})
+        out: list[tuple[str, int]] = []
+        for kind, ident in keys:
+            if kind == "wing" and "air" in self.filtered:
+                out.append(("wing", ident))
+            elif kind == "task_force" and "navy" in self.filtered:
+                out.append(("task_force", ident))
+                fleet = self._fleet_of.get(ident)
+                if fleet and ("fleet", fleet) not in out:
+                    out.append(("fleet", fleet))
+        return out
+
+    def filter_handles(self) -> list[int]:
+        from .airnavy_cmd import TF_TYPE, WING_TYPE
+
+        # a fleet's handle has the task force's type (the navy screen's commands, #1058)
+        return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
+                for kind, ident in self.held_units()]
+
+    def _filter_post(self, channel, recipe):
+        ack = channel.post_wait(recipe, self.ack_s)
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            raise NotNow("no answer from the command DLL yet", later=True)
+        if ack.refused:
+            if "no command class" in ack.refused:
+                self._filter_installed = False      # a DLL loaded since: install again
+            raise NotNow(ack.refused)
+        return ack
+
+    def keep_filter(self) -> str:
+        """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
+        lease; the classes first, once per DLL. What happened, '' when nothing was due."""
+        if not self.filtered:
+            return ""
+        handles = self.filter_handles()
+        now = self._clock()
+        if handles == self._filter_sent and now < self._filter_at + self.FILTER_RENEW_S:
+            return ""
+        if not handles and not self._filter_sent:
+            return ""                               # nothing held, nothing to renew
+        self._filter_at = now
+        try:
+            channel = self.channel()
+            if channel is None:
+                return "AI filter not sent: the command DLL is not in the game"
+            if not self._filter_installed:
+                for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
+                    self._filter_post(channel, recipe)
+                self._filter_installed = True
+            self._filter_gen = self._filter_gen % 0xFFFFFFFF + 1
+            ack = None
+            for recipe in cmdchannel.ai_filter_list(self._index(self.tag), handles,
+                                                    self.FILTER_LEASE_S, self._filter_gen,
+                                                    layouts=self.layouts, allow_static=True):
+                ack = self._filter_post(channel, recipe)
+        except NotNow as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {exc}"
+        except (cmdchannel.NotReady, OSError, ValueError) as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {type(exc).__name__}: {exc}"
+        changed = handles != self._filter_sent
+        self._filter_sent = handles
+        self.last_filter = cmdchannel.ai_filter_ack(ack.line) if ack is not None else None
+        if not changed:
+            return ""
+        units = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        return f"the game's AI may not order: {units}"
+
+    def release_filter(self) -> str:
+        """Give every unit of this country back to the game's AI now (the responder closing)."""
+        if not self._filter_sent:
+            return ""
+        self._filter_sent = None
+        try:
+            channel = self.channel()
+            if channel is None:
+                return ""
+            self._filter_post(channel, cmdchannel.ai_filter_release(
+                self._index(self.tag), layouts=self.layouts, allow_static=True))
+        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+            return f"AI filter not released ({exc}); it lapses within {self.FILTER_LEASE_S} s"
+        return "the game's AI has the fleets and wings back"
+
     def keep(self) -> list[str]:
         """The standing orders' pass (the responder's tick): at most every ``keep_every_s``
         seconds and only with claims, ask a save, post again what the AI undid (once per AI
@@ -1381,6 +1493,7 @@ class AirNavyRoute(_Route):
         try:
             channel = self._ready()
             world = anc.world(self._save(channel), self.tag)
+            self._fleets(world)
             for claim in self.book.review(world):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)
