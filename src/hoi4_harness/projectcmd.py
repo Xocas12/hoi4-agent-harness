@@ -900,8 +900,9 @@ class ProjectRoute(_Route):
                 c.busy = False
                 if self.waiting is None:
                     last = _shown(c.since + timedelta(days=HOLD_MAX_DAYS)) if c.since else "30 days on"
-                    self.notes.append(f"special projects: the facility in province {c.province} is free: give "
-                                      f"start_special_project, the game's AI is held off it until {last}")
+                    self.notes.append(f"special projects: the facility in province {c.province} is free: "
+                                      "give start_special_project, the game's AI is held off it until "
+                                      + last)
         return _day(save_date(text))
 
     def _end(self, change: Change, why: str) -> None:
