@@ -210,12 +210,14 @@ def kinds(include_refused: bool = False) -> list[str]:
 
 
 def _removed(kind: str) -> dict[str, dict[str, str]]:
-    """The values this process does not offer: those always refused, and those no command route
-    may post yet (live_routes.closed_values)."""
+    """The values this process does not offer: those always refused, those no command route may
+    post yet (live_routes.closed_values) and those its command route cannot post in this game
+    (live_routes.withheld_values, #1248)."""
     from . import live_routes
 
     out = {arg: dict(values) for arg, values in REMOVED_VALUES.get(kind, {}).items()}
-    for arg, values in live_routes.closed_values(kind).items():
+    for arg, values in [*live_routes.closed_values(kind).items(),
+                        *live_routes.withheld_values(kind).items()]:
         out.setdefault(arg, {}).update(values)
     return out
 
@@ -278,6 +280,11 @@ def _description(kind: str, live: bool = False) -> str:
         description += "".join(text for action, text in SPY_MASTER_NOTES.items() if action not in closed)
     if kind == "dismantle_faction":
         description += " Permanent: confirm must be true."
+    from . import live_routes
+
+    for arg, values in live_routes.withheld_values(kind).items():
+        description += (f" Not in this game ({arg}): {', '.join(values)}, whose command layouts "
+                        "are not confirmed for this game build yet.")
     return playset_text.fit(description)
 
 

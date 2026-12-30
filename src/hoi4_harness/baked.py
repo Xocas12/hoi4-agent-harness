@@ -3221,14 +3221,11 @@ class GameSight:
         if path is None:
             return ""
         try:
-            from .save_turn import holder
+            from .save_turn import whose
 
-            now = holder(path)
+            return "; the save turn was " + whose(path)
         except Exception:  # noqa: BLE001 - the read is made whatever its line can say
             return ""
-        if now is None:
-            return "; the save turn was nobody's"
-        return "; the save turn was " + ("its own" if now.pid == os.getpid() else f"{now.tag}'s")
 
     def _caught(self, path: Path, observer, took: float, why: str, beside: str) -> None:
         """The line of one catch-up read (#1173), for the responder's log (_tree_health)."""
