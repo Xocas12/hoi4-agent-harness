@@ -705,6 +705,20 @@ def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | N
             out.append(f"{what}: ctor_rva {ctor:#x} does not build a {made['class']}")
             continue
         sizes, passed = set(), False
+        ident = struct.pack("<I", int(made["id"], 16)) if "id" in made else None
+        named = ident is None
+        if ident is not None:
+            # built on the stack by its callers: the class's own copy (operator new, then the
+            # vtable) says the size
+            alloc = b"\xb9" + struct.pack("<I", int(made["size"])) + b"\xe8"
+            for m in re.finditer(re.escape(alloc), text):
+                i = m.end()
+                if tva + i + 4 + struct.unpack_from("<i", text, i)[0] != opnew:
+                    continue
+                if any(tva + n.start() + 7 + struct.unpack("<i", n.group(1))[0] == vtable
+                       for n in _LEA_ANY.finditer(text, i, i + 64)):
+                    sizes.add(int(made["size"]))
+                    break
         for m in re.finditer(rb"\xe8", text):
             i = m.start()
             if i + 5 > len(text) or tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0] != ctor:
@@ -722,11 +736,15 @@ def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | N
             seen = {site[0] + n.start() + 7 + struct.unpack("<i", n.group(1))[0]
                     for n in _LEA_ANY.finditer(body)} if site else set()
             passed = passed or (set(when) <= seen and date in window)
+            # the fifth argument: mov dword ptr [rsp + 0x20], id
+            named = named or b"\xc7\x44\x24\x20" + ident in window
         if int(made["size"]) not in sizes:
             out.append(f"{what}: size {made['size']} is not what a call site allocates "
                        f"({', '.join(str(n) for n in sorted(sizes)) or 'none found'})")
         if not passed:
             out.append(f"{what}: no call site passes the layout's when pointers and date offset")
+        if not named:
+            out.append(f"{what}: no call site passes the id {made['id']}")
     return out
 
 

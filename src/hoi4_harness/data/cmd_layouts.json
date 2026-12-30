@@ -224,6 +224,15 @@
           "class": "COfferAirBaseAccessAction",
           "ctor_rva": "0x1b38880",
           "size": 120
+        },
+        "transfert_spymaster": {
+          "class": "CTransferSpyMasterAction",
+          "ctor_rva": "0x1189670",
+          "size": 120,
+          "id": "0x165",
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1246). The Become Spy Master button (0x1ab3b80) opens the diplomacy screen with this request when the seat has an owner. The constructor takes a fifth argument, the action's id; the game's AI passes 0x165 (0x1382398), which the constructor turns into the class's own, 0x4ac5. The sender must be able to take the seat (0x1063fb0); one faction initiative is paid when it is accepted (0x1197090)."
         }
       },
       "args": [

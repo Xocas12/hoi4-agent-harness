@@ -471,6 +471,8 @@ static void *build_event(const cmd_t *c, const char **why) {
  *   arg0 the action's constructor (RVA)   arg1 the action's size   arg2 the actor's tag index
  *   arg3 the target's   arg4/arg5 the two pointers of the "when" the screen passes (RVAs)
  *   arg6 where the game state keeps today's date
+ *   arg7 (#1246, only for a class that takes it) the action's own id, its constructor's fifth
+ *        argument, never 0: without it the seven-argument form passes 0 there, as it always has
  * NULL with *why set. */
 /* The action constructor's by-reference arguments, kept together in one game-heap block. */
 typedef struct {
@@ -481,13 +483,16 @@ _Static_assert(sizeof(action_args_t) == 32, "the action's argument block is 32 b
 
 static void *build_action(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
-    if (c->wire != 4 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
-    for (int i = 0; i < 7; i++)
+    if (c->wire != 4 || (r->argc != 7 && r->argc != 8)) {
+        *why = "an action recipe has seven or eight arguments"; return NULL;
+    }
+    for (uint32_t i = 0; i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) { *why = "an action recipe has plain arguments"; return NULL; }
     if (!in_text(r->arg[0]) || r->arg[1] < 0x28 || r->arg[1] > 0x1000 || r->arg[2] == 0
         || r->arg[2] > 0x7fffffff || r->arg[3] == 0 || r->arg[3] > 0x7fffffff
         || r->arg[2] == r->arg[3] || r->arg[4] == 0 || r->arg[4] > 0xffffffffu || r->arg[5] == 0
-        || r->arg[5] > 0xffffffffu || r->arg[6] > 0x10000) {
+        || r->arg[5] > 0xffffffffu || r->arg[6] > 0x10000
+        || (r->argc == 8 && (r->arg[7] == 0 || r->arg[7] > 0x7fffffff))) {
         *why = "bad action recipe"; return NULL;
     }
     char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
@@ -513,7 +518,8 @@ static void *build_action(const cmd_t *c, const char **why) {
     a->actor = (int32_t)r->arg[2]; a->target = (int32_t)r->arg[3];
     memset(action, 0, r->arg[1]);
     ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&a->actor, (uint64_t)(uintptr_t)&a->target,
-                             (uint64_t)(uintptr_t)&a->when, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                             (uint64_t)(uintptr_t)&a->when, r->argc == 8 ? r->arg[7] : 0,
+                             0, 0, 0, 0, 0, 0, 0, 0);
     memset(obj, 0, r->size);
     ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)action, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     return obj;

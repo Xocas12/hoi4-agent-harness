@@ -128,6 +128,28 @@ def replace_by_command(kinds, reason: str | None) -> None:
                 _REPLACED[kind] = Hidden(reason)
 
 
+#: Values of an order's argument that only a command route can carry, and only once the layout
+#: behind each may be posted: not offered, and refused with the reason, until the route opens them.
+_CLOSED: dict[str, dict[str, dict[str, str]]] = {
+    "run_agency": {"action": {
+        "become_spy_master": "its command is not confirmed for this game build",
+        "ask_for_spy_master": "this request is not confirmed for this game build"}}}
+_OPENED: set[tuple[str, str, str]] = set()
+
+
+def open_values(kind: str, arg: str, values) -> None:
+    """The route wired in this process may post these values of ``kind``'s ``arg`` (#1246)."""
+    with _LOCK:
+        _OPENED.update((kind, arg, str(v)) for v in values)
+
+
+def closed_values(kind: str) -> dict[str, dict[str, str]]:
+    """``{argument: {value: why}}`` of what this process does not offer of ``kind``."""
+    with _LOCK:
+        return {arg: {v: why for v, why in values.items() if (kind, arg, v) not in _OPENED}
+                for arg, values in _CLOSED.get(kind, {}).items()}
+
+
 class RouteConflict(ValueError):
     """Two installed ops claim to be the live route of the same order kind."""
 

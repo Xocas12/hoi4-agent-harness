@@ -2233,6 +2233,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
     live_routes.carry_by_command(spycmd.ORDERS)
+    live_routes.open_values("run_agency", "action", route.offers())
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "

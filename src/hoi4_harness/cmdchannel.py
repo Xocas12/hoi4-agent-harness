@@ -328,6 +328,10 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
     if cmd.get("mode") == "pending_event":
         return _event_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "action":
+        own = action_status(str(values.get("action")), name, layouts=lay)
+        if own != "confirmed" and not (allow_static and own == "static"):
+            raise ValueError(f"{name}: the action {values.get('action')} is {own}, not confirmed in "
+                             "the rig")
         return _action_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "named":
         return _named_recipe(name, cmd, values, flags)
@@ -405,9 +409,22 @@ def _event_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
 
 
 def actions(name: str = "CDiplomaticActionCommand", *, layouts: dict | None = None) -> tuple[str, ...]:
-    """The diplomatic actions ``name``'s layout can build, by the names diplo_live uses."""
+    """The diplomatic actions ``name``'s layout can build, by the names diplo_live uses. One that
+    names its own ``order`` (#1246: the spy master's seat, asked for by run_agency) is not the
+    decision desk's to send, so it is not among them."""
     lay = layouts if layouts is not None else load_layouts()
-    return tuple((lay["commands"].get(name) or {}).get("actions") or ())
+    made = (lay["commands"].get(name) or {}).get("actions") or {}
+    return tuple(action for action, entry in made.items() if "order" not in entry)
+
+
+def action_status(action: str, name: str = "CDiplomaticActionCommand", *,
+                  layouts: dict | None = None) -> str:
+    """What proves ``action``'s layout: its own ``status`` when it has one (the command being
+    confirmed with another action says nothing about it), else the command's."""
+    lay = layouts if layouts is not None else load_layouts()
+    cmd = lay["commands"].get(name) or {}
+    entry = (cmd.get("actions") or {}).get(action) or {}
+    return str(entry.get("status") or cmd.get("status") or "")
 
 
 def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
@@ -425,6 +442,12 @@ def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     first, second = (int(v, 16) for v in cmd["when"])
     args = (int(made["ctor_rva"], 16), int(made["size"]), actor, target, first, second,
             int(cmd["date_offset"], 16))
+    if "id" in made:            # #1246: a constructor that takes the action's own id as well
+        ident = int(made["id"], 16)
+        if not 0 < ident <= 0x7FFFFFFF:
+            raise ValueError(f"{name}: the action {values.get('action')} has the id {ident:#x}, "
+                             "which names no request")
+        args += (ident,)
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, b"", flags | FLAG_ACTION)
 
 
