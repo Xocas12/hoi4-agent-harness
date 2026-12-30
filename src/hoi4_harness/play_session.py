@@ -952,8 +952,10 @@ class Session:
     def start_warmups(self, texts=()) -> None:
         """Start the read-ahead (start_warmup.py): one process per AI country and one for what
         the countries share, unless an earlier start of this playset and code already read it
-        all. ``texts``: the countries that will ask their model (the others keep their plan and
-        need no focus tree or situation text). Never raises: without it the start reads
+        all, and no more of them than this PC has memory and cores for
+        (start_warmup.process_limit): what they share first, then the countries in their
+        order. ``texts``: the countries that will ask their model (the others keep their plan
+        and need no focus tree or situation text). Never raises: without it the start reads
         everything itself, as it did."""
         if not self.warmup or self.arm != "llm":
             return
@@ -971,11 +973,20 @@ class Session:
             env["HOI4_USER_DIR"] = str(self.user_dir)
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             self.dir.mkdir(parents=True, exist_ok=True)
+            wanted = []
             for tag in [start_warmup.SHARED, *self.ais]:
                 stages = start_warmup.stages_for(tag, texts=tag in set(texts),
                                                  live=bool(self.live_channel))
-                if start_warmup.done_before(ps, tag, self.start, stages):
-                    continue
+                if not start_warmup.done_before(ps, tag, self.start, stages):
+                    wanted.append((tag, stages))
+            limit = start_warmup.process_limit(len(wanted))
+            left = [tag for tag, _stages in wanted[limit:] if tag != start_warmup.SHARED]
+            if limit < len(wanted):
+                self.out("(This PC has memory and cores free to read the game files ahead for "
+                         f"{limit} of {len(wanted)}"
+                         + (f": {', '.join(left)} read theirs as they start.)" if limit
+                            else ": every country reads its own as it starts.)"))
+            for tag, stages in wanted[:limit]:
                 folder = self.dir if tag == start_warmup.SHARED else self.dir / tag.lower()
                 folder.mkdir(parents=True, exist_ok=True)
                 stage_file = folder / start_warmup.STAGE_FILE

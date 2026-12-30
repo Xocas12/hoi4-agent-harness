@@ -47,6 +47,67 @@ WORDS = {INDEX: "the playset's ids", TEXTS: "its focus tree and situation",
 WAIT_CAP_S = 300.0
 STAGE_FILE = "warmup.json"
 KIND = "start_warmup"
+#: ``HOI4_START_WARMUP_MAX``: the most warm-ups play-ai starts for one session (0: none).
+MAX_ENV = "HOI4_START_WARMUP_MAX"
+#: What one warm-up may take at its peak, in MB the system has to back. Measured on
+#: KaiserreduX, the largest playset tried (game 1.20, FRA, RUS and the shared one, empty
+#: cache): 1220 to 1557 MB committed at the peak, 748 to 1082 MB of it in use at once.
+PROCESS_MB = 1600
+#: Memory left alone for whatever else runs while the models plan.
+RESERVE_MB = 2048
+#: The most warm-ups where the system does not say how much memory is free.
+DEFAULT_MAX = 3
+
+
+def free_mb() -> int | None:
+    """Physical memory that is free now, in MB; None where the system does not say."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            row = Status()
+            row.dwLength = ctypes.sizeof(Status)
+            if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(row)):
+                return None
+            return int(row.ullAvailPhys // 2**20)
+        for line in Path("/proc/meminfo").read_text(encoding="ascii", errors="replace").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except Exception:  # noqa: BLE001 - not known
+        return None
+    return None
+
+
+def cores() -> int:
+    return os.cpu_count() or 2
+
+
+def process_limit(wanted: int) -> int:
+    """How many of ``wanted`` warm-ups play-ai starts. Each is a process of its own that reads
+    a playset into memory (``PROCESS_MB``) and keeps a core busy for a minute or two, so "one
+    per AI country and one more" is too many on a small PC with many countries: no more than
+    the free memory holds beside ``RESERVE_MB``, and one core is left for the rest.
+    ``HOI4_START_WARMUP_MAX`` sets the number instead. The countries past it read their files
+    as they start, as every country did before there was a warm-up."""
+    raw = (os.environ.get(MAX_ENV) or "").strip()
+    if raw:
+        try:
+            return max(0, min(wanted, int(raw)))
+        except ValueError:
+            pass
+    free = free_mb()
+    by_memory = DEFAULT_MAX if free is None else int((free - RESERVE_MB) // PROCESS_MB)
+    return max(0, min(wanted, by_memory, max(1, cores() - 1)))
 
 
 def stages_for(tag: str, texts: bool = True, live: bool = True) -> tuple[str, ...]:

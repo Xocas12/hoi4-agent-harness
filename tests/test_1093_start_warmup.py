@@ -37,6 +37,16 @@ def own_cache(tmp_path, monkeypatch):
     return folder
 
 
+@pytest.fixture(autouse=True)
+def a_roomy_pc(monkeypatch):
+    """How many warm-ups a session starts goes by this machine's free memory and cores
+    (start_warmup.process_limit). Here the machine is a big one, whatever runs these tests;
+    the tests of the limit say what they have."""
+    monkeypatch.setattr(start_warmup, "free_mb", lambda: 64000)
+    monkeypatch.setattr(start_warmup, "cores", lambda: 16)
+    monkeypatch.delenv(start_warmup.MAX_ENV, raising=False)
+
+
 def _env(cache: Path | None) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC")}
     env["PYTHONPATH"] = str(SRC)
@@ -475,6 +485,67 @@ def test_1093_no_warm_up_when_it_is_off_or_already_done(tmp_path, own_cache, mon
     session.start_warmups(texts={"FRA", "RUS"})
     assert [argv[argv.index("--tag") + 1] for argv, _kw, _c in spawned] == ["shared", "RUS"]
     assert said == []
+
+
+def test_1093_no_more_warm_ups_than_this_pc_has_memory_and_cores_for(monkeypatch):
+    def limit(wanted: int, free, cores: int = 16, env: str | None = None) -> int:
+        monkeypatch.setattr(start_warmup, "free_mb", lambda: free)
+        monkeypatch.setattr(start_warmup, "cores", lambda: cores)
+        if env is None:
+            monkeypatch.delenv(start_warmup.MAX_ENV, raising=False)
+        else:
+            monkeypatch.setenv(start_warmup.MAX_ENV, env)
+        return start_warmup.process_limit(wanted)
+
+    each, spare = start_warmup.PROCESS_MB, start_warmup.RESERVE_MB
+    assert (each, spare, start_warmup.DEFAULT_MAX) == (1600, 2048, 3)
+    assert limit(8, 64000) == 8                          # a big PC: one each
+    assert limit(8, spare + 3 * each) == 3               # memory for three beside the reserve
+    assert limit(8, spare + 3 * each - 1) == 2           # not quite three
+    assert limit(8, spare + each - 1) == 0               # not even one: none is started
+    assert limit(8, 500) == 0
+    assert limit(8, None) == 3                           # the system does not say: a few
+    assert limit(2, None) == 2
+    assert limit(8, 64000, cores=4) == 3                 # a core is left for the rest
+    assert limit(8, 64000, cores=2) == 1
+    assert limit(8, 64000, cores=1) == 1
+    assert limit(8, 500, env="5") == 5                   # the person's number stands
+    assert limit(8, 64000, env="0") == 0
+    assert limit(3, 64000, env="99") == 3                # never more than are wanted
+    assert limit(8, spare + 2 * each, env="many") == 2   # not a number: as without it
+
+
+def test_1093_free_memory_is_read_from_the_system_or_not_known():
+    free = start_warmup.free_mb()
+    assert free is None or (isinstance(free, int) and 0 < free < 64 * 1024 * 1024)
+    assert start_warmup.cores() >= 1
+
+
+def test_1093_past_the_limit_the_countries_read_their_own_and_play_ai_says_which(
+        tmp_path, own_cache, monkeypatch):
+    each, spare = start_warmup.PROCESS_MB, start_warmup.RESERVE_MB
+    monkeypatch.setattr(start_warmup, "free_mb", lambda: spare + 2 * each)      # room for two
+    said, spawned = [], []
+    session = _session(tmp_path, said, spawned, warmup=True, live_channel=True)
+    session.playset_hash = "abc"
+    session.start_warmups(texts={"FRA", "RUS"})
+    # what the countries share first, then the countries in their order
+    assert [argv[argv.index("--tag") + 1] for argv, _kw, _c in spawned] == ["shared", "FRA"]
+    assert set(session.warm) == {"shared", "FRA"}
+    assert said == ["(This PC has memory and cores free to read the game files ahead for 2 of 3: "
+                    "RUS read theirs as they start.)"]
+    # RUS's planning thread waits for nothing of its own, and still for what all share
+    assert session._warm_wait("RUS", "RUS", start_warmup.TEXTS) is False
+    assert "shared" in session.warm
+
+    monkeypatch.setattr(start_warmup, "free_mb", lambda: 900)                   # room for none
+    said, spawned = [], []
+    session = _session(tmp_path, said, spawned, warmup=True, live_channel=True)
+    session.playset_hash = "abc"
+    session.start_warmups(texts={"FRA", "RUS"})
+    assert spawned == [] and session.warm == {}
+    assert said == ["(This PC has memory and cores free to read the game files ahead for 0 of 3: "
+                    "every country reads its own as it starts.)"]
 
 
 def test_1093_a_warm_up_that_cannot_start_leaves_the_start_as_it_was(tmp_path, own_cache):
