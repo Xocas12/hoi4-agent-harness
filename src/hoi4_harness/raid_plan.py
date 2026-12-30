@@ -576,8 +576,14 @@ def sources(d: dict, w: World, index) -> dict:
     prov_state = province_state(index)
     for kind in d.get("starts", ()):
         if kind in ("air_base", "rocket_site"):
-            out[kind] = [{"state": s, "level": b[kind]} for s, b in sorted(w.state_buildings.items())
-                         if kind in b and w.controls_state(s, who)][:20]
+            # #1284: every one, grouped by level (highest first): a cut at the 20 lowest state ids
+            # hid USA's Iwo Jima base (state 645), the one its own nuclear strike flew from
+            levels: dict[int, list[int]] = {}
+            for s, b in sorted(w.state_buildings.items()):
+                if b.get(kind) and w.controls_state(s, who):
+                    levels.setdefault(int(b[kind]), []).append(s)
+            out[kind] = {"count": sum(len(v) for v in levels.values()),
+                         "states_by_level": {str(lv): levels[lv] for lv in sorted(levels, reverse=True)}}
         elif kind == "naval_base":
             rows = []
             for p, level in sorted(w.naval_bases.items()):
