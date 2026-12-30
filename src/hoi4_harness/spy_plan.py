@@ -50,7 +50,16 @@ MISSIONS = {
 STATE_AND_COUNTRY = frozenset({"build_intel_network", "quiet_network", "boost_ideology",
                                "propaganda"})
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
-                  "cancel_upgrade", "become_spy_master", "ask_for_spy_master")
+                  "cancel_upgrade", "become_spy_master", "ask_for_spy_master",
+                  "take_faction_post", "ask_for_faction_post", "operations_priority")
+#: #1287: the faction's other intelligence posts, by their place in the save's ``upgrades.slots``
+#: (0 is the spy master), and the request that asks an ally for each, as the save and the game name it
+POSTS = {"cryptology": 1, "counter_intelligence": 2, "operations": 3}
+POST_REQUESTS = {"cryptology": "transfer_cryptology",
+                 "counter_intelligence": "transfer_counter_intelligence",
+                 "operations": "transfer_operations"}
+#: #1288: CSetCountryOperationsPriorityCommand's numbers
+PRIORITIES = {"low": 0, "normal": 1, "high": 2}
 CIPHER_ACTIONS = ("start", "stop", "use")
 #: NOperatives.INTEL_NETWORK_MIN_VP_TO_TARGET and BECOME_SPYMASTER_MIN_UPGRADES
 #: (00_defines.lua), when the playset's defines cannot be read.
@@ -105,6 +114,14 @@ class Cipher:
     in_use: bool = False
 
 
+@dataclass(frozen=True)
+class Post:
+    """One of the faction's intelligence posts: who holds it, with which advisor, since when."""
+    owner: str = ""
+    advisor: str = ""
+    since: str = ""
+
+
 @dataclass
 class World:
     """One country's side of the intelligence screens, from one text save."""
@@ -131,8 +148,14 @@ class World:
     #: who holds the faction's spy master seat ('' empty), and our own faction initiative
     spy_master: str = ""
     seat_since: str = ""
-    #: our request for the seat is among those the save lists as made
-    seat_asked: bool = False
+    #: the faction's intelligence posts, the spy master's first
+    posts: tuple[Post, ...] = ()
+    #: the requests the save lists as made by us, by the save's names
+    asked: frozenset[str] = frozenset()
+    #: our autonomy level when we are a subject ('' when we are not), for can_be_spymaster
+    autonomy: str = ""
+    #: the priority of our operations for equipment, None when the save does not say
+    priority: int | None = None
     initiative: float = 0.0
     #: our subjects and our overlord
     bound: set[str] = field(default_factory=set)
@@ -258,18 +281,20 @@ def _countries(scan: S.SaveScan, out: World) -> None:
 
 
 def _seat(scan: S.SaveScan, out: World) -> None:
-    """The faction's spy master seat: the first of its ``upgrades.slots`` (0x149f780 with 0)."""
+    """The faction's intelligence posts, the spy master's seat first: its ``upgrades.slots``
+    (0x149f780 with 0 to 3)."""
     from . import faction_detail
 
     block = faction_detail._faction_of(scan, out.tag)                      # noqa: SLF001
     upgrades = block.get("upgrades") if block else None
     slots = E._items(upgrades.get("slots")) if isinstance(upgrades, dict) else []
-    if slots and isinstance(slots[0], dict):
-        out.spy_master = str(slots[0].get("owner") or "")
-        out.seat_since = str(slots[0].get("spymaster_change_date") or "")
+    out.posts = tuple(Post(*(str(s.get(k) or "") for k in ("owner", "advisor", "spymaster_change_date")))
+                      if isinstance(s, dict) else Post() for s in slots)
+    if out.posts:
+        out.spy_master, out.seat_since = out.posts[0].owner, out.posts[0].since
     made = (scan.country(out.tag, "diplomacy") or {}).get("proposed_diplo_action")
-    out.seat_asked = any(isinstance(one, dict) and one.get("action") == HANDOVER
-                         for one in (made if isinstance(made, list) else [made]))
+    out.asked = frozenset(str(one.get("action")) for one in (made if isinstance(made, list) else [made])
+                          if isinstance(one, dict))
     if block:
         ours = faction_detail._members_data(scan).get(out.tag, {})         # noqa: SLF001
         out.initiative = float(ours.get("initiative") or 0.0)
@@ -288,6 +313,8 @@ def world(text: str, me: str) -> World:
     _lands(text, out)
     _countries(scan, out)
     _seat(scan, out)
+    priority = str((scan.country(me, "operations") or {}).get("priority") or "")
+    out.priority = int(priority) if priority.isdigit() else None
     politics = scan.country(me, "politics") or {}
     out.ideology = str(politics.get("ruling_party") or "")
     out.ideas = tuple(str(i) for i in E._items(politics.get("ideas")) if isinstance(i, str))
@@ -297,6 +324,8 @@ def world(text: str, me: str) -> World:
         for one in E._items(body):
             if isinstance(one, dict) and isinstance(one.get("puppet"), dict):
                 out.bound.add(str(tag))
+                if one["puppet"].get("second") == me:
+                    out.autonomy = str(one["puppet"].get("autonomy_state") or "")
     try:
         facts = mapmodes.read_save(text)
     except Exception:  # noqa: BLE001 - a save without the map facts has no wars or factions
@@ -336,6 +365,58 @@ def _roster(w: World) -> str:
     return ", ".join(f"{o.id} {o.name}: {o.doing}" for o in w.operatives.values()) or "none"
 
 
+def _may_hold(w: World, index, what: str) -> None:
+    """What the game asks of a country that wants any of the faction's intelligence posts
+    (0x1063fb0): different agency upgrades, and no autonomy level that rules it out."""
+    done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
+    if done < SPY_MASTER_UPGRADES:
+        raise Refused(f"{what} needs {SPY_MASTER_UPGRADES} different agency upgrades and "
+                      f"you have {done}")
+    if w.autonomy and index is not None and w.autonomy in S.cached(index, "no_spymaster", _barred):
+        raise Refused(f"a subject at your autonomy level ({w.autonomy}) may not hold it")
+
+
+def _barred(index) -> set[str]:
+    """The autonomy levels with the rule ``can_be_spymaster = no``."""
+    out = set()
+    for path in S.files(index, "common/autonomous_states"):
+        text = re.sub(r"#[^\n]*", "", S.read(path))
+        if re.search(r"\bcan_be_spymaster\s*=\s*no\b", text):
+            out.update(re.findall(r"\bid\s*=\s*(\w+)", text))
+    return out
+
+
+def _post(asks: bool, name: str, w: World, index) -> tuple[str, dict]:
+    """#1287: a free post is taken by the command, one an ally holds is asked for."""
+    if name not in POSTS:
+        raise Refused(f"post is one of {', '.join(POSTS)}, not {name!r} (the spy master's seat: "
+                      "become_spy_master, ask_for_spy_master)")
+    if not w.faction:
+        raise Refused("you are in no faction")
+    at = POSTS[name]
+    if at >= len(w.posts):
+        raise Refused(f"your faction has no {name} post")
+    post = w.posts[at]
+    if post.owner == w.tag:                 # posted again, the command would take its advisor out
+        raise Refused(f"you hold your faction's {name} post already")
+    if asks and not post.owner:
+        raise Refused(f"nobody holds your faction's {name} post (take_faction_post)")
+    if post.owner and not asks:
+        raise Refused(f"{post.owner} holds your faction's {name} post: ask_for_faction_post asks "
+                      "for it")
+    _may_hold(w, index, f"the {name} post")
+    since = _days(post.since, w.date)
+    if since is not None and since < SPY_MASTER_COOLDOWN:
+        raise Refused(f"the {name} post changed hands {since} days ago, and it cannot change again "
+                      f"before {SPY_MASTER_COOLDOWN} days have passed")
+    if w.initiative < SPY_MASTER_INITIATIVE:
+        raise Refused(f"the {name} post costs {SPY_MASTER_INITIATIVE:g} faction initiative and you "
+                      f"have {w.initiative:g}")
+    if asks:
+        return "CDiplomaticActionCommand", {"action": POST_REQUESTS[name], "to": post.owner}
+    return "NFactions::CUpdateIntelligenceAdvisorSlotCommand", {"post": at}
+
+
 def agency(args: dict, w: World, index) -> tuple[str, dict]:
     """``run_agency``: ``(command, values)`` without the country, or Refused."""
     action = str(args.get("action") or "")
@@ -360,10 +441,7 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
             raise Refused("you are your faction's spy master already" if w.spy_master == w.tag else
                           f"{w.spy_master} is your faction's spy master, and the seat can be taken by "
                           "this order only while it is empty")
-        done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
-        if done < SPY_MASTER_UPGRADES:
-            raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} different agency upgrades and "
-                          f"you have {done}")
+        _may_hold(w, index, "a spy master")
         if 0 < w.initiative < SPY_MASTER_INITIATIVE:        # 0: perhaps a game without the DLC
             raise Refused(f"the seat costs {SPY_MASTER_INITIATIVE:g} faction initiative and you have "
                           f"{w.initiative:g}")
@@ -374,6 +452,15 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
             raise Refused(f"{w.spy_master} took the seat {since} days ago, and it cannot change "
                           f"hands again before {SPY_MASTER_COOLDOWN} days have passed")
         return "CDiplomaticActionCommand", {"action": HANDOVER, "to": w.spy_master}
+    if action in ("take_faction_post", "ask_for_faction_post"):
+        return _post(action == "ask_for_faction_post", str(args.get("post") or ""), w, index)
+    if action == "operations_priority":
+        want = str(args.get("priority") or "")
+        if want not in PRIORITIES:
+            raise Refused(f"priority is one of {', '.join(PRIORITIES)}, not {want!r}")
+        if w.priority == PRIORITIES[want]:
+            raise Refused(f"your operations' equipment priority is {want} already")
+        return "CSetCountryOperationsPriorityCommand", {"priority": PRIORITIES[want]}
     upgrade = str(args.get("upgrade") or "")
     if action == "cancel_upgrade":
         if not w.upgrading or upgrade not in ("", w.upgrading):
@@ -595,9 +682,26 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             if after.spy_master == after.tag:
                 return True, f"{before.spy_master} gave you the seat: you are your faction's spy master"
             # what the save proves and no more: a request listed, and who holds the seat
-            return after.seat_asked and not before.seat_asked, (
+            listed = HANDOVER in after.asked
+            return listed and HANDOVER not in before.asked, (
                 f"{after.spy_master or 'nobody'} holds the seat"
-                + ("; your request is listed as made, and no answer shows" if after.seat_asked else ""))
+                + ("; your request is listed as made, and no answer shows" if listed else ""))
+        if action in ("take_faction_post", "ask_for_faction_post"):
+            name = str(args.get("post"))
+            was, now = (w.posts[POSTS[name]] if len(w.posts) > POSTS[name] else Post()
+                        for w in (before, after))
+            says = (f"your faction's {name} post is held by {now.owner or 'nobody'}; your faction "
+                    f"initiative is {after.initiative:g} (it was {before.initiative:g})")
+            if now.owner == after.tag:
+                return True, (f"{was.owner} gave you the post: " if was.owner else "") + says
+            listed = POST_REQUESTS[name] in after.asked
+            return action == "ask_for_faction_post" and listed and (
+                POST_REQUESTS[name] not in before.asked), says + (
+                "; your request is listed as made, and no answer shows" if listed else "")
+        if action == "operations_priority":
+            named = {v: k for k, v in PRIORITIES.items()}.get(after.priority, "not in the save")
+            return after.priority == PRIORITIES[str(args.get("priority"))], (
+                f"your operations' equipment priority is {named}")
         says = (f"{after.upgrading or 'no upgrade'} is under way, "
                 f"queued: {', '.join(after.queue) or 'none'}")
         count = [w.upgrades.get(up, 0) + w.queue.count(up) + (w.upgrading == up)

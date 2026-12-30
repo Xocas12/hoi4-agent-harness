@@ -254,6 +254,57 @@ def launch(args: dict, w: World, b: Board, index) -> Op:
     return op
 
 
+CHANGES = ("move", "auto_launch", "repeat")
+
+
+def change(args: dict, w: World, b: Board, index) -> tuple[Op, str, dict]:
+    """``change_operation`` (#1288): ``(the operation, command, values)``. The command that moves
+    one does not look at the province, so the state is checked here as for a new operation."""
+    what = str(args.get("change") or "")
+    if what not in CHANGES:
+        raise Refused(f"change is one of {', '.join(CHANGES)}, not {what!r}")
+    op = mine(args, b)
+    if op.started and what != "repeat":
+        raise Refused(f"operation {op.id} has started already: "
+                      + ("its target stands" if what == "move" else "there is nothing to launch"))
+    if what == "move":
+        shape = shapes(index).get(op.kind, Shape())
+        if not shape.select:
+            raise Refused(f"{op.kind} aims at the whole country: it has no target state to change")
+        state = int(E._f(args.get("state")))
+        province = _province(state, op.target, shape, w, index)
+        if state in states_of(op, index):
+            raise Refused(f"operation {op.id} aims at state {state} already")
+        return op, "CSetOperationTargetCommand", {"province": province}
+    if not isinstance(args.get("on"), bool):
+        raise Refused(f"{what} needs on: true or false")
+    on = args["on"]
+    if on == (op.auto if what == "auto_launch" else op.repeat):
+        raise Refused(f"operation {op.id} has {what} {'on' if on else 'off'} already")
+    return op, ("CSetOperationAutoCommenceCommand" if what == "auto_launch"
+                else "CSetOperationAutoRepeatCommand"), {"on": int(on)}
+
+
+def states_of(op: Op, index) -> list[int]:
+    """The state or states an operation's target province is in."""
+    mine_ = {str(p) for p in op.provinces}
+    return [int(s) for s, info in (getattr(index, "states", None) or {}).items()
+            if mine_ and str(s).isdigit() and mine_ & {str(p) for p in getattr(info, "provinces", ())}]
+
+
+def changed(args: dict, op: Op, now: Op | None, index) -> tuple[bool, str]:
+    """Whether the save after a change shows it, and what it shows."""
+    if now is None:
+        return False, f"{op.id} is no longer among your operations"
+    what = str(args.get("change"))
+    if what == "move":
+        at = states_of(now, index)
+        return int(E._f(args.get("state"))) in at, (
+            f"{now.id} {now.text}, aimed at state {', '.join(map(str, at)) or 'unknown'}")
+    on = now.auto if what == "auto_launch" else now.repeat
+    return on == args.get("on"), f"{now.id} {now.text}, {what} {'on' if on else 'off'}"
+
+
 def cancel(args: dict, b: Board) -> Op:
     op = mine(args, b)
     if op.started:

@@ -225,6 +225,30 @@
           "ctor_rva": "0x1b38880",
           "size": 120
         },
+        "transfer_cryptology": {
+          "class": "CTransferHeadOfCryptologyAction",
+          "ctor_rva": "0x11894d0",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x292d set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
+        "transfer_counter_intelligence": {
+          "class": "CTransferHeadOfCounterIntelAction",
+          "ctor_rva": "0x1189400",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x292c set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
+        "transfer_operations": {
+          "class": "CTransferHeadOfOperationsAction",
+          "ctor_rva": "0x11895a0",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x2930 set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
         "transfert_spymaster": {
           "class": "CTransferSpyMasterAction",
           "ctor_rva": "0x1189670",
@@ -1794,6 +1818,67 @@
       "effect": "as read from the executable, not posted: sets whether an operation is prepared again when done",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac64c0, execute 0x1ac3210."
+    },
+    "CSetOperationTargetCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3af0",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of its owner"
+        },
+        {
+          "name": "operation_type",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x30",
+          "width": 4
+        },
+        {
+          "name": "province",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the new target province's id, a plain number"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: moves an operation that has not started to another target province of the same country",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1288). Validity check 0x1ac68d0 (0x1ac6630), execute 0x1ac3250. The check: a valid tag; invalid operation instance; operation already started. It does not look at the province: the harness checks the state before posting."
+    },
+    "NFactions::CUpdateIntelligenceAdvisorSlotCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1c3fd90",
+      "size": 64,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country that takes the post"
+        },
+        {
+          "name": "post",
+          "offset": "0x38",
+          "width": 4,
+          "note": "0 spy master, 1 cryptology, 2 counter-intelligence, 3 operations (the save: faction upgrades slots)"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: takes a free intelligence post of the country's faction for one faction initiative",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Validity check 0x1c44130, execute 0x1c41040. The check: a country; its faction; a valid post; a post another country holds is refused (tried using command to take over instead of diplomatic actions); one that is not ours needs faction initiative. The factory leaves the advisor (+0x30) null, as the faction screen's own button does (0x1ca2d10). Posted for a post already held it would take its advisor out, so the harness refuses that."
     },
     "CSetCountryOperationsPriorityCommand": {
       "mode": "factory",

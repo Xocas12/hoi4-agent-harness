@@ -1053,7 +1053,14 @@ _OPERATIVE = {"operative": {"type": "integer", "minimum": 1,
              {"type": "object", "properties": {
                  "action": {"type": "string", "enum": ["found", "cancel_founding", "queue_upgrade",
                                                        "unqueue_upgrade", "cancel_upgrade",
-                                                       "become_spy_master", "ask_for_spy_master"]},
+                                                       "become_spy_master", "ask_for_spy_master",
+                                                       "take_faction_post", "ask_for_faction_post",
+                                                       "operations_priority"]},
+                 "post": {"type": "string",
+                          "enum": ["cryptology", "counter_intelligence", "operations"],
+                          "description": "For the faction post actions."},
+                 "priority": {"type": "string", "enum": ["low", "normal", "high"],
+                              "description": "For operations_priority."},
                  "upgrade": {"type": "string",
                              "description": "The upgrade id (intelligence_agency, id=upgrades)."}},
               "required": ["action"]})
@@ -1204,6 +1211,22 @@ def launch_operation(args: dict, tag: str, index) -> list[str]:
              {"type": "object", "properties": _OPERATION, "required": ["operation"]})
 def cancel_operation(args: dict, tag: str, index) -> list[str]:
     return _carried("cancel_operation", tag, args)
+
+
+@hooks.order("change_operation",
+             "Change an operation of yours, by the operations screen's own command (DLL). change: "
+             "move (state: another state of the same country to aim at, only for an operation that "
+             "aims at a place), auto_launch (on: it starts by itself when ready), repeat (on: it is "
+             "prepared again when done). move and auto_launch only before it has started. Refused "
+             "with the screen's reason; you are told what the next save shows.",
+             {"type": "object", "properties": {
+                 **_OPERATION,
+                 "change": {"type": "string", "enum": ["move", "auto_launch", "repeat"]},
+                 "state": {"type": "integer", "description": "For move: the state to aim at."},
+                 "on": {"type": "boolean", "description": "For auto_launch and repeat."}},
+              "required": ["operation", "change"]})
+def change_operation(args: dict, tag: str, index) -> list[str]:
+    return _carried("change_operation", tag, args)
 
 
 # --- the save ------------------------------------------------------------------------------------

@@ -407,7 +407,7 @@ def ask_for_seat(s: Session, tag: str, days: int):
         now = s.side(tag).w
         return now.spy_master == tag and was.initiative - now.initiative > 0.5, (
             f"{text} | seat: {now.spy_master}, initiative {was.initiative:g} -> {now.initiative:g}, "
-            f"request listed in the save: {now.seat_asked}")
+            f"request listed in the save: {spy_plan.HANDOVER in now.asked}")
     return run
 
 

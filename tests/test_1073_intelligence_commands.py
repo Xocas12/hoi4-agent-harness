@@ -27,6 +27,9 @@ NAMES = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCreatio
          "CReserveOperativeForOperationCommand", "CLaunchOperationCommand", "CDeleteOperationCommand",
          "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
          "CSetCountryOperationsPriorityCommand")
+#: the later ones, each with its issue
+LATER = {"CSetOperationTargetCommand": "#1288",
+         "NFactions::CUpdateIntelligenceAdvisorSlotCommand": "#1287"}
 NETWORK = dict(country=5, mission=1, target=9, state=282, operative_type=[4713, 4713],
                operative_id=[7372, 7373])
 
@@ -46,10 +49,11 @@ def _image():
 
 
 def test_1073_the_layouts_are_static_need_the_class_tests_and_say_where_they_were_read():
-    for name in NAMES:
+    for name in (*NAMES, *LATER):
         cmd = LAY["commands"][name]
         assert (cmd["status"], cmd["mode"], cmd["needs"]) == ("static", "factory", "class_tests"), name
-        assert "not posted (#1073)" in cmd["evidence"] and "not posted" in cmd["effect"], name
+        assert f"not posted ({LATER.get(name, '#1073')})" in cmd["evidence"], name
+        assert "not posted" in cmd["effect"], name
         with pytest.raises(ValueError, match="static, not confirmed"):
             cmdchannel.recipe_for(name, class_tests=True)
     assert LAY["ai_modules"]["intelligence"]["status"] == "static"
