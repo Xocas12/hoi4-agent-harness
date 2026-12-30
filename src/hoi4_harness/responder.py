@@ -779,6 +779,7 @@ class Responder:
         self.sight, self.news = sight, news
         playset_text.use(self._playset())
         self.delivery = delivery or baked.Delivery(self.tag, run_dir=self.run_dir)
+        self.delivery.game_log_of = self._game_log  # a refused press names its clause (#1296)
         self.typing = typing or Typing()
         self.feed = feed or AlertFeed()
         self.factions = factions or Factions()

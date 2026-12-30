@@ -45,6 +45,7 @@ import time
 import traceback
 import types
 from dataclasses import dataclass, field, replace
+from datetime import date as _Date
 from pathlib import Path
 
 from . import hooks, playset_countries, playset_text, reflex_conditions, war_ledger, world_news
@@ -121,6 +122,10 @@ INSTEAD = {
 FOCUS_ORDER = "set_focus_path"
 #: Which option the game's AI takes in an event window, by event (event_steer.py).
 EVENT_ORDER = "answer_events"
+#: Orders that press something on a screen, and how long a refused one is not sent again while the
+#: screen still does not offer it (#1296).
+PRESS_ORDERS = ("press", "take_decision", "click_gui_button")
+REFUSAL_HELD_DAYS = 30
 MAX_EVERY_WEEKS = 52
 #: Senders whose volunteers the AI country sees every week, besides the person and itself.
 VOLUNTEER_SENDERS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
@@ -401,6 +406,10 @@ class Delivery:
         self.history: list[dict] = []
         self.index = index
         self.quick_s = quick_s
+        #: ``() -> game.log's path``, set by the responder: names a refused press's condition.
+        self.game_log_of = None
+        #: (item, target) -> (words, game date) of a press the game refused (#1296).
+        self._refused_press: dict[tuple[str, str], tuple[str, str]] = {}
         self.listeners: list = []
         #: ``(listener, seconds, order name)`` of the settle listeners that held the drainer (#929)
         self.slow_listeners: list = []
@@ -482,6 +491,8 @@ class Delivery:
             why = f"{name} has no live route: {found.reason}"
             return self._done(order, self._plan(name, why), why)
         args = (order or {}).get("arguments") or {}
+        if name in PRESS_ORDERS and (same := self._unchanged_refusal(name, args)) is not None:
+            return self._done(order, same, same.text)
         if name == EVENT_ORDER and isinstance(args.get("events"), dict):
             return self._deliver_events(order, rule)
         if name == "production_target":
@@ -608,6 +619,9 @@ class Delivery:
             if result.ok == 2 and name == "queue_province_building":
                 out, why = self._province_refused(order)
                 return out, why, True
+            if result.ok == 2 and name in PRESS_ORDERS:
+                out, why = self._press_refused(name, order)
+                return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
             if result.ok == 3:                  # mb_ops.OK_TABLE (#1184)
@@ -693,6 +707,59 @@ class Delivery:
     def close(self) -> None:
         if self.queue is not None:
             self.queue.stop()
+
+    @staticmethod
+    def _press_key(args: dict) -> tuple[str, str]:
+        item = args.get("item") or args.get("decision_id") or (
+            f"{args.get('gui')}.{args.get('button')}")
+        return str(item), str(args.get("target") or "")
+
+    def _press_refused(self, name: str, order: dict | None) -> tuple[Delivered, str]:
+        """The guard refused a press: nothing happened, and the reason is the clause the game
+        logged, not a promise of a next launch (#1296)."""
+        from . import surface_ops
+
+        item, target = self._press_key((order or {}).get("arguments") or {})
+        what = item + (f" on {target}" if target else "")
+        log = self.game_log_of() if self.game_log_of else None
+        found = surface_ops.logged_refusal(log, self.tag, item) if log else None
+        if found:
+            words = surface_ops.refusal_words(self.tag, item, found[0])
+            self._refused_press[(item, target)] = (words, found[1])
+        else:
+            words = "a condition or the cost is not met (the game's note names which)"
+        why = f"the game refused {what}: {words}"
+        return Delivered("plan", False, guard=True,
+                         text=f"{name} did nothing: {why}. Do not order it again until that "
+                              "has changed"), why
+
+    def _unchanged_refusal(self, name: str, args: dict) -> Delivered | None:
+        """A press refused less than REFUSAL_HELD_DAYS ago that the screen still does not offer
+        is not sent again (#1296). Without a probe date to compare, it is sent."""
+        key = self._press_key(args)
+        held = self._refused_press.get(key)
+        if held is None:
+            return None
+        from . import surface_page
+        from .world_news import iso_day
+
+        data = surface_page.page_data(self.tag, self.index)
+        pressable = any(
+            row["id"] == key[0] and row["state"] == "press now"
+            for groups in (data.get("screens") or {}).values()
+            for group in groups for row in group.get("items", ()))
+        try:
+            since = (_Date.fromisoformat(iso_day(data.get("date") or ""))
+                     - _Date.fromisoformat(iso_day(held[1]))).days
+        except (ValueError, TypeError):
+            since = None
+        if pressable or since is None or since >= REFUSAL_HELD_DAYS:
+            del self._refused_press[key]
+            return None
+        what = key[0] + (f" on {key[1]}" if key[1] else "")
+        return Delivered("plan", False, guard=True,
+                         text=f"{name} was not sent: the game refused {what} on {held[1]} "
+                              f"({held[0]}) and nothing has changed since")
 
     def _province_refused(self, order: dict | None) -> tuple[Delivered, str]:
         """The game's guard refused a province building (Ack ok=2). The compiled leaf builds only
