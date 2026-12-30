@@ -209,6 +209,17 @@ def kinds(include_refused: bool = False) -> list[str]:
     return [k for k in _sources() if include_refused or k not in CANNOT_DO]
 
 
+def _removed(kind: str) -> dict[str, dict[str, str]]:
+    """REMOVED_VALUES for ``kind``, with the values its command route cannot post in this game
+    (live_routes.withheld_values, #1248)."""
+    from . import live_routes
+
+    out = {arg: dict(values) for arg, values in REMOVED_VALUES.get(kind, {}).items()}
+    for arg, values in live_routes.withheld_values(kind).items():
+        out.setdefault(arg, {}).update(values)
+    return out
+
+
 def order_schema(kind: str) -> dict:
     """The kind's parameters as a JSON Schema: overrides applied, removed values taken out."""
     kind = strip_tool_prefix(kind)
@@ -220,7 +231,7 @@ def order_schema(kind: str) -> dict:
     if schema.get("type") != "object" or "properties" not in schema:
         schema = {"type": "object", "properties": {}, "additionalProperties": True}
     schema.setdefault("required", [])
-    for arg, removed in REMOVED_VALUES.get(kind, {}).items():
+    for arg, removed in _removed(kind).items():
         prop = schema["properties"].get(arg)
         if isinstance(prop, dict) and "enum" in prop:
             prop["enum"] = [v for v in prop["enum"] if v not in removed]
@@ -254,6 +265,11 @@ def _description(kind: str, live: bool = False) -> str:
                         "game's AI declare through set_ai_directive.)")
     if kind == "dismantle_faction":
         description += " Permanent: confirm must be true."
+    from . import live_routes
+
+    for arg, values in live_routes.withheld_values(kind).items():
+        description += (f" Not in this game ({arg}): {', '.join(values)}, whose command layouts "
+                        "are not confirmed for this game build yet.")
     return playset_text.fit(description)
 
 
@@ -458,7 +474,7 @@ def validate(kind: str, args) -> list[str]:
         args = {}
     if not isinstance(args, dict):
         return [f"arguments: expected an object {shape(schema)}, got {_type_name(args)}"]
-    for arg, removed in REMOVED_VALUES.get(kind, {}).items():
+    for arg, removed in _removed(kind).items():
         if args.get(arg) in removed:
             return [f"{arg}: {args[arg]!r} cannot be ordered: {removed[args[arg]]}"]
     errors = check(args, schema)

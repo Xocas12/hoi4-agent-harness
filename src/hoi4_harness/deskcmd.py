@@ -123,6 +123,18 @@ class _Route:
         status = (lay["commands"].get(name) or {}).get("status")
         return status == "confirmed" or (self.unproven and status == "static")
 
+    def usable(self) -> bool:
+        """Every layout the gate checks may be posted in this game."""
+        return all(self._usable(name) for name in self.needed)
+
+    def offers(self, kind: str) -> bool:
+        """Whether ``kind`` can be posted at all, so the LLM is offered it (#1248)."""
+        return self.usable()
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        """``{arg: {value: reason}}``: values of ``kind`` that cannot be posted in this game."""
+        return {}
+
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
@@ -920,6 +932,19 @@ class DoctrineRoute(_Route):
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
 RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+
+
+def _reach_note(args: dict, values: dict) -> str:
+    """#1251: plan_raid's word on reach, with the source and target it planned for."""
+    from . import projects_raids, raid_plan
+
+    where = []
+    if values.get("source_province"):
+        where.append(f"source {values.get('source', 'base')} at province {values['source_province']}")
+    target = raid_plan._target_text(args)                     # noqa: SLF001 - same module family
+    if target and target != "?":
+        where.append(f"target {target}")
+    return projects_raids.REACH_NOTE + (f" ({', '.join(where)})" if where else "")
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
@@ -980,6 +1005,7 @@ class RaidRoute(_Route):
                 values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
                 note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
+                note = "; ".join(x for x in (note, _reach_note(args, values)) if x)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
@@ -995,7 +1021,8 @@ class RaidRoute(_Route):
                                                raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
         except raid_plan.Refused as exc:
             self._log(f"raids {self.tag}: {name} refused: {exc}; nothing posted")
-            return Delivered("live", False, text=f"{name} refused: {exc}")
+            reach = f". Note: {_reach_note(args, {})}" if name == "plan_raid" else ""
+            return Delivered("live", False, text=f"{name} refused: {exc}{reach}")
         except NotNow as exc:
             if exc.later:
                 self._log(f"raids {self.tag}: {name} not posted: {exc}")
@@ -1125,13 +1152,38 @@ class AirNavyRoute(_Route):
 
     def _allowed(self, name: str) -> bool:
         """A layout is posted when its domain is opted in as unproven, or when the layout is
-        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same)."""
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same;
+        #1248: the tools offered read this too)."""
         from .control_profile import UNPROVEN
         lay = self._layout(name)
         domain = lay.get("domain")
         if domain in self.unproven_domains:
             return lay.get("status") in ("confirmed", "static")
         return lay.get("status") == "confirmed" and domain not in UNPROVEN
+
+    def _actions(self, kind: str) -> dict[str, bool]:
+        """``{action: can be posted}`` for ``wing_order`` or ``fleet_order`` in this game."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        domain = "air" if kind == "wing_order" else "navy"
+        on = domain in self.domains
+        return {a: on and (not c or self._allowed(c))
+                for (k, a), c in ACTION_COMMANDS.items() if k == kind}
+
+    def offers(self, kind: str) -> bool:
+        """A kind is offered when one of its actions other than release can be posted."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        return self.usable() and any(ok for a, ok in self._actions(kind).items()
+                                     if ACTION_COMMANDS[(kind, a)])
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        out = {a: f"its command ({ACTION_COMMANDS[(kind, a)]}) has a layout that is not "
+                  "confirmed for this game build yet, so it cannot be posted"
+               for a, ok in self._actions(kind).items() if not ok}
+        return {"action": out} if out else {}
 
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""

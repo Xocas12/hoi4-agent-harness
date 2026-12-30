@@ -276,10 +276,14 @@ def test_1173_a_pass_made_in_its_turn_builds_the_tree_a_pass_without_one_builds(
 # --- the catch-up read --------------------------------------------------------------------------------
 
 
-def test_1173_a_catch_up_read_has_a_line_of_its_own_that_says_whose_turn_it_ran_beside(tmp_path):
+def test_1173_a_catch_up_read_has_a_line_of_its_own_that_says_whose_turn_it_ran_beside(
+        tmp_path, monkeypatch):
+    from hoi4_harness import clock
     from test_world_file import with_ledger
     from test_world_full import full_save
 
+    # the processes of this test's lines: FRA's (4242) runs, ITA's (5151) is gone
+    monkeypatch.setattr(clock, "_pid_alive", lambda pid: pid != 5151)
     sight, watch = wired(tmp_path)
     assert watch.check(settle_seconds=0)                 # the first read
     observer, today = sight.own.observer, {"is": "1936-03-05"}
@@ -327,14 +331,25 @@ def test_1173_a_catch_up_read_has_a_line_of_its_own_that_says_whose_turn_it_ran_
                         + "; the save turn was nobody's",
                         later(9, 50.0, busy=False, today_is="1936-10-01"))
     assert sight.catch_ups == 5
+    # #1272: a country whose process ended inside its pass left its line on the turn. The turn
+    # is nobody's, and the read is not counted as one made beside that country's pass.
+    dead = save_turn.Turn(turn_file, "ITA", pid=5151, poll_s=0.01)
+    assert dead.take().held
+    fd, dead._fd = dead._fd, None
+    os.close(fd)                                         # the system lets its lock go; its line stays
+    assert save_turn.holder(turn_file).tag == "ITA"
+    assert re.fullmatch(line(6, 11, "the own picture was 63 game days behind")
+                        + r"; the save turn was nobody's \(ITA's process is gone and its line is "
+                        r"still there\)", later(11, 40.0))
+    assert sight.catch_ups == 6
 
     me, said = responder(caught_up=sight.caught_up)
     Responder._tree_health(me)
     Responder._tree_health(me)
     assert said == ["responder SWE: world tree: " + sight.caught_up]     # once, with its label
-    me.sight.caught_up = sight.caught_up.replace("read 5", "read 6")
+    me.sight.caught_up = sight.caught_up.replace("read 6", "read 7")
     Responder._tree_health(me)
-    assert len(said) == 2 and said[1].startswith("responder SWE: world tree: catch-up read 6: ")
+    assert len(said) == 2 and said[1].startswith("responder SWE: world tree: catch-up read 7: ")
 
 
 # --- the wiring ---------------------------------------------------------------------------------------
