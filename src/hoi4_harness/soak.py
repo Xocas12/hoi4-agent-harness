@@ -74,7 +74,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import bench_live as BL
-from . import speed5
+from . import effects, soak_saves, speed5
 from .play_session import matchup_name
 from .soak_channel import FIRST_S, LIMIT_S, ChannelHealth, describe, stretch_lines
 
@@ -97,6 +97,7 @@ class Plan:
     extra: list[str] = field(default_factory=list)      # more play-ai arguments
     vanilla: bool = True            # False: the mods the rig's launcher enables (--playset)
     strict: bool = False            # graded against the v1 pass criteria; any restart fails
+    snapshot_days: int = soak_saves.EVERY_DAYS  # game days between kept saves (0: none)
 
 
 @dataclass
@@ -525,6 +526,8 @@ class Soak:
         self.session = self.runs / matchup_name(plan.seat, plan.ais)
         self.state: dict = {"plan": asdict(plan), "legs": [], "status": "", "why": ""}
         self.now_at: dict | None = None             # the running leg, for the partial report
+        self.snapshots = soak_saves.Snapshots(rig.save_dir / BL.AUTOSAVE, self.run_dir,
+                                              plan.snapshot_days)
         self.channels: ChannelHealth | None = None
 
     # --- the record ---------------------------------------------------------------------------
@@ -542,6 +545,8 @@ class Soak:
     def _write(self) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.run_dir / (STATE_FILE + ".tmp")
+        if self.plan.snapshot_days:
+            self.state["snapshots"] = self.snapshots.state()
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
         tmp.replace(self.run_dir / STATE_FILE)
         self._write_report()
@@ -600,6 +605,12 @@ class Soak:
         if resume and self.state.get("status") == DONE and reached >= self.plan.end_date:
             return self.state          # a later --end goes on from the autosave the last leg left
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        disk = getattr(self.driver, "disk_free", None)
+        short = soak_saves.room(self.run_dir, "1936-01-01", self.plan.end_date,
+                                self.plan.snapshot_days, self.timing.disk_floor_gb,
+                                disk() if disk else None)
+        if short:
+            return self._stop(FAILED, short)
         # the furthest date any leg reached: a leg that starts from an older autosave and dies
         # before it gets past that has gained nothing
         best = max([str(leg.get("end_date") or "") for leg in legs] + [""])
@@ -738,6 +749,7 @@ class Soak:
                     return done(f"play-ai exited at {date or leg['start_date']}", kill=True)
                 got = read_date(self.session, took)
                 self._look(mono(), got)
+                self.snapshots.tick()
                 if got and got != date:
                     date, changed, nudged = got, d.now(), False
                     leg["end_date"] = date
@@ -856,6 +868,9 @@ class Soak:
                  + ".", "",
                  f"Status: {s.get('status') or 'running'}" + (f" ({s['why']})" if s.get("why") else ""), "",
                  *([f"**WARNING: {s['seat_warning']}.**", ""] if s.get("seat_warning") else []),
+                 *([f"Save snapshots: {shots['kept']} kept, {shots['failed_copies']} failed copies"
+                    + (f" (last: {shots['last_error']})" if shots.get("last_error") else "") + ".", ""]
+                   if (shots := s.get("snapshots")) else []),
                  *self._so_far(),
                  "| leg | save | from | to | game days | wall min | nudges | ended because |",
                  "|---|---|---|---|---|---|---|---|"]
@@ -907,7 +922,7 @@ class Soak:
 def main(argv=None) -> int:
     """``hoi4-harness soak``: plan (print the first leg's command), run, report."""
     ap = argparse.ArgumentParser(prog="hoi4-harness soak", description=__doc__.split("\n\n")[0])
-    ap.add_argument("step", choices=("plan", "run", "report"))
+    ap.add_argument("step", choices=("plan", "run", "report", "grade"))
     ap.add_argument("--rig", type=Path, default=Path("C:/dev/hoi4-rehearse"))
     ap.add_argument("--out", type=Path, default=None, help="the run folder (default <rig>/speed5/<name>)")
     ap.add_argument("--name", default="soak")
@@ -923,6 +938,9 @@ def main(argv=None) -> int:
     ap.add_argument("--watch", type=float, default=Timing.watch_s, help="seconds between watch rows")
     ap.add_argument("--disk-floor", dest="disk_floor", type=float, default=Timing.disk_floor_gb,
                     help="GB free under which the run ends")
+    ap.add_argument("--snapshot-days", dest="snapshot_days", type=int,
+                    default=soak_saves.EVERY_DAYS,
+                    help="game days between the autosaves kept, gzipped, with the run (0: none)")
     ap.add_argument("--end", help="the end date, YYYY-MM-DD (default: the END_DATE the game loads)")
     ap.add_argument("--detach", action="store_true",
                     help="run as a process of its own that outlives this terminal")
@@ -948,6 +966,11 @@ def main(argv=None) -> int:
         path = out / REPORT_FILE
         print(path.read_text(encoding="utf-8") if path.is_file() else f"no {path}")
         return 0 if path.is_file() else 2
+    if args.step == "grade":
+        text, flags = effects.grade(out, effects.saves_in(out, None))
+        (out / "effects.md").write_text(text, encoding="utf-8")
+        print(text)
+        return 1 if flags else 0
     missing = [f"--{k}" for k in ("save", "ai") if not getattr(args, k)]
     if not args.me and not args.no_person:
         missing.append("--me (or --no-person)")
@@ -979,7 +1002,8 @@ def main(argv=None) -> int:
                 clock_hold=args.clock_hold,
                 plan_gather_s=args.plan_gather, name=args.name,
                 extra=(["--start", args.start] if args.start else []) + list(args.extra),
-                vanilla=not args.playset, strict=args.strict)
+                vanilla=not args.playset, strict=args.strict,
+                snapshot_days=args.snapshot_days)
     rig = BL.RigPaths(user_dir=args.rig / "user", dll=args.dll or Path("<llmb_cmd.dll>"),
                       game_dir=args.game_dir)
     if args.step == "plan":

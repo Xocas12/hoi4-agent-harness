@@ -48,7 +48,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import bundle
+from . import bundle, mod_coverage
 from .responder_watch import MAX_RESTARTS
 
 REPO = bundle.root()
@@ -1052,6 +1052,17 @@ class Session:
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
 
+    def record_mod(self) -> None:
+        """#1283: what the installed mod allows each LLM country, kept in the session folder for
+        ``soak grade`` and said before the game starts."""
+        if not self.launch_game:
+            return
+        try:
+            for line in mod_coverage.record(self.mod_dir, list(self.ais), self.dir):
+                self.out("WARNING: " + line)
+        except Exception as exc:  # noqa: BLE001 - a record; the launch goes on
+            self.out(f"mod record not written ({type(exc).__name__}: {exc})")
+
     def compile_start_answers(self) -> None:
         """#915: the start answers the desks have by now into the files the game reads at launch,
         waiting at most start_answers.WAIT_S for countries still answering. Only countries whose
@@ -1478,6 +1489,7 @@ class Session:
             late = self.wait_ready()
             self.check_tables(late or ())
             self.compile_start_answers()
+            self.record_mod()
             self.launch()
             self.played = self.launch_game
             if self.launch_game:
