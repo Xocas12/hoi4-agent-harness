@@ -275,7 +275,7 @@
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
-   "key": "CDismantleFacilityCommand",
+   "key": "dismantle_facility",
    "note": "100 days; abort stops it; rig run pending"
   },
   {
@@ -617,7 +617,7 @@
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
-   "key": "CRecruitScientistCommand",
+   "key": "recruit_scientist",
    "note": "at the screen's price; refused when the country cannot pay; rig run pending"
   },
   {
@@ -2083,7 +2083,7 @@
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
-   "key": "CUnattachScientistCommand",
+   "key": "assign_scientist",
    "note": "the lead scientist; the supporting ones of a faction have no order; rig run pending"
   },
   {
@@ -2099,7 +2099,7 @@
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
-   "key": "CStopProjectCommand",
+   "key": "cancel_special_project",
    "note": "10 days until the facility is free; rig run pending"
   },
   {
