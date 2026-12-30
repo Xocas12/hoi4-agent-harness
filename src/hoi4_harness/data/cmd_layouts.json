@@ -3069,6 +3069,26 @@
       "status": "static",
       "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
       "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire."
+    },
+    "scientists": {
+      "site_rva": "0x1c3234d",
+      "target_rva": "0x1c3cae0",
+      "target_sig": "48895c2418555657",
+      "tag_offset": "0x0",
+      "caller": "0x1c32340, the projects part of a country's AI (from 0x139ec24)",
+      "status": "static",
+      "effect": "holds the scientist work of one country's AI: it no longer recruits scientists, nor takes them out of or puts them in facilities",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1c3234d is `call 0x1c3cae0` with rcx = the country's project AI, whose first field is the country's tag index. 0x1c3cae0 removes a lead that lacks the facility's skill, attaches the best free scientist to a facility with none (CAttachScientistCommand built at 0x1c3cc48) and recruits. Its commands go through the session post 0x22ce230, so the AI filter of #1275 does not see them."
+    },
+    "project_start": {
+      "site_rva": "0x1f73acc",
+      "target_rva": "0x1f73ca0",
+      "target_sig": "48895c2408555657",
+      "tag_offset": "0x0",
+      "caller": "0x1f73a50, the AI's walk over a country's facilities",
+      "status": "static",
+      "effect": "holds the start of special projects by one country's AI; the walk goes on, so prototype rewards are still picked (0x1f73abf)",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched."
     }
   }
 }

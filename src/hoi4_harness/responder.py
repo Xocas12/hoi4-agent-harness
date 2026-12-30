@@ -1931,6 +1931,31 @@ class Responder:
         thread.start()
         return thread
 
+    def project_hold_tick(self) -> threading.Thread | None:
+        """#1293: while the LLM changes a special project facility, keep the game's AI off it, on a
+        side thread; what ended or started wakes the LLM."""
+        from . import projectcmd
+
+        route = projectcmd.ROUTES.get(self.tag.upper())
+        if route is None or not (route.changes or route.held):
+            return None
+        last = getattr(self, "_project_hold_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                for said in route.keep_hold(self._date()):
+                    self._log(f"responder {self.tag}: {said}")
+                    self.queue_plan(GAME_NEWS + said)
+            except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
+                self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"projecthold-{self.tag}")
+        self._project_hold_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -5020,6 +5045,10 @@ class Responder:
             self.raid_hold_tick()
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+        try:
+            self.project_hold_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the project hold
+            self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

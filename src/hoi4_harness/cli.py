@@ -2103,6 +2103,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
             command_routes.update({name: route for name in projectcmd.ORDERS})
             live_routes.carry_by_command(projectcmd.ORDERS)
+            projectcmd.ROUTES[tag.upper()] = route          # #1293: the responder keeps its hold
             say("decisions: start_special_project goes through the projects screen's own commands, "
                 "as do its scientists, cancelling and dismantling (#1020, #1292)"
                 + ("" if unproven["projects"] else "; their layouts are not confirmed, "

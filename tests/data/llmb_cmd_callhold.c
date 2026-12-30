@@ -7,6 +7,7 @@
  * RVAs and bytes; the host checks them and puts its own in their place. argv[2] is the log the
  * acks go to. Exit 0 and "ok <n>". */
 #include "llmb_cmd.c"
+#define g_ch g_calls[0]
 #include <stdlib.h>
 
 extern char __ImageBase;
@@ -40,6 +41,29 @@ __asm__(".text\n.p2align 4\n.globl t_minister\nt_minister:\n\tsubq $40, %rsp\n\t
 void t_minister(void *self);
 extern uint8_t t_site[];
 
+/* --- #1293: the two project calls: operands that are not aligned (as the game's), the tag in
+ * the first field, a second argument and an answer ------------------------------------------ */
+static int g_sci[16], g_started[16];
+__attribute__((noinline)) void t_scientists(int32_t *self) { if (*self < 16) g_sci[*self]++; }
+__attribute__((noinline)) uint8_t t_start(int32_t *self, void *program) {
+    if (*self < 16) g_started[*self] += *(int *)program;
+    return 1;
+}
+__asm__(".text\n.p2align 6\n.skip 5, 0x90\n.globl t_sci_pass\nt_sci_pass:\n\tsubq $40, %rsp\n\tnop\n\tnop\n\tnop\n\tnop\n"
+        ".globl t_sci_site\nt_sci_site:\n\tcall t_scientists\n\taddq $40, %rsp\n\tret\n"
+        ".p2align 6\n.skip 5, 0x90\n.globl t_start_pass\nt_start_pass:\n\tsubq $40, %rsp\n\tnop\n\tnop\n\tnop\n\tnop\n"
+        ".globl t_start_site\nt_start_site:\n\tcall t_start\n\tmovzbl %al, %eax\n\taddq $40, %rsp\n\tret\n");
+void t_sci_pass(int32_t *self);
+int t_start_pass(int32_t *self, void *program);
+extern uint8_t t_sci_site[], t_start_site[];
+static int32_t g_p5[4] = {5}, g_p7[4] = {7};
+static volatile LONG g_spin = 1, g_spun;
+static DWORD WINAPI spin(LPVOID unused) {      /* a thread that runs the call while it is written */
+    int one = 1; (void)unused;
+    while (g_spin) { t_start_pass(g_p7, &one); InterlockedIncrement(&g_spun); }
+    return 0;
+}
+
 typedef struct { void *vtable; int32_t tag; int32_t pad; } raid_ai_t;
 static raid_ai_t g_ai5 = {0, 5, 0}, g_ai7 = {0, 7, 0};
 
@@ -60,6 +84,12 @@ static void hold(const char *dir, const char *name, uint32_t seq, cmd_t *c) {
     c->r.seq = seq;
     c->r.arg[2] = T_RVA32(t_site) | (uint64_t)T_RVA32(t_raid_ai) << 32;
     memcpy(c->r.blob, (const void *)t_raid_ai, CALL_SIG);
+}
+static void project(const char *dir, const char *name, uint32_t seq, cmd_t *c, uint8_t *site, void *fn) {
+    load(dir, name, c);
+    c->r.seq = seq;
+    c->r.arg[2] = T_RVA32(*site) | (uint64_t)T_RVA32(*(uint8_t *)fn) << 32;
+    memcpy(c->r.blob, fn, CALL_SIG);
 }
 static int32_t operand(void) { int32_t rel; memcpy(&rel, t_site + 1, 4); return rel; }
 static void image(void) {
@@ -157,6 +187,51 @@ int main(int argc, char **argv) {
     hold(argv[1], "hold.bin", 11, &c); c.r.arg[0] = 0;
     post_command(&c);
     CHECK(!g_ch.patched && operand() == orig);
+
+    /* 9 (#1293): the project calls beside the raid one: the layout's sites, not aligned; the
+     * country held is skipped with the answer 0, another's runs with both arguments; the raid
+     * call is left alone; a thread runs the call all the while */
+    load(argv[1], "sci.bin", &c);
+    CHECK(c.r.arg[2] == (0x1c3234du | 0x1c3cae0ull << 32) && c.r.arg[3] == 0);
+    load(argv[1], "start.bin", &c);
+    CHECK(c.r.arg[2] == (0x1f73accu | 0x1f73ca0ull << 32) && c.r.arg[3] == 0);
+    CHECK(((uintptr_t)(t_sci_site + 1) & 3) && ((uintptr_t)(t_start_site + 1) & 3));
+    int three = 3;
+    const int32_t sci0 = *(int32_t *)(t_sci_site + 1), start0 = *(int32_t *)(t_start_site + 1);
+    HANDLE spinner = CreateThread(NULL, 0, spin, NULL, 0, NULL);
+    while (!g_spun) Sleep(1);
+    project(argv[1], "sci.bin", 12, &c, t_sci_site, (void *)t_scientists);
+    post_command(&c);
+    project(argv[1], "start.bin", 13, &c, t_start_site, (void *)t_start);
+    post_command(&c);
+    CHECK(g_calls[1].patched && g_calls[2].patched && !g_ch.patched && operand() == orig);
+    t_sci_pass(g_p5); t_sci_pass(g_p7);
+    CHECK(g_sci[5] == 0 && g_sci[7] == 1);
+    CHECK(t_start_pass(g_p5, &three) == 0 && g_started[5] == 0);
+    for (int i = 0; i < 200; i++) {             /* written again and again under the running thread */
+        project(argv[1], "start.bin", 100, &c, t_start_site, (void *)t_start);
+        c.r.arg[1] = (i & 1) ? 900 : 0;
+        post_command(&c);
+    }
+    CHECK(g_calls[2].patched);
+    const LONG before = g_spun;
+    while (g_spun < before + 1000) Sleep(1);
+    InterlockedExchange(&g_spin, 0);
+    WaitForSingleObject(spinner, INFINITE);
+    CHECK(t_start_pass(g_p7, &three) == 1);
+    /* one is let go, the other stays */
+    project(argv[1], "start.bin", 14, &c, t_start_site, (void *)t_start); c.r.arg[1] = 0;
+    post_command(&c);
+    CHECK(!g_calls[2].patched && g_calls[1].patched && *(int32_t *)(t_start_site + 1) == start0);
+    CHECK(t_start_pass(g_p5, &three) == 1 && g_started[5] == 3);
+    /* a call beyond the slots is refused, and the unload gives the held one back */
+    hold(argv[1], "hold.bin", 15, &c);
+    c.r.arg[2] = T_RVA32(t_minister) | (uint64_t)T_RVA32(t_raid_ai) << 32;
+    post_command(&c);
+    DllMain(NULL, DLL_PROCESS_DETACH, NULL);
+    CHECK(!g_calls[1].patched && *(int32_t *)(t_sci_site + 1) == sci0);
+    t_sci_pass(g_p5);
+    CHECK(g_sci[5] == 1);
 
     printf("ok %d\n", g_checks);
     return 0;
