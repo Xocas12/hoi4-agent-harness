@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from . import designers as D
 from .designs import design_stats, marker, own_save, upgrade_effects
-from .hooks import OrderError, order, view
+from .hooks import NeedsSave, OrderError, order, view
 
 #: The sub-unit lines that scale the equipment's stats.
 SCALED = ("soft_attack", "hard_attack", "defense", "breakthrough")
@@ -456,8 +456,7 @@ def plan_edit(index, own, tag: str, args: dict) -> tuple[str, float, list[str]]:
         raise OrderError("the division designer's prices cannot be read from this playset's "
                          f"defines ({', '.join(gone)}), so what to charge is unknown")
     if own is None:
-        raise OrderError("the template's layout is read from the newest save, and none has been "
-                         "read yet: wait for an autosave")
+        raise NeedsSave("the template's layout is read from the newest save, and none has been read yet")
     found = [t for t in read_templates(own.text, tag) if t.name == name]
     if not found:
         names = [t.name for t in read_templates(own.text, tag)]
