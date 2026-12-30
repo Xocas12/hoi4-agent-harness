@@ -201,6 +201,8 @@ At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRou
 | `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a confirmed bomb of its `nuke_type` in stock (#1265); the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
 | `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a confirmed bomb in stock for a nuclear type (#1265), unless the raid record already carries it (#1274) |
 | `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED |
+| `set_raid_risk` | `raid`, `risk_level` (0 low, 1 medium, 2 high) | as `cancel_raid`; posts `CSetRaidRiskLevelCommand` (0x1bcd080), static until a rig run (#1290) |
+| `set_raid_auto_launch` | `raid`, `auto_launch` | as `cancel_raid`; posts `CSetRaidAutoLaunchOption` (0x1bccf90), static until a rig run (#1290) |
 
 The raids view (`raids`) lists the country's command power and bombs, the types it has a
 qualifying unit for (with what it is short of), and per type (`id=<type>`) the target kinds, the

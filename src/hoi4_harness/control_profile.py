@@ -204,10 +204,12 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
                "launches them",
         COMMAND: "as steer, and you plan, launch and cancel raids and nuclear strikes yourself "
-                 "(plan_raid, launch_raid, cancel_raid), posted as the raids screen's own "
+                 "(plan_raid, launch_raid, cancel_raid; set_raid_risk and "
+                 "set_raid_auto_launch on a planned raid), posted as the raids screen's own "
                  "commands (DLL) at the screen's costs; the AI's raid planner still runs beside "
                  "you"},
-       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid")},
+       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid",
+                                             "set_raid_risk", "set_raid_auto_launch")},
        route=("raids",)),
     _D("fronts", "battle plans and front allocation", (AI, STEER), {
         AI: "the game's AI draws the plans and moves the armies",
