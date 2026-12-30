@@ -835,8 +835,9 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         # the ones the files name now, read before anything is written
         from . import ai_allowed
 
-        allowed = ({str(t).upper() for t in llm if t} if llm is not None
-                   else ai_allowed.named(mod_dir))
+        before = ai_allowed.named(mod_dir)
+        allowed = ({str(t).upper() for t in llm if t} if llm is not None else set(before))
+        allowed.add(tag.upper())
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
         steer = _install_steer(mod_dir, tag, index, profile)
@@ -849,8 +850,12 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         # #699: the static strategies are allowed for the harness countries only. With the
         # session's countries known the lines are replaced, so a country of an earlier session,
         # or one that is no LLM country any more, is not left in them
-        written += ai_allowed.restrict(mod_dir, sorted(allowed | {tag.upper()}),
-                                       replace=llm is not None)
+        written += ai_allowed.restrict(mod_dir, sorted(allowed), replace=llm is not None)
+        if before - allowed:
+            # said out loud: right for a country of an earlier session, and the first thing to
+            # look at when a helper was told too few countries (--llm-tags names all of them)
+            _logger.warning("ai strategies: %s no longer allowed; this session's LLM countries "
+                            "are %s", ", ".join(sorted(before - allowed)), ", ".join(sorted(allowed)))
         if strong is not None:
             # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
             # config every harness country runs (modgen.mailbox_config)

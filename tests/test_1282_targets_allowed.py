@@ -70,8 +70,22 @@ def _install(mod: Path, tag: str, channels, how: str, session) -> None:
         baked.install_live_for(mod, tag, channels[tag])
 
 
+def _allowed_by_file(mod: Path) -> dict[str, set[frozenset[str]]]:
+    """The countries each shared strategy file's own lines name. Read here, not through
+    ``ai_allowed.by_file``: these tests have to be able to fail by what the files hold on the
+    code before the fix, which has no such reader."""
+    out = {}
+    for path in sorted((mod / ai_allowed.FOLDER).glob(ai_allowed.GLOB)):
+        found = {frozenset(re.findall(r"\btag = ([A-Z0-9]{3})\b", line))
+                 for line in path.read_text(encoding="utf-8").split("\n")
+                 if line.endswith(ai_allowed.ALLOWED_MARK)}
+        if found:
+            out[path.name] = found
+    return out
+
+
 def _every_file_allows(mod: Path, countries) -> None:
-    allowed = ai_allowed.by_file(mod)
+    allowed = _allowed_by_file(mod)
     assert {TARGETS, DIRECTIVES} <= set(allowed)
     for name, named in allowed.items():
         assert named == {frozenset(countries)}, name
@@ -161,13 +175,20 @@ def test_1282_three_helpers_installing_at_the_same_time_all_stay_allowed(how, tm
 # --- nobody else ---------------------------------------------------------------------------------
 
 
-def test_1282_a_country_of_an_earlier_session_is_not_left_allowed(tmp_path, channels):
+def test_1282_a_country_of_an_earlier_session_is_not_left_allowed(tmp_path, channels, caplog):
     mod = _mod(tmp_path)
     # what an earlier session left in the folder (its prepare and its installs); this session's
     # helper is started on it without a prepare of its own
     _prepare(mod, channels["SWE"].index, ("ITA", "GER"))
-    assert ai_allowed.named(mod) == {"ITA", "GER"}
-    _install(mod, "SWE", channels, "session", ("SWE", "FIN"))
+    _every_file_allows(mod, ("ITA", "GER"))
+    with caplog.at_level("WARNING", logger="hoi4_harness.baked"):
+        _install(mod, "SWE", channels, "session", ("SWE", "FIN"))
+        said = [r.getMessage() for r in caplog.records if "no longer allowed" in r.getMessage()]
+        assert said == ["ai strategies: GER, ITA no longer allowed; this session's LLM countries "
+                        "are FIN, SWE"]
+        caplog.clear()
+        _install(mod, "FIN", channels, "session", ("SWE", "FIN"))     # nobody dropped: not a word
+        assert not [r for r in caplog.records if "no longer allowed" in r.getMessage()]
     _every_file_allows(mod, ("SWE", "FIN"))
     assert ai_allowed.named(mod) == {"SWE", "FIN"}
 
@@ -182,25 +203,28 @@ def test_1282_a_country_that_is_no_llm_country_any_more_is_dropped(tmp_path, cha
     _every_file_allows(mod, ("SWE", "GER"))
 
 
-def test_1282_a_helper_alone_in_its_session_is_the_only_one_allowed(tmp_path, channels):
+def test_1282_a_session_of_one_llm_country_allows_that_country_alone(tmp_path, channels):
     mod = _mod(tmp_path)
-    _prepare(mod, channels["SWE"].index, ("SWE",))
-    _install(mod, "SWE", channels, "session", ("SWE",))
-    _every_file_allows(mod, ("SWE",))
-    _install(mod, "GER", channels, "session", ())                # told of no other: itself alone
+    _prepare(mod, channels["SWE"].index, ("SWE",))                # play-ai with one LLM country
+    for _again in range(2):                     # its helper, told of nobody else, and its restart
+        _install(mod, "SWE", channels, "by hand", ())
+        _every_file_allows(mod, ("SWE",))
+    # the install itself, given a list, allows exactly that list and the installer
+    _install(mod, "GER", channels, "session", ())
     _every_file_allows(mod, ("GER",))
 
 
 def test_1282_a_responder_started_by_hand_adds_itself_to_the_ones_before(tmp_path, channels):
     mod = _mod(tmp_path)                                          # no prepare: nobody is named yet
-    assert ai_allowed.by_file(mod) == {} and ai_allowed.named(mod) == set()
+    assert _allowed_by_file(mod) == {}
     _install(mod, "SWE", channels, "by hand", ())
     _every_file_allows(mod, ("SWE",))
     _install(mod, "GER", channels, "by hand", ())
     _every_file_allows(mod, ("SWE", "GER"))
 
 
-def test_1282_the_countries_play_ai_allowed_are_kept_by_the_first_helper(tmp_path, monkeypatch,
+@pytest.mark.parametrize("how", HOW)
+def test_1282_the_countries_play_ai_allowed_are_kept_by_the_first_helper(how, tmp_path, monkeypatch,
                                                                         channels):
     from hoi4_harness import play_session
 
@@ -215,10 +239,9 @@ def test_1282_the_countries_play_ai_allowed_are_kept_by_the_first_helper(tmp_pat
                                    run_root=tmp_path / "runs", out=lambda line: None, vanilla=True)
     session.prepare_playset()
     mod = user / "mod" / "llm_bridge"
-    assert ai_allowed.by_file(mod)[TARGETS] == {frozenset(TAGS)}      # as play-ai left it
-    for how in HOW:                             # the first helper of three, told or not
-        _install(mod, "SWE", channels, how, TAGS)
-        _every_file_allows(mod, TAGS)
+    _every_file_allows(mod, TAGS)                                 # as play-ai left it
+    _install(mod, "SWE", channels, how, TAGS)                     # the first helper of three
+    _every_file_allows(mod, TAGS)
 
 
 # --- the list is shared, the orders are not ------------------------------------------------------
@@ -251,6 +274,9 @@ def test_1282_an_order_acts_only_for_the_country_that_gave_it(tmp_path, channels
     kinds = {kind for kind, flag in re.findall(r"\bset_(\w+)_flag = (llmb_\w+)", effects)
              if flag in needs}
     assert kinds == {"country"}
+    # nor does any of them leave the country it runs on (no other scope is entered)
+    assert not re.search(r"\b(?:every|random)_\w+ = \{|\b(?:[A-Z][A-Z0-9]{2}|ROOT|PREV|FROM) = \{",
+                         effects)
     # SWE tells its AI to invade GER (with the strong weights on for the session): of the three
     # countries the one line allows, the entries are on for SWE alone
     flags = {"SWE": {"llmb_invade_GER"}, "GER": set(), "FIN": set()}
@@ -269,6 +295,7 @@ def test_1282_the_countries_named_are_read_over_all_the_files(tmp_path):
     folder = mod / ai_allowed.FOLDER
     ai_allowed.restrict(mod, ["GER", "SOV"], replace=True)
     assert ai_allowed.named(mod) == {"GER", "SOV"}
+    assert ai_allowed.by_file(mod) == _allowed_by_file(mod)        # the tests' own reader agrees
     # one file was written again without its lines (a live install's targets file): the others
     # still name the session's countries
     shutil.copyfile(COMMITTED / "common" / "ai_strategy" / TARGETS, folder / TARGETS)
@@ -302,6 +329,7 @@ class _Reached(BaseException):
 
 @pytest.mark.parametrize("told, expected", [(["GER", "FIN"], ["FIN", "GER", "SWE"]),
                                             (["SWE", "GER"], ["GER", "SWE"]),
+                                            (["SWE"], None),         # told of nobody else: adds itself
                                             ([], None)])
 def test_1282_a_helper_passes_the_session_s_countries_to_its_install(told, expected, tmp_path,
                                                                     monkeypatch):
