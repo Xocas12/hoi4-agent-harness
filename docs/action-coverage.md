@@ -305,7 +305,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| RD1 | Raids: create, launch, cancel, settings; nuclear strikes | `NRaids::NNet::CCreateRaidCommand`, `NRaids::NNet::CExecuteRaidCommand`, `NRaids::NNet::CCancelRaidCommand`, `NRaids::NNet::CRemoveRaidCommand`, `NRaids::NNet::CSetRaidAutoComplete`, `NRaids::NNet::CSetRaidAutoLaunchOption` (+8) | excluded | none | raid_priority steers | owned by the raids agent; owner: raids |
+| RD1 | Raids: create, launch, cancel, settings; nuclear strikes | `NRaids::NNet::CCreateRaidCommand`, `NRaids::NNet::CExecuteRaidCommand`, `NRaids::NNet::CCancelRaidCommand`, `NRaids::NNet::CRemoveRaidCommand`, `NRaids::NNet::CSetRaidAutoComplete`, `NRaids::NNet::CSetRaidAutoLaunchOption` (+8) | excluded | none | raid_priority steers | owned by the raids agent; owner: raids. Gaps kept by decision (12-31): CRemoveRaidCommand (execute 0x1bce360 only hides a raid report from one country, cosmetic) and CSetCountryRaidsPriorityCommand (0x11ec300 writes the save's raids.countries priority, use unclear) have no route |
 
 ## The command classes (a)
 

@@ -67,7 +67,7 @@ def test_1288_an_operation_is_aimed_at_another_state(tmp_path, index):  # noqa: 
     got, game = change(tmp_path, index, AIMED, operation=500, change="move", state=10)
     assert got.ok and "aimed at state 10" in got.text, got.text
     assert game.posted == [(MOVE, {"country": 1, "operation_type": 4713, "operation_id": 500,
-                                   "province": 101})]
+                                   "province": 102})]            # #1326: its most valuable one
     (tmp_path / "b").mkdir()
     got, game = change(tmp_path / "b", index, AIMED, deaf=True, operation=500, change="move", state=10)
     assert game.posted and not got.ok and got.pending and "aimed at state 8" in got.text

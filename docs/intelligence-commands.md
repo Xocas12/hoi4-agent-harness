@@ -74,6 +74,10 @@ follows those:
 | diplomatic pressure | the same, and not a member of a faction we fight | 0x19edd80 |
 | root out resistance | we control the state and resistance is active there | 0x19f0510 |
 
+The mission command itself (0x1ac6920) asks one thing more of every mission in a state: `target`
+must be the country that controls it (0x19e2260), our own for root out resistance. Without it the
+game answers "Invalid state target" (rig check P8R).
+
 Checked against real saves: of the 153 missions the game's own AI had running in three rig saves
 (1941, 1942, 1944), the reading allows 152. The other is a network in a state with no large city
 that is not a capital in that save; why it stands is not known. Not checked before posting, because the save does not write it: the 1%
@@ -91,7 +95,7 @@ reported as not assigned, and `crew_operation` tries again.
 | Checked in the save before posting | The game asks it too, at |
 | --- | --- |
 | the operation is one of the country's and may aim at the target (`allowed`, `visible`) | 0x1231870, 0xad39f0 |
-| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength` | 0xad3820 |
+| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength`; a network with no operative of ours on it counts as 0 | 0xad3820, 0x1268c40 |
 | enough operatives: at most one more than the country employs | 0xad3820 |
 | the tokens (`required_tokens`), and a target state with active resistance where the operation asks for one | the operation's file |
 | for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |
@@ -106,6 +110,15 @@ country: the command takes a plain province id and refuses only an operation tha
 started, so the state is checked here as for a new operation (its controller, active resistance
 where the operation asks for it). `auto_launch` is refused once it has started, `repeat` is not. The
 save has them as the operation's `target_provinces`, `auto_commence` and `repeat`.
+
+The operation keeps the province it is given and reads only its state from it (0x14a5aa0, 0x14a87f0,
+0x14a894d), so any province of the state aims it. The harness names the state's most valuable one the
+target holds, as the game's AI does: 19 of its 22 picks in the rig's saves are that one (#1326).
+
+A cipher is fully decrypted when its `amount` reaches 12000 plus 4250 for every point of
+`crypto_strength` its country's agency upgrades give (0x149ce10). Its `date` stays after the bonus is
+used, which halves the amount (#1334). An operative without a mission is put on counter-intelligence
+at home by the agency's update (0x10688c0), so that is what a save shows after `none` (#1339).
 `run_agency operations_priority` sets the save's `operations` `priority` (0 low, 1 normal, 2 high).
 
 **The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:
