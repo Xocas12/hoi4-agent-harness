@@ -33,7 +33,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "route": "production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -64,7 +64,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "route": "production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -81,7 +81,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "route": "production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_479_cmdchannel.py"
