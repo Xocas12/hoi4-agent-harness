@@ -48,7 +48,7 @@ def _fresh():
         getattr(projects_raids, name, set()).clear()
 
 
-def test_1322_plan_raid_names_the_province_under_the_states_air_base(tmp_path, index):
+def test_1322_plan_raid_names_the_province_under_the_states_air_base(tmp_path, index):  # noqa: F811
     game = Game(tmp_path)
     got = route(game, index)(order("plan_raid", type="nuclear_strike", target_province=21,
                                    air_wing=30))
@@ -74,7 +74,7 @@ def test_1322_without_the_map_files_the_plan_is_refused_not_guessed(tmp_path):
     assert "could not be read" in got.text
 
 
-def test_1322_a_raid_with_the_wrong_source_province_is_reported_stuck_with_cancel_and_replan(index):
+def test_1322_a_raid_with_the_wrong_source_province_is_reported_stuck_with_cancel_and_replan(index):  # noqa: F811
     text = _with_raid(make_save(rows={}), 549, 11)
     stuck = projects_raids.stuck_raids(text, index, "GER")
     assert stuck[549].startswith("for good: its source names province 11")
@@ -85,7 +85,7 @@ def test_1322_a_raid_with_the_wrong_source_province_is_reported_stuck_with_cance
     assert row["stuck"] == stuck[549]
 
 
-def test_1322_the_stuck_alert_is_said_once(index):
+def test_1322_the_stuck_alert_is_said_once(index):  # noqa: F811
     text = _with_raid(make_save(rows={}), 549, 11)
     first = projects_raids.stuck_alerts(text, index, "GER", "1942-07-01")
     assert [a.kind for a in first] == ["raid_stuck"]
@@ -93,13 +93,13 @@ def test_1322_the_stuck_alert_is_said_once(index):
     assert projects_raids.stuck_alerts(text, index, "GER", "1942-07-02") == []
 
 
-def test_1322_a_raid_whose_wing_already_sits_at_the_source_base_is_flagged(index):
+def test_1322_a_raid_whose_wing_already_sits_at_the_source_base_is_flagged(index):  # noqa: F811
     text = _with_raid(make_save(rows={}), 549, 12)      # wing 30 is at base 4, state 1
     stuck = projects_raids.stuck_raids(text, index, "GER")
     assert stuck[549].startswith("its wing 30 already sits at the source air base (state 1)")
 
 
-def test_1322_a_raid_assembling_longer_than_stuck_days_is_flagged(index):
+def test_1322_a_raid_assembling_longer_than_stuck_days_is_flagged(index):  # noqa: F811
     away = _with_raid(make_save(rows={}), 549, 21, wing=50)    # a wing not at the source base
     assert projects_raids.stuck_raids(away, index, "GER") == {}
     later = _with_raid(make_save(rows={}), 549, 21, wing=50,
@@ -108,7 +108,7 @@ def test_1322_a_raid_assembling_longer_than_stuck_days_is_flagged(index):
     assert stuck[549].startswith(f"assembling for {raid_plan.STUCK_DAYS + 1} days")
 
 
-def test_1322_a_raid_that_moved_on_is_not_flagged(index):
+def test_1322_a_raid_that_moved_on_is_not_flagged(index):  # noqa: F811
     text = make_save()
     assert projects_raids.stuck_raids(text, index, "GER") == {}
 
