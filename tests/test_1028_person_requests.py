@@ -182,7 +182,7 @@ def test_1028_static_layouts_post_nothing_without_unproven(tmp_path):
     game = Game()
     r = route(tmp_path, game, unproven=False)
     got = ask(r, "military_access", "accept")
-    assert not got.ok and "layout is not confirmed" in got.text and "own reasons" in got.text
+    assert not got.ok and "switched off in this setup" in got.text and "own reasons" in got.text
     r.retry()
     assert game.sent == [] and game.auto == {"military_access": True}
 

@@ -279,7 +279,7 @@ def test_1292_static_layouts_post_nothing_without_unproven(tmp_path):
     for name, args in (("recruit_scientist", {"scientist": 8}),
                        ("assign_scientist", {"facility": 3499, "scientist": 1})):
         got, game = _give(tmp_path, _save(LAND), name, unproven=False, **args)
-        assert not got.ok and "not confirmed" in got.text and game.asked == []
+        assert not got.ok and "switched off in this setup" in got.text and game.asked == []
 
 
 def test_1292_the_view_says_what_can_start_and_who_can_be_recruited():

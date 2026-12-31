@@ -198,7 +198,7 @@ def test_1020_refused_with_the_reason_and_nothing_posted(tmp_path, args, program
 def test_1020_a_static_layout_posts_nothing_without_unproven(tmp_path):
     route, game = _route(tmp_path, _save(), unproven=False)
     got = route(_order(project="sp_land_flamethrower_tank", scientist=1922))
-    assert not got.ok and "not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
     assert game.posted == []
 
 

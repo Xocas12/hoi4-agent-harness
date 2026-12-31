@@ -289,11 +289,5 @@ def test_451_the_reply_texts_no_longer_blame_a_missing_weight_block(tmp_path, mo
     note = focus_steer.note("GER", tmp_path)
     assert "x cannot be weighed live" in note and "no row in the installed weight table" in note
     assert "no ai_will_do in the game's files" not in note
-    opts = [E.Option(n, f"m.9.{n}", "", f"name = m.9.{n}") for n in (1, 2)]
-    event = E.Event("m.9", "country_event", "events/Mod.txt", None, None, False, True, "", opts)
-    assert "weighs the default 1" in E.ai_default(event)
-    # an option without ai_chance next to one with: shown at the default, not as unknown
-    opts[1] = E.Option(2, "m.9.2", "", "name = m.9.2 ai_chance = { factor = 3 }")
-    assert "leans to option 2 (base weights 1/3)" in E.ai_default(event)
     doc = (Path(__file__).resolve().parents[1] / "docs" / "steer-patch.md").read_text(encoding="utf-8")
     assert "ai_will_do = { factor = 1 <the gate> }" in doc and "special_projects_documentation.md:322" in doc

@@ -98,6 +98,7 @@ def test_1246_a_confirmed_command_does_not_confirm_this_request(tmp_path, index)
     lay = copy.deepcopy(LAY)
     for entry in (*lay["commands"].values(), lay["ai_modules"]["intelligence"]):
         entry["status"] = "confirmed"
+    lay["commands"][ACTION]["actions"]["transfert_spymaster"]["status"] = "static"
     got, game = ask(tmp_path, index, unproven=False, layouts=lay)
     assert not got.ok and "transfert_spymaster is not confirmed" in got.text and not game.posted
     with pytest.raises(ValueError, match="transfert_spymaster is static, not confirmed"):
@@ -136,6 +137,21 @@ def test_1246_the_request_is_offered_by_its_own_status(tmp_path, monkeypatch, un
     assert (not wrong) is offered
     if not offered:
         assert "not confirmed" in wrong[0]
+
+
+def test_1227_a_request_the_rig_saw_is_posted_and_opens_no_other(tmp_path, index):  # noqa: F811
+    """The shipped layouts: the command stays static for the desk's own eight requests."""
+    assert LAY["commands"][ACTION]["status"] == "static"
+    got, game = ask(tmp_path, index, unproven=False)
+    assert got.ok and "ITA gave you the seat" in got.text and len(game.posted) == 1
+    for action in ("docking_rights", "offer_join_faction", "transfer_cryptology"):
+        with pytest.raises(ValueError, match="static, not confirmed"):
+            cmdchannel.recipe_for(ACTION, action=action, actor=5, target=7)
+    lay = copy.deepcopy(LAY)
+    lay["commands"][ACTION]["status"] = "unsafe"
+    (tmp_path / "b").mkdir()
+    got, game = ask(tmp_path / "b", index, unproven=False, layouts=lay)
+    assert not got.ok and not game.posted
 
 
 def test_1246_the_recipe_carries_the_id_and_never_zero():

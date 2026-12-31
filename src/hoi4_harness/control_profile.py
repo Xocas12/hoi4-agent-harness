@@ -138,7 +138,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                 "the lines and may not hold a minimum",
         COMMAND: "as decide, and the lines themselves are edited by the game's own command (DLL)"},
        {STEER: ("production_target", "steer_production", "steer_market"),
-        DECIDE: ("add_production_line",)},
+        DECIDE: ("add_production_line",),
+        COMMAND: ("set_line_factories", "move_line", "close_line")},
        desk="production", route=("production",)),
     _D("construction", "construction", (AI, STEER, DECIDE), {
         AI: "the game's AI builds",
@@ -290,6 +291,7 @@ DECIDE_KINDS = {"focus": "focus", "events": "events", "diplomacy": "diplomacy",
 #: --command-route words -> (domain, option): "unproven", "unpaired" or None
 ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "production": ("production", None),
+    "production-unproven": ("production", "unproven"),
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
@@ -301,7 +303,7 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
     "research": ("research", None), "research-unproven": ("research", "unproven"),
     "intelligence": ("intelligence", None),
-    "intelligence-unproven": ("intelligence", "unproven"),
+    "intelligence-unproven": ("intelligence", None),
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
     "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
@@ -309,8 +311,15 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "air", "navy", "templates", "trade")
+UNPROVEN = ("production", "events", "diplomacy", "focus", "doctrines", "projects", "research",
+            "air", "navy", "templates", "trade")
+#: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
+#: changes nothing their confirmed layouts need). raids: launch and the raid AI hold passed live
+#: (#1218).
+PROVEN = ("raids",)
+#: Domains that were UNPROVEN until a rig run confirmed them: ``unproven=<domain>`` in a profile
+#: written before that is read and changes nothing.
+CONFIRMED = ("intelligence",)
 #: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
 AI_FILTER_DOMAINS = ("air", "navy")
 
@@ -589,7 +598,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
-    bad = unproven_set - set(UNPROVEN)
+    unproven_set -= set(CONFIRMED)
+    bad = unproven_set - set(UNPROVEN) - set(PROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     try:
