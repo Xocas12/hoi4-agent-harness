@@ -2473,11 +2473,13 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`tech_view.py` (`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines`",
+   "where": "(`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines`; view `doctrines` (`doctrine_view.py`, #1318): each folder's grand doctrines and each track's sub-doctrines the screen lists (visible tag and DLC tests applied), with experience cost, effects in words, milestones and mastery rewards with the mastery each needs, held ones with their mastery; cost reductions not applied",
    "tests": [
     "tests/test_448_own_screens.py::test_448_tech_bonuses_and_researched_per_folder",
     "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
-    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so",
+    "tests/test_1318_doctrine_look.py::test_1318_the_screen_lists_grand_and_sub_doctrines_with_cost_effects_and_held",
+    "tests/test_1318_doctrine_look.py::test_1318_a_folder_has_milestones_and_each_track_its_rewards_with_mastery"
    ],
    "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
