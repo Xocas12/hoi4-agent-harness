@@ -905,6 +905,69 @@ def strategies(index, tag, plan, refused):
     return {strategy_file(tag): "\n".join(out)}
 
 
+#: The ship roles' lines are named by hull in a save.
+_ROLE_HULLS = {"screen_ship": ("ship_hull_light",), "capital_ship": ("ship_hull_heavy", "ship_hull_cruiser"),
+               "submarine": ("ship_hull_submarine",), "carrier": ("ship_hull_carrier",)}
+
+
+@hooks.government
+def dead_targets(ctx):
+    """A standing production_target the save shows with no factory working on it (#1349): the
+    order was delivered, so only the save tells that it did nothing."""
+    industry = save.from_context(ctx)
+    if industry is None or industry.production is None:
+        return []
+    from . import savescan
+
+    held = savescan.of(ctx).country(ctx.tag.upper(), "variables") or {}
+    lines = []
+    for kind, body in industry.production:
+        if kind not in ("military_lines", "naval_lines"):
+            continue
+        ref = save.ref(save.get(body, "equipment_variant_index"))
+        lines.append((industry.designs.get(ref, ("?",))[0], int(save.num(save.get(body, "active_factories"))),
+                      int(save.num(save.get(body, "requested_factories")))))
+    starved, missing = [], []
+    for key, value in held.items():
+        if not key.startswith("llmb_pt_") or save.num(value) < 1:
+            continue
+        ident = key[len("llmb_pt_"):]
+        try:
+            if target_id(ident, ctx.index)[0] != ident:
+                continue
+        except hooks.OrderError:
+            continue                        # a construction target's variable: a building
+        mine = [row for row in lines if _line_of(row[0], ident, ctx.index)]
+        if any(active for _n, active, _r in mine):
+            continue
+        if mine:
+            starved.append(f"{ident} {save.num(value):g} (its line has 0 of "
+                           f"{sum(r for _n, _a, r in mine)} factories)")
+        else:
+            missing.append(f"{ident} {save.num(value):g}")
+    why = []
+    if starved:
+        why.append(f"{', '.join(starved)}: the game fills lines from the top of the production screen "
+                   "and the lines above took every factory")
+    if missing:
+        why.append(f"{', '.join(missing)}: there is no line for it (the game opens one once you have "
+                   "a design and a factory for it)")
+    if not why:
+        return []
+    return [f"- production_target with NO EFFECT in the {industry.date} save: " + "; ".join(why)
+            + ". No order of yours moves a line or takes factories off one, so a higher target will "
+              "not help"]
+
+
+def _line_of(design: str, ident: str, index) -> bool:
+    if design.startswith(_ROLE_HULLS.get(ident, (ident,))):
+        return True
+    try:
+        return target_id(design, index)[0] == ident
+    except hooks.OrderError:
+        return False
+
+
 @hooks.government
 def industry_line(ctx):
     industry = save.from_context(ctx)
