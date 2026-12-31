@@ -17,6 +17,7 @@ control() {
   grep -E "^(FAILED|ERROR) " /tmp/control.txt | sed -E 's/ - .*//' | cut -c1-220
   if [ $rc -eq 0 ] || ! grep -E "^(FAILED|ERROR) " /tmp/control.txt | grep -q "$2"; then
     wrong=$((wrong + 1)); echo "   NOT AS EXPECTED: wanted a failure of $2"
+    grep -E "^E  " /tmp/control.txt | cut -c1-300 | head -6
   fi
 }
 control mut_one_read the_display_pipe_is_read_to_the_end_of_its_line
@@ -26,7 +27,7 @@ control mut_error_without_the_server a_display_that_takes_no_connection_is_an_er
 control mut_hand_over_without_the_wait a_display_that_takes_no_connection_is_an_error
 control mut_sleep_second starts_late
 control mut_named_only until_it_answers
-control mut_no_wake openbox
+control mut_no_wake starts_late
 control mut_fixed_ticks a_state_that_comes_late
 control mut_one_bare_assert no_check_of_the_panel_script
 echo "END negative controls: $wrong not as expected"

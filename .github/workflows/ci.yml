@@ -42,12 +42,16 @@ jobs:
       - name: the negative controls
         run: xvfb-run -a sh ab/controls.sh
       - name: openbox held back on purpose, main's fixture and the fixed one
+        if: ${{ !cancelled() }}
         run: |
           cp tests/test_471_platform_overlay.py /tmp/new.py
           xvfb-run -a sh ab/ab.sh ab/main_test_471.py /tmp/new.py 3 0 1.0 1.5 2.0 3.0 60
       - name: the whole file as the suite runs it, 20 times
+        if: ${{ !cancelled() }}
         run: xvfb-run -a sh ab/whole.sh 20 0 tests/test_471_platform_overlay.py
       - name: the whole file with the runner kept busy, the fixed file
+        if: ${{ !cancelled() }}
         run: xvfb-run -a sh ab/whole.sh 4 8 tests/test_471_platform_overlay.py
       - name: the whole file with the runner kept busy, main's file
+        if: ${{ !cancelled() }}
         run: xvfb-run -a sh ab/whole.sh 3 8 ab/main_test_471.py || echo "main's file failed with the runner kept busy"
