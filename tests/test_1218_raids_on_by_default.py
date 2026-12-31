@@ -51,7 +51,6 @@ def test_1218_a_default_game_offers_and_posts_plan_launch_and_cancel(tmp_path, m
     from types import SimpleNamespace
 
     import test_1023_raid_orders as T
-
     from hoi4_harness import cli, deskcmd, live_routes, projects_raids
     Delivery = T.Delivery
 
