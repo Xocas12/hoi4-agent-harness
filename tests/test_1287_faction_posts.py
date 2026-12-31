@@ -182,12 +182,13 @@ def test_1287_a_real_save_names_the_posts():
 
 
 def test_1227_what_the_rig_runs_showed_is_offered_and_nothing_else(tmp_path, index):  # noqa: F811
-    """P8R: a post taken, the seat and the operations post asked of an ally. Not the advisors, and
-    not the other two posts' requests."""
+    """P8R: a post taken, the seat and the operations post asked of an ally. P8ADV: a post left.
+    Not the advisors, and not the other two posts' requests."""
     game = Faction(tmp_path, upgrades=THREE, posts=[("", "", "")] * 4)
     r = route(game, index, unproven=False)
     assert r.master_orders() == ("become_spy_master", "ask_for_spy_master", "take_faction_post",
-                                 "ask_for_faction_post", "operations_priority")
+                                 "ask_for_faction_post", "operations_priority",
+                                 "leave_faction_post")
     assert r.change_orders() == ("move", "auto_launch", "repeat")
     for post, seen in (("operations", True), ("cryptology", False), ("counter_intelligence", False)):
         assert r._asks(spy_plan.POST_REQUESTS[post]) is seen

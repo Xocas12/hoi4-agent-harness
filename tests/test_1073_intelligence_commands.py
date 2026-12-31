@@ -51,7 +51,7 @@ def _image():
 
 
 #: Laid out, and not run in a game.
-STATIC = {"CIntelligenceAgencyUpgradeCommand", "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"}
+STATIC = {"CIntelligenceAgencyUpgradeCommand"}
 
 
 SPY_MASTER = "CBecomeSpyMasterCommand"

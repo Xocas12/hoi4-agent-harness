@@ -1038,14 +1038,14 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command)",
+   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, leave_faction_post (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
     "tests/test_1287_faction_posts.py",
     "tests/test_1300_post_advisors.py"
    ],
    "key": "take_faction_post",
-   "note": "taking the operations post and asking an ally for it (P8R); the advisor orders and the requests for the other two posts wait for their own layouts (#1287, #1300)"
+   "note": "taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV); naming an advisor and the requests for the other two posts wait for their own layouts (#1287, #1300)"
   },
   {
    "id": "D34",

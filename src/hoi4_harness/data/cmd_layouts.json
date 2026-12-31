@@ -2214,9 +2214,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: takes the advisor out of one of the faction's intelligence posts; the holder keeps the post",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1300). Validity check 0x1c434a0: a country, its faction, a valid post; it does not ask whose post it is, so the harness does. The factory's default post is 2."
+      "effect": "gives up one of the faction's intelligence posts, with the advisor in it",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1300). Validity check 0x1c434a0: a country, its faction, a valid post; it does not ask whose post it is, so the harness does. The factory's default post is 2. Rig run P8ADV of 2026-12-31 (scripts/spy_live_check.py --plan advisor, ENG, after P8R in the same game): ENG held the cryptology post with ENG_alan_turing on 1942.4.4.12; in the save of 4.4.17 the post has no owner, no advisor and no date, operative slots went from 10 to 9 and faction initiative stayed at 0.46. Not run for the spy master's seat (post 0), so that is refused."
     },
     "CSetCountryOperationsPriorityCommand": {
       "mode": "factory",

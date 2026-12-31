@@ -572,12 +572,15 @@ def rest(s: Session) -> None:
 
 
 def advisor(s: Session) -> None:
-    """V1B_1942-01-12.hoi4, alone or after ``rest`` in the same game: ENG's cryptology post (#1300)."""
+    """V1B_1942-01-12.hoi4, alone or after ``again`` in the same game: ENG's cryptology post (#1300)."""
     e = "ENG"
-    # Turing out of the cryptology post and back; the second needs a DLL with the lookup
-    s.step("post_advisor_out", e, simple(
-        s, e, "run_agency", lambda x: x.w.posts[1].owner == e and not x.w.posts[1].advisor,
-        action="remove_post_advisor", post="cryptology"))
+    # P8ADV: leaving gives up the post, so it is taken again (1 initiative) before Turing goes in
+    s.step("post_left", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner != e,
+        action="leave_faction_post", post="cryptology"))
+    s.step("post_taken_again", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner == e,
+        action="take_faction_post", post="cryptology"))
     s.step("post_advisor_in", e, simple(
         s, e, "run_agency", lambda x: x.w.posts[1].advisor == "ENG_alan_turing",
         action="appoint_post_advisor", post="cryptology", advisor="eng_alan_turing"))

@@ -515,9 +515,22 @@ def post_advisors(w: World, index) -> dict[str, Advisor]:
     return {k: a for k, a in w.advisors.items() if a.name not in busy and fit & set(a.traits)}
 
 
-def _post_advisor(puts: bool, name: str, args: dict, w: World, index) -> tuple[str, dict]:
-    """#1300: an advisor put in a post we hold, or taken out of it. The commands ask neither whose
-    post it is (removing) nor who the advisor is, so both are asked here."""
+def _leave_post(name: str, w: World) -> tuple[str, dict]:
+    """#1300: the post itself is given up, not only its advisor (P8ADV). The command does not ask
+    whose post it is. What it does to the spy master's seat no run has shown, so not that one."""
+    if name not in POSTS:
+        raise Refused(f"post is one of {', '.join(POSTS)}, not {name!r}")
+    at = POSTS[name]
+    if not w.faction or at >= len(w.posts):
+        raise Refused("you are in no faction" if not w.faction else f"your faction has no {name} post")
+    if w.posts[at].owner != w.tag:
+        raise Refused(f"{w.posts[at].owner or 'nobody'} holds your faction's {name} post, not you")
+    return "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand", {"post": at}
+
+
+def _post_advisor(name: str, args: dict, w: World, index) -> tuple[str, dict]:
+    """#1300: an advisor put in a post we hold. The command does not ask who the advisor is, so
+    that is asked here."""
     if name not in SEATS:
         raise Refused(f"post is one of {', '.join(SEATS)}, not {name!r}")
     at = SEATS[name]
@@ -527,10 +540,6 @@ def _post_advisor(puts: bool, name: str, args: dict, w: World, index) -> tuple[s
     if post.owner != w.tag:
         raise Refused(f"{post.owner or 'nobody'} holds your faction's {name} post: "
                       "only its holder names its advisor")
-    if not puts:
-        if not post.advisor:
-            raise Refused(f"no advisor is in the {name} post")
-        return "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand", {"post": at}
     asked = str(args.get("advisor") or "")
     one = w.advisors.get(asked) or next((a for a in w.advisors.values() if a.name == asked), None)
     free = post_advisors(w, index)
@@ -584,9 +593,10 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
         return "CDiplomaticActionCommand", {"action": HANDOVER, "to": w.spy_master}
     if action in ("take_faction_post", "ask_for_faction_post"):
         return _post(action == "ask_for_faction_post", str(args.get("post") or ""), w, index)
-    if action in ("appoint_post_advisor", "remove_post_advisor"):
-        return _post_advisor(action == "appoint_post_advisor", str(args.get("post") or ""), args, w,
-                             index)
+    if action == "leave_faction_post":
+        return _leave_post(str(args.get("post") or ""), w)
+    if action == "appoint_post_advisor":
+        return _post_advisor(str(args.get("post") or ""), args, w, index)
     if action == "operations_priority":
         want = str(args.get("priority") or "")
         if want not in PRIORITIES:
@@ -847,12 +857,18 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             return action == "ask_for_faction_post" and listed and (
                 POST_REQUESTS[name] not in before.asked), says + (
                 "; your request is listed as made, and no answer shows" if listed else "")
-        if action in ("appoint_post_advisor", "remove_post_advisor"):
+        if action == "leave_faction_post":
+            at = POSTS[str(args.get("post"))]
+            now = after.posts[at] if at < len(after.posts) else Post()
+            return now.owner != after.tag, (
+                f"your faction's {args.get('post')} post is held by {now.owner or 'nobody'}; you have "
+                f"{after.slots} operative slots (it was {before.slots})")
+        if action == "appoint_post_advisor":
             at = SEATS[str(args.get("post"))]
             now = after.posts[at] if at < len(after.posts) else Post()
             was, asked = before.posts[at].advisor, str(args.get("advisor"))
             named = before.advisors.get(asked)
-            want = "" if action == "remove_post_advisor" else named.name if named else asked
+            want = named.name if named else asked
             ok = now.owner == after.tag and now.advisor == want
             return ok, (f"your faction's {args.get('post')} post is held by {now.owner or 'nobody'} "
                         + (f"with {now.advisor}" if now.advisor else "with no advisor")

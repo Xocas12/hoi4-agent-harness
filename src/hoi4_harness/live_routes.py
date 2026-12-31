@@ -144,7 +144,7 @@ _CLOSED: dict[str, dict[str, dict[str, str]]] = {
         "ask_for_faction_post": "these requests are not confirmed for this game build",
         "operations_priority": "its command is not confirmed for this game build",
         "appoint_post_advisor": "its command is not confirmed for this game build",
-        "remove_post_advisor": "its command is not confirmed for this game build"}},
+        "leave_faction_post": "its command is not confirmed for this game build"}},
     "change_operation": {"change": {
         change: "its command is not confirmed for this game build"
         for change in ("move", "auto_launch", "repeat")}}}

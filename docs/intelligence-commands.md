@@ -6,9 +6,9 @@ inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as 
 Read from the disassembly and checked against the image by `cmdmap.check_layouts`. A layout is
 `confirmed` in `cmd_layouts.json` when a rig run (`scripts/spy_live_check.py`) posted it and a later
 save shows the effect; its `evidence` names the run, the save's date and the field. The runs: P8b
-(2026-12-30, become spy master), P8 and P8R (2026-12-31, the rest).
+(2026-12-30, become spy master), P8, P8R and P8ADV (2026-12-31, the rest).
 
-Still `static`, and so not posted: the immediate upgrade, an advisor put in or taken out of a
+Still `static`, and so not posted: the immediate upgrade, an advisor put in a
 faction post, and the requests for the cryptology and counter-intelligence posts. Mended after P8R
 and not seen live yet: root out resistance (#1367). Never run live: an operation that asks for a
 token, and the rescue of a captive; they go by the same commands as the operations that did run.
@@ -59,7 +59,7 @@ At `intelligence=command` (the commander profile's default) with the command DLL
 | `change_operation` move, auto_launch, repeat | `CSetOperationTargetCommand`, `CSetOperationAutoCommenceCommand`, `CSetOperationAutoRepeatCommand` |
 | `run_agency` operations_priority | `CSetCountryOperationsPriorityCommand` |
 | `run_agency` take_faction_post, ask_for_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `CDiplomaticActionCommand` |
-| `run_agency` appoint_post_advisor, remove_post_advisor | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
+| `run_agency` appoint_post_advisor, leave_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -216,9 +216,11 @@ country asked is not run by a person.
 ### Its advisor (#1300)
 
 `appoint_post_advisor` puts one of our advisors in a post we hold (the spy master's included), in
-place of the one there, and costs nothing; `remove_post_advisor` takes one out and keeps the post.
-Neither command asks who the advisor is, and removing does not ask whose post it is, so the harness
-asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
+place of the one there, and costs nothing. `leave_faction_post` posts the "remove advisor" command,
+which gives up the post itself (P8ADV: no owner, no advisor and no date afterwards, one operative slot
+less, no initiative back); the game has shown no way to empty a post and keep it. It does not ask
+whose post it is, so the harness does, and it is not offered for the spy master's seat, where no run
+has shown it. The first command does not ask who the advisor is, so the harness asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
 `NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT`, not hired and in no post. The save lists the
 hired in `characters.appointed_advisors` and those in a post in the faction's `upgrades.slots`; one
 in a post takes no hire slot, as `politics_live` counts them (#1238).
