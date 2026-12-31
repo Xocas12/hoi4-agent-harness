@@ -933,7 +933,11 @@ class DoctrineRoute(_Route):
 # --- raids (#1023) ----------------------------------------------------------------------------
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
-RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+#: #1290: the risk dial and the auto-launch toggle of a planned raid
+RAID_RISK, RAID_AUTO = "CSetRaidRiskLevelCommand", "CSetRaidAutoLaunchOption"
+RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
+#: order -> the layout it posts, for the orders whose layout is not one of RaidRoute.needed
+RAID_SETTERS = {"set_raid_risk": RAID_RISK, "set_raid_auto_launch": RAID_AUTO}
 
 
 def odds_text(got) -> str:
@@ -1023,6 +1027,12 @@ class RaidRoute(_Route):
 
         return S.cached(self.index, "raid_air_units", raid_plan.air_units) if self.index is not None else {}
 
+    def offers(self, kind: str) -> bool:
+        """#1248, #1290: a setter is offered only when its own layout can post as well."""
+        if kind in RAID_SETTERS:
+            return self.usable() and self._usable(RAID_SETTERS[kind])
+        return self.usable()
+
     def __call__(self, order: dict, rule: str | None = None):
         from . import raid_plan
         from .baked import Delivered
@@ -1052,6 +1062,18 @@ class RaidRoute(_Route):
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                                country=self._index(self.tag), **values)
                 raid = None
+            elif name in RAID_SETTERS:
+                if name == "set_raid_risk":
+                    raid, value = raid_plan.set_risk(args, world)
+                    field, said = "risk_level", f"risk {raid_plan.RISK_LEVELS[value]}"
+                else:
+                    raid, value = raid_plan.set_auto_launch(args, world)
+                    field, said = "auto_launch", f"auto-launch {'on' if value else 'off'}"
+                command = RAID_SETTERS[name]
+                what = f"raid {raid.id} ({raid.type} on {raid.target}) to {said}"
+                recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                               raid_type=raid_plan.RAID_TYPE, raid_id=raid.id,
+                                               **{field: value})
             else:
                 raid = (raid_plan.launch(args, world, self._types(), self.index) if name == "launch_raid"
                         else raid_plan.cancel(args, world))
