@@ -337,6 +337,19 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
     w = s.world()
     why: list[str] = []
     out: dict = {}
+    missed: dict[int, str] = {}
+
+    def base_prov(base):
+        """The province of an air base's building (raid_plan.base_province, #1325), or None with
+        the reason kept for the SETUP message."""
+        state = (w.bases.get(base) or {}).get("state")
+        if not state:
+            missed[base] = f"air base {base} has no state in the save"
+            return None
+        prov, reason = raid_plan.base_province(index, state, "air_base")
+        if prov is None:
+            missed[base] = reason
+        return prov
     far = sorted(w.task_forces.values(), key=lambda t: (t.location == t.home, t.id))
     patrolling = [t for t in w.task_forces.values() if t.mission == 1 and t.regions]
     out["tf_far"] = far[0].id if far else None
@@ -370,8 +383,7 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
         bases = [b for b in sorted(w.usable_bases) if b != x.base and b in w.bases]
 
         def spot(base):
-            state = (w.bases.get(base) or {}).get("state")
-            prov = raid_plan.state_province(index, state) if state else None
+            prov = base_prov(base)
             return (where or {}).get(prov) if prov else None
         here = spot(x.base)
         if bases and here:
@@ -382,20 +394,21 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
             if spot(far):
                 out["rebase"] = (x.id, x.base, far)
     if out["rebase"] is None:
-        why.append("no second wing with another usable base")
+        why.append("no second wing with another usable base"
+                   + (f" ({'; '.join(sorted(set(missed.values())))})" if missed else ""))
     prov_region, _names, _sea = an.region_map(index)
     out["air"] = None
     for x in rest[1:]:
         if x.allowed and not x.allowed & 1:
             continue
-        state = (w.bases.get(x.base) or {}).get("state")
-        prov = raid_plan.state_province(index, state) if state else None
+        prov = base_prov(x.base)
         rid = prov_region.get(prov) if prov else None
         if rid:
             out["air"] = (x.id, rid)
             break
     if out["air"] is None:
-        why.append("no third wing that flies air superiority over a known home region")
+        why.append("no third wing that flies air superiority over a known home region"
+                   + (f" ({'; '.join(sorted(set(missed.values())))})" if missed else ""))
     checks = []
     if out["home"]:
         checks.append(lambda: anc.plan_fleet({"action": "home_base", "task_force": out["tf_far"],
