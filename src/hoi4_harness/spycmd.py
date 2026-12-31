@@ -243,7 +243,7 @@ class SpyRoute(_Route):
         if name == "set_operative_mission":
             command, values, who = spy_plan.mission(args, world, self.index, self._index)
             return command, values, f"{args.get('mission')}: {', '.join(o.name for o in who)}"
-        command, values = spy_plan.cipher(args, world, self._index)
+        command, values = spy_plan.cipher(args, world, self._index, self.index)
         return command, values, f"{args.get('action') or 'start'} {args.get('target')}"
 
     def _recipe(self, command: str, values: dict):
