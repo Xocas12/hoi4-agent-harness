@@ -162,12 +162,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
         DECIDE: "you also pick prototype options, design equipment and take MIO traits",
-        COMMAND: "as decide, and you start a special project yourself, in the facility and with "
-                 "the scientist you pick (start_special_project, the projects screen's own "
-                 "command through the DLL)"},
+        COMMAND: "as decide, and you work the projects screen yourself: recruit, assign and remove "
+                 "scientists, start and cancel projects, dismantle a facility (the screen's own "
+                 "commands through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
-        COMMAND: ("start_special_project",)},
+        COMMAND: ("start_special_project", "assign_scientist", "remove_scientist",
+                  "cancel_special_project", "recruit_scientist", "dismantle_facility")},
        desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",
@@ -211,10 +212,12 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
                "launches them",
         COMMAND: "as steer, and you plan, launch and cancel raids and nuclear strikes yourself "
-                 "(plan_raid, launch_raid, cancel_raid), posted as the raids screen's own "
+                 "(plan_raid, launch_raid, cancel_raid; set_raid_risk and "
+                 "set_raid_auto_launch on a planned raid), posted as the raids screen's own "
                  "commands (DLL) at the screen's costs; the AI's raid planner still runs beside "
                  "you"},
-       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid")},
+       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid",
+                                             "set_raid_risk", "set_raid_auto_launch")},
        route=("raids",)),
     _D("fronts", "battle plans and front allocation", (AI, STEER), {
         AI: "the game's AI draws the plans and moves the armies",

@@ -28,10 +28,10 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Area | Rows | Exact | Costlier | Steer | None | Excluded |
 |---|---|---|---|---|---|---|
 | Production | 13 | 6 | 2 | 0 | 5 | 0 |
-| Construction | 7 | 2 | 0 | 0 | 5 | 0 |
+| Construction | 7 | 3 | 0 | 0 | 4 | 0 |
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
-| Politics | 11 | 4 | 0 | 2 | 5 | 0 |
+| Politics | 11 | 5 | 0 | 2 | 4 | 0 |
 | Diplomacy and factions | 34 | 11 | 0 | 16 | 7 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
@@ -41,12 +41,12 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Air | 10 | 0 | 0 | 1 | 9 | 0 |
 | Intelligence | 8 | 8 | 0 | 0 | 0 | 0 |
 | Supply | 4 | 0 | 0 | 1 | 3 | 0 |
-| Special projects and MIOs | 9 | 3 | 0 | 1 | 5 | 0 |
+| Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **157** | **50** | **3** | **37** | **66** | **1** |
+| **All** | **157** | **54** | **3** | **37** | **62** | **1** |
 
-Of the exact rows, 26 are proven live, 22 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 26 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -91,7 +91,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | C4 | Upgrade a railway level | `CChangeRailwayConstructionLeveLCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CChangeRailwayConstructionLeveLCommand |
 | C5 | Cancel or remove queued construction | `CRemoveConstructionCommand`, `CRemoveAllConstructionCommand` | none | none | - | NOT_FAITHFUL 'edit queued construction' |
 | C6 | Remove a building level, replace a building, convert a factory | `CRemoveBuildingLevelCommand`, `CReplaceBuildingCommand`, `CConvertFactoryCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CRemoveBuildingLevelCommand |
-| C7 | Dismantle a special project facility, or stop dismantling | `CDismantleFacilityCommand`, `CAbortDismantleFacilityCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismantleFacilityCommand |
+| C7 | Dismantle a special project facility, or stop dismantling | `CDismantleFacilityCommand`, `CAbortDismantleFacilityCommand` | exact | static | projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295) | 100 days; abort stops it; rig run pending |
 
 ## Research and doctrines
 
@@ -130,7 +130,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | G7 | Release a country as a puppet or free nation | `CReleaseCountryCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CReleaseCountryCommand |
 | G8 | Reinstate a government in exile | `CReinstateExileCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CReinstateExileCommand |
 | G9 | Promote a character to leader, give or retire a role | `CPromoteToCountryLeaderCommand`, `CAddAdvisorRoleToCharacterCommand`, `CRetireCharacterCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CPromoteToCountryLeaderCommand |
-| G10 | Recruit a scientist (political power) | `CRecruitScientistCommand` | none | none | - | ai_strategy recruit_scientist exists but no harness order uses it |
+| G10 | Recruit a scientist (political power) | `CRecruitScientistCommand` | exact | static | projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (unproven=projects, #1292) | at the screen's price; refused when the country cannot pay; rig run pending |
 | G11 | Ask a subject for expeditionary forces, or for manpower | `CRequestExpeditionariesCommand`, `CAmendForeignManpowerActionCommand`, `NFactions::CUseFactionMemberManpower` | steer | offline | diplomacy_steer request_expeditionary_forces, request_foreign_manpower | - |
 
 ## Diplomacy and factions
@@ -283,8 +283,8 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
 | X1 | Start a special project in a facility | `CStartProjectCommand` | exact | static | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers | owner priority 1; rig run pending |
-| X2 | Attach or remove a scientist | `CAttachScientistCommand`, `CUnattachScientistCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand |
-| X3 | Stop a special project | `CStopProjectCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand |
+| X2 | Attach or remove a scientist | `CAttachScientistCommand`, `CUnattachScientistCommand` | exact | static | projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (unproven=projects, #1292) | the lead scientist; the supporting ones of a faction have no order; rig run pending |
+| X3 | Stop a special project | `CStopProjectCommand` | exact | static | projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (unproven=projects, #1292) | 10 days until the facility is free; rig run pending |
 | X4 | Pick a prototype reward option | `CPrototypeRewardOptionCommand` | exact | offline | prefer_prototype_option: the reward can only come with the picked option when the game rolls it | not verified in a game |
 | X5 | Take an MIO trait, queue traits | `CUnlockIndustrialOrganisationTrait`, `CAddIndustrialOrgTraitToQueueCommand`, `CMoveIndustrialOrgTraitInQueueCommand`, `CRemoveIndustrialOrgTraitFromQueueCommand`, `CSetIndustrialOrgTraitsInQueueCommand` | exact | live | unlock_mio_trait, prefer_mio_trait: spends the MIO's own points | - |
 | X6 | Attach an MIO policy | `CAttachPolicyToIndustrialOrgCommand` | steer | live | attach_mio_policy (the AI attaches it) | - |

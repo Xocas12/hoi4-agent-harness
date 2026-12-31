@@ -121,6 +121,10 @@ INSTEAD = {
 FOCUS_ORDER = "set_focus_path"
 #: Which option the game's AI takes in an event window, by event (event_steer.py).
 EVENT_ORDER = "answer_events"
+#: Orders that press something on a screen, and how long a refused one is not sent again while the
+#: screen still does not offer it (#1296).
+PRESS_ORDERS = ("press", "take_decision", "click_gui_button")
+REFUSAL_HELD_DAYS = 30
 MAX_EVERY_WEEKS = 52
 #: Senders whose volunteers the AI country sees every week, besides the person and itself.
 VOLUNTEER_SENDERS = ("GER", "SOV", "ENG", "FRA", "ITA", "JAP", "USA")
@@ -375,6 +379,9 @@ class Delivered:
         return self.channel == "live"
 
 
+#: The orders that only steer a MIO's next trait point (mio.py): an ack is not the trait taken.
+MIO_TRAIT_ORDERS = ("unlock_mio_trait", "prefer_mio_trait")
+
 #: Seconds Delivery.deliver waits for the ack when the channel is ready and the queue empty
 #: (#349: the responder's apply must not hold the plan lock for the 30 s an ack may take).
 QUICK_ACK_S = 3.0
@@ -407,6 +414,10 @@ class Delivery:
         self.history: list[dict] = []
         self.index = index
         self.quick_s = quick_s
+        #: ``() -> game.log's path``, set by the responder: names a refused press's condition.
+        self.game_log_of = None
+        #: (item, target) -> (words, game date) of a press the game refused (#1296).
+        self._refused_press: dict[tuple[str, str], tuple] = {}
         self.listeners: list = []
         #: ``(listener, seconds, order name)`` of the settle listeners that held the drainer (#929)
         self.slow_listeners: list = []
@@ -488,6 +499,8 @@ class Delivery:
             why = f"{name} has no live route: {found.reason}"
             return self._done(order, self._plan(name, why), why)
         args = (order or {}).get("arguments") or {}
+        if name in PRESS_ORDERS and (same := self._unchanged_refusal(name, args)) is not None:
+            return self._done(order, same, same.text)
         if name == EVENT_ORDER and isinstance(args.get("events"), dict):
             return self._deliver_events(order, rule)
         if name == "production_target":
@@ -495,6 +508,15 @@ class Delivery:
             from .production import family_refusal
 
             refused = family_refusal(args.get("equipment"), self.index)
+            if refused is not None:
+                return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
+                                  refused)
+        if name in MIO_TRAIT_ORDERS:
+            # #1285: a trait the last save shows out of reach is refused before it is posted,
+            # naming what is missing (the game's guard would ack ok=2 and say nothing)
+            from .mio import trait_refusal
+
+            refused = trait_refusal(self.tag, args, self.index)
             if refused is not None:
                 return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
                                   refused)
@@ -609,10 +631,19 @@ class Delivery:
                     from . import focus_steer
 
                     extra = focus_steer.note(self.tag, getattr(self.session, "run_dir", None))
+                if name in MIO_TRAIT_ORDERS and not ((order or {}).get("arguments") or {}).get("clear"):
+                    # #1285: the ack is the flag set, not the trait taken
+                    return Delivered("live", True, text=(
+                        f"{name} set live (ack after {result.wall_s:.1f} s): the MIO's next trait "
+                        "point goes to it. It is NOT taken yet; the status line says when a save "
+                        "shows it not applied, and why")), "", True
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours}){extra}"), "", True
             if result.ok == 2 and name == "queue_province_building":
                 out, why = self._province_refused(order)
+                return out, why, True
+            if result.ok == 2 and name in PRESS_ORDERS:
+                out, why = self._press_refused(name, order)
                 return out, why, True
             why = ("the game's guard said no (political power, or the order's own condition)"
                    if result.ok == 2 else "the game did not know the op or one of its arguments")
@@ -626,6 +657,19 @@ class Delivery:
 
                 # #673: which rules the guard checks, so the model can tell which one failed
                 why = guarantee_refused()
+            if result.ok == 2 and name == "hire_advisor":
+                from .picks import full_slot_refusal
+
+                # #1261: a full slot is named, with its seats and who holds them
+                why = full_slot_refusal(self.tag, args) or why
+            if result.ok == 2 and name in MIO_TRAIT_ORDERS:
+                from .mio import trait_refusal
+
+                # #1285: the guard carries the trait's own conditions; name the one that failed
+                why = (trait_refusal(self.tag, args, self.index)
+                       or "the game's guard said no: the MIO is not on the screen, the trait or one "
+                          "exclusive with it is taken, or its own conditions do not hold (view mio "
+                          "id=<MIO> lists them)")
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
@@ -699,6 +743,66 @@ class Delivery:
     def close(self) -> None:
         if self.queue is not None:
             self.queue.stop()
+
+    @staticmethod
+    def _press_key(args: dict) -> tuple[str, str]:
+        item = args.get("item") or args.get("decision_id") or (
+            f"{args.get('gui')}.{args.get('button')}")
+        return str(item), str(args.get("target") or "")
+
+    def _press_refused(self, name: str, order: dict | None) -> tuple[Delivered, str]:
+        """The guard refused a press: nothing happened, and the reason is the clause the game
+        logged, not a promise of a next launch (#1296)."""
+        from . import surface_ops
+
+        item, target = self._press_key((order or {}).get("arguments") or {})
+        what = item + (f" on {target}" if target else "")
+        log = self.game_log_of() if self.game_log_of else None
+        found = surface_ops.logged_refusal(log, self.tag, item) if log else None
+        if found:
+            words = surface_ops.refusal_words(self.tag, item, found[0])
+            self._refused_press[(item, target)] = (words, found[1], self._offer(item))
+        else:
+            words = "a condition or the cost is not met (the game's note names which)"
+        why = f"the game refused {what}: {words}"
+        return Delivered("plan", False, guard=True,
+                         text=f"{name} did nothing: {why}. Do not order it again until that "
+                              "has changed"), why
+
+    def _offer(self, item: str) -> tuple[str | None, str]:
+        """How the screen shows ``item``, and the date of the probe that says so."""
+        from . import surface_page
+
+        data = surface_page.page_data(self.tag, self.index)
+        state = surface_page.on_screen(self.tag, self.index).get(item)
+        return state, str(data.get("date") or "")
+
+    def _unchanged_refusal(self, name: str, args: dict) -> Delivered | None:
+        """A press refused less than REFUSAL_HELD_DAYS ago that the screen still does not offer
+        is not sent again (#1296). Without a probe date to compare, it is sent."""
+        key = self._press_key(args)
+        held = self._refused_press.get(key)
+        if held is None:
+            return None
+        from .game_calendar import days_between
+        from .surface_probe import PRESS_NOW, UNCHECKED
+        from .world_news import iso_day
+
+        state, probed = self._offer(key[0])
+        # offered again: by a newer probe, or in a state it was not in when it was refused
+        offered = state == PRESS_NOW and (probed != held[2][1] or held[2][0] != state)
+        offered = offered or (state == UNCHECKED and held[2][0] not in (state, PRESS_NOW))
+        try:
+            since = days_between(iso_day(held[1]), iso_day(probed))
+        except ValueError:
+            since = None
+        if offered or since is None or since >= REFUSAL_HELD_DAYS:
+            del self._refused_press[key]
+            return None
+        what = key[0] + (f" on {key[1]}" if key[1] else "")
+        return Delivered("plan", False, guard=True,
+                         text=f"{name} was not sent: the game refused {what} on {held[1]} "
+                              f"({held[0]}) and nothing has changed since")
 
     def _province_refused(self, order: dict | None) -> tuple[Delivered, str]:
         """The game's guard refused a province building (Ack ok=2). The compiled leaf builds only
@@ -821,16 +925,29 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
                      plan: dict | None = None, person: str | None = None,
-                     first=(), profile=None, strong: bool | None = None) -> list[Path]:
+                     first=(), profile=None, strong: bool | None = None,
+                     llm=None) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
-    country's install patched first is left alone)."""
+    country's install patched first is left alone).
+
+    ``llm``: the session's LLM countries, when the caller knows them (play-ai names them to every
+    helper): the static strategies are allowed for exactly those and this one (#1282). None: for
+    this one and the countries the installed files name already."""
     from . import mb_ops
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, install_lock(mod_dir):
         index = index if index is not None else getattr(channel, "index", None)
+        # #1282: the install below writes the per-target strategies again from their generator,
+        # without the countries allowed so far. The session's countries when they are known; else
+        # the ones the files name now, read before anything is written
+        from . import ai_allowed
+
+        before = ai_allowed.named(mod_dir)
+        allowed = ({str(t).upper() for t in llm if t} if llm is not None else set(before))
+        allowed.add(tag.upper())
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
         steer = _install_steer(mod_dir, tag, index, profile)
@@ -840,11 +957,15 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
-        # #699: the static strategies are allowed for the harness countries only (this one
-        # added to the ones an earlier install of the session named)
-        from . import ai_allowed
-
-        written += ai_allowed.restrict(mod_dir, [tag.upper()])
+        # #699: the static strategies are allowed for the harness countries only. With the
+        # session's countries known the lines are replaced, so a country of an earlier session,
+        # or one that is no LLM country any more, is not left in them
+        written += ai_allowed.restrict(mod_dir, sorted(allowed), replace=llm is not None)
+        if before - allowed:
+            # said out loud: right for a country of an earlier session, and the first thing to
+            # look at when a helper was told too few countries (--llm-tags names all of them)
+            _logger.warning("ai strategies: %s no longer allowed; this session's LLM countries "
+                            "are %s", ", ".join(sorted(before - allowed)), ", ".join(sorted(allowed)))
         if strong is not None:
             # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
             # config every harness country runs (modgen.mailbox_config)

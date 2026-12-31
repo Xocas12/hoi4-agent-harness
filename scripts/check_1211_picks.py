@@ -57,7 +57,7 @@ def read_log(path: Path, tags: set[str]):
             yield (int(m.group(1)), int(m.group(2)), int(m.group(3))), m.group(4), row
 
 
-#: #1238: V1-B's faction intelligence advisors (spymaster, head of cryptology): they keep their
+#: #1238: V1-B's faction intelligence advisors (spymaster, cryptology, operations): they keep their
 #: idea, so a probe from before #1238 reads them as hired, but they hold no seat in their slot. A
 #: run on such a probe prints these four as KNOWN MISMATCH (never PASS); any other name fails.
 KNOWN_1238 = {"eng_alan_turing", "eng_stewart_menzies", "GER_reinhard_heydrich", "GER_wilhelm_canaris"}
