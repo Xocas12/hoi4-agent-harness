@@ -56,7 +56,7 @@ def _values(text: str, part_prefix: str | None) -> dict[str, float | None]:
 
 def held_sources(scan: S.SaveScan, index, tag: str, dynamic: dict | None = None) -> list[dict]:
     """Every source the save names for TAG, with what it adds to each token it touches."""
-    from .leader_info import advisors, leader
+    from .leader_info import _traits, advisors, leader
     from .spirits import _ideas
 
     if index is None or not scan.text:
@@ -85,16 +85,18 @@ def held_sources(scan: S.SaveScan, index, tag: str, dynamic: dict | None = None)
         if got:
             out.append({"from": f"spirit: {S.clean(S.name_of(index, ident, ident))}", "id": ident,
                         "adds": got})
+    # a trait's numbers from its file text (the look's "effects" are words since #1314)
+    raw = S.cached(index, "leader_traits", _traits)
     government, military = advisors(scan, index, tag)
     for person in [*government, *military]:
         for trait in person.get("traits", []):
-            got = _values(trait.get("effects", ""), None)
+            got = _values(raw.get(trait["id"], ""), "modifier:")
             if got:
                 out.append({"from": f"{person['slot']}: {person['name']} ({trait['trait']})",
                             "id": trait["id"], "adds": got})
     head = leader(scan, index, tag) or {}
     for trait in head.get("traits") or []:
-        got = _values(trait.get("effects", ""), None)
+        got = _values(raw.get(trait["id"], ""), "modifier:")
         if got:
             out.append({"from": f"leader: {head.get('leader')} ({trait['trait']})", "id": trait["id"],
                         "adds": got})

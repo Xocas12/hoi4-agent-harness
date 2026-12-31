@@ -150,7 +150,7 @@ def _reward(index, focus, info: Raw | None, full: bool = False) -> str:
     AI's weights left out."""
     from .effect_words import words_for
 
-    text = info.reward if info is not None else (script(focus.reward, 10 ** 6) if focus.reward else "")
+    text = info.reward if info is not None else (script(focus.reward) if focus.reward else "")
     return words_for(index).of_script(text, full=True) if text else ""
 
 

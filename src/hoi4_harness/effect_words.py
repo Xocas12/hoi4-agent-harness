@@ -106,7 +106,10 @@ class Words:
     def _loc(self, keys) -> dict[str, str]:
         if self.index is None:
             return {}
-        return S.loc(self.index, set(keys))
+        try:
+            return S.loc(self.index, set(keys))
+        except TypeError:          # a stand-in playset without localisation: ids stay ids
+            return {}
 
     def name(self, key: str) -> str:
         """The playset's name for an idea, decision, focus, equipment or other id; the id when
