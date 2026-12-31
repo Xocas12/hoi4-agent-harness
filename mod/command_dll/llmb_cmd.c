@@ -915,8 +915,14 @@ static void *build_raid(const cmd_t *c, const char **why) {
  *          4 an object a finder returns: b the database's getter and find(db, symbol), c the
  *            symbol lookup; the finder answers "none" with an object whose byte at (a 24-31) is 0
  *          5 the symbol itself, a 4-byte field: b the symbol lookup
+ *          6 one of the acting country's own advisors (#1300), by its idea and its slot, two names
+ *            in a row: (a 24-31) is the field that holds the country, b the symbol lookup and
+ *            country(&tag), c the game's own "may it be chosen" (0-31) and where the country keeps
+ *            its politics (32-47), those the advisors (48-55), and an advisor its slot (56-63).
+ *            Read only: every advisor is looked at, and none or two that match is a refusal
  * Refused by name, nothing built, when one finds nothing. */
-enum { OBJ_STATE = 1, OBJ_PROVINCE = 2, OBJ_MAPPED = 3, OBJ_FOUND = 4, OBJ_SYMBOL = 5 };
+enum { OBJ_STATE = 1, OBJ_PROVINCE = 2, OBJ_MAPPED = 3, OBJ_FOUND = 4, OBJ_SYMBOL = 5,
+       OBJ_ADVISOR = 6 };
 typedef struct { uint32_t offset, width; uint64_t value; } found_t;
 
 static uint32_t symbol_of(uint32_t symfind_rva, const char *name) {
@@ -949,6 +955,59 @@ static void *mapped(const char *db, uint32_t sym, uint64_t shape) {
     return NULL;
 }
 
+/* The 4-byte field at `off` as the recipe's first `entries` field entries set it; 0 when none do. */
+static uint32_t field_value(const recipe3_t *r, uint32_t entries, uint32_t off) {
+    for (uint32_t i = 0; i < entries; i++) {
+        const uint8_t *e = r->blob + 8 * i;
+        uint32_t v; memcpy(&v, e + 4, 4);
+        if ((uint32_t)(e[0] | e[1] << 8) == off && e[2] == 4) return v;
+    }
+    return 0;
+}
+
+/* OBJ_ADVISOR: the way the Read slot of the faction's intelligence post command finds one, but
+ * through the whole list, which is bounded, and then the question its own screen asks before it
+ * shows one: may(politics, advisor, look at the price, look past full slots, 0). An advisor holds
+ * its idea at +0x10, whose symbol is at +0x18; its slot is an engine string. */
+enum { ADVISORS_MAX = 1024 };
+static void *advisor_of(uint32_t tag, uint32_t sym, const char *slot, uint32_t country_rva,
+                        uint64_t shape, const char **why) {
+    typedef char *(*country_t)(const uint32_t *tag);
+    typedef uint8_t (*may_t)(void *politics, void *advisor, uint8_t, uint8_t, uint8_t);
+    const uint32_t may = (uint32_t)shape, politics_at = (shape >> 32) & 0xffff,
+                   list_at = (shape >> 48) & 0xff, slot_at = (shape >> 56) & 0xff;
+    if (!in_text(country_rva) || !in_text(may) || !politics_at || !list_at || !slot_at || !tag) {
+        *why = "bad object"; return NULL;
+    }
+    char *country = ((country_t)RVA(country_rva))(&tag);
+    char *politics = country ? *(char **)(country + politics_at) : NULL;
+    if (!politics) { *why = "the country finds nothing in the game"; return NULL; }
+    char *const *list = *(char *const **)(politics + list_at);
+    int32_t count; memcpy(&count, politics + list_at + 0xc, 4);
+    if (count < 0 || count > ADVISORS_MAX || (count && !list)) {
+        *why = "the country's advisors could not be read"; return NULL;
+    }
+    const size_t len = strlen(slot);
+    void *found = NULL;
+    for (int32_t i = 0; i < count; i++) {
+        char *one = list[i], *idea = one ? *(char **)(one + 0x10) : NULL;
+        uint32_t has = NO_SYMBOL;
+        if (idea) memcpy(&has, idea + 0x18, 4);
+        if (has != sym) continue;
+        uint64_t size, room;
+        memcpy(&size, one + slot_at + 0x10, 8); memcpy(&room, one + slot_at + 0x18, 8);
+        const char *text = room > 15 ? *(const char **)(one + slot_at) : one + slot_at;
+        if (size != len || !text || memcmp(text, slot, len)) continue;
+        if (found) { *why = "two of the country's advisors have that name"; return NULL; }
+        found = one;
+    }
+    if (!found) { *why = "the country has no such advisor"; return NULL; }
+    if (!((may_t)RVA(may))(politics, found, 0, 1, 0)) {
+        *why = "the game does not offer that advisor now"; return NULL;
+    }
+    return found;
+}
+
 /* One object of a FLAG_OBJECTS recipe into *out; 0 with *why when it is not there. */
 static int find_object(const cmd_t *c, uint32_t names_at, uint64_t a, uint64_t b, uint64_t s,
                        found_t *out, const char **why) {
@@ -972,7 +1031,7 @@ static int find_object(const cmd_t *c, uint32_t names_at, uint64_t a, uint64_t b
         if (s > 1) { *why = "bad object"; return 0; }
         p = province_of(game, (uint32_t)s, id);
         if (!p) { *why = "the province finds nothing in the game"; return 0; }
-    } else if (kind >= OBJ_MAPPED && kind <= OBJ_SYMBOL) {
+    } else if (kind >= OBJ_MAPPED && kind <= OBJ_ADVISOR) {
         if (id < names_at || id >= c->blob_len || !c->r.blob[id]
             || !memchr(c->r.blob + id, 0, c->blob_len - id)) {
             *why = "an object's name is not in the recipe"; return 0;
@@ -981,6 +1040,17 @@ static int find_object(const cmd_t *c, uint32_t names_at, uint64_t a, uint64_t b
         const uint32_t sym = symbol_of(kind == OBJ_FOUND ? (uint32_t)s : lo, name);
         if (sym == NO_SYMBOL) { *why = "a name finds nothing in the game"; return 0; }
         if (kind == OBJ_SYMBOL) { out->value = sym; return 1; }
+        if (kind == OBJ_ADVISOR) {
+            const char *slot = name + strlen(name) + 1;
+            const size_t at = (size_t)((const uint8_t *)slot - c->r.blob);
+            if (at >= c->blob_len || !*slot || !memchr(slot, 0, c->blob_len - at)) {
+                *why = "an object's name is not in the recipe"; return 0;
+            }
+            p = advisor_of(field_value(&c->r, names_at / 8, nonzero), sym, slot, hi, s, why);
+            if (!p) return 0;
+            out->value = (uint64_t)(uintptr_t)p;
+            return 1;
+        }
         if (kind == OBJ_MAPPED) {
             if (in_text(hi) || hi < 0x1000 || (uint64_t)hi + 8 > g_image_size) {
                 *why = "bad object"; return 0;

@@ -176,14 +176,15 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         COMMAND: "you run the agency yourself: you found it, queue its upgrades, hire operatives, "
                  "give each one its mission, choose the ciphers and run the operations (run_agency, "
                  "hire_operative, dismiss_operative, set_operative_mission, run_decryption, "
-                 "prepare_operation, crew_operation, launch_operation, cancel_operation), posted as the "
-                 "intelligence screen's own commands (DLL) at the screen's costs; the game's AI is "
+                 "prepare_operation, crew_operation, launch_operation, cancel_operation, "
+                 "change_operation), posted as the intelligence screen's own commands (DLL) at the "
+                 "screen's costs; the game's AI is "
                  "held off your spies meanwhile, so what you leave undone stays undone"},
        {STEER: ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
                 "decrypt_cipher", "recruit_operative"),
         COMMAND: ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                   "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                  "cancel_operation")},
+                  "cancel_operation", "change_operation")},
        route=("intelligence",)),
     _D("navy", "navy", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the fleets",
