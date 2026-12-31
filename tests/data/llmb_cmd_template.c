@@ -36,7 +36,7 @@ void *t_unit_find(void *table, uint32_t sym) {
 static void d_dtor(void *data, uint32_t free_it);
 static void c_dtor(void *cmd, uint32_t free_it);
 void *t_data_vtable[4] = {(void *)d_dtor};
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 void *t_vt_create[10] = {(void *)c_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 void *t_vt_update[10] = {(void *)c_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
@@ -122,9 +122,9 @@ void *t_ctor_create(void *o, const uint8_t *d, int64_t c, int32_t *t, void *b) {
 void *t_ctor_update(void *o, const uint8_t *d, int64_t c, int32_t *t, void *b) { return ctor(o, d, c, t, b, t_vt_update); }
 static void c_dtor(void *cmd, uint32_t free_it) { d_end((uint8_t *)cmd + 0x28); if (free_it) t_free(cmd); }
 
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }

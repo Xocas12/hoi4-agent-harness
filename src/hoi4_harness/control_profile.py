@@ -177,14 +177,15 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         COMMAND: "you run the agency yourself: you found it, queue its upgrades, hire operatives, "
                  "give each one its mission, choose the ciphers and run the operations (run_agency, "
                  "hire_operative, dismiss_operative, set_operative_mission, run_decryption, "
-                 "prepare_operation, crew_operation, launch_operation, cancel_operation), posted as the "
-                 "intelligence screen's own commands (DLL) at the screen's costs; the game's AI is "
+                 "prepare_operation, crew_operation, launch_operation, cancel_operation, "
+                 "change_operation), posted as the intelligence screen's own commands (DLL) at the "
+                 "screen's costs; the game's AI is "
                  "held off your spies meanwhile, so what you leave undone stays undone"},
        {STEER: ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
                 "decrypt_cipher", "recruit_operative"),
         COMMAND: ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                   "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                  "cancel_operation")},
+                  "cancel_operation", "change_operation")},
        route=("intelligence",)),
     _D("navy", "navy", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the fleets",
@@ -302,6 +303,8 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
             "intelligence", "air", "navy", "templates")
+#: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
+AI_FILTER_DOMAINS = ("air", "navy")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -350,6 +353,9 @@ class Profile:
     #: the hold pass keeps force in the destination's sector (within tactical.SECTOR_STEPS
     #: provinces), not on the state itself (#923: the benchmark's micro_conc arm)
     conc: bool = False
+    #: #1275: the domains (air, navy) whose fleets and wings the LLM ordered are kept from the
+    #: game's AI by the command DLL's filter; off unless named (aifilter=navy)
+    aifilter: frozenset = frozenset()
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -450,6 +456,7 @@ class Profile:
             parts.append("conc=micro")
         if self.pause != "auto":
             parts.append(f"pause={self.pause}")
+        parts += [f"aifilter={d}" for d in sorted(self.aifilter)]
         return ",".join(parts)
 
     def table(self) -> list[tuple[str, str, str]]:
@@ -540,9 +547,10 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
           unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto",
-          conc: bool = False) -> Profile:
+          conc: bool = False, aifilter: Iterable[str] = ()) -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
-    ``unpaired=micro``, ``nohold=micro``, ``conc=micro`` and ``pause=<mode>`` are the options)."""
+    ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>`` and
+    ``aifilter=<air|navy>`` are the options)."""
     from . import pausing
 
     name = (preset or DEFAULT_PRESET).lower()
@@ -550,10 +558,13 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         raise ControlError(f"unknown preset {preset!r}; the presets are {', '.join(PRESETS)}")
     levels = dict(PRESETS[name])
     unproven_set = {_domain(u) for u in unproven}
+    filter_set = {_domain(u) for u in aifilter}
     for key, value in pairs:
         k = str(key).strip().lower()
         if k == "unproven":
             unproven_set.add(_domain(value))
+        elif k == "aifilter":
+            filter_set.add(_domain(value))
         elif k == "unpaired":
             unpaired = True
         elif k == "nohold":
@@ -576,10 +587,13 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         pause = pausing.word(pause)
     except ValueError as exc:
         raise ControlError(str(exc)) from None
+    if filter_set - set(AI_FILTER_DOMAINS):
+        raise ControlError(f"aifilter= takes {', '.join(AI_FILTER_DOMAINS)}, not "
+                           f"{', '.join(sorted(filter_set - set(AI_FILTER_DOMAINS)))}")
     if nohold and conc:
         raise ControlError("nohold=micro and conc=micro both change the hold pass: name one")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
-                   bool(nohold), pause, bool(conc))
+                   bool(nohold), pause, bool(conc), frozenset(filter_set))
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -604,13 +618,17 @@ def from_mapping(data: Mapping) -> Profile:
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
               if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "conc", "comment",
-                           "pause")]
+                           "pause", "aifilter")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
                  nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto",
-                 conc=bool(data.get("conc")))
+                 conc=bool(data.get("conc")), aifilter=_words(data.get("aifilter")))
+
+
+def _words(value) -> list[str]:
+    return [value] if isinstance(value, str) else list(value or [])
 
 
 def load_file(path: str | Path) -> Profile:
