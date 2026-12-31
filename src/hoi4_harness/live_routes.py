@@ -150,6 +150,44 @@ def closed_values(kind: str) -> dict[str, dict[str, str]]:
                 for arg, values in _CLOSED.get(kind, {}).items()}
 
 
+#: Argument values a command route cannot post in this game, with the reason (#1248: a
+#: fleet_order action whose layout is not confirmed). tools takes them out of the kind's schema.
+_VALUES: dict[str, dict[str, dict[str, str]]] = {}
+
+
+def offer_only_postable(command_routes: dict) -> list[str]:
+    """Each kind a command route carries is offered only when that route can post it
+    (``route.offers(kind)``, from the layouts' status and unproven=); otherwise it is listed as
+    not available with the reason, and the values it cannot post are withheld. The kinds taken
+    out, in order (#1248)."""
+    out: list[str] = []
+    with _LOCK:
+        for kind, route in command_routes.items():
+            if kind not in _COMMAND:
+                continue
+            offers = getattr(route, "offers", None)
+            if offers is None:
+                continue
+            if not offers(kind):
+                _COMMAND.discard(kind)
+                _REPLACED[kind] = Hidden("its command layout is not confirmed for this game build "
+                                         "yet, so the command route cannot post it")
+                _VALUES.pop(kind, None)
+                out.append(kind)
+                continue
+            values = getattr(route, "withheld", lambda k: {})(kind)
+            if values:
+                _VALUES[kind] = values
+            else:
+                _VALUES.pop(kind, None)
+    return out
+
+
+def withheld_values(kind: str) -> dict[str, dict[str, str]]:
+    """``{arg: {value: reason}}`` that the kind's command route cannot post in this game."""
+    return _VALUES.get(str(kind), {})
+
+
 class RouteConflict(ValueError):
     """Two installed ops claim to be the live route of the same order kind."""
 

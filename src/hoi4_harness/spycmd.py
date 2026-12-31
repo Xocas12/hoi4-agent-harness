@@ -167,7 +167,7 @@ class SpyRoute(_Route):
         return (all(self._usable(name) for name in ("CSetOperativeMissionCommand", SAVE))
                 and (status == "confirmed" or (self.unproven and status == "static")))
 
-    def offers(self) -> tuple[str, ...]:
+    def master_orders(self) -> tuple[str, ...]:
         """The spy master orders whose own layout may be posted here, each by its own status."""
         asks = cmdchannel.action_status(spy_plan.HANDOVER, layouts=self.layouts)
         return tuple(action for action, may in (

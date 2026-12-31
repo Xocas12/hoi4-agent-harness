@@ -123,6 +123,18 @@ class _Route:
         status = (lay["commands"].get(name) or {}).get("status")
         return status == "confirmed" or (self.unproven and status == "static")
 
+    def usable(self) -> bool:
+        """Every layout the gate checks may be posted in this game."""
+        return all(self._usable(name) for name in self.needed)
+
+    def offers(self, kind: str) -> bool:
+        """Whether ``kind`` can be posted at all, so the LLM is offered it (#1248)."""
+        return self.usable()
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        """``{arg: {value: reason}}``: values of ``kind`` that cannot be posted in this game."""
+        return {}
+
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
@@ -1252,13 +1264,38 @@ class AirNavyRoute(_Route):
 
     def _allowed(self, name: str) -> bool:
         """A layout is posted when its domain is opted in as unproven, or when the layout is
-        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same)."""
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same;
+        #1248: the tools offered read this too)."""
         from .control_profile import UNPROVEN
         lay = self._layout(name)
         domain = lay.get("domain")
         if domain in self.unproven_domains:
             return lay.get("status") in ("confirmed", "static")
         return lay.get("status") == "confirmed" and domain not in UNPROVEN
+
+    def _actions(self, kind: str) -> dict[str, bool]:
+        """``{action: can be posted}`` for ``wing_order`` or ``fleet_order`` in this game."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        domain = "air" if kind == "wing_order" else "navy"
+        on = domain in self.domains
+        return {a: on and (not c or self._allowed(c))
+                for (k, a), c in ACTION_COMMANDS.items() if k == kind}
+
+    def offers(self, kind: str) -> bool:
+        """A kind is offered when one of its actions other than release can be posted."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        return self.usable() and any(ok for a, ok in self._actions(kind).items()
+                                     if ACTION_COMMANDS[(kind, a)])
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        out = {a: f"its command ({ACTION_COMMANDS[(kind, a)]}) has a layout that is not "
+                  "confirmed for this game build yet, so it cannot be posted"
+               for a, ok in self._actions(kind).items() if not ok}
+        return {"action": out} if out else {}
 
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""

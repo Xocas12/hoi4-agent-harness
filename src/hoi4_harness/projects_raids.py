@@ -40,7 +40,9 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
   days_to_prepare unit_requirements essential_equipment launchable ... } }`` and
   ``categories/*.txt``; names ``raid_type_<id>`` and ``raid_category_<id>``;
 * ``countries.<TAG>.nukes = { { amount nukes_ready } { amount nukes_ready } }``: two entries,
-  read as fission then thermonuclear bombs, the order of the two production defines
+  fission then thermonuclear; ``amount`` is production PROGRESS, not bombs (#1265: V1-B's USA
+  had amount=1018.79 and no bomb), the bombs are the game's num_of_nukes (``llmb_nukes``,
+  raid_plan.bomb_counts); the entries follow the order of the two production defines
   (NUCLEAR_BOMB_PRODUCTION_SCALE, THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type``
   values in common/raids/_documentation.md. Both were 0 in every save at hand, so the order is
   not proven by a save; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
@@ -510,11 +512,34 @@ def _instance(raid: dict) -> dict:
            "victim": raid.get("victim_country")}
     if raid.get("outcome"):
         out["outcome"] = raid.get("outcome")
+    bombs = int(S.num(raid.get("nukes"))) if raid.get("nukes") is not None else 0
+    if bombs > 0:
+        # #1274: the game has put this many bombs on the raid; its launch needs no more from stock
+        out["bombs_on_raid"] = bombs
     if source:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
         out["ended"] = raid.get("end_date")
     return out
+
+
+def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    """#1284: the save writes ``victim_country`` only once a raid has ended; until then a raid's
+    victim is whoever holds its target now (raid_plan.victim_of), as the raids screen shows it."""
+    if index is None or not any(not r.get("victim") and "id" in r for r in mine):
+        return
+    w = _world(scan, me)
+    if w is None:
+        return
+    raids = {r.id: r for r in w.raids if r.tag == me}
+    for row in mine:
+        found = raids.get(row.get("id"))
+        if row.get("victim") or found is None:
+            continue
+        holder = raid_plan.victim_of(found, w, index)
+        if holder:
+            row["victim"] = holder
+            row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
 
 
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
@@ -532,7 +557,8 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
-            f"{r.get('type')} against {r.get('victim')} ({r.get('target')}"
+            f"{r.get('type')}" + (f" against {r['victim']}" if r.get("victim") else "")
+            + f" ({r.get('target')}"
             + (f", id {r['id']}" if "id" in r else "") + ")" for r in ready))
     return out
 
@@ -555,6 +581,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 **_detail(scan, index, me, d), "reach": reach_note(me), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    _fill_holders(scan, index, me, mine)
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
@@ -744,11 +771,15 @@ def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
             row["short_of"] = f"{cost - w.command_power:.1f} command power"
         if d.get("nukes"):
             kind = d.get("nuke_type") or "nuclear_bomb"
-            row["bombs"] = w.nukes.get(kind, 0)
-            if row["bombs"] < d["nukes"]:
-                row["short_of"] = f"a {kind.replace('_', ' ')}"
+            have = w.nukes.get(kind)
+            row["bombs"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT
+            if raid_plan.bomb_short(have, int(d["nukes"]), kind):
+                row["short_of"] = (f"a {kind.replace('_', ' ')}" if have is not None
+                                   else f"a confirmed {kind.replace('_', ' ')}")
         ready.append(row)
-    return {"command_power": round(w.command_power, 1), "bombs": w.nukes,
+    return {"command_power": round(w.command_power, 1),
+            "bombs": {k: (v if v is not None else raid_plan.NO_CONFIRMED_COUNT)
+                      for k, v in w.nukes.items()},
             "types_with_a_unit_of_yours": ready[:25],
             "raid_ai": ai_side(me)}
 
@@ -768,7 +799,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
     out["command_power"] = {"needed": float(d["command_power"]) if _isnum(d["command_power"]) else 0,
                             "you_have": round(w.command_power, 1)}
     if d.get("nukes"):
-        out["bombs_in_stock"] = w.nukes.get(d.get("nuke_type") or "nuclear_bomb", 0)
+        have = w.nukes.get(d.get("nuke_type") or "nuclear_bomb")
+        out["bombs_in_stock"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT
     return out
 
 
@@ -900,19 +932,20 @@ def detect_raids(prev_ctx, ctx) -> list:
 STRIKE_OF = {"nuclear_bomb": "nuclear_strike", "thermonuclear_bomb": "thermonuclear_strike"}
 
 
-def bomb_stock(text: str, me: str) -> dict[str, int]:
-    """The country's own bombs in a save: ``countries.<TAG>.nukes``, nuclear then thermonuclear."""
-    block = S.SaveScan(text).country(me, "nukes") or {}
-    stocks = [e for e in S.items(block) if isinstance(e, dict)]
-    return {kind: int(S.num(e.get("amount"))) for kind, e in zip(NUKE_TYPES, stocks, strict=False)}
+def bomb_stock(text: str, me: str) -> dict[str, int | None]:
+    """#1265: the country's own bombs as the game counts them (raid_plan.bomb_counts: num_of_nukes
+    through the bridge's ``llmb_nukes``), None where no count is confirmed. Never the save's
+    ``nukes.amount``, which is production progress."""
+    return raid_plan.bomb_counts(S.SaveScan(text), me)
 
 
 def bomb_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
-    """#1228: a WAKE alert for each kind of bomb whose stock rose."""
+    """#1228: a WAKE alert for each kind of bomb whose confirmed stock rose (#1265: a kind with no
+    confirmed count before or after says nothing)."""
     out = []
     for kind in NUKE_TYPES:
-        was, now = before.get(kind, 0), after.get(kind, 0)
-        if now > was:
+        was, now = before.get(kind), after.get(kind)
+        if was is not None and now is not None and now > was:
             name = kind.replace("_", " ")
             out.append(Alert("bomb_ready", 2, me,
                              f"you now hold {now} {name}{'s' if now != 1 else ''} (was {was}): "
@@ -920,6 +953,44 @@ def bomb_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
                              "strategic bomber wing in reach; the launch needs a war with the "
                              "target (nukes and raids views)", date,
                              f"{me}:bomb_ready:{kind}:{now}:{date}"))
+    return out
+
+
+def progress_scales(index) -> dict[str, float]:
+    """#1265: production progress per bomb, NUCLEAR_BOMB_PRODUCTION_SCALE and
+    THERMONUCLEAR_BOMB_PRODUCTION_SCALE from the game's (or a mod's) common/defines, else
+    vanilla's 2555."""
+    out = dict(raid_plan.BOMB_SCALE)
+    names = {"NUCLEAR_BOMB_PRODUCTION_SCALE": "nuclear_bomb",
+             "THERMONUCLEAR_BOMB_PRODUCTION_SCALE": "thermonuclear_bomb"}
+    if index is None:
+        return out
+    for path in sorted(S.files(index, "common/defines"), key=str):
+        if not str(path).endswith(".lua"):
+            continue
+        for define, kind in names.items():
+            for m in re.finditer(rf"(?<![A-Z_]){define}\s*=\s*([0-9.]+)", S.read(path)):
+                out[kind] = float(m.group(1))
+    return out
+
+
+def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
+    """#1265: per kind, the confirmed bombs and the production progress, apart."""
+    counts = raid_plan.bomb_counts(scan, me)
+    progress = raid_plan.bomb_progress(scan, me)
+    scales = (S.cached(index, "bomb_scales", progress_scales) if index is not None
+              else dict(raid_plan.BOMB_SCALE))
+    block = scan.country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    ready = {k: int(S.num(e.get("nukes_ready"))) for k, e in zip(NUKE_TYPES, stocks, strict=False)}
+    out = {}
+    for kind in NUKE_TYPES:
+        have, done = counts.get(kind), progress.get(kind, 0.0)
+        out[kind] = {"bombs": have if have is not None else raid_plan.NO_CONFIRMED_COUNT,
+                     "production_progress": f"{done:.1f} of {scales[kind]:g} toward the next "
+                                            f"bomb ({100 * min(done / scales[kind], 1):.0f}%)"
+                                            if scales[kind] else f"{done:.1f}",
+                     "save_nukes_ready": ready.get(kind, 0)}
     return out
 
 
@@ -964,12 +1035,7 @@ def _reactors(scan: S.SaveScan, me: str, kinds) -> list[dict]:
 
 
 def nukes(scan: S.SaveScan, index, me: str) -> dict:
-    block = scan.country(me, "nukes") or {}
-    stocks = [e for e in S.items(block) if isinstance(e, dict)]
-    held = {}
-    for kind, entry in zip(NUKE_TYPES, stocks, strict=False):
-        held[kind] = {"amount": int(S.num(entry.get("amount"))),
-                      "ready": int(S.num(entry.get("nukes_ready")))}
+    held = bomb_rows(scan, index, me) if scan.country(me, "nukes") is not None else {}
     buildings = S.cached(index, "reactor_buildings", _reactor_buildings) if index is not None else {}
     kinds = list(buildings) or ["nuclear_reactor", "nuclear_reactor_heavy_water"]
     pool = ((scan.country(me, "program_status") or {}).get("project_pool") or {}).get("project") or {}
@@ -983,8 +1049,11 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                for i, d in sorted(types.items()) if d.get("category") == "nuclear_raids"]
     return {"view": "nukes", "country": me,
             "bombs": held or "the save has no nukes block for your country",
-            "bombs_note": "first entry read as fission bombs, second as thermonuclear (the save "
-                          "does not name them; see projects_raids docstring)",
+            "bombs_note": "bombs is the game's own count (num_of_nukes), fission bombs; no "
+                          "count of thermonuclear bombs is confirmed, so a thermonuclear strike "
+                          "is refused. production_progress is the save's nukes.amount, progress "
+                          "toward the next bomb, not bombs. save_nukes_ready is shown as the "
+                          "save writes it; its meaning is not confirmed (#1265)",
             "reactors": _reactors(scan, me, kinds),
             "reactor_effects": buildings,
             "projects": projects,

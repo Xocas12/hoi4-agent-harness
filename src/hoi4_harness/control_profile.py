@@ -465,8 +465,11 @@ class Profile:
             return ""
         if not dll:
             return "no command DLL is loaded in this game"
-        if domain in UNPROVEN and domain not in self.unproven:
-            return "its command layout is not confirmed yet, so nothing is posted through the DLL"
+        from . import postable
+
+        # #1248: from the layouts' status and unproven=, as the route itself decides
+        if postable.domain_posts(domain, domain in self.unproven) is False:
+            return postable.GAP
         return ""
 
     def _does(self, name: str, dll: bool | None) -> str:
