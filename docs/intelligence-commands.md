@@ -106,6 +106,15 @@ country: the command takes a plain province id and refuses only an operation tha
 started, so the state is checked here as for a new operation (its controller, active resistance
 where the operation asks for it). `auto_launch` is refused once it has started, `repeat` is not. The
 save has them as the operation's `target_provinces`, `auto_commence` and `repeat`.
+
+The operation keeps the province it is given and reads only its state from it (0x14a5aa0, 0x14a87f0,
+0x14a894d), so any province of the state aims it. The harness names the state's most valuable one the
+target holds, as the game's AI does: 19 of its 22 picks in the rig's saves are that one (#1326).
+
+A cipher is fully decrypted when its `amount` reaches 12000 plus 4250 for every point of
+`crypto_strength` its country's agency upgrades give (0x149ce10). Its `date` stays after the bonus is
+used, which halves the amount (#1334). An operative without a mission is put on counter-intelligence
+at home by the agency's update (0x10688c0), so that is what a save shows after `none` (#1339).
 `run_agency operations_priority` sets the save's `operations` `priority` (0 low, 1 normal, 2 high).
 
 **The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:

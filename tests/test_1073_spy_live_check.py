@@ -25,6 +25,9 @@ def live():
     return mod
 
 
+HOME = ("counter_intelligence", "GER", None)
+
+
 class World(Game):
     """The fake game with a clock: a day passes at every look, and the AI acts when not held."""
 
@@ -35,6 +38,9 @@ class World(Game):
             self.days += 1
         idle = next((o for o in self.agency["ops"] if o["state"] == "on_mission" and not o["mission"]),
                     None)
+        idle = idle or next((o for o in self.agency["ops"] if o["mission"] == HOME), None)
+        if idle and self.held and not self.ai_leaks and not self.deaf:
+            idle["mission"] = HOME                      # #1339: the agency's own update
         if idle and (self.ai_leaks or not self.held) and self.days > 1:
             idle["mission"] = ("control_trade", "SWE", None)
         text = make_save(self.agency)
@@ -87,7 +93,7 @@ def test_1074_the_held_month_and_the_release(live, tmp_path, index):  # noqa: F8
     s = session(live, tmp_path, index)
     assert s.step("quiet", "GER", live.undisturbed(s, "GER", 10)), s.said
     assert s.step("released", "GER", live.handed_back(s, "GER", 101, 3)), s.said
-    assert "idle under the hold until" in s.said[-1]
+    assert "free under the hold until" in s.said[-1]
 
 
 def test_1074_an_ai_that_gets_past_the_hold_fails_it(live, tmp_path, index):  # noqa: F811
