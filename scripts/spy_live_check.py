@@ -602,6 +602,31 @@ def first_hour(s: Session, tag: str):
     return run
 
 
+def moved_alone(s: Session, tag: str, ident: int, name: str, mission: str, state: int):
+    """One operative gets another mission; the others must keep theirs. In P8R three of ENG's in
+    the same country were home an hour after such an order (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ok, text = s.order(tag, "set_operative_mission", operatives=[ident], mission=mission,
+                           state=state)
+        s.keep(name)
+        shown = doing(s, tag, ident, mission, state=state)
+        now = s.side(tag).w.operatives
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i != ident and (i not in now or now[i].doing != o.doing)]
+        return ok and shown and not lost, (f"{since} to {s.date}: "
+                                           + ("; ".join(lost) or "the others keep theirs") + " | " + text)
+    return run
+
+
+def one_moves(s: Session) -> None:
+    """V1B_1942-01-12.hoi4: at load, before the clock runs (P8R's first order again), or after
+    ``again`` in the same game. The save's record of ENG's network in GER names other states than
+    its operatives do; GER's in ENG agrees, so GER's 33710 is the control."""
+    s.step("eng_one_moves", "ENG", moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6))
+    s.step("ger_one_moves", "GER", moved_alone(s, "GER", 33710, "GER_MOVED", "quiet_network", 126))
+
+
 def load(s: Session) -> None:
     """The control for ``again``: nothing held, nothing ordered."""
     s.trial("first_hour", "ENG", first_hour(s, "ENG"))
@@ -632,18 +657,20 @@ def again(s: Session) -> None:
 
 
 PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
-         "advisor": advisor, "again": again, "load": load}
+         "advisor": advisor, "again": again, "load": load,
+         "one_moves": one_moves}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
                      "handover": {"ITA"}, "rest": {"ENG", "ITA"},
-                     "advisor": {"ENG"}, "again": {"ENG"}, "load": set()}[plan.__name__]
+                     "advisor": {"ENG"}, "again": {"ENG"}, "load": set(),
+                     "one_moves": {"ENG", "GER"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
-        if plan in (again, load) and not s.report["steps"]:
+        if plan in (again, load, one_moves) and not s.report["steps"]:
             s.save()
             s.keep("LOADED")            # before the hold: what the save itself says
         s.report["hold"] = s.hold()

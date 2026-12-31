@@ -71,6 +71,19 @@ def test_1367_the_first_hour_names_who_lost_a_mission(live, after, ok, says):  #
     assert got is ok and says in text and s.kept == ["HOUR1"]
 
 
+@pytest.mark.parametrize("after,ok", [(NET, True), (HOME, False)])
+def test_1367_one_operative_moves_and_the_others_are_looked_at(live, monkeypatch, after, ok):  # noqa: F811
+    s = Loaded(NET, after)
+    monkeypatch.setattr(live, "doing", lambda *a, **k: True)
+
+    def order(tag, name, **args):
+        s.wait(1)
+        return True, "posted"
+    s.order = order
+    got, text = live.moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6)()
+    assert got is ok and ("8846" in text) is (not ok) and s.kept == ["ENG_MOVED"]
+
+
 def test_1367_the_control_holds_nobody_and_keeps_the_save_it_loaded(live):  # noqa: F811
     s = Loaded(NET, HOME)
     assert live.run(s, live.load) == 0
