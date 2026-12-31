@@ -678,4 +678,31 @@ def command_view(ctx, ident: str | None) -> dict:
     out["ai"] = ("the game's AI still runs your country and re-plans its wings every 4 days and "
                  "its fleets every 5; a mission or region you order is paired with steering that "
                  "asks the AI for the same, and given again if it is undone")
+    held = filter_text(book)
+    if held:
+        out["held_from_ai"] = held
+        out["ai"] += ("; the units under held_from_ai are yours alone: the game's AI no longer "
+                      "orders them at all")
+    return out
+
+
+def filter_text(route) -> list[str]:
+    """What the LLM is told of the AI filter (#1275): the units it holds and what the game's AI
+    no longer does for them; [] when the filter is off or holds nothing."""
+    if not getattr(route, "filtered", None):
+        return []
+    units = route.held_units()
+    if not units:
+        return [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit you "
+                "order: none yet"]
+    names = ", ".join(f"{kind.replace('_', ' ')} {ident}" for kind, ident in units)
+    out = [f"the game's AI no longer orders these, you do: {names}"]
+    if any(k != "wing" for k, _ in units):
+        out.append("for these task forces and fleets the AI no longer sets missions, regions, "
+                   "repair, engagement or home base, and no longer merges or splits them: send "
+                   "them to repair (repair) and rebase them (home_base) yourself")
+    if any(k == "wing" for k, _ in units):
+        out.append("for these wings the AI no longer sets missions or regions, rebases, splits "
+                   "or disbands them: rebase them yourself when their base is lost or out of range")
+    out.append("release (fleet_order or wing_order, action release) gives a unit back to the AI")
     return out

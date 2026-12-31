@@ -80,6 +80,10 @@ def in_hand(ctx, world: spy_plan.World, board: spy_ops.Board) -> list[dict]:
             one["status"] = f"in preparation, still lacks: {lacks}" if lacks else (
                 "ready as far as the save shows (its equipment is checked at launch)")
             one["launches_by_itself"] = op.auto
+        one["repeats"] = op.repeat
+        if op.provinces:
+            one["aims_at"] = [_place(ctx.index, s) for s in spy_ops.states_of(op, ctx.index)] or (
+                f"province {op.provinces[0]}")
         out.append(one)
     return out
 
@@ -94,6 +98,22 @@ def overview(ctx) -> dict:
         seat["faction_spy_master"] = (world.spy_master + (f" since {world.seat_since}"
                                                           if world.seat_since else "")
                                       if world.spy_master else "nobody: the seat is empty")
+        if world.posts and world.posts[0].advisor:
+            seat["faction_spy_master"] += f" with {world.posts[0].advisor}"
+        posts = {name: (p.owner + (f" with {p.advisor}" if p.advisor else "")
+                        + (f" since {p.since}" if p.since else "")) if p.owner else "nobody"
+                 for name, at in spy_plan.POSTS.items() if at < len(world.posts)
+                 for p in (world.posts[at],)}
+        if posts:
+            seat["faction_intelligence_posts"] = posts
+            seat["your_faction_initiative"] = world.initiative
+        if any(p.owner == world.tag for p in world.posts):
+            seat["advisors_you_may_put_in_your_posts"] = [
+                f"{a.id} ({', '.join(a.traits)})"
+                for a in spy_plan.post_advisors(world, ctx.index).values()] or "none"
+    named = {v: k for k, v in spy_plan.PRIORITIES.items()}
+    if world.priority in named:
+        seat["operations_equipment_priority"] = named[world.priority]
     return {**seat, "your_operations": in_hand(ctx, world, board),
             "upgrade_queue": list(world.queue),
             "network_strength_for_operations": world.strength,
