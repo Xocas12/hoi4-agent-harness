@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from hoi4_harness import effects, mod_coverage, soak_saves
+from hoi4_harness import effects, effects_state, mod_coverage, soak_saves
 
 SAVE = """HOI4txt
 date="1936.3.1.1"
@@ -129,3 +129,22 @@ def test_1283_snapshots_count_a_broken_copy_and_try_again(tmp_path):
 def test_1283_the_disk_is_checked_at_the_start(tmp_path, free_gb, fits):
     why = soak_saves.room(tmp_path, "1936-01-01", "1949-01-01", 30, 10.0, int(free_gb * 2**30))
     assert (why is None) is fits
+
+
+def test_1352_a_line_with_no_factory_is_not_reported_as_missing():
+    state = {"lines": {"small_plane_airframe_2": 0}}
+    args = {"equipment": "fighter", "factories": 20}
+    verdict, why = effects_state.judge("production_target", args, state, 6)
+    assert verdict is False and "gets no factory" in why
+
+
+def test_1352_the_record_says_whether_the_country_had_a_design_at_the_order():
+    def save(date, *designs):
+        return {"date": date, "countries": {"ENG": {"designs": set(designs)}}}
+
+    saves = [save(10), save(20, "large_plane_airframe_1"), save(30, "large_plane_airframe_1")]
+    owned = effects_state.design_owned
+    assert owned("strategic_bomber", 5, saves, "ENG") == "no"
+    assert owned("strategic_bomber", 15, saves, "ENG") == "unknown"
+    assert owned("strategic_bomber", 25, saves, "ENG") == "yes"
+    assert owned("infantry_equipment_1", 25, saves, "ENG") == "no"
