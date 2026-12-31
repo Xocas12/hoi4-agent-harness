@@ -112,12 +112,43 @@ FILES = {
 }
 
 
+#: #1322: where the map puts each state's air base and rocket site. State 1's air base stands on
+#: province 12, not its lowest (11), as Sicily's stands on 1156, not 1009.
+BASES = {(1, "air_base"): 12, (2, "air_base"): 21, (1, "rocket_site_spawn"): 11}
+
+
+def write_raid_map(root, bases=None):
+    """#1322: a one-row map, a 4x4 pixel block per province of STATES, and a buildings.txt that
+    places ``bases`` ({(state, buildings.txt kind): province}) in the middle of the province's block."""
+    import struct
+    provinces = sorted(p for _o, provs in STATES.values() for p in provs)
+    col = {p: i for i, p in enumerate(provinces)}
+    width, height = 4 * len(provinces), 4
+    stride = (width * 3 + 3) & ~3
+    def colour(p):
+        return (p * 3 % 256, p * 7 % 256, 100 + p % 100)
+    row = b"".join(bytes(colour(provinces[x // 4])[::-1]) for x in range(width))
+    body = (row + b"\0" * (stride - len(row))) * height
+    head = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, len(body), 0, 0, 0, 0)
+    (root / "map").mkdir(parents=True, exist_ok=True)
+    (root / "map" / "provinces.bmp").write_bytes(head + info + body)
+    (root / "map" / "definition.csv").write_text(
+        "0;0;0;0;land;false;unknown;0\n" + "".join(
+            f"{p};{';'.join(map(str, colour(p)))};land;false;plains;1\n" for p in provinces),
+        encoding="utf-8")
+    (root / "map" / "buildings.txt").write_text("".join(
+        f"{sid};{kind};{4 * col[p] + 2}.00;10.00;1.00;0.00;0\n"
+        for (sid, kind), p in (BASES if bases is None else bases).items()), encoding="utf-8")
+
+
 @pytest.fixture
 def index(tmp_path):
     for rel, text in FILES.items():
         path = tmp_path / "game" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    write_raid_map(tmp_path / "game")
     return IdentifierIndex.build(Playset.from_paths(tmp_path / "game"))
 
 
@@ -399,7 +430,7 @@ def test_1023_a_nuclear_strike_is_planned_launched_and_its_phase_read_back(tmp_p
     assert recipe.args[0] == INDEXES["GER"]
     target, source = recipe.args[1] & 0xFF, (recipe.args[1] >> 8) & 0xFF
     assert (target, source) == (0, 0)                     # a province target from an air base
-    assert recipe.args[2] == 21 and recipe.args[3] == 11  # state 1's air base, by its province
+    assert recipe.args[2] == 21 and recipe.args[3] == 12  # #1322: the province under state 1's base
     assert recipe.args[6] == 69 | 30 << 32                # air wing 30, handle type 69
     assert (recipe.args[1] >> 16) & 0xFF == 1 and (recipe.args[1] >> 32) == INDEXES["GER"]
     assert recipe.blob == b"nuclear_strike\0\0\0"
