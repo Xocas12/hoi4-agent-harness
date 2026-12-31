@@ -81,6 +81,9 @@ def _route_class(domain: str):
     if domain == "intelligence":
         from .spycmd import SpyRoute
         return SpyRoute
+    if domain == "templates":
+        from .templatecmd import TemplateRoute
+        return TemplateRoute
     return None
 
 

@@ -77,6 +77,30 @@ the target's holder when the type's `launchable` asks for it, and a confirmed bo
 nuclear type. The save writes `victim_country` only once a raid has ended, so the holder of a
 live raid's target is read from the target's province (its controller) or state.
 
+## A raid's odds (#1247)
+
+The raids screen shows a raid's chances; the save does not carry them. The game's outcome roll
+(0x1076220) combines four figures, all of which move with the moment (air superiority, the
+target's interception, anti-air, intel):
+
+- F, the type's success factors: 0x162e670(type + 0x9a8, out, raid). The raid AI launches on F
+  alone against ai_min_success_chance (0x1b0f11e).
+- R, the risk dial's modifier: 0x1631100(out, the raid's risk at +0x40).
+- D, the disaster share (it reads the risk too): 0x162e1c0.
+- C, the critical share of a success: 0x162ce70.
+
+Success S = clamp(F + R, 0, 1 - D). A roll under S * C is CRITICAL_SUCCESS, under S SUCCESS,
+under S + D FAILURE, else LIMITED_SUCCESS. 1.0 is 100000.
+
+The DLL reads them for one raid on the game's main thread with the game's own functions
+(FLAG_ODDS, layouts `queries.raid_odds`). It posts and writes nothing, and refuses on any byte
+mismatch, a handle that is not a raid, off the main thread or without a game. The raids view
+puts the four chances on each of the country's raids still to launch (`odds`, the newest four),
+and launch_raid's answer names the odds it was given at. Without the DLL the view says they are
+not available: the harness never estimates them. Status: read from the game's functions, not yet
+compared with the screen. The query is `static` until a first live reading (`raidprobe odds
+raid=<id>`, RIG_QUEUE P5b owner check 10) is compared with the raids screen.
+
 ## Reach (#1251)
 
 The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
@@ -94,6 +118,34 @@ INS_militia_port_raid and AST_malaya_communist_foothold_raid) are never cancelle
 
 Until the harness reads reach itself, the raids view (`reach`) and every plan_raid answer say that
 reach was not checked, with the source and target planned for. No guessed formula stands in for it.
+
+## Reading reach from the game (#1256)
+
+The DLL reads reach with the game's own functions (FLAG_REACH, layouts `queries.raid_reach`),
+for one raid by id or for one plan before it is posted (the raid recipe's own values: the DLL finds
+the same type, target, source and unit it would build the raid from, and builds nothing). It takes
+steps 2 to 4 of 0x1635340: the path length (0x1635450), the type's `max_distance` (+0xbc0 set,
++0xbb8 the value) and the unit's range (0x150a2d0). It never takes step 1: the engine counts an
+LLM country as an AI one and would give it unlimited range on the three types above, which a
+person never gets. Nothing is posted or written. It refuses on any byte mismatch, a handle that is
+not a raid, off the game's main thread or without a game.
+
+The path length switches on the source kind. An air base, rocket site, carrier or submarine is
+measured by 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres with the
+map's horizontal wrap: a pure read. A naval base or a building is measured by the engine's
+pathfinder (0xefdb70, 0xefdbb0). The DLL does not call it, because nothing yet shows it is safe to
+call from where the DLL runs or that it writes nothing that matters; those answer
+`unchecked=pathfinder`, and the harness says "not checked".
+
+plan_raid asks before posting. Out of reach (no path, past `max_distance`, past the unit's range),
+it is refused with the two numbers and the reason, and nothing is posted. In reach, the answer says
+so with the numbers. No answer, a refusal or a pathfinder source keeps the not-checked note
+(#1251): never "in reach". The raids view puts `in_reach` on the country's raids still to launch
+(the newest four, one query each). Numbers are the game's fixed point / 100000, the unit
+`max_distance` is written in. Status: read from the game's functions, not yet seen live. The
+query is `static` until a throwaway launch runs `raidprobe reach raid=<id>` on a raid the AI
+planned (must answer in reach) and plans one clearly out of reach (must be refused, nothing
+posted): RIG_QUEUE.md.
 
 ## The DLL's raid mode
 

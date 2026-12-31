@@ -67,6 +67,7 @@ from . import (
     chat_facts,
     control_profile,
     goal_review,
+    llm_status,
     manpower_words,
     pace,
     person_requests,
@@ -809,6 +810,8 @@ class Responder:
         self.feedback: list[str] = []
         #: What the plan job did last, for the next chat prompt (never sent to anyone: #338).
         self.plan_news: list[str] = []
+        #: #1223: lines of the waiting launch orders' thread, for the next tick's news.
+        self._late_news: list[str] = []
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
@@ -1063,6 +1066,130 @@ class Responder:
             self.urgent_session = factory(urgent_lane.ROLE, self._write_system(urgent_lane.ROLE),
                                           self.tree_dir, tools.PLAN_SCHEMA, configs[urgent_lane.ROLE])
             self.urgent = urgent_lane.Lane(self, self.urgent_session, self.urgent_host, urgent_hold)
+        self._wire_llm_health()
+
+    # --- is the LLM online (#1271) -------------------------------------------------------------
+
+    def _wire_llm_health(self) -> None:
+        """Every model call of this country goes through llm_status.Health: while the LLM is
+        offline (a usage limit, a failed login, an outage) the call is not made, except a probe
+        now and then, the person is told once, and the game is held when the harness may pause."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        self.llm_health = llm_status.Health(
+            self.tag, self.run_dir.parent, tags=[self.tag, *self.llm_tags], push=self._llm_notice,
+            mark=self.mark, log=self._log, pausing=base is not None, on_change=self._llm_changed)
+        self._llm_hold = None
+        self._llm_probe: threading.Thread | None = None
+        for name in ("chat_session", "plan_session", "speak_session", "quick_session",
+                     "review_session", "fact_guard_session", "urgent_session"):
+            session = getattr(self, name, None)
+            if session is not None:
+                self._gate_session(session)
+
+    def _gate_session(self, session) -> None:
+        ask = session.ask
+        health = self.llm_health
+
+        def gated(*args, **kwargs):
+            why = health.gate()
+            if why is not None:
+                from .agent.llm.claude_session import Reply
+
+                return Reply(is_error=True, error=why)
+            reply = ask(*args, **kwargs)
+            health.result(reply)
+            return reply
+
+        session.ask = gated
+
+    def _llm_notice(self, text: str, state: str) -> None:
+        self.feed.push("", "info", text, severity="urgent" if state == "offline" else "info",
+                       date=self._date(), audience="person", key=f"llm-{state}")
+
+    def _llm_changed(self, state: str, row: dict) -> None:
+        """Hold the game while offline, when the harness may pause it (its own hold, kept as
+        long as the outage should last: the plan hold's watchdog would let it go in 15 min);
+        let it go when the LLM answers again. A person can unpause it all the same."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        if state == "offline" and base is not None and self._llm_hold is None \
+                and not llm_status.unpaused(self.llm_health.folder):
+            try:
+                from . import clock as game_clock
+
+                hold = game_clock.ClockHold(base.clock, f"{self.tag.lower()}-llm-offline",
+                                            base.folder, max_s=self.llm_health.hold_s(),
+                                            log=self._log, mark=self.mark)
+                if hold.begin(f"the LLM is offline: {row.get('kind')}"):
+                    self._llm_hold = hold
+            except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+                self._log(f"responder {self.tag}: LLM offline hold: {type(exc).__name__}: {exc}")
+        elif state == "online" and self._llm_hold is not None:
+            hold, self._llm_hold = self._llm_hold, None
+            try:
+                hold.end()
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    #: Seconds between two looks at the clock while this country's offline hold stands.
+    LLM_HOLD_LOOK_S = 15.0
+
+    def _llm_hold_tick(self) -> bool:
+        """While the offline hold stands: a game seen running means a person unpaused it (no
+        hold lets it run while one is in its ``think`` phase, except a hold delivering orders or
+        a live look, which are left alone). Then every country's offline hold is given up, with
+        no command to the game and the record of our pause cleared, and none is taken again in
+        this outage: the LLM coming back must not resume a game the person paused, and one
+        country's hold must not keep a game paused that the person runs. True: given up."""
+        hold = getattr(self, "_llm_hold", None)
+        if hold is None or self._mono() - getattr(self, "_llm_hold_looked", float("-inf")) \
+                < self.LLM_HOLD_LOOK_S:
+            return False
+        self._llm_hold_looked = self._mono()
+        from . import clock as game_clock
+
+        try:
+            if not hold._file().exists():
+                # another country gave every offline hold up: let ours go, the record is not ours
+                self._llm_hold = None
+                hold.abandon(clear=False)
+                return True
+            others = game_clock.live_holds(hold.folder, skip=hold._file())
+            if any(o.get("phase") in ("apply", "peek") for o in others):
+                return False
+            if hold.clock.state().paused:
+                return False
+        except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+            self._log(f"responder {self.tag}: LLM offline hold look: {type(exc).__name__}: {exc}")
+            return False
+        llm_status.mark_unpaused(self.llm_health.folder)
+        for path in hold.folder.glob("*-llm-offline.hold"):
+            path.unlink(missing_ok=True)
+        self._llm_hold = None
+        hold.abandon()
+        self._log(f"responder {self.tag}: the game runs while the LLM is offline (a person "
+                  "unpaused it): every offline hold is given up for this outage")
+        self.mark("llm_hold_given_up")
+        return True
+
+    def _llm_probe_tick(self) -> threading.Thread | None:
+        """While offline, one small call when a probe is due, on a side thread: a held game makes
+        no news, so no turn would ever find out that the LLM is back."""
+        health = getattr(self, "llm_health", None)
+        if health is None or not health.probe_due() or getattr(self, "quick_session", None) is None:
+            return None
+        if self._llm_probe is not None and self._llm_probe.is_alive():
+            return None
+
+        def run() -> None:
+            try:
+                self.quick_session.ask("Reply with the word OK.", deadline_s=60.0)
+            except Exception as exc:  # noqa: BLE001 - a probe is a note
+                self._log(f"responder {self.tag}: LLM probe: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"llm-probe-{self.tag}")
+        self._llm_probe = thread
+        thread.start()
+        return thread
 
     # --- the system prompts ------------------------------------------------------------------
 
@@ -1259,6 +1386,9 @@ class Responder:
         self.live_rules = live_rules.LiveRules(
             self.tag, self.run_dir, fire=self._fire_rule, probe=self._probe_cond,
             plan_off=self._plan_off, items=items, log=self._log)
+        from . import picks
+
+        self.live_rules.seat_free = lambda slot, tag=self.tag: picks.seat_free(tag, slot)
         self.delivery.listeners.append(self._on_live_result)
         self.delivery.probe_listeners.append(self._on_probe)
         if self.perception is not None:
@@ -1555,8 +1685,24 @@ class Responder:
         rule (the planning turn reads it); an order refused twice in a row for the same reason is
         held (out of the rule and the live copy, no longer posted) and the model is told. Returns
         the orders still to be tried."""
+        from .picks import seat_of
+
         retry = []
         for order in orders:
+            slot = seat_of(why) if order.get("name") == "hire_advisor" else None
+            if slot:
+                # #1261: a full slot is not a reason that two tries settle. The rule waits for a
+                # seat (live_rules.wait_seat) and the model hears once who holds the slot.
+                waits = f"waits for a free seat in {slot}, not sent until one frees up"
+                plan_readback.note_refused(rule, order, why, date, waits=waits)
+                live_rules = getattr(self, "live_rules", None)
+                if live_rules is not None:
+                    live_rules.wait_seat(str(rid), slot)
+                args = ", ".join(f"{k}={v}" for k, v in (order.get("arguments") or {}).items())
+                facts.append(f"rule {rid}: {order.get('name')}({args}) was refused: {why}; it "
+                             f"{waits}, or until you change the rule")
+                retry.append(order)
+                continue
             if plan_readback.note_refused(rule, order, why, date):
                 live_rules = getattr(self, "live_rules", None)
                 if live_rules is not None:
@@ -1928,6 +2074,53 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"raidhold-{self.tag}")
         self._raid_hold_thread = thread
+        thread.start()
+        return thread
+
+    def template_tick(self) -> threading.Thread | None:
+        """#1233: collect what a division template's price still wants, and look at a newer save for
+        the templates ordered, on a side thread (a save may have to be asked for)."""
+        from . import templatecmd
+
+        if templatecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_template_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                templatecmd.tick(self.tag)
+            except Exception as exc:  # noqa: BLE001 - the tick must never kill its thread
+                self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"templates-{self.tag}")
+        self._template_thread = thread
+        thread.start()
+        return thread
+
+    def waiting_tick(self) -> threading.Thread | None:
+        """#1223: launch orders that needed a save, once one has been read, on a side thread (they
+        may go out live). What came of them is told with the next news."""
+        from . import plan_waiting
+
+        last = getattr(self, "_waiting_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        if self.run_dir is None or not (Path(self.run_dir) / plan_waiting.FILE).exists():
+            return None
+
+        def run() -> None:
+            try:
+                for line in plan_waiting.settle(self):
+                    self._log(f"responder {self.tag}: {line}")
+                    self._late_news.append(line)
+            except Exception as exc:  # noqa: BLE001 - tried again at the next tick
+                self._log(f"responder {self.tag}: launch orders that wait for a save: "
+                          f"{type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"waiting-{self.tag}")
+        self._waiting_thread = thread
         thread.start()
         return thread
 
@@ -4913,6 +5106,8 @@ class Responder:
         out: dict = {"chat": None, "woke": [], "speak": None}
         self._tick_thread = threading.current_thread()
         self.kick.clear()
+        self._llm_hold_tick()
+        self._llm_probe_tick()
         if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
             # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)
             self._hold_swept = time.monotonic()
@@ -4952,6 +5147,8 @@ class Responder:
                             self._rebuilt_at[role] = self.clock()
                     except Exception:  # noqa: BLE001
                         pass
+        while self._late_news:
+            news.append((self._date(), self._late_news.pop(0)))
         self.probe_after_reload()
         self.ask_owner_sweep()
         self.ask_picks_full()
@@ -5020,6 +5217,11 @@ class Responder:
             self.raid_hold_tick()
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+        try:
+            self.template_tick()
+        except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
+            self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+        self.waiting_tick()
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,

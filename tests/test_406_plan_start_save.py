@@ -136,7 +136,7 @@ def test_406_cli_baked_new_passes_the_start_day_world(tmp_path, monkeypatch):
 
     def make_plan(client, channel_, tag, player, **kw):
         asked.update(kw)
-        return {"rules": []}, SimpleNamespace(rules=[], refused=[])
+        return {"rules": []}, SimpleNamespace(rules=[], refused=[], waiting=[])
 
     monkeypatch.setattr(baked, "make_plan", make_plan)
     monkeypatch.setattr(baked, "install", lambda *a: [])

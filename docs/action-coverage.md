@@ -267,7 +267,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | exact | static | prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command) | retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live) |
 | I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | exact | static | run_decryption (intelligence=command) | without the command route: decrypt_cipher (steer, live) |
 | I7 | Dismiss an operative | `CDismissOperativeCommand` | exact | static | dismiss_operative (intelligence=command) | by the command only: no script effect does it |
-| I8 | Become spymaster | `CBecomeSpyMasterCommand` | exact | static | run_agency become_spy_master (intelligence=command) | without the command route: steer_intelligence spymaster (steer, offline) |
+| I8 | Become spymaster | `CBecomeSpyMasterCommand` | exact | static | run_agency become_spy_master, ask_for_spy_master (intelligence=command) | without the command route: steer_intelligence spymaster (steer, offline) |
 
 ## Supply
 

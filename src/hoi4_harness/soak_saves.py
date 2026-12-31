@@ -11,8 +11,9 @@ import gzip
 import os
 import re
 import shutil
-from datetime import date
 from pathlib import Path
+
+from hoi4_harness.game_calendar import day_number, days_between, iso
 
 FOLDER = "saves"
 EVERY_DAYS = 30
@@ -32,7 +33,7 @@ def room(folder: Path, start: str, end: str, every_days: int, floor_gb: float,
     if not every_days:
         return None
     try:
-        days = (date.fromisoformat(end) - date.fromisoformat(start)).days
+        days = days_between(start, end)
     except ValueError:
         return None
     need = max(days, 0) / every_days * SAVE_GB + floor_gb
@@ -50,9 +51,9 @@ class Snapshots:
         self.error = ""
         self._seen: tuple | None = None
         self._done: tuple | None = None
-        self._last: date | None = None
+        self._last: int | None = None
         for path in sorted(self.folder.glob("*.hoi4.gz")):
-            self._last = date.fromisoformat(path.name.split(".")[0])
+            self._last = day_number(path.name.split(".")[0])
             self.kept += 1
         self._done = self._stamp()  # the file standing there before the run is not this run's
 
@@ -78,10 +79,11 @@ class Snapshots:
             found = _DATE.search(data[:4000])
             if not found:
                 raise ValueError("no date in the save's header")
-            when = date(*(int(x) for x in found.groups()))
-            if self._last is None or when < self._last or (when - self._last).days >= self.every:
+            name = iso(*(int(x) for x in found.groups()))
+            when = day_number(name)
+            if self._last is None or when < self._last or when - self._last >= self.every:
                 self.folder.mkdir(parents=True, exist_ok=True)
-                target = self.folder / f"{when.isoformat()}.hoi4.gz"
+                target = self.folder / f"{name}.hoi4.gz"
                 part = target.with_suffix(".part")
                 part.write_bytes(gzip.compress(data, 1))
                 if gzip.decompress(part.read_bytes()) != data:

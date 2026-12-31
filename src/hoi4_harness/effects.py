@@ -18,10 +18,12 @@ import gzip
 import json
 import re
 from collections import Counter
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 from hoi4_harness import effects_state, mod_coverage
+from hoi4_harness.game_calendar import day_number as day
+from hoi4_harness.game_calendar import from_number
 from hoi4_harness.live_queue import supersede_key
 from hoi4_harness.steering import flag as steer_flag
 from hoi4_harness.steering import normalise, research_flag
@@ -30,10 +32,6 @@ SEEN, NOT_SEEN, UNJUDGED = "seen", "not seen", "can't be judged"
 MIN_ORDERS = 3
 _SENT = ("live", "plan", "command")
 _ACT = re.compile(r"LLMB\|v5\|act\|tag=(\w+)\|item=([^|]+)(?:\|target=[^|]+)?\|ok=0\|fail=")
-
-
-def day(text: str) -> date:
-    return date(*(int(x) for x in re.split(r"[.-]", text)[:3]))
 
 
 def _section(country: str, name: str) -> str:
@@ -90,7 +88,7 @@ def parse_save(path: str | Path, tags: list[str]) -> dict:
     return {"date": day(when.group(1)), "name": Path(path).name, "countries": countries}
 
 
-def clock(run: Path) -> tuple[list[float], list[date]]:
+def clock(run: Path) -> tuple[list[float], list[int]]:
     """Wall time -> game date, from the run's own samples."""
     points = []
     for name in ("rate.jsonl", "watch.jsonl"):
@@ -124,7 +122,7 @@ def refusals(run: Path) -> set[tuple[str, str]]:
     return found
 
 
-def orders_of(path: Path, times: tuple[list[float], list[date]]) -> list[dict]:
+def orders_of(path: Path, times: tuple[list[float], list[int]]) -> list[dict]:
     out = []
     walls, dates = times
     refused: Counter = Counter()
@@ -195,7 +193,7 @@ def judge(order: dict, later_orders: list[dict], saves: list[dict], tag: str, fl
         if replaced and replaced <= after[0]["date"]:
             return UNJUDGED, "a later order replaced it before the next save"
         found, why = effects_state.judge(
-            name, args, after[0]["countries"][tag], (after[0]["date"] - when).days)
+            name, args, after[0]["countries"][tag], after[0]["date"] - when)
         return (UNJUDGED if found is None else SEEN if found else NOT_SEEN), why
     if name == "pick_focus":
         focus = args.get("focus") or args.get("id")
@@ -208,10 +206,10 @@ def judge(order: dict, later_orders: list[dict], saves: list[dict], tag: str, fl
             and (o["args"].get("focus") or o["args"].get("id"))
             and o["date"]
             and when
-            and (o["date"] - when).days < 70
+            and o["date"] - when < 70
             for o in later_orders
         )
-        if not switched and when and any((s["date"] - when).days >= 140 for s in after):
+        if not switched and when and any(s["date"] - when >= 140 for s in after):
             return NOT_SEEN, ""
         return UNJUDGED, "another focus was picked first, or no save late enough"
     if name == "unlock_mio_trait":
@@ -328,7 +326,7 @@ def grade(run: str | Path, save_paths: list[Path], mod_dir: str | Path | None = 
         notes.append("No record of the run's mod: flag directives cannot be judged.")
     saves = [parse_save(p, ais) for p in save_paths]  # one at a time
     saves.sort(key=lambda s: s["date"])
-    notes.append(f"Saves read: {len(saves)} ({', '.join(str(s['date']) for s in saves)}).")
+    notes.append(f"Saves read: {len(saves)} ({', '.join(from_number(s['date']) for s in saves)}).")
     book = ledger(sessions, ais, run, saves, record["flags"])
     flags = mod_coverage.lines(record, ais) + red_flags(book)
     return render(book, flags, notes), flags
