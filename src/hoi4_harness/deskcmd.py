@@ -123,6 +123,18 @@ class _Route:
         status = (lay["commands"].get(name) or {}).get("status")
         return status == "confirmed" or (self.unproven and status == "static")
 
+    def usable(self) -> bool:
+        """Every layout the gate checks may be posted in this game."""
+        return all(self._usable(name) for name in self.needed)
+
+    def offers(self, kind: str) -> bool:
+        """Whether ``kind`` can be posted at all, so the LLM is offered it (#1248)."""
+        return self.usable()
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        """``{arg: {value: reason}}``: values of ``kind`` that cannot be posted in this game."""
+        return {}
+
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
@@ -502,7 +514,8 @@ class DiplomacyRoute(_Route):
         if not ack.posted:
             self._log(f"diplomacy {self.tag}: the game refused {action} to {target}")
             return replace(got, ok=False, guard=True,
-                           text=f"{got.text}; sending it now was refused by the game's own check")
+                           text=f"{got.text}; sending it now was refused by the game's own check"
+                                f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")
 
@@ -566,7 +579,7 @@ class RequestRoute(_Route):
         if ack.refused:
             raise Refused(f"not posted ({ack.refused})")
         if not ack.posted:
-            raise Refused("refused by the game's own check")
+            raise Refused("refused by the game's own check" + cmdchannel.said(ack))
 
     def _respond(self, channel, request: int, accept: bool | None) -> None:
         self._carry(channel, RESPONSE, country=self._index(self.tag), request=request,
@@ -823,7 +836,7 @@ class FocusRoute(_Route):
             raise NotNow(f"not posted ({ack.refused})")
         self.standing = None
         if not ack.posted:
-            raise Refused(f"the game's own check refused {fid}")
+            raise Refused(f"the game's own check refused {fid}{cmdchannel.said(ack)}")
         return f"{fid} started by the focus window's command"
 
     def _attempt(self) -> tuple[str | None, bool]:
@@ -1039,7 +1052,8 @@ class DoctrineRoute(_Route):
         if not ack.posted:
             self._log(f"doctrines {self.tag}: the game's own check refused {ident}")
             return Delivered("live", False, guard=True,
-                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check")
+                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         where = f" (track {values['track']} of {values['folder']})" if "track" in values else ""
         self._log(f"doctrines {self.tag}: {ident}{where} posted as the officer corps screen's command")
         return Delivered("live", True, text=f"{DOCTRINE_ORDER} {ident}{where}: taken by the officer "
@@ -1049,7 +1063,11 @@ class DoctrineRoute(_Route):
 # --- raids (#1023) ----------------------------------------------------------------------------
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
-RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+#: #1290: the risk dial and the auto-launch toggle of a planned raid
+RAID_RISK, RAID_AUTO = "CSetRaidRiskLevelCommand", "CSetRaidAutoLaunchOption"
+RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
+#: order -> the layout it posts, for the orders whose layout is not one of RaidRoute.needed
+RAID_SETTERS = {"set_raid_risk": RAID_RISK, "set_raid_auto_launch": RAID_AUTO}
 
 
 def odds_text(got) -> str:
@@ -1142,6 +1160,12 @@ class RaidRoute(_Route):
 
         return S.cached(self.index, "raid_air_units", raid_plan.air_units) if self.index is not None else {}
 
+    def offers(self, kind: str) -> bool:
+        """#1248, #1290: a setter is offered only when its own layout can post as well."""
+        if kind in RAID_SETTERS:
+            return self.usable() and self._usable(RAID_SETTERS[kind])
+        return self.usable()
+
     def __call__(self, order: dict, rule: str | None = None):
         from . import raid_plan
         from .baked import Delivered
@@ -1171,6 +1195,18 @@ class RaidRoute(_Route):
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                                country=self._index(self.tag), **values)
                 raid = None
+            elif name in RAID_SETTERS:
+                if name == "set_raid_risk":
+                    raid, value = raid_plan.set_risk(args, world)
+                    field, said = "risk_level", f"risk {raid_plan.RISK_LEVELS[value]}"
+                else:
+                    raid, value = raid_plan.set_auto_launch(args, world)
+                    field, said = "auto_launch", f"auto-launch {'on' if value else 'off'}"
+                command = RAID_SETTERS[name]
+                what = f"raid {raid.id} ({raid.type} on {raid.target}) to {said}"
+                recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                               raid_type=raid_plan.RAID_TYPE, raid_id=raid.id,
+                                               **{field: value})
             else:
                 raid = (raid_plan.launch(args, world, self._types(), self.index) if name == "launch_raid"
                         else raid_plan.cancel(args, world))
@@ -1214,7 +1250,8 @@ class RaidRoute(_Route):
         if not ack.posted:
             self._log(f"raids {self.tag}: the game's own check refused {name} {what}")
             return Delivered("live", False, guard=True,
-                             text=f"{name} {what} refused by the game's own check")
+                             text=f"{name} {what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         after = self._after(channel, name, raid, known) + (f". Note: {note}" if note else "")
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
@@ -1381,13 +1418,38 @@ class AirNavyRoute(_Filter, _Route):
 
     def _allowed(self, name: str) -> bool:
         """A layout is posted when its domain is opted in as unproven, or when the layout is
-        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same)."""
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same;
+        #1248: the tools offered read this too)."""
         from .control_profile import UNPROVEN
         lay = self._layout(name)
         domain = lay.get("domain")
         if domain in self.unproven_domains:
             return lay.get("status") in ("confirmed", "static")
         return lay.get("status") == "confirmed" and domain not in UNPROVEN
+
+    def _actions(self, kind: str) -> dict[str, bool]:
+        """``{action: can be posted}`` for ``wing_order`` or ``fleet_order`` in this game."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        domain = "air" if kind == "wing_order" else "navy"
+        on = domain in self.domains
+        return {a: on and (not c or self._allowed(c))
+                for (k, a), c in ACTION_COMMANDS.items() if k == kind}
+
+    def offers(self, kind: str) -> bool:
+        """A kind is offered when one of its actions other than release can be posted."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        return self.usable() and any(ok for a, ok in self._actions(kind).items()
+                                     if ACTION_COMMANDS[(kind, a)])
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        out = {a: f"its command ({ACTION_COMMANDS[(kind, a)]}) has a layout that is not "
+                  "confirmed for this game build yet, so it cannot be posted"
+               for a, ok in self._actions(kind).items() if not ok}
+        return {"action": out} if out else {}
 
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
@@ -1475,7 +1537,8 @@ class AirNavyRoute(_Filter, _Route):
             return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
         if not ack.posted:
             return Delivered("live", False, guard=True,
-                             text=f"{name} {plan.what} refused by the game's own check")
+                             text=f"{name} {plan.what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:

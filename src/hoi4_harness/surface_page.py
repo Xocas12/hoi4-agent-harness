@@ -327,6 +327,14 @@ def page_data(tag: str, index=None, log_lines=None) -> dict:
     return build(tag, layout, state, _items_for(index, tag))
 
 
+def on_screen(tag: str, index=None) -> dict[str, str]:
+    """``{item id: state}`` of what the country's screen shows now; empty before the probe ran."""
+    data = page_data(tag, index)
+    return {row["id"]: row["state"]
+            for groups in (data.get("screens") or {}).values()
+            for group in groups for row in group.get("items", ())}
+
+
 def surfaces_page(ctx) -> str:
     """``you/surfaces.md`` (world tree)."""
     tag = str(getattr(ctx, "tag", "") or "").upper()

@@ -464,6 +464,9 @@ countries={
 \t\t\t}
 \t\t\tdate="1939.9.21.1"
 \t\t}
+\t\tvariables={
+\t\t\tllmb_nukes=2
+\t\t}
 \t}
 \tENG={
 \t\tcapital=126
@@ -630,7 +633,7 @@ def test_special_projects_own_only_with_progress_and_waiting_reward(index):
     assert active["rewards_rolled"] == ["sp_nuclear_minor_progress_generic_reward"]
     assert out["completed"] == ["Flamethrower Tank"]
     assert out["not_started_ids"] == {"nuclear": ["sp_nuclear_bomb"]}
-    assert out["breakthrough_points"] == {"nuclear": 7401}
+    assert out["breakthrough_points"] == {"nuclear": 0.74}
     one = projects_raids.special_projects_view(ctx(index), "sp_nuclear_bomb")
     assert one["needs_first"] == ["Nuclear Reactor"] and one["status"] == "not started"
     assert "add_nuclear_bombs = 1" in one["output"]
@@ -657,8 +660,11 @@ def test_raids_own_detected_against_and_types_for_this_country(index):
 
 def test_nukes_held_reactors_owned_and_projects(index):
     out = projects_raids.nukes_view(ctx(index), None)
-    assert out["bombs"] == {"nuclear_bomb": {"amount": 3, "ready": 1},
-                            "thermonuclear_bomb": {"amount": 0, "ready": 0}}
+    # #1265: bombs are the game's count (llmb_nukes); amount is progress toward the next one
+    assert out["bombs"]["nuclear_bomb"] == {"bombs": 2, "save_nukes_ready": 1,
+                                            "production_progress": "3.0 of 2555 toward the next "
+                                                                   "bomb (0%)"}
+    assert out["bombs"]["thermonuclear_bomb"]["bombs"].startswith("no confirmed count")
     assert out["reactors"] == [{"building": "nuclear_reactor", "state": 64, "level": 1}]
     assert "nuclear_production_factor = 3" in out["reactor_effects"]["nuclear_reactor"]
     assert out["projects"]["sp_nuclear_reactor"]["status"] == "in progress"

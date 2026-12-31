@@ -1327,8 +1327,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
+            # #1282: play-ai names the session's LLM countries to every helper, and each one's
+            # install allows exactly those. A helper told of no other country (a hand-started
+            # run, or a stack left at its default) cannot tell "alone" from "not told", so it
+            # only adds itself to the countries the files name: it never takes one out
+            others = {t for t in llm_tags if t and t != tag}
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong):
+                                               first=first, profile=profile, strong=strong,
+                                               llm=sorted({*others, tag}) if others else None):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
@@ -2119,12 +2125,16 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            command_routes[projectcmd.ORDER] = projectcmd.ProjectRoute(
+            route = projectcmd.ProjectRoute(
                 tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
-                unproven=unproven["projects"], log=say)
-            live_routes.carry_by_command([projectcmd.ORDER])
-            say("decisions: start_special_project goes through the projects screen's own commands "
-                "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
+                dlcs=getattr(getattr(index, "playset", None), "dlcs", None),
+                prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
+            command_routes.update({name: route for name in projectcmd.ORDERS})
+            live_routes.carry_by_command(projectcmd.ORDERS)
+            projectcmd.ROUTES[tag.upper()] = route          # #1293: the responder keeps its hold
+            say("decisions: start_special_project goes through the projects screen's own commands, "
+                "as do its scientists, cancelling and dismantling (#1020, #1292)"
+                + ("" if unproven["projects"] else "; their layouts are not confirmed, "
                              "so nothing is posted until they are, or until --command-route "
                              "names projects-unproven"))
         built = [k for k in built if k != "projects"]      # not a desk kind: no desk route
@@ -2145,7 +2155,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 # (static until a rig run proves it; only with raids-unproven, as the layouts)
                 deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
-            say("decisions: plan_raid, launch_raid and cancel_raid go through the command route "
+            say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
+                "set_raid_auto_launch go through the command route "
                 "(the raids screen's own commands; no effect carries a raid, so there is no mod "
                 "route"
                 + ("; the game's raid AI is held for this country while the harness runs"
@@ -2225,7 +2236,25 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                    "until they are, or until --command-route names air-unproven / navy-unproven"
                    if closed else "") + ")")
         built = [k for k in built if k not in ("air", "navy")]   # not desk kinds
+    _offer_only_postable(delivery, say)
     return decisions.routes_for(delivery.deliver, routes, built)
+
+
+def _offer_only_postable(delivery, say) -> None:
+    """#1248: a kind a command route carries is offered only when the route can post it, and
+    an action it cannot post is taken out of the kind's choices (by the layouts' status)."""
+    from . import live_routes
+
+    command_routes = getattr(delivery, "command_routes", None)
+    if not isinstance(command_routes, dict):
+        return
+    for kind in live_routes.offer_only_postable(command_routes):
+        say(f"decisions: {kind} is not offered: its command layouts are not confirmed for this "
+            "game build, so the command route cannot post it")
+    for kind in sorted(command_routes):
+        for arg, values in live_routes.withheld_values(kind).items():
+            say(f"decisions: {kind} {arg} {', '.join(values)} not offered: their command layouts "
+                "are not confirmed for this game build")
 
 
 def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index, unproven: bool,
@@ -2259,7 +2288,8 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
     live_routes.carry_by_command(spycmd.ORDERS)
-    live_routes.open_values("run_agency", "action", route.offers())
+    live_routes.open_values("run_agency", "action", route.master_orders())
+    live_routes.open_values("change_operation", "change", route.change_orders())
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "
@@ -4558,7 +4588,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="no person plays: only LLM countries (--llm-tags names the others)")
     baked.add_argument("--llm-tags", dest="llm_tags", default="",
                        help="every LLM-played country of the game, comma-separated (the chat "
-                            "names them; this one is skipped)")
+                            "names them; this one is skipped). With another country named, the "
+                            "AI strategies of the installed mod are allowed for exactly these")
     baked.add_argument("--game-dir", dest="game_dir", required=True)
     baked.add_argument("--model", default="sonnet")
     baked.add_argument("--run-dir", dest="run_dir")

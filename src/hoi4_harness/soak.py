@@ -57,6 +57,13 @@ the PC is kept from going to sleep while a run goes on (closing a laptop's lid s
 ``--end`` the end date is the ``END_DATE`` of the defines the run loads (the playset's mods, else
 the game's); and a ``--no-person`` run says which country is the save's player seat, which the
 game's own AI does not run.
+
+When the LLM goes offline (#1271: a usage limit, a failed login, an outage; llm_status.py) the
+leg ends cleanly: the game is paused, saved under the next leg's name and ended, and soak.json
+says who, why and when the LLM should be back. ``--resume`` before that time does not start;
+after it the next leg starts from that save. The grader counts every outage it finds in the
+countries' timelines as "LLM online" lost, with its game dates and wall times, and ``soak grade``
+grades a run folder again from its files.
 """
 
 from __future__ import annotations
@@ -74,7 +81,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import bench_live as BL
-from . import speed5
+from . import effects, llm_status, soak_saves, speed5
 from .play_session import matchup_name
 from .soak_channel import FIRST_S, LIMIT_S, ChannelHealth, describe, stretch_lines
 
@@ -97,6 +104,7 @@ class Plan:
     extra: list[str] = field(default_factory=list)      # more play-ai arguments
     vanilla: bool = True            # False: the mods the rig's launcher enables (--playset)
     strict: bool = False            # graded against the v1 pass criteria; any restart fails
+    snapshot_days: int = soak_saves.EVERY_DAYS  # game days between kept saves (0: none)
 
 
 @dataclass
@@ -429,14 +437,107 @@ def offline_lines(run_dir: Path) -> list[str]:
     return found
 
 
+def _clock(ts) -> str:
+    return time.strftime("%m-%d %H:%M", time.localtime(float(ts)))
+
+
+#: A responder's line for a turn that failed (responder.py): what follows is the model's error.
+_FAILED_TURN = re.compile(r"responder [A-Z0-9]{3}: (?:plan job|speak turn|chat turn failed|"
+                          r"urgent turn|quick turn): ")
+
+
+def _why_from_chat(folder: Path) -> tuple[str, str]:
+    """The first line of a country's chat.out that says why the LLM went offline: (kind, line)."""
+    try:
+        with (folder / "chat.out").open(encoding="utf-8", errors="replace") as handle:
+            for ln in handle:
+                turn = _FAILED_TURN.search(ln)
+                kind = llm_status.classify(ln[turn.end():]) if turn else None
+                if kind:
+                    return kind, ln[turn.end():].strip()[:200]
+    except OSError:
+        pass
+    return "", ""
+
+
+def _outages_of(folder: Path, min_s: float) -> list[dict]:
+    """One country's outages (see llm_outages)."""
+    tag = folder.name.upper()
+    out: list[dict] = []
+    run: dict | None = None
+
+    def close(end: dict | None, ongoing: bool) -> None:
+        nonlocal run
+        if run is None:
+            return
+        first, last = run["first"], run["last"]
+        if run.get("kind") or (run["fails"] >= llm_status.OUTAGE_FAILS
+                               and last["ts"] - first["ts"] >= min_s):
+            kind, why = run.get("kind") or "", run.get("why") or ""
+            if not why:
+                found, why = _why_from_chat(folder)
+                kind = kind or found
+            out.append({"tag": tag, "kind": kind or llm_status.OUTAGE, "why": why,
+                        "from_date": first.get("date"), "to_date": last.get("date"),
+                        "from_ts": first["ts"], "to_ts": last["ts"],
+                        "back_date": (end or {}).get("date"), "failed_turns": run["fails"],
+                        "ongoing": ongoing})
+        run = None
+
+    for row in speed5.read_jsonl(folder / "timeline.jsonl"):
+        kind = row.get("kind")
+        if not isinstance(row.get("ts"), (int, float)):
+            continue
+        if kind == "llm_offline":
+            if run is None:
+                run = {"first": row, "last": row, "fails": 0}
+            run["kind"] = str(row.get("outage") or llm_status.OUTAGE)
+            run["why"] = str(row.get("why") or "")
+        elif kind == "llm_online":
+            close(row, False)
+        elif kind == "decided":
+            if row.get("error"):
+                if run is None:
+                    run = {"first": row, "last": row, "fails": 0}
+                run["fails"] += 1
+                run["last"] = row
+            elif not row.get("timed_out"):
+                close(row, False)
+    close(None, True)
+    return out
+
+
+def llm_outages(session_root: Path, min_s: float = llm_status.OUTAGE_S) -> list[dict]:
+    """Every stretch in which an LLM country was offline (#1271), from each country's timeline
+    under ``session_root`` (``<matchup>/<tag>/timeline.jsonl``): its own ``llm_offline`` and
+    ``llm_online`` marks, or, in a run older than them, a row of failed planning turns
+    (``decided`` with error) of at least llm_status.OUTAGE_FAILS turns over ``min_s`` with no
+    answered one between. V1-B: the weekly limit, from 1943-12, 1.5 game years with every turn
+    failing. A stretch still open at the end of the file is ``ongoing``."""
+    out = []
+    for timeline in sorted(Path(session_root).glob("*/*/timeline.jsonl")):
+        out += _outages_of(timeline.parent, min_s)
+    return sorted(out, key=lambda o: o["from_ts"])
+
+
+def outage_text(o: dict) -> str:
+    """One outage in the report's words."""
+    minutes = (o["to_ts"] - o["from_ts"]) / 60
+    until = "still offline at the end" if o["ongoing"] else f"back at {o.get('back_date')}"
+    why = f": {o['why']}" if o.get("why") else ""
+    return (f"{o['tag']} LLM offline ({o['kind']}) from game {o['from_date']} to {o['to_date']}, "
+            f"wall {_clock(o['from_ts'])} to {_clock(o['to_ts'])} ({minutes:.0f} min, "
+            f"{o['failed_turns']} failed turns, {until}){why}")
+
+
 #: v1's pass criteria for an unattended full game (RIG_QUEUE.md, V1-A and V1-B); every one must hold
 V1_CRITERIA = {
     "no crash": "one leg, ended by the end date: any restart from an autosave fails this",
     "end date": "the game date reached the end date",
     "LLM online": "no country's live channel offline channel_s with the clock running (or "
-                  "unacknowledged orders that long), no responder ended, and no country went "
-                  "offline_s without a timeline row "
-                  "while the date moved",
+                  "unacknowledged orders that long), no responder ended, no country went "
+                  "offline_s without a timeline row while the date moved, and no country's "
+                  "model offline (a usage limit, a failed login, failed turns for minutes)",
     "nobody stepped in": "no chat line from a person, and no other game started",
     "disk": "free space never under the floor",
 }
@@ -473,8 +574,9 @@ def v1_verdict(state: dict, rows: list[dict], run_dir: Path, timing: Timing) -> 
                 gaps.append(f"{tag} never wrote a timeline row")
     drops = state.get("channel") or []
     down = [describe(r)[:300] for r in drops if r["failed"]]
-    put("LLM online", not down and not ended and not gaps,
-        "; ".join(down[:4] + ended[:5] + gaps[:5])
+    outages = [outage_text(o)[:400] for o in llm_outages(Path(run_dir) / "session")]
+    put("LLM online", not down and not ended and not gaps and not outages,
+        "; ".join(outages[:4] + down[:4] + ended[:5] + gaps[:5])
         or f"no channel lost for long ({len(drops)} short drop(s)); no responder ended; "
            "no country went silent")
     person = max([int((r.get("chat") or {}).get("person", 0)) for r in rows] + [0])
@@ -485,6 +587,17 @@ def v1_verdict(state: dict, rows: list[dict], run_dir: Path, timing: Timing) -> 
     put("disk", all(f >= timing.disk_floor_gb for f in free),
         f"lowest {min(free):.1f} GB free" if free else "not measured")
     return {"pass": all(c["ok"] for c in checks.values()), "checks": checks}
+
+
+def regrade(run_dir: Path, timing: Timing | None = None) -> dict | None:
+    """The v1 verdict of a run folder from its files alone (``soak grade``): a run graded with
+    an older harness is graded again by today's criteria. None without a soak.json."""
+    try:
+        state = json.loads((Path(run_dir) / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return v1_verdict(state, speed5.read_jsonl(Path(run_dir) / WATCH_FILE), Path(run_dir),
+                      timing or Timing())
 
 
 def watch_summary(rows: list[dict]) -> list[str]:
@@ -525,6 +638,8 @@ class Soak:
         self.session = self.runs / matchup_name(plan.seat, plan.ais)
         self.state: dict = {"plan": asdict(plan), "legs": [], "status": "", "why": ""}
         self.now_at: dict | None = None             # the running leg, for the partial report
+        self.snapshots = soak_saves.Snapshots(rig.save_dir / BL.AUTOSAVE, self.run_dir,
+                                              plan.snapshot_days)
         self.channels: ChannelHealth | None = None
 
     # --- the record ---------------------------------------------------------------------------
@@ -542,6 +657,8 @@ class Soak:
     def _write(self) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.run_dir / (STATE_FILE + ".tmp")
+        if self.plan.snapshot_days:
+            self.state["snapshots"] = self.snapshots.state()
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
         tmp.replace(self.run_dir / STATE_FILE)
         self._write_report()
@@ -573,6 +690,11 @@ class Soak:
         under the leg's name (the game overwrites ``autosave.hoi4`` itself)."""
         if n == 1:
             return self.plan.save
+        # a leg the LLM going offline ended was saved under the next leg's name (#1271)
+        last = self.state["legs"][-1] if self.state["legs"] else {}
+        kept = (last.get("offline") or {}).get("save")
+        if kept and (self.rig.save_dir / kept).is_file():
+            return kept
         autosave = self.rig.save_dir / BL.AUTOSAVE
         if not autosave.is_file():
             return None
@@ -599,7 +721,17 @@ class Soak:
         reached = max([str(leg.get("end_date") or "") for leg in legs] + [""])
         if resume and self.state.get("status") == DONE and reached >= self.plan.end_date:
             return self.state          # a later --end goes on from the autosave the last leg left
+        off = (legs[-1].get("offline") or {}) if legs else {}
+        if resume and isinstance(off.get("reset"), (int, float)) and time.time() < off["reset"]:
+            return self._stop(STOPPED, f"the LLM is offline until {off.get('reset_words') or 'its reset'} "
+                                       f"({_clock(off['reset'])}): resume after that")
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        disk = getattr(self.driver, "disk_free", None)
+        short = soak_saves.room(self.run_dir, "1936-01-01", self.plan.end_date,
+                                self.plan.snapshot_days, self.timing.disk_floor_gb,
+                                disk() if disk else None)
+        if short:
+            return self._stop(FAILED, short)
         # the furthest date any leg reached: a leg that starts from an older autosave and dies
         # before it gets past that has gained nothing
         best = max([str(leg.get("end_date") or "") for leg in legs] + [""])
@@ -642,6 +774,8 @@ class Soak:
                      "start_date": _save_iso(self.rig.save_dir / save), "end_date": None, "why": ""}
         leg["end_date"] = leg["start_date"]
         (self.session / "game_date.json").unlink(missing_ok=True)      # the last leg's date
+        # the last leg's LLM state: this leg's responders find out again (#1271)
+        (self.session / llm_status.STATUS_FILE).unlink(missing_ok=True)
         argv = play_ai_argv(self.plan, save, self.rig, self.runs, first=n == 1 and not self.session.is_dir())
         self.log(f"soak {self.plan.name}: leg {n} from {save} ({leg['start_date']}), to {self.plan.end_date}")
         wall0 = time.time()
@@ -736,8 +870,13 @@ class Soak:
                                 "paused, saved and ended", kill=True, fatal=True)
                 if proc.poll() is not None:
                     return done(f"play-ai exited at {date or leg['start_date']}", kill=True)
+                down = llm_status.offline(self.session)
+                if down:
+                    # #1271: no LLM decides: stop cleanly, saved, and say when to go on
+                    return done(self._offline_stop(n, leg, down, date, clock), kill=True, fatal=True)
                 got = read_date(self.session, took)
                 self._look(mono(), got)
+                self.snapshots.tick()
                 if got and got != date:
                     date, changed, nudged = got, d.now(), False
                     leg["end_date"] = date
@@ -767,6 +906,31 @@ class Soak:
             BL._copy_logs(self.rig, self.run_dir)
             if (self.run_dir / "game.log").is_file():   # the next leg's game starts a new log
                 shutil.copyfile(self.run_dir / "game.log", self.run_dir / f"game-leg{n}.log")
+
+    def _offline_stop(self, n: int, leg: dict, down: dict[str, dict], date: str | None,
+                      clock: dict) -> str:
+        """Pause, save and keep the save under the next leg's name; ``leg["offline"]`` says who,
+        why and when the LLM should be back (``--resume`` waits for that). The leg's why."""
+        d, t = self.driver, self.timing
+        d.clock(**clock, args=["pause"])
+        autosave = self.rig.save_dir / BL.AUTOSAVE
+        name = None
+        if BL.fresh_save(d, clock, autosave, t.save_wait_s):
+            name = f"SOAK_{self.plan.name}_leg{n + 1}.hoi4"
+            shutil.copyfile(autosave, self.rig.save_dir / name)
+        kinds = sorted({str(c.get("kind") or "") for c in down.values()} - {""})
+        resets = [c["reset"] for c in down.values() if isinstance(c.get("reset"), (int, float))]
+        leg["offline"] = {"countries": sorted(down), "kind": ", ".join(kinds), "date": date,
+                          "why": next((str(c.get("why") or "") for c in down.values()), ""),
+                          "reset": max(resets) if resets else None,
+                          "reset_words": next((str(c.get("reset_words") or "") for c in down.values()
+                                               if c.get("reset_words")), ""),
+                          "save": name}
+        back = llm_status.when_back(down)
+        saved = f"saved as {name}" if name else "NOT saved (no fresh autosave)"
+        return (f"the LLM went offline for {', '.join(sorted(down))} at {date or leg['start_date']} "
+                f"({', '.join(kinds)}; expected back: {back}): the game was paused, {saved} and "
+                "ended; go on with --resume")
 
     def _look(self, now: float, date: str | None) -> None:
         """The live channels, every poll: a loss is logged and put in the report at once."""
@@ -856,6 +1020,9 @@ class Soak:
                  + ".", "",
                  f"Status: {s.get('status') or 'running'}" + (f" ({s['why']})" if s.get("why") else ""), "",
                  *([f"**WARNING: {s['seat_warning']}.**", ""] if s.get("seat_warning") else []),
+                 *([f"Save snapshots: {shots['kept']} kept, {shots['failed_copies']} failed copies"
+                    + (f" (last: {shots['last_error']})" if shots.get("last_error") else "") + ".", ""]
+                   if (shots := s.get("snapshots")) else []),
                  *self._so_far(),
                  "| leg | save | from | to | game days | wall min | nudges | ended because |",
                  "|---|---|---|---|---|---|---|---|"]
@@ -907,7 +1074,7 @@ class Soak:
 def main(argv=None) -> int:
     """``hoi4-harness soak``: plan (print the first leg's command), run, report."""
     ap = argparse.ArgumentParser(prog="hoi4-harness soak", description=__doc__.split("\n\n")[0])
-    ap.add_argument("step", choices=("plan", "run", "report"))
+    ap.add_argument("step", choices=("plan", "run", "report", "grade"))
     ap.add_argument("--rig", type=Path, default=Path("C:/dev/hoi4-rehearse"))
     ap.add_argument("--out", type=Path, default=None, help="the run folder (default <rig>/speed5/<name>)")
     ap.add_argument("--name", default="soak")
@@ -923,6 +1090,9 @@ def main(argv=None) -> int:
     ap.add_argument("--watch", type=float, default=Timing.watch_s, help="seconds between watch rows")
     ap.add_argument("--disk-floor", dest="disk_floor", type=float, default=Timing.disk_floor_gb,
                     help="GB free under which the run ends")
+    ap.add_argument("--snapshot-days", dest="snapshot_days", type=int,
+                    default=soak_saves.EVERY_DAYS,
+                    help="game days between the autosaves kept, gzipped, with the run (0: none)")
     ap.add_argument("--end", help="the end date, YYYY-MM-DD (default: the END_DATE the game loads)")
     ap.add_argument("--detach", action="store_true",
                     help="run as a process of its own that outlives this terminal")
@@ -944,10 +1114,24 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(argv)
     out = args.out or args.rig / "speed5" / args.name
+    if args.step == "grade":
+        verdict = regrade(out)
+        if verdict is None:
+            print(f"no {out / STATE_FILE}")
+            return 2
+        print("v1 criteria: " + ("PASS" if verdict["pass"] else "FAIL"))
+        for name, c in verdict["checks"].items():
+            print(f"- {name}: {'yes' if c['ok'] else 'NO'}: {c['detail']}")
+        return 0 if verdict["pass"] else 1
     if args.step == "report":
         path = out / REPORT_FILE
         print(path.read_text(encoding="utf-8") if path.is_file() else f"no {path}")
         return 0 if path.is_file() else 2
+    if args.step == "grade":
+        text, flags = effects.grade(out, effects.saves_in(out, None))
+        (out / "effects.md").write_text(text, encoding="utf-8")
+        print(text)
+        return 1 if flags else 0
     missing = [f"--{k}" for k in ("save", "ai") if not getattr(args, k)]
     if not args.me and not args.no_person:
         missing.append("--me (or --no-person)")
@@ -979,7 +1163,8 @@ def main(argv=None) -> int:
                 clock_hold=args.clock_hold,
                 plan_gather_s=args.plan_gather, name=args.name,
                 extra=(["--start", args.start] if args.start else []) + list(args.extra),
-                vanilla=not args.playset, strict=args.strict)
+                vanilla=not args.playset, strict=args.strict,
+                snapshot_days=args.snapshot_days)
     rig = BL.RigPaths(user_dir=args.rig / "user", dll=args.dll or Path("<llmb_cmd.dll>"),
                       game_dir=args.game_dir)
     if args.step == "plan":
