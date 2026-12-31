@@ -5,7 +5,6 @@ responder never heard of it)."""
 from pathlib import Path
 
 import test_1294_requests as T
-
 from hoi4_harness import cmdchannel, deskcmd
 
 #: as llmb_cmd.log had it in the rig, a spy master asked for by ITA (16) of GER (1); here SOV is 2
