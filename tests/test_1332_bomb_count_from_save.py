@@ -115,3 +115,11 @@ def test_1332_a_stock_the_harness_cannot_read_is_a_refusal():
     why = raid_plan.bomb_short(None, 1, "nuclear_bomb")
     assert why.startswith("it drops a nuclear bomb and the harness cannot read your stock")
     assert "refuses rather than guess" in why
+
+
+def test_1332_only_the_rig_flag_counts_thermonuclear_bombs(monkeypatch):
+    text = _save("0", "0", thermo="1004.2")
+    monkeypatch.delenv(raid_plan.INFERRED_THERMO_ENV, raising=False)
+    assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] is None
+    monkeypatch.setenv(raid_plan.INFERRED_THERMO_ENV, "1")
+    assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] == 1

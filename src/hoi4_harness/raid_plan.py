@@ -33,6 +33,7 @@ Never another country's raid, unit or source: the country is compared with the s
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -216,6 +217,9 @@ NO_CONFIRMED_COUNT = ("no confirmed count: the save's second nukes block (thermo
 #: date) and planning raid 549 took exactly 1000.00000 (1284.53820 + 4 daily ticks of 4.69667 -
 #: 1000 = 303.32488). Observed for the first (fission) block only.
 BOMB_UNIT = 1000.0
+#: #1332: rig-only. Set to 1 to count thermonuclear bombs as floor(second amount / 1000), for the
+#: edited-save check that is to prove that block (RIG_QUEUE.md). Never set in a player's game.
+INFERRED_THERMO_ENV = "HOI4_RIG_INFERRED_THERMO"
 log = logging.getLogger(__name__)
 
 
@@ -293,9 +297,14 @@ def bomb_counts(scan, me: str) -> dict[str, int | None]:
         log.warning("%s bombs: the save's nukes amount says %d, num_of_nukes (llmb_nukes) %d; "
                     "using the lower", me, fission, bridge)
         fission = min(fission, bridge)
+    pending = bombs_on_live_raids(scan, me, pending_only=True)
     if fission is not None:
-        fission = max(0, fission - bombs_on_live_raids(scan, me, pending_only=True)["nuclear_bomb"])
-    return {"nuclear_bomb": fission, "thermonuclear_bomb": None}
+        fission = max(0, fission - pending["nuclear_bomb"])
+    thermo = None
+    if os.environ.get(INFERRED_THERMO_ENV) == "1" and "thermonuclear_bomb" in counted:
+        # rig-only: the edited-save check that is to prove this block (RIG_QUEUE, #1332)
+        thermo = max(0, counted["thermonuclear_bomb"] - pending["thermonuclear_bomb"])
+    return {"nuclear_bomb": fission, "thermonuclear_bomb": thermo}
 
 
 def bomb_progress(scan, me: str) -> dict[str, float]:
