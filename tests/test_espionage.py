@@ -226,10 +226,11 @@ def test_the_overview_shows_own_agency_operations_networks_and_ledger(ctx):
     assert fritz["traits"] == ["tough", "commando"]
     assert heinz["status"] == "on operation" and heinz["operation"] == "23690"
     assert out["recruitable"][0]["name"] == "Nikolaus ritter"
-    # Decrypted is the date the save writes; decryption=yes is only the department's current target.
-    assert {"target": "SOV", "progress": 12000, "decrypted": True,
+    # Decrypted is the amount the game asks (#1334); decryption=yes is only the current target.
+    assert {"target": "SOV", "progress": 12000, "needed": 12000, "decrypted": True,
             "decrypted_on": "1938.11.4"} in out["ciphers"]
-    assert {"target": "FRA", "progress": 6000, "decrypted": False, "selected": True} in out["ciphers"]
+    assert {"target": "FRA", "progress": 6000, "needed": 12000, "decrypted": False,
+            "selected": True} in out["ciphers"]
     # Only the operation still under way; the completed one counts as finished.
     [running] = out["operations_in_progress"]
     assert running["target"] == "SOV" and running["operatives"] == 2

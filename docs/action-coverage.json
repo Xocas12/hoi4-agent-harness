@@ -33,7 +33,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "route": "production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -64,7 +64,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "route": "production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -81,7 +81,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "route": "production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_479_cmdchannel.py"
@@ -909,13 +909,15 @@
    ],
    "grade": "exact",
    "proof": "static",
-   "route": "diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34; unproven=diplomacy, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
-   "where": "person_requests.py, deskcmd.py, diplo_live.py",
+   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329); unproven=diplomacy. The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "where": "person_requests.py, requestcmd.py, deskcmd.py, diplo_live.py",
    "tests": [
+    "tests/test_1294_requests.py",
+    "tests/test_1329_request_kinds.py",
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request",
-   "note": "owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md); rig run pending"
+   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; rig run pending"
   },
   {
    "id": "D25",

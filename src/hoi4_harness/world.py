@@ -1400,8 +1400,12 @@ def _industry_lines(pic: Picture, index) -> list[str]:
     idle = [f"{p.equipment} 0/{p.requested}" for p in pic.production
             if getattr(p, "requested", 0) and getattr(p, "active", None) == 0]
     if idle:
+        from . import linecmd
+
+        fix = (" (move_line it up, or set_line_factories lower on a line above)"
+               if pic.me.upper() in linecmd.ROUTES else "")
         out.append("  Lines with no factory or dockyard (they are filled from the top of the "
-                   "production screen down): " + ", ".join(idle))
+                   "production screen down): " + ", ".join(idle) + fix)
     world = pic.world
     queue = list(getattr(world, "construction", None) or [])
     trade = getattr(world, "trade", None) or {}

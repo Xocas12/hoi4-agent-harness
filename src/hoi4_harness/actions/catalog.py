@@ -397,7 +397,7 @@ ACTIONS += [
         category="query",
         description=(
             "Read-only: the buttons in custom windows your country can press, by window, with a "
-            "label, when each can be pressed, what the game's own AI weighs it at, and why the "
+            "label, when each can be pressed and why the "
             "harness cannot press the others. Window-switching buttons are left out unless you "
             "name a window. The result comes back on your next call, so do not send "
             "advance_time with it."

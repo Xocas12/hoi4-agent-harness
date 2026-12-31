@@ -46,9 +46,6 @@ MISSIONS = {
     "boost_ideology": (5, "state"), "control_trade": (6, "country"),
     "diplomatic_pressure": (7, "country"), "propaganda": (8, "state"),
 }
-#: Missions the command takes with the country that controls the state.
-STATE_AND_COUNTRY = frozenset({"build_intel_network", "quiet_network", "boost_ideology",
-                               "propaganda"})
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
                   "cancel_upgrade", "become_spy_master", "ask_for_spy_master",
                   "take_faction_post", "ask_for_faction_post", "operations_priority")
@@ -113,8 +110,15 @@ class Operative:
 class Cipher:
     target: str
     working: bool = False
-    broken: bool = False
+    #: it has been fully decrypted once; using the bonus halves ``amount`` and leaves this (#1334)
+    dated: bool = False
     in_use: bool = False
+    amount: float = 0.0
+    #: the crypto upgrades of its country's agency, which say how much is needed
+    upgrades: tuple[tuple[str, int], ...] = ()
+
+    def need(self, index) -> float | None:
+        return E.cipher_need(index, dict(self.upgrades))
 
 
 @dataclass(frozen=True)
@@ -178,6 +182,10 @@ class World:
     enemy_factions: set[str] = field(default_factory=set)
     #: state -> its controller; and the ones where resistance is active
     controllers: dict[int, str] = field(default_factory=dict)
+    owners: dict[int, str] = field(default_factory=dict)
+    #: province -> its victory points, and its controller when that is not its state's owner (#1326)
+    points: dict[int, float] = field(default_factory=dict)
+    held_provinces: dict[int, str] = field(default_factory=dict)
     resisting: set[int] = field(default_factory=set)
     #: province -> victory points; country -> its capital state; country -> its core states
     points: dict[int, float] = field(default_factory=dict)
@@ -193,6 +201,8 @@ class World:
 
 _STATE_BITS = re.compile(r'\n\t(\d+)=\{|\n\t\t(owner|controller)="([A-Z0-9]{3})"'
                          r"|\n\t\t\t(operational_status)=yes")
+_PROVINCE_BITS = re.compile(r'\n\t(\d+)=\{|\n\t\tcontroller="([A-Z0-9]{3})"'
+                            r"|\n\t\tvictory_points=([\d.]+)")
 _COUNTRY_BITS = re.compile(r"\n\t\tcapital=(\d+)|\n\t\tcores=\{([^}]*)\}")
 
 
@@ -224,6 +234,11 @@ def _operative(op) -> Operative | None:
         tuple(str(n) for n in E._items(op.get("nationalities"))))
 
 
+def _upgrades(scan: S.SaveScan, tag: str) -> tuple[tuple[str, int], ...]:
+    ups = (scan.country(str(tag), "intelligence_agency") or {}).get("upgrades")
+    return tuple((str(k), int(E._f(v))) for k, v in ups.items()) if isinstance(ups, dict) else ()
+
+
 def _agency(scan: S.SaveScan, out: World) -> None:
     agency = scan.country(out.tag, "intelligence_agency")
     if not isinstance(agency, dict):
@@ -248,7 +263,8 @@ def _agency(scan: S.SaveScan, out: World) -> None:
     for c in E._items(crypto.get("targets")):
         if isinstance(c, dict) and c.get("target"):
             out.ciphers[str(c["target"])] = Cipher(str(c["target"]), c.get("decryption") == "yes",
-                                                   bool(c.get("date")), c.get("active") == "yes")
+                                                   bool(c.get("date")), c.get("active") == "yes",
+                                                   E._f(c.get("amount")), _upgrades(scan, c["target"]))
 
 
 def _networks(scan: S.SaveScan, out: World) -> None:
@@ -282,7 +298,17 @@ def _lands(text: str, out: World) -> None:
             owner[state] = m.group(3)
         else:
             out.controllers[state] = m.group(3)
+    out.owners = owner
     out.controllers = {**owner, **out.controllers}     # no controller written: the owner holds it
+    at = text.find("\nprovinces={")
+    province = 0
+    for m in _PROVINCE_BITS.finditer(text, at, max(at, text.find("\n}", at))) if at >= 0 else ():
+        if m.group(1):
+            province = int(m.group(1))
+        elif m.group(2):
+            out.held_provinces[province] = m.group(2)
+        else:
+            out.points[province] = float(m.group(3))
 
 
 def _countries(scan: S.SaveScan, out: World) -> None:
@@ -711,6 +737,8 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
                 raise Refused(f"you do not control state {state} ({holder} does)")
             if state not in w.resisting:
                 raise Refused(f"state {state} is not subject to resistance activity")
+            # the command takes a state with the country that controls it, ours too (0x19e2260)
+            values["target"] = number(holder)
         else:
             if asked and asked != holder:
                 raise Refused(f"state {state} is controlled by {holder}, not {asked}")
@@ -744,22 +772,27 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
     return "CSetOperativeMissionCommand", values, who
 
 
-def cipher(args: dict, w: World, number) -> tuple[str, dict]:
-    """``run_decryption``."""
+def cipher(args: dict, w: World, number, index=None) -> tuple[str, dict]:
+    """``run_decryption``. Without the game's files nobody knows how much a cipher needs, and the
+    game's own check is left to say it."""
     _agency_needed(w)
     action, target = str(args.get("action") or "start"), _country(args, w)
     if target == w.tag:
         raise Refused("the cipher is your own")
     held = w.ciphers.get(target, Cipher(target))
+    need = held.need(index)
+    if action in ("use", "start") and held.in_use:
+        raise Refused(f"the bonus from {target}'s cipher is active already")
     if action == "use":
-        if not held.broken:
+        if not held.dated:
             raise Refused(f"{target}'s cipher is not fully decrypted yet")
-        if held.in_use:
-            raise Refused(f"the bonus from {target}'s cipher is active already")
+        if need is not None and held.amount < need:
+            raise Refused(f"{target}'s cipher is not fully decrypted yet: {held.amount:g} of {need:g} "
+                          "since its bonus was used or its agency got better (action start goes on)")
         return "CActivateActiveDecryptionBonuses", {"target": number(target)}
     if action not in CIPHER_ACTIONS:
         raise Refused(f"action is one of {', '.join(CIPHER_ACTIONS)}, not {action!r}")
-    if action == "start" and held.broken:
+    if action == "start" and need is not None and held.amount >= need:
         raise Refused(f"{target}'s cipher is fully decrypted already (action use spends it)")
     if held.working == (action == "start"):
         raise Refused(f"you are {'already' if held.working else 'not'} decrypting {target}'s cipher")
@@ -768,6 +801,15 @@ def cipher(args: dict, w: World, number) -> tuple[str, dict]:
 
 
 # --- what the next save shows -------------------------------------------------------------------
+
+
+def at_home(one: Operative, tag: str) -> bool:
+    """Free: no mission, or the counter-intelligence at home that the agency's update gives one
+    without (0x10688c0, 0xc80800); the save after shows the second (#1339). One on an operation,
+    captured or in hiding has no mission in the save either, and is not free."""
+    return one.status not in BUSY and (
+        one.mission == "none" or (one.mission == "counter_intelligence"
+                                  and one.target in ("", tag)))
 
 
 def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str]:
@@ -840,7 +882,8 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
         ids = args.get("operatives")
         found = [after.operatives.get(int(E._f(i))) for i in (ids if isinstance(ids, list) else [ids])]
         want, state = str(args.get("mission")), int(E._f(args.get("state")))
-        ok = all(o is not None and o.mission == want and (not o.state or o.state == state)
+        ok = all(o is not None and (at_home(o, after.tag) if want == "none" else
+                                    o.mission == want and (not o.state or o.state == state))
                  for o in found)
         return ok, "; ".join(f"{o.name}: {o.doing}" if o else "gone" for o in found)
     target = str(args.get("target") or "").upper()

@@ -2104,6 +2104,37 @@ class Responder:
         thread.start()
         return thread
 
+    def request_tick(self) -> threading.Thread | None:
+        """#1294, #1329: take in the requests held for this country, on a side thread (an answer
+        waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
+        from . import deskcmd
+
+        route = deskcmd.REQUEST_HOLDS.get(self.tag.upper())
+        if route is None:
+            return None
+        last = getattr(self, "_request_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                today = str(self._now_date() or self._date() or "")
+                for news in route.watch(today):
+                    self._log(f"responder {self.tag}: {news.text}")
+                    if news.wake:
+                        self.fast_wake([alerts_mod.Alert("person_request", alerts_mod.URGENT if news.urgent
+                                                         else alerts_mod.WAKE, self.tag,
+                                                         news.text, today, news.key)])
+                    else:
+                        self._late_news.append(news.text)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"requests-{self.tag}")
+        self._request_thread = thread
+        thread.start()
+        return thread
+
     def project_hold_tick(self) -> threading.Thread | None:
         """#1293: while the LLM changes a special project facility, keep the game's AI off it, on a
         side thread; what ended or started wakes the LLM."""
@@ -5295,6 +5326,10 @@ class Responder:
             self.ai_filter_tick()
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
             self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
+            self.request_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the person's requests
+            self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
         try:
             self.project_hold_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the project hold
