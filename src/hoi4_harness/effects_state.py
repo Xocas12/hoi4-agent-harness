@@ -84,6 +84,9 @@ def judge(name: str, args: dict, state: dict, days: int):
         if abs(have - want) <= max(2, want // 3):
             return True, ""
         if want and not have:
+            if any(kind.startswith(names) for kind in state["lines"]):
+                # V1-B: the order's line was there, asking, with every factory on lines above it
+                return False, "the line gets no factory (lines above it take them all)"
             return False, "no line for this equipment"
         return None, "a line exists but not at the target (the AI moves factories gradually)"
     if name == "construction_target":
