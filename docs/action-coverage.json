@@ -1045,7 +1045,7 @@
     "tests/test_1300_post_advisors.py"
    ],
    "key": "take_faction_post",
-   "note": "taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV); naming an advisor and the requests for the other two posts wait for their own layouts (#1287, #1300)"
+   "note": "taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV) and putting an advisor in one (P8ADV2); the requests for the other two posts wait for their own layouts (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1968,7 +1968,7 @@
     "tests/test_1075_intelligence_orders.py"
    ],
    "key": "set_operative_mission",
-   "note": "all eight missions; root out resistance not seen live yet (#1367); without the command route: spy_mission (steer, live)"
+   "note": "all eight missions; without the command route: spy_mission (steer, live)"
   },
   {
    "id": "I5",
@@ -1992,7 +1992,7 @@
     "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "an operation that needs a token and the rescue of a captive not seen live yet; without the command route: spy_operation (steer, live)"
+   "note": "an operation that needs a token was prepared, not launched, and the end of a rescue was not seen; without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",

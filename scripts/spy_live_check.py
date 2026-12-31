@@ -584,8 +584,9 @@ def advisor(s: Session) -> None:
     s.step("post_advisor_in", e, simple(
         s, e, "run_agency", lambda x: x.w.posts[1].advisor == "ENG_alan_turing",
         action="appoint_post_advisor", post="cryptology", advisor="eng_alan_turing"))
+    s.wait(3)           # P8ADV2 judged the next step on the save he was put in with
     s.step("post_advisor_stays", e, later(
-        s, 3, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
+        s, 0, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
 
 
 def first_hour(s: Session, tag: str):
@@ -620,8 +621,9 @@ def moved_alone(s: Session, tag: str, ident: int, name: str, mission: str, state
 
 
 def one_moves(s: Session) -> None:
-    """V1B_1942-01-12.hoi4: at load, before the clock runs (P8R's first order again). The save's record of ENG's network in GER names other states than
-    its operatives do; GER's in ENG agrees, so GER's 33710 is the control."""
+    """V1B_1942-01-12.hoi4: at load, before the clock runs (P8R's first order again). The
+    save's record of ENG's network in GER names other states than its operatives do; GER's in ENG
+    agrees, so GER's 33710 is the control."""
     s.step("eng_one_moves", "ENG", moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6))
     s.step("ger_one_moves", "GER", moved_alone(s, "GER", 33710, "GER_MOVED", "quiet_network", 126))
 

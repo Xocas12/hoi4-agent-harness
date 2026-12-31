@@ -6,12 +6,12 @@ inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as 
 Read from the disassembly and checked against the image by `cmdmap.check_layouts`. A layout is
 `confirmed` in `cmd_layouts.json` when a rig run (`scripts/spy_live_check.py`) posted it and a later
 save shows the effect; its `evidence` names the run, the save's date and the field. The runs: P8b
-(2026-12-30, become spy master), P8, P8R and P8ADV (2026-12-31, the rest).
+(2026-12-30, become spy master), P8, P8R, P8R2, P8ADV and P8ADV2 (2026-12-31, the rest).
 
-Still `static`, and so not posted: the immediate upgrade, an advisor put in a
-faction post, and the requests for the cryptology and counter-intelligence posts. Mended after P8R
-and not seen live yet: root out resistance (#1367). Never run live: an operation that asks for a
-token, and the rescue of a captive; they go by the same commands as the operations that did run.
+Still `static`, and so not posted: the immediate upgrade, and the requests for the
+cryptology and counter-intelligence posts. Seen only in part: an operation that asks for a token was
+prepared and cancelled, never launched; the rescue of a captive started by itself, and how it ends
+was not seen; an advisor put in a post was still there a day later, and nobody looked further.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |
@@ -230,7 +230,7 @@ The advisor goes as a pointer, which the DLL finds (`OBJ_ADVISOR`, 6): the actin
 two that match is a refusal. It then asks the game's own question, 0x1178040(politics, advisor, 0,
 1, 0), so an advisor whose `visible` or `available` does not hold, or who repeats a hired one's
 trait, is refused too. Nothing is written before that. The field has its own status, apart from the
-command's: a post seen taken without an advisor does not prove it.
+command's: a post seen taken without an advisor does not prove it. P8ADV2 does (ENG, cryptology).
 
 ## The hold
 
