@@ -51,7 +51,7 @@ _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 
 #: Session roles whose turns take a model slot. Not chat, quick or fact_guard: a reply to the
 #: person (and its resend) never waits behind another country's planning.
-GATED_ROLES = frozenset({"plan", "goal_review", "speak", "decide", "preanswer", "planner"})
+GATED_ROLES = frozenset({"plan", "goal_review", "speak", "decide", "preanswer", "planner", "team"})
 SLOTS_ENV = "HOI4_MODEL_SLOTS"
 SLOT_FOLDER = "model-slots"
 #: A slot is held this long at most: a turn that never returned (a killed process) frees it.

@@ -734,8 +734,11 @@ class Responder:
                  front_pair: bool = True, front_no_route: str | None = None,
                  split_roles=(), slots=None, profile=None, base_ai: str | None = None,
                  command_dll: bool | None = None,
-                 urgent_hold=None):
+                 urgent_hold=None, team=None, team_options: dict | None = None):
         self.tag = tag.upper()
+        #: team.crew.Crew: the models that run this country together, or a person's delegates
+        #: (``team``: a team.roster.Roster). None (the default): one model, and no team code runs.
+        self.crew = None
         #: pace.PacedHold of the urgent lane (#761), on the same budget as ``clock_hold``. With
         #: one, an urgent alert no rule answers gets an urgent turn of its own (urgent_lane.py)
         #: and the plan job holds for nothing. None: urgent alerts wake the plan job, as before.
@@ -1018,12 +1021,19 @@ class Responder:
         #: The urgent lane's own tool host (#761): its turn runs beside a planning turn, and two
         #: turns cannot stage in one host.
         self.urgent_host = None
+
+        def side_host():
+            host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan,
+                                  look_fn=look, say_fn=self._check_say, live=live_fn,
+                                  log=self._log, channel_on=live, rule_check=check)
+            host.controls_fn, host.profile = self._controls, self.profile
+            host.fronts = self.fronts
+            return host
+
+        #: A tool host for a turn beside the planner's (the urgent lane's, a team member's).
+        self.member_host, self.mcp = side_host, mcp
         if urgent_hold is not None:
-            self.urgent_host = tools.ToolHost(self.tag, compile_fn, plan_fn=lambda: self.plan,
-                                              look_fn=look, say_fn=self._check_say, live=live_fn,
-                                              log=self._log, channel_on=live, rule_check=check)
-            self.urgent_host.controls_fn, self.urgent_host.profile = self._controls, self.profile
-            self.urgent_host.fronts = self.fronts
+            self.urgent_host = side_host()
         self.servers: list = []
         configs: dict[str, Path | None] = {"chat": None, "plan": None, urgent_lane.ROLE: None}
         if mcp:
@@ -1041,10 +1051,20 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the reference is a help, never a blocker
             self._log(f"responder {self.tag}: reference files: {exc}")
         factory = session_factory or default_session_factory(log=self._log, tag=self.tag)
+        self.session_factory, self._plan_config = factory, configs["plan"]
+        if team is not None:
+            from .team import crew as crew_mod
+            from .team import tool as team_tool
+
+            self.crew = crew_mod.Crew(self, team, **(team_options or {}))
+            plan_schema = team_tool.answer_schema(tools.PLAN_SCHEMA, "head", team.seat)
+        else:
+            plan_schema = tools.PLAN_SCHEMA
+        self._plan_schema = plan_schema
         self.chat_session = factory("chat", self._write_system("chat"), self.tree_dir,
                                     tools.CHAT_SCHEMA, configs["chat"])
         self.plan_session = factory("plan", self._write_system("plan"), self.tree_dir,
-                                    tools.PLAN_SCHEMA, configs["plan"])
+                                    plan_schema, configs["plan"])
         # Its own session, so a reply to the person never waits behind it; no order tools (a
         # plan job stages orders), so it shares no ToolHost with the chat turn's thread.
         self.speak_session = factory("speak", self._write_system("speak"), self.tree_dir,
@@ -1086,6 +1106,18 @@ class Responder:
             session = getattr(self, name, None)
             if session is not None:
                 self._gate_session(session)
+
+    def replace_plan_session(self) -> None:
+        """A new planner session and thread: the old call never came back (team/crew.py)."""
+        old = self.plan_session
+        self.plan_session = self.session_factory("plan", self._write_system("plan"), self.tree_dir,
+                                                 self._plan_schema, self._plan_config)
+        self._gate_session(self.plan_session)
+        self.plan_host.reset()
+        with self._job_lock:
+            self._job_thread = None
+        threading.Thread(target=_close_session, args=(old,), daemon=True,
+                         name=f"plan-close-{self.tag}").start()
 
     def _gate_session(self, session) -> None:
         ask = session.ask
@@ -1342,6 +1374,11 @@ class Responder:
                 "Reply with the JSON object the schema asks for: rules (added or changed only), "
                 "drop, summary (your whole plan in a few sentences), goals (only when you change "
                 "them) and messages: whatever you want to write to anyone alongside the plan, or [].")
+        crew = getattr(self, "crew", None)
+        if crew is not None and role in ("plan", "chat"):
+            from .team.prompts import head_text
+
+            body += head_text(crew)
         extra = f"\n\nBefore the game the person told you:\n{self.instructions}" if self.instructions else ""
         profile = getattr(self, "profile", None)
         if profile is not None:
@@ -1762,6 +1799,12 @@ class Responder:
         """Deliver and install what ``host`` staged this turn. Returns one line per thing that
         happened (delivered live, queued, held as a live rule, into the plan, refused), the
         follow-up's facts. It never waits for an ack longer than baked.QUICK_ACK_S (#349)."""
+        crew = getattr(self, "crew", None)
+        if crew is not None:
+            from .team.crew import Screened
+
+            if not isinstance(host, Screened):
+                return crew.apply(host, why)     # comes back here with what the team's checks let stand
         changes = host.changes()
         report = [f"refused: {r}" for r in host.refused]
         if not (changes["rules"] or changes["drop"] or changes["say"]):
@@ -2804,6 +2847,10 @@ class Responder:
         return slots.hold(role) if slots is not None else contextlib.nullcontext()
 
     def _session_for(self, role: str):
+        crew = getattr(self, "crew", None)
+        member = crew.session(role) if crew is not None else None
+        if member is not None:
+            return member
         return {"chat": self.chat_session, "speak": self.speak_session,
                 "quick": self.quick_session,
                 "goal_review": getattr(self, "review_session", None) or self.plan_session,
@@ -2819,7 +2866,8 @@ class Responder:
             session = getattr(self, attr, None)
             if session is not None:
                 out.append((role, session))
-        return out
+        crew = getattr(self, "crew", None)
+        return out + crew.sessions() if crew is not None else out
 
     def _turn_lock(self, role: str):
         """The session's ``turn()`` (held across building the prompt and ``ask``, so the process
@@ -4206,6 +4254,12 @@ class Responder:
     # --- the plan job --------------------------------------------------------------------------
 
     def queue_plan(self, reason: str, reply_to=(), alerts=(), reviews=()) -> None:
+        crew = getattr(self, "crew", None)
+        if crew is not None and alerts and not reply_to and not reviews:
+            left, alerts = crew.route(reason, list(alerts), whole=not reason.startswith(GAME_NEWS))
+            if left is None:
+                return                           # every alert was some member's
+            reason = left
         with self._job_lock:
             if self._job is None:
                 self._job = Job()
@@ -4325,7 +4379,10 @@ class Responder:
                                + "; ".join(held))
         if job.more:
             job.reasons.append(f"and {job.more} more wakes while this turn was queued (see the situation)")
-        rules = plan_readback.prompt_rules(self.plan.get("rules") or [])
+        crew = getattr(self, "crew", None)
+        turn = crew.begin_head() if crew is not None else None
+        rules = (crew.rules_for("head") if crew is not None
+                 else plan_readback.prompt_rules(self.plan.get("rules") or []))
         committer = getattr(self, "_committer", None)
         late = committer.refused() if committer is not None else []
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
@@ -4349,6 +4406,10 @@ class Responder:
             + self._late_refused_text(late)
             + plan_readback.held_text(self.plan.get("rules") or [])
             + self._reflex_text())
+        if crew is not None:
+            from .team.prompts import head_prompt
+
+            head_rest += "\n\n" + head_prompt(crew)
         self._fresh(demand=True)                                       # #1082
         images = self._images()
         self.mark("plan_start", reasons=[r[:160] for r in job.reasons[:4]],
@@ -4379,14 +4440,22 @@ class Responder:
                 self.plan_host.take_timings()          # this turn's calls only (#631)
                 stall.cancel()
                 wait_s = round(time.monotonic() - began, 3)
-                reply = self._session_for(role).ask(prompt, images, deadline_s=self.plan_deadline_s)
+                with crew.head_asked() if crew is not None else contextlib.nullcontext():
+                    reply = self._session_for(role).ask(prompt, images, deadline_s=self.plan_deadline_s)
         except BaseException:
             stall.cancel()
+            if crew is not None:
+                crew.head_done(turn, job, None)
             self._tier_after(role, None, failed=True)
             self._rules_diff.forget(role)
             raise
+        if turn is not None and turn.ended:      # given up meanwhile: a new session has its place
+            result.error = "given up"
+            return result
         self._tier_after(role, reply)
         self._rules_after(role, rules_sid, reply)
+        if crew is not None:
+            crew.head_done(turn, job, reply)
         # At the deadline, what the answered calls staged stands (#631).
         kept = None
         if getattr(reply, "timed_out", False):
@@ -4419,6 +4488,8 @@ class Responder:
         if late and committer is not None:
             committer.shown(late)            # a turn that finished saw them (#595)
         answer = _parse_answer(reply) or {"rules": [], "summary": ""}
+        if crew is not None:
+            crew.actions("head", answer.get("team"), turn)
         self.plan_host.stage(answer)
         calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls
                  if name not in ("plan", "look")]
@@ -4426,7 +4497,8 @@ class Responder:
             # the mod reads its orders on the game's hourly tick: they need the clock to run
             self.clock_hold.applying()
         started = time.monotonic()
-        result.applied = self.apply(self.plan_host, "plan job")
+        with crew.gate.acting(turn) if crew is not None else contextlib.nullcontext():
+            result.applied = self.apply(self.plan_host, "plan job")
         self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12],
                   apply_s=round(time.monotonic() - started, 3))
         if answer.get("summary"):
@@ -4541,7 +4613,10 @@ class Responder:
             self.clock_hold.applying()
         started = time.monotonic()
         try:
-            result.applied = self.apply(staged, "plan job (partial)")
+            crew = getattr(self, "crew", None)
+            with (crew.gate.acting(self.plan_host.team.turn) if crew is not None
+                  else contextlib.nullcontext()):
+                result.applied = self.apply(staged, "plan job (partial)")
         finally:
             self.plan_host.reset()
         self.mark("applied", applied=[str(a)[:160] for a in (result.applied or [])][:12],
@@ -5215,6 +5290,11 @@ class Responder:
         out: dict = {"chat": None, "woke": [], "speak": None}
         self._tick_thread = threading.current_thread()
         self.kick.clear()
+        crew = getattr(self, "crew", None)
+        if crew is not None:
+            crew.start()
+            if not crew.threaded:
+                crew.tick()
         self._llm_hold_tick()
         self._llm_probe_tick()
         if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
@@ -5576,6 +5656,8 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
+        if getattr(self, "crew", None) is not None:
+            self.crew.close()
         self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.

@@ -96,7 +96,7 @@ def objects_of(order: dict) -> tuple[str, ...]:
     if name in ("set_template", "edit_template", "design_division_template"):
         return tuple(f"template:{i}" for i in ids("template", "name"))
     if name == "change_law":
-        return tuple(f"law:{i}" for i in ids("law_type", "group", "category"))
+        return tuple(f"law:{i}" for i in ids("law_type", "law"))
     if name in ("hire_advisor", "fire_advisor"):
         return tuple(f"advisor:{i}" for i in ids("advisor", "advisor_id", "character"))
     if name in ("take_decision", "press"):
@@ -194,13 +194,13 @@ class Gate:
         return self.state.owner(areas[0]) if areas else self.state.owner("strategy")
 
     def check(self, order: dict, rule: str | None = None, turn: Turn | None = None,
-              *, dry: bool = False) -> Verdict:
+              *, dry: bool = False, priced: bool = True) -> Verdict:
         """Whether ``order`` may go out now. ``dry``: asked while a turn drafts (the ledger's
-        repeat check is left out: nothing was sent)."""
+        repeat check is left out: nothing was sent). ``priced`` False: the money is not looked at."""
         s = self.state
         name = str(order.get("name") or "")
         args = order.get("arguments") if isinstance(order.get("arguments"), dict) else None
-        cost = self._cost(order)             # compiles the order: not under the lock
+        cost = self._cost(order) if priced else {}      # compiles the order: not under the lock
         with s.lock:
             member = self.author(order, rule, turn)
             areas = tuple(self._areas_of(name, args)) or ("strategy",)

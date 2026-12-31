@@ -820,6 +820,8 @@ class ToolHost:
         self.clock_fn: Callable[[dict], tuple[bool, str]] | None = None
         #: control_profile.Profile (#641): the domains the LLM owns. None: every order is offered.
         self.profile = None
+        #: team.desk.Desk: this host's member of a country's team. None (the default): no team.
+        self.team = None
         self.look_chars = look_chars
         self._log = log or (lambda message: None)
         self._lock = threading.Lock()
@@ -900,6 +902,9 @@ class ToolHost:
 
     def _run(self, name: str, args) -> Outcome:
         try:
+            if self.team is not None:
+                with self.team.scope():
+                    return self._call(name, args if args is not None else {})
             return self._call(name, args if args is not None else {})
         except Exception as exc:  # noqa: BLE001 - a tool must answer, never kill the loop
             return Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
@@ -917,6 +922,18 @@ class ToolHost:
         if not isinstance(args, dict):
             return Outcome(f"{name}: arguments must be an object", True)
         name = strip_tool_prefix(name)
+        if self.team is not None:
+            spec = self.team.spec()
+            if name == spec.name:
+                errors = check(args, spec.parameters)
+                if errors:
+                    return Outcome(f"{name} refused: " + "; ".join(errors)
+                                   + f". Expected: {name} {shape(spec.parameters)}", True)
+                ok, text = self.team.tool(args)
+                return Outcome(text if ok else f"{name} refused: {text}", not ok)
+            why = self.team.tool_refusal(name)
+            if why:
+                return Outcome(f"{name} refused: {why}", True)
         handlers = {"add_rule": self._add_rule, "drop_rule": self._drop_rule, "plan": self._plan,
                     "look": self._look, "say": self._say, "check_order": self._check_order,
                     "watch": self._watch, "front_intent": self._front_intent}
@@ -974,6 +991,8 @@ class ToolHost:
             args = {}
         why = (self.profile.refusal(kind, args if isinstance(args, dict) else None)
                if self.profile is not None else None)
+        if not why and self.team is not None:
+            why = self.team.refusal(kind, args if isinstance(args, dict) else None)
         if why:
             return False, f"{kind} refused: {why}", {"refused": True, "reason": why}
         if self.channel_on:
@@ -1040,6 +1059,8 @@ class ToolHost:
                            {"refused": True, "problems": ["reserved id"]})
         when = args.get("when", {"always": True})
         problems: list[str] = []
+        if self.team is not None and (why := self.team.rule_refusal(str(rid))):
+            problems.append(why)
         try:
             self.condition_fn(when)
         except ValueError as exc:
@@ -1123,6 +1144,8 @@ class ToolHost:
         if rid not in known and rid not in self.staged:
             return Outcome(f"there is no rule {rid!r} in the plan; the ids are "
                            f"{', '.join(sorted(known)) or '(none)'}", True)
+        if self.team is not None and rid in known and (why := self.team.rule_refusal(rid)):
+            return Outcome(f"not dropped: {why}", True)
         self.staged.pop(rid, None)
         if rid in known and rid not in self.dropped:
             self.dropped.append(rid)
@@ -1411,8 +1434,12 @@ class ToolServer:
         if request.get("list"):
             on, clock = self.host.channel_on, self.host.clock_fn is not None
             profile = self.host.profile
+            if self.host.team is not None:
+                profile = self.host.team.view(profile)
             specs = (order_specs(self.host.tag, on, clock, profile) if self.toolset == "plan"
                      else chat_specs(self.host.tag, on, clock, profile))
+            if self.host.team is not None:
+                specs = [self.host.team.spec(), *specs]
             return {"tools": to_mcp(specs)}
         sent, deadline = request.get("sent"), request.get("deadline")
         outcome = self.host.call(str(request.get("name") or ""), request.get("arguments"),
