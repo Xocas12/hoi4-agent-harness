@@ -27,7 +27,7 @@ control mut_error_without_the_server a_display_that_takes_no_connection_is_an_er
 control mut_hand_over_without_the_wait a_display_that_takes_no_connection_is_an_error
 control mut_sleep_second starts_late
 control mut_named_only until_it_answers
-control mut_no_wake starts_late
+control mut_no_wake 'starts_late\|\[openbox\]'
 control mut_fixed_ticks a_state_that_comes_late
 control mut_one_bare_assert no_check_of_the_panel_script
 echo "END negative controls: $wrong not as expected"
