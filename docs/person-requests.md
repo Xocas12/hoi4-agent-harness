@@ -6,39 +6,62 @@ person's request for the LLM's country within a game hour, on its own reasons. T
 that answer AI countries (`diplomacy_steer`) are never set for a person, because the screen would
 print them ("has strategic reasons to accept", #1042).
 
-**Status: read from hoi4.exe 1.20.2.1 and tested offline. Nothing here has been posted into a game.**
-It posts only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without them
-the chat is told not to promise anything about a person's request.
+**Status.** The fallback route's refusal and counter-offer were seen live on 12-30 (docking rights,
+one refusal, one counter-offer; the request was posted by the rig). The main route below, the hold and the
+popup's command (#1294), is read from hoi4.exe 1.20.2.1 and tested offline: nothing of it has been posted
+into a game. Both post only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without
+them the chat is told not to promise anything about a person's request.
 
 ## What the LLM can do: `answer_request`
 
+1. The person sends a request. The game's AI walks the country's requests once a game hour; the DLL
+   refuses its answer to this person's requests, for this country alone, and logs the request (kind,
+   sender, id). Every other sender's request is answered as before.
+2. The LLM is woken with who asks, what, the request's id and the last day to answer.
+3. `answer_request` with that id posts the command the popup's own Accept or Decline posts, so the person
+   gets the game's ordinary answer to that request. It works for every kind of request, also those
+   without a name in `person_requests.REQUESTS`.
+
+Given ahead, without an id: a refusal is posted each time the person sends that kind; an acceptance is used
+once, within about three months. Neither touches anybody else's requests.
+
+**Terms.** The DLL's line does not carry a request's contents. For the kinds whose name says it all no save
+is asked for. For a call to arms, lend-lease either way, a licence, state control and kinds not named here,
+the harness asks for one save when the request arrives, because the equipment, state or war is only there.
+Such a request is never accepted before the LLM has seen the terms, also when it said yes ahead.
+
+**Nobody is left without an answer.** A request lives 30 game days. After 25 the harness lets it go and
+the game's AI answers it; the same when the game refuses the LLM's answer, or an answer settles nothing
+within 10 seconds. If the harness stops, it releases the hold; if it dies, the DLL's lease ends within
+180 seconds.
+
+### The fallback
+
+Where the hold is not on (a DLL without it, the person's country not known), the older route carries the
+same order, and the reply says so:
+
 | Their request | Yes | No |
 | --- | --- | --- |
-| military access, docking rights, air bases | the LLM's country offers it now; they click accept | automatic decline |
-| their offer of access, docking, air bases | the LLM's country asks for it now; they click accept | automatic decline |
-| non-aggression pact | the LLM's country proposes it now | automatic decline |
-| to join the LLM's faction | the LLM's country invites them now | automatic decline (1) |
-| their invitation into their faction | automatic accept (1) | automatic decline (1) |
-| call to arms | automatic accept | automatic decline (2) |
-| lend-lease they ask for, lend-lease they send | automatic accept | automatic decline |
-| production licence, state control either way | automatic accept | automatic decline |
+| access, docking, air bases (asked or offered), a pact, a place in the LLM's faction | the matching proposal is sent; they click accept | automatic decline |
+| their invitation into their faction (1), a call to arms, lend-lease, a licence, state control | automatic accept, two to three months | automatic decline (2) |
 
-An automatic accept is taken back after two to three months (three monthly saves). An automatic
-decline stands until the LLM accepts that kind or says stop.
+An automatic response covers everybody who sends that kind. When the hold comes on, those set before are
+taken back and become answers given ahead.
 
-(1) The Auto Responses list on the screen leaves these two kinds out (vtable slot +0xd8 is false).
+(1) The Auto Responses list on the screen leaves faction requests out (vtable slot +0xd8 is false).
 The engine reads an entry for them like any other, and the outcome is the popup's own accept or
 decline.
 (2) Except where a faction rule accepts the call by itself (the action's slot +0x118), which is
-tested before the automatic response. A player gets no choice there either.
+tested before the automatic response, and before anything the hold could reach. A player gets no choice
+there either.
 
 ## The routes that were looked at
 
 | Route | Evidence | Verdict |
 | --- | --- | --- |
-| The matching proposal, `CDiplomaticActionCommand` | The AI makes the same objects by type in 0x1388bd0; constructors in `cmd_layouts.json` | **Used** for a yes where one exists. One country only, no race, and the person sees the game's ordinary proposal |
-| The automatic response, `CSetAutoDiplomaticResponseCommand` | Execute of a request (0x1190fe0): legal (0x11c8810), needs an answer (+0xd0), accepts by itself (+0x118), then 0xda60b0 on the recipient's map (+0x360) by action id. An entry is carried out in the same call. Nothing there asks who runs the recipient | **Used** for every no, and for a yes with no matching proposal. No race. By kind, not by sender |
-| Answer the request once it has arrived, `CIncomingDiplomaticActionActingCommand` | The AI's look at the list is its `HourlyUpdate` (CAIForeignMinister slot +0x68, 0x13884b0 -> 0x1387a20) | Rejected: a game hour is about 0.1 s at speed 5, less than finding and posting takes |
+| The matching proposal, `CDiplomaticActionCommand` | The AI makes the same objects by type in 0x1388bd0; constructors in `cmd_layouts.json` | Fallback for a yes. One country only, no race, but the person has to accept it as well |
+| The automatic response, `CSetAutoDiplomaticResponseCommand` | Execute of a request (0x1190fe0): legal (0x11c8810), needs an answer (+0xd0), accepts by itself (+0x118), then 0xda60b0 on the recipient's map (+0x360) by action id. An entry is carried out in the same call. Nothing there asks who runs the recipient | Fallback for every no, and for a yes with no matching proposal. No race. By kind, not by sender |
+| Answer the request once it has arrived, `CIncomingDiplomaticActionActingCommand` | The AI's look at the list is its `HourlyUpdate` (CAIForeignMinister slot +0x68, 0x13884b0 -> 0x1387a20) | **Used**, with the AI's answer held back (#1294): the AI posts through 0x2b6be0 and does not use the result, so a refused answer is tried again the next hour. Without the hold it would be a race: a game hour is about 0.1 s at speed 5 |
 | A standing acceptance value, large or small | The acceptance sum prints its strategy line whenever the value is not zero | Rejected for a person (#1042) |
 | Script effects (`give_military_access`, `diplomatic_relation`) | They skip the other side's window, and no effect covers most kinds | Not used |
 
@@ -54,14 +77,9 @@ tested before the automatic response. A player gets no choice there either.
 
 ## What still cannot be done
 
-- Say yes or no to one sender and not another for the automatic kinds. A no to the person is a no
-  to every country that sends that kind while it stands, and comes before any `diplomacy_steer`
-  answer. An open yes to calls to arms accepts any ally's call.
 - Choose the contents of a lend-lease the person asks for, or limit how much.
-- Take back access already given, or undo a request the game's AI answered before the LLM's no was
-  set.
-- Answer peace proposals, foreign manpower, expeditionary forces, volunteers and market access this
-  way. Peace is left out on purpose; the rest are not laid out here.
+- Take back access already given.
+- Answer a call to arms or a join that a faction rule accepts by itself: nothing waits.
 - Change the reasons and numbers of the guess on the person's send window, or mark one country and
   not another there: a picture does not know whose window it is in.
 

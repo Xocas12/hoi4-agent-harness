@@ -55,7 +55,7 @@ The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer o
 Owner's priorities first, then what matters most to winning and is used most:
 
 1. **X1 Start a special project** (exact, static until a rig run): `CStartProjectCommand` with `CAttachScientistCommand` (#1020).
-2. **D24 Answer requests** (exact, static): `answer_request` answers a person's requests by the matching proposal or the country's automatic response ([person-requests.md](person-requests.md), #1028); the rig run is what is left.
+2. **D24 Answer requests** (exact, static): `answer_request` answers a person's request by the popup's own command while the DLL holds the AI's answer back ([person-requests.md](person-requests.md), #1294); the rig run is what is left.
 3. **R1 Research** (exact, static): `set_research` posts `CSetResearchCommand`, the research screen's command ([research-commands.md](research-commands.md), #1089); the rig run is what is left.
 4. **N1 Naval missions** and **AR2 air missions** (steer): `CNavalMissionSetTypeCommand` and family, `CStratAirSetMissionCommand`; then **AR1** wing bases.
 5. **I4, I5 Spy missions and operations** (built as commands, not proven live: #1075, #1076): `CSetOperativeMissionCommand`, `CCreateOperationCommand` / `CLaunchOperationCommand`.
