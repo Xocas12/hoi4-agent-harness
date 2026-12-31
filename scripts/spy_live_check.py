@@ -286,6 +286,11 @@ def handed_back(s: Session, tag: str, idle: int, days: int):
         one = s.side(tag).w.operatives.get(idle)
         return one is not None and spy_plan.at_home(one, tag)
 
+    def at_work() -> bool:
+        one = s.side(tag).w.operatives.get(idle)
+        return one is not None and (one.status == "on_operation" or (
+            one.status not in spy_plan.BUSY and not spy_plan.at_home(one, tag)))
+
     def run():
         roster = s.side(tag).w.operatives
         if idle not in roster:
@@ -298,14 +303,17 @@ def handed_back(s: Session, tag: str, idle: int, days: int):
             return False, text
         s.wait(days)
         if not free():
-            return False, "the free operative was given work under the hold"
+            one = s.side(tag).w.operatives.get(idle)
+            return False, f"no longer free under the hold: {one.doing if one else 'gone'}"
         before, tags = s.date, set(s.tags)
         s.hold(0)
         s.tags = set()
-        worked = s.wait(20, lambda: not free())
+        worked = s.wait(20, at_work)
         s.tags = tags
+        one = s.side(tag).w.operatives.get(idle)
         return worked, (f"free under the hold until {before}; released, then "
-                        + (f"the AI gave it work by {s.date}" if worked else "still free after 20 days"))
+                        + (f"the AI gave it work by {s.date}" if worked else "no work after 20 days")
+                        + f": {one.doing if one else 'gone'}")
     return run
 
 

@@ -699,9 +699,11 @@ def cipher(args: dict, w: World, number, index=None) -> tuple[str, dict]:
 
 def at_home(one: Operative, tag: str) -> bool:
     """Free: no mission, or the counter-intelligence at home that the agency's update gives one
-    without (0x10688c0, 0xc80800); the save after shows the second (#1339)."""
-    return one.mission == "none" or (one.mission == "counter_intelligence"
-                                     and one.target in ("", tag))
+    without (0x10688c0, 0xc80800); the save after shows the second (#1339). One on an operation,
+    captured or in hiding has no mission in the save either, and is not free."""
+    return one.status not in BUSY and (
+        one.mission == "none" or (one.mission == "counter_intelligence"
+                                  and one.target in ("", tag)))
 
 
 def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str]:
