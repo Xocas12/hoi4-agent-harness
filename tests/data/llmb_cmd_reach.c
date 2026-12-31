@@ -103,8 +103,8 @@ void *t_idler = &t_idler_object;
 static uint8_t g_raid[0x120], g_owner[0x10];
 static int g_country5, g_wrong, g_path_calls;
 static int64_t g_len = 150000000, g_range = 120000000;
-__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 491 && h[1] == 84; }
-__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[0] == 491 ? g_raid : NULL; }
+__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 84 && h[1] == 491; }  /* { type, id } (#1360) */
+__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[1] == 491 ? g_raid : NULL; }
 /* 0x1635450(source, out{len, valid}, target): the raid's, or a plan's built from the recipe */
 __attribute__((noinline)) void *t_path(void *source, int64_t *out, void *target) {
     g_path_calls++;

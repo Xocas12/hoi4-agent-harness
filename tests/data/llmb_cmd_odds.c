@@ -32,8 +32,8 @@ static uint8_t g_type[0xa00];
 static uint8_t g_raid[0x100];
 static int g_wrong;   /* a factor function called with the wrong object */
 
-__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 491 && h[1] == 84; }
-__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[0] == 491 ? g_raid : NULL; }
+__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 84 && h[1] == 491; }  /* { type, id } (#1360) */
+__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[1] == 491 ? g_raid : NULL; }
 static void seen(void *factors, void *raid) {
     if (factors != g_type + 0x9a8 || raid != g_raid) g_wrong++;
 }

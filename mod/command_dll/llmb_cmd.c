@@ -1237,13 +1237,16 @@ static void raid_odds(const cmd_t *c, int paused, int speed) {
         if (memcmp(RVA(fn[i]), r->blob + i * CALL_SIG, CALL_SIG) != 0)
             why = "an odds function's first bytes are not the recipe's (another game build?)";
     if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
-    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    /* #1360: the game's raid handle is { type, id } in memory (CExecuteRaidCommand's blob, which
+     * launched raids live); the recipe carries the id first. */
+    const uint32_t raid_id = (uint32_t)r->arg[0];
+    const uint32_t handle[2] = {(uint32_t)r->arg[1], raid_id};
     char *raid = NULL;
     if (((odds_israid_t)RVA(fn[0]))(handle)) raid = (char *)((odds_resolve_t)RVA(fn[1]))(handle);
     char *type = raid ? *(char **)(raid + type_off) : NULL;
     if (!raid || !type) {
         llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq,
-                 handle[0]);
+                 raid_id);
         return;
     }
     int64_t f = 0, d = 0, cr = 0, rk = 0;
@@ -1256,7 +1259,7 @@ static void raid_odds(const cmd_t *c, int paused, int speed) {
     ((odds_risk_t)RVA(fn[5]))(&rk, risk);
     llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|odds=1|raid=%u|phase=%d|level=%d"
              "|factors=%lld|risk=%lld|disaster=%lld|critical=%lld|check=%s|lax=%d|us=0|paused=%d"
-             "|speed=%d", r->seq, handle[0], phase, risk, (long long)f, (long long)rk,
+             "|speed=%d", r->seq, raid_id, phase, risk, (long long)f, (long long)rk,
              (long long)d, (long long)cr, CHECK_NAME[check_path()], class_byte(), paused, speed);
 }
 
@@ -1362,20 +1365,23 @@ static void raid_reach(const cmd_t *c, int paused, int speed) {
     const uint32_t src_off = (uint32_t)(offs & 0xffff), tgt_off = (uint32_t)((offs >> 16) & 0xffff),
                    unit_off = (uint32_t)((offs >> 32) & 0xffff), type_off = (uint32_t)(offs >> 48),
                    owner_off = (uint32_t)((offs2 >> 32) & 0xffff), owner_tag_off = (uint32_t)(offs2 >> 48);
-    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    /* #1360: the game's raid handle is { type, id } in memory (CExecuteRaidCommand's blob, which
+     * launched raids live); the recipe carries the id first. */
+    const uint32_t raid_id = (uint32_t)r->arg[0];
+    const uint32_t handle[2] = {(uint32_t)r->arg[1], raid_id};
     char *raid = NULL;
     if (((odds_israid_t)RVA(fn[REACH_ISRAID]))(handle))
         raid = (char *)((odds_resolve_t)RVA(fn[REACH_RESOLVE]))(handle);
     char *type = raid ? *(char **)(raid + type_off) : NULL;
     char *owner = raid ? *(char **)(raid + owner_off) : NULL;
     if (!raid || !type || !owner) {
-        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq, handle[0]);
+        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq, raid_id);
         return;
     }
     int32_t tag; memcpy(&tag, owner + owner_tag_off, 4);
     void *country = ((reach_country_t)RVA(fn[REACH_COUNTRY]))(&tag);
     if (!country) { llmb_log("LLMB|v5|dll|refused|seq=%u|the raid's country finds nothing in the game", r->seq); return; }
-    reach_answer(r, "raid", handle[0], (const raid_source_t *)(raid + src_off), raid + tgt_off,
+    reach_answer(r, "raid", raid_id, (const raid_source_t *)(raid + src_off), raid + tgt_off,
                  raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
 }
 
