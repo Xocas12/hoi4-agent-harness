@@ -142,7 +142,8 @@ def test_416_ger_gets_leaves_for_its_own_names_only(ger):
     counted = body.index("llm_bridge_pl_slot_count_air_chief = yes")
     assert counted < body.index("llm_bridge_pl_slot_free_air_chief")
     count = shared("llm_bridge_pl_slot_count_air_chief")
-    assert ("if = { limit = { has_character = GER_hermann_goring } if = { limit = { has_idea = goering } "
+    assert ("if = { limit = { has_character = GER_hermann_goring } if = { limit = { has_idea = goering "
+            "GER_hermann_goring = { is_hired_as_advisor = yes } } "
             "add_to_temp_variable = { llmb_pl_sn = 1 } } }") in count
     sub = shared("llm_bridge_pl_doctrine_armored_spearhead")
     assert "OR = { has_doctrine = " in sub and "set_sub_doctrine = armored_spearhead" in sub
@@ -228,6 +229,7 @@ def test_416_posts_ack_ok_1_when_the_guard_holds_and_ok_2_when_it_does_not(ger, 
     # the air chief's slot is full (Goering): refused, nothing spent
     ger_vm.pp = 500
     ger_vm.characters.add("GER_hermann_goring")
+    ger_vm.hired.add("GER_hermann_goring")
     ger_vm.ideas.add("goering")
     assert post("hire_advisor", advisor_id="GER_albert_kesselring") == 2
     assert ger_vm.pp == 500 and not ger_vm.advisors

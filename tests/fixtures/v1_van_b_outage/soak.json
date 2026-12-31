@@ -1,0 +1,1986 @@
+{
+"plan": {
+"save": "VAN_1936_HAI.hoi4",
+"ais": [
+"GER",
+"SOV",
+"ENG",
+"FRA"
+],
+"seat": null,
+"end_date": "1949-01-01",
+"speed": 5,
+"clock_hold": "urgent",
+"plan_gather_s": 30.0,
+"name": "v1-van-b",
+"extra": [
+"--start",
+"1936"
+],
+"vanilla": true,
+"strict": true
+},
+"legs": [
+{
+"n": 1,
+"save": "VAN_1936_HAI.hoi4",
+"started": "2026-12-27 21:25",
+"nudges": 0,
+"start_date": "1936-01-01",
+"end_date": "1945-06-19",
+"why": "the game exited at 1945-06-19",
+"game_pid": 14660,
+"clock_retries": 4,
+"warm_queue": 469,
+"warm_s": 144.1,
+"warm_why": "every live channel ready",
+"wall_s": 29771.9
+},
+{
+"n": 2,
+"save": "SOAK_v1-van-b_leg2.hoi4",
+"started": "2026-12-28 05:42",
+"nudges": 0,
+"start_date": "1945-06-01",
+"end_date": "1945-06-01",
+"why": "no game pid in pids.json",
+"wall_s": 10298.3,
+"fatal": true,
+"play_ai": "terminated: it did not exit after its game ended"
+}
+],
+"status": "failed",
+"why": "no game pid in pids.json; v1 criteria not met: no crash, end date",
+"channel": [
+{
+"tag": "GER",
+"leg": 1,
+"date": "1936-01-06",
+"why": "re-finding: llmb_mb_h no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 8.8,
+"failed": false,
+"since": "21:37:11"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1936-01-06",
+"why": "re-finding: llmb_mb_h no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 6.5,
+"failed": false,
+"since": "21:37:11"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1938-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "22:40:01"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1938-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "22:40:01"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1938-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "22:40:01"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1938-02-07",
+"why": "game paused",
+"run_s": 5.9,
+"wall_s": 8.8,
+"failed": false,
+"since": "22:44:23"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1938-02-07",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.5,
+"failed": false,
+"since": "22:44:23"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1938-03-01",
+"why": "game paused",
+"run_s": 1.5,
+"wall_s": 2.6,
+"failed": false,
+"since": "22:47:49"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1938-03-12",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "22:49:01"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1938-03-12",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "22:49:01"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1938-03-12",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "22:49:01"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1938-03-17",
+"why": "re-finding: llmb_mb_a3 no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 3.0,
+"failed": false,
+"since": "22:49:27"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1938-06-08",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 4.4,
+"failed": false,
+"since": "23:00:23"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1938-12-07",
+"why": "re-finding: no ack within 3 game hours",
+"run_s": 0.0,
+"wall_s": 6.5,
+"failed": false,
+"since": "23:16:24"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-04-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.9,
+"failed": false,
+"since": "23:28:26"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1939-06-24",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 5.3,
+"failed": false,
+"since": "23:37:02"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-08-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "23:42:54"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1939-08-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "23:43:51"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-08-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "23:43:51"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1939-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.3,
+"failed": false,
+"since": "23:47:43"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1939-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "23:47:55"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1939-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "23:47:56"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "23:47:44"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.2,
+"failed": false,
+"since": "23:47:55"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1939-09-08",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 4.9,
+"failed": false,
+"since": "23:48:49"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1939-10-05",
+"why": "re-finding: no ack within 3 game hours",
+"run_s": 0.0,
+"wall_s": 10.3,
+"failed": false,
+"since": "23:52:59"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1939-11-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.1,
+"failed": false,
+"since": "00:00:06"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1939-11-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.7,
+"failed": false,
+"since": "00:00:05"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1939-11-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "00:00:05"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-02-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "00:11:04"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-02-19",
+"why": "re-finding: llmb_mb_h no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 4.2,
+"failed": false,
+"since": "00:13:31"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-02-19",
+"why": "re-finding: llmb_mb_a3 no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 3.4,
+"failed": false,
+"since": "00:13:49"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-07-04",
+"why": "re-finding: llmb_mb_h no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 9.5,
+"failed": false,
+"since": "00:32:18"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1940-07-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.8,
+"failed": false,
+"since": "00:33:26"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-07-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "00:33:26"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-07-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.7,
+"failed": false,
+"since": "00:33:27"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-07-27",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.4,
+"failed": false,
+"since": "00:36:44"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1940-07-27",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 4.6,
+"failed": false,
+"since": "00:36:43"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-07-27",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.3,
+"failed": false,
+"since": "00:36:44"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-08-01",
+"why": "game paused",
+"run_s": 0.1,
+"wall_s": 1.9,
+"failed": false,
+"since": "00:38:31"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-08-06",
+"why": "game paused",
+"run_s": 2.8,
+"wall_s": 3.5,
+"failed": false,
+"since": "00:40:34"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-08-07",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.6,
+"failed": false,
+"since": "00:40:38"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-09-02",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.5,
+"failed": false,
+"since": "00:44:57"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-09-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "00:45:39"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 4.7,
+"failed": false,
+"since": "00:46:08"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-09-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.2,
+"failed": false,
+"since": "00:46:10"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-09-25",
+"why": "re-finding: the beacon holds 1, outside slot 1's range",
+"run_s": 0.0,
+"wall_s": 4.4,
+"failed": false,
+"since": "00:51:29"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-10-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.4,
+"failed": false,
+"since": "00:53:34"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-10-10",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "00:56:20"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1940-10-10",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.2,
+"failed": false,
+"since": "00:56:20"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-10-10",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.6,
+"failed": false,
+"since": "00:56:20"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1940-10-22",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "00:58:56"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-10-22",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "00:58:56"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-12-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.1,
+"failed": false,
+"since": "01:03:47"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-12-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.9,
+"failed": false,
+"since": "01:03:48"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-12-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "01:06:03"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-12-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "01:06:58"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1940-12-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.9,
+"failed": false,
+"since": "01:07:08"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1940-12-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.9,
+"failed": false,
+"since": "01:07:08"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1940-12-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.5,
+"failed": false,
+"since": "01:10:10"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1940-12-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "01:10:11"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "01:13:10"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "01:13:10"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-01-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "01:13:10"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-01-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 4.0,
+"failed": false,
+"since": "01:14:02"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-01-16",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.8,
+"failed": false,
+"since": "01:16:25"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-01-16",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "01:16:25"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-02-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.8,
+"failed": false,
+"since": "01:20:56"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-02-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.8,
+"failed": false,
+"since": "01:20:56"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-02-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.8,
+"failed": false,
+"since": "01:20:57"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-02-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.4,
+"failed": false,
+"since": "01:21:08"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-02-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "01:21:08"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-02-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.5,
+"failed": false,
+"since": "01:21:46"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-02-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.6,
+"failed": false,
+"since": "01:21:46"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-02-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.5,
+"failed": false,
+"since": "01:21:46"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-02-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "01:23:00"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-03-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.8,
+"failed": false,
+"since": "01:27:09"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-03-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 10.9,
+"failed": false,
+"since": "01:28:26"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-03-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 13.3,
+"failed": false,
+"since": "01:28:26"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-03-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 6.1,
+"failed": false,
+"since": "01:28:31"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-03-10",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "01:29:39"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-03-10",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "01:29:39"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-03-11",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 8.7,
+"failed": false,
+"since": "01:29:57"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-03-11",
+"why": "game paused",
+"run_s": 21.8,
+"wall_s": 49.2,
+"failed": false,
+"since": "01:30:11"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-03-11",
+"why": "game paused",
+"run_s": 21.8,
+"wall_s": 51.9,
+"failed": false,
+"since": "01:30:11"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-03-11",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 24.5,
+"failed": false,
+"since": "01:30:36"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-03-11",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 24.6,
+"failed": false,
+"since": "01:30:36"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-04-03",
+"why": "re-finding: llmb_mb_seq no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 6.1,
+"failed": false,
+"since": "01:34:54"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-04-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.5,
+"failed": false,
+"since": "01:36:02"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-04-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "01:36:02"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-04-23",
+"why": "re-finding: llmb_mb_seq no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 4.1,
+"failed": false,
+"since": "01:40:54"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-05-31",
+"why": "re-finding: llmb_mb_seq no longer carries its name (freed or reused: a load?)",
+"run_s": 6.2,
+"wall_s": 8.4,
+"failed": false,
+"since": "01:46:18"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-07-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.4,
+"failed": false,
+"since": "01:52:37"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-07-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.7,
+"failed": false,
+"since": "01:52:39"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-07-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.4,
+"failed": false,
+"since": "01:52:37"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-07-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.8,
+"failed": false,
+"since": "01:52:37"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-07-23",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.8,
+"failed": false,
+"since": "01:54:19"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1941-07-23",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.8,
+"failed": false,
+"since": "01:54:19"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-07-23",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.7,
+"failed": false,
+"since": "01:54:19"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-09-09",
+"why": "re-finding: the beacon holds 3000, outside slot 3's range",
+"run_s": 0.0,
+"wall_s": 4.6,
+"failed": false,
+"since": "02:00:42"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-10-21",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 6.0,
+"failed": false,
+"since": "02:05:56"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-10-21",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 6.4,
+"failed": false,
+"since": "02:05:55"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-10-21",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 7.0,
+"failed": false,
+"since": "02:05:55"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-12-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "02:13:14"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-12-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "02:13:14"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1941-12-19",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "02:15:44"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1941-12-31",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "02:16:57"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1941-12-31",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.5,
+"failed": false,
+"since": "02:16:57"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1942-01-27",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.9,
+"failed": false,
+"since": "02:21:13"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-01-27",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.5,
+"failed": false,
+"since": "02:21:15"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1942-01-31",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "02:21:43"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-01-31",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "02:21:43"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-02-26",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "02:25:27"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1942-06-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "02:42:18"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-07-09",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 9.6,
+"failed": false,
+"since": "02:46:08"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1942-10-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "02:59:57"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-10-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "02:59:57"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-11-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "03:05:05"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-11-05",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.4,
+"failed": false,
+"since": "03:05:22"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1942-12-16",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.9,
+"failed": false,
+"since": "03:12:46"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-12-16",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.9,
+"failed": false,
+"since": "03:12:46"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1942-12-29",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 5.8,
+"failed": false,
+"since": "03:14:16"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1942-12-29",
+"why": "game paused",
+"run_s": 1.1,
+"wall_s": 2.1,
+"failed": false,
+"since": "03:14:35"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-01-02",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.2,
+"failed": false,
+"since": "03:15:21"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-01-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "03:19:15"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-02-01",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.4,
+"failed": false,
+"since": "03:21:45"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-02-28",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.3,
+"failed": false,
+"since": "03:27:40"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-03-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.9,
+"failed": false,
+"since": "03:27:56"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-03-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "03:27:59"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-03-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "03:28:32"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-03-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "03:29:24"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-03-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.1,
+"failed": false,
+"since": "03:29:24"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-03-08",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "03:29:24"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-03-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "03:30:31"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-03-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.2,
+"failed": false,
+"since": "03:30:32"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-03-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "03:30:31"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-03-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.5,
+"failed": false,
+"since": "03:30:32"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-03-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.1,
+"failed": false,
+"since": "03:31:35"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-03-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.7,
+"failed": false,
+"since": "03:31:35"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-03-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.1,
+"failed": false,
+"since": "03:31:35"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-03-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 2.0,
+"failed": false,
+"since": "03:31:36"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-03-28",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.0,
+"failed": false,
+"since": "03:33:56"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-04-09",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 6.0,
+"wall_s": 20.3,
+"failed": false,
+"since": "03:36:52"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-04-13",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 15.1,
+"failed": false,
+"since": "03:37:21"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-04-24",
+"why": "re-finding: llmb_mb_a7 no longer carries its name (freed or reused: a load?)",
+"run_s": 0.9,
+"wall_s": 4.0,
+"failed": false,
+"since": "03:40:13"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-05-11",
+"why": "re-finding: llmb_mb_a7 no longer carries its name (freed or reused: a load?)",
+"run_s": 1.0,
+"wall_s": 4.4,
+"failed": false,
+"since": "03:43:47"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-05-23",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "03:45:33"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-05-23",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "03:45:33"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-06-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.6,
+"failed": false,
+"since": "03:48:31"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-06-21",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.6,
+"failed": false,
+"since": "03:52:21"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-06-25",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.9,
+"failed": false,
+"since": "03:53:49"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-06-25",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.1,
+"failed": false,
+"since": "03:53:49"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-08-06",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "04:01:40"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-08-13",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.4,
+"failed": false,
+"since": "04:03:42"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-08-13",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.3,
+"failed": false,
+"since": "04:03:42"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-08-13",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.2,
+"failed": false,
+"since": "04:03:45"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-08-13",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 3.2,
+"failed": false,
+"since": "04:03:42"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-08-15",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.5,
+"failed": false,
+"since": "04:04:30"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-09-02",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "04:08:02"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-09-09",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.1,
+"failed": false,
+"since": "04:09:52"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-09-09",
+"why": "re-finding: llmb_mb_op no longer carries its name (freed or reused: a load?)",
+"run_s": 0.0,
+"wall_s": 14.4,
+"failed": false,
+"since": "04:09:45"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-09-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.1,
+"failed": false,
+"since": "04:12:17"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-09-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "04:12:49"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-09-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.2,
+"failed": false,
+"since": "04:12:48"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-09-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 4.0,
+"failed": false,
+"since": "04:12:14"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-09-18",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.8,
+"failed": false,
+"since": "04:12:14"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-09-21",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.0,
+"failed": false,
+"since": "04:13:21"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-11-03",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "04:24:40"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-11-11",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.8,
+"failed": false,
+"since": "04:26:41"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-11-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.0,
+"failed": false,
+"since": "04:29:36"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-11-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "04:29:15"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1943-11-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.0,
+"failed": false,
+"since": "04:29:36"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1943-11-20",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.4,
+"failed": false,
+"since": "04:29:15"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1943-12-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.3,
+"failed": false,
+"since": "04:35:39"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1943-12-14",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 0.7,
+"failed": false,
+"since": "04:35:39"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 11.6,
+"failed": false,
+"since": "05:04:46"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 11.5,
+"failed": false,
+"since": "05:04:46"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 7.6,
+"failed": false,
+"since": "05:04:50"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 10.5,
+"failed": false,
+"since": "05:04:47"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.3,
+"failed": false,
+"since": "05:05:28"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.4,
+"failed": false,
+"since": "05:05:28"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.1,
+"failed": false,
+"since": "05:05:28"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1944-08-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 5.0,
+"failed": false,
+"since": "05:05:28"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 26.1,
+"failed": false,
+"since": "05:23:00"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 1.5,
+"failed": false,
+"since": "05:23:25"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 8.6,
+"failed": false,
+"since": "05:23:59"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 10.8,
+"failed": false,
+"since": "05:23:57"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 7.5,
+"failed": false,
+"since": "05:24:00"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1945-01-04",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 11.0,
+"failed": false,
+"since": "05:23:57"
+},
+{
+"tag": "FRA",
+"leg": 1,
+"date": "1945-06-19",
+"why": "game paused",
+"run_s": 4.0,
+"wall_s": 50.9,
+"failed": false,
+"since": "05:40:19"
+},
+{
+"tag": "GER",
+"leg": 1,
+"date": "1945-06-19",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 23.7,
+"failed": false,
+"since": "05:40:46"
+},
+{
+"tag": "SOV",
+"leg": 1,
+"date": "1945-06-19",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 25.9,
+"failed": false,
+"since": "05:40:44"
+},
+{
+"tag": "ENG",
+"leg": 1,
+"date": "1945-06-19",
+"why": "game paused",
+"run_s": 0.0,
+"wall_s": 25.9,
+"failed": false,
+"since": "05:40:44"
+}
+]
+}

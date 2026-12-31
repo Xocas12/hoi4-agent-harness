@@ -81,7 +81,8 @@ def test_706_hour_counts_cross_a_leap_year_as_the_game_does():
 #: datetime arithmetic that is left on purpose: real wall-clock times, and the fake game whose
 #: calendar is a datetime.date throughout (a test double, not a reader of game dates).
 WALL_CLOCK_OR_FAKE = {"adapters/mock.py", "fakegame.py", "adapters/unit_orders.py",
-                      "campaign/inbox.py", "campaign/preflight.py"}
+                      "campaign/inbox.py", "campaign/preflight.py",
+                      "llm_status.py"}       # a usage limit's reset time (#1271)
 _DATE_MATH = re.compile(r"date\.fromisoformat|\.toordinal\(\)|\bdate\(\d|timedelta\(days")
 
 

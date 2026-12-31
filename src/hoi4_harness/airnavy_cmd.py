@@ -61,6 +61,28 @@ WING_ACTIONS = ("mission", "region", "rebase", "cancel_rebase", "period", "aggre
 FLEET_ACTIONS = ("mission", "add_region", "remove_region", "set_regions", "engagement", "repair",
                  "home_base", "move", "release")
 ORDERS = ("wing_order", "fleet_order")
+#: The command each action posts (plan_wing, plan_fleet; "" for release, which posts nothing):
+#: an action is offered only while its layout may be posted (#1248, deskcmd.AirNavyRoute.offers).
+ACTION_COMMANDS: dict[tuple[str, str], str] = {
+    ("wing_order", "mission"): "CStratAirSetMissionCommand",
+    ("wing_order", "region"): "CStratAirEnableMissionCommand",
+    ("wing_order", "rebase"): "CStratAirTransferCommand",
+    ("wing_order", "cancel_rebase"): "CStratAirCancelTransferCommand",
+    ("wing_order", "period"): "CStratAirDayNightCommand",
+    ("wing_order", "aggressiveness"): "CStratAirChangeAggressivnessCommand",
+    ("wing_order", "split"): "CStratAirSplitCommand",
+    ("wing_order", "disband"): "CDeleteAirWingCommand",
+    ("wing_order", "release"): "",
+    ("fleet_order", "mission"): "CNavalMissionSetTypeCommand",
+    ("fleet_order", "add_region"): "CNavalMissionAddRegionCommand",
+    ("fleet_order", "remove_region"): "CNavalMissionRemoveRegionCommand",
+    ("fleet_order", "set_regions"): "CNavalMissionSetRegionsCommand",
+    ("fleet_order", "engagement"): "CSetNavyEngagementCommand",
+    ("fleet_order", "repair"): "CNavyRepairModeCommand",
+    ("fleet_order", "home_base"): "CSetFleetHomeBaseCommand",
+    ("fleet_order", "move"): "CNavalMissionMoveCommand",
+    ("fleet_order", "release"): "",
+}
 
 #: In-game hours of one AI planning cycle: a standing order is posted again at most this often.
 CYCLE_HOURS = {"wing": 4 * 24, "task_force": 5 * 24}
@@ -656,4 +678,31 @@ def command_view(ctx, ident: str | None) -> dict:
     out["ai"] = ("the game's AI still runs your country and re-plans its wings every 4 days and "
                  "its fleets every 5; a mission or region you order is paired with steering that "
                  "asks the AI for the same, and given again if it is undone")
+    held = filter_text(book)
+    if held:
+        out["held_from_ai"] = held
+        out["ai"] += ("; the units under held_from_ai are yours alone: the game's AI no longer "
+                      "orders them at all")
+    return out
+
+
+def filter_text(route) -> list[str]:
+    """What the LLM is told of the AI filter (#1275): the units it holds and what the game's AI
+    no longer does for them; [] when the filter is off or holds nothing."""
+    if not getattr(route, "filtered", None):
+        return []
+    units = route.held_units()
+    if not units:
+        return [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit you "
+                "order: none yet"]
+    names = ", ".join(f"{kind.replace('_', ' ')} {ident}" for kind, ident in units)
+    out = [f"the game's AI no longer orders these, you do: {names}"]
+    if any(k != "wing" for k, _ in units):
+        out.append("for these task forces and fleets the AI no longer sets missions, regions, "
+                   "repair, engagement or home base, and no longer merges or splits them: send "
+                   "them to repair (repair) and rebase them (home_base) yourself")
+    if any(k == "wing" for k, _ in units):
+        out.append("for these wings the AI no longer sets missions or regions, rebases, splits "
+                   "or disbands them: rebase them yourself when their base is lost or out of range")
+    out.append("release (fleet_order or wing_order, action release) gives a unit back to the AI")
     return out

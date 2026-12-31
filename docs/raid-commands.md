@@ -73,9 +73,79 @@ asserts CanLaunch() (phase PREPARED, the unit group still fits 0x150a020, the ta
 0x10759b0, the type's `launchable` 0xaf1ac0) only when the game's asserts are on, and then
 launches whatever the answer: 0x158c6d0, then phase IN_PROGRESS (0x1075ca0). So the harness's own
 check is the only guard: the raid is the country's own and PREPARED, the country is at war with
-the target's holder when the type's `launchable` asks for it, and a bomb is in stock for a
+the target's holder when the type's `launchable` asks for it, and a confirmed bomb is in stock (#1265) for a
 nuclear type. The save writes `victim_country` only once a raid has ended, so the holder of a
 live raid's target is read from the target's province (its controller) or state.
+
+## A raid's odds (#1247)
+
+The raids screen shows a raid's chances; the save does not carry them. The game's outcome roll
+(0x1076220) combines four figures, all of which move with the moment (air superiority, the
+target's interception, anti-air, intel):
+
+- F, the type's success factors: 0x162e670(type + 0x9a8, out, raid). The raid AI launches on F
+  alone against ai_min_success_chance (0x1b0f11e).
+- R, the risk dial's modifier: 0x1631100(out, the raid's risk at +0x40).
+- D, the disaster share (it reads the risk too): 0x162e1c0.
+- C, the critical share of a success: 0x162ce70.
+
+Success S = clamp(F + R, 0, 1 - D). A roll under S * C is CRITICAL_SUCCESS, under S SUCCESS,
+under S + D FAILURE, else LIMITED_SUCCESS. 1.0 is 100000.
+
+The DLL reads them for one raid on the game's main thread with the game's own functions
+(FLAG_ODDS, layouts `queries.raid_odds`). It posts and writes nothing, and refuses on any byte
+mismatch, a handle that is not a raid, off the main thread or without a game. The raids view
+puts the four chances on each of the country's raids still to launch (`odds`, the newest four),
+and launch_raid's answer names the odds it was given at. Without the DLL the view says they are
+not available: the harness never estimates them. Status: read from the game's functions, not yet
+compared with the screen. The query is `static` until a first live reading (`raidprobe odds
+raid=<id>`, RIG_QUEUE P5b owner check 10) is compared with the raids screen.
+
+## Reach (#1251)
+
+The raids screen offers a target only within reach (tooltip_raid_cannot_reach, from a list the
+interface fills: 0x16cfaa6 -> 0x13313f0). CCreateRaidCommand's validity check (0x1bceb30) has no
+reach test, and "Path to raid target does not exist" (0x1076024) is a debug assert, not a refusal.
+
+The game's reach test is 0x1635340 (read from hoi4.exe 1.20, not yet seen live). In order: a type
+with `unlimited_ai_range` is in reach for an AI country; the path length from source to target
+(0x1635450) must exist; it must not pass the type's `max_distance`; and it must not pass the unit's
+range times (1 + the type's `range_factor`) (0x150a2d0). The daily raid update (0x1079606) runs it
+for every raid not yet launched and cancels a failing one with raid_canceled_cannot_reach_source.
+Whether the command power comes back is unverified. An LLM country is an AI country to the engine,
+so the types with `unlimited_ai_range` (in the base game JAP_pearl_harbor_strike,
+INS_militia_port_raid and AST_malaya_communist_foothold_raid) are never cancelled for it.
+
+Until the harness reads reach itself, the raids view (`reach`) and every plan_raid answer say that
+reach was not checked, with the source and target planned for. No guessed formula stands in for it.
+
+## Reading reach from the game (#1256)
+
+The DLL reads reach with the game's own functions (FLAG_REACH, layouts `queries.raid_reach`),
+for one raid by id or for one plan before it is posted (the raid recipe's own values: the DLL finds
+the same type, target, source and unit it would build the raid from, and builds nothing). It takes
+steps 2 to 4 of 0x1635340: the path length (0x1635450), the type's `max_distance` (+0xbc0 set,
++0xbb8 the value) and the unit's range (0x150a2d0). It never takes step 1: the engine counts an
+LLM country as an AI one and would give it unlimited range on the three types above, which a
+person never gets. Nothing is posted or written. It refuses on any byte mismatch, a handle that is
+not a raid, off the game's main thread or without a game.
+
+The path length switches on the source kind. An air base, rocket site, carrier or submarine is
+measured by 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres with the
+map's horizontal wrap: a pure read. A naval base or a building is measured by the engine's
+pathfinder (0xefdb70, 0xefdbb0). The DLL does not call it, because nothing yet shows it is safe to
+call from where the DLL runs or that it writes nothing that matters; those answer
+`unchecked=pathfinder`, and the harness says "not checked".
+
+plan_raid asks before posting. Out of reach (no path, past `max_distance`, past the unit's range),
+it is refused with the two numbers and the reason, and nothing is posted. In reach, the answer says
+so with the numbers. No answer, a refusal or a pathfinder source keeps the not-checked note
+(#1251): never "in reach". The raids view puts `in_reach` on the country's raids still to launch
+(the newest four, one query each). Numbers are the game's fixed point / 100000, the unit
+`max_distance` is written in. Status: read from the game's functions, not yet seen live. The
+query is `static` until a throwaway launch runs `raidprobe reach raid=<id>` on a raid the AI
+planned (must answer in reach) and plans one clearly out of reach (must be refused, nothing
+posted): RIG_QUEUE.md.
 
 ## The DLL's raid mode
 
@@ -150,15 +220,41 @@ every other country's raid AI, and the rest of the held country's AI, run as bef
 - A rise in the country's own bomb stock (sp_nuclear_bomb completed, a kept test bomb, a reactor)
   wakes the LLM too (`bomb_ready`, #1228), naming plan_raid with the strike type that drops it.
 
+## Bomb stock (#1265)
+
+The save's `countries.<TAG>.nukes = { { amount nukes_ready } { amount nukes_ready } }` is not a
+stock. `amount` is production progress toward the next bomb, in the defines'
+`NUCLEAR_BOMB_PRODUCTION_SCALE` / `THERMONUCLEAR_BOMB_PRODUCTION_SCALE` (2555 in vanilla 1.20; a
+mod can change them, and the harness reads them from the playset's defines). V1-B's USA had
+amount=1018.79, nukes_ready=0 and no bomb on 1943-08-01. What `nukes_ready` holds is not
+confirmed, so the harness does not read it as bombs either.
+
+The bombs are the game's own count, the trigger `num_of_nukes`: vanilla tests it before taking a
+bomb away (`num_of_nukes > 0` then `add_nuclear_bombs = -1`, nuclear_projects.txt:787-789). The
+bridge keeps it as the country variable `llmb_nukes` (llm_bridge_telemetry.txt) for every
+country the harness runs, so it is in the same save the checks read (`raid_plan.bomb_counts`).
+It is read as fission bombs; no trigger counts thermonuclear ones. Every check fails closed: a
+nuclear plan or launch with no confirmed count is refused with that reason, a thermonuclear one
+always (until a count is confirmed), `bomb_ready` fires only when the confirmed count rises, and
+the nukes and raids views show the bombs and the production progress apart. Still to see live:
+which save field moves when `add_nuclear_bombs` gives a bomb (RIG_QUEUE.md, the nuke fallback).
+
+A bomb the game has put on a raid is written on the raid record, `nukes=1` (#1274): V1-B's USA
+raid 535 carried it from ASSEMBLING on 1944-02-01 until the AI launched it to SUCCESS on
+1944-03-08. That bomb counts for that raid's launch only (`raid_plan.bombs_to_find`), never for
+another raid or a new plan, and the raids view shows it as `bombs_on_raid` in `your_raids`.
+
 ## The LLM's orders (#1023)
 
 At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRoute`):
 
 | order | arguments | the screen's checks made from the save before posting |
 |---|---|---|
-| `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a bomb of its `nuke_type` in stock; the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
-| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a bomb in stock for a nuclear type |
+| `plan_raid` | `type`; `target_province`, `target_state` or `target_building` + `target_province`; `air_wing` or `division`; optional `source` (+ `source_state`, `source_province`, `source_ship`, `source_building`), `risk_level`, `auto_launch` | the type exists and is this country's; its command power; for a nuclear type a confirmed bomb of its `nuke_type` in stock (#1265); the target is of a kind the type takes and not held by the country or its faction; one unit, the country's, meeting one of the type's `unit_requirements` (planes of a matching unit type or equipment in one wing; battalions in one division); the source is one of the type's starting points, has the building, and is controlled by the country or its faction; no raid of the country on the same target |
+| `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a confirmed bomb in stock for a nuclear type (#1265), unless the raid record already carries it (#1274) |
 | `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED |
+| `set_raid_risk` | `raid`, `risk_level` (0 low, 1 medium, 2 high) | as `cancel_raid`; posts `CSetRaidRiskLevelCommand` (0x1bcd080), static until a rig run (#1290) |
+| `set_raid_auto_launch` | `raid`, `auto_launch` | as `cancel_raid`; posts `CSetRaidAutoLaunchOption` (0x1bccf90), static until a rig run (#1290) |
 
 The raids view (`raids`) lists the country's command power and bombs, the types it has a
 qualifying unit for (with what it is short of), and per type (`id=<type>`) the target kinds, the

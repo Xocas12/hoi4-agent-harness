@@ -114,7 +114,7 @@ def test_1213_the_route_passes_its_index_to_the_launch_check():
 
 
 def test_1213_the_offline_scan_lists_raids_to_launch_bombs_and_bombers():
-    w = _world(enemies={"ENG"}, nukes={"nuclear_bomb": 2, "thermonuclear_bomb": 0})
+    w = _world(enemies={"ENG"}, nukes={"nuclear_bomb": 2, "thermonuclear_bomb": None})
     w.wings = {7: raid_plan.Wing(7, "strat_bomber", 100, 125), 8: raid_plan.Wing(8, "cas", 100, 1),
                9: raid_plan.Wing(9, "strat_bomber", 5, 2)}
     orig = raid_plan.world
