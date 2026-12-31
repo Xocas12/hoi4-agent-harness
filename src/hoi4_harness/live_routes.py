@@ -73,9 +73,10 @@ HIDDEN: dict[str, Hidden] = {
     "set_doctrine": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
     # #1020: carried only by the command DLL's project route (live_routes.carry_by_command)
-    "start_special_project": Hidden("it goes only through the projects screen's own command (the "
-                                    "command DLL, projects=command), and this game has no project "
-                                    "route"),
+    **{k: Hidden("it goes only through the projects screen's own command (the command DLL, "
+                 "projects=command), and this game has no project route")
+       for k in ("start_special_project", "assign_scientist", "remove_scientist",
+                 "cancel_special_project", "recruit_scientist", "dismantle_facility")},
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
@@ -85,7 +86,8 @@ HIDDEN: dict[str, Hidden] = {
                            "templates=command with --command-dll)"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
-       for k in ("plan_raid", "launch_raid", "cancel_raid")},
+       for k in ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk",
+                 "set_raid_auto_launch")},
     # #1084: the air and navy screens' own commands; only the command DLL carries them
     **{k: Hidden("only the command DLL carries it (the air and navy screens' own commands: "
                  "air=command or navy=command with --command-dll), and this game has no air and "
