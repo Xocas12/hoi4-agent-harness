@@ -85,7 +85,10 @@ def test_1289_the_rig_save_can_show_every_step(live):  # noqa: F811
     assert w.operatives[18704].status == "on_capture" and w.initiative >= 1 and ita.initiative >= 2
     spy_plan.agency({"action": "take_faction_post", "post": "operations"}, w, idx)
     assert w.posts[1].owner == "ENG" and w.posts[1].advisor == "ENG_alan_turing"
-    spy_plan.agency({"action": "remove_post_advisor", "post": "cryptology"}, w, idx)
+    spy_plan.agency({"action": "leave_faction_post", "post": "cryptology"}, w, idx)
+    seats = w.posts
+    w.posts = (seats[0], spy_plan.Post(), *seats[2:])
+    spy_plan.agency({"action": "take_faction_post", "post": "cryptology"}, w, idx)
     w.posts = (w.posts[0], spy_plan.Post("ENG"), *w.posts[2:])              # as after that step
     spy_plan.agency({"action": "appoint_post_advisor", "post": "cryptology",
                      "advisor": "eng_alan_turing"}, w, idx)

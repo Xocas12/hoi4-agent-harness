@@ -210,7 +210,7 @@ def test_1089_the_engines_own_refusal_and_an_unproven_layout_are_said(tmp_path):
     assert not got.ok and got.guard and "game's own check" in got.text
     quiet = Game(tmp_path)
     got = route(quiet, unproven=False)(order(technology="tanks"))
-    assert not got.ok and "not confirmed" in got.text and quiet.posted == []
+    assert not got.ok and "switched off in this setup" in got.text and quiet.posted == []
 
 
 # --- the wiring ------------------------------------------------------------------------------

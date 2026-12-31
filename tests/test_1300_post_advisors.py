@@ -1,4 +1,4 @@
-"""#1300: an advisor of ours is put in a faction intelligence post we hold, or taken out of it. The
+"""#1300: an advisor of ours is put in a faction intelligence post we hold, or the post is given up. The
 DLL's own lookup is tested against a stand-in engine in test_1073_intelligence_commands.py."""
 
 from __future__ import annotations
@@ -50,6 +50,9 @@ class Seats(posts.Faction):
         held = self.agency["posts"]
         if name in (PUT, TAKE_OUT):
             owner, _who, since = held[v["post"]]
+            if name == TAKE_OUT:            # P8ADV: the whole post goes
+                held[v["post"]] = ("", "", "")
+                return
             who = next((t for t, _s, idea, _tr in CAST.values() if idea == v.get("advisor")), "")
             held[v["post"]] = (owner, who, since)
         else:
@@ -82,10 +85,14 @@ def test_1300_an_advisor_is_put_in_a_post_we_hold(tmp_path, index, asked, post, 
     assert game.agency.get("initiative", 2) == 2
 
 
-def test_1300_an_advisor_is_taken_out_and_the_post_kept(tmp_path, index):  # noqa: F811
-    got, game = give(tmp_path, index, "remove_post_advisor", "spy_master")
-    assert got.ok and "held by GER with no advisor (it was GER_wilhelm_canaris)" in got.text
-    assert game.posted == [(TAKE_OUT, {"country": 1, "post": 0})]
+def test_1300_the_remove_command_gives_up_the_post_and_says_so(tmp_path, index):  # noqa: F811
+    got, game = give(tmp_path, index, "leave_faction_post", "cryptology", unproven=False)
+    assert got.ok and "cryptology post is held by nobody; you have" in got.text, got.text
+    assert game.posted == [(TAKE_OUT, {"country": 1, "post": 1})]
+    assert "gives up a post" in tools.SPY_MASTER_NOTES["leave_faction_post"]
+    (tmp_path / "b").mkdir()
+    got, _game = give(tmp_path / "b", index, "leave_faction_post", "cryptology", deaf=True)
+    assert not got.ok and got.pending
 
 
 def test_1300_a_save_that_does_not_show_it_is_no_success(tmp_path, index):  # noqa: F811
@@ -97,8 +104,9 @@ def test_1300_a_save_that_does_not_show_it_is_no_success(tmp_path, index):  # no
 @pytest.mark.parametrize("action,post,advisor,why", [
     ("appoint_post_advisor", "counter_intelligence", "oster_idea", "ITA holds your faction's"),
     ("appoint_post_advisor", "operations", "oster_idea", "nobody holds your faction's operations"),
-    ("remove_post_advisor", "counter_intelligence", "", "ITA holds your faction's"),
-    ("remove_post_advisor", "cryptology", "", "no advisor is in the cryptology post"),
+    ("leave_faction_post", "counter_intelligence", "", "ITA holds your faction's"),
+    ("leave_faction_post", "operations", "", "nobody holds your faction's"),
+    ("leave_faction_post", "spy_master", "", "post is one of cryptology"),
     ("appoint_post_advisor", "cryptology", "GER_wilhelm_canaris", "is in the spy_master post already"),
     ("appoint_post_advisor", "cryptology", "GER_hanns_kerrl", "one of your hired advisors"),
     ("appoint_post_advisor", "cryptology", "todt", "has no trait for an intelligence post; those who "
@@ -124,7 +132,7 @@ def test_1300_the_traits_come_from_the_last_define(tmp_path):
     assert spy_plan._post_traits(idx) == {"mine"}
 
 
-@pytest.mark.parametrize("name", ["appoint_post_advisor", "remove_post_advisor"])
+@pytest.mark.parametrize("name", ["appoint_post_advisor", "leave_faction_post"])
 def test_1300_offered_only_when_its_own_layout_may_be_posted(tmp_path, index, name):  # noqa: F811
     """The post command proven without an advisor does not open naming one."""
     lay = copy.deepcopy(LAY)
@@ -137,9 +145,12 @@ def test_1300_offered_only_when_its_own_layout_may_be_posted(tmp_path, index, na
     game = Seats(tmp_path, upgrades=THREE, posts=[("GER", "", "")] * 4)
     r = route(game, index, unproven=False, layouts=lay)
     assert name not in r.master_orders() and "take_faction_post" in r.master_orders()
-    got, game = give(tmp_path, index, name, "spy_master", unproven=False, layouts=lay,
+    got, game = give(tmp_path, index, name, "cryptology", unproven=False, layouts=lay,
                      advisor="oster_idea")
-    assert not got.ok and "not confirmed for this game build" in got.text and not game.posted
+    # the route says its orders are switched off (#1359); a value the route withholds keeps
+    # live_routes' own reason
+    assert not got.ok and not game.posted
+    assert "switched off in this setup" in got.text or "not confirmed for this game build" in got.text
     assert name in route(game, index, unproven=True, layouts=lay).master_orders()
     own["status"] = "confirmed"
     r = route(game, index, unproven=False, layouts=lay)

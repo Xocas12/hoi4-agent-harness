@@ -273,7 +273,8 @@ def test_design_equipment_without_a_save_starts_from_the_chassis_default(world):
 @pytest.mark.parametrize("args, why", [
     ({"kind": "tank", "base": "demo_tank_chassis", "name": "X", "modules": {"gun_slot": "gun_big"}},
      "archetype"),
-    ({"kind": "tank", "base": "demo_tank_chassis_1", "name": "X\"; bad", "modules": {}}, "name is"),
+    ({"kind": "tank", "base": "demo_tank_chassis_1", "name": "X\"; bad", "modules": {}},
+     "name is|no argument may hold"),
     ({"kind": "tank", "base": "demo_tank_chassis_1", "name": "X", "modules": {"gun_slot": "orphan_special"}},
      "does not go in slot"),
     ({"kind": "tank", "base": "demo_tank_chassis_1", "name": "X", "modules": {}}, "unchanged"),
