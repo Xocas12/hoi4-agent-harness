@@ -1503,7 +1503,8 @@ class Desk:
             event = catalog.get(ident)
             if event is None or event.hidden or len(event.options) < 2:
                 continue
-            if screens is not None and not screens.seen(event):
+            seen = getattr(screens, "seen", None)
+            if seen is not None and not seen(event):
                 continue        # #1314: an event only other countries get is on none of its screens
             if ident in self.answers or ident in self.asked_events or ident in self.every_time \
                     or ident in self.asked_after:

@@ -584,18 +584,18 @@ def test_leader_traits_advisors_and_high_command(index):
     assert out["leader"] == "Adolf Hitler" and out["ideology"] == "Nazism"
     fuhrer = out["traits"][0]
     assert fuhrer["trait"] == "Der Fuhrer"                      # $GER_der_fuhrer$ followed
-    assert "political_power_factor = 0.25" in fuhrer["effects"]
+    assert "political_power_factor +0.25" in fuhrer["effects"]          # #1314: in words
     assert "ai_desired" not in fuhrer["effects"] and "army_advisor_cost" not in fuhrer["effects"]
     assert "Military advisors cost 15% less" in fuhrer["effects"]
     assert [a["name"] for a in out["advisors"]] == ["Albert Speer"]
     assert out["advisors"][0]["hire_cost_pp"] == 150
-    assert "equipment_bonus: armor" in out["advisors"][0]["traits"][0]["effects"]
+    assert "armor: maximum_speed +0.1" in out["advisors"][0]["traits"][0]["effects"]   # #1314
     chief = out["high_command"][0]
     assert chief["slot"] == "army chief" and chief["name"] == "Ludwig Beck"
-    assert "command_cap_increase = 20" in chief["traits"][0]["effects"]    # @variable resolved
+    assert "command_cap_increase +20" in chief["traits"][0]["effects"]    # @variable resolved
     other = leader_info.leader_view(ctx(index), "ita")
     assert other["leader"] == "Benito Mussolini" and "advisors" not in other
-    assert other["traits"][0]["effects"] == "stability_factor = 0.1"
+    assert other["traits"][0]["effects"] == "stability_factor +0.1"
     assert leader_info.leader_view(ctx(index), "army_chief_offensive_2")["trait"] == "Army Offense (Expert)"
 
 
