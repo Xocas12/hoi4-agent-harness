@@ -83,6 +83,9 @@ HIDDEN: dict[str, Hidden] = {
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "
                            "templates=command with --command-dll)"),
+    "trade_resource": Hidden("only the command DLL carries it (the trade screen's own command: "
+                             "trade=command with --command-dll); the game's AI buys what the country "
+                             "lacks"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},

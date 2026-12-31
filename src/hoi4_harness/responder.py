@@ -2099,6 +2099,28 @@ class Responder:
         thread.start()
         return thread
 
+    def trade_tick(self) -> threading.Thread | None:
+        """#1244: the purchases ordered against a newer save, on a side thread. One the game cut is
+        told with the next news."""
+        from . import tradecmd
+
+        if tradecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_trade_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                self._late_news.extend(tradecmd.tick(self.tag))
+            except Exception as exc:  # noqa: BLE001 - tried again at the next save
+                self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"trade-{self.tag}")
+        self._trade_thread = thread
+        thread.start()
+        return thread
+
     def waiting_tick(self) -> threading.Thread | None:
         """#1223: launch orders that needed a save, once one has been read, on a side thread (they
         may go out live). What came of them is told with the next news."""
@@ -5221,6 +5243,10 @@ class Responder:
             self.template_tick()
         except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
             self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+        try:
+            self.trade_tick()
+        except Exception as exc:  # noqa: BLE001 - the purchases must never stop the tick
+            self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
         self.waiting_tick()
         if woke:
             for a in woke:

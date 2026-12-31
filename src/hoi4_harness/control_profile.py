@@ -158,6 +158,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template"),
         COMMAND: ("set_template",)},
        route=("templates",)),
+    _D("trade", "trade", (AI, COMMAND), {
+        AI: "the game's AI buys the resources the country lacks",
+        COMMAND: "you also buy a resource from the country you pick, change a deal or end it "
+                 "(trade_resource, the trade screen's own command through the DLL, for the civilian "
+                 "factories it asks; view trade shows who sells what); the game's AI still trades "
+                 "beside you, and trims an import above the need it computes"},
+       {COMMAND: ("trade_resource",)}, route=("trade",)),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
@@ -293,11 +300,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
     "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
+    "trade": ("trade", None), "trade-unproven": ("trade", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "air", "navy", "templates")
+            "intelligence", "air", "navy", "templates", "trade")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -308,7 +316,8 @@ _DOMAIN_WORDS = {"grand_strategy": "strategy", "goals": "strategy", "focuses": "
                  "prototypes": "projects", "special_projects": "projects",
                  "spies": "intelligence", "battle_plans": "fronts", "front": "fronts",
                  "units": "micro", "unit_micro": "micro", "clock": "timing", "speed": "timing",
-                 "raid": "raids", "nukes": "raids", "nuclear": "raids"}
+                 "raid": "raids", "nukes": "raids", "nuclear": "raids", "resources": "trade",
+                 "trades": "trade"}
 
 
 def _domain(word) -> str:

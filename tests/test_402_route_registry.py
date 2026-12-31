@@ -65,6 +65,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
                      for k in ("wing_order", "fleet_order")})
     # #1233: a list order for the command DLL's template route
     expected["set_template"] = ["Hidden", live_routes.HIDDEN["set_template"].reason]
+    # #1244: a deal by hand, carried only by the command DLL's trade route
+    expected["trade_resource"] = ["Hidden", live_routes.HIDDEN["trade_resource"].reason]
     # #1075: carried only by the command DLL's intelligence route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in spycmd.ORDERS})
     # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only

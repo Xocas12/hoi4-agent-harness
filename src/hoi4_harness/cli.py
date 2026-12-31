@@ -2020,7 +2020,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "intelligence-unproven": ("intelligence", True), "air": ("air", False),
              "air-unproven": ("air", True), "navy": ("navy", False),
              "navy-unproven": ("navy", True), "templates": ("templates", False),
-             "templates-unproven": ("templates", True)}
+             "templates-unproven": ("templates", True), "trade": ("trade", False),
+             "trade-unproven": ("trade", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -2029,7 +2030,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research", "intelligence", "air", "navy", "templates")
+                         "raids", "research", "intelligence", "air", "navy", "templates", "trade")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2175,6 +2176,23 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_template is not offered until they are, or until --command-route names "
                 "templates-unproven")
         built = [k for k in built if k != "templates"]     # not a desk kind: no desk route
+    if "trade" in built:
+        from . import live_routes, tradecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = tradecmd.TradeRoute(tag, link.channel, autosave, indexes, index, run_dir,
+                                    unproven=unproven["trade"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[tradecmd.ORDER] = route
+            tradecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([tradecmd.ORDER])
+            say("decisions: trade_resource goes through the command route (the trade screen's own "
+                "command; the game's AI still trades beside it and may cut a purchase)")
+        else:
+            say("decisions: trade has a command route, but its layout is not confirmed: "
+                "trade_resource is not offered until it is, or until --command-route names "
+                "trade-unproven")
+        built = [k for k in built if k != "trade"]         # not a desk kind: no desk route
     if "intelligence" in built:
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
                             unproven["intelligence"], say)
