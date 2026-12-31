@@ -3,16 +3,27 @@ DLL, or a command layout not confirmed, it says the domain goes by the mod route
 
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 
-from hoi4_harness import cli
+from hoi4_harness import cli, cmdchannel, postable
 from hoi4_harness import control_profile as CP
 from test_baked_chat import World
 
 COMMANDER = CP.parse("commander")
 #: the domains the commander profile puts at command
 COMMAND = [n for n, lv in COMMANDER.levels.items() if lv == CP.COMMAND]
+
+
+def _all_static() -> dict:
+    """The shipped layouts with every status static: nothing is confirmed (#1248)."""
+    lay = copy.deepcopy(cmdchannel.load_layouts())
+    for section in ("commands", "ai_modules"):
+        for entry in (lay.get(section) or {}).values():
+            if entry.get("status") == "confirmed":
+                entry["status"] = "static"
+    return lay
 
 
 def _lines(text: str) -> dict[str, str]:
@@ -36,7 +47,10 @@ def test_892_no_dll_no_domain_claims_the_command_dll():
     assert lines["timing"].startswith("you have no clock tool")
 
 
-def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_their_text():
+def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_their_text(
+        monkeypatch):
+    # #1248: the gap follows the layouts' status; here every layout is static, as the test sets
+    monkeypatch.setattr(postable, "layouts", lambda path=None: _all_static())
     lines = _lines(COMMANDER.prompt_text(dll=True))
     assert lines["production"] == CP.DOMAINS["production"].does[CP.COMMAND]
     assert lines["micro"] == CP.DOMAINS["micro"].does[CP.COMMAND]

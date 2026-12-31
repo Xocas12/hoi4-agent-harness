@@ -24,6 +24,10 @@ effects_documentation.md:2852-2866), so the order sets the same flag as ``prefer
 refused unless the trait can be reached at all; the MIO's AI spends its next unspent point on it
 (or on the parent it still needs) as soon as it has one. Nothing is given: the point still comes
 from the MIO's own size-up.
+The order's guard carries the trait's own ``visible``/``available`` blocks (``FROM`` written as
+``owner``), and a live order the last save shows out of reach is refused before it is posted,
+naming what is missing (#1285). An ack is the flag set, not the trait taken: a standing order the
+next save shows untaken is reported in the status line as not applied, with why.
 
 Order ``attach_mio_policy``: no effect attaches a policy, but a policy may carry an ``ai_will_do``
 ("this affects how likely AI is to spend PP on this policy",
@@ -79,6 +83,7 @@ from . import hooks
 from . import industry_files as files
 from . import industry_save as save
 from .event_steer import _Doc, _flat
+from .modcontext import script as S
 from .spirits import _children
 
 FOLDER = "common/military_industrial_organization/organizations"
@@ -101,6 +106,11 @@ class Trait:
     ai: str | None = None
     #: The MIO whose file defines the trait.
     origin: str = ""
+    #: The trait's own ``visible`` and ``available`` blocks, parsed (modcontext.script nodes):
+    #: MIO scope, ``FROM`` the owner country (vanilla's ``FROM = { original_tag = SOV }``). The
+    #: MIO screen greys out a trait whose ``available`` fails (#1285).
+    visible: list = field(default_factory=list)
+    available: list = field(default_factory=list)
 
 
 @dataclass
@@ -192,8 +202,11 @@ def _trait(doc: _Doc, a: int, b: int, origin: str) -> Trait | None:
     if limit:
         bonuses.append("for " + " ".join(_words(text[limit[0][0] + 1:limit[0][1]])))
     ai = doc.blocks(a + 1, b, "ai_will_do")
+    shown = [n for x, y in doc.blocks(a + 1, b, "visible") for n in S.parse(text[x + 1:y])]
+    ready = [n for x, y in doc.blocks(a + 1, b, "available") for n in S.parse(text[x + 1:y])]
     return Trait(token, doc.value(a + 1, b, "name") or token, parents, needed, exclusive,
-                 " | ".join(bonuses), _flat(text[ai[0][0] + 1:ai[0][1]], 10 ** 9) if ai else None, origin)
+                 " | ".join(bonuses), _flat(text[ai[0][0] + 1:ai[0][1]], 10 ** 9) if ai else None, origin,
+                 shown, ready)
 
 
 def library(index) -> Library:
@@ -320,15 +333,238 @@ def _lines(industry) -> dict[str, list[str]]:
     return out
 
 
-def status(trait: Trait, done: set[str], tree: dict[str, Trait]) -> str:
+# --- a trait's own conditions (#1285) -----------------------------------------------------------
+#
+# V1-B: SOV ordered 13 merge-plant traits (unlock_mio_trait) that the game never gave. Each acked
+# ok=1, since the order only sets the flag the MIO's AI weighs, and the model heard "delivered".
+# 11 need SOV_merge_tank_and_materiel_plants or SOV_merge_naval_plants, which SOV never completed.
+# The other 2, merge_plant_no_28 for Ilyushin, were ordered while SOV_merge_aircraft_plants was
+# not yet done (1938-05, 1941-06; it completed between the 1942-01-12 and 1942-07-17 saves).
+# Then MiG's standing order for the same trait took it first. Its on_complete sets
+# SOV_merge_plant_no_28_flag, and every other MIO's copy of the trait needs that flag unset.
+# Now the trait's own conditions are read against the last save, the live guard carries them,
+# and a standing order the save shows untaken is reported as not applied, with why.
+
+
+@dataclass
+class Facts:
+    """What the last save says about one country: the date, its completed focuses, its country
+    flags and its MIOs (``_state``). Any of them None: not known."""
+
+    tag: str
+    date: str | None = None
+    focuses: set | None = None
+    flags: set | None = None
+    mios: dict | None = None
+
+
+#: tag -> the newest Facts the view or the status line read (the live pre-check uses them)
+_FACTS: dict[str, Facts] = {}
+
+
+def remember(facts: Facts) -> None:
+    _FACTS[facts.tag.upper()] = facts
+
+
+def facts_for(tag: str) -> Facts | None:
+    return _FACTS.get(str(tag).upper())
+
+
+def _country_facts(ctx, industry) -> Facts:
+    world = getattr(ctx, "world", None)
+    country = getattr(world, "countries", {}).get(ctx.tag.upper()) if world is not None else None
+    focuses = set(country.completed) if country is not None else None
+    flags = set(getattr(country, "flags", None) or {}) if country is not None else None
+    return Facts(ctx.tag.upper(), getattr(industry, "date", None), focuses, flags, _state(industry))
+
+
+#: The keys that switch to the owner country inside a trait's conditions (MIO scope).
+_OWNER = {"FROM", "owner"}
+
+
+def owner_scoped(nodes) -> list:
+    """The nodes with ``FROM`` written as ``owner``: inside the live guard the trigger runs in
+    the MIO's scope from a country-scope leaf, where FROM is not the owner (vanilla's own
+    ``available`` blocks use both forms, 222 FROM and 63 owner in 1.20)."""
+    out = []
+    for key, op, value in nodes:
+        key = "owner" if key == "FROM" else key
+        out.append((key, op, owner_scoped(value) if isinstance(value, list) else value))
+    return out
+
+
+def conditions_text(trait: Trait) -> str:
+    """The trait's visible and available blocks as one MIO-scope trigger line ('' for none)."""
+    return S.inline(owner_scoped(trait.visible + trait.available))
+
+
+def _atom_truth(key: str, value, facts: Facts) -> tuple[bool | None, str]:
+    """One country-scope trigger: (value, its words). None: not known offline."""
+    v = str(value)
+    if key == "has_completed_focus":
+        if facts.focuses is None:
+            return None, f"focus {v} completed"
+        return v in facts.focuses, f"focus {v} completed"
+    if key == "has_country_flag":
+        flag = v if not isinstance(value, list) else str(dict((k, w) for k, _o, w in value).get("flag"))
+        if facts.flags is None:
+            return None, f"country flag {flag} set"
+        return flag in facts.flags, f"country flag {flag} set"
+    if key in ("original_tag", "tag"):
+        return v.upper() == facts.tag, f"{key} {v}"
+    if key == "always":
+        return v == "yes", f"always {v}"
+    return None, S.readable([(key, "=", value)], limit=1)
+
+
+def _negated(node, facts: Facts) -> str:
+    """The words of a NOT whose inside holds: ``needs country flag X NOT set``."""
+    key, _op, value = node
+    if not isinstance(value, list):
+        return f"needs NOT {_atom_truth(key, value, facts)[1]}"
+    return "needs NOT " + S.readable([node], limit=2)
+
+
+def _truth(nodes, facts: Facts, country: bool) -> tuple[bool | None, list[str], list[str]]:
+    """All of ``nodes`` (an AND): (value, what failed, what is not known). ``country``: in the
+    owner's scope (inside FROM/owner), where the country triggers can be read."""
+    failed: list[str] = []
+    unknown: list[str] = []
+    value: bool | None = True
+    for key, _op, body in nodes:
+        if key is None:
+            continue
+        if key in _OWNER and isinstance(body, list):
+            v, f, u = _truth(body, facts, True)
+        elif key == "AND" and isinstance(body, list):
+            v, f, u = _truth(body, facts, country)
+        elif key == "NOT" and isinstance(body, list):
+            parts = [_truth([n], facts, country) for n in body]
+            if any(p[0] is True for p in parts):
+                v, f, u = False, [_negated(n, facts) for n, p in zip(body, parts, strict=True)
+                                  if p[0] is True], []
+            elif all(p[0] is False for p in parts):
+                v, f, u = True, [], []
+            else:
+                v, f, u = None, [], ["not " + S.readable(body, limit=3)]
+        elif key == "OR" and isinstance(body, list):
+            parts = [_truth([n], facts, country) for n in body]
+            if any(p[0] is True for p in parts):
+                v, f, u = True, [], []
+            elif parts and all(p[0] is False for p in parts):
+                v, f, u = False, ["one of: " + S.readable(body, limit=4)], []
+            else:
+                v, f, u = None, [], ["one of: " + S.readable(body, limit=4)]
+        elif country and not isinstance(body, list) or key == "has_country_flag":
+            v, words = _atom_truth(key, body, facts)
+            f, u = ([] if v is not False else [f"needs {words}"]), ([words] if v is None else [])
+        else:
+            v, f, u = None, [], [S.readable([(key, "=", body)], limit=2)]
+        failed += f
+        unknown += u
+        if v is False:
+            value = False
+        elif v is None and value is True:
+            value = None
+    return value, failed, unknown
+
+
+def condition_truth(trait: Trait, facts: Facts | None) -> tuple[bool | None, list[str], list[str]]:
+    """The trait's own visible and available blocks against ``facts``: (value, what failed,
+    what cannot be read offline). No facts: every condition is unknown."""
+    nodes = trait.visible + trait.available
+    if not nodes:
+        return True, [], []
+    if facts is None:
+        return None, [], [S.readable(nodes, limit=4)]
+    return _truth(nodes, facts, False)
+
+
+def trait_refusal(tag: str, args: dict, index=None) -> str | None:
+    """Why ``unlock_mio_trait``/``prefer_mio_trait`` ``args`` cannot apply, from the last save
+    (:func:`facts_for`): the MIO lacks it, the trait or one exclusive with it is taken, the
+    trait's own conditions fail, or no path of parents can be taken. None: nothing known
+    against it (the game's guard still decides)."""
+    if args.get("clear") in (True, "yes"):
+        return None
+    index = index if _has_playset(index) else _bound()
+    facts = facts_for(tag)
+    if not _has_playset(index) or facts is None:
+        return None
+    token, trait = str(args.get("mio") or ""), str(args.get("trait") or "")
+    lib = library(index)
+    tree = lib.tree(token)
+    if trait not in tree:
+        return None
+    have = (facts.mios or {}).get(token)
+    if facts.mios is not None and have is None:
+        return f"{tag} has no MIO {token} in the {facts.date or 'last'} save"
+    done = set((have or {}).get("traits") or [])
+    if trait in done:
+        return f"{token} has already taken {trait}"
+    return _blocked(trait, tree, done, facts, set())
+
+
+def _blocked(trait: str, tree: dict, done: set, facts: Facts, seen: set) -> str | None:
+    """Why ``trait`` can never be reached from ``done`` on the save's facts, else None."""
+    if trait in done or trait in seen:
+        return None
+    seen = seen | {trait}
+    t = tree[trait]
+    closed = [e for e in t.exclusive if e in done]
+    if closed:
+        return f"{trait} is closed: {', '.join(closed)} is taken and excludes it"
+    value, failed, _unknown = condition_truth(t, facts)
+    if value is False:
+        return f"{trait} is not available in the {facts.date or 'last'} save: " + "; ".join(failed)
+    parents = [p for p in t.parents if p in tree]
+    if not parents:
+        return None
+    need = max(t.needed, 1)
+    open_ = [p for p in parents if p in done or _blocked(p, tree, done, facts, seen) is None]
+    if len(open_) >= need:
+        return None
+    why = [_blocked(p, tree, done, facts, seen) for p in parents if p not in open_]
+    some = "none" if not open_ else f"only {len(open_)}"
+    return (f"{trait} needs {need} of {', '.join(parents)}, and {some} can be taken: "
+            + "; ".join(w for w in why if w))
+
+
+def unapplied(facts: Facts, lib: Library, index) -> list[tuple[str, str, str]]:
+    """The MIOs whose standing live trait order (llmb_live) the save shows not taken yet:
+    (MIO, trait, why). The order only steers the MIO's next point, so this is where the model
+    hears that it has not happened, and why."""
+    out = []
+    for token, have in sorted((facts.mios or {}).items()):
+        wanted = standing_orders(have.get("flag_values") or {}, lib, index).get("live_trait_order")
+        if not wanted or wanted not in lib.tree(token) or wanted in have.get("traits", []):
+            continue
+        tree = lib.tree(token)
+        why = _blocked(wanted, tree, set(have.get("traits") or []), facts, set())
+        if why is None:
+            why = ("waits for a trait point (one comes with each size-up)" if not have.get("points")
+                   else f"{have['points']} unspent point(s): it goes to this trait or a parent at the "
+                        "MIO's next pick")
+        out.append((token, wanted, why))
+    return out
+
+
+def status(trait: Trait, done: set[str], tree: dict[str, Trait], facts: Facts | None = None) -> str:
+    """What the MIO screen shows for ``trait``: completed, closed, waiting for parents, not
+    available (with what its own conditions miss, #1285), or can be taken."""
     if trait.token in done:
         return "completed"
     blocked = [e for e in trait.exclusive if e in done]
     if blocked:
         return f"closed by {', '.join(blocked)}"
+    value, missing, unknown = condition_truth(trait, facts)
+    if value is False:
+        return "not available: " + "; ".join(missing)
     have = [p for p in trait.parents if p in done]
     if trait.parents and len(have) < max(trait.needed, 1):
         return f"needs {max(trait.needed, 1)} of {', '.join(trait.parents)}"
+    if unknown:
+        return "can be taken if " + "; ".join(unknown)
     return "can be taken"
 
 
@@ -341,6 +577,8 @@ def mio_view(ctx, ident):
     mios = _state(industry)
     lib = library(ctx.index) if ctx.index is not None else Library({}, {}, {})
     done_focuses = _completed(ctx)
+    facts = _country_facts(ctx, industry)
+    remember(facts)
     mios = {t: m for t, m in mios.items() if not hidden(lib, t, ctx.tag, done_focuses)}
     if not mios:
         return {"view": "mio", "mios": [], "note": "your country has no MIOs in the last save"}
@@ -357,7 +595,7 @@ def mio_view(ctx, ident):
         traits = []
         for trait in tree.values():
             one = {"token": trait.token, "name": tnames.get(trait.name, trait.name),
-                   "status": status(trait, done, tree)}
+                   "status": status(trait, done, tree, facts)}
             if trait.bonuses:
                 one["bonuses"] = trait.bonuses
             if trait.parents:
@@ -379,13 +617,17 @@ def mio_view(ctx, ident):
                "policies": [{"id": p, "political_power": costs.get(p, {}).get("cost"),
                              "cooldown_days": costs.get(p, {}).get("cooldown")}
                             for p in have["policies"]],
-               "notes": ["a trait's own visible/available conditions are not checked here",
+               "notes": ["status reads each trait's own conditions against this save (focuses, "
+                         "country flags); 'can be taken if' names what it cannot read",
                          "unlock_mio_trait / prefer_mio_trait: the MIO's next points go to that "
                          "trait (it still spends its own points); attach_mio_policy: the AI "
                          "attaches that policy, paying its political power"]}
         if prefs:
             out["preferred"] = prefs
         out.update(standing_orders(have["flag_values"], lib, ctx.index))
+        waiting = [why for mio_, _t, why in unapplied(facts, lib, ctx.index) if mio_ == token]
+        if waiting:
+            out["live_trait_order_status"] = "not applied in this save: " + waiting[0]
         if out.get("policy_order"):
             out["policy_order_status"] = policy_order_status(
                 out["policy_order"], have, costs.get(out["policy_order"], {}).get("cost"),
@@ -401,7 +643,7 @@ def mio_view(ctx, ident):
                      f"{have['points']} unspent point(s)")
         tree = lib.tree(token)
         done = set(have["traits"])
-        ready = [t.token for t in tree.values() if status(t, done, tree) == "can be taken"]
+        ready = [t.token for t in tree.values() if status(t, done, tree, facts) == "can be taken"]
         row = {"token": token, "name": names.get(token, token), "state": size_note,
                "traits": f"{len(done)} of {len(tree)}" if tree else str(len(done)),
                "lines": lines.get(have["id"] or "", [])}
@@ -475,12 +717,22 @@ def mio_line(ctx):
         return []
     lib = library(ctx.index) if getattr(ctx.index, "playset", None) is not None else None
     done_focuses = _completed(ctx)
-    ready = [(t, m["points"]) for t, m in _state(industry).items()
+    facts = _country_facts(ctx, industry)
+    remember(facts)
+    ready = [(t, m["points"]) for t, m in (facts.mios or {}).items()
              if m["points"] > 0 and not (lib and hidden(lib, t, ctx.tag, done_focuses))]
-    if not ready:
-        return []
-    return ["- MIOs with unspent trait points: " + ", ".join(f"{t} ({p})" for t, p in ready[:8])
-            + (" ..." if len(ready) > 8 else "")]
+    out = []
+    if ready:
+        out.append("- MIOs with unspent trait points: " + ", ".join(f"{t} ({p})" for t, p in ready[:8])
+                   + (" ..." if len(ready) > 8 else ""))
+    # #1285: an unlock_mio_trait order is only a flag until the MIO spends a point on it; the
+    # save is where it shows taken or not
+    pending = unapplied(facts, lib, ctx.index) if lib is not None else []
+    if pending:
+        out.append(f"- MIO trait orders NOT applied in the {facts.date or 'last'} save: "
+                   + "; ".join(f"{m} -> {t}: {why}" for m, t, why in pending[:6])
+                   + (" ..." if len(pending) > 6 else ""))
+    return out
 
 
 # --- orders -----------------------------------------------------------------------------------
@@ -562,10 +814,14 @@ def guarded(token: str, effect: str, marker: str, *, available: bool = True, ext
 
 
 def _open(trait: str, tree: dict[str, Trait]) -> str:
-    """MIO-scope triggers: ``trait`` is not taken, nor closed by a trait exclusive with it."""
+    """MIO-scope triggers: ``trait`` is not taken, nor closed by a trait exclusive with it, and
+    its own visible and available blocks hold (#1285: the MIO screen greys it out otherwise, and
+    the order then sets a flag the MIO's AI can never act on)."""
     closed = tree[trait].exclusive if trait in tree else []
+    own = conditions_text(tree[trait]) if trait in tree else ""
     return " ".join([f"NOT = {{ is_mio_trait_completed = {trait} }}"]
-                    + [f"NOT = {{ is_mio_trait_completed = {e} }}" for e in closed])
+                    + [f"NOT = {{ is_mio_trait_completed = {e} }}" for e in closed]
+                    + ([own] if own else []))
 
 
 @hooks.order("prefer_mio_trait",
