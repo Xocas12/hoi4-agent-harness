@@ -51,10 +51,23 @@ def test_1218_a_default_game_offers_and_posts_plan_launch_and_cancel(tmp_path, m
     from types import SimpleNamespace
 
     import test_1023_raid_orders as T
-    from hoi4_harness import cli, deskcmd, live_routes, projects_raids, spycmd
+    from hoi4_harness import (
+        airnavy_cmd,
+        cli,
+        deskcmd,
+        espionage,
+        live_routes,
+        person_requests,
+        projects_raids,
+        spycmd,
+    )
     Delivery = T.Delivery
 
     monkeypatch.setattr(projects_raids, "ROUTED", set())
+    # cli marks each country it routes by command; the spy, air/navy and request marks go too
+    monkeypatch.setattr(espionage, "ROUTED", set())
+    monkeypatch.setattr(airnavy_cmd, "ROUTED", set())
+    monkeypatch.setattr(person_requests, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())
     # the routes cli builds take kinds out of the offer; none of that may outlive this test
     monkeypatch.setattr(live_routes, "_REPLACED", {})
