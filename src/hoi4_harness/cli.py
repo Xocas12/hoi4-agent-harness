@@ -2106,12 +2106,15 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            command_routes[projectcmd.ORDER] = projectcmd.ProjectRoute(
+            route = projectcmd.ProjectRoute(
                 tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
-                unproven=unproven["projects"], log=say)
-            live_routes.carry_by_command([projectcmd.ORDER])
-            say("decisions: start_special_project goes through the projects screen's own commands "
-                "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
+                dlcs=getattr(getattr(index, "playset", None), "dlcs", None),
+                prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
+            command_routes.update({name: route for name in projectcmd.ORDERS})
+            live_routes.carry_by_command(projectcmd.ORDERS)
+            say("decisions: start_special_project goes through the projects screen's own commands, "
+                "as do its scientists, cancelling and dismantling (#1020, #1292)"
+                + ("" if unproven["projects"] else "; their layouts are not confirmed, "
                              "so nothing is posted until they are, or until --command-route "
                              "names projects-unproven"))
         built = [k for k in built if k != "projects"]      # not a desk kind: no desk route

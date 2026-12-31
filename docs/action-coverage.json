@@ -268,9 +268,15 @@
     "CDismantleFacilityCommand",
     "CAbortDismantleFacilityCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismantleFacilityCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "dismantle_facility",
+   "note": "100 days; abort stops it; rig run pending"
   },
   {
    "id": "R1",
@@ -604,9 +610,15 @@
    "classes": [
     "CRecruitScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "ai_strategy recruit_scientist exists but no harness order uses it"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "recruit_scientist",
+   "note": "at the screen's price; refused when the country cannot pay; rig run pending"
   },
   {
    "id": "G11",
@@ -2064,9 +2076,15 @@
     "CAttachScientistCommand",
     "CUnattachScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "assign_scientist",
+   "note": "the lead scientist; the supporting ones of a faction have no order; rig run pending"
   },
   {
    "id": "X3",
@@ -2074,9 +2092,15 @@
    "classes": [
     "CStopProjectCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "cancel_special_project",
+   "note": "10 days until the facility is free; rig run pending"
   },
   {
    "id": "X4",
