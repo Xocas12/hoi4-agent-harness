@@ -286,7 +286,7 @@ class Tables:
             technologies=tuple(sorted(index.technologies)),
             laws=tuple(laws),
             equipment=tuple(equipment),
-            buildings=tuple(BUILDINGS),
+            buildings=tuple(_with_playset(BUILDINGS, index, "state")),
             diplomacy=tuple(DIPLOMACY_ACTS),
             states=tuple(sorted(int(s) for s in index.states if str(s).isdigit())),
             regions=tuple(sorted(_regions(index)[0])),
@@ -360,6 +360,20 @@ class Tables:
         raw.pop("playset_stamp", None)      # playset_files.STAMP_KEY: the playset it was built from
         extra = {k: tuple(v) for k, v in (raw.pop("extra", None) or {}).items()}
         return cls(**{k: tuple(v) for k, v in raw.items()}, extra=extra)
+
+
+def _with_playset(names, index, kind: str) -> list[str]:
+    """The harness's building names, then the playset's other buildings of that kind by id, at
+    the end so the numbers of the ones before stay put (#1356)."""
+    out = list(names)
+    try:
+        from .adapters.console import construction_names, province_names
+
+        extra = construction_names(index) if kind == "state" else province_names(index)
+    except Exception:  # noqa: BLE001 - a playset without readable buildings keeps the fixed list
+        extra = []
+    out += [b for b in extra if b not in out]
+    return out
 
 
 def _regions(index) -> tuple[set[int], set[int]]:
@@ -956,6 +970,11 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
     if size > 4 * max_leaves:
         raise OpError(f"{op.name}: {size} leaves is more than {max_leaves}")
     made = [0]
+    # #1356: in the scope form only one leaf per value of the other arguments is written, so the
+    # grid it is checked against may hold more (op 14: every state times every building); the
+    # budget applies to what is written, below, when the form does not fit
+    scoping = scope_args_on() and any(a.scope for _i, a in branch)
+    budget = 4 * max_leaves if scoping else max_leaves
     #: every leaf built, by its branch arguments' numbers (None: the compiler refused it)
     grid = {} if grid is None else grid
     path: list[int] = []
@@ -969,8 +988,8 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
                 else _leaf(op, tag, args, subs)
             if got:
                 made[0] += 1
-                if made[0] > max_leaves:
-                    raise OpError(f"{op.name}: more than {max_leaves} leaves")
+                if made[0] > budget:
+                    raise OpError(f"{op.name}: more than {budget} leaves")
             grid[tuple(path)] = got
             return got
         i, arg = branch[level]
@@ -1002,6 +1021,8 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
             return scoped
         _log.warning("%s: the scope form does not fit (a body differs beyond its id): one leaf "
                      "per id, as without the switch", op.name)
+    if made[0] > max_leaves:
+        raise OpError(f"{op.name}: more than {max_leaves} leaves")
     if len(branch) == 2:
         seq = sequence_tree(grid, (f"llmb_mb_a{branch[0][0]}", f"llmb_mb_a{branch[1][0]}"))
         if seq is not None and len("\n".join(seq)) < len("\n".join(nested)):
@@ -1540,7 +1561,7 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
         "region.orders": tuple(region_orders),
         "prod.families": tuple(families),
         "build.buildings": buildings,
-        "province.buildings": tuple(PROVINCE_BUILDINGS),
+        "province.buildings": tuple(_with_playset(PROVINCE_BUILDINGS, index, "province")),
         "cond.items": tuple(live_rules.cond_items(index, tag, targets, first)),
         "plan_rules": rules,
     })
