@@ -327,7 +327,7 @@ run yet.
 | G14 | Timed decisions and missions, days left | save | wake | `missions.py`, `dlc_page` | partial: save age (text tested, #1128) |
 | G15 | Research slots and progress | live | push | probe, `rslots` | covered |
 | G16 | Research days left | save | push | `country_screens.py` view `research_slots`; brief line with days left per slot | partial: from the save, an estimate at the save's points a day |
-| G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py`, `read_doctrines` | partial: save age (text tested, #1128) |
+| G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py` (`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines` | partial: save age (text tested, #1128) |
 | G18 | Officer corps spirits | live | pull | `country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks` | partial: doctrines and mastery from the save |
 | G19 | Generals and admirals with traits | save | pull | `officer_view.py` | partial: save age (the save's date is on every look, #1140; a fresh save within a game week only with --fresh-save on, never yet run in a real game: depends on #1199, unproven live) |
 | G20 | Production lines, efficiency, output, licences | save | pull | `production.py` | partial: save age (text tested, #1128) |
