@@ -8,12 +8,12 @@ changed as well.
 
 ## Launch
 
-As in live-order-checks.md, from `ORDERS_1942.hoi4` (1942-07-19), with `--me HAI --ai USA,ITA,SWE,SLO`,
-`--command-route projects-unproven,diplomacy-unproven` and, for USA, ITA and SLO, the `--tell` line that has
+As in live-order-checks.md, from `ORDERS_1942.hoi4` (1942-07-19), with `--me HAI --ai USA,ITA,SWE,SLO,GER`,
+`--command-route projects-unproven,diplomacy-unproven` and, for USA, ITA, SLO and GER, the `--tell` line that has
 them give no orders. SWE gets this one instead:
 `--tell "SWE:When a country sends you a request, decide it yourself with answer_request. Give no other orders."`
 
-Before the first order the logs must have, for each of the four countries, `answer_request goes through the
+Before the first order the logs must have, for each of the five countries, `answer_request goes through the
 command route (... held for the LLM ...)` and `the game's AI does not answer HAI's requests, nor anybody's offer_docking_rights, ...`; `llmb_cmd.log`
 has `llmb_cmd call holds 3` and `llmb_cmd ai filter requests`. If one is missing, stop: it is the wrong DLL.
 
@@ -109,15 +109,28 @@ log line reads `HUN sent you a request`, without `(the person)`.
 | 13 | SEND offer_docking_rights FROM HAI TO HUN | not waiting within a day: the harness does not run HUN, its AI answers |
 | 14 | SEND offer_air_base_access FROM USA TO SWE | SWE's own LLM answers it by its id: one LLM country's request to another |
 | 15 | with 5 and HAI's offer: count the acting commands for that id in `llmb_cmd.log` | one answer, though both the person's and the kind's entry match |
+| 16 | before J1: SEND transfert_spymaster FROM ITA TO GER; SAVE; GER's order file: `"country":"ITA","id":<id>,"answer":"refuse"`; SAVE | the first save has it waiting in GER's list; the second has nothing waiting, GER still owns the first of the Axis `upgrades.slots`, and ITA still has its 1.04 initiative for J1 |
 
-The last call that holds the clock needs a game without a person, so this launch cannot show it.
+ITA is the only country in this save that can ask for a post an ally holds: the asker needs three agency
+upgrades and 1 faction initiative (`BECOME_SPYMASTER_MIN_UPGRADES`, `BECOME_SPYMASTER_FI_COST`). 16 is refused
+because accepting would spend the initiative J1 needs, so an accepted handover is not seen here.
+
+The last call that holds the clock needs a game without a person, so this launch cannot show it. The full
+game does: [person-requests.md](person-requests.md), "In a game nobody plays".
 
 A request counts only if it was sent (`posted=1`, no guard). If the game does not allow one, the next kind of
 the same shape takes its place, and the report says so. The requests are posted by the rig: nobody clicked.
 
-Kinds the rig cannot send (a call to arms, lend-lease, licences, state control, market access, manpower,
-an attache, volunteers, troops, access to licences, intelligence posts, a peace proposal) take the same
-command and the same hold. They stay "not seen live" until a country sends one in a long game or a person does: lend-lease and a licence are the two easiest to click.
+Kinds this launch cannot send, not as another country either. They take the same command and the same hold,
+and stay "built, not seen live" until a country sends one in a long game or a person does:
+
+| Kind | Why |
+| --- | --- |
+| volunteers, an expeditionary force | the constructors (0x1188f50, 0x1188dc0) make an offer with no divisions in it; the screen and the AI fill the list afterwards, which the DLL cannot |
+| lend-lease asked for (0x159e070), access to licences (0x1188680), a peace proposal (0x1188410) | only a constructor without arguments was found: the countries, and the equipment or the terms, are filled in afterwards |
+| head of cryptology | only ENG holds one here, and no ally of its has the upgrades and the initiative |
+| head of counter intelligence, head of operations | nobody holds one here, so there is nobody to ask |
+| a call to arms, lend-lease they send, a licence, state control, market access, manpower, an attache | no recipe to send them |
 
 Keep every save, the order files and their answers, `llmb_cmd.log`, `error.log`, `game.log` and the play-ai
 log. Stop at once on a crash or a treaty with a third country.

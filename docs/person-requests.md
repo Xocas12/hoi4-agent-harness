@@ -135,3 +135,25 @@ timeline. If the person later plays that save without the harness, a no that sto
 
 The engine ids of the request kinds (`action+8`, set through 0x11d01e0 by each constructor) are in
 `person_requests.RESPONSES`.
+
+## In a game nobody plays
+
+With `--no-person` and `pause=auto` the last call for a request (18 days unanswered) holds the clock. A
+request the LLM answers earlier never gets one, so a game without a last call shows nothing either way. To
+check a finished run, for each LLM country's log and `timeline.jsonl`:
+
+    grep -E "Last call: answer_request|clock hold .*(paused the game|the game runs again|letting the clock go)" <log>
+    grep '"clock_hold"' timeline.jsonl
+
+| Look for | Means |
+| --- | --- |
+| `responder GER: HUN's offer_docking_rights (request 123) still waits for your answer after 18 days. Last call: ...` | the last call |
+| `clock hold ger-plan: paused the game (something happened in the game: HUN's offer_docking_rights (request 123) still waits ...` (or `ger-urgent`), and the row `"step":"begin","ours":true` with the same `why` | it held for that request |
+| `clock hold ger-plan: the game runs again at speed 5`, and the row `"step":"end"` for the same country | it let go |
+| the answer: `answer_request` for that id, or `waited N days for you: the game's AI answers it now` | what the hold bought |
+| `clock hold ger-plan: held for N s; letting the clock go` | the cap ended it: still let go, but the LLM was slow |
+| `"step":"skip","reason":"budget"` with the same `why` | not held: the hour's pause budget was spent |
+
+Pass: a last call followed by a begin that names it, then an end, and the game's date moving again. Fail: a
+begin without an end, or a last call with neither a begin nor a skip while the clock was free. When another
+country still holds the clock, `the game runs again` comes from the last one to let go.
