@@ -43,6 +43,9 @@ with, and the edit prices with the current army experience.
   1939 autosave): `has_template` and the effect go by name, so the game could change the other
   one, whose layout and price differ. `obsolete_older` takes true/false/yes/no, written or not.
 - A new template stays `design_division_template` (already in `baked.ACTIONS`); not duplicated.
+- Both reach only the plan written before launch. In a running game templates change with
+  `set_template`, which also removes and renames ([template commands](../template-commands.md)); it is
+  off until its commands have been seen in a game.
 
 ## Files read
 

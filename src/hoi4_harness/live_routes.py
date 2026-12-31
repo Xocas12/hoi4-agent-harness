@@ -81,6 +81,8 @@ HIDDEN: dict[str, Hidden] = {
                              "commands: diplomacy=command with --command-dll)"),
     "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
                            "research=command with --command-dll); steer_research asks the AI"),
+    "set_template": Hidden("only the command DLL carries it (the division designer's own command: "
+                           "templates=command with --command-dll)"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid")},
@@ -124,6 +126,28 @@ def replace_by_command(kinds, reason: str | None) -> None:
                 _REPLACED.pop(kind, None)
             else:
                 _REPLACED[kind] = Hidden(reason)
+
+
+#: Values of an order's argument that only a command route can carry, and only once the layout
+#: behind each may be posted: not offered, and refused with the reason, until the route opens them.
+_CLOSED: dict[str, dict[str, dict[str, str]]] = {
+    "run_agency": {"action": {
+        "become_spy_master": "its command is not confirmed for this game build",
+        "ask_for_spy_master": "this request is not confirmed for this game build"}}}
+_OPENED: set[tuple[str, str, str]] = set()
+
+
+def open_values(kind: str, arg: str, values) -> None:
+    """The route wired in this process may post these values of ``kind``'s ``arg`` (#1246)."""
+    with _LOCK:
+        _OPENED.update((kind, arg, str(v)) for v in values)
+
+
+def closed_values(kind: str) -> dict[str, dict[str, str]]:
+    """``{argument: {value: why}}`` of what this process does not offer of ``kind``."""
+    with _LOCK:
+        return {arg: {v: why for v, why in values.items() if (kind, arg, v) not in _OPENED}
+                for arg, values in _CLOSED.get(kind, {}).items()}
 
 
 #: Argument values a command route cannot post in this game, with the reason (#1248: a

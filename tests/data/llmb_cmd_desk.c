@@ -59,9 +59,10 @@ void *t_event_ctor(void *obj, uint32_t id, void *event, int32_t *tag, void *scop
 }
 static int t_when_a, t_when_b;
 static struct { int calls; int32_t actor, target, date; void *first, *second; void *action;
-                int outer; void *owned; } g_ac;
+                int outer; void *owned; uint64_t id; } g_ac;
 typedef struct { void *first; int32_t date; int32_t pad; void *second; } t_when;
-void *t_action_ctor(void *action, int32_t *actor, int32_t *target, t_when *when) {
+void *t_action_ctor(void *action, int32_t *actor, int32_t *target, t_when *when, uint64_t id) {
+    g_ac.id = id;
     g_ac.calls++; g_ac.actor = *actor; g_ac.target = *target; g_ac.date = when->date;
     g_ac.first = when->first; g_ac.second = when->second; g_ac.action = action;
     return action;
@@ -194,6 +195,22 @@ int main(int argc, char **argv) {
     action(argv[1], "action.bin", 14, &c);
     post_command(&c);
     CHECK(g_ac.calls == 2 && g_posts == 2 && g_dtors == 2);
+    CHECK(g_ac.id == 0);        /* seven arguments: the fifth of the constructor is 0, as ever */
+    g_valid = 1;
+    /* 9 (#1246): eight arguments - the constructor is given the action's own id as well */
+    load(argv[1], "handover.bin", &c);
+    CHECK(c.wire == 4 && c.r.flags == FLAG_ACTION && c.r.argc == 8 && c.r.arg[0] == 0x1189670
+          && c.r.arg[1] == 120 && c.r.arg[2] == 5 && c.r.arg[3] == 7 && c.r.arg[7] == 0x165);
+    action(argv[1], "handover.bin", 15, &c);
+    post_command(&c);
+    CHECK(g_ac.calls == 3 && g_ac.id == 0x165 && g_ac.actor == 5 && g_ac.target == 7 && g_posts == 3);
+    /* 10: the id 0 names no request, and nine arguments are not an action: nothing is built */
+    news = g_new_n;
+    action(argv[1], "handover.bin", 16, &c); c.r.arg[7] = 0;
+    post_command(&c);
+    action(argv[1], "handover.bin", 17, &c); c.r.argc = 9;
+    post_command(&c);
+    CHECK(g_ac.calls == 3 && g_posts == 3 && g_new_n == news);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;
