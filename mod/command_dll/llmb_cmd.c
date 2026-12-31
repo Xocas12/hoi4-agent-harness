@@ -68,8 +68,9 @@ typedef void *(*opnew_t)(uint64_t size);                         /* rcx=size -> 
 typedef void *(*get_sink_t)(void *singleton);                    /* (*singleton)->vtbl[off]()      */
 typedef uint8_t (*session_post_t)(void *sink, void *cmd, uint8_t forced);
 typedef void *(*local_user_t)(void *game);                       /* -> user record; name at +0x40 */
-typedef uint8_t (*valid_t)(void *cmd, uint8_t unused);           /* the command's own check     */
-typedef uint8_t (*validate_t)(void *cmd, uint64_t unused);       /* the engine's wrapper of it  */
+typedef uint8_t (*valid_t)(void *cmd, void *reason);            /* the command's own check     */
+typedef uint8_t (*validate_t)(void *cmd, void *reason);          /* the engine's wrapper of it  */
+typedef void (*opdelete_t)(void *block, uint64_t size);          /* the sized operator delete   */
 typedef uint8_t (*main_thread_t)(void);                          /* the engine's own predicate  */
 typedef void (*dtor_t)(void *cmd, uint32_t free_it);             /* vtable slot 0               */
 typedef void *(*factory_t)(void);
@@ -117,6 +118,11 @@ static int signatures_match(void) {
     if (!sig_ok(LLMB_VALIDATE_RVA, LLMB_VALIDATE_SIG, sizeof LLMB_VALIDATE_SIG, "validate")
         || !sig_ok(LLMB_MAIN_THREAD_RVA, LLMB_MAIN_THREAD_SIG, sizeof LLMB_MAIN_THREAD_SIG,
                    "main_thread"))
+        return 0;
+#endif
+#ifdef LLMB_HAVE_REASON
+    if (!sig_ok(LLMB_OPERATOR_DELETE_RVA, LLMB_OPERATOR_DELETE_SIG,
+                sizeof LLMB_OPERATOR_DELETE_SIG, "operator_delete"))
         return 0;
 #endif
     return sig_ok(LLMB_SESSION_POST_RVA, LLMB_SESSION_POST_SIG, sizeof LLMB_SESSION_POST_SIG,
@@ -373,12 +379,70 @@ static int check_path(void) {
 #endif
     return CHECK_RAW;
 }
-static uint8_t command_valid(void *obj, int *path) {
+static uint8_t command_valid(void *obj, int *path, void *reason) {
     *path = check_path();
 #ifdef LLMB_HAVE_WRAPPER
-    if (*path == CHECK_WRAPPER) return ((validate_t)RVA(LLMB_VALIDATE_RVA))(obj, 0);
+    if (*path == CHECK_WRAPPER) return ((validate_t)RVA(LLMB_VALIDATE_RVA))(obj, reason);
 #endif
-    return (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8](obj, 0);
+    return (*(valid_t **)obj)[LLMB_VALID_VTABLE_OFFSET / 8](obj, reason);
+}
+
+/* The game's reason for a refusal (#1302). The validity slot's second argument is an optional
+ * std::string the check writes its reason into ("#~ invalid target province"). The game's
+ * command runner (0x22d0f1a in 1.20.2.1) makes it on its stack as an empty MSVC string, passes
+ * its address to the wrapper, and frees it as below; the DLL does the same, on its own session
+ * posts only (check_and_post), never on the AI's path. Without the operator delete it passes no
+ * string, as before. */
+typedef struct {
+    union { char buf[16]; char *ptr; } u;   /* the text: inline up to 15 bytes, else on the heap */
+    uint64_t size;                          /* +0x10 */
+    uint64_t cap;                           /* +0x18: 15 while inline */
+} game_string_t;
+#define REASON_MAX 240
+
+static void reason_make(game_string_t *s) {
+    memset(s, 0, sizeof *s);
+    s->cap = 15;
+}
+static const char *reason_text(const game_string_t *s) {
+    return s->cap > 15 ? s->u.ptr : s->u.buf;
+}
+/* Free it as the game's caller does (0x22d0ff8..0x22d1034): capacity + 1 bytes; a block of 0x1000
+ * or more was aligned, its start is the pointer stored just before the text and its size 0x27
+ * more. The game's own caller also checks that pointer is at most 0x27 bytes back and aborts if
+ * not; the DLL leaves such a string alone rather than free a block it cannot place. */
+static void reason_free(game_string_t *s) {
+#ifdef LLMB_HAVE_REASON
+    if (s->cap > 15 && s->u.ptr) {
+        uint64_t n = s->cap + 1;
+        char *block = s->u.ptr;
+        if (n >= 0x1000) {
+            char *start = ((char **)s->u.ptr)[-1];
+            uint64_t back = (uint64_t)(s->u.ptr - start);
+            if (back < 8 || back > 0x27) { reason_make(s); return; }
+            block = start;
+            n += 0x27;
+        }
+        ((opdelete_t)RVA(LLMB_OPERATOR_DELETE_RVA))(block, n);
+    }
+#endif
+    reason_make(s);
+}
+/* The reason as one ack field: at most REASON_MAX bytes, the game's colour codes (0xa7 and the
+ * letter after it) dropped, control characters and '|' as spaces, ends trimmed. */
+static void reason_field(const game_string_t *s, char *out, size_t outsz) {
+    const unsigned char *t = (const unsigned char *)reason_text(s);
+    uint64_t n = s->size;
+    size_t k = 0;
+    for (uint64_t i = 0; i < n && k + 1 < outsz && k < REASON_MAX; i++) {
+        unsigned char c = t[i];
+        if (c == 0xa7) { i++; continue; }
+        if (c < 0x20 || c == 0x7f || c == '|') c = ' ';
+        if (c == ' ' && (k == 0 || out[k - 1] == ' ')) continue;
+        out[k++] = (char)c;
+    }
+    while (k && out[k - 1] == ' ') k--;
+    out[k] = 0;
 }
 
 /* The class-test byte as it is now: 1 at rest (typed tests only resolve), -1 when not known. */
@@ -396,13 +460,26 @@ static int check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEG
                            LARGE_INTEGER f, int paused, int speed, const char *extra) {
     LARGE_INTEGER t1;
     int path;
-    /* The command's own validity check; no means the engine refused. */
-    if (!command_valid(obj, &path)) {
+    game_string_t why;
+    char said[REASON_MAX + 1];
+    reason_make(&why);
+#ifdef LLMB_HAVE_REASON
+    void *ask = &why;
+#else
+    void *ask = NULL;
+#endif
+    /* The command's own validity check; no means the engine refused, and why says why. */
+    uint8_t valid = command_valid(obj, &path, ask);
+    reason_field(&why, said, sizeof said);
+    reason_free(&why);
+    if (!valid) {
         (*(dtor_t **)obj)[0](obj, 1);
         QueryPerformanceCounter(&t1);
+        /* reason= last: an older harness reads the fields it knows and ignores it */
         llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
-             "|speed=%d%s", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
-             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra);
+             "|speed=%d%s|reason=%s", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
+             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra,
+             said);
         return 0;
     }
     /* The session owns the command from here: it frees a dropped one itself. */

@@ -238,7 +238,8 @@ class ProjectRoute(_Route):
                 return Delivered("live", False, pending=True,
                                  text=f"{ORDER} {ident}: {name} sent, not answered yet")
             if ack.refused or not ack.posted:
-                why = ack.refused or "refused by the game's own check"
+                why = ack.refused or ("refused by the game's own check"
+                                      + cmdchannel.said(ack))
                 return Delivered("live", False, guard=not ack.refused,
                                  text=f"{ORDER} {ident}: {name} {why}"
                                       + (f" (after {', '.join(done)})" if done else ""))

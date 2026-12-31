@@ -18,7 +18,7 @@ static uint8_t g_state[0x600];
 void *t_game = g_state;
 void *t_opnew(uint64_t size) { g_new_n++; return malloc(size); }
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 static void *t_alloc(void *a, uint64_t n, uint32_t al) { (void)a; (void)al; return malloc(n); }
 static void t_free(void *a, void *p) { (void)a; free(p); }
@@ -73,9 +73,9 @@ static uint64_t t_daily(void *s, uint64_t b, uint64_t c, uint64_t d) { (void)s; 
 static uint64_t t_weekly(void *s) { (void)s; g_weekly++; return 0; }
 void *t_module_vt[24] __attribute__((aligned(8))) = {[14] = (void *)t_daily, [15] = (void *)t_weekly};
 
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }
