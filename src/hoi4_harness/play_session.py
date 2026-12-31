@@ -1488,8 +1488,8 @@ class Session:
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
-            self.compile_start_answers()
             self.record_mod()
+            self.compile_start_answers()
             self.launch()
             self.played = self.launch_game
             if self.launch_game:
