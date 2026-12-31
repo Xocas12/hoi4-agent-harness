@@ -244,7 +244,8 @@ def test_467_c_the_focus_tree_reads_as_branches_with_what_they_commit_to(tmp_pat
     assert "exclusive choices: SWE_march_east (March East) x SWE_neutral_path (Armed Neutrality)" in text
     assert "ends in: SWE_neutral_path (Armed Neutrality), SWE_baltic_empire (Baltic Empire)" in text
     # #1314: the reward gist in the tooltip's words
-    assert "SWE_baltic_empire (Baltic Empire) <- SWE_march_east [70d]: set politics: ruling_party fascism" in text
+    assert ("SWE_baltic_empire (Baltic Empire) <- SWE_march_east [70d]: "
+            "set politics: ruling_party fascism") in text
     assert "Branch 2 of 2: SWE_industry (Bofors Works), 1 focuses, 49 days" in text
     done = focus_tree.tree_text(index, "SWE", completed=["SWE_root"])
     assert "SWE_root (Stockholm Accord) [35d] Done" in done
