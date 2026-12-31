@@ -2754,8 +2754,8 @@ def event_summary(full: dict) -> dict:
         shown.append(line)
         used += len(line) + 4
     out = {"view": "event", "id": None, "count": full.get("count", len(listed)), "events": shown,
-           "how": "open event with id=<event id> for its text and every option's script, id=TAG for "
-                  "another country's events, or other text to search ids and titles"}
+           "how": "open event with id=<event id> for its options and what each does, or other "
+                  "text to search ids and titles"}
     if len(listed) > len(shown):
         out["more"] = f"{len(listed) - len(shown)} more: open event with text from the id to search"
     return out
@@ -3635,8 +3635,8 @@ LOOK_VIEWS = (
     "air, projects, occupation, supply, commanders (id=TAG where it applies), focus (no id: one "
     "line per focus you can start now; id=focus id: what it gives, its days, what it closes and "
     "leads to; id=all: every focus you can start, in full), event (no id: your country's events by "
-    "id and title; id=event id: its text, when it fires and every option's script; id=TAG: the "
-    "events written for that country; other text: events whose id or title holds it), spirits "
+    "id and title; id=event id: when it fires and what each option does; other text: your events "
+    "whose id or title holds it), spirits "
     "(no id: yours by name with the days left; id=TAG: that country's national spirits and laws "
     "with what each does now and the days left on timed ones; id=idea id: one spirit). A screen "
     "you opened before under an older save starts with since_your_last_look")

@@ -145,10 +145,19 @@ def _closed(focuses: dict, done: set[str]) -> set[str]:
     return out
 
 
+def _reward(index, focus, info: Raw | None, full: bool = False) -> str:
+    """The reward as the focus tooltip says it (#1314): effects in words, hidden_effect and the
+    AI's weights left out."""
+    from .effect_words import words_for
+
+    text = info.reward if info is not None else (script(focus.reward, 10 ** 6) if focus.reward else "")
+    return words_for(index).of_script(text, full=True) if text else ""
+
+
 def _detail(index, focus, done: set[str], current: str | None, closed: set[str],
             info: Raw | None) -> dict:
     name = index.focus_name(focus.id) if hasattr(index, "focus_name") else None
-    reward = info.reward if info is not None else (script(focus.reward) if focus.reward else "")
+    reward = _reward(index, focus, info, full=True)
     out = {"id": focus.id, "name": name or focus.id, "days": days(focus, info),
            "prerequisites": focus.prerequisites, "closes": focus.exclusive,
            "reward": reward or "(no completion reward)"}
@@ -194,7 +203,7 @@ def summary_line(index, focus, info: Raw | None, done: set[str]) -> str:
     name = index.focus_name(focus.id) if hasattr(index, "focus_name") else None
     d = days(focus, info)
     need = " | ".join("/".join(group) for group in focus.prerequisites)
-    reward = info.reward if info is not None else (script(focus.reward) if focus.reward else "")
+    reward = _reward(index, focus, info)
     return (focus.id + (f" ({name})" if name and name != focus.id else "")
             + (f" [{d}d]" if d is not None else "")
             + (f" needs {need} (met)" if need else "")

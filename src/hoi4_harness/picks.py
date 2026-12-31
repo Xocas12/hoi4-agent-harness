@@ -720,7 +720,11 @@ def _effects(index, pick: Pick, ideas: dict) -> str:
     if pick.kind == "a":
         return ""
     idea = ideas.get(pick.id)
-    return idea.effects if idea is not None and idea.effects else ""
+    if idea is None or not idea.effects:
+        return ""
+    from .effect_words import words_for
+
+    return words_for(index).of_idea(idea.effects)
 
 
 def view(index, me: str, ident: str | None) -> dict:
