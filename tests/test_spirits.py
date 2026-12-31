@@ -89,8 +89,9 @@ def test_spirits_read_names_effects_and_current_dynamic_values(tmp_path):
     rev, plan = got["spirits"]
     assert rev["name"] == "Revolutionary Spirit" and rev["days_left"] == 25
     assert rev["description"] == "The masses rise."
-    assert plan["effects"] == ("now: production_factory_efficiency_gain_factor = -0.15 "
-                               "consumer_goods_factor = 0.1")
+    # #1314: modifier names from the playset (none here) and the stored numbers
+    assert plan["effects"] == ("now: production_factory_efficiency_gain_factor -0.15, "
+                               "consumer_goods_factor +0.1")
     assert [law["name"] for law in got["laws"]] == ["Civilian Economy"]
 
 
@@ -98,7 +99,8 @@ def test_the_government_header_and_the_view_show_them(tmp_path):
     spirits = _spirits(tmp_path)
     world = parse(SAVE)
     text = government(world, {}, "SOV", None, spirits)
-    assert "Revolutionary Spirit (SOV_revolutionary_spirit_idea, 25 days left): modifier:" in text
+    assert ("Revolutionary Spirit (SOV_revolutionary_spirit_idea, 25 days left): "
+            "weekly_manpower +1000, army_attack_factor +0.15") in text        # #1314: in words
     assert "- laws: Civilian Economy (civilian_economy)" in text
     holdings = {"SOV": holding(world.countries["SOV"])}
     assert spirits.view("SOV", holdings, "GER")["country"] == "SOV"

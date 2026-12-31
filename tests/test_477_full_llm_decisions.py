@@ -459,7 +459,7 @@ class FakeEvents:
             "h.1": SimpleNamespace(id="h.1", hidden=True, options=[opt(n=1), opt(n=2)]),
         }
 
-    def view(self, ident):
+    def view(self, ident, known=None):
         return {"id": ident}
 
 

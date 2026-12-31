@@ -203,6 +203,10 @@ class Raid:
     #: #1274: bombs the game has already put on this raid (the raid record's ``nukes=``; V1-B's
     #: USA raid 535 carried nukes=1 from ASSEMBLING to its launch). They count for this raid only.
     bombs: int = 0
+    #: #1322: the record's raid_source type and province, and its air wing
+    source: str = ""
+    source_province: int | None = None
+    wing: int | None = None
 
 
 NUKE_KINDS = ("nuclear_bomb", "thermonuclear_bomb")
@@ -441,13 +445,48 @@ def raids_of(scan: S.SaveScan) -> list[Raid]:
                      else f"province {target.get('province')}" if target.get("province")
                      else f"state {target.get('state')}" if target.get("state") else "?")
             province = building.get("location") if building else target.get("province")
+            source = raid.get("raid_source") if isinstance(raid.get("raid_source"), dict) else {}
+            unit = raid.get("unit") if isinstance(raid.get("unit"), dict) else {}
+            wing = unit.get("air_wing") if isinstance(unit.get("air_wing"), dict) else {}
             out.append(Raid(rid, str(entry["tag"]), str(raid.get("type") or ""),
                             str(raid.get("phase") or ""), str(raid.get("victim_country") or ""),
                             str(raid.get("outcome") or ""), where, _maybe_int(province),
                             _maybe_int(target.get("state")), _maybe_float(raid.get("prep_time")),
                             _maybe_int(raid.get("nr_days_launchable")),
-                            _maybe_int(raid.get("nukes")) or 0))
+                            _maybe_int(raid.get("nukes")) or 0, str(source.get("type") or ""),
+                            _maybe_int(source.get("province")), _maybe_int(wing.get("id"))))
     return out
+
+
+#: #1322: days a raid of ours may assemble, its wing not yet at the source base, before it is
+#: called stuck. A judgement, not a game number: an air transfer takes a few days.
+STUCK_DAYS = 7
+
+
+def stuck_reason(raid: Raid, w: World, index) -> str:
+    """#1322: why a raid of ours that is ASSEMBLING will not, or does not, move on; '' when nothing
+    says so from this save alone. The engine moves a raid to PREPARING at the daily update once its
+    wing sits at the base the source names (matched by the source's province), its command power
+    is there and the type's available trigger holds (0x1077400)."""
+    if raid.phase != "ASSEMBLING" or raid.source not in BASE_SPAWN:
+        return ""
+    sid = province_state(index).get(raid.source_province) if raid.source_province is not None else None
+    if sid is None:
+        return ""
+    want, _why = base_province(index, sid, raid.source)
+    if want is not None and want != raid.source_province:
+        return (f"for good: its source names province {raid.source_province}, but the "
+                f"{raid.source.replace('_', ' ')} in state {sid} stands on province {want}, and the "
+                "game starts preparing only once the wing is at the base the source names. "
+                f"cancel_raid raid={raid.id}, then plan_raid again (it now names province {want})")
+    wing = w.wings.get(raid.wing) if raid.wing is not None else None
+    if raid.source == "air_base" and wing is not None and wing.state == sid:
+        return (f"its wing {wing.id} already sits at the source air base (state {sid}), so the "
+                "game should start preparing it at the next daily update. If a later save still "
+                "shows it assembling, one of the game's other checks fails: the command power for "
+                "it, or the type's available trigger")
+    return ""
+
 
 
 def _maybe_int(value) -> int | None:
@@ -530,12 +569,78 @@ def province_state(index) -> dict[int, int]:
     return S.cached(index, "raid_province_state", _province_state) if index is not None else {}
 
 
-def state_province(index, state: int) -> int | None:
-    """A province of ``state`` (the lowest id): the engine finds a state's air base or rocket site
-    from any of its provinces (0x1634e90 reads the province's state)."""
+#: #1322: the map/buildings.txt entry that places each raid source building in a state
+BASE_SPAWN = {"air_base": "air_base", "rocket_site": "rocket_site_spawn"}
+
+
+def _base_positions(index) -> dict[str, dict[int, list[int]]]:
+    """#1322: ``{buildings.txt kind: {state: [province under each position]}}`` for the kinds in
+    BASE_SPAWN, from the loaded playset's map. Empty when the map files cannot be read."""
+    from . import mapdata
+
+    playset = getattr(index, "playset", None)
+    if playset is None:
+        return {}
+    try:
+        names = mapdata._default_map_names(playset)   # noqa: SLF001 - the map's own file names
+        bmp_path = mapdata.resolve_file(playset, "map/" + names["provinces"])
+        defs_path = mapdata.resolve_file(playset, "map/" + names["definitions"])
+        spots = mapdata.resolve_file(playset, "map/buildings.txt")
+        if bmp_path is None or defs_path is None or spots is None:
+            return {}
+        bmp = mapdata.Bmp24.open(bmp_path)
+        defs = mapdata.read_definitions(defs_path.read_text(encoding="utf-8-sig", errors="replace"))
+        lines = spots.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except (OSError, mapdata.MapError):
+        return {}
+    by_colour = {p.colour: p.id for p in defs.values()}
+    wanted = set(BASE_SPAWN.values())
+    rows: dict[int, object] = {}
+    out: dict[str, dict[int, list[int]]] = {}
+    for line in lines:
+        parts = line.split("#", 1)[0].strip().split(";")
+        if len(parts) < 5 or parts[1] not in wanted:
+            continue
+        try:
+            state, x, z = int(parts[0]), int(float(parts[2])), int(float(parts[4]))
+        except ValueError:
+            continue
+        y = bmp.height - 1 - z            # buildings.txt counts z up from the map's bottom edge
+        if not (0 <= x < bmp.width and 0 <= y < bmp.height):
+            continue
+        if y not in rows:
+            rows[y] = bmp.row(y)
+        province = by_colour.get(rows[y][x])
+        if province is not None:
+            out.setdefault(parts[1], {}).setdefault(state, []).append(province)
+    return out
+
+
+def base_positions(index) -> dict[str, dict[int, list[int]]]:
+    return S.cached(index, "raid_base_positions", _base_positions) if index is not None else {}
+
+
+def base_province(index, state: int, kind: str) -> tuple[int | None, str]:
+    """#1322: the province a raid from ``state``'s ``kind`` (air_base or rocket_site) must name,
+    or (None, why not). The engine matches the wing's base to the source by this province: the
+    one under the building's map position (map/buildings.txt), the province the game's own AI
+    names for every air base source in our saves (51 of 51 states). The state's lowest province,
+    sent before #1322, left USA raid 549 (Sicily: 1009, base on 1156) assembling for good."""
+    spawn = BASE_SPAWN.get(kind)
+    if spawn is None:
+        return None, f"{kind} is not a state building source"
+    found = base_positions(index)
+    if not found:
+        return None, ("the map files that place the bases (map/buildings.txt, provinces.bmp, "
+                      "definition.csv) could not be read, so the province the game needs is unknown")
     info = (getattr(index, "states", None) or {}).get(str(state))
-    provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
-    return provinces[0] if provinces else None
+    own = {int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit()}
+    spots = [p for p in found.get(spawn, {}).get(int(state), []) if not own or p in own]
+    if not spots:
+        return None, (f"the map places no {kind.replace('_', ' ')} in state {state}, so the game "
+                      "cannot start a raid from it")
+    # vanilla places exactly one per state; a map with more is not read in the game yet: the first
+    return spots[0], ""
 
 
 def wing_fits(d: dict, wing: Wing, air: dict[str, set[str]]) -> bool:
@@ -781,9 +886,9 @@ def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
             raise Refused(f"state {state} has no {kind.replace('_', ' ')}")
         if not w.controls_state(state, who):
             raise Refused(f"state {state} is not controlled by you or your faction")
-        province = state_province(index, state)
+        province, why = base_province(index, state, kind)
         if province is None:
-            raise Refused(f"state {state} has no province in the game's files")
+            raise Refused(why)
         owner, ctl = w.states[state]
         return {"source": kind, "source_province": province, "source_tag_name": ctl or owner}
     if kind == "naval_base":
@@ -858,14 +963,14 @@ def bombs_to_find(raid: Raid, d: dict) -> int:
 
 def candidates(text: str, types: dict, index, tags) -> list[dict]:
     """#1213, for the rig's launch and nuke checks, offline: per country in ``tags``, its raids
-    still to launch (with the victim, the war and how far prepared), its bombs and its strategic
-    bomber wings."""
+    not ended, under way included (#1305; with the phase, the victim, the war and how far
+    prepared), its bombs and its strategic bomber wings."""
     out = []
     for tag in tags:
         w = world(text, tag)
         raids = []
         for r in w.raids:
-            if r.tag != tag or r.phase not in CANCELLABLE:
+            if r.tag != tag or r.phase not in CANCELLABLE | {"IN_PROGRESS"}:     # #1305
                 continue
             d = types.get(r.type) or {}
             victim = victim_of(r, w, index)

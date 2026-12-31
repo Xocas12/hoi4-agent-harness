@@ -32,7 +32,7 @@ class Events:
     def __init__(self, events):
         self.catalog = {e.id: e for e in events}
 
-    def view(self, ident):
+    def view(self, ident, known=None):
         return {"id": ident}
 
 

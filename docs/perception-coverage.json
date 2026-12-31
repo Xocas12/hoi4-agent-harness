@@ -1066,9 +1066,10 @@
    "sensed": "live",
    "reaches": "push",
    "status": "covered",
-   "where": "`event_steer` `evopen` lines, INDEX strip",
+   "where": "`event_steer` `evopen` lines, INDEX strip; `look event`: each option with what its tooltip says it does, without `hidden_effect` or `ai_chance`, and only events the country can meet (`effect_words.py`, #1314)",
    "tests": [
-    "tests/test_437_answer_events_live.py::test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced"
+    "tests/test_437_answer_events_live.py::test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced",
+    "tests/test_1314_tooltip_words.py::test_1314_event_option_has_no_hidden_effect_nor_ai_chance"
    ]
   },
   {
@@ -1307,7 +1308,7 @@
    "sensed": "live",
    "reaches": "push",
    "status": "covered",
-   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831)",
+   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831); the economy look adds the fuel the oil left after use gives, from the defines, before modifiers (`fuel_link.py`, #1317)",
    "tests": [
     "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
     "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
@@ -2472,11 +2473,13 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`tech_view.py`, `read_doctrines`",
+   "where": "(`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines`; view `doctrines` (`doctrine_view.py`, #1318): each folder's grand doctrines and each track's sub-doctrines the screen lists (visible tag and DLC tests applied), with experience cost, effects in words, milestones and mastery rewards with the mastery each needs, held ones with their mastery; cost reductions not applied",
    "tests": [
     "tests/test_448_own_screens.py::test_448_tech_bonuses_and_researched_per_folder",
     "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",
-    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
+    "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so",
+    "tests/test_1318_doctrine_look.py::test_1318_the_screen_lists_grand_and_sub_doctrines_with_cost_effects_and_held",
+    "tests/test_1318_doctrine_look.py::test_1318_a_folder_has_milestones_and_each_track_its_rewards_with_mastery"
    ],
    "untested": "save age: the look answer carries the save's date (save_date); #1082's on-demand save would keep it within a game week with --fresh-save on, unproven live (it never ran in a real game before #1199); with --fresh-save off, the default in every game, it can be a month old"
   },
@@ -2597,7 +2600,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`production.py:152`",
+   "where": "`production.py:152` (`construction id=<building>`: what a level gives and costs, its tooltip, #1316)",
    "tests": [
     "tests/test_production.py::test_construction_view_queue_and_slots",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"
