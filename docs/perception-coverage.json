@@ -1066,9 +1066,10 @@
    "sensed": "live",
    "reaches": "push",
    "status": "covered",
-   "where": "`event_steer` `evopen` lines, INDEX strip",
+   "where": "`event_steer` `evopen` lines, INDEX strip; `look event`: each option with what its tooltip says it does, without `hidden_effect` or `ai_chance`, and only events the country can meet (`effect_words.py`, #1314)",
    "tests": [
-    "tests/test_437_answer_events_live.py::test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced"
+    "tests/test_437_answer_events_live.py::test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced",
+    "tests/test_1314_tooltip_words.py::test_1314_event_option_has_no_hidden_effect_nor_ai_chance"
    ]
   },
   {

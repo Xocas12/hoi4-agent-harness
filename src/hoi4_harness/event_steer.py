@@ -652,18 +652,46 @@ def resolve(event: Event, choice) -> int | None:
 # --- what the player reads --------------------------------------------------------------
 
 
-def describe(event: Event, loc: dict[str, str]) -> dict:
+def describe(event: Event, loc: dict[str, str], words=None, *, met: bool = True) -> dict:
+    """An event as a player reads it (#1314): its title, its text once its window has opened
+    (``met``), and each option's name and what it does in the option's tooltip words, without
+    hidden_effect and the AI's ai_chance. Without ``met``, what a tooltip that announces the
+    event shows: its title and options."""
     def say(key):
         return _clean(loc.get(key, "")) if key else ""
 
-    return {
-        "id": event.id, "title": say(event.title) or event.title, "text": say(event.desc)[:800],
-        "kind": event.kind, "hidden": event.hidden,
+    out = {"id": event.id, "title": say(event.title) or event.title}
+    if met:
+        out["text"] = say(event.desc)[:800]
+    out.update({
+        "kind": event.kind,
         "fires": "only when another script triggers it" if event.triggered_only
         else f"on its own when: {event.trigger or '(always)'}",
-        "options": [{"option": o.n, "name": say(o.name) or o.name, "script": o.script}
-                    for o in event.options],
-    }
+        "options": [_option(o, say, words) for o in event.options],
+    })
+    return out
+
+
+def _option(option: Option, say, words) -> dict:
+    out = {"option": option.n, "name": say(option.name) or option.name,
+           "effects": (words.of_script(option.whole, full=True) if words is not None else "")
+           or "(no effect shown)"}
+    trigger = _option_trigger(option)
+    if trigger:
+        # a window shows an option only while its trigger holds: the answer must be one of those
+        out["only_if"] = trigger
+    return out
+
+
+def _option_trigger(option: Option) -> str:
+    from .modcontext import script as P
+
+    try:
+        nodes = P.parse(option.whole)
+    except Exception:  # noqa: BLE001 - unreadable: no condition shown
+        return ""
+    block = next((v for k, _o, v in nodes if k == "trigger" and isinstance(v, list)), None)
+    return P.readable(block, limit=6, width=200) if block else ""
 
 
 def _clean(text: str) -> str:
@@ -703,27 +731,69 @@ class Events:
         return [e for e in self.catalog.values()
                 if word.search(e.trigger) or any(word.search(o.script) for o in e.options)]
 
-    def view(self, ident: str | None) -> dict:
+    @staticmethod
+    def _tags_required(event: Event) -> set[str]:
+        """The tags the event's own trigger requires (``tag = X``, ``original_tag = X``)."""
+        return set(_TAG_TEST.findall(event.trigger or ""))
+
+    def met(self, ident: str) -> bool:
+        """The event's window opened for this country, it answered it, or a tooltip of an option
+        it took announced it (game.log, :class:`Windows`)."""
+        w = _WINDOWS.get(self.tag)
+        if w is None:
+            return False
+        return ident in w.open or ident in w.expected or any(e == ident for _d, e, _n in w.taken)
+
+    def seen(self, event: Event) -> bool:
+        """Whether a person in this seat can meet the event (#1314). Never a hidden one (it
+        shows no window), nor one whose own trigger requires another country's tag (``tag = ITA``:
+        only Italy gets it). Kept: news events, events whose window opened or that a tooltip
+        announced, the country's own, and events another script sends (no tag test of their
+        own: they may come to anyone, as an answer to this country's request does)."""
+        if event.hidden:
+            return False
+        if self.met(event.id) or event.kind == "news_event":
+            return True
+        required = self._tags_required(event)
+        return not required or self.tag in required
+
+    def view(self, ident: str | None, known: str | None = None) -> dict:
+        """The ``event`` look. ``known``: the caller knows how this country meets the event,
+        ``"met"`` (it fired for the country) or ``"announced"`` (a tooltip of the country's own
+        focus or option names it), which the game.log window may not have recorded."""
+        words = None
         if ident and ident in self.catalog:
             event = self.catalog[ident]
-            return {"view": "event", **describe(event, self._texts([event]))}
+            if event.hidden or (known is None and not self.seen(event)):
+                return {"error": f"{ident} is not an event {self.tag} can meet: "
+                                 + ("a hidden event shows no window" if event.hidden
+                                    else "it is written for other countries")}
+            from .effect_words import NUMBERS_NOTE, words_for
+
+            words = words_for(self.index)
+            return {"view": "event", **describe(event, self._texts([event]), words,
+                                                met=known == "met" or self.met(event.id)),
+                    "numbers": NUMBERS_NOTE}
         if ident and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{2}", ident) and ident.upper() == ident:
+            if ident.upper() != self.tag:
+                return {"error": "another country's events are on none of your screens"}
             found = self.about(ident)
         else:
-            words = (ident or self.tag).lower()
-            found = [e for e in self.catalog.values() if words in e.id.lower()]
+            words_ = (ident or self.tag).lower()
+            found = [e for e in self.catalog.values() if words_ in e.id.lower()]
             if not found and ident:
                 loc = self._texts(self.catalog.values())
                 found = [e for e in self.catalog.values()
-                         if words in _clean(loc.get(e.title or "", "")).lower()]
+                         if words_ in _clean(loc.get(e.title or "", "")).lower()]
             if not ident:
                 found = self.about(self.tag)
+        found = [e for e in found if self.seen(e)]
         loc = self._texts(found)
         listed = [f"{e.id}: {_clean(loc.get(e.title or '', '')) or e.title}"
-                  + (" (hidden)" if e.hidden else "") + f" ({len(e.options)} options)"
+                  + f" ({len(e.options)} options)"
                   for e in sorted(found, key=lambda e: e.id)]
         return {"view": "event", "id": ident, "count": len(listed), "events": listed[:400],
-                "how": "open one with its id for its text and every option's script"}
+                "how": "open one with its id for its options and what each does"}
 
     def line(self, event_id: str, n: int, tag: str) -> str:
         event = self.catalog.get(event_id)
@@ -915,6 +985,7 @@ def _add_days(day: str, days: float) -> str:
 
 
 _WINDOWS: dict[str, Windows] = {}
+_TAG_TEST = re.compile(r"(?<![A-Za-z0-9_])(?:original_)?tag\s*=\s*([A-Z][A-Z0-9]{2})(?![A-Za-z0-9_])")
 
 
 def windows(tag: str) -> Windows:

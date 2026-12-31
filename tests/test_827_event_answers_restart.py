@@ -65,7 +65,7 @@ class OneOption:
                         "ace_promoted.1": SimpleNamespace(id="ace_promoted.1", hidden=False,
                                                           options=[opt(1)])}
 
-    def view(self, ident):
+    def view(self, ident, known=None):
         return {"id": ident}
 
 
