@@ -14,14 +14,19 @@ from hoi4_harness import projects_raids, raid_plan
 from hoi4_harness import savescan as S
 
 
+@pytest.fixture(autouse=True)
+def _fresh():
+    getattr(raid_plan, "_BOMB_SEEN", {}).clear()
+
+
 def _save(amount: str, llmb: str | None, raids: list[tuple[int, str, int]] = (),
-          thermo: str = "0") -> str:
+          thermo: str = "0", date: str = "1944.8.6.10") -> str:
     var = f"\t\tvariables={{\n\t\t\tllmb_nukes={llmb}\n\t\t}}\n" if llmb is not None else ""
     rows = "".join(f"\t\t\t\t{{\n\t\t\t\t\tid={{ id={rid} type=84 }}\n\t\t\t\t\tphase=\"{phase}\"\n"
                    "\t\t\t\t\ttype=\"nuclear_strike\"\n\t\t\t\t\ttarget={\n\t\t\t\t\t\tprovince=819\n"
                    f"\t\t\t\t\t}}\n" + (f"\t\t\t\t\tnukes={bombs}\n" if bombs else "") + "\t\t\t\t}\n"
                    for rid, phase, bombs in raids)
-    return ('HOI4txt\ndate="1944.8.6.10"\ncountries={\n\tUSA={\n\t\tnukes={\n\t\t\t{\n'
+    return (f'HOI4txt\ndate="{date}"\ncountries={{\n\tUSA={{\n\t\tnukes={{\n\t\t\t{{\n'
             f"\t\t\t\tamount={amount}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n\t\t\t{{\n"
             f"\t\t\t\tamount={thermo}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n\t\t}}\n{var}\t}}\n}}\n"
             'raids={\n\tcountries={\n\t\t{\n\t\t\ttag="USA"\n\t\t\tpriority=1\n'
@@ -88,3 +93,25 @@ def test_1332_the_nukes_view_says_reactors_make_bombs_and_how_to_build_one():
     assert "1000 x nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE" in how
     assert "nuclear reactors are what make bombs" in how
     assert "construction_level_target" in how and "sp_nuclear_reactor" in how
+
+
+def test_1332_with_two_bombs_a_raids_bomb_is_taken_off_only_until_the_amount_drops():
+    before = _save("2104.2", "2", date="1945.2.1.10")
+    during = _save("2104.2", "2", [(600, "ASSEMBLING", 1)], date="1945.2.1.14")   # B5 window
+    after = _save("1108.9", "1", [(600, "ASSEMBLING", 1)], date="1945.2.2.3")     # the tick took it
+    later = _save("1113.6", "1", [(600, "PREPARING", 1)], date="1945.2.3.3")
+    assert [_free(t) for t in (before, during, after, later)] == [2, 1, 1, 1]
+
+
+def test_1332_a_raid_first_seen_already_carrying_a_bomb_costs_one_day_only():
+    first = _save("1108.9", "1", [(600, "PREPARING", 1)], date="1945.2.2.3")
+    assert _free(first) == 0                         # ambiguous: the lower count, today
+    assert _free(_save("1113.6", "1", [(600, "PREPARING", 1)], date="1945.2.3.3")) == 1
+
+
+def test_1332_a_stock_the_harness_cannot_read_is_a_refusal():
+    text = 'HOI4txt\ndate="1945.2.1.10"\ncountries={\n\tUSA={\n\t}\n}\n'
+    assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["nuclear_bomb"] is None
+    why = raid_plan.bomb_short(None, 1, "nuclear_bomb")
+    assert why.startswith("it drops a nuclear bomb and the harness cannot read your stock")
+    assert "refuses rather than guess" in why

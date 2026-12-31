@@ -236,9 +236,12 @@ in the amount. What `nukes_ready` holds is not confirmed; the harness does not r
 the game's own count, the trigger `num_of_nukes`, which the bridge keeps as the country variable
 `llmb_nukes` (llm_bridge_telemetry.txt) for every country the harness runs. When the two differ
 the mismatch is logged and the lower is used (the bridge's value lags a refresh: B3 showed 0
-with the amount at 1270). It then takes off the bombs already on our raids that have not ended:
-for up to a day a planned raid carries `nukes=1` while the amount still holds that bomb (B5), and
-afterwards the bomb is only on the raid, so the free count can undercount but never overcount.
+with the amount at 1270). A planned raid carries `nukes=1` at once, but the amount gives the bomb
+up only at the next daily tick (B5 at 8.6.10 still 1284.5; P_1 down by exactly 1000), so a raid's
+bomb is taken off the count only on the save day the harness first sees it carrying one. A raid
+first seen already carrying a bomb (planned before this run) is taken off for that one day: the
+lower count, one day only. With no nukes block and no `llmb_nukes` the count cannot be read, and
+since the game never checks the stock, that is a refusal, not a guess.
 
 The second (thermonuclear) block has never held a bomb in any save read: floor(amount / 1000)
 there is inferred from the fission block's layout, never observed. The nukes view shows it as

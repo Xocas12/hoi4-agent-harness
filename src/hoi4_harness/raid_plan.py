@@ -223,15 +223,36 @@ def _strike_kind(raid_type: str) -> str:
     return "thermonuclear_bomb" if "thermonuclear" in raid_type else "nuclear_bomb"
 
 
-def bombs_on_live_raids(scan, me: str) -> dict[str, int]:
-    """#1332: bombs the game has put on ``me``'s raids that have not ended. For up to a day such a
-    bomb is in the raid record (``nukes=1``) and still in the stock (V1-B B5: raid 549 nukes=1,
-    amount 1284.5), and afterwards only on the raid; the free stock is the stock less these, never
-    below 0, which can only undercount."""
+#: #1332: (country, raid id) -> the save day this run first saw the raid carrying a bomb
+_BOMB_SEEN: dict[tuple[str, int], str] = {}
+
+
+def _save_day(text: str) -> str:
+    found = re.search(r'\ndate="?(\d+)\.(\d+)\.(\d+)', text[:4096])
+    return ".".join(found.groups()) if found else ""
+
+
+def bombs_on_live_raids(scan, me: str, pending_only: bool = False) -> dict[str, int]:
+    """#1332: bombs the game has put on ``me``'s raids that have not ended. ``pending_only``:
+    only those that may still be in the amount too. A planned raid carries ``nukes=1`` at once,
+    but the amount gives the bomb up at the next daily tick (V1-B: B5 at 8.6.10 still 1284.5 with
+    raid 549 carrying it; P_1 at 8.10.1 down by exactly 1000). So a raid's bomb is pending on the
+    save day this run first sees it carrying one, and taken from the amount on any later day. A
+    raid first seen with a bomb already on it (planned before this run) is counted as pending for
+    that one day: the lower count, for one day only."""
+    day = _save_day(scan.text)
     out = {kind: 0 for kind in NUKE_KINDS}
+    live = set()
     for raid in raids_of(scan):
-        if raid.tag == me and raid.phase != "ENDED" and raid.bombs > 0:
+        if raid.tag != me or raid.phase == "ENDED" or raid.bombs <= 0:
+            continue
+        key = (me, raid.id)
+        live.add(key)
+        first = _BOMB_SEEN.setdefault(key, day)
+        if not pending_only or not day or first == day:
             out[_strike_kind(raid.type)] += raid.bombs
+    for key in [k for k in _BOMB_SEEN if k[0] == me and k not in live]:
+        del _BOMB_SEEN[key]
     return out
 
 
@@ -251,11 +272,13 @@ def bomb_counts(scan, me: str) -> dict[str, int | None]:
     then thermonuclear) holds the stock: ``amount`` is BOMB_UNIT x bombs + production progress.
     The fission count is floor(amount / 1000), cross-checked with the game's own num_of_nukes
     where the bridge stores it (``llmb_nukes``, countries the harness runs): a mismatch is logged
-    and the LOWER count used (the bridge's value lags a refresh). Bombs already on our raids that
-    have not ended are then taken off (bombs_on_live_raids). The thermonuclear count stays None:
-    its block has never held a bomb in a save read, and the game's raid create command does not
-    check the stock (CCreateRaidCommand validity 0x1bceb30, 1.20.2.1), so nothing would stop a
-    strike planned on a wrong count."""
+    and the LOWER count used (the bridge's value lags a refresh). A bomb put on one of our raids
+    since the last daily tick is still in the amount and is taken off (bombs_on_live_raids,
+    pending_only). With no nukes block and no llmb_nukes the count is None: the game does not check
+    the stock, so a count the harness cannot read is a refusal, never a guess. The thermonuclear
+    count stays None: its block has never held a bomb in a save read, and the game's raid create
+    command does not check the stock (CCreateRaidCommand validity 0x1bceb30, 1.20.2.1), so
+    nothing would stop a strike planned on a wrong count."""
     counted = save_bombs(scan, me)
     fission = counted.get("nuclear_bomb")
     variables = scan.country(me, "variables") or {}
@@ -271,7 +294,7 @@ def bomb_counts(scan, me: str) -> dict[str, int | None]:
                     "using the lower", me, fission, bridge)
         fission = min(fission, bridge)
     if fission is not None:
-        fission = max(0, fission - bombs_on_live_raids(scan, me)["nuclear_bomb"])
+        fission = max(0, fission - bombs_on_live_raids(scan, me, pending_only=True)["nuclear_bomb"])
     return {"nuclear_bomb": fission, "thermonuclear_bomb": None}
 
 
@@ -290,6 +313,10 @@ def bomb_short(have: int | None, need: int, kind: str) -> str | None:
     if not need:
         return None
     name = kind.replace("_", " ")
+    if have is None and kind == "nuclear_bomb":
+        return (f"it drops a {name} and the harness cannot read your stock from this save (no "
+                "nukes block and no num_of_nukes); the game does not check the stock itself, so "
+                "the harness refuses rather than guess")
     if have is None:
         return f"it drops a {name} and the harness has {NO_CONFIRMED_COUNT}"
     if have < need:
