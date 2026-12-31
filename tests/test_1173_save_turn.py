@@ -110,6 +110,18 @@ def wait_for(pred, timeout: float = 60.0) -> bool:
     return bool(pred())
 
 
+class Gate:
+    """A waiter's pause between two looks that lasts until the test opens it. With it the
+    test, and not this machine's speed, decides what the waiter finds when it looks again."""
+
+    def __init__(self) -> None:
+        self.open = threading.Event()
+
+    def sleep(self, seconds: float) -> None:
+        self.open.wait(120)
+        time.sleep(seconds)
+
+
 def holder_of(path: Path) -> list[str]:
     """The words of the holder's line: its process id, its country, when it took the turn.
     [] when the turn is nobody's."""
@@ -455,13 +467,24 @@ time.sleep(300)
 
 
 def test_1173_a_holder_process_that_is_killed_frees_the_turn(turn_file):
-    """The holder is a real process, and it is the system that lets its lock go."""
+    """The holder is a real process, and it is the system that lets its lock go: the waiter
+    has the turn at its next look, with its bound of 120 s far away, and takes it over.
+
+    The waiter looks again when the test lets it (``Gate``): after the killed process was
+    collected, so that what the system says of it is settled, and it is gone. This test let
+    the waiter look on its own once, every 20 ms, and asked for these same words. On macOS
+    the waiter was there first, twice: the lock of a killed process goes while it is torn
+    down, and until its parent (this test) has collected it the system still answers for its
+    number. That moment has a test of its own, which holds it open:
+    ``test_1272_a_killed_holder_that_is_not_collected_yet_is_taken_over_too``."""
     proc = _child(HOLDER, str(turn_file))
     out: dict = {}
+    said: list[str] = []
+    gate = Gate()
     thread = None
     try:
         assert proc.stdout.readline().strip() == b"held"
-        waiter = Turn(turn_file, "GER", wait_s=120, poll_s=0.02)
+        waiter = Turn(turn_file, "GER", wait_s=120, poll_s=0.02, sleep=gate.sleep, log=said.append)
         MADE.append(waiter)
         thread = threading.Thread(target=lambda: out.update(taken=waiter.take()), daemon=True)
         thread.start()
@@ -470,15 +493,19 @@ def test_1173_a_holder_process_that_is_killed_frees_the_turn(turn_file):
         assert holder_of(turn_file)[:2] == [str(proc.pid), "FRA"]
 
         proc.kill()
-        proc.wait(30)
+        proc.wait(30)                                    # dead, and collected
+        gate.open.set()                                  # now the waiter looks again
         thread.join(30)
 
         taken = out["taken"]
-        assert taken.held and taken.how == "took over from FRA (its process is gone)"
+        assert taken.held                                # the turn, and not a read at its bound
+        assert taken.how == "took over from FRA (its process is gone)"
+        assert said == [f"save turn GER: {taken.how}; waited {taken.waited:.1f} s"]
         assert holder_of(turn_file)[0] == str(os.getpid())
         waiter.give(taken)
         assert holder_of(turn_file) == []
     finally:
+        gate.open.set()
         if proc.poll() is None:
             proc.kill()
         proc.communicate()

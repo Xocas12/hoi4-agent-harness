@@ -50,6 +50,10 @@ the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
 | `prepare_operation` | `CCreateOperationCommand`, then one `CReserveOperativeForOperationCommand` per operative |
 | `crew_operation` | `CReserveOperativeForOperationCommand` |
 | `launch_operation`, `cancel_operation` | `CLaunchOperationCommand`, `CDeleteOperationCommand` |
+| `change_operation` move, auto_launch, repeat | `CSetOperationTargetCommand`, `CSetOperationAutoCommenceCommand`, `CSetOperationAutoRepeatCommand` |
+| `run_agency` operations_priority | `CSetCountryOperationsPriorityCommand` |
+| `run_agency` take_faction_post, ask_for_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `CDiplomaticActionCommand` |
+| `run_agency` appoint_post_advisor, remove_post_advisor | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -93,9 +97,16 @@ reported as not assigned, and `crew_operation` tries again.
 | for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |
 
 An operation's script conditions (`available`, `requirements`) and its equipment at launch are left
-to the game's own check, whose no is passed on. Not covered: moving an operation to another target
-(`CSetOperationTargetCommand`), the equipment priority, and switching auto launch or repeat after
-the start. Against real saves: both operations GER had in the 1941 rig save pass these checks.
+to the game's own check, whose no is passed on. Against real saves: both operations GER had in the
+1941 rig save pass these checks.
+
+**Changing an operation (#1288).** `change_operation` posts one of three commands, each left out of
+the tool until its own layout is confirmed. `move` aims an operation at another state of the same
+country: the command takes a plain province id and refuses only an operation that is not ours or has
+started, so the state is checked here as for a new operation (its controller, active resistance
+where the operation asks for it). `auto_launch` is refused once it has started, `repeat` is not. The
+save has them as the operation's `target_provinces`, `auto_commence` and `repeat`.
+`run_agency operations_priority` sets the save's `operations` `priority` (0 low, 1 normal, 2 high).
 
 **The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:
 its operations with their crew, id and what they still lack; the upgrades it can queue now; and with
@@ -163,6 +174,41 @@ empty seat needs, and 180 days since the seat last changed; the faction initiati
 ally accepts (0x1197090). The answer says what the save shows: the seat is ours, or the request is
 listed as made, or neither ("sent, not confirmed"). How a refusal looks in a save is not known yet;
 `scripts/spy_live_check.py --plan handover` keeps both sides' diplomacy to find out.
+
+## The faction's other intelligence posts (#1287)
+
+A faction has four posts, in the order of the save's `upgrades.slots`: 0 spy master, 1 cryptology,
+2 counter-intelligence, 3 operations. `take_faction_post` takes one of the last three while nobody
+holds it, with the command the faction screen's button posts (0x1ca2d10): no advisor, so the pointer
+stays null. The game's check (0x1c44130) refuses a post another country holds and one it cannot pay
+for (one faction initiative). It allows a post we already hold, and would then take its advisor
+out, so the harness refuses that. The screen asks for more (0x1063fb0): three different upgrades, 180
+days since the post last changed, and, for a subject, an autonomy level without
+`can_be_spymaster = no`; those are checked here too.
+
+`ask_for_faction_post` asks the ally who holds it, with the requests `transfer_cryptology`,
+`transfer_counter_intelligence` and `transfer_operations` (constructors 0x11894d0, 0x1189400,
+0x11895a0, the usual seven arguments: each sets its own id). Each has its own status.
+
+An AI ally always says yes: `0x11a4bb0`, the answer to all four requests, is a flat 100 when the
+country asked is not run by a person.
+
+### Its advisor (#1300)
+
+`appoint_post_advisor` puts one of our advisors in a post we hold (the spy master's included), in
+place of the one there, and costs nothing; `remove_post_advisor` takes one out and keeps the post.
+Neither command asks who the advisor is, and removing does not ask whose post it is, so the harness
+asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
+`NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT`, not hired and in no post. The save lists the
+hired in `characters.appointed_advisors` and those in a post in the faction's `upgrades.slots`; one
+in a post takes no hire slot, as `politics_live` counts them (#1238).
+
+The advisor goes as a pointer, which the DLL finds (`OBJ_ADVISOR`, 6): the acting country's own list
+(country +0xff0, +0x40, at most 1024), the idea's symbol and the slot `political_advisor`. None or
+two that match is a refusal. It then asks the game's own question, 0x1178040(politics, advisor, 0,
+1, 0), so an advisor whose `visible` or `available` does not hold, or who repeats a hired one's
+trait, is refused too. Nothing is written before that. The field has its own status, apart from the
+command's: a post seen taken without an advisor does not prove it.
 
 ## The hold
 

@@ -451,8 +451,10 @@ class TemplateRoute(_Route):
         rec["acked"] = True
         if ack.refused or not ack.posted:
             rec["state"] = "void"
-            rec["how"] = ack.refused or ("the game's own check refused it (companies that exclude one "
-                                         "another, or too little army experience)")
+            rec["how"] = ack.refused or (
+                f"the game's own check refused it{cmdchannel.said(ack)}" if cmdchannel.said(ack)
+                else "the game's own check refused it (companies that exclude one another, or "
+                     "too little army experience)")
         elif ack.full is not None and ack.asked is not None:
             rec["full"], rec["asked"], rec["estimated"] = ack.full, ack.asked, False
         self._write()

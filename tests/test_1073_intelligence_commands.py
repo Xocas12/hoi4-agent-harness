@@ -27,6 +27,11 @@ NAMES = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCreatio
          "CReserveOperativeForOperationCommand", "CLaunchOperationCommand", "CDeleteOperationCommand",
          "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
          "CSetCountryOperationsPriorityCommand")
+#: the later ones, each with its issue
+POST = "NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+LATER = {"CSetOperationTargetCommand": "#1288",
+         "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": "#1300",
+         "NFactions::CUpdateIntelligenceAdvisorSlotCommand": "#1287"}
 NETWORK = dict(country=5, mission=1, target=9, state=282, operative_type=[4713, 4713],
                operative_id=[7372, 7373])
 
@@ -46,10 +51,11 @@ def _image():
 
 
 def test_1073_the_layouts_are_static_need_the_class_tests_and_say_where_they_were_read():
-    for name in NAMES:
+    for name in (*NAMES, *LATER):
         cmd = LAY["commands"][name]
         assert (cmd["status"], cmd["mode"], cmd["needs"]) == ("static", "factory", "class_tests"), name
-        assert "not posted (#1073)" in cmd["evidence"] and "not posted" in cmd["effect"], name
+        assert f"not posted ({LATER.get(name, '#1073')})" in cmd["evidence"], name
+        assert "not posted" in cmd["effect"], name
         with pytest.raises(ValueError, match="static, not confirmed"):
             cmdchannel.recipe_for(name, class_tests=True)
     assert LAY["ai_modules"]["intelligence"]["status"] == "static"
@@ -66,11 +72,13 @@ def test_1073_the_layout_check_reads_objects_and_modules_off_the_executable():
     cmds[MISSION]["objects"][1]["table_rva"] = "0x33edd00"
     cmds[MISSION]["factory_rva"] = "0x1ac1260"
     cmds[CREATE_OP]["objects"][1]["slot"] = 1
+    cmds[POST]["objects"][0].update(politics_offset="0xff8", idea_offset="0x18", check_rva="0x1178710")
     bad["ai_modules"]["intelligence"]["slots"][0]["calls"] = "0x1164750"
     bad["ai_modules"]["intelligence"]["slots"][2]["vtable_rva"] = "0x2a33900"
     got = cmdmap.check_layouts(data, bad)
     for word in ("getter_rva 0x3b7180", "find_rva 0x66c6b0", "game+0x2d8", "[0x33edd00]",
                  "does not build the class", "slot 1 is not the province getter",
+                 "does not read +0xff8", "does not read +0x18", "does not ask 0x1178710 that way",
                  "COperativesAi slot 14: does not hold",
                  "CCryptologyAI slot 14: vtable"):
         assert any(word in g for g in got), (word, got)
@@ -129,6 +137,9 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "operation.bin": recipe(CREATE_OP, country=5, target=9, operation="operation_steal_tech",
                                 province=9904),
         "hold.bin": cmdchannel.hold("intelligence", 5, 900, allow_static=True),
+        "advisor.bin": recipe(POST, country=5, post=3, advisor="GER_wilhelm_canaris"),
+        "foreign.bin": recipe(POST, country=5, post=3, advisor="eng_alan_turing"),
+        "seat.bin": recipe(POST, country=5, post=3),
         "release.bin": cmdchannel.hold("intelligence", 5, 0, allow_static=True),
     }
     for name, r in msgs.items():
@@ -156,6 +167,16 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "an object's field is out of bounds",
         "an object recipe has one to three objects",
         "one of event, action, named or raid, and not a factory",
+        "bad object"]
+    assert acks[30].posted and [acks[n].refused for n in range(31, 40)] == [     # #1300
+        "the country has no such advisor",
+        "two of the country's advisors have that name",
+        "the country has no such advisor",
+        "the game does not offer that advisor now",
+        "the country's advisors could not be read",
+        "the country's advisors could not be read",
+        "the country finds nothing in the game",
+        "an object's name is not in the recipe",
         "bad object"]
     assert [(acks[n].posted, acks[n].held, acks[n].skipped) for n in (20, 21, 22, 23)] == [
         (True, 2, 0), (True, 2, 2), (True, 0, 2), (True, 2, 2)]

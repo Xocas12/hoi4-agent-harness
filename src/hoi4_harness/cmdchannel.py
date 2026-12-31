@@ -66,7 +66,7 @@ FLAG_RAID = 512
 FLAG_OBJECTS = 1024
 #: Not a command: hold some of one country's own AI modules for a while (#1074). See ``hold``.
 FLAG_HOLD = 2048
-OBJ_STATE, OBJ_PROVINCE, OBJ_MAPPED, OBJ_FOUND, OBJ_SYMBOL = 1, 2, 3, 4, 5
+OBJ_STATE, OBJ_PROVINCE, OBJ_MAPPED, OBJ_FOUND, OBJ_SYMBOL, OBJ_ADVISOR = 1, 2, 3, 4, 5, 6
 OBJECTS_MAX = 3
 #: No command: hold one country's raid AI by pointing the one call that runs it at the DLL
 #: (``call_holds`` in the layouts, #1120). See ``call_hold``.
@@ -434,6 +434,13 @@ def action_status(action: str, name: str = "CDiplomaticActionCommand", *,
     return str(entry.get("status") or cmd.get("status") or "")
 
 
+def object_status(name: str, obj: str, *, layouts: dict | None = None) -> str:
+    """What proves the layout of ``name``'s object ``obj``: its own status, else the command's."""
+    cmd = (layouts if layouts is not None else load_layouts())["commands"].get(name) or {}
+    entry = next((o for o in cmd.get("objects") or () if o.get("name") == obj), {})
+    return str(entry.get("status") or cmd.get("status") or "")
+
+
 def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     """``"mode": "action"``: a diplomatic action from one country to another, built in two
     stages as the diplomacy screen does (the action by its own constructor, then the command
@@ -644,6 +651,17 @@ class Ack:
     #: the designer's, and what the game asks of this country. None on any other ack.
     full: int | None = None
     asked: int | None = None
+    #: The game's own reason when its check refused the command (#1302): the text the check
+    #: wrote, the colour codes dropped, '' when it gave none or the DLL is older.
+    reason: str = ""
+
+
+def said(ack) -> str:
+    """The game's reason for a refusal as a clause to add to one: '' when there is none.
+    "#~ invalid target province" -> " (the game says: invalid target province)"."""
+    text = getattr(ack, "reason", "") or ""
+    text = " ".join(text.replace("#~", " ").split()).strip(" :.")
+    return f" (the game says: {text})" if text else ""
 
 
 @dataclass(frozen=True)
@@ -702,7 +720,7 @@ def parse_ack(line: str) -> Ack | None:
                check=check if check in VALIDATION_PATHS else "",
                lax=None if lax is None or lax < 0 else lax,
                held=num("hold"), skipped=num("skipped"),
-               full=num("full"), asked=num("asked"))
+               full=num("full"), asked=num("asked"), reason=kv.get("reason", "").strip())
 
 
 #: How the DLL asks a command whether it is valid (#542).
@@ -782,6 +800,12 @@ def _with_objects(name: str, cmd: dict, values: dict, recipe: Recipe) -> Recipe:
         elif kind == "found":
             args += [OBJ_FOUND | head | int(obj.get("real_offset", "0x0"), 16) << 24 | at << 32,
                      int(obj["getter_rva"], 16) | int(obj["find_rva"], 16) << 32, symbol]
+        elif kind == "advisor":             # #1300: the slot's name follows the advisor's
+            blob += str(obj["slot"]).encode("ascii") + b"\0"
+            args += [OBJ_ADVISOR | head | int(obj["country_field"], 16) << 24 | at << 32,
+                     symbol | int(obj["country_rva"], 16) << 32,
+                     int(obj["check_rva"], 16) | int(obj["politics_offset"], 16) << 32
+                     | int(obj["list_offset"], 16) << 48 | int(obj["slot_offset"], 16) << 56]
         else:
             raise ValueError(f"{name}: no way to find {key!r} ({kind!r})")
     if not args:

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import cmdchannel, deskcmd, hooks, live_routes, projects_raids, tools
+from hoi4_harness import cmdchannel, deskcmd, hooks, live_routes, projects_raids, raid_plan, tools
 from hoi4_harness import control_profile as CP
 from hoi4_harness.baked import Delivered, Delivery
 from hoi4_harness.identifiers import IdentifierIndex, Playset
@@ -156,10 +156,13 @@ def make_save(rows=None, command_power=60.5, bombs=(2, 0)) -> str:
         "countries={\n"
         "\tGER={\n"
         f"\t\tcommand_power={command_power}\n"
+        # #1265: amount is production progress, never bombs; the game's count is llmb_nukes
         "\t\tnukes={\n"
-        f"\t\t\t{{\n\t\t\t\tamount={bombs[0]}\n\t\t\t\tnukes_ready={bombs[0]}\n\t\t\t}}\n"
-        f"\t\t\t{{\n\t\t\t\tamount={bombs[1]}\n\t\t\t\tnukes_ready={bombs[1]}\n\t\t\t}}\n"
+        "\t\t\t{\n\t\t\t\tamount=812.5\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
+        "\t\t\t{\n\t\t\t\tamount=0\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
         "\t\t}\n"
+        + (f"\t\tvariables={{\n\t\t\tllmb_nukes={bombs[0]}\n\t\t}}\n" if bombs[0] is not None else "")
+        +
         '\t\twar_relation={\n\t\t\tfirst="GER"\n\t\t\tsecond="ENG"\n\t\t}\n'
         "\t\tunits={\n"
         "\t\t\tdivision={\n\t\t\t\tid={ id=16 type=51 }\n\t\t\t\tdivision_template_id={ id=7 type=52 }\n"
@@ -228,13 +231,14 @@ def ctx(index, tag="GER", **kw):
 def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units(index):
     out = projects_raids.raids_view(ctx(index), None)
     assert out["command_power"] == 60.5
-    assert out["bombs"] == {"nuclear_bomb": 2, "thermonuclear_bomb": 0}
+    # #1265: the game's count for fission bombs; thermonuclear has none confirmed
+    assert out["bombs"] == {"nuclear_bomb": 2, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
     rows = {r["id"]: r for r in out["types_with_a_unit_of_yours"]}
     # wing 30 (80 strategic bombers) qualifies for the nuclear strike and the facility strike;
     # division 16 (four paratrooper battalions) for the mine sabotage
     assert {"nuclear_strike", "facility_strike", "mine_sabotage_raid"} <= set(rows)
     assert rows["nuclear_strike"]["bombs"] == 2 and "short_of" not in rows["nuclear_strike"]
-    assert rows["thermonuclear_strike"]["short_of"] == "a thermonuclear bomb"
+    assert rows["thermonuclear_strike"]["short_of"] == "a confirmed thermonuclear bomb"
     assert rows["grand_raid"]["short_of"].endswith("command power")
     assert "nuclear_missile_strike" not in rows          # no missile of GER's
     assert [r["id"] for r in out["your_raids"]][:2] == [500, 501]
@@ -249,7 +253,9 @@ def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(i
     assert [w["id"] for w in units["air_wings"]] == [30]       # not 31 (5 planes), not ENG's 50
     assert units["air_wings"][0] == {"id": 30, "definition": "strat_bomber", "planes": 80, "state": 1}
     # air bases in states GER controls (1, and 3 which it occupies), not ENG's state 2
-    assert [s["state"] for s in one["your_sources"]["air_base"]] == [1, 3]
+    bases = one["your_sources"]["air_base"]
+    assert sorted(s for states in bases["states_by_level"].values() for s in states) == [1, 3]
+    assert bases["count"] == 2
     assert one["command_power"] == {"needed": 20.0, "you_have": 60.5}
     para = projects_raids.raids_view(ctx(index), "mine_sabotage_raid")
     assert [d["id"] for d in para["your_units_that_qualify"]["divisions"]] == [16]
@@ -319,7 +325,8 @@ def test_1023_the_cli_wires_the_raid_route_for_the_three_orders(tmp_path, monkey
     assert isinstance(routes[0], deskcmd.RaidRoute) and routes[0] is routes[1] is routes[2]
     assert routes[0].unproven is True and "raids" not in got
     assert projects_raids.ROUTED == {"GER"} and live_routes.is_live("cancel_raid")
-    assert any("plan_raid, launch_raid and cancel_raid go through the command route" in s for s in said)
+    assert any("plan_raid, launch_raid, cancel_raid, set_raid_risk and set_raid_auto_launch go "
+               "through the command route" in s for s in said)
     # without the DLL: no route, and the orders stay refused
     monkeypatch.setattr(projects_raids, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())
@@ -428,7 +435,7 @@ def test_1023_a_nuclear_strike_is_planned_launched_and_its_phase_read_back(tmp_p
     ("plan_raid", dict(type="nuclear_strike", target_province=21, air_wing=30, source="rocket_site"),
      "starts only from air_base"),
     ("plan_raid", dict(type="thermonuclear_strike", target_province=21, air_wing=30),
-     "drops a thermonuclear bomb and you have 0 in stock"),
+     "drops a thermonuclear bomb and the harness has no confirmed count"),
     ("plan_raid", dict(type="grand_raid", target_province=21, air_wing=30),
      "takes 500 command power and you have 60.5"),
     ("plan_raid", dict(type="nuclear_strike", target_province=21, air_wing=30, division=16),
@@ -452,7 +459,7 @@ def test_1023_the_route_refuses_what_the_screen_would_refuse(tmp_path, index, na
 def test_1023_a_nuclear_strike_needs_a_bomb_for_the_launch_too(tmp_path, index):
     game = Game(tmp_path, bombs=(0, 0))
     got = route(game, index)(order("launch_raid", raid=500))
-    assert not got.ok and "drops a nuclear bomb and none is in stock" in got.text and not game.posted
+    assert not got.ok and "drops a nuclear bomb and you have 0 in stock" in got.text and not game.posted
     got = route(game, index)(order("plan_raid", type="nuclear_strike", target_province=21, air_wing=30))
     assert "you have 0 in stock" in got.text and not game.posted
 
@@ -485,9 +492,8 @@ def test_1023_a_real_1942_save_reads_ger_raids_screen():
     index = baked.offline_channel(INSTALL, "GER").index
     text = RIG_SAVE.read_text(encoding="utf-8", errors="replace")
     view = projects_raids.raids(projects_raids.S.SaveScan(text), index, "GER", None)
-    assert view["bombs"] == {"nuclear_bomb": 0, "thermonuclear_bomb": 0}
+    assert view["bombs"]["thermonuclear_bomb"] == raid_plan.NO_CONFIRMED_COUNT     # #1265
     assert view["command_power"] >= 0 and view["types_with_a_unit_of_yours"]
-    from hoi4_harness import raid_plan
 
     w = raid_plan.world(text, "GER")
     assert len(w.wings) > 5 and len(w.divisions) > 50

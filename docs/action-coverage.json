@@ -268,9 +268,15 @@
     "CDismantleFacilityCommand",
     "CAbortDismantleFacilityCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismantleFacilityCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "dismantle_facility",
+   "note": "100 days; abort stops it; rig run pending"
   },
   {
    "id": "R1",
@@ -604,9 +610,15 @@
    "classes": [
     "CRecruitScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "ai_strategy recruit_scientist exists but no harness order uses it"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "recruit_scientist",
+   "note": "at the screen's price; refused when the country cannot pay; rig run pending"
   },
   {
    "id": "G11",
@@ -1030,9 +1042,16 @@
     "NFactions::CUpdateIntelligenceAdvisorSlotCommand",
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command)",
+   "where": "spycmd.py",
+   "tests": [
+    "tests/test_1287_faction_posts.py",
+    "tests/test_1300_post_advisors.py"
+   ],
+   "key": "take_faction_post",
+   "note": "offered only once their own layouts are confirmed (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1938,13 +1957,14 @@
    ],
    "grade": "exact",
    "proof": "static",
-   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command)",
+   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
-    "tests/test_1076_operations.py"
+    "tests/test_1076_operations.py",
+    "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live)"
+   "note": "change_operation (move, auto launch, repeat) and operations_priority are offered only once their own layouts are confirmed (#1288); without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",
@@ -2066,9 +2086,15 @@
     "CAttachScientistCommand",
     "CUnattachScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "assign_scientist",
+   "note": "the lead scientist; the supporting ones of a faction have no order; rig run pending"
   },
   {
    "id": "X3",
@@ -2076,9 +2102,15 @@
    "classes": [
     "CStopProjectCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (unproven=projects, #1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "cancel_special_project",
+   "note": "10 days until the facility is free; rig run pending"
   },
   {
    "id": "X4",

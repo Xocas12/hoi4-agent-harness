@@ -334,6 +334,9 @@ class LiveRules:
         #: responder judges on a thread of its own then, so a held rule is probed and fired while a
         #: long tick (a model call, a chat turn) holds the tick's own pass up (#906)
         self.on_day: Callable[[], None] | None = None
+        #: ``(slot) -> bool | None``: whether an advisor slot has a free seat (picks.seat_free). A
+        #: rule whose hire the game refused for a full slot waits on it (#1261, :meth:`wait_seat`)
+        self.seat_free: Callable[[str], bool | None] | None = None
         self._day_seen: int | None = None
         self.fired: list[tuple[str, int | None]] = []
         self._load()
@@ -420,6 +423,33 @@ class LiveRules:
                                "not_before": None if hour is None else hour + RETRY_HOURS}
             self.save()
             return True
+
+    def wait_seat(self, rid: str, slot: str) -> bool:
+        """#1261: the game refused rule ``rid``'s hire because ``slot`` is full. The rule is not
+        judged (so not sent) again until :attr:`seat_free` says a seat is free; a new version of
+        the rule from the model (:meth:`add`) starts over. False: not held here."""
+        with self._lock:
+            if rid not in self.rules:
+                return False
+            self.state[rid] = {**self.state.get(rid, {}), "wait_seat": slot}
+            self.save()
+            return True
+
+    def _seat_waits(self, rid: str, st: dict) -> bool:
+        """The rule still waits for a seat (unknown counts as still full: the game said full)."""
+        slot = st.get("wait_seat")
+        if not slot:
+            return False
+        try:
+            free = self.seat_free(slot) if self.seat_free is not None else None
+        except Exception:  # noqa: BLE001 - no reading: keep waiting
+            free = None
+        if free is not True:
+            return True
+        st.pop("wait_seat", None)
+        st["not_before"] = None
+        self._log(f"live rule {rid}: a seat in {slot} is free, its hire may go again")
+        return False
 
     def hold(self, rid: str, order: dict) -> bool:
         """Stop posting ``order`` for rule ``rid`` (#1172: the game's guard refused it twice for
@@ -544,6 +574,8 @@ class LiveRules:
                 weeks = rule.get("every_weeks")
                 if st.get("fired") and not weeks:
                     continue
+                if self._seat_waits(rid, st):
+                    continue            # a hire refused for a full slot: not until a seat frees
                 if st.get("not_before") is not None and (hour is None or hour < st["not_before"]):
                     continue            # an order the guard refused: not again yet
                 if weeks and st.get("last_fire") is not None:
