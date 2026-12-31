@@ -172,6 +172,30 @@ class WaitsForSave(PlanError):
     """An order that cannot be compiled only because no save has been read yet (#1223)."""
 
 
+#: What no order or condition argument may hold: the characters that open, close or end a piece
+#: of effect or trigger script. Every line the inbox carries is built by the harness from checked
+#: values; text from the model never reaches it as script (#1355).
+SCRIPT_CHARS = frozenset('{}="#<>\n\r')
+
+
+def refuse_script_text(value, where: str) -> None:
+    """Refuse ``value`` (lists and objects at any depth, keys included) if a string in it holds
+    one of SCRIPT_CHARS."""
+    if isinstance(value, str):
+        bad = sorted(SCRIPT_CHARS.intersection(value))
+        if bad:
+            raise PlanError(f"{where}: {value!r} holds {' '.join(repr(c) for c in bad)}, which "
+                            "no argument may hold (orders and conditions take names, ids and "
+                            "numbers, never script)")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            refuse_script_text(key, where)
+            refuse_script_text(item, where)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            refuse_script_text(item, where)
+
+
 # --- conditions ------------------------------------------------------------------------
 
 
@@ -189,6 +213,7 @@ def trigger(cond, tags=None) -> str:
     if not isinstance(cond, dict) or len(cond) != 1:
         raise PlanError(f"a condition is an object with one key, got {cond!r}")
     (key, value), = cond.items()
+    refuse_script_text(cond, "condition")
     if key == "always":
         return "always = yes"
     if key in ("after", "before"):
@@ -261,6 +286,7 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if not isinstance(action, dict) or "name" not in action:
         raise PlanError(f"an order is {{\"name\": ..., \"arguments\": {{...}}}}, got {action!r}")
     name, args = action["name"], action.get("arguments") or {}
+    refuse_script_text(action, str(name))
     from . import baked_effects, hooks
 
     hooks.load()
@@ -1251,6 +1277,8 @@ def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str
     """``set_focus_path``: the flags that make the AI take these focuses, in this order."""
     from . import focus_steer
 
+    refuse_script_text(action, FOCUS_ORDER)
+
     try:
         focuses, _avoid = focus_steer.order_path(action.get("arguments") or {}, known)
     except focus_steer.PathError as exc:
@@ -1452,6 +1480,7 @@ def _event_order(action: dict, events: dict, answers: dict[str, int]) -> list[st
     """``answer_events``: the flags that make the AI take the chosen option of each event."""
     from . import event_steer
 
+    refuse_script_text(action, EVENT_ORDER)
     chosen = (action.get("arguments") or {}).get("events")
     if not isinstance(chosen, dict) or not chosen:
         raise PlanError(f'{EVENT_ORDER} takes {{"events": {{"event id": option number or name}}}}')

@@ -407,7 +407,7 @@ def test_two_countries_giving_the_same_order_get_their_own_blocks(index):
 def test_malformed_arguments_are_refused_not_written(index):
     """Nothing the model types reaches the mod file unchecked, with or without a playset."""
     for idx in (index, None):
-        with pytest.raises(baked.PlanError, match="not a mission id"):
+        with pytest.raises(baked.PlanError, match="not a mission id|no argument may hold"):
             _order(idx, "spy_mission", {"mission": "x } ai_strategy = { type = conquer", "target": "GER"})
     with pytest.raises(baked.PlanError, match="times"):
         _order(index, "spy_operation", {"operation": "operation_steal_tech_army", "target": "GER",
