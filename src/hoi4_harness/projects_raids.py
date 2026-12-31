@@ -348,8 +348,9 @@ def _scientists(scan: S.SaveScan, index, me: str, facilities: list[dict],
 
 def _screen_facts(scan: S.SaveScan, index, me: str, defs: dict, facilities: list[dict]) -> dict:
     """What an order would be told (projectcmd, #1292), before it is given: per idle facility the
-    projects that can start and what the others lack; who can be recruited, and the price."""
-    from . import projectcmd
+    projects that can start and what the others lack; who can be recruited, and the price; the
+    faction's joint research (#1328)."""
+    from . import joint_research, projectcmd
     from .world_full import _scientist, person
 
     state = projectcmd.project_state(scan.text, me)
@@ -394,8 +395,14 @@ def _screen_facts(scan: S.SaveScan, index, me: str, defs: dict, facilities: list
         if char:
             pool.append({"id": r.id, "name": S.name_of(index, str(char.get("name", "")),
                                                        person(char.get("token"))), **_scientist(char)})
-    return {"recruits": pool,
-            "recruit_cost_up_to_pp": projectcmd.recruit_price(state, prices)} if pool else {}
+    places = S.cached(index, "province_states", _province_states) if index is not None else {}
+    shared = {i for s in (state.faction.shared if state.faction else ())
+              for i in (s.program.project, s.program.building) if i}
+    names = S.loc(index, shared) if index is not None and shared else {}
+    joint = joint_research.view(state, me, places, lambda i: S.clean(names.get(i, "")) or i)
+    return {**({"recruits": pool,
+                "recruit_cost_up_to_pp": projectcmd.recruit_price(state, prices)} if pool else {}),
+            **joint}
 
 
 def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
@@ -512,6 +519,9 @@ PROJECT_ORDERS = {
                              "screen does",
     "assign_scientist, remove_scientist, cancel_special_project, recruit_scientist, "
     "dismantle_facility": "exact, with the command DLL (projects=command): the screen's other buttons",
+    "share_facility, lend_scientist, recall_scientist": "exact, with the command DLL "
+                                                        "(projects=command): the faction's joint "
+                                                        "research (faction_research)",
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
     "prefer_prototype_option": "exact once the reward rolls, not yet verified in a game (#554): "
@@ -1768,6 +1778,26 @@ hooks.order("dismantle_facility",
             "stops a dismantling under way.",
             {"type": "object", "properties": {"facility": _FACILITY, "abort": {"type": "boolean"}},
              "required": ["facility"]})(_projects_screen("dismantle_facility"))
+
+hooks.order("share_facility",
+            "Put one of your special project facilities into your faction's joint research, for 1 "
+            "faction initiative: each ally can then lend it a scientist, which speeds its projects "
+            "up. A faction shares at most 3. stop: true takes it back, and their scientists go home.",
+            {"type": "object", "properties": {"facility": _FACILITY, "stop": {"type": "boolean"}},
+             "required": ["facility"]})(_projects_screen("share_facility"))
+
+hooks.order("lend_scientist",
+            "Lend one of your free scientists to a facility an ally shares (faction_research in the "
+            "special_projects view) for 25 political power. They work at a quarter of their strength; "
+            "you get 10% of the progress of each finished iteration for the same project, and "
+            "contribution in your faction every day. One per facility.",
+            {"type": "object", "properties": {"facility": _FACILITY, "scientist": _SCIENTIST},
+             "required": ["facility", "scientist"]})(_projects_screen("lend_scientist"))
+
+hooks.order("recall_scientist",
+            "Call a scientist you lent to an ally's facility home: they are free after 10 days.",
+            {"type": "object", "properties": {"scientist": _SCIENTIST},
+             "required": ["scientist"]})(_projects_screen("recall_scientist"))
 
 
 @hooks.order("prefer_prototype_option",
