@@ -1,21 +1,23 @@
 name: ci
 
-# THROWAWAY (#1327): this branch is never merged. It runs the X11 panel test many times with
-# diagnostics, to find why it fails on Linux CI. The real workflow is on main.
+# THROWAWAY (#1327): this branch is never merged. It compares the X11 fixture's hand-over on
+# main (openbox started, then one second) with the fixed one (the display is handed over when
+# openbox is running): at the job's first start of openbox, with the page cache dropped, and
+# with the start of openbox held back on purpose. The real workflow is on main.
 
 on:
   pull_request:
 
 jobs:
   x11:
-    name: x11 diag (${{ matrix.mode }} ${{ matrix.n }})
+    name: x11 hand-over (${{ matrix.mode }} ${{ matrix.n }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        mode: [xcold, xwarm, with1282, without1282]
-        n: [1, 2, 3]
+        mode: [oldfirst, newfirst]
+        n: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,79 +28,68 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends xvfb openbox
-      - name: what is installed
-        run: |
-          nproc; free -m | sed -n 1,2p; df -h / | tail -1
-          dpkg -l | grep -E "openbox|libobt|libobrender|xvfb|xserver-common|libxcursor|cursor|libpango-1|fontconfig |yaru|adwaita" | awk '{print $2, $3}'
-          ls /usr/share/icons 2>/dev/null | tr '\n' ' '; echo
-          cat /usr/share/icons/default/index.theme 2>/dev/null | head -5
-          fc-list 2>/dev/null | wc -l
-          python - <<'PY'
-          import tkinter
-          print("tk", tkinter.Tcl().eval("info patchlevel"))
-          PY
-      - name: loop
+      - name: the first start of openbox in this job
         env:
           MODE: ${{ matrix.mode }}
         run: |
           set +e
-          cat > /tmp/evict.py <<'PY'
-          import glob, os, subprocess, sys, sysconfig
-
-          def libs(path):
-              out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
-              return {os.path.realpath(p) for line in out.splitlines() for p in line.split() if p.startswith("/")}
-
-          keep = libs(sys.executable) | libs("/usr/bin/Xvfb")
-          for so in glob.glob(os.path.join(sysconfig.get_path("stdlib"), "lib-dynload", "_tkinter*.so")):
-              keep |= libs(so)
-          drop = (libs("/usr/bin/openbox") | {"/usr/bin/openbox"}) - keep
-          for pattern in ("/etc/xdg/openbox/*", "/usr/share/themes/*/openbox-3/*", "/usr/share/icons/*/cursors/*",
-                          "/usr/share/icons/*/index.theme", "/usr/share/icons/*/cursor.theme"):
-              drop.update(p for p in glob.glob(pattern) if os.path.isfile(p))
-          done = 0
-          for path in drop:
-              try:
-                  fd = os.open(path, os.O_RDONLY)
-                  os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-                  os.close(fd)
-                  done += 1
-              except OSError:
-                  pass
-          print("evicted", done, "files of openbox's from the page cache")
-          PY
-          case "$MODE" in
-            xcold|xwarm) rounds=40 ;;
-            *) rounds=9 ;;
-          esac
-          all=$(ls tests/test_*.py | sort | awk '$0>="tests/test_1282" && $0<="tests/test_471_platform_overlay.py"')
-          case "$MODE" in
-            xcold|xwarm) files="tests/test_471_platform_overlay.py" ;;
-            with1282) files="$all" ;;
-            without1282) files=$(echo "$all" | grep -v test_1282_targets_allowed) ;;
-          esac
-          fails=0
-          for i in $(seq 1 $rounds); do
-            if [ $((i % 2)) -eq 0 ]; then export X11_DIAG_OBLOG=/tmp/ob-$i.log; else unset X11_DIAG_OBLOG; fi
-            export X11_DIAG_NOTES=/tmp/notes-$i.txt
-            if [ "$MODE" != xwarm ] && [ "$i" -gt 1 ]; then python /tmp/evict.py; fi
-            start=$(date +%s)
-            xvfb-run -a pytest -q -p no:cacheprovider $files > /tmp/out-$i.txt 2>&1
-            rc=$?
-            echo "round $i rc=$rc $(( $(date +%s) - start )) s oblog=${X11_DIAG_OBLOG:-off}: $(tail -1 /tmp/out-$i.txt)"
-            if grep -q -E "^(FAILED|ERROR) tests/test_471_platform_overlay.py::test_(471|1327)_real_x11" /tmp/out-$i.txt; then
-              fails=$((fails + 1))
-              echo "::group::round $i output (X11 failure)"
-              cat /tmp/out-$i.txt
-              echo "::endgroup::"
-            elif [ $rc -ne 0 ]; then
-              echo "::group::round $i other failure"
-              grep -E "^(FAILED|ERROR)" /tmp/out-$i.txt | head -20
-              echo "::endgroup::"
-            fi
-            echo "::group::round $i notes"
-            grep -E "openbox started|\[openbox\]|clients up" /tmp/notes-$i.txt 2>/dev/null | tail -9
-            echo "::endgroup::"
+          cp tests/test_471_platform_overlay.py /tmp/new.py
+          if [ "$MODE" = oldfirst ]; then cp ab/main_test_471.py tests/test_471_platform_overlay.py; fi
+          xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py \
+            -k "real_x11 and openbox" --durations=8 --durations-min=0.05 > /tmp/first.txt 2>&1
+          rc=$?
+          cp /tmp/new.py tests/test_471_platform_overlay.py
+          echo "first start, $MODE: rc=$rc $(tail -1 /tmp/first.txt)"
+          grep -E "s (setup|call|teardown) " /tmp/first.txt
+          if [ $rc -ne 0 ]; then grep -E "^(E  |FAILED|ERROR)" /tmp/first.txt | cut -c1-300 | head -12; fi
+          if [ "$MODE" = newfirst ]; then exit $rc; fi
+          exit 0
+      - name: cold starts (the page cache dropped before each)
+        run: |
+          set +e
+          drop() { sudo sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"; }
+          bad_new=0
+          for i in 1 2 3 4; do
+            drop
+            python ab/first_start.py
+            for which in old new; do
+              if [ $which = old ]; then cp ab/main_test_471.py tests/test_471_platform_overlay.py; else cp /tmp/new.py tests/test_471_platform_overlay.py; fi
+              drop
+              xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py \
+                -k "real_x11 and openbox" --durations=3 --durations-min=0.05 > /tmp/cold.txt 2>&1
+              rc=$?
+              echo "cold round $i, $which fixture: rc=$rc $(tail -1 /tmp/cold.txt) | $(grep -m1 -E 's setup ' /tmp/cold.txt | cut -c1-12)"
+              if [ $rc -ne 0 ]; then
+                grep -m3 -E "^(E  |FAILED|ERROR)" /tmp/cold.txt | cut -c1-300
+                if [ $which = new ]; then bad_new=$((bad_new + 1)); fi
+              fi
+            done
           done
-          echo "X11 failures: $fails of $rounds rounds (mode $MODE)"
-          [ "$fails" -eq 0 ]
+          cp /tmp/new.py tests/test_471_platform_overlay.py
+          echo "cold rounds: the fixed fixture failed $bad_new times"
+          [ $bad_new -eq 0 ]
+      - name: openbox held back on purpose, main's fixture and the fixed one
+        run: xvfb-run -a sh ab/ab.sh ab/main_test_471.py /tmp/new.py 3 0 0.5 1.0 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.5 2.0 3.0 60
+      - name: the negative controls (the fixed second put back; handed over at the name)
+        run: |
+          set +e
+          pick="starts_late or does_not_come or until_it_answers"
+          run() {
+            cp "$1" tests/test_471_platform_overlay.py
+            xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py -k "$pick" > "$2" 2>&1
+            echo $?
+          }
+          fixed=$(run /tmp/new.py /tmp/fixed.txt)
+          second=$(run ab/mut_sleep_second.py /tmp/second.txt)
+          named=$(run ab/mut_named_only.py /tmp/named.txt)
+          cp /tmp/new.py tests/test_471_platform_overlay.py
+          echo "the fixed file: rc=$fixed $(tail -1 /tmp/fixed.txt)"
+          echo "the fixed second put back: rc=$second $(tail -1 /tmp/second.txt)"
+          grep "^FAILED" /tmp/second.txt | cut -c1-200
+          echo "handed over at the name: rc=$named $(tail -1 /tmp/named.txt)"
+          grep "^FAILED" /tmp/named.txt | cut -c1-200
+          [ "$fixed" -eq 0 ] && [ "$(grep -c '^FAILED' /tmp/second.txt)" -eq 3 ] \
+            && grep -q "^FAILED.*until_it_answers" /tmp/named.txt
+      - name: the whole file as the suite runs it, three times
+        run: |
+          for i in 1 2 3; do xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py || exit 1; done
