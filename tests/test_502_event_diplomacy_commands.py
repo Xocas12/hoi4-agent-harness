@@ -617,6 +617,9 @@ def test_502_the_dll_builds_both_commands_from_the_messages_cmdchannel_packs(tmp
     (tmp_path / "action.bin").write_bytes(cmdchannel.recipe_for(
         "CDiplomaticActionCommand", allow_static=True, action="non_aggression_pact", actor=5,
         target=7).pack(1))
+    (tmp_path / "handover.bin").write_bytes(cmdchannel.recipe_for(
+        "CDiplomaticActionCommand", allow_static=True, action="transfert_spymaster", actor=5,
+        target=7).pack(1))
     exe = tmp_path / "t.exe"
     made = subprocess.run(
         [cc, "--target=x86_64-w64-windows-gnu", "-O1", "-w", "-I", str(tmp_path),
@@ -626,7 +629,7 @@ def test_502_the_dll_builds_both_commands_from_the_messages_cmdchannel_packs(tmp
     assert made.returncode == 0, made.stderr
     run = subprocess.run([str(exe), str(tmp_path), str(tmp_path / "acks.log")], capture_output=True,
                          text=True, timeout=60)
-    assert run.returncode == 0 and run.stdout.strip() == "ok 8", run.stdout + run.stderr
+    assert run.returncode == 0 and run.stdout.strip() == "ok 12", run.stdout + run.stderr
     lines = (tmp_path / "acks.log").read_text().splitlines()
     acks = {a.seq: a for a in (cmdchannel.parse_ack(line) for line in lines) if a is not None}
     assert (acks[1].posted, acks[1].check) == (True, "wrapper")
@@ -639,3 +642,6 @@ def test_502_the_dll_builds_both_commands_from_the_messages_cmdchannel_packs(tmp
     assert (acks[10].posted, acks[10].check) == (True, "wrapper")
     assert [acks[n].refused for n in (11, 12, 13)] == ["bad action recipe"] * 3
     assert (acks[14].posted, acks[14].guard) == (False, True)
+    assert (acks[15].posted, acks[15].check) == (True, "wrapper")                      # #1246
+    assert acks[16].refused == "bad action recipe"
+    assert acks[17].refused == "an action recipe has seven or eight arguments"

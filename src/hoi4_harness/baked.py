@@ -164,6 +164,10 @@ class PlanError(ValueError):
     """A plan, a rule or a condition that cannot be compiled."""
 
 
+class WaitsForSave(PlanError):
+    """An order that cannot be compiled only because no save has been read yet (#1223)."""
+
+
 # --- conditions ------------------------------------------------------------------------
 
 
@@ -259,6 +263,8 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if name in hooks.ORDERS:
         try:
             lines = hooks.ORDERS[name].fn(dict(args), tag, getattr(channel, "index", None))
+        except hooks.NeedsSave as exc:
+            raise WaitsForSave(f"{name} {json.dumps(args)}: {exc}") from None
         except ValueError as exc:      # hooks.OrderError, or a plugin's own check
             raise PlanError(f"{name} {json.dumps(args)}: {exc}") from None
         return list(lines), 0.0
@@ -368,6 +374,9 @@ class Delivered:
     def live(self) -> bool:
         return self.channel == "live"
 
+
+#: The orders that only steer a MIO's next trait point (mio.py): an ack is not the trait taken.
+MIO_TRAIT_ORDERS = ("unlock_mio_trait", "prefer_mio_trait")
 
 #: Seconds Delivery.deliver waits for the ack when the channel is ready and the queue empty
 #: (#349: the responder's apply must not hold the plan lock for the 30 s an ack may take).
@@ -492,6 +501,15 @@ class Delivery:
             if refused is not None:
                 return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
                                   refused)
+        if name in MIO_TRAIT_ORDERS:
+            # #1285: a trait the last save shows out of reach is refused before it is posted,
+            # naming what is missing (the game's guard would ack ok=2 and say nothing)
+            from .mio import trait_refusal
+
+            refused = trait_refusal(self.tag, args, self.index)
+            if refused is not None:
+                return self._done(order, Delivered("plan", False, text=f"{name} refused: {refused}"),
+                                  refused)
         if self.queue is not None:
             return self._enqueue(order, rule)
         why = self.why_not_live()
@@ -603,6 +621,12 @@ class Delivery:
                     from . import focus_steer
 
                     extra = focus_steer.note(self.tag, getattr(self.session, "run_dir", None))
+                if name in MIO_TRAIT_ORDERS and not ((order or {}).get("arguments") or {}).get("clear"):
+                    # #1285: the ack is the flag set, not the trait taken
+                    return Delivered("live", True, text=(
+                        f"{name} set live (ack after {result.wall_s:.1f} s): the MIO's next trait "
+                        "point goes to it. It is NOT taken yet; the status line says when a save "
+                        "shows it not applied, and why")), "", True
                 return Delivered("live", True, text=f"{name} delivered live: the game ran it "
                                  f"(ack after {result.wall_s:.1f} s{hours}){extra}"), "", True
             if result.ok == 2 and name == "queue_province_building":
@@ -620,6 +644,19 @@ class Delivery:
 
                 # #673: which rules the guard checks, so the model can tell which one failed
                 why = guarantee_refused()
+            if result.ok == 2 and name == "hire_advisor":
+                from .picks import full_slot_refusal
+
+                # #1261: a full slot is named, with its seats and who holds them
+                why = full_slot_refusal(self.tag, args) or why
+            if result.ok == 2 and name in MIO_TRAIT_ORDERS:
+                from .mio import trait_refusal
+
+                # #1285: the guard carries the trait's own conditions; name the one that failed
+                why = (trait_refusal(self.tag, args, self.index)
+                       or "the game's guard said no: the MIO is not on the screen, the trait or one "
+                          "exclusive with it is taken, or its own conditions do not hold (view mio "
+                          "id=<MIO> lists them)")
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
@@ -1095,6 +1132,9 @@ class Compiled:
     #: Rules the live channel already delivered (``"delivered": "live"``): kept in the plan,
     #: not compiled, so a relaunch does not run them a second time.
     live: list[str] = field(default_factory=list)
+    #: ``{"rule", "order"}`` of each order left out only because no save has been read yet
+    #: (#1223): plan_waiting gives them to the running game once one has.
+    waiting: list[dict] = field(default_factory=list)
 
 
 def _focus_ids(plan: dict, known: dict | None = None) -> list[str]:
@@ -1151,6 +1191,7 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     answers: dict[str, int] = {}
     events: dict | None = None
     delivered: list[str] = []
+    waiting: list[dict] = []
     for number, rule in enumerate(plan.get("rules") or [], 1):
         rid = str((rule or {}).get("id") or f"r{number}")
         where = f"rule {rid}"
@@ -1190,6 +1231,9 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
                     lines, need = _event_order(action, events, answers), 0.0
                 else:
                     lines, need = _order(channel, tag, action)
+            except WaitsForSave:
+                waiting.append({"rule": rid, "order": action})
+                continue
             except PlanError as exc:
                 refused.append(f"{where}: {exc}")
                 continue
@@ -1209,6 +1253,8 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
             orders.append(f"if = {{ limit = {{ {limit_order} }} {body} }}")
             done_flags.append(done)
         if not orders:
+            if any(w["rule"] == rid for w in waiting):
+                continue
             refused.append(f"{where}: no order in it could be compiled, so it was left out")
             continue
         note = " ".join(str(rule.get("why") or "").split())[:200]
@@ -1264,7 +1310,8 @@ def compile_plan(plan: dict, tag: str, channel, watch: tuple[str, ...] = ()) -> 
     # The event files are shared by every AI country, so install() writes them (event_steer).
     return Compiled(files, names, refused, answers=answers,
                     index=index if hasattr(index, "playset") else None,
-                    say_files=say_files, says=say_ids, live=delivered)
+                    say_files=say_files, says=say_ids, live=delivered,
+                    waiting=waiting)
 
 
 def _compile_says(plan: dict, tag: str, tags, watch: tuple[str, ...], refused: list[str],
@@ -2912,6 +2959,12 @@ class GameSight:
         self.tree_error: str | None = None
         #: The own-country read the log pass started because the watch is behind (#612).
         self._catching: threading.Thread | None = None
+        #: #1173: how many of those reads were made, and what the last one says of itself for
+        #: the responder's log. A catch-up read takes no save turn (it is the own side alone,
+        #: and what keeps the tree off an older save while the watch is busy), so its line
+        #: says whose turn it ran beside: a soak then shows how often that was another pass.
+        self.catch_ups = 0
+        self.caught_up: str | None = None
         #: Seconds of the parts of the last ``_after_save`` (#1173): the tree's rebuild, the
         #: views as files, the factions and names, the responder's own listeners.
         self.save_parts: dict[str, float] = {}
@@ -3184,9 +3237,37 @@ class GameSight:
             # Not the save the watch is parsing now, nor one still being written.
             if not stale and (mark == reading[:2] or time.time() - mark[1] < CATCH_UP_SETTLE_S):
                 return
+            beside, began = self._turn_holder(), time.monotonic()
             observer.refresh(state)
+            self._caught(path, observer, time.monotonic() - began,
+                         f"the own picture was {age} game days behind" if stale
+                         else "the watch was inside a pass", beside)
         except Exception as exc:  # noqa: BLE001 - the tree keeps the picture it has
             self.tree_error = f"catch-up: {_where(exc)}"
+
+    def _turn_holder(self) -> str:
+        """Whose save turn it is at this moment, as the end of the catch-up read's line; ''
+        for a responder that takes no turns."""
+        path = getattr(getattr(self.watch, "turn", None), "path", None)
+        if path is None:
+            return ""
+        try:
+            from .save_turn import whose
+
+            return "; the save turn was " + whose(path)
+        except Exception:  # noqa: BLE001 - the read is made whatever its line can say
+            return ""
+
+    def _caught(self, path: Path, observer, took: float, why: str, beside: str) -> None:
+        """The line of one catch-up read (#1173), for the responder's log (_tree_health)."""
+        try:
+            self.catch_ups += 1
+            date = getattr(observer.world, "date", None)
+            self.caught_up = (f"catch-up read {self.catch_ups}: {path.name}"
+                              + (f" (save of {date})" if date else "") +
+                              f" in {took:.1f} s, own side only, with no save turn ({why}){beside}")
+        except Exception:  # noqa: BLE001 - a line, nothing the read depends on
+            pass
 
     def read_now(self) -> bool:
         """Read the newest save now, in this thread."""

@@ -74,6 +74,9 @@ def _posted_names() -> dict[str, str]:
     for const in ("OP_NAME", "PICK_OP_NAME", "ROWS_OP_NAME"):
         out[getattr(steer_patch, const)] = f"steer_patch.{const}"
     out[surface_probe.OP] = "surface_probe.OP"
+    from hoi4_harness import picks
+
+    out[picks.FULL_OP] = "picks.FULL_OP"
     return out
 
 

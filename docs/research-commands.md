@@ -5,7 +5,7 @@
 could only name a technology for the game's AI to take when a slot freed (`steer_research`).
 
 **The layout is `confirmed`**: read from hoi4.exe 1.20.2.1, checked by `cmdmap.check_layouts`, and marked so
-for the live check. TO FILL (research): the live proof ([live-order-checks.md](live-order-checks.md)). The order is offered with
+for the live check. Seen live on 2026-12-30: a technology changed in its slot and gaining points in three later saves, and one the screen would not offer refused by the game ([live-order-checks.md](live-order-checks.md)). The order is offered with
 `research=command` (the default profile) and the command DLL.
 
 ## The order

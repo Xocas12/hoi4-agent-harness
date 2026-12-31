@@ -224,6 +224,15 @@
           "class": "COfferAirBaseAccessAction",
           "ctor_rva": "0x1b38880",
           "size": 120
+        },
+        "transfert_spymaster": {
+          "class": "CTransferSpyMasterAction",
+          "ctor_rva": "0x1189670",
+          "size": 120,
+          "id": "0x165",
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1246). The Become Spy Master button (0x1ab3b80) opens the diplomacy screen with this request when the seat has an owner. The constructor takes a fifth argument, the action's id; the game's AI passes 0x165 (0x1382398), which the constructor turns into the class's own, 0x4ac5. The sender must be able to take the seat (0x1063fb0); one faction initiative is paid when it is accepted (0x1197090)."
         }
       },
       "args": [
@@ -235,7 +244,7 @@
       ],
       "effect": "as read from the executable; posted in rehearsal 10 (its dll/llmb_cmd.log has three posted=1 acks for ctor 0x1187440, then one guard refusal), the effect not yet confirmed from a save: sends a diplomatic action from one country to another, as the diplomacy screen's button does",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The access, docking and air base actions (#1028) have the same constructor arguments (made by type in 0x1388bd0 at 0x1388daa, 0x1388ef2, 0x1389026 and 0x1389073 with 0x78 bytes). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. Not read: whether the engine accepts the post for an actor no human plays. TO FILL (requests, refuse): the rig run, its save and what it showed. TO FILL (requests, accept): the rig run, its save and what it showed."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The access, docking and air base actions (#1028) have the same constructor arguments (made by type in 0x1388bd0 at 0x1388daa, 0x1388ef2, 0x1389026 and 0x1389073 with 0x78 bytes). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. The engine takes the post for an actor no human plays (SWE, below). (requests, refuse): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): SWE sent ITA a non-aggression pact and HUN, posted by the rig, asked SWE for military access; both refused by diplomacy_steer; S2 (1942-08-03) shows no pact, no access and nothing waiting. (requests, accept): rig run of the same session, the same two requests sent again with the answers turned round; S3 (1942-08-19) shows the ITA and SWE pact and military access of HUN in SWE since 1942-08-10."
     },
     "CSetAutoDiplomaticResponseCommand": {
       "mode": "factory",
@@ -270,7 +279,7 @@
       ],
       "effect": "sets a country's automatic answer to one kind of diplomatic request, as the diplomacy screen's Auto Responses do",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1028). Vtable 0x2a13d80, factory 0x118f6b0 (operator_new(0x38), zeroes +0x28 and +0x31), ctor 0x1189210(this, &tag, action id, optional<bool>). Validity slot +0x48 is always true (0x189040); +0xa0 0x11c7940 tests that the sender controls the country, as the unit commands do. Execute 0x11917a0 calls 0xdaf520(country diplomacy data, id, the 16 bits at +0x30, 1), which writes or erases the entry of the map at +0x360. The map is read when a request is executed: 0x1190fe0 calls 0xda60b0(recipient's diplomacy data, &out, action+8) and, when an answer is there, writes 2 (accept) or 1 (decline) to action+0x68 and carries it out in the same call, with no test of who runs the recipient. Saved in the country's diplomacy block as diplo_action_acceptance, only when not empty. TO FILL (requests, refuse a person): the rig run, its save and what it showed."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1028). Vtable 0x2a13d80, factory 0x118f6b0 (operator_new(0x38), zeroes +0x28 and +0x31), ctor 0x1189210(this, &tag, action id, optional<bool>). Validity slot +0x48 is always true (0x189040); +0xa0 0x11c7940 tests that the sender controls the country, as the unit commands do. Execute 0x11917a0 calls 0xdaf520(country diplomacy data, id, the 16 bits at +0x30, 1), which writes or erases the entry of the map at +0x360. The map is read when a request is executed: 0x1190fe0 calls 0xda60b0(recipient's diplomacy data, &out, action+8) and, when an answer is there, writes 2 (accept) or 1 (decline) to action+0x68 and carries it out in the same call, with no test of who runs the recipient. Saved in the country's diplomacy block as diplo_action_acceptance, only when not empty. (requests, refuse a person): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): ITA refused docking rights ahead, HAI's request was posted by the rig (posted=1); S4 shows no right and nothing waiting. The acceptance in the same session went out as ITA's own offer (offer_docking_rights, waiting in S5 and S6 for the person's click), so it is not this command."
     },
     "CStrategicRedeploymentCommand": {
       "ctor_rva": "0x1400760",
@@ -1865,7 +1874,7 @@
       ],
       "effect": "puts a technology in one of a country's research slots, as a click in the research screen does",
       "status": "confirmed",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0). TO FILL (research): the rig run, its save and what it showed."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0). (research): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): ITA's slot 3 was changed from mechanised_infantry to excavation3; S2, S3 and S6 show it there at 22.2, 49.6 and 56.4 points. uranium_tipped_bullets for slot 4 was refused by the game's own check, and the slot kept armored_car2."
     },
     "CStratAirSetMissionCommand": {
       "class": "CStratAirSetMissionCommand",
@@ -2845,6 +2854,154 @@
       "needs": "class_tests",
       "domain": "air",
       "evidence": "Write 0x19df230: air_wings (0x2fb5) handles at +0x28, reinforcement_setting (0x4bd7) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CCreateDivisionTemplateCommand": {
+      "mode": "template",
+      "edit": false,
+      "ctor_rva": "0x1c34f50",
+      "size": 656,
+      "vtable_rva": "0x2a33c78",
+      "data_vtable_rva": "0x29d8930",
+      "unit_table_rva": "0x33ede58",
+      "functions": {
+        "copy": {
+          "rva": "0x13935c0",
+          "sig": "48895c241848894c"
+        },
+        "new": {
+          "rva": "0xbec420",
+          "sig": "48895c241048896c"
+        },
+        "set_line": {
+          "rva": "0xbfc330",
+          "sig": "48895c2408574883"
+        },
+        "set_support": {
+          "rva": "0xbfc530",
+          "sig": "48895c2408574883"
+        },
+        "set_regimental": {
+          "rva": "0xbfd280",
+          "sig": "48895c2408574883"
+        },
+        "recompute": {
+          "rva": "0xbfb320",
+          "sig": "48895c241048896c"
+        },
+        "modifiable": {
+          "rva": "0xbf9590",
+          "sig": "40534883ec20488b"
+        },
+        "unit_find": {
+          "rva": "0xb1ad00",
+          "sig": "48895c2410574883"
+        },
+        "symbol": {
+          "rva": "0x246f60",
+          "sig": "48895c240848896c"
+        },
+        "assign": {
+          "rva": "0x12b670",
+          "sig": "48895c241048896c"
+        },
+        "cost": {
+          "rva": "0x1734e80",
+          "sig": "48895c2410488974"
+        },
+        "ai_cost": {
+          "rva": "0x1733450",
+          "sig": "48895c2408488974"
+        },
+        "country": {
+          "rva": "0xc0b990",
+          "sig": "48895c2410574883"
+        },
+        "experience": {
+          "rva": "0xc0bb40",
+          "sig": "4883ec28e847feff"
+        },
+        "ctor": {
+          "rva": "0x1c34f50",
+          "sig": "48895c2410488974"
+        }
+      },
+      "effect": "as read from the executable, not posted: adds a division template to a country, as the division designer's save button does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1233). The designer's save button (0x17372e0) builds this command from the design on its screen: ctor(obj, design, price, &tag, template), the design a CDivisionTemplateData (vtable 0x29d8930, 0x248 bytes) copied by 0x13935c0 from the template it started from. The DLL makes the design the same way, with the game's own cell setters (0xbfc330 the regiments, 0xbfc530 the support companies, 0xbfd280 the regimental support) and recompute (0xbfb320). The price is 0x1734e80(out, base, design, &tag); for a country the game's AI runs, 0x1733450 multiplies it by NAI.DIVISION_TEMPLATE_XP_COST_FACTOR, which is what the command charges. The designer asks 0xbf9590 whether a template may be changed (locked, or with a division cap: no); the command's own check does not, so the DLL asks it. Vtable 0x2a33c78, constructor 0x1c34f50."
+    },
+    "CUpdateDivisionTemplateCommand": {
+      "mode": "template",
+      "edit": true,
+      "ctor_rva": "0x1c353e0",
+      "size": 648,
+      "vtable_rva": "0x2a33bb0",
+      "data_vtable_rva": "0x29d8930",
+      "unit_table_rva": "0x33ede58",
+      "functions": {
+        "copy": {
+          "rva": "0x13935c0",
+          "sig": "48895c241848894c"
+        },
+        "new": {
+          "rva": "0xbec420",
+          "sig": "48895c241048896c"
+        },
+        "set_line": {
+          "rva": "0xbfc330",
+          "sig": "48895c2408574883"
+        },
+        "set_support": {
+          "rva": "0xbfc530",
+          "sig": "48895c2408574883"
+        },
+        "set_regimental": {
+          "rva": "0xbfd280",
+          "sig": "48895c2408574883"
+        },
+        "recompute": {
+          "rva": "0xbfb320",
+          "sig": "48895c241048896c"
+        },
+        "modifiable": {
+          "rva": "0xbf9590",
+          "sig": "40534883ec20488b"
+        },
+        "unit_find": {
+          "rva": "0xb1ad00",
+          "sig": "48895c2410574883"
+        },
+        "symbol": {
+          "rva": "0x246f60",
+          "sig": "48895c240848896c"
+        },
+        "assign": {
+          "rva": "0x12b670",
+          "sig": "48895c241048896c"
+        },
+        "cost": {
+          "rva": "0x1734e80",
+          "sig": "48895c2410488974"
+        },
+        "ai_cost": {
+          "rva": "0x1733450",
+          "sig": "48895c2408488974"
+        },
+        "country": {
+          "rva": "0xc0b990",
+          "sig": "48895c2410574883"
+        },
+        "experience": {
+          "rva": "0xc0bb40",
+          "sig": "4883ec28e847feff"
+        },
+        "ctor": {
+          "rva": "0x1c353e0",
+          "sig": "48895c2410488974"
+        }
+      },
+      "effect": "as read from the executable, not posted: changes a division template in place, as the division designer's save button does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1233). The designer's save button (0x17372e0) builds this command from the design on its screen: ctor(obj, design, price, &tag, template), the design a CDivisionTemplateData (vtable 0x29d8930, 0x248 bytes) copied by 0x13935c0 from the template it started from. The DLL makes the design the same way, with the game's own cell setters (0xbfc330 the regiments, 0xbfc530 the support companies, 0xbfd280 the regimental support) and recompute (0xbfb320). The price is 0x1734e80(out, base, design, &tag); for a country the game's AI runs, 0x1733450 multiplies it by NAI.DIVISION_TEMPLATE_XP_COST_FACTOR, which is what the command charges. The designer asks 0xbf9590 whether a template may be changed (locked, or with a division cap: no); the command's own check does not, so the DLL asks it. Vtable 0x2a33bb0, constructor 0x1c353e0."
     }
   },
   "ai_modules": {
@@ -2917,6 +3074,60 @@
       "status": "static",
       "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
       "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire."
+    }
+  },
+  "queries": {
+    "raid_odds": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "success_rva": "0x162e670",
+      "success_sig": "40534883ec204883",
+      "disaster_rva": "0x162e1c0",
+      "disaster_sig": "48895c241048896c",
+      "critical_rva": "0x162ce70",
+      "critical_sig": "40534883ec204883",
+      "risk_rva": "0x1631100",
+      "risk_sig": "85d2743183ea0174",
+      "handle_type": 84,
+      "type_offset": "0x98",
+      "factors_offset": "0x9a8",
+      "risk_offset": "0x40",
+      "phase_offset": "0x38",
+      "scale": 100000,
+      "status": "static",
+      "effect": "reads one raid's odds with the game's own functions; posts nothing and writes nothing",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1247). The outcome roll 0x1076220 (called at 0x26fa58) takes the success factors F = 0x162e670(type + 0x9a8, out, raid), the risk dial's modifier R = 0x1631100(out, [raid + 0x40]) (RAID_LOW/MEDIUM/HIGH_RISK_SETTING_SUCCESS_MODIFIER), the disaster share D = 0x162e1c0 (reads the risk at [raid + 0x40] for RAID_*_RISK_SETTING_DISASTER_MODIFIER) and the critical share C = 0x162ce70; success S = clamp(F + R, 0, 1 - D); a roll under S * C is CRITICAL_SUCCESS (outcome 4), under S SUCCESS (3), under S + D FAILURE (1), else LIMITED_SUCCESS (2). 1.0 is 100000 (0x186a0). The raid's type is at [raid + 0x98] (0xaf2530 reads ai_min_success_chance from it), its phase at +0x38 (0x1079db3). 0x580e30 is the command checks' is-a-raid test (CExecuteRaidCommand 0x1bcf520) and 0x228e830 resolves the handle (Execute 0x1bce04a). The raid AI launches on F alone against ai_min_success_chance (0x1b0f11e-0x1b0f13a); the screen's figure has not been compared with a reading yet."
+    },
+    "raid_reach": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "path_rva": "0x1635450",
+      "path_sig": "48895c2408488974",
+      "range_rva": "0x150a2d0",
+      "range_sig": "4c894c2420535741",
+      "country_rva": "0xc0b990",
+      "country_sig": "48895c2410574883",
+      "handle_type": 84,
+      "source_offset": "0xd8",
+      "target_offset": "0xa0",
+      "unit_offset": "0xc8",
+      "type_offset": "0x98",
+      "max_flag_offset": "0xbc0",
+      "max_value_offset": "0xbb8",
+      "owner_offset": "0x58",
+      "owner_tag_offset": "0x8",
+      "pathfinder_sources": [
+        "naval_base",
+        "building"
+      ],
+      "scale": 100000,
+      "status": "static",
+      "effect": "reads whether one raid or one plan is in reach with the game's own functions; posts nothing and writes nothing",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1256). The reach test 0x1635340(source, country, type, unit, target) is: if [type + 0xbc8] (unlimited_ai_range) and 0x749210(country), in reach; else len = 0x1635450(source, out, target), out of reach when not valid; out of reach when [type + 0xbc0] (max_distance set) and len > [type + 0xbb8]; then 0x150a6d0 -> 0x150a2d0(unit, out, country, type): out of reach when its range is valid and below len. The harness applies the last three steps and never the first (an LLM country is an AI one to the engine). Callers: the daily raid update 0x1079606 (cancels with raid_canceled_cannot_reach_source, source = raid + 0xd8, unit = raid + 0xc8, target = raid + 0xa0, type = [raid + 0x98], country = 0xc0b990(&[[raid + 0x58] + 8])), the create eligibility check 0x158c03a and the raid AI 0x1b0ebf0. 0x1635450 switches on the source kind ([source]): 0 air base, 1 rocket site, 3 carrier, 4 submarine take 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres (+0xb0) with the map's horizontal wrap, a pure read; 2 naval base and 5 building call the engine's pathfinder (0xefdb70, 0xefdbb0 on [global + 0x3f0]), which this query does not call. 0x150a2d0 reads the air wing's equipment range (0xfe86a0) or, for an army or fleet, a range from the country's units, times 1 + [type + 0xbb0] (range_factor). Both numbers carry the same scale (x 100000 / 300000)."
     }
   }
 }

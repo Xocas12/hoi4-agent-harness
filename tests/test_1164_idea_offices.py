@@ -183,8 +183,9 @@ def test_1164_the_daily_pass_logs_only_holders_and_slots_are_read_on_demand(inde
     """V1-B: the daily pass must stay small, so an office adds one has_idea test and a line only
     when held; who else a slot offers is a check the LLM asks for, one slot at a time."""
     minister = next(p for p in picks.catalog(index) if p.kind == "i" and p.id == "GER_chancellor_tot")
-    [line] = picks._probe(minister)
-    assert line.count("log =") == 1 and "|s=2" in line and "else" not in line
+    text = "\n".join(picks._probe(minister))
+    # held or not, nothing else tested (#1211 prints the line only when that changes)
+    assert text.count("has_idea") == 1 and "|s=2" in text and "|s=1" not in text and "|s=0" not in text
     texts = I.mod_texts(index, "GER")[I.effects_file("GER")]
     assert "llmb_GER_office_check_staff_head = {" in texts
     assert "llmb_GER_office_check_head_of_government" not in texts      # nothing to pick there

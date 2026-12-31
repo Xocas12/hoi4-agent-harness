@@ -139,6 +139,11 @@ def scope_args_on() -> bool:
     return os.environ.get(SCOPE_ARGS_ENV, "").strip() != "0"
 
 
+#: The install's own check (#1194): ``a0`` is the table number the session's installed tables carry
+#: (``tables.id``). Only in a playset with mods; the session asks once per country before its first
+#: post (memchannel.Session.post) and posts nothing when the running game answers OK_TABLE.
+OP_TABLES = 99
+TABLES_ID = "tables.id"
 #: The fixed opcodes of #349 (16-27; 23 and 27 stay reserved for the focus path).
 OP_STEER, OP_DIRECTIVE, OP_POSTURE, OP_CLEAR_DIRECTIVES = 16, 17, 18, 19
 OP_REGION_ORDER, OP_PROD_TARGET, OP_BUILD_TARGET = 20, 21, 22
@@ -197,6 +202,42 @@ class LiveOp:
     #: The order kinds this op is the live route for (live_routes derives its Live entries from
     #: these). ``None``: ``(order,)`` when the op names an order, else none (:func:`route_kinds`).
     routes: tuple[str, ...] | None = None
+    #: For an op whose carried arguments pick a branch outside the op file (a scripted effect, an
+    #: ai_strategy block): ``branches(index, tag) -> (cells, {values of those cells, ...})``, every
+    #: post that finds one. The install writes them beside the tables and :func:`encode` refuses
+    #: any other: the leaf's ok=1 says the call ran, not that it found anything (#1191).
+    branches: Callable | None = None
+
+
+#: The ops whose carried arguments cannot miss, so they declare no ``LiveOp.branches`` (#1191). Any
+#: other op that carries an argument without declaring its branches is left out of the install
+#: (:func:`unguarded`): its post would be acknowledged whatever its number met.
+ANSWERS_ITSELF = {
+    "prod_target": "the number is the amount; the family is branched on",
+    "build_target": "the number is the amount; the building is branched on",
+    "air_navy.an_air_mission": "the region is branched on; the mission is checked before the post",
+    "owner_sweep.owner_sweep": "the number is a token the answer repeats",
+    "peace.aims": "states and countries come from the playset's own lists (peace.live_args)",
+    "projects_raids.prefer_special_project": "the pick effect sets the answer itself",
+    "steer_patch.want": "the dispatch sets the answer itself",
+    "steer_patch.want_pick": "the dispatch sets the answer itself",
+    "steer_patch.want_rows": "the dispatch sets the answer itself",
+    "templatecmd.template_charge": "the body sets the answer itself: paid, or too little",
+    "surface_ops.surface": "the press tree sets the answer itself",
+    "world_sight.states": "a read: the answer lists what it found",
+}
+
+
+def carries(op: LiveOp) -> bool:
+    """Whether a number of ``op``'s post is not branched on in the op file."""
+    return any(a.carry or (a.table == VALUE_TABLE and a.name != CHECK_ARG) for a in op.args_schema)
+
+
+def unguarded(op: LiveOp) -> bool:
+    """An op that could acknowledge a post that did nothing (#1191). diplo_live's own body finds
+    its country in the game and leaves ok=2 when none has the number."""
+    return (carries(op) and op.branches is None and op.name not in ANSWERS_ITSELF
+            and not op.name.startswith("diplo_live."))
 
 
 def route_kinds(op: LiveOp) -> tuple[str, ...]:
@@ -223,6 +264,9 @@ class Tables:
     sea_regions: tuple[int, ...] = ()
     provinces: tuple[int, ...] = ()
     extra: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: op name -> ``(cells, values)``: LiveOp.branches as the install wrote them
+    #: (:func:`branches_file`), not part of the number tables' own file.
+    branches: dict[str, tuple[tuple[int, ...], frozenset]] = field(default_factory=dict)
 
     @classmethod
     def from_index(cls, index, tags: Iterable[str] | None = None) -> Tables:
@@ -633,7 +677,8 @@ def collect_domain_ops(modules: Sequence[str] | None = None) -> list[LiveOp]:
         out.append(LiveOp(name, schema, item.effect_body, next_op,
                           getattr(item, "repeat", None), getattr(item, "order", ""),
                           getattr(item, "cost", None), own_tables,
-                          routes=None if routes is None else tuple(routes)))
+                          routes=None if routes is None else tuple(routes),
+                          branches=getattr(item, "branches", None)))
         next_op += 1
     return out
 
@@ -698,7 +743,27 @@ def encode(op_name: str, args: dict, ops: Iterable[LiveOp], tables: Tables) -> t
                 raise OpError(f"{op_name}: {arg.name} must be 0..{arg.limit or MAX_VALUE}")
     if any(abs(n) > MAX_VALUE for n in numbers):
         raise OpError(f"{op_name}: an argument is outside +-{MAX_VALUE}")
+    if op_name in tables.branches:
+        cells, values = tables.branches[op_name]
+        if tuple(numbers[c] for c in cells) not in values:
+            raise OpError(_no_branch(op, args, numbers, cells, values))
     return op.op, numbers
+
+
+def _no_branch(op: LiveOp, args: dict, numbers, cells, values) -> str:
+    """Why a post would find nothing in the installed mod (:attr:`LiveOp.branches`)."""
+    for at, cell in enumerate(cells):
+        arg = op.args_schema[cell]
+        if arg.table == "ai.targets" and not numbers[cell]:
+            return (f"{op.order or op.name} without a target is {NOT_LIVE_ITEM}: it would be aimed at "
+                    "your own country; name another")
+        if arg.table == "ai.targets" and not any(v[at] == numbers[cell] for v in values):
+            return (f"{op.order or op.name} against {args[arg.name]} is {NOT_LIVE_ITEM}: {NO_LAND} "
+                    "(or it is your own country)")
+    given = ", ".join(f"{op.args_schema[c].name} {args.get(op.args_schema[c].name) or 'none'}"
+                      for c in cells)
+    return (f"{op.order or op.name} with {given} is {NOT_LIVE_ITEM}: the game's own files rule it "
+            "out for your country, so the installed mod has nothing it could switch on")
 
 
 # --- the dispatch ----------------------------------------------------------------------------
@@ -1110,13 +1175,15 @@ def sequence_tree(grid: dict[tuple[int, int], str | None], names: tuple[str, str
 def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
                   states: Sequence[int] | dict | None = None, domains: dict | None = None,
                   subs: dict[str, str] | None = None,
-                  grids: dict[int, tuple[tuple[int, ...], dict]] | None = None) -> str:
+                  grids: dict[int, tuple[tuple[int, ...], dict]] | None = None,
+                  check: tuple[int, int] | None = None) -> str:
     """``llm_bridge_mb_ops_<TAG>``: the generated ops (10 and up) for one country.
 
     ``domains``: ``{table: ids}`` or ``{table: {tag: ids}}`` for the id tables (op_tree);
     ``subs``: collect the shared state-scoped bodies here (see :func:`sub_text`). ``grids``: when
     given, ``{op: (slots, grid)}``, each op's leaves by its branching arguments (:func:`op_tree`)
-    and the a-cells (slots) those arguments travel in."""
+    and the a-cells (slots) those arguments travel in. ``check``: :func:`table_ids`' two numbers,
+    for a playset with mods: op 99 (:func:`check_leaf`)."""
     tag = tag.upper()
     ops = list(ops)
     tables = with_op_tables(tables, ops)
@@ -1125,7 +1192,7 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
     own = {}
     for table, ids in (domains or {}).items():
         own[table] = ids.get(tag) if isinstance(ids, dict) else ids
-    leaves = []
+    leaves = [] if check is None else [(OP_TABLES, check_leaf(tag, *check))]
     refused = []
     for op in ops:
         if op.op < 10:
@@ -1151,6 +1218,60 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
         f"llm_bridge_mb_ops_{tag} = {{",
     ]
     return "\n".join(head + short_ok(tree("llmb_mb_op", leaves)) + ["}", ""])
+
+
+def table_ids(tables: Tables, op_table_: dict[str, dict]) -> tuple[int, int]:
+    """``(every number a post carries that names a country, the numbers a save keeps)`` as two
+    check numbers (diplo_live.check_number). The first covers the op numbers and each table that
+    holds countries: tags, targets, steer pairs, condition items and any op's own country list. The
+    second only what stays in a save: the espionage arrays (ai.targets and the spy rows) and the
+    states a peace aim gives away (tags). The tables a launch's plan changes (rules, provinces) are
+    in neither: a new plan does not renumber a country."""
+    from .diplo_live import _TAG, check_number
+
+    def rows(*names) -> list[str]:
+        return [f"{name}:{'|'.join(map(str, tables.table(name)))}" for name in names
+                if name == "tags" or name in tables.extra]
+
+    spy = sorted(k for k in tables.extra if k.startswith("espionage."))
+    own = sorted(k for k, v in tables.extra.items()
+                 if v and all(_TAG.match(str(t)) for t in v) and k != "ai.targets")
+    ops = json.dumps(op_table_, sort_keys=True)
+    return (check_number([*rows("tags", "ai.targets", "steer.pairs", "cond.items", *own, *spy), ops]),
+            check_number(rows("tags", "ai.targets", *spy)))
+
+
+#: On the acting country: the numbers its save was written with (:func:`table_ids`' second).
+SAVED_VAR = "llmb_mb_saved_table"
+
+
+def check_leaf(tag: str, number: int, saved: int) -> str:
+    """Op 99 (#1194): ok=1 when the session's table number is this file's, else OK_TABLE. A save
+    made with another table keeps spy steers and given states by numbers that now name other
+    countries: those are dropped, and logged, before anything is posted."""
+    from .espionage import LIVE_ARRAYS
+    from .peace import GIVE, state_var
+
+    var = state_var(tag)
+    drop = " ".join(f"clear_array = {array}" for array in LIVE_ARRAYS.values())
+    return (f"if = {{ limit = {{ {_check('llmb_mb_a0', '=', number)} }}\n"
+            f"if = {{ limit = {{ has_variable = {SAVED_VAR} NOT = {{ {_check(SAVED_VAR, '=', saved)} "
+            f"}} }}\n{drop}\n"
+            f"every_state = {{ limit = {{ {_check(var, '>', GIVE)} }} clear_variable = {var} }}\n"
+            f'log = "LLMB|v5|tables|tag={tag}|dropped|saved=[?{SAVED_VAR}]|now={saved}"\n}}\n'
+            f"set_variable = {{ {SAVED_VAR} = {saved} }}\n"
+            f"set_variable = {{ llmb_mb_ok = {OK_RAN} }}\n}}\n"
+            f"else = {{ set_variable = {{ llmb_mb_ok = {OK_TABLE} }}\n"
+            f'log = "LLMB|v5|tables|tag={tag}|refused|table={number}|posted=[?llmb_mb_a0]"\n}}')
+
+
+def dropped_notes(lines, tag: str) -> list[str]:
+    """What the LLM is told when :func:`check_leaf` dropped a save's old numbers (#1206)."""
+    if any(f"LLMB|v5|tables|tag={tag.upper()}|dropped|" in line for line in lines):
+        return ["This save was made with another list of countries (the mods changed). The spying "
+                "priorities you had set, and any states you had marked to give away in a peace, were "
+                "dropped: set them again if you still want them."]
+    return []
 
 
 #: ``set_variable = { llmb_mb_ok = N }`` (N = 1, 2) in a generated op file.
@@ -1216,9 +1337,60 @@ def tables_file(tag: str) -> str:
     return f"llmb_mb_tables_{tag.upper()}.json"
 
 
+def branches_file(tag: str) -> str:
+    """The branches of one country's ops (:attr:`LiveOp.branches`), beside its number tables."""
+    return f"llmb_mb_branches_{tag.upper()}.json"
+
+
+def _runs(numbers: Iterable[int]) -> str:
+    """``1-160,170``: whole numbers as runs."""
+    out: list[list[int]] = []
+    for n in sorted(numbers):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def write_branches(mod_dir: Path, tag: str, index, ops: Iterable[LiveOp]) -> Path:
+    """Write every op's branches for ``tag`` (#1191): ``{op: {"cells": [...], "values": {"<all but
+    the last cell>": "<runs of the last>"}}}``."""
+    body = {}
+    for op in ops:
+        if op.branches is None:
+            continue
+        cells, values = op.branches(index, tag.upper())
+        groups: dict[str, list[int]] = {}
+        for value in values:
+            groups.setdefault(" ".join(map(str, value[:-1])), []).append(value[-1])
+        body[op.name] = {"cells": list(cells), "values": {k: _runs(v) for k, v in sorted(groups.items())}}
+    path = Path(mod_dir) / branches_file(tag)
+    path.write_text(json.dumps(body, indent=1, sort_keys=True), encoding="utf-8", newline="\n")
+    return path
+
+
+def load_branches(mod_dir: Path, tag: str) -> dict[str, tuple[tuple[int, ...], frozenset]]:
+    """What :func:`write_branches` wrote; empty for an install from before it."""
+    try:
+        raw = json.loads((Path(mod_dir) / branches_file(tag)).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    out = {}
+    for name, item in raw.items():
+        values = set()
+        for head, runs in item["values"].items():
+            first = tuple(map(int, head.split()))
+            for run in runs.split(","):
+                a, _, b = run.partition("-")
+                values |= {(*first, n) for n in range(int(a), int(b or a) + 1)}
+        out[name] = (tuple(item["cells"]), frozenset(values))
+    return out
+
+
 def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequence[LiveOp], *,
             states: Sequence[int] | dict | None = None, domains: dict | None = None,
-            memo_key: str | None = None) -> list[Path]:
+            memo_key: str | None = None, check: bool = False) -> list[Path]:
     """Write the per-tag op tables, the tag dispatch and the number tables into ``mod_dir``.
 
     ``tables``: one Tables for every tag, or ``{tag: Tables}``. ``states``: the state ids the
@@ -1226,8 +1398,10 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequ
     ``{tag: [ids]}``; None = every state of the playset (the shared bodies keep that small).
     ``memo_key``: what the ops' bodies depend on beyond the tables (install_live: the playset
     and the compiler's switches); given, each country's dispatch is read from the disk cache
-    when its tables, states and domains are those of an earlier install (#823)."""
+    when its tables, states and domains are those of an earlier install (#823). ``check``: write
+    op 99 and the number it compares (:func:`table_ids`), for a playset with mods (#1194)."""
     ops = list(ops)
+    table_ops = op_table(ops)
     per_tag = {t.upper(): with_op_tables(tables[t.upper()] if isinstance(tables, dict) else tables, ops)
                for t in tags}
     written = []
@@ -1235,23 +1409,27 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequ
     from . import gencache
 
     for tag in per_tag:
-        def one(tag=tag):
+        ids = table_ids(per_tag[tag], table_ops) if check else None
+
+        def one(tag=tag, ids=ids):
             subs: dict[str, str] = {}
-            text = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains, subs=subs)
+            text = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains, subs=subs,
+                                 check=ids)
             return text, sub_text(tag, subs)
 
         key = memo_key and gencache.digest(memo_key, tag, per_tag[tag].to_json(),
-                                           [[op.name, op.op] for op in ops], states, domains)
+                                           [[op.name, op.op] for op in ops], states, domains, ids)
         files[ops_file(tag)], files[sub_file(tag)] = gencache.memo("mb_dispatch", key, one)
     for rel, text in files.items():
         target = Path(mod_dir) / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
         written.append(target)
-    table_ops = op_table(ops)
     for i, (tag, own) in enumerate(per_tag.items()):
         body = json.loads(own.to_json())
         body["ops"] = table_ops
+        if check:
+            body["extra"][TABLES_ID] = [str(table_ids(own, table_ops)[0])]
         text = json.dumps(body, indent=1, sort_keys=True)
         for rel in ((TABLES_FILE, tables_file(tag)) if i == 0 else (tables_file(tag),)):
             target = Path(mod_dir) / rel
@@ -1282,8 +1460,9 @@ def uninstall(mod_dir: Path) -> list[Path]:
     stub.parent.mkdir(parents=True, exist_ok=True)
     stub.write_text(mailbox_dispatch_stub(), encoding="utf-8", newline="\n")
     (Path(mod_dir) / TABLES_FILE).unlink(missing_ok=True)
-    for path in Path(mod_dir).glob("llmb_mb_tables_*.json"):
-        path.unlink()
+    for pattern in ("llmb_mb_tables_*.json", "llmb_mb_branches_*.json"):
+        for path in Path(mod_dir).glob(pattern):
+            path.unlink()
     return removed
 
 
@@ -1342,6 +1521,17 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
                   if isinstance(r, dict) and r.get("id") and r.get("delivered") != "live")
     provinces = province_domain(index, tag, person=person, plan=plan)
     extra = dict(base.extra)
+    playset = getattr(index, "playset", None)
+    if playset is not None and not getattr(playset, "is_vanilla", True):
+        # #1191: a mod's countries without land have no steer blocks: named here, so the order is
+        # refused with that reason instead of reaching the game and finding no leaf
+        from .diplo_live import table_for
+
+        steer = table_for(index).steer
+        extra[not_live_table("steer.pairs")] = tuple(
+            f"{pair}\t{split_pair(pair)[2]}: {NO_LAND}" for pair in pairs
+            if steering.AREAS[split_pair(pair)[0]][split_pair(pair)[1]].source == "tag"
+            and split_pair(pair)[2] not in steer)
     extra.update({
         "steer.pairs": tuple(pairs),
         "ai.directives": tuple(AI_DIRECTIVES),
@@ -1365,6 +1555,8 @@ NOT_LIVE_PROVINCE = "not live, a province gained after launch"
 #: decision whose targets are states, an AI-steered item without its patch). The Delivery says it
 #: will not happen while this game runs, not "at the next launch" (play-ai never relaunches).
 NOT_LIVE_ITEM = "not live in this game"
+#: Why a steer cannot name a country (diplo_live.Table.steer).
+NO_LAND = "it holds no land at the start of this playset, so the mod has no steer blocks for it"
 
 
 def not_live_table(table: str) -> str:
@@ -1515,7 +1707,8 @@ class TablesIndex:
         self.states = {str(s): None for s in tables.states}
 
 
-def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
+def normalise_order(order: dict, index, tables: Tables | None = None,
+                    tag: str | None = None) -> dict:
     """``order`` with the names a model writes resolved to the ids the live tables hold: a state
     name to its id (the console's resolver, identifiers.resolve_state), a strategic region name
     to its id, a tag in upper case, an equipment id to its family (production_target) or its
@@ -1523,7 +1716,8 @@ def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
     nothing fits; the encode then names what is wrong. A state name several states
     share raises OpError listing them (#659). ``tables``: the installed tables, which
     stand in for ``index`` where it is None (a peace_aims order is turned into the op's cells
-    either way: without, the post failed with "missing argument 'head'", rehearsal 8)."""
+    either way: without, the post failed with "missing argument 'head'", rehearsal 8). ``tag``:
+    the ordering country, for an aim that names it itself (peace.live_args, #1191)."""
     from . import steering
 
     name = str((order or {}).get("name"))
@@ -1536,8 +1730,19 @@ def normalise_order(order: dict, index, tables: Tables | None = None) -> dict:
         from .peace import live_args
 
         source = index if index is not None else TablesIndex(tables) if tables is not None else None
-        args = live_args(args, source)      # the whole order in the op's eight cells (wave 2d)
+        args = live_args(args, source, tag)     # the whole order in the op's eight cells (wave 2d)
     if index is not None:
+        if name in ("hire_advisor", "fire_advisor") and args.get("advisor_id"):
+            # The picks alert and view name an advisor by its idea token (viktor_schutze); the live
+            # table holds character ids (GER_viktor_schutze). V1-B: 10 of GER's 17 hires went
+            # into the plan for that, and the alert woke it again each week (#1207).
+            character = getattr(index, "advisor_character", None)
+            try:
+                found = character(str(args["advisor_id"])) if character else None
+            except Exception:  # noqa: BLE001
+                found = None
+            if found:
+                args["advisor_id"] = found
         if "state" in args and not str(args["state"]).strip().isdigit():
             resolve = getattr(index, "resolve_state", None)
             found = resolve(str(args["state"])) if resolve else None
@@ -1633,9 +1838,16 @@ def install_live(mod_dir: Path, tags: Sequence[str], channel, *, states=None,
     ops = all_ops(baked_body_fn(channel), modules=modules)
     from .live_routes import live_ops_routes
 
+    loose = [op.name for op in ops if unguarded(op)]
+    if loose:
+        _log.warning("mb_ops: %s left out: a post whose number meets nothing would be acknowledged "
+                     "(declare LiveOp.branches)", ", ".join(loose))
+        ops = [op for op in ops if op.name not in loose]
     live_ops_routes(ops)        # two ops carrying one order kind fail the install, not a later turn
     written = install(mod_dir, tags, per_tag, ops, states=states, domains={"province": provinces},
-                      memo_key=_dispatch_key(channel.index, modules))
+                      memo_key=_dispatch_key(channel.index, modules),
+                      check=not getattr(getattr(index, "playset", None), "is_vanilla", True))
+    written += [write_branches(mod_dir, tag, index, ops) for tag in tags]
     if any(op.name == "surface_ops.surface" for op in ops):
         # The op's leaf calls llmb_sf_press_<TAG>: the press tree (or a stub) is written with the
         # op file, never one without the other (an undefined scripted effect is a load error).
@@ -1698,7 +1910,10 @@ def load_installed(mod_dir: Path, tag: str | None = None) -> tuple[Tables, dict[
         path = Path(mod_dir) / tables_file(tag)
     raw = json.loads(path.read_text(encoding="utf-8"))
     ops = raw.pop("ops", {})
-    return Tables.from_json(json.dumps(raw)), ops
+    tables = Tables.from_json(json.dumps(raw))
+    if tag is not None:
+        tables.branches = load_branches(mod_dir, tag)
+    return tables, ops
 
 
 def encode_installed(op_name: str, args: dict, tables: Tables,
@@ -1708,7 +1923,7 @@ def encode_installed(op_name: str, args: dict, tables: Tables,
     if spec is None:
         raise OpError(f"no live op {op_name!r} in this install")
     stub = LiveOp(op_name, tuple(_stub_arg(a) for a in spec["args"]),
-                  op=spec["op"], repeat=spec.get("repeat"))
+                  op=spec["op"], repeat=spec.get("repeat"), order=spec.get("order") or "")
     return encode(op_name, args, [stub], tables)
 
 

@@ -53,8 +53,8 @@ def texts(index, game_dir: Path | None = None, committed: Path = REPO_MOD) -> di
     tags = sorted(index.tags or playset_vocab.tags(playset))
     out: dict[str, str] = {
         diplo_live.INDEX_PATH: diplo_live.index_text(tags, diplo_live.table_for(index))}
-    raids = projects_raids.mod_texts(tags)
-    out[projects_raids.RAID_LADDER_FILE] = raids[projects_raids.RAID_LADDER_FILE]
+    out[projects_raids.RAID_LADDER_FILE] = projects_raids.raid_ladder_text(
+        projects_raids.laddered(index, tags))
     out.update(politics_live.mod_texts(game_dir, index))
     out.update(faction_detail.mod_texts(game_dir, playset))
     out.update(air_navy.static_files(playset))
@@ -88,7 +88,7 @@ def write(mod_dir: Path, index, game_dir: Path | None = None) -> list[Path]:
 
         path = Path(mod_dir) / R.PICK_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(R.pick_text(*R._live_lists(index), R.raid_targets(index)), encoding="utf-8",
+        path.write_text(R.pick_text(*R._live_lists(index), R.raid_targets(index), index), encoding="utf-8",
                         newline="\n")
         written.append(path)
     faction_detail.bind_mod_dir(mod_dir)

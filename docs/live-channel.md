@@ -209,7 +209,7 @@ tests read it. A kind not in the table is hidden ("no live route yet").
 | production_target, construction_target | 21, 22 | the number travels as a `value` argument copied into `llmb_pt_<family>` (a land family, a ship hull or a ship/plane role, #412) / `llmb_bt_<building>`; the strategy file is written as range bands (below). Buildings by their `common/buildings` ids (industrial_complex, arms_factory, anti_air_building, radar_station, ...: `production.LIVE_BUILDINGS` that the playset has, plus any the plan names), the same list for op 22's table and the bands |
 | queue_province_building | 24 | provinces of the states the country owns in history at install, then whole countries while they fit in 300 more provinces (`mb_ops.province_domain`): the person's country (or the other LLM country with `--no-person`), the tags the plan's directives name, then the countries sharing a strategic region with it, most shared provinces first. For GER vs POL (1.20 playset) that adds 281 provinces: POL 149, DEN 29, LAT 29, EST 24, LIT 23 and the 27 of CZE that GER does not own in history; ITA (272) does not fit. The op file went from 11.17 to 11.80 MB (about 2.2 KB per province, measured before #438 made every leaf smaller; sizes below). A province outside (rehearsal 1's supply hubs in Norway, 9204 and 11078) is refused live, and the model is told "not live, a province gained after launch: ... it will not happen while this game runs", not a plan fallback with ok=true. The body runs in the state's scope, so its "ran" mark sets the country's `llmb_mb_ok` through `<TAG> = { ... }` |
 | air_mission, naval_invasion_priority, naval_mission_priority, coast_defense, navy_reflex, invasion_sea_control, recruit_operative | 100+ | the domain ops; `region` travels as its id (`region` / `sea_region` tables); a missing optional argument travels as 0 |
-| design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers |
+| design_equipment, edit_template, design_division_template | hidden | list arguments do not fit 8 numbers; templates have `set_template` through the command DLL ([template commands](template-commands.md)) |
 | set_focus_path | `steer_patch.want` | several wants per order (focus_steer.deliver_live, docs/steer-patch.md) |
 | peace_aims, answer_events, naval_blockade, construction_level_target, say | hidden | their files are read at launch, or the combinations are too many |
 | hire_advisor, fire_advisor, set_occupation_law, set_doctrine | 100+ (`politics_live`) | #416. The tables are the playset's (advisor character ids and slots, occupation laws, doctrines), read at install from the bound index. Each leaf of hire, fire and doctrine is one call (`llm_bridge_pl_hire_<token> = yes` ...) into the committed mod: `llm_bridge_politics.txt` and `llm_bridge_politics_triggers.txt`, written once for every country by `python -m hoi4_harness.politics_live <game dir>` from the 1.20 install, so GER's four ops add about 62 KB to its op file. Each shared effect answers the mailbox itself (ok=2, then 1 inside the guard). Only a country whose `allowed` holds for the advisor outright gets its leaf. Hiring needs a free slot (`count_triggers` over every advisor token of that slot against the `character_slot` counts of common/idea_tags) and charges its political power; a subdoctrine needs a grand doctrine that opens its track and none of its `xor` set. Plan-only (the encode fails, or the leaf is missing, so the order goes into the plan): an idea token instead of a character id, an occupation override (`occupied` or `state`), and an advisor or doctrine the committed file leaves out (a mod's, or one whose conditions test the character or use undocumented script; the file lists them) |
@@ -388,6 +388,36 @@ only when such an order is posted.
   with the reason when they differ.
 
 Rig check: `scripts/diplo_tag_probe.py` (two posts that change nothing visible in the game).
+
+## An order that meets nothing is refused (#1191)
+
+Some ops carry a number the op file does not branch on: a scripted effect or an ai_strategy block
+picks it up. If no branch has that number, the leaf still acknowledges `ok=1` and nothing happens.
+
+- Such an op declares its branches (`LiveOp.branches`): the values of its cells that find something,
+  read from what the install writes. The install puts them in `llmb_mb_branches_<TAG>.json`, and
+  `mb_ops.encode` refuses any other post with the reason, before it reaches the game.
+- An op that carries a number without declaring its branches is left out of the install, with a
+  warning. `mb_ops.ANSWERS_ITSELF` lists the few that cannot miss, and why.
+- This holds in vanilla too: a spy order against a country without blocks was acknowledged and
+  ignored, and is now refused. The files the game reads do not change.
+- With mods, spy missions, operations and decryption, `raid_priority`, convoy raiding and the market
+  steers reach every country that holds land at the start or in a later bookmark
+  (`diplo_live.table_for`, as the diplomacy steers). The others are refused with that reason. A mod's
+  own operations and agency upgrades have rows after vanilla's.
+
+## The same country numbers, or no post (#1194)
+
+With mods, the number tables of an install carry an id (`tables.id`) made from its op numbers and
+every table that holds countries. The installed op file answers op 99 with `ok=1` for its own id and
+`ok=3` for any other. A session asks once per country before its first post, and posts nothing when
+the answer is no: the running game loaded another install, and a number would name another country. A
+running game cannot load another mod, so one answer is enough. Vanilla has no id and is not asked.
+
+A save keeps two kinds of country number: the spy steers (`llmb_esp_more`, `llmb_esp_much_more`) and
+the states a peace aim gives away. When the save was written with another numbering
+(`llmb_mb_saved_table`), op 99 drops both and logs `LLMB|v5|tables|tag=GER|dropped|...`, so the
+orders have to be given again.
 
 ## Time to attach
 

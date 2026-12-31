@@ -171,6 +171,11 @@ class Country:
     #: Politics (#416): ideas held (an advisor's idea token while hired), doctrines, experience,
     #: the advisors hired (their idea tokens) and the default occupation law.
     ideas: set[str] = field(default_factory=set)
+    #: Characters the country has recruited (has_character).
+    characters: set[str] = field(default_factory=set)
+    #: Of those, the ones hired as advisors (is_hired_as_advisor, #1238): the save's
+    #: appointed_advisors; a faction intelligence slot holder keeps its idea but is not here.
+    hired: set[str] = field(default_factory=set)
     doctrines: set[str] = field(default_factory=set)
     xp: dict[str, float] = field(default_factory=lambda: {"army": 0.0, "navy": 0.0, "air": 0.0})
     advisors: set[str] = field(default_factory=set)
@@ -650,6 +655,9 @@ class ScriptVM:
             return value == "yes"
         if key == "has_political_power":
             return {">": country.pp > float(value), "<": country.pp < float(value)}[op]
+        if key == "has_war_support":                  # #1211: 0-1, as the game's
+            held = country.stats.get("war_support", 0.0)
+            return {">": held > float(value), "<": held < float(value)}[op]
         if key == "has_war":
             return bool(country.wars) == (value == "yes")
         if key == "has_war_with":
@@ -664,6 +672,18 @@ class ScriptVM:
             return str(value) in self.countries
         if key == "has_idea":
             return str(value) in country.ideas
+        if key == "has_character":                    # #1152: a recruited character
+            return str(value) in country.characters
+        if isinstance(value, list) and isinstance(country, Country) and str(key) in country.characters:
+            # #1238: the character's scope, by its token; what the probe and the count ask there
+            for k, _o, v in value:
+                if k == "is_hired_as_advisor":
+                    if (str(key) in country.hired) != (v == "yes"):
+                        return False
+                else:
+                    self.unknown.append(f"character trigger {k}")
+                    return False
+            return True
         if key == "has_doctrine":
             return str(value) in country.doctrines
         if key in ("has_army_experience", "has_navy_experience", "has_air_experience"):

@@ -161,35 +161,115 @@ def _refusal(p: Pick) -> str:
     return ""
 
 
-def _probe(p: Pick) -> list[str]:
+#: The country flag that makes the next pick run print every row (a full set, ``full=1``): set by
+#: the live op ``picks_full`` (a responder's start, a reload it sees) and every FULL_DAYS days.
+FULL_FLAG = "llmb_pk_full"
+#: The installed name of that op (mb_ops names a domain op ``<module>.<name>``).
+FULL_OP = "picks.picks_full"
+#: Days between two full sets when nobody asks (a game with no live channel, a reload unseen).
+FULL_DAYS = 30
+
+
+def state_var(i: int) -> str:
+    """The country variable keeping row ``i``'s last printed state, plus one (0: never drawn)."""
+    return f"llmb_pk_s{i}"
+
+
+def _probe(p: Pick, i: int = 0) -> list[str]:
+    """Row ``i`` of the country's probe. Its state this day goes to the temp variable llmb_pk_t
+    as the state plus one (0 not drawn, 1 greyed out, 2 can be taken, 3 held). A line is printed
+    only when that differs from the state the row last printed (``state_var``), or in a full
+    run; ``s=-1`` says a row is no longer drawn (#1211: 560 pick lines a day in V1-B, nearly all
+    the same as the day before)."""
     from .modcontext import script as S
 
-    if p.kind == "i":
-        # An office (idea_slots): only the holder is logged in the daily pass, so a conversion
-        # with thousands of ministers adds a few lines a day, not one per idea. Who else the
-        # screen offers is read on demand, one slot at a time (idea_slots check_office_slot).
-        line = f"LLMB|v5|pick|tag=[ROOT.GetTag]|k=i|id={p.id}|s=2"
-        return [f'\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}" '
-                "add_to_temp_variable = { llmb_pk_n = 1 } }"]
-
-    drawn = " ".join(S.inline(p.conditions.get(k) or []) for k in ("allowed", "visible")).strip()
-    available = S.inline(p.conditions.get("available") or []).strip()
+    t = "llmb_pk_t"
     line = f"LLMB|v5|pick|tag=[ROOT.GetTag]|k={p.kind}|id={p.id}"
-    if p.kind == "a" and p.character and _WORD.match(p.character):
-        # An advisor's idea is the country's only once it has the character: has_idea on the idea
-        # of a character another country holds (CZE_vladimir_prikryl in SOV's list) is a script
-        # error every day (V1-A: 189 lines), so has_idea runs only behind has_character.
-        held = ["\t\tset_temp_variable = { llmb_pk_h = 0 }",
-                f"\t\tif = {{ limit = {{ has_character = {p.character} }} if = {{ limit = {{ "
-                f"has_idea = {p.id} }} set_temp_variable = {{ llmb_pk_h = 1 }} }} }}",
-                f'\t\tif = {{ limit = {{ check_variable = {{ llmb_pk_h = 1 }} }} log = "{line}|s=2" }}']
+    if p.kind == "i":
+        # An office (idea_slots): held or not; who else the screen offers is read on demand,
+        # one slot at a time (idea_slots check_office_slot).
+        state = [f"\tset_temp_variable = {{ {t} = 0 }}",
+                 f"\tif = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 3 }} }}"]
     else:
-        held = [f'\t\tif = {{ limit = {{ has_idea = {p.id} }} log = "{line}|s=2" }}']
-    return [f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}", *held,
-            f'\t\telse_if = {{ limit = {{ {available or "always = yes"} }} log = "{line}|s=1" }}',
-            f'\t\telse = {{ log = "{line}|s=0" }}',
-            "\t\tadd_to_temp_variable = { llmb_pk_n = 1 }",
-            "\t}"]
+        drawn = " ".join(S.inline(p.conditions.get(k) or []) for k in ("allowed", "visible")).strip()
+        available = S.inline(p.conditions.get("available") or []).strip()
+        if p.kind == "a" and p.character and _WORD.match(p.character):
+            # An advisor is on the country's screen only while it has the character (#1152): the
+            # roles of a character another country holds (CZE_sergej_ingr in ENG's list) woke ENG
+            # with "you can take" it, and has_idea on such a role's idea is a script error.
+            drawn = f"has_character = {p.character} {drawn}".strip()
+        held = [f"\t\tif = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 3 }} }}"]
+        if p.kind == "a" and p.character and _WORD.match(p.character):
+            # #1238: a character in a faction intelligence slot (V1-B: Canaris, Heydrich, Turing,
+            # Menzies) keeps its idea but is not hired in its slot: greyed out, not held.
+            hired = f"has_idea = {p.id} {p.character} = {{ is_hired_as_advisor = yes }}"
+            held = [f"\t\tif = {{ limit = {{ {hired} }} set_temp_variable = {{ {t} = 3 }} }}",
+                    f"\t\telse_if = {{ limit = {{ has_idea = {p.id} }} set_temp_variable = {{ {t} = 1 }} }}"]
+        state = [f"\tset_temp_variable = {{ {t} = 0 }}",
+                 f"\tif = {{ limit = {{ {drawn or 'always = yes'} }}",
+                 *held,
+                 f"\t\telse_if = {{ limit = {{ {available or 'always = yes'} }} "
+                 f"set_temp_variable = {{ {t} = 2 }} }}",
+                 f"\t\telse = {{ set_temp_variable = {{ {t} = 1 }} }}",
+                 "\t}"]
+    var = state_var(i)
+    full = f"AND = {{ has_country_flag = {FULL_FLAG} check_variable = {{ {t} > 0 }} }}"
+    middle = [] if p.kind == "i" else [
+        f'\t\telse_if = {{ limit = {{ check_variable = {{ {t} = 2 }} }} log = "{line}|s=1" }}',
+        f'\t\telse_if = {{ limit = {{ check_variable = {{ {t} = 1 }} }} log = "{line}|s=0" }}']
+    return state + [
+        f"\tif = {{ limit = {{ OR = {{ {full} NOT = {{ check_variable = {{ {var} = {t} }} }} }} }}",
+        f"\t\tset_variable = {{ {var} = {t} }}",
+        f'\t\tif = {{ limit = {{ check_variable = {{ {t} = 3 }} }} log = "{line}|s=2" }}',
+        *middle,
+        f'\t\telse = {{ log = "{line}|s=-1" }}',
+        "\t\tadd_to_temp_variable = { llmb_pk_n = 1 }",
+        "\t}"]
+
+
+class _FullOp:
+    """A LiveOp-shaped op with no arguments: the next pick run of the country prints every row.
+    No order kind carries it (the responder posts it)."""
+
+    name = "picks_full"
+    args_schema: tuple = ()
+    repeat = None
+    order = ""
+    cost = None
+    tables: tuple = ()
+    routes = ()
+
+    @staticmethod
+    def effect_body(tag: str, args: dict) -> str:
+        return f"set_country_flag = {FULL_FLAG}"
+
+
+LIVE_OPS = [_FullOp()]
+
+
+class FullRequester:
+    """The responder's side: ask for a full set once the live channel is attached (a responder
+    that starts, or restarts, mid-game reads deltas only after one) and after each reload it sees
+    (the deltas then compare with the save's states, not the reader's), and after a run the
+    reader rejected for a lost line (``gaps``: that run's changes are not printed again)."""
+
+    def __init__(self):
+        self.sent: tuple | None = None
+
+    def tick(self, delivery, rewinds: int = 0, gaps: int = 0) -> bool:
+        from .owner_sweep import token
+
+        attached = token(getattr(delivery, "session", None))   # the game process; None: no channel
+        if attached is None:
+            return False
+        key = (attached, rewinds, gaps)
+        if self.sent == key:
+            return False
+        item = delivery.probe(FULL_OP, {}, f"picks_full|{rewinds}")
+        if item is None:
+            return False
+        self.sent = key
+        return True
 
 
 def effect_name(tag: str) -> str:
@@ -240,6 +320,7 @@ def mod_texts(index, tag: str) -> dict[str, str]:
         return sorted({k for _rel, k, _w in checker.missing})
 
     body: list[str] = []
+    kept: list[Pick] = []
     left_out: list[str] = []
     for p in sorted(_catalog_cached(index), key=lambda x: (x.kind, x.group, x.id)):
         allowed = S.tag_truth(p.conditions.get("allowed") or [], tag, dlcs)
@@ -254,36 +335,53 @@ def mod_texts(index, tag: str) -> dict[str, str]:
         if refused:
             left_out.append(f"{p.id}: {refused}")
             continue
-        lines = _probe(p)
+        lines = _probe(p, len(kept))
         words = unknown("\n".join(lines))
         if words:
             left_out.append(f"{p.id}: its conditions use {', '.join(words)}, which the game's "
                             "documentation does not list")
             continue
+        kept.append(p)
         body += lines
     head = [f"# GENERATED by hoi4-harness (hooks:picks) tag={tag}, from the playset's common/ideas,",
             "# common/idea_tags and common/characters, at install. Do not edit by hand.",
             "#",
             "# What the politics and officer-corps screens draw for the country, once a game day (#851):",
             "# every law, advisor role and officer-corps spirit whose own allowed and visible blocks",
-            "# hold, with s=2 held (has_idea), s=1 its available block holds, s=0 drawn but greyed out.",
+            "# hold, with s=2 held (has_idea), s=1 its available block holds, s=0 drawn but greyed out,",
+            "# s=-1 no longer drawn. A row prints only when its state changed since it last printed",
+            f"# (country variables llmb_pk_s<i>), except in a full run (flag {FULL_FLAG}: the live op",
+            f"# picks_full, and every {FULL_DAYS} days), which prints every drawn row; full=1 on the end",
+            "# line.",
             "# The end line counts the pick lines (the reader keeps a run only when it saw all of them)",
             "# and carries the political power and the three experience pools (country dynamic",
             "# variables political_power, army_experience, navy_experience, air_experience). has_idea,",
-            "# else_if: triggers_documentation.md, effects_documentation.md. Temp variables and log",
-            "# lines only.",
+            "# has_character, is_hired_as_advisor (in the character's scope, by its token, as vanilla",
+            "# DEN.txt writes it), has_variable, check_variable, else_if, set_variable, add_to_variable:",
+            "# triggers_documentation.md, effects_documentation.md. It writes only its own temp and",
+            "# country variables (llmb_pk_*), its flag and log lines.",
             "#",
             "#   LLMB|v5|pick|tag=GER|k=l|id=war_economy|s=1        (k: l law, a advisor, s spirit)",
-            "#   LLMB|v5|pickend|tag=GER|n=84|pp=120.5|army=78.3|navy=33.0|air=500.0",
+            "#   LLMB|v5|pickend|tag=GER|n=84|full=1|pp=120.5|army=78.3|navy=33.0|air=500.0",
             "",
             f"{effect_name(tag)} = {{",
-            "\tset_temp_variable = { llmb_pk_n = 0 }"]
+            "\tset_temp_variable = { llmb_pk_n = 0 }",
+            # the country's first run (a new game, or an install added to a save) is a full one
+            "\tif = { limit = { NOT = { has_variable = llmb_pk_days } } "
+            f"set_country_flag = {FULL_FLAG} }}",
+            "\tadd_to_variable = { llmb_pk_days = 1 }",
+            f"\tif = {{ limit = {{ check_variable = {{ llmb_pk_days > {FULL_DAYS - 1} }} }} "
+            f"set_variable = {{ llmb_pk_days = 0 }} set_country_flag = {FULL_FLAG} }}",
+            "\tset_temp_variable = { llmb_pk_f = 0 }",
+            f"\tif = {{ limit = {{ has_country_flag = {FULL_FLAG} }} "
+            "set_temp_variable = { llmb_pk_f = 1 } }"]
     tail = ["\tset_temp_variable = { llmb_pk_pp = political_power }",
             "\tset_temp_variable = { llmb_pk_army = army_experience }",
             "\tset_temp_variable = { llmb_pk_navy = navy_experience }",
             "\tset_temp_variable = { llmb_pk_air = air_experience }",
-            '\tlog = "LLMB|v5|pickend|tag=[THIS.GetTag]|n=[?llmb_pk_n]|pp=[?llmb_pk_pp]|army=[?llmb_pk_army]|'
-            'navy=[?llmb_pk_navy]|air=[?llmb_pk_air]"',
+            '\tlog = "LLMB|v5|pickend|tag=[THIS.GetTag]|n=[?llmb_pk_n]|full=[?llmb_pk_f]|pp=[?llmb_pk_pp]|'
+            'army=[?llmb_pk_army]|navy=[?llmb_pk_navy]|air=[?llmb_pk_air]"',
+            f"\tclr_country_flag = {FULL_FLAG}",
             "}", "",
             "# Left out (no probe, not shown):", *[f"# {line}" for line in left_out], ""]
     on_actions = [f"# GENERATED by hoi4-harness (hooks:picks) tag={tag}. Do not edit by hand.",
@@ -355,6 +453,10 @@ class Probe:
         self.funds: dict[str, float] = {}
         self.date: str | None = None
         self.runs = 0
+        #: Complete full runs seen: changes are laid on the picture only after one.
+        self.full_runs = 0
+        #: Runs rejected for a lost line (the responder then asks for a full set).
+        self.gaps = 0
 
     def feed(self, row: dict) -> bool:
         if row.get("tag", "").upper() != self.tag:
@@ -368,14 +470,27 @@ class Probe:
         except ValueError:
             return False
         if n != len(rows):
+            # A run with a line lost: its changes will not be printed again, so the responder
+            # asks for a full set (FullRequester keys on this count).
+            self.gaps += 1
             return False
-        state = {}
+        # A full run (full=1, or an install from before #1211 with no full field) replaces the
+        # picture; a run of changes is laid on the last full one, and waits for one.
+        full = row.get("full", "1") in ("1", "1.0")
+        if not full and not self.full_runs:
+            return False
+        state = {} if full else dict(self.state)
         for r in rows:
             try:
-                state[(r.get("k", "?"), r.get("id", "?"))] = int(r.get("s", "0"))
+                key, s = (r.get("k", "?"), r.get("id", "?")), int(float(r.get("s", "0")))
             except ValueError:
                 continue
+            if s < 0:
+                state.pop(key, None)
+            else:
+                state[key] = s
         self.state = state
+        self.full_runs += full
         self.funds = {k: v for k in ("pp", "army", "navy", "air") if (v := _float(row.get(k))) is not None}
         self.date = row.get("_date") or self.date
         self.runs += 1
@@ -517,6 +632,87 @@ def detect(owner, lines, date) -> list:
                     f"picks|{today}")]
 
 
+# --- seats per advisor slot (#1261) -------------------------------------------------------------------
+#
+# V1-B: GER's plan sent hire_advisor GER_viktor_schutze about 50 times in 1941 while its high_command
+# slot held 3 of 3, and each refusal read "political power, or the order's own condition". The
+# politics screen shows a full slot at a glance; these give the LLM the same: the seats each slot
+# has, who holds them, and the refusal of a hire into a full slot, named as such.
+
+#: The start of a full-slot refusal (:func:`full_slot_refusal`); :func:`seat_of` reads it back.
+SLOT_FULL = "the {slot} slot is full"
+_SLOT_FULL_RE = re.compile(r"\bthe (\w+) slot is full\b")
+
+
+def seats(index, tag: str) -> dict[str, dict]:
+    """Advisor slot -> ``{"taken", "of", "free", "held_by"}`` from the live pick probe (an advisor
+    the probe reads as held, state 2: hired, #1238) and the slot's ``character_slot`` count
+    (policy_effects.slot_capacity). {} before the probe's first run."""
+    from .policy_effects import slot_capacity
+
+    probe = probe_for(tag)
+    if index is None or not probe.runs:
+        return {}
+    capacity = SC.cached(index, "slot_capacity", slot_capacity)
+    known = catalog_by_id(index)
+    out: dict[str, dict] = {}
+    for pick in known.values():
+        if pick.kind == "a" and pick.group in capacity:
+            out.setdefault(pick.group, {"taken": 0, "of": capacity[pick.group], "held_by": []})
+    for (kind, ident), state in sorted(probe.state.items()):
+        pick = known.get((kind, ident))
+        if kind != "a" or state != 2 or pick is None or pick.group not in out:
+            continue
+        who = pick.character or ident
+        out[pick.group]["taken"] += 1
+        out[pick.group]["held_by"].append(SC.clean(SC.name_of(index, who, who)))
+    for row in out.values():
+        row["free"] = max(0, row["of"] - row["taken"])
+    return out
+
+
+def seats_line(index, tag: str) -> dict[str, str]:
+    """The view's ``seats``: one short line per slot, so it reads like the screen at a glance."""
+    lines = {}
+    for slot, row in sorted(seats(index, tag).items()):
+        who = f": {', '.join(row['held_by'])}" if row["held_by"] else ""
+        lines[slot] = f"{row['taken']} of {row['of']} taken, {row['free']} free{who}"
+    return lines
+
+
+def seat_free(tag: str, slot: str) -> bool | None:
+    """Whether ``slot`` has a free seat now; None when the probe has not run or the slot is
+    unknown."""
+    row = seats(_index(), tag).get(slot)
+    return None if row is None else row["free"] > 0
+
+
+def full_slot_refusal(tag: str, args: dict) -> str | None:
+    """Why the game refused ``hire_advisor`` ``args`` when the role's slot is full on the probe:
+    the slot, its seats and who holds them. None when the slot has a free seat or is unknown
+    (the guard then said no for another reason)."""
+    try:
+        from .politics_live import _role_token
+
+        token = _role_token(tag, args)
+    except Exception:  # noqa: BLE001 - not a known role: the generic reason stands
+        return None
+    index = _index()
+    pick = catalog_by_id(index).get(("a", token))
+    row = seats(index, tag).get(pick.group) if pick is not None else None
+    if row is None or row["free"] > 0:
+        return None
+    return (f"{SLOT_FULL.format(slot=pick.group)}: {row['taken']} of {row['of']} seats taken, by "
+            f"{', '.join(row['held_by']) or 'advisors the screen shows'}. Fire one of them "
+            "(fire_advisor) or hire for another slot; a rule's hire waits until a seat frees up")
+
+
+def seat_of(why: str) -> str | None:
+    """The slot a full-slot refusal names, or None."""
+    found = _SLOT_FULL_RE.search(str(why or ""))
+    return found.group(1) if found else None
+
+
 # --- the view ---------------------------------------------------------------------------------------
 
 
@@ -572,6 +768,10 @@ def view(index, me: str, ident: str | None) -> dict:
     _advisor_traits(index, groups)
     _office_checks(index, me, groups, probe)
     out: dict = {"view": "picks", "country": me, "live_as_of": probe.date, "funds": probe.funds}
+    # #1261: near the top, so a cut-off view still shows which advisor slots are full
+    taken = seats_line(index, me)
+    if taken:
+        out["seats"] = taken
     if ident:
         key = ident.strip().lower()
         picked = {k: v for k, v in groups.items() if k == key.rstrip("s")}

@@ -146,11 +146,18 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: "you also queue buildings in named states and provinces"},
        {STEER: ("construction_target", "construction_level_target"),
         DECIDE: ("queue_construction", "queue_province_building")}),
-    _D("templates", "division templates", (AI, STEER, DECIDE), {
+    _D("templates", "division templates", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI designs and picks division templates",
         STEER: "you weigh which kinds of division it builds (steer_army)",
-        DECIDE: "you design and edit templates yourself"},
-       {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
+        DECIDE: "you design and edit templates in the plan written before launch; no order "
+                "changes a template in a running game yet, where the game's AI does it",
+        COMMAND: "you make, copy, change and rename division templates in the running game "
+                 "(set_template, the division designer's own command through the DLL, for the army "
+                 "experience it asks); the game's AI still makes templates of its own beside "
+                 "yours"},
+       {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template"),
+        COMMAND: ("set_template",)},
+       route=("templates",)),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
@@ -285,12 +292,14 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "intelligence-unproven": ("intelligence", "unproven"),
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
+    "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 #: diplomacy, projects and research are not in it; tests/test_1020_live_evidence.py fails until
 #: the live run that allows this is written down.
-UNPROVEN = ("events", "focus", "doctrines", "raids", "intelligence", "air", "navy")
+UNPROVEN = ("events", "focus", "doctrines", "raids", "intelligence", "air", "navy",
+            "templates")
 #: What ``unproven=`` still reads: a profile saved before a domain was confirmed names it, and
 #: must load (there it changes nothing).
 _UNPROVEN_WORDS = tuple(d for d, option in ROUTE_WORDS.values() if option == "unproven")
@@ -455,8 +464,11 @@ class Profile:
             return ""
         if not dll:
             return "no command DLL is loaded in this game"
-        if domain in UNPROVEN and domain not in self.unproven:
-            return "its command layout is not confirmed yet, so nothing is posted through the DLL"
+        from . import postable
+
+        # #1248: from the layouts' status and unproven=, as the route itself decides
+        if postable.domain_posts(domain, domain in self.unproven) is False:
+            return postable.GAP
         return ""
 
     def _does(self, name: str, dll: bool | None) -> str:

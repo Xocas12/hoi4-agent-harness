@@ -275,7 +275,8 @@ The engine does not cap what a line asks for at what the country has (+88 was ta
 with a handful of factories), and it takes a new line for any country index. So an over-ask goes
 on the family's first line as asked, and a new line is opened only for the country's own design,
 with the index from the install's `common/country_tags`, and only when the playset can be read
-and has no country tags of its own; the line must then be in that country's save.
+(a mod with country tags of its own: [playsets.md](playsets.md#direct-orders-in-a-mod-with-its-own-country-tags));
+the line must then be in that country's save.
 
 The lines are left alone, with the reason in the order's text, when the DLL is not in the game,
 a layout is not confirmed for the game build (`data/cmd_layouts.json`), the save cannot be read,
@@ -293,7 +294,7 @@ page names for UI-only commands.
 ### Events and diplomacy through the command route (#502)
 
 `play-ai --command-dll [PATH] --command-route events,diplomacy`. The diplomacy command
-needs no `unproven` word. TO FILL (requests, refuse and accept): the live proof ([live-order-checks.md](live-order-checks.md)). The event command is only read from
+needs no `unproven` word. Refusing and accepting were seen live on 2026-12-30 ([live-order-checks.md](live-order-checks.md)). The event command is only read from
 the 1.20.2.1 executable: its layout is `static`, so `events` is wired and posts nothing, and
 `events-unproven` posts it as read, which is what rehearsal 10 does. Every reason a route
 stays on the mod route is logged (`events GER: command route not used: ...`).

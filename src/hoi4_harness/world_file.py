@@ -416,9 +416,11 @@ def read_ledger(path: Path, me: str, order: list[str]) -> dict[str, object]:
             continue
 
         def share(key: str, entry=entry) -> float | None:
+            # The save leaves out a level of 0 (V1-B, GER's row on USA has no airforce key while
+            # the game logs air band 0): a missing key is 0, not unknown (#1209).
             try:
-                return float(entry[key]) / 100.0
-            except (KeyError, TypeError, ValueError):
+                return float(entry.get(key, 0)) / 100.0
+            except (TypeError, ValueError):
                 return None
 
         out[order[number - 1]] = W.Intel(civilian=share("civilian"), army=share("army"),

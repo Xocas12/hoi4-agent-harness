@@ -204,7 +204,8 @@ def rule_lines(rule: dict, controls: Callable[[int], bool | None] | None = None,
                             f"{orders}", 180))
     for entry in rule.get("refused") or []:
         if isinstance(entry, dict):
-            state = "HELD, not sent again" if entry.get("held") else "will be tried again"
+            state = ("HELD, not sent again" if entry.get("held") else entry["waits"]
+                     if entry.get("waits") else "will be tried again")
             lines.append(f"    refused by the game {entry.get('times', 1)}x (last {entry.get('at', '?')}; "
                          f"{state}): {order_text(entry)} -- {entry.get('why', '')}")
     return lines
@@ -223,10 +224,12 @@ def _order_key(order: dict) -> str:
                       sort_keys=True, default=str)
 
 
-def note_refused(rule: dict, order: dict, why: str, date: str | None) -> bool:
+def note_refused(rule: dict, order: dict, why: str, date: str | None, *, waits: str = "") -> bool:
     """Record in ``rule["refused"]`` that the game's guard refused ``order`` (the planning turn
     reads the rule). True when that makes REFUSALS_HELD in a row for the same reason: the order
-    is then held, taken out of ``rule["do"]``, and the entry says so and how to try again."""
+    is then held, taken out of ``rule["do"]``, and the entry says so and how to try again.
+    ``waits``: what the order waits for instead (#1261: a seat in a full slot); it stays in the
+    rule, is never held, and the entry says what it waits for."""
     key = _order_key(order)
     refused = [d for d in rule.get("refused") or [] if isinstance(d, dict)]
     entry = next((d for d in refused if _order_key(d) == key), None)
@@ -238,6 +241,10 @@ def note_refused(rule: dict, order: dict, why: str, date: str | None) -> bool:
         refused.append(entry)
     entry["times"] = int(entry.get("times") or 0) + 1
     entry["at"] = date or "?"
+    if waits:
+        entry["waits"] = waits
+        rule["refused"] = refused[-REFUSED_KEPT:]
+        return False
     held = entry["times"] >= REFUSALS_HELD
     if held:
         entry["held"] = ("not posted again; to try it again, give the order again in this or "
@@ -261,7 +268,7 @@ def clear_refused(rule: dict, order: dict) -> None:
 def held_text(rules: list) -> str:
     """The planning prompt's line for the orders held after the game refused them (#1172): an
     all-LLM game has no chat turn, so the planner must hear it itself. '' for none."""
-    held = []
+    held, waiting = [], []
     for rule in rules or []:
         if not isinstance(rule, dict):
             continue
@@ -270,8 +277,16 @@ def held_text(rules: list) -> str:
                 held.append(f"rule {rule.get('id')}: {order_text(entry)} (refused "
                             f"{entry.get('times', REFUSALS_HELD)}x, last {entry.get('at', '?')}: "
                             f"{entry.get('why', '')})")
-    if not held:
-        return ""
-    return ("\nHeld, not sent again, because the game refused them twice in a row for the same "
-            "reason (give the order again in a rule to try it once the reason no longer holds): "
-            + "; ".join(held[:REFUSED_KEPT]))
+            elif isinstance(entry, dict) and entry.get("waits"):
+                waiting.append(f"rule {rule.get('id')}: {order_text(entry)} (refused, last "
+                               f"{entry.get('at', '?')}: {entry.get('why', '')})")
+    text = ""
+    if held:
+        text += ("\nHeld, not sent again, because the game refused them twice in a row for the "
+                 "same reason (give the order again in a rule to try it once the reason no longer "
+                 "holds): " + "; ".join(held[:REFUSED_KEPT]))
+    if waiting:
+        # #1261: a hire into a full slot waits for a seat; changing the rule sends it again now
+        text += ("\nWaiting for a free seat, not sent again until one frees up or you change "
+                 "the rule: " + "; ".join(waiting[:REFUSED_KEPT]))
+    return text

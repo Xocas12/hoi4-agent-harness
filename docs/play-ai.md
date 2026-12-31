@@ -181,12 +181,16 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   answers holds nothing; any other gets a short turn of its own on a fast model (role `urgent`).
   With no `--plan-gather` the gather is 30 s. It became the default when a live run from 1939 to
   1943 passed the grader's `#644a` and `#644b` (62 minutes, 4.0% held, longest hold 17.4 s).
-- `--fresh-save off|on_demand|weekly` (#1082) is for a game a person plays. `off`, the
-  default, never asks the game for a save so that the LLM can read a fresher one. `on_demand`
-  asks for one when an LLM country is about to plan on a save more than a game week old.
-  `weekly` also asks once a game week. There is at most one such save per game week for the
-  whole game. In an unattended run it is always `on_demand`. Each save freezes the game for a
-  moment while it is written.
+- `--fresh-save off|on_demand|weekly` (#1082). `off`, the default in every game, with a person
+  playing or not, never asks the game for a save so that the LLM can read a fresher one.
+  `on_demand` asks for one when an LLM country is about to plan on a save more than a game week
+  old. `weekly` also asks once a game week. There is at most one such save per game week for
+  the whole session, whichever country asks, and none while a save a week old or newer is on
+  disk. Each save freezes the game for a moment while it is written, and every LLM country
+  then reads it in full, the largest slowdown of the V1-B game. Until #1199 an unattended run
+  was always `on_demand`, but no fresh save was ever asked for in a real game (the responder's
+  call failed every time); it stays off by default until the rig has measured the freeze and
+  the cost (P6). Each save asked for is logged (`fresh save: GER asked for a save on ...`).
 
   **What you will see in your save folder.** Every save the harness asks for (this one, the
   micro and command routes, `clock save`) is written by the game as `autosave.hoi4`. When you
