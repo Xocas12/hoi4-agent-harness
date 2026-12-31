@@ -1396,6 +1396,12 @@ def _industry_lines(pic: Picture, index) -> list[str]:
            + (f"; {gap}" if gap else "")
            + f"; lines running/requested @efficiency: {making}"
            + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else "")]
+    # #1342: the five shown are the largest, so a line the game gives nothing was never named
+    idle = [f"{p.equipment} 0/{p.requested}" for p in pic.production
+            if getattr(p, "requested", 0) and getattr(p, "active", None) == 0]
+    if idle:
+        out.append("  Lines with no factory or dockyard (they are filled from the top of the "
+                   "production screen down): " + ", ".join(idle))
     world = pic.world
     queue = list(getattr(world, "construction", None) or [])
     trade = getattr(world, "trade", None) or {}

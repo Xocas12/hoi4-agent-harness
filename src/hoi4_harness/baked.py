@@ -657,11 +657,14 @@ class Delivery:
 
                 # #673: which rules the guard checks, so the model can tell which one failed
                 why = guarantee_refused()
-            if result.ok == 2 and name == "hire_advisor":
-                from .picks import full_slot_refusal
+            named = None
+            if result.ok == 2 and name in ("change_law", "hire_advisor"):
+                from .picks import pick_refusal
 
-                # #1261: a full slot is named, with its seats and who holds them
-                why = full_slot_refusal(self.tag, args) or why
+                # #1341, #1261: already held, the price against what was held, what a greyed
+                # one needs, or the full slot with who holds it
+                named = pick_refusal(self.tag, name, args)
+                why = named or why
             if result.ok == 2 and name in MIO_TRAIT_ORDERS:
                 from .mio import trait_refusal
 
@@ -671,6 +674,8 @@ class Delivery:
                           "exclusive with it is taken, or its own conditions do not hold (view mio "
                           "id=<MIO> lists them)")
             out = self._plan(name, why)
+            if named:
+                out = replace(out, text=f"{name} not done, the game refused it: {why}")
             if result.ok == 2:
                 out = replace(out, guard=True)
             return out, why, True
