@@ -46,10 +46,9 @@ import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
 from pathlib import Path
 
-from . import cmdchannel
+from . import cmdchannel, game_calendar
 from . import industry_save as save
 from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route, whole
 from .prodcmd import NotNow
@@ -579,24 +578,21 @@ def plan_dismantle(state: ProjectState, facility, abort: bool = False) -> list[t
     return [(DISMANTLE, _at(program))]
 
 
-def _day(text) -> date | None:
-    """A game date (``1942.7.21.4`` or ``1942-07-21``) as a day; None when there is none."""
-    got = re.findall(r"\d+", str(text or ""))[:3]
-    try:
-        return date(*map(int, got)) if len(got) == 3 else None
-    except ValueError:
-        return None
+def _day(text) -> int | None:
+    """The day number of a game date (``1942.7.21.4`` or ``1942-07-21``); None when there is none."""
+    found = game_calendar.parse(str(text or ""))
+    return game_calendar.ymd_number(*found) if found else None
 
 
-def _shown(day: date | None) -> str:
-    return f"{day.year}.{day.month}.{day.day}" if day else "?"
+def _shown(day: int | None) -> str:
+    return ".".join(str(int(n)) for n in game_calendar.from_number(day).split("-")) if day else "?"
 
 
 @dataclass
 class Change:
     """A facility the LLM is changing: held from ``since`` until ``project``'s start shows."""
     province: int
-    since: date | None
+    since: int | None
     project: str | None = None
     #: a project runs there still: it is being cancelled, or its lead leaves
     busy: bool = False
@@ -607,7 +603,7 @@ class Waiting:
     """A start for a facility that is not free yet."""
     order: dict
     province: int
-    after: date | None
+    after: int | None
 
 
 class ProjectRoute(_Route):
@@ -635,6 +631,10 @@ class ProjectRoute(_Route):
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
+
+    def offers(self, kind: str) -> bool:
+        """An order is offered when every command it may need can be posted (#1248)."""
+        return self.usable() and all(self._usable(c) for c in ORDERS.get(kind, ()))
 
     def _refuse(self, name: str, ident: str, why: str, **kw):
         from .baked import Delivered
@@ -771,16 +771,16 @@ class ProjectRoute(_Route):
                    prices=self.prices)
         return soon
 
-    def _wait(self, order: dict, ident: str, program: Program, today: date | None):
+    def _wait(self, order: dict, ident: str, program: Program, today: int | None):
         from .baked import Delivered
 
         old = self.waiting
         change = self.changes.get(program.province)
         if old is not None and old.province == program.province and old.order == order:
-            after = today + timedelta(days=1) if today else None       # asked for, still not free
+            after = today + 1 if today else None       # asked for, still not free
         else:
             since = change.since if change else today
-            after = since + timedelta(days=FREE_DAYS) if since else None
+            after = since + FREE_DAYS if since else None
         self.waiting = Waiting(order, program.province, after)
         self.changes.setdefault(program.province, Change(program.province, today, busy=True))
         self._log(f"projects {self.tag}: {ident} waits for the facility in province {program.province}")
@@ -809,7 +809,7 @@ class ProjectRoute(_Route):
             self._log(f"projects {self.tag}: the game's AI is held off the facilities")
         self.held, self._said_unheld = True, False
         until = [c.since for c in self.changes.values() if c.since]
-        last = _shown(max(until) + timedelta(days=HOLD_MAX_DAYS)) if until else "30 days from now"
+        last = _shown(max(until) + HOLD_MAX_DAYS) if until else "30 days from now"
         return ("the game's AI assigns no scientist and starts no project of yours until your start shows "
                 f"in a save, at the latest until {last}")
 
@@ -847,9 +847,9 @@ class ProjectRoute(_Route):
             for c in list(self.changes.values()):
                 if now is None or c.since is None:
                     c.since = c.since or now
-                elif (c.since - now).days > 5:              # the log's date lags a little
+                elif c.since - now > 5:                     # the log's date lags a little
                     self._end(c, "an earlier save was loaded")
-                elif (now - c.since).days >= HOLD_MAX_DAYS:
+                elif now - c.since >= HOLD_MAX_DAYS:
                     self._end(c, f"no start of yours shows after {HOLD_MAX_DAYS} days")
             wait = self.waiting
             if wait is not None and now is not None and (wait.after is None or now >= wait.after):
@@ -881,7 +881,7 @@ class ProjectRoute(_Route):
         self._looked = stamp
         return text
 
-    def _look(self, text: str | None) -> date | None:
+    def _look(self, text: str | None) -> int | None:
         """End the changes whose start a save shows; its date."""
         from .tech_view import save_date
 
@@ -899,7 +899,7 @@ class ProjectRoute(_Route):
             elif c.busy and program.project is None:
                 c.busy = False
                 if self.waiting is None:
-                    last = _shown(c.since + timedelta(days=HOLD_MAX_DAYS)) if c.since else "30 days on"
+                    last = _shown(c.since + HOLD_MAX_DAYS) if c.since else "30 days on"
                     self.notes.append(f"special projects: the facility in province {c.province} is free: "
                                       "give start_special_project, the game's AI is held off it until "
                                       + last)

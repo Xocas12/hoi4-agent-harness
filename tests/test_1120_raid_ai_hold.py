@@ -118,7 +118,7 @@ def test_1120_the_dll_holds_one_country_and_gives_the_call_back(tmp_path):
 
 def test_1120_a_dll_from_before_refuses_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_CALL_HOLD = 4096" in src and "#define KNOWN_FLAGS 0x1fffu" in src
+    assert "FLAG_CALL_HOLD = 4096" in src and "#define KNOWN_FLAGS 0x7fffu" in src
     assert 'llmb_log("llmb_cmd raid ai hold (pid %lu)"' in src
 
 

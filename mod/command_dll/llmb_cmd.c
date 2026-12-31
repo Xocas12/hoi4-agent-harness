@@ -154,7 +154,11 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        /* no command: hold some of the game's AI modules for one country, for a while (#1074) */
        FLAG_HOLD = 2048,
        /* no command: one country's raid AI stands still while the LLM runs its raids (#1120) */
-       FLAG_CALL_HOLD = 4096 };
+       FLAG_CALL_HOLD = 4096,
+       /* no command: read one raid's odds from the game, as the raids screen shows them (#1247) */
+       FLAG_ODDS = 8192,
+       /* no command: read whether a raid or a plan is in reach, from the game (#1256) */
+       FLAG_REACH = 16384 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -164,7 +168,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x1fffu
+#define KNOWN_FLAGS 0x7fffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -183,11 +187,43 @@ typedef struct {
 } recipe3_t;
 _Static_assert(sizeof(recipe2_t) == 128, "recipe2_t must match cmdchannel._RECIPE (128 bytes)");
 _Static_assert(sizeof(recipe3_t) == 256, "recipe3_t must match cmdchannel._RECIPE3 (256 bytes)");
+
+/* v5 (#1233): a whole division template, for the designer's two save commands. Its own message:
+ * a design does not fit a recipe. cmdchannel.TemplateRecipe writes it; build_template reads it.
+ * The functions it names are called only when their first bytes are the ones the layout carries. */
+#define RECIPE5_MAGIC 0x354d4c4cu   /* "LLM5" */
+enum { TPL_EDIT = 1 };              /* flags: change the base; else a new template */
+enum { TF_COPY = 0, TF_NEW, TF_SET_LINE, TF_SET_SUPPORT, TF_SET_REGIMENTAL, TF_RECOMPUTE,
+       TF_MODIFIABLE, TF_UNIT_FIND, TF_SYMBOL, TF_ASSIGN, TF_COST, TF_AI_COST, TF_COUNTRY,
+       TF_EXPERIENCE, TF_CTOR, TF_COUNT };
+#define TPL_SIG 8
+#define TPL_CELLS 160
+#define TPL_NAMES 40
+#define TPL_TEXT 1024
+#define TPL_NAME 64
+typedef struct { uint32_t rva; uint8_t sig[TPL_SIG]; } tpl_fn_t;
+/* grid 0 the regiments, 1 the support companies, 2 the regimental support; was and now: 0 an
+ * empty cell, else a name's place in the list, from 1 */
+typedef struct { uint8_t grid, x, y, was, now; } tpl_cell_t;
+typedef struct {
+    uint32_t magic, seq, flags, size;
+    int32_t country;
+    uint32_t command_vtable, data_vtable, unit_table;
+    uint64_t base;                  /* the template's {type, id}; 0: a design from nothing */
+    tpl_fn_t fn[TF_COUNT];
+    uint16_t cells, names;
+    uint32_t text_len;
+    char was_name[TPL_NAME], now_name[TPL_NAME];
+    tpl_cell_t cell[TPL_CELLS];
+    char text[TPL_TEXT];            /* the unit types' names, each NUL-terminated */
+} template_msg_t;
+_Static_assert(sizeof(template_msg_t) == 2184, "template_msg_t must match cmdchannel._RECIPE5");
 /* What post_command works on: a v3 recipe plus how much of it the sender filled. */
 typedef struct {
     recipe3_t r;
     uint32_t max_args, blob_len;    /* 4 and 64 for a v2 message, 12 and 120 for v3 */
-    uint32_t wire;                  /* 2, 3 or 4; 0: a message of no known form */
+    uint32_t wire;                  /* 2, 3 or 4; 0: a message of no known form; 5: a template,
+                                     * which waits in g_tq (its own ring), only its seq is here */
 } cmd_t;
 
 /* A pipe message as a cmd_t. A length or magic that is neither form gives wire 0, which
@@ -207,6 +243,10 @@ static void decode(const uint8_t *buf, DWORD got, cmd_t *c) {
         memcpy(&c->r, buf, sizeof c->r);
         c->max_args = MAX_ARGS; c->blob_len = MAX_BLOB;
         c->wire = c->r.magic == RECIPE4_MAGIC ? 4 : 3;
+    } else if (got == sizeof(template_msg_t)
+               && ((const template_msg_t *)buf)->magic == RECIPE5_MAGIC) {
+        c->r.magic = RECIPE5_MAGIC; c->r.seq = ((const template_msg_t *)buf)->seq;
+        c->wire = 5;
     } else if (got >= 8) {
         memcpy(&c->r, buf, 8);      /* magic and seq, for the refusal line */
     }
@@ -349,9 +389,10 @@ static int class_byte(void) {
 #endif
 }
 
-/* Validate a built command, then post it or destroy it, and write its ack. */
-static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEGER t0,
-                           LARGE_INTEGER f, int paused, int speed) {
+/* Validate a built command, then post it or destroy it, and write its ack. Whether the session
+ * took it. */
+static int check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTEGER t0,
+                           LARGE_INTEGER f, int paused, int speed, const char *extra) {
     LARGE_INTEGER t1;
     int path;
     /* The command's own validity check; no means the engine refused. */
@@ -359,16 +400,17 @@ static void check_and_post(const recipe3_t *r, void *obj, void *sink, LARGE_INTE
         (*(dtor_t **)obj)[0](obj, 1);
         QueryPerformanceCounter(&t1);
         llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=0|guard=1|check=%s|lax=%d|us=%lld|paused=%d"
-             "|speed=%d", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
-             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
-        return;
+             "|speed=%d%s", r->seq, r->ctor_rva, CHECK_NAME[path], class_byte(),
+             (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra);
+        return 0;
     }
     /* The session owns the command from here: it frees a dropped one itself. */
     uint8_t ok = ((session_post_t)RVA(LLMB_SESSION_POST_RVA))(sink, obj, (uint8_t)(r->flags & FLAG_FORCED));
     QueryPerformanceCounter(&t1);
     llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x%x|posted=%u|guard=0|check=%s|lax=%d|us=%lld|paused=%d"
-         "|speed=%d", r->seq, r->ctor_rva, ok, CHECK_NAME[path], class_byte(),
-         (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed);
+         "|speed=%d%s", r->seq, r->ctor_rva, ok, CHECK_NAME[path], class_byte(),
+         (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused, speed, extra);
+    return ok;
 }
 
 typedef void *(*ctor_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -434,6 +476,8 @@ static void *build_event(const cmd_t *c, const char **why) {
  *   arg0 the action's constructor (RVA)   arg1 the action's size   arg2 the actor's tag index
  *   arg3 the target's   arg4/arg5 the two pointers of the "when" the screen passes (RVAs)
  *   arg6 where the game state keeps today's date
+ *   arg7 (#1246, only for a class that takes it) the action's own id, its constructor's fifth
+ *        argument, never 0: without it the seven-argument form passes 0 there, as it always has
  * NULL with *why set. */
 /* The action constructor's by-reference arguments, kept together in one game-heap block. */
 typedef struct {
@@ -444,13 +488,16 @@ _Static_assert(sizeof(action_args_t) == 32, "the action's argument block is 32 b
 
 static void *build_action(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
-    if (c->wire != 4 || r->argc != 7) { *why = "an action recipe has seven arguments"; return NULL; }
-    for (int i = 0; i < 7; i++)
+    if (c->wire != 4 || (r->argc != 7 && r->argc != 8)) {
+        *why = "an action recipe has seven or eight arguments"; return NULL;
+    }
+    for (uint32_t i = 0; i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) { *why = "an action recipe has plain arguments"; return NULL; }
     if (!in_text(r->arg[0]) || r->arg[1] < 0x28 || r->arg[1] > 0x1000 || r->arg[2] == 0
         || r->arg[2] > 0x7fffffff || r->arg[3] == 0 || r->arg[3] > 0x7fffffff
         || r->arg[2] == r->arg[3] || r->arg[4] == 0 || r->arg[4] > 0xffffffffu || r->arg[5] == 0
-        || r->arg[5] > 0xffffffffu || r->arg[6] > 0x10000) {
+        || r->arg[5] > 0xffffffffu || r->arg[6] > 0x10000
+        || (r->argc == 8 && (r->arg[7] == 0 || r->arg[7] > 0x7fffffff))) {
         *why = "bad action recipe"; return NULL;
     }
     char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
@@ -476,7 +523,8 @@ static void *build_action(const cmd_t *c, const char **why) {
     a->actor = (int32_t)r->arg[2]; a->target = (int32_t)r->arg[3];
     memset(action, 0, r->arg[1]);
     ((ctor_t)RVA(r->arg[0]))(action, (uint64_t)(uintptr_t)&a->actor, (uint64_t)(uintptr_t)&a->target,
-                             (uint64_t)(uintptr_t)&a->when, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                             (uint64_t)(uintptr_t)&a->when, r->argc == 8 ? r->arg[7] : 0,
+                             0, 0, 0, 0, 0, 0, 0, 0);
     memset(obj, 0, r->size);
     ((ctor_t)RVA(r->ctor_rva))(obj, (uint64_t)(uintptr_t)action, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     return obj;
@@ -653,19 +701,21 @@ static void *province_of(char *game, uint32_t slot, uint32_t id) {
     return ((getter_t)vt[slot])(self, id);
 }
 
-static void *build_raid(const cmd_t *c, const char **why) {
+/* The raid type, target, source and unit a raid recipe names, found in the game (#1022). Shared
+ * by build_raid and the reach query's plan mode (#1256), which builds no command. 0 and *why on
+ * any refusal. */
+static int raid_parts(const cmd_t *c, const char **why, raid_target_t *target_out,
+                      raid_source_t *source_out, raid_unit_t *unit_out, void **rtype_out) {
     typedef uint32_t *(*symfind_t)(uint32_t *out, const char *name, uint32_t fallback);
     typedef void *(*lookup_t)(void *table, uint32_t sym);
     typedef void *(*init_t)(building_desc_t *d);
     typedef void *(*resolve_t)(building_desc_t *d);
-    typedef void *(*raid_ctor_t)(void *, int32_t *, void *, raid_target_t *, raid_source_t *,
-                                 raid_unit_t *, int32_t, uint8_t);
     const recipe3_t *r = &c->r;
-    if (c->wire != 4 || r->argc != 12) { *why = "a raid recipe has twelve arguments"; return NULL; }
+    if (c->wire != 4 || r->argc != 12) { *why = "a raid recipe has twelve arguments"; return 0; }
     for (int i = 0; i < 12; i++)
-        if (r->kind[i] != ARG_IMM) { *why = "a raid recipe has plain arguments"; return NULL; }
+        if (r->kind[i] != ARG_IMM) { *why = "a raid recipe has plain arguments"; return 0; }
     const uint32_t tkind = r->arg[1] & 0xff, skind = (r->arg[1] >> 8) & 0xff;
-    const uint32_t risk = (r->arg[1] >> 16) & 0xff, autol = (r->arg[1] >> 24) & 0xff;
+    const uint32_t autol = (r->arg[1] >> 24) & 0xff;
     const uint32_t stag = (uint32_t)(r->arg[1] >> 32);
     const uint64_t symfind = r->arg[8] & 0xffffffffu, table = r->arg[8] >> 32;
     const uint64_t lookup = r->arg[9] & 0xffffffffu, init = r->arg[9] >> 32;
@@ -678,47 +728,47 @@ static void *build_raid(const cmd_t *c, const char **why) {
         || !in_text(symfind) || !in_text(lookup) || !in_text(init) || !in_text(resolve)
         || in_text(table) || table < 0x1000 || table + 8 > g_image_size
         || arr < 0x28 || arr > 0x4000 || cnt < 0x28 || cnt > 0x4000) {
-        *why = "bad raid recipe"; return NULL;
+        *why = "bad raid recipe"; return 0;
     }
     /* the names: the raid type, then the two templates, each ended inside the blob */
     const char *names[3]; size_t at = 0;
     for (int i = 0; i < 3; i++) {
         const void *nul = at < c->blob_len ? memchr(r->blob + at, 0, c->blob_len - at) : NULL;
-        if (!nul) { *why = "a raid recipe carries three names"; return NULL; }
+        if (!nul) { *why = "a raid recipe carries three names"; return 0; }
         names[i] = (const char *)r->blob + at;
         at = (size_t)((const char *)nul - (const char *)r->blob) + 1;
     }
-    if (!*names[0]) { *why = "a raid recipe names its raid type"; return NULL; }
+    if (!*names[0]) { *why = "a raid recipe names its raid type"; return 0; }
     if ((tkind == 2) != (*names[1] != 0) || (skind == 5) != (*names[2] != 0)) {
-        *why = "a building target or source, and only that, names its template"; return NULL;
+        *why = "a building target or source, and only that, names its template"; return 0;
     }
     if ((skind == 3 || skind == 4) ? !r->arg[4] : !r->arg[3]) {
-        *why = "the raid source has no province or ship"; return NULL;
+        *why = "the raid source has no province or ship"; return 0;
     }
-    if (tkind == 3 && !r->arg[7]) { *why = "a leader target has no leader"; return NULL; }
-    if (r->arg[5] && r->arg[6]) { *why = "a raid takes one unit"; return NULL; }
-    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    if (tkind == 3 && !r->arg[7]) { *why = "a leader target has no leader"; return 0; }
+    if (r->arg[5] && r->arg[6]) { *why = "a raid takes one unit"; return 0; }
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return 0; }
     char *game = *(char **)RVA(LLMB_GAME_GLOBAL_RVA);
-    if (!game) { *why = "no game yet"; return NULL; }
+    if (!game) { *why = "no game yet"; return 0; }
     void *types = *(void **)RVA(table);
-    if (!types) { *why = "no raid types yet"; return NULL; }
+    if (!types) { *why = "no raid types yet"; return 0; }
     uint32_t sym = NO_SYMBOL;
     ((symfind_t)RVA(symfind))(&sym, names[0], NO_SYMBOL);
     void *rtype = sym == NO_SYMBOL ? NULL : ((lookup_t)RVA(lookup))(types, sym);
-    if (!rtype) { *why = "the raid type finds nothing in the game"; return NULL; }
+    if (!rtype) { *why = "the raid type finds nothing in the game"; return 0; }
 
     raid_target_t target; memset(&target, 0, sizeof target);
     const uint32_t tid = (uint32_t)r->arg[2];
     if (tkind == 0 || tkind == 3) {
         void *p = province_of(game, tslot, tid);
-        if (!p) { *why = "the target province finds nothing in the game"; return NULL; }
+        if (!p) { *why = "the target province finds nothing in the game"; return 0; }
         if (tkind == 0) target.province = p;
         else { target.leader_province = p; target.leader = r->arg[7]; }
     } else if (tkind == 1) {
         int32_t count; memcpy(&count, game + cnt, sizeof count);
         void **states = *(void ***)(game + arr);
         if (!states || (int32_t)tid >= count || !states[tid]) {
-            *why = "the target state finds nothing in the game"; return NULL;
+            *why = "the target state finds nothing in the game"; return 0;
         }
         target.state = states[tid];
     } else {
@@ -726,10 +776,10 @@ static void *build_raid(const cmd_t *c, const char **why) {
         ((init_t)RVA(init))(&d);
         uint32_t tsym = NO_SYMBOL;
         ((symfind_t)RVA(symfind))(&tsym, names[1], NO_SYMBOL);
-        if (tsym == NO_SYMBOL) { *why = "the target building finds nothing in the game"; return NULL; }
+        if (tsym == NO_SYMBOL) { *why = "the target building finds nothing in the game"; return 0; }
         d.location = (int32_t)tid; d.template_sym = tsym;
         target.building = ((resolve_t)RVA(resolve))(&d);
-        if (!target.building) { *why = "the target building finds nothing in the game"; return NULL; }
+        if (!target.building) { *why = "the target building finds nothing in the game"; return 0; }
     }
 
     raid_source_t source; memset(&source, 0, sizeof source);
@@ -740,14 +790,25 @@ static void *build_raid(const cmd_t *c, const char **why) {
     } else if (skind == 5) {
         uint32_t ssym = NO_SYMBOL;
         ((symfind_t)RVA(symfind))(&ssym, names[2], NO_SYMBOL);
-        if (ssym == NO_SYMBOL) { *why = "the source building finds nothing in the game"; return NULL; }
+        if (ssym == NO_SYMBOL) { *why = "the source building finds nothing in the game"; return 0; }
         source.building.location = (int32_t)r->arg[3]; source.building.template_sym = ssym;
         source.building.tag = (int32_t)stag;
     } else {
         source.province = province_of(game, sslot, (uint32_t)r->arg[3]);
-        if (!source.province) { *why = "the source province finds nothing in the game"; return NULL; }
+        if (!source.province) { *why = "the source province finds nothing in the game"; return 0; }
     }
-    raid_unit_t unit = {r->arg[5], r->arg[6]};
+    unit_out->army = r->arg[5]; unit_out->air_wing = r->arg[6];
+    *target_out = target; *source_out = source; *rtype_out = rtype;
+    return 1;
+}
+
+static void *build_raid(const cmd_t *c, const char **why) {
+    typedef void *(*raid_ctor_t)(void *, int32_t *, void *, raid_target_t *, raid_source_t *,
+                                 raid_unit_t *, int32_t, uint8_t);
+    const recipe3_t *r = &c->r;
+    raid_target_t target; raid_source_t source; raid_unit_t unit; void *rtype = NULL;
+    if (!raid_parts(c, why, &target, &source, &unit, &rtype)) return NULL;
+    const uint32_t risk = (r->arg[1] >> 16) & 0xff, autol = (r->arg[1] >> 24) & 0xff;
     void *obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(r->size);
     if (!obj) { *why = "operator_new null"; return NULL; }
     /* #709: the country goes by reference; the constructor copies it (1bccc2e: mov eax, [rdx]),
@@ -1040,21 +1101,43 @@ static int call_any_held(const call_t *h, LONG64 now) {
  * may take a lock (a stopped thread may hold it): system calls only. */
 #define CALL_THREADS 1024
 static HANDLE g_stopped[CALL_THREADS];
-static int call_stop_threads(void) {
-    int n = 0;
-    const DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return -1;
-    THREADENTRY32 e; e.dwSize = sizeof e;
-    int full = 0;
-    if (Thread32First(snap, &e)) do {
-        if (e.th32OwnerProcessID != pid || e.th32ThreadID == me) continue;
-        if (n == CALL_THREADS) { full = 1; break; }
-        HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, e.th32ThreadID);
-        if (t) g_stopped[n++] = t;
-    } while (Thread32Next(snap, &e));
-    CloseHandle(snap);
+/* Handles to every other thread, in g_stopped; how many, or -1. ntdll walks this process's threads
+ * alone; the documented snapshot lists the whole machine's (some 150 ms on a busy one, on the
+ * game's main thread), so it is only the fallback. */
+typedef LONG (NTAPI *next_thread_t)(HANDLE process, HANDLE thread, ACCESS_MASK access, ULONG attributes,
+                                    ULONG flags, HANDLE *next);
+static int call_threads(void) {
+    const DWORD access = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, me = GetCurrentThreadId();
+    int n = 0, full = 0;
+    next_thread_t next = (next_thread_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtGetNextThread");
+    if (next) {
+        HANDLE at = NULL, t = NULL;
+        while (next(GetCurrentProcess(), at, access | THREAD_QUERY_LIMITED_INFORMATION, 0, 0, &t) >= 0) {
+            if (at && GetThreadId(at) == me) CloseHandle(at);       /* ours only served the walk */
+            at = t;
+            if (GetThreadId(t) == me) continue;
+            if (n == CALL_THREADS) { full = 1; CloseHandle(t); break; }
+            g_stopped[n++] = t;
+        }
+        if (at && !full && GetThreadId(at) == me) CloseHandle(at);
+    } else {
+        const DWORD pid = GetCurrentProcessId();
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) return -1;
+        THREADENTRY32 e; e.dwSize = sizeof e;
+        if (Thread32First(snap, &e)) do {
+            if (e.th32OwnerProcessID != pid || e.th32ThreadID == me) continue;
+            if (n == CALL_THREADS) { full = 1; break; }
+            HANDLE t = OpenThread(access, FALSE, e.th32ThreadID);
+            if (t) g_stopped[n++] = t;
+        } while (Thread32Next(snap, &e));
+        CloseHandle(snap);
+    }
     if (full) { while (n) CloseHandle(g_stopped[--n]); return -1; }
+    return n;
+}
+static int call_stop_threads(void) {
+    const int n = call_threads();
     for (int i = 0; i < n; i++) {
         if (SuspendThread(g_stopped[i]) == (DWORD)-1) { CloseHandle(g_stopped[i]); g_stopped[i] = NULL; continue; }
         CONTEXT at; at.ContextFlags = CONTEXT_CONTROL;
@@ -1200,6 +1283,184 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
              h->skipped[tag], CHECK_NAME[check_path()], class_byte(), paused, speed);
 }
 
+/* FLAG_ODDS (#1247): one raid's odds, read with the game's own functions, the ones its outcome
+ * roll (0x1076220) combines: the success factors, the risk dial's modifier, the disaster share
+ * and the critical share. Nothing is posted and nothing is written. Every function's first bytes
+ * must be the recipe's, the handle must be a raid (the command checks' own test), and only on the
+ * game's main thread. args: raid id, handle type, israid|resolve<<32, success|disaster<<32,
+ * critical|risk<<32, type_off|factors_off<<16|risk_off<<32|phase_off<<48; blob: the six
+ * functions' first 8 bytes in that order. */
+#define ODDS_FNS 6
+typedef uint8_t (*odds_israid_t)(const uint32_t *handle);
+typedef void *(*odds_resolve_t)(const uint32_t *handle);
+typedef int64_t *(*odds_factor_t)(void *factors, int64_t *out, void *raid);
+typedef int64_t *(*odds_risk_t)(int64_t *out, int32_t risk);
+
+static void raid_odds(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    uint32_t fn[ODDS_FNS] = {0};
+    if (r->flags != FLAG_ODDS || c->wire != 4 || r->argc != 6 || !r->arg[0]
+        || r->arg[0] > 0xffffffffu || r->arg[1] > 0xffffu)
+        why = "bad odds recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad odds recipe";
+    for (int i = 0; !why && i < ODDS_FNS; i++) {
+        fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi)
+            why = "an odds function is not in the game's code";
+    }
+    const uint64_t offs = r->arg[5];
+    const uint32_t type_off = (uint32_t)(offs & 0xffff), factors_off = (uint32_t)((offs >> 16) & 0xffff),
+                   risk_off = (uint32_t)((offs >> 32) & 0xffff), phase_off = (uint32_t)(offs >> 48);
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = 0; !why && i < ODDS_FNS; i++)
+        if (memcmp(RVA(fn[i]), r->blob + i * CALL_SIG, CALL_SIG) != 0)
+            why = "an odds function's first bytes are not the recipe's (another game build?)";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    char *raid = NULL;
+    if (((odds_israid_t)RVA(fn[0]))(handle)) raid = (char *)((odds_resolve_t)RVA(fn[1]))(handle);
+    char *type = raid ? *(char **)(raid + type_off) : NULL;
+    if (!raid || !type) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq,
+                 handle[0]);
+        return;
+    }
+    int64_t f = 0, d = 0, cr = 0, rk = 0;
+    ((odds_factor_t)RVA(fn[2]))(type + factors_off, &f, raid);
+    ((odds_factor_t)RVA(fn[3]))(type + factors_off, &d, raid);
+    ((odds_factor_t)RVA(fn[4]))(type + factors_off, &cr, raid);
+    int32_t risk, phase;
+    memcpy(&risk, raid + risk_off, 4);
+    memcpy(&phase, raid + phase_off, 4);
+    ((odds_risk_t)RVA(fn[5]))(&rk, risk);
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|odds=1|raid=%u|phase=%d|level=%d"
+             "|factors=%lld|risk=%lld|disaster=%lld|critical=%lld|check=%s|lax=%d|us=0|paused=%d"
+             "|speed=%d", r->seq, handle[0], phase, risk, (long long)f, (long long)rk,
+             (long long)d, (long long)cr, CHECK_NAME[check_path()], class_byte(), paused, speed);
+}
+
+/* FLAG_REACH (#1256): can a raid's unit reach its target from its source, read with the game's own
+ * functions, the pieces of its reach test 0x1635340: the path length (0x1635450), the type's
+ * max_distance (a flag and a value on the type) and the unit's range (0x150a2d0, the unit's range
+ * times 1 + the type's range_factor). The test's first step, unlimited_ai_range for an AI country,
+ * is left out on purpose: an LLM country is an AI one to the engine, and a person gets no such
+ * reach. Nothing is posted and nothing is written; one raid or one plan per call.
+ * Two modes:
+ *   a raid: flags FLAG_REACH; args raid id, handle type, israid|resolve<<32, path|range<<32,
+ *     country (low half), src_off|tgt_off<<16|unit_off<<32|type_off<<48,
+ *     maxflag_off|maxval_off<<16|owner_off<<32|owner_tag_off<<48;
+ *     blob: the first 8 bytes of israid, resolve, path, range, country.
+ *   a plan: flags FLAG_REACH|FLAG_RAID; the raid recipe's twelve arguments and three names (the
+ *     raid it would build, raid_parts finds the same objects), the names inside REACH_TAIL bytes,
+ *     then from REACH_TAIL: path, range and country RVAs (4 bytes each), maxflag_off and
+ *     maxval_off (2 each), then the three functions' first 8 bytes.
+ * A naval base or building source is measured by the engine's pathfinder (0xefdb70, 0xefdbb0):
+ * not called here, the answer says unchecked=pathfinder. */
+#define REACH_TAIL 72
+typedef void *(*reach_path_t)(void *source, int64_t *out, void *target);
+typedef void *(*reach_range_t)(void *unit, int64_t *out, void *country, void *type);
+typedef void *(*reach_country_t)(const int32_t *tag);
+enum { REACH_ISRAID, REACH_RESOLVE, REACH_PATH, REACH_RANGE, REACH_COUNTRY, REACH_FNS };
+
+static void reach_answer(const recipe3_t *r, const char *what, uint32_t id, const raid_source_t *src,
+                         void *target, void *unit, char *type, void *country, const uint32_t *fn,
+                         uint32_t maxflag_off, uint32_t maxval_off, int paused, int speed) {
+    if (src->type == 2 || src->type == 5) {
+        llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|reach=1|%s=%u|source=%d"
+                 "|unchecked=pathfinder|check=%s|lax=%d|us=0|paused=%d|speed=%d", r->seq, what, id,
+                 src->type, CHECK_NAME[check_path()], class_byte(), paused, speed);
+        return;
+    }
+    int64_t path[2] = {0, 0}, range[2] = {0, 0}, maxval = 0;
+    ((reach_path_t)RVA(fn[REACH_PATH]))((void *)src, path, target);
+    ((reach_range_t)RVA(fn[REACH_RANGE]))(unit, range, country, type);
+    const uint8_t maxset = *(const uint8_t *)(type + maxflag_off);
+    memcpy(&maxval, type + maxval_off, 8);
+    const int pathok = (uint8_t)path[1] != 0, rangeok = (uint8_t)range[1] != 0;
+    const char *verdict = !pathok ? "no_path"
+        : (maxset && path[0] > maxval) ? "max_distance"
+        : (rangeok && range[0] < path[0]) ? "range" : "in";
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|reach=1|%s=%u|source=%d|verdict=%s"
+             "|length=%lld|pathok=%d|maxset=%d|max=%lld|range=%lld|rangeok=%d|check=%s|lax=%d|us=0"
+             "|paused=%d|speed=%d", r->seq, what, id, src->type, verdict, (long long)path[0], pathok,
+             maxset, (long long)maxval, (long long)range[0], rangeok, CHECK_NAME[check_path()],
+             class_byte(), paused, speed);
+}
+
+static void raid_reach(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    const int plan = (r->flags & FLAG_RAID) != 0;
+    uint32_t fn[REACH_FNS] = {0};
+    const uint8_t *sig[REACH_FNS] = {0};
+    uint32_t maxflag_off = 0, maxval_off = 0;
+    if ((r->flags & ~(uint32_t)FLAG_RAID) != FLAG_REACH || c->wire != 4
+        || r->argc != (plan ? 12u : 7u) || c->blob_len < REACH_TAIL + 16 + 3 * CALL_SIG)
+        why = "bad reach recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad reach recipe";
+    if (!why && plan) {
+        const uint8_t *t = r->blob + REACH_TAIL;
+        for (int i = 0; i < 3; i++) memcpy(&fn[REACH_PATH + i], t + 4 * i, 4);
+        uint16_t o[2]; memcpy(o, t + 12, 4);
+        maxflag_off = o[0]; maxval_off = o[1];
+        for (int i = 0; i < 3; i++) sig[REACH_PATH + i] = t + 16 + i * CALL_SIG;
+        if (!memchr(r->blob, 0, REACH_TAIL)) why = "a reach plan's names run into its tail";
+    } else if (!why) {
+        if (!r->arg[0] || r->arg[0] > 0xffffffffu || r->arg[1] > 0xffffu) why = "bad reach recipe";
+        for (int i = 0; i < REACH_FNS; i++) {
+            fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
+            sig[i] = r->blob + i * CALL_SIG;
+        }
+        maxflag_off = (uint32_t)(r->arg[6] & 0xffff); maxval_off = (uint32_t)((r->arg[6] >> 16) & 0xffff);
+    }
+    if (!why && (maxflag_off < 0x100 || maxflag_off > 0x4000 || maxval_off < 0x100 || maxval_off > 0x4000))
+        why = "bad reach recipe";
+    for (int i = plan ? REACH_PATH : 0; !why && i < REACH_FNS; i++)
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi)
+            why = "a reach function is not in the game's code";
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = plan ? REACH_PATH : 0; !why && i < REACH_FNS; i++)
+        if (memcmp(RVA(fn[i]), sig[i], CALL_SIG) != 0)
+            why = "a reach function's first bytes are not the recipe's (another game build?)";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    if (plan) {
+        raid_target_t target; raid_source_t source; raid_unit_t unit; void *rtype = NULL;
+        if (!raid_parts(c, &why, &target, &source, &unit, &rtype)) {
+            llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return;
+        }
+        const int32_t tag = (int32_t)r->arg[0];
+        void *country = ((reach_country_t)RVA(fn[REACH_COUNTRY]))(&tag);
+        if (!country) { llmb_log("LLMB|v5|dll|refused|seq=%u|the country finds nothing in the game", r->seq); return; }
+        reach_answer(r, "plan", (uint32_t)r->arg[2], &source, &target, &unit, (char *)rtype, country,
+                     fn, maxflag_off, maxval_off, paused, speed);
+        return;
+    }
+    const uint64_t offs = r->arg[5], offs2 = r->arg[6];
+    const uint32_t src_off = (uint32_t)(offs & 0xffff), tgt_off = (uint32_t)((offs >> 16) & 0xffff),
+                   unit_off = (uint32_t)((offs >> 32) & 0xffff), type_off = (uint32_t)(offs >> 48),
+                   owner_off = (uint32_t)((offs2 >> 32) & 0xffff), owner_tag_off = (uint32_t)(offs2 >> 48);
+    const uint32_t handle[2] = {(uint32_t)r->arg[0], (uint32_t)r->arg[1]};
+    char *raid = NULL;
+    if (((odds_israid_t)RVA(fn[REACH_ISRAID]))(handle))
+        raid = (char *)((odds_resolve_t)RVA(fn[REACH_RESOLVE]))(handle);
+    char *type = raid ? *(char **)(raid + type_off) : NULL;
+    char *owner = raid ? *(char **)(raid + owner_off) : NULL;
+    if (!raid || !type || !owner) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|raid %u is not a raid in this game", r->seq, handle[0]);
+        return;
+    }
+    int32_t tag; memcpy(&tag, owner + owner_tag_off, 4);
+    void *country = ((reach_country_t)RVA(fn[REACH_COUNTRY]))(&tag);
+    if (!country) { llmb_log("LLMB|v5|dll|refused|seq=%u|the raid's country finds nothing in the game", r->seq); return; }
+    reach_answer(r, "raid", handle[0], (const raid_source_t *)(raid + src_off), raid + tgt_off,
+                 raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -1218,6 +1479,14 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_CALL_HOLD) && !(r->flags & ~KNOWN_FLAGS)) {
         hold_call(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_ODDS) && !(r->flags & ~KNOWN_FLAGS)) {
+        raid_odds(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_REACH) && !(r->flags & ~KNOWN_FLAGS)) {
+        raid_reach(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
@@ -1285,7 +1554,339 @@ static void post_command(cmd_t *c) {
         ((ctor_t)RVA(r->ctor_rva))(obj, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
                                    a[10], a[11]);
     }
-    check_and_post(r, obj, sink, t0, f, paused, speed);
+    check_and_post(r, obj, sink, t0, f, paused, speed, "");
+}
+
+/* --- division templates (#1233) ----------------------------------------------------------------- */
+/* The designer's save button (17372e0 in 1.20.2.1): from the design on the screen, a copy of the
+ * template it started from, CUpdateDivisionTemplateCommand(design, cost, &country, template) or
+ * CCreateDivisionTemplateCommand with the same arguments. Here the design is made the same way: the
+ * game copies the base into an object of ours, its own cell setters fill the grids, its own
+ * recompute runs, and the command's constructor copies the result. The base is only ever read. The
+ * command's check then compares the experience and the units, and its execution charges it.
+ *
+ * Offsets are those of the image signatures.h names. A CDivisionTemplate keeps its handle at +8
+ * and its data at +0x18; the data has the name (an MSVC std::string) at +8, three grids at +0x48,
+ * +0x68 and +0x88, the owner's tag index at +0x1d4 and "is locked" at +0x21d. A grid is its width
+ * and height (u16), then the game's array of unit types, the cell (x, y) at x * height + y; an
+ * empty cell is null or a type whose byte at +0x10 is 0. */
+enum { T_HANDLE = 8, T_DATA = 0x18, D_SIZE = 0x248, D_NAME = 8, D_GRID = 0x48, D_GRID_STEP = 0x20,
+       D_OWNER = 0x1d4, D_LOCKED = 0x21d, U_VALID = 0x10, C_TEMPLATES = 0x1b8, C_TAG = 8,
+       G_COUNTRIES = 0x310, X_ARMY = 0x10 };
+typedef struct { uint16_t w, h; uint32_t pad; const uint8_t **cell; int32_t cap, count; void *alloc; } grid_t;
+_Static_assert(sizeof(grid_t) == D_GRID_STEP, "a grid is 0x20 bytes");
+
+static const uint8_t *cell_unit(const grid_t *g, int32_t at) {
+    const uint8_t *u = at >= 0 && at < g->count ? g->cell[at] : NULL;
+    return u && u[U_VALID] ? u : NULL;
+}
+static int grid_sane(const grid_t *g) {
+    return g->w && g->h && g->w <= 64 && g->h <= 64 && g->count >= 0 && g->cap >= g->count
+        && g->count <= (int32_t)g->w * g->h && (g->cell || !g->count);
+}
+/* The data's name, or NULL when the string does not look like one. */
+static const char *data_name(const uint8_t *data, uint64_t *len) {
+    uint64_t size, cap; memcpy(&size, data + D_NAME + 0x10, 8); memcpy(&cap, data + D_NAME + 0x18, 8);
+    if (size > cap || cap < 15 || cap > 4096) return NULL;
+    *len = size;
+    return cap > 15 ? *(const char *const *)(data + D_NAME) : (const char *)(data + D_NAME);
+}
+/* Whether the grids hold exactly the cells the message lists, as they were or as they are to be. */
+static int grids_hold(const uint8_t *data, const template_msg_t *m, const uint8_t *const *unit,
+                      int now) {
+    int32_t want = 0, have = 0;
+    for (int k = 0; k < 3; k++) {
+        const grid_t *g = (const grid_t *)(data + D_GRID + k * D_GRID_STEP);
+        if (!grid_sane(g)) return 0;
+        for (int32_t i = 0; i < g->count; i++) have += cell_unit(g, i) != NULL;
+    }
+    for (uint32_t i = 0; i < m->cells; i++) {
+        const tpl_cell_t *c = &m->cell[i];
+        const uint8_t n = now ? c->now : c->was;
+        const grid_t *g = (const grid_t *)(data + D_GRID + c->grid * D_GRID_STEP);
+        if (!n) continue;
+        want++;
+        if (c->x >= g->w || c->y >= g->h || cell_unit(g, (int32_t)c->x * g->h + c->y) != unit[n - 1])
+            return 0;
+    }
+    return want == have;
+}
+
+/* The message on its own: nothing of the game is touched. NULL when it is in order. */
+static const char *template_msg_bad(const template_msg_t *m, const char **name) {
+    if (m->flags & ~(uint32_t)TPL_EDIT) return "bad template recipe";
+    if (m->country <= 0 || m->country > 0xffff || m->size < 0x28 + D_SIZE || m->size > 0x1000
+        || m->cells > TPL_CELLS || m->names > TPL_NAMES || m->text_len > TPL_TEXT
+        || ((m->flags & TPL_EDIT) && !m->base)) return "bad template recipe";
+    if (!memchr(m->was_name, 0, TPL_NAME) || !memchr(m->now_name, 0, TPL_NAME) || !m->now_name[0])
+        return "a template recipe carries its names";
+    const uint32_t data[] = {m->command_vtable, m->data_vtable, m->unit_table};
+    for (int i = 0; i < 3; i++)
+        if (in_text(data[i]) || data[i] < 0x1000 || (uint64_t)data[i] + 8 > g_image_size || data[i] & 7)
+            return "bad template recipe";
+    size_t at = 0;
+    for (uint32_t i = 0; i < m->names; i++) {
+        const void *nul = at < m->text_len ? memchr(m->text + at, 0, m->text_len - at) : NULL;
+        if (!nul || nul == m->text + at) return "a template recipe names its unit types";
+        name[i] = m->text + at;
+        at = (size_t)((const char *)nul - m->text) + 1;
+    }
+    for (uint32_t i = 0; i < m->cells; i++) {
+        const tpl_cell_t *c = &m->cell[i];
+        if (c->grid > 2 || c->was > m->names || c->now > m->names || (c->was && !m->base))
+            return "a template cell is out of bounds";
+        for (uint32_t j = 0; j < i; j++)
+            if (m->cell[j].grid == c->grid && m->cell[j].x == c->x && m->cell[j].y == c->y)
+                return "a template cell is given twice";
+    }
+    return NULL;
+}
+static const char *template_fns_bad(const template_msg_t *m) {
+    for (int i = 0; i < TF_COUNT; i++)
+        if (!in_text(m->fn[i].rva) || (uint64_t)m->fn[i].rva + TPL_SIG > g_text_hi
+            || memcmp(RVA(m->fn[i].rva), m->fn[i].sig, TPL_SIG) != 0)
+            return "a called function's first bytes are not the recipe's (another game build?)";
+    return NULL;
+}
+
+/* The base in the country's own list, by its handle: the handle is compared, never resolved. */
+static uint8_t *own_template(const uint8_t *country, uint64_t handle) {
+    garray_t list; memcpy(&list, country + C_TEMPLATES, sizeof list);
+    if (!list.data || list.count < 0 || list.cap < list.count || list.count > 100000) return NULL;
+    for (int32_t i = 0; i < list.count; i++) {
+        uint8_t *t = ((uint8_t **)list.data)[i];
+        uint64_t h;
+        if (!t) continue;
+        memcpy(&h, t + T_HANDLE, 8);
+        if (h == handle) return t;
+    }
+    return NULL;
+}
+
+/* The running game's country with this tag index, or NULL. */
+static const uint8_t *template_country(const template_msg_t *m, int32_t *tag) {
+    const uint8_t *game = *(uint8_t **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!game) return NULL;
+    garray_t countries; memcpy(&countries, game + G_COUNTRIES, sizeof countries);
+    if (!countries.data || countries.count <= m->country || countries.count > 0xffff
+        || countries.cap < countries.count) return NULL;
+    *tag = m->country;
+    const uint8_t *country = ((uint8_t *(*)(int32_t *))RVA(m->fn[TF_COUNTRY].rva))(tag);
+    int32_t of;
+    if (!country || country != ((uint8_t **)countries.data)[m->country]) return NULL;
+    memcpy(&of, country + C_TAG, 4);
+    return of == m->country ? country : NULL;
+}
+/* The country's army experience in hundred-thousandths of a point, or -1. */
+static int64_t template_xp(const template_msg_t *m, int32_t *tag) {
+    const uint8_t *xp = ((const uint8_t *(*)(int32_t *))RVA(m->fn[TF_EXPERIENCE].rva))(tag);
+    if (!xp) return -1;
+    int64_t have; memcpy(&have, xp + X_ARMY, 8);        /* 1/32768 of a point */
+    return have < 0 || have > (1ll << 40) ? -1 : have * 100000 / 32768;
+}
+/* How many of the country's templates have the message's new name and design (the base only, for
+ * an edit), and the handle of the last one. */
+static int template_done(const template_msg_t *m, const uint8_t *country, const uint8_t *const *unit,
+                         uint64_t *handle) {
+    garray_t list; memcpy(&list, country + C_TEMPLATES, sizeof list);
+    if (!list.data || list.count < 0 || list.cap < list.count || list.count > 100000) return 0;
+    int n = 0;
+    for (int32_t i = 0; i < list.count; i++) {
+        const uint8_t *t = ((uint8_t **)list.data)[i];
+        uint64_t h, len;
+        if (!t) continue;
+        memcpy(&h, t + T_HANDLE, 8);
+        if ((m->flags & TPL_EDIT) && h != m->base) continue;
+        if (*(void *const *)(t + T_DATA) != RVA(m->data_vtable)) continue;
+        const char *is = data_name(t + T_DATA, &len);
+        if (!is || len != strlen(m->now_name) || memcmp(is, m->now_name, len) != 0
+            || !grids_hold(t + T_DATA, m, unit, 1)) continue;
+        n++; *handle = h;
+    }
+    return n;
+}
+
+/* The template command that was posted last, until the game has run it: what the harness still has
+ * to collect of the price is known only from what the game took. Looked at once a frame on the
+ * game's main thread: the experience is read just before and just after the change shows, so what
+ * else moves it hardly comes between. */
+#define TPL_WAIT_MS 60000
+static struct {
+    int on, before;
+    template_msg_t m;
+    const uint8_t *unit[TPL_NAMES];
+    const void *game;
+    int64_t xp, full, asked;
+    ULONGLONG since;
+} g_tw;
+
+static void template_watch(void) {
+    if (!g_tw.on || check_path() != CHECK_WRAPPER) return;
+    const char *why = NULL;
+    int32_t tag;
+    uint64_t handle = 0;
+    const uint8_t *country = NULL;
+    int64_t xp = -1;
+    if (*(void **)RVA(LLMB_GAME_GLOBAL_RVA) != g_tw.game) why = "another game";
+    else if (!(country = template_country(&g_tw.m, &tag))) why = "no such country";
+    else if ((xp = template_xp(&g_tw.m, &tag)) < 0) why = "the country's experience cannot be read";
+    if (!why && template_done(&g_tw.m, country, g_tw.unit, &handle) > g_tw.before) {
+        g_tw.on = 0;
+        llmb_log("LLMB|v5|dll|applied|seq=%u|taken=%lld|full=%lld|asked=%lld|type=%u|id=%u", g_tw.m.seq,
+                 (long long)(g_tw.xp - xp), (long long)g_tw.full, (long long)g_tw.asked,
+                 (uint32_t)handle, (uint32_t)(handle >> 32));
+        return;
+    }
+    if (!why && GetTickCount64() - g_tw.since > TPL_WAIT_MS) why = "the change did not show in time";
+    if (why) {
+        g_tw.on = 0;
+        llmb_log("LLMB|v5|dll|unapplied|seq=%u|%s", g_tw.m.seq, why);
+        return;
+    }
+    g_tw.xp = xp;
+}
+
+/* The command for a template message, or NULL with *why. *full and *asked: the designer's price and
+ * what the game will take from this country (hundred-thousandths of a point of experience): an
+ * AI-run country is asked NAI.DIVISION_TEMPLATE_XP_COST_FACTOR of the price, so a country
+ * that cannot pay the full one is refused here, and the harness collects the rest. */
+static void *build_template(const template_msg_t *m, const char **why, int64_t *full, int64_t *asked) {
+    const char *name[TPL_NAMES];
+    if (g_tw.on) { *why = "the last template change is still on its way"; return NULL; }
+    if ((*why = template_msg_bad(m, name)) != NULL) return NULL;
+    if (check_path() != CHECK_WRAPPER) { *why = "not on the game's main thread"; return NULL; }
+    if ((*why = template_fns_bad(m)) != NULL) return NULL;
+#define TFN(i) RVA(m->fn[i].rva)
+    if (!*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) { *why = "no game yet"; return NULL; }
+    int32_t tag, of;
+    const uint8_t *country = template_country(m, &tag);
+    if (!country) { *why = "no such country"; return NULL; }
+
+    void *table = *(void **)RVA(m->unit_table);
+    if (!table) { *why = "no unit types yet"; return NULL; }
+    const uint8_t *unit[TPL_NAMES];
+    for (uint32_t i = 0; i < m->names; i++) {
+        const uint32_t sym = symbol_of(m->fn[TF_SYMBOL].rva, name[i]);
+        unit[i] = sym == NO_SYMBOL ? NULL
+                : ((const uint8_t *(*)(void *, uint32_t))TFN(TF_UNIT_FIND))(table, sym);
+        if (!unit[i] || !unit[i][U_VALID]) { *why = "a unit type finds nothing in the game"; return NULL; }
+    }
+
+    uint8_t *base = NULL;
+    if (m->base) {
+        base = own_template(country, m->base);
+        if (!base) { *why = "the country has no such template now"; return NULL; }
+        const uint8_t *d = base + T_DATA;
+        if (*(void *const *)d != RVA(m->data_vtable)) { *why = "the template is not one"; return NULL; }
+        memcpy(&of, d + D_OWNER, 4);
+        if (of != m->country) { *why = "the template is another country's"; return NULL; }
+        if (!((uint8_t (*)(const uint8_t *))TFN(TF_MODIFIABLE))(d)) {
+            *why = "the template is locked"; return NULL;
+        }
+        uint64_t len; const char *is = data_name(d, &len);
+        if (!is || len != strlen(m->was_name) || memcmp(is, m->was_name, len) != 0
+            || !grids_hold(d, m, unit, 0)) {
+            *why = "the template changed since the save was read"; return NULL;
+        }
+    }
+
+    uint8_t *work = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(D_SIZE);
+    if (!work) { *why = "operator_new null"; return NULL; }
+    memset(work, 0, D_SIZE);
+    if (base) ((void *(*)(uint8_t *, const uint8_t *))TFN(TF_COPY))(work, base + T_DATA);
+    else ((void *(*)(uint8_t *, int32_t *))TFN(TF_NEW))(work, &tag);
+    /* From here the copy is destroyed whatever happens; one that is not of the class the layout
+     * says has no destructor to trust, and is left. */
+    if (*(void **)work != RVA(m->data_vtable)) { *why = "the copy is not a template"; return NULL; }
+    void *obj = NULL;
+    uint64_t handle;
+    int changed = 0, fits = 1;
+    for (uint32_t i = 0; i < m->cells; i++) {
+        const tpl_cell_t *c = &m->cell[i];
+        const grid_t *g = (const grid_t *)(work + D_GRID + c->grid * D_GRID_STEP);
+        changed |= c->was != c->now;
+        if (c->now && (!grid_sane(g) || c->x >= g->w || c->y >= g->h)) fits = 0;
+    }
+    if ((m->flags & TPL_EDIT) && !changed && strcmp(m->was_name, m->now_name) == 0) {
+        *why = "nothing changes"; goto done;
+    }
+    if (!fits) { *why = "the design does not fit the game's grid"; goto done; }
+    if (changed) {
+        typedef void (*set_t)(uint8_t *, const uint8_t *, uint32_t at, uint8_t recompute);
+        /* the array holds plain pointers: an empty grid is a count of 0, as a new one has */
+        for (int k = 0; k < 3; k++) ((grid_t *)(work + D_GRID + k * D_GRID_STEP))->count = 0;
+        for (uint32_t i = 0; i < m->cells; i++) {
+            const tpl_cell_t *c = &m->cell[i];
+            if (c->now) ((set_t)TFN(TF_SET_LINE + c->grid))(work, unit[c->now - 1],
+                                                           (uint32_t)c->x | (uint32_t)c->y << 16, 0);
+        }
+        ((void (*)(uint8_t *))TFN(TF_RECOMPUTE))(work);
+    }
+    if (!grids_hold(work, m, unit, 1)) {
+        *why = "the game does not keep this design (a company or column it does not allow)"; goto done;
+    }
+    if (strcmp(m->was_name, m->now_name) != 0 || !base)
+        ((void *(*)(uint8_t *, const char *, uint64_t))TFN(TF_ASSIGN))(work + D_NAME, m->now_name,
+                                                                       strlen(m->now_name));
+    /* the price, as the save button and the command's own check work it out; a design from nothing
+     * is priced against an empty template, as the check does */
+    {
+        uint8_t *empty = NULL;
+        if (!base) {
+            empty = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(D_SIZE);
+            if (!empty) { *why = "operator_new null"; goto done; }
+            memset(empty, 0, D_SIZE);
+            ((void *(*)(uint8_t *, int32_t *))TFN(TF_NEW))(empty, &tag);
+        }
+        ((void *(*)(int64_t *, const uint8_t *, const uint8_t *, int32_t *))TFN(TF_COST))(
+            full, base ? base + T_DATA : empty, work, &tag);
+        if (empty) (*(dtor_t **)empty)[0](empty, 1);
+    }
+    ((void *(*)(int64_t *, int64_t, int32_t *))TFN(TF_AI_COST))(asked, *full, &tag);
+    if (*full < 0 || *asked < 0 || *full > 100000000000ll) { *why = "the price makes no sense"; goto done; }
+    const int64_t have = template_xp(m, &tag);
+    if (have < 0) { *why = "the country's experience cannot be read"; goto done; }
+    if (have < *full) { *why = "not enough army experience"; goto done; }
+    obj = ((opnew_t)RVA(LLMB_OPERATOR_NEW_RVA))(m->size);
+    if (!obj) { *why = "operator_new null"; goto done; }
+    memset(obj, 0, m->size);
+    /* the constructor copies the design, the price, the tag and the base's handle */
+    ((void *(*)(void *, const uint8_t *, int64_t, int32_t *, uint8_t *))TFN(TF_CTOR))(obj, work, *full,
+                                                                                     &tag, base);
+    if (*(void **)obj != RVA(m->command_vtable)) {
+        obj = NULL; *why = "the constructor made another command";
+    } else if (!(m->flags & TPL_EDIT)) {
+        ((uint8_t *)obj)[0x28 + D_LOCKED] = 0;          /* as the designer's duplicate does */
+    }
+    if (obj) {                                          /* for template_watch, once it is posted */
+        g_tw.m = *m; g_tw.xp = have; g_tw.full = *full; g_tw.asked = *asked;
+        memset(g_tw.unit, 0, sizeof g_tw.unit);
+        memcpy(g_tw.unit, unit, m->names * sizeof unit[0]);
+        g_tw.game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+        g_tw.before = template_done(m, country, unit, &handle);
+    }
+done:
+    (*(dtor_t **)work)[0](work, 1);
+    return obj;
+#undef TFN
+}
+
+static void post_template(const template_msg_t *m) {
+    LARGE_INTEGER f, t0; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    const char *why = NULL;
+    int64_t full = 0, asked = 0;
+    void *sink = command_sink();
+    void *obj = sink ? build_template(m, &why, &full, &asked) : NULL;
+    if (!sink) why = "no game yet";
+    if (!obj) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|%s", m->seq, why);
+        return;
+    }
+    recipe3_t r; memset(&r, 0, sizeof r);
+    r.seq = m->seq; r.ctor_rva = m->fn[TF_CTOR].rva;
+    char extra[64]; snprintf(extra, sizeof extra, "|full=%lld|asked=%lld", (long long)full, (long long)asked);
+    g_tw.on = check_and_post(&r, obj, sink, t0, f, clock_paused(), clock_speed(), extra);
+    g_tw.since = GetTickCount64();
 }
 
 /* --- the pipe, drained on the render thread via a vtable hook of IDXGISwapChain::Present -------- */
@@ -1300,6 +1901,10 @@ static present_t g_present_orig;
 #define QCAP 1024
 static cmd_t g_q[QCAP];
 static volatile LONG g_qhead, g_qtail;
+/* Template messages (v5) wait here, in the order their places in g_q come up. */
+#define TQCAP 16
+static template_msg_t g_tq[TQCAP];
+static LONG g_tqhead, g_tqtail;
 static CRITICAL_SECTION g_qlock;
 
 static DWORD WINAPI pipe_thread(LPVOID unused) {
@@ -1309,12 +1914,15 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
             DisconnectNamedPipe(g_pipe);    /* e.g. ERROR_NO_DATA: a client came and went */
             Sleep(50); continue;
         }
-        uint8_t buf[sizeof(recipe3_t)]; DWORD got; cmd_t c;
-        /* One message per command; a message longer than v3 fails the read and ends the session. */
+        static uint8_t buf[sizeof(template_msg_t)]; DWORD got; cmd_t c;    /* one pipe thread */
+        /* One message per command; a message longer than v5 fails the read and ends the session. */
         while (ReadFile(g_pipe, buf, sizeof buf, &got, NULL) && got > 0) {
             decode(buf, got, &c);
             EnterCriticalSection(&g_qlock);
-            if (g_qtail - g_qhead < QCAP) g_q[g_qtail++ % QCAP] = c;
+            if (g_qtail - g_qhead < QCAP && (c.wire != 5 || g_tqtail - g_tqhead < TQCAP)) {
+                if (c.wire == 5) memcpy(&g_tq[g_tqtail++ % TQCAP], buf, sizeof(template_msg_t));
+                g_q[g_qtail++ % QCAP] = c;
+            }
             else llmb_log("LLMB|v5|dll|refused|seq=%u|queue full", c.r.seq);
             LeaveCriticalSection(&g_qlock);
         }
@@ -1325,17 +1933,21 @@ static DWORD WINAPI pipe_thread(LPVOID unused) {
 static void drain_queue(void) {
     for (int n = 0; n < 64; n++) {            /* at most 64 commands a frame */
         cmd_t c;
+        static template_msg_t t;              /* only the render thread is here */
         EnterCriticalSection(&g_qlock);
         int have = g_qhead < g_qtail;
         if (have) c = g_q[g_qhead++ % QCAP];
+        if (have && c.wire == 5) t = g_tq[g_tqhead++ % TQCAP];
         LeaveCriticalSection(&g_qlock);
         if (!have) return;
-        post_command(&c);
+        if (c.wire == 5) post_template(&t);
+        else post_command(&c);
     }
 }
 
 static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
     if (InterlockedExchange(&g_ready, 1) == 0) llmb_log("LLMB|v5|dll|present|first frame");
+    template_watch();
     drain_queue();
     return g_present_orig(swap, sync, flags);
 }
@@ -1411,6 +2023,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     /* Before the ready line, so a reader that waits for ready has seen it (cmdchannel.DllLog). */
     llmb_log("llmb_cmd recipe v3 (pid %lu)", GetCurrentProcessId());
     llmb_log("llmb_cmd recipe v4 (pid %lu)", GetCurrentProcessId());
+    /* Division templates (#1233): a message of their own, which an older DLL cannot read. */
+    llmb_log("llmb_cmd recipe v5 (pid %lu)", GetCurrentProcessId());
     /* The by-name mode (#725). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd named objects (pid %lu)", GetCurrentProcessId());
     /* The raid mode (#1022). A DLL built before it refuses that flag as malformed. */

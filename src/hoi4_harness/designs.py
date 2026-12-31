@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import designers as D
 from . import dlc as dlc_mod
-from .hooks import OrderError, government, make_room, order, per_save, save_stamp, save_text, view
+from .hooks import NeedsSave, OrderError, government, make_room, order, per_save, save_stamp, save_text, view
 
 #: The newest save the world watch read, by country tag (``remember``).
 _SAVES: dict[str, Path] = {}
@@ -450,7 +450,7 @@ def design_equipment(args: dict, tag: str, index) -> list[str]:
     try:
         if args.get("parent") not in (None, ""):
             if own is None:
-                raise OrderError("a parent design is read from the newest save, and none has been "
+                raise NeedsSave("a parent design is read from the newest save, and none has been "
                                  "read yet: leave parent out to start from the chassis' default design")
             parent = D.find_parent(variants, base, args["parent"])
         else:

@@ -62,6 +62,7 @@ PLUGINS: tuple[str, ...] = (
     "officer_view",
     "tech_view",
     "researchcmd",         # set_research: a technology in a research slot, by the DLL (#1089)
+    "templatecmd",         # set_template: a division template made or changed, by the DLL (#1233)
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)
@@ -92,6 +93,11 @@ PLUGINS: tuple[str, ...] = (
 
 class OrderError(ValueError):
     """A plan order that cannot compile: the message says why, for the model to fix."""
+
+
+class NeedsSave(OrderError):
+    """An order read from the newest save, when none has been read yet (#1223): it can be compiled
+    later, unchanged."""
 
 
 @dataclass

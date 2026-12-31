@@ -170,7 +170,7 @@ def test_384_baked_new_plans_from_the_bookmark_only(tmp_path, monkeypatch, capsy
 
     def make_plan(client, channel, tag, player, **kw):
         asked.update(kw)
-        return {"rules": []}, SimpleNamespace(rules=[], refused=[])
+        return {"rules": []}, SimpleNamespace(rules=[], refused=[], waiting=[])
 
     monkeypatch.setattr(baked, "make_plan", make_plan)
     monkeypatch.setattr(baked, "install", lambda *a: [])
@@ -260,7 +260,7 @@ def _baked_cli(tmp_path, monkeypatch, user, run_dir, *extra):
 
     def make_plan(client, channel, tag, player, **kw):
         asked.update(kw)
-        return {"rules": []}, SimpleNamespace(rules=[], refused=[])
+        return {"rules": []}, SimpleNamespace(rules=[], refused=[], waiting=[])
 
     monkeypatch.setattr(baked, "make_plan", make_plan)
     monkeypatch.setattr(baked, "install", lambda *a: [])
