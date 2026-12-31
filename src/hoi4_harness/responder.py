@@ -1960,7 +1960,7 @@ class Responder:
         return thread
 
     def request_tick(self) -> threading.Thread | None:
-        """#1294: take in the requests the person sent this country, on a side thread (an answer
+        """#1294, #1329: take in the requests held for this country, on a side thread (an answer
         waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
         from . import deskcmd
 
@@ -1977,7 +1977,8 @@ class Responder:
                 for news in route.watch(today):
                     self._log(f"responder {self.tag}: {news.text}")
                     if news.wake:
-                        self.fast_wake([alerts_mod.Alert("person_request", alerts_mod.URGENT, self.tag,
+                        self.fast_wake([alerts_mod.Alert("person_request", alerts_mod.URGENT if news.urgent
+                                                         else alerts_mod.WAKE, self.tag,
                                                          news.text, today, news.key)])
                     else:
                         self._late_news.append(news.text)

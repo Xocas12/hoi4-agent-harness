@@ -914,6 +914,12 @@ def af_sender(country: int) -> int:
     return 0xFFFFFFFF | country << 32
 
 
+def af_kind(kind: int) -> int:
+    """The list entry that holds the AI's answers to every request of this kind, whoever sends it
+    (#1329). Like every entry it holds for the list's own country alone."""
+    return 0xFFFFFFFE | kind << 32
+
+
 @dataclass(frozen=True)
 class HeldRequest:
     """A diplomatic request whose answer by the game's AI the DLL holds back (#1294)."""

@@ -2067,15 +2067,10 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
             from . import live_routes, person_requests
+            from .requestcmd import HeldRequestRoute
 
-            if person:
-                from .requestcmd import HeldRequestRoute
-
-                requests = HeldRequestRoute(tag, link.channel, indexes, run_dir, person=person,
-                                            autosave=autosave, unproven=unproven["diplomacy"], log=say)
-            else:
-                requests = deskcmd.RequestRoute(tag, link.channel, indexes, run_dir,
-                                                unproven=unproven["diplomacy"], log=say)
+            requests = HeldRequestRoute(tag, link.channel, indexes, run_dir, person=person,
+                                        autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
                 routes["diplomacy"].requests = requests
                 command_routes[person_requests.ORDER] = requests
@@ -2087,7 +2082,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                     + ("held for the LLM and answered by the popup's own command; where the DLL cannot "
                        "hold them, " if person and requests.usable_hold() else "")
                     + "the matching proposal, or the country's automatic response)")
-                if person and requests.usable_hold():
+                if requests.usable_hold():
+                    say(f"decisions: held for {tag} to answer: " + requests.holds_text())
                     # one filter list per country (#1275): the air and navy route's, when it has
                     # one, sends this route's entries with its own
                     deskcmd.REQUEST_HOLDS[tag.upper()] = requests

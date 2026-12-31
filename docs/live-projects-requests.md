@@ -1,19 +1,20 @@
-# Live check: the projects screen and a person's requests (#1292, #1293, #1294, #1295)
+# Live check: the projects screen and requests (#1292, #1293, #1294, #1295, #1328, #1329)
 
 Status: not run. One launch, about 45 minutes, on a build with the project orders, the project holds and
 the held requests, and a command DLL built from that same source. It replaces the project and the
 person's steps of [live-order-checks.md](live-order-checks.md). An order's `"ok": true` is not a pass:
-the pass is in a later save.
+the pass is in a later save, which every row below names. A refusal passes only when the save shows nothing
+changed as well.
 
 ## Launch
 
-As in live-order-checks.md, from `ORDERS_1942.hoi4` (1942-07-19), with `--me HAI --ai USA,ITA,SWE`,
-`--command-route projects-unproven,diplomacy-unproven` and, for USA and ITA, the `--tell` line that has
+As in live-order-checks.md, from `ORDERS_1942.hoi4` (1942-07-19), with `--me HAI --ai USA,ITA,SWE,SLO`,
+`--command-route projects-unproven,diplomacy-unproven` and, for USA, ITA and SLO, the `--tell` line that has
 them give no orders. SWE gets this one instead:
-`--tell "SWE:When HAI sends you a request, decide it yourself with answer_request. Give no other orders."`
+`--tell "SWE:When a country sends you a request, decide it yourself with answer_request. Give no other orders."`
 
-Before the first order the logs must have, for each of the three countries, `answer_request goes through the
-command route (... held for the LLM ...)` and `the game's AI does not answer HAI's requests`; `llmb_cmd.log`
+Before the first order the logs must have, for each of the four countries, `answer_request goes through the
+command route (... held for the LLM ...)` and `the game's AI does not answer HAI's requests, nor anybody's offer_docking_rights, ...`; `llmb_cmd.log`
 has `llmb_cmd call holds 3` and `llmb_cmd ai filter requests`. If one is missing, stop: it is the wrong DLL.
 
 SAVE as in live-order-checks.md, read with `scripts/order_check.py` (`--tag USA`; `--tag ITA --with HAI`).
@@ -62,6 +63,22 @@ What `S0` must show for USA, so that each order is known to be allowed beforehan
 
 If the lead of 3957 goes in `S5` or `S6`: that is a failure, whatever else passed.
 
+## Joint research (#1328)
+
+`S0` shows the Axis sharing 3499 (GER) and 6788 (ITA), three supporting scientists in each; ITA has 1.04
+faction initiative; SLO has 58.4 political power and two free scientists, 12574 and 12575. Give J1 and J2 on the
+same day, before the game's AI fills the places.
+
+| # | Do | Pass, in a later save |
+| --- | --- | --- |
+| J1 | ITA: `share_facility` `{"facility":911}` | the facility at 911 in the Axis `faction_programs`; ITA's initiative down by 1 |
+| J2 | SLO: `lend_scientist` `{"facility":911,"scientist":12575}` | 12575 in 911's `supportive_scientist`; SLO's political power down by 25 against what it gained that day |
+| J3 | ITA: `share_facility` `{"facility":11751}` | refused before posting: costs 1 faction initiative; nothing changed |
+| J4 | SLO: `lend_scientist` `{"facility":6788,"scientist":12574}` | refused before posting: three supporting scientists there |
+| J5 | ten days later | 12575 still there |
+| J6 | SLO: `recall_scientist` `{"scientist":12575}` | the next save has `timed=yes` for 12575; 11 days later 12575 is not at 911 |
+| J7 | last: ITA: `share_facility` `{"facility":911,"stop":true}` | 911 not in `faction_programs`, no supporting scientist left in it |
+
 ## Requests
 
 `SEND x TO y` is `requestprobe.py --tag y --seat HAI send x`, the command a person's click posts. The log's
@@ -81,12 +98,26 @@ If the lead of 3957 goes in `S5` or `S6`: that is a failure, whatever else passe
 | 8 | SEND offer_military_access TO ITA; no order | log after 25 game days: `the game's AI answers it now`; then not waiting |
 | 9 | SEND docking_rights TO SWE | SWE's own LLM answers it with its id. Note the seconds and the game days between the `sent you a request` line and the answer |
 
+Requests of other countries (#1329). `SEND x FROM y TO z` is `requestprobe.py --tag z --seat y send x`. The
+log line reads `HUN sent you a request`, without `(the person)`.
+
+| # | Do | Pass, in a save within two days |
+| --- | --- | --- |
+| 10 | SEND offer_air_base_access FROM HUN TO ITA; wait two game days | still waiting in ITA's list: the AI did not answer it |
+| 11 | order `"country":"HUN","id":<id>,"answer":"accept"` | ITA has air base access in HUN; nothing waiting |
+| 12 | SEND offer_docking_rights FROM ROM TO ITA; order `"country":"ROM","id":<id>,"answer":"refuse"` | no right, nothing waiting |
+| 13 | SEND offer_docking_rights FROM HAI TO HUN | not waiting within a day: the harness does not run HUN, its AI answers |
+| 14 | SEND offer_air_base_access FROM USA TO SWE | SWE's own LLM answers it by its id: one LLM country's request to another |
+| 15 | with 5 and HAI's offer: count the acting commands for that id in `llmb_cmd.log` | one answer, though both the person's and the kind's entry match |
+
+The last call that holds the clock needs a game without a person, so this launch cannot show it.
+
 A request counts only if it was sent (`posted=1`, no guard). If the game does not allow one, the next kind of
 the same shape takes its place, and the report says so. The requests are posted by the rig: nobody clicked.
 
 Kinds the rig cannot send (a call to arms, lend-lease, licences, state control, market access, manpower,
-an attache, volunteers, intelligence posts, a peace proposal) take the same command and the same hold. They
-stay "not seen live" until a person sends one: lend-lease and a licence are the two easiest to click.
+an attache, volunteers, troops, access to licences, intelligence posts, a peace proposal) take the same
+command and the same hold. They stay "not seen live" until a country sends one in a long game or a person does: lend-lease and a licence are the two easiest to click.
 
 Keep every save, the order files and their answers, `llmb_cmd.log`, `error.log`, `game.log` and the play-ai
 log. Stop at once on a crash or a treaty with a third country.

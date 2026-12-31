@@ -202,7 +202,7 @@ class _Filter:
         return ack
 
     def _filter_requests(self, channel, route) -> tuple[list[int], str]:
-        """The request senders for the list, the request class first. A DLL that refuses the class
+        """The request senders and kinds for the list, the request class first. A DLL that refuses the class
         leaves the units' part as it is: ``(nothing, why)``."""
         handles = route.request_handles()
         if handles and not self._requests_installed:
@@ -211,7 +211,7 @@ class _Filter:
                                                                          allow_static=True))
             except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
                 route.unheld(getattr(exc, "later", False))
-                return [], f"the person's requests are left to the game's AI: {exc}"
+                return [], f"requests are left to the game's AI: {exc}"
             self._requests_installed = True
         return handles, ""
 
@@ -264,7 +264,7 @@ class _Filter:
         held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
         return "; ".join(x for x in (
             f"the game's AI may not order: {held}" if units or not asked else "",
-            f"the game's AI does not answer {requests.person}'s requests" if asked else "",
+            f"the game's AI does not answer {requests.holds_text()}" if asked else "",
             why) if x)
 
     def release_filter(self) -> str:
@@ -1102,7 +1102,7 @@ RAID_HOLDS: dict[str, Callable[[], str]] = {}
 #: claimed fleets and wings it holds (#1275), else the RequestRoute alone (#1294). The responder
 #: renews the list (keep_filter) and releases it at close.
 AI_FILTERS: dict[str, _Filter] = {}
-#: tag -> RequestRoute, for the countries that answer a person's requests themselves (#1294).
+#: tag -> RequestRoute, for the countries that answer requests themselves (#1294, #1329).
 REQUEST_HOLDS: dict[str, RequestRoute] = {}
 
 

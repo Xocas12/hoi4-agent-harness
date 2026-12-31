@@ -150,6 +150,23 @@ int main(int argc, char **argv) {
     CHECK(ai_answers(1, 5) == 0);
     Sleep(1200);
     CHECK(ai_answers(1, 5) == 1);
+
+    /* 7: a kind is held whoever sends it, for country 5 alone (#1329); the sender's entry beside it
+     * holds the same request once, and the request's own handle lets it through */
+    if (argc > 3) {
+        request(3, 9, 7, 0x3afa);
+        deliver(argv[1], "kind.bin", 9);
+        CHECK(ai_answers(1, 5) == 0 && ai_answers(3, 7) == 1);      /* 7 is not run by the harness */
+        CHECK(ai_answers(2, 5) == 1);                               /* another kind: the AI's */
+        request(2, 8, 5, 0x3afa);
+        CHECK(ai_answers(2, 5) == 0);                               /* the same kind from another sender */
+        request_watch();
+        deliver(argv[1], "both.bin", 10);
+        CHECK(ai_answers(1, 5) == 0 && ai_answers(2, 5) == 0);
+        request_watch(); request_watch();
+        deliver(argv[1], "kindgo.bin", 11);
+        CHECK(ai_answers(1, 5) == 1 && ai_answers(2, 5) == 0);
+    }
     printf("ok %d\n", g_checks);
     return 0;
 }
