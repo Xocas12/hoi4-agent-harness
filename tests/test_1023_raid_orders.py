@@ -506,7 +506,9 @@ def test_1023_static_layouts_post_nothing_without_unproven(tmp_path, index):
     r = route(game, index, unproven=False)
     r.layouts = static
     got = r(order("launch_raid", raid=500))
-    assert not got.ok and "layout is not confirmed" in got.text and "no other route" in got.text
+    # #1359: what is true: the raid orders are switched off in this setup, and how to switch them on
+    assert not got.ok and "raids orders are switched off in this setup" in got.text
+    assert "--command-route raids-unproven" in got.text and "no other route" in got.text
     assert not game.posted
 
 

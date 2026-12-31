@@ -139,7 +139,10 @@ def test_1300_offered_only_when_its_own_layout_may_be_posted(tmp_path, index, na
     assert name not in r.master_orders() and "take_faction_post" in r.master_orders()
     got, game = give(tmp_path, index, name, "spy_master", unproven=False, layouts=lay,
                      advisor="oster_idea")
-    assert not got.ok and "not confirmed for this game build" in got.text and not game.posted
+    # the route says its orders are switched off (#1359); a value the route withholds keeps
+    # live_routes' own reason
+    assert not got.ok and not game.posted
+    assert "switched off in this setup" in got.text or "not confirmed for this game build" in got.text
     assert name in route(game, index, unproven=True, layouts=lay).master_orders()
     own["status"] = "confirmed"
     r = route(game, index, unproven=False, layouts=lay)

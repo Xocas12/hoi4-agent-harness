@@ -138,7 +138,7 @@ class _Route:
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
-                raise NotNow(f"{name}'s layout is not confirmed for this game build")
+                raise NotNow(cmdchannel.not_posted(name, self.kind, layouts=self.layouts))
         if self._clock() < self._wait_until:
             raise NotNow(self._wait_why, later=True)
         channel = self.channel()
@@ -487,7 +487,7 @@ class DiplomacyRoute(_Route):
         if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
             return got                      # refused, or only in the plan: nothing is sent now
         if not self._usable(ACTION):        # the mod route is the route: its delivery as it is
-            self._once(f"{ACTION}'s layout is not confirmed for this game build")
+            self._once(cmdchannel.not_posted(ACTION, self.kind, layouts=self.layouts))
             return got
 
         def unsent(why: str):
@@ -1454,7 +1454,8 @@ class AirNavyRoute(_Filter, _Route):
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
         if not self._allowed(plan.command):
-            raise NotNow(f"{plan.command}'s layout is not confirmed for this game build")
+            raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
+                                               domain=self._layout(plan.command).get("domain")))
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")

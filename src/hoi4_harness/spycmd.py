@@ -255,7 +255,7 @@ class SpyRoute(_Route):
             if not self._asks(values["action"]):
                 raise NotNow(f"the request {values['action']} is not confirmed for this game build")
         elif not self._usable(command):
-            raise NotNow(f"{command}'s layout is not confirmed for this game build")
+            raise NotNow(cmdchannel.not_posted(command, self.kind, layouts=self.layouts))
         if values.get("advisor") and not self._names_advisor():
             raise NotNow("naming an advisor for a post is not confirmed for this game build")
         return cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
