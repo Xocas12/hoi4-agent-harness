@@ -332,7 +332,7 @@ run yet.
 | G19 | Generals and admirals with traits | save | pull | `officer_view.py` | partial: save age (the save's date is on every look, #1140; a fresh save within a game week only with --fresh-save on, never yet run in a real game: depends on #1199, unproven live) |
 | G20 | Production lines, efficiency, output, licences | save | pull | `production.py` | partial: save age (text tested, #1128) |
 | G21 | Stockpile and equipment needed | live | push | weekly `equip` | covered |
-| G22 | Resources produced, imported, exported | live, save | pull | weekly `res` (six resources); view `trade` (every resource: produced, imported, exported, needed, balance, who sells what is short, #1244) | partial: the view is save age |
+| G22 | Resources produced, imported, exported | live | pull | weekly `res` (six resources); view `trade` (every resource: produced, imported, exported, needed, balance, who sells what is short, #1244) | partial: the view is save age |
 | G23 | Trade routes, who buys from us | save | pull | `world_file` trade routes; view `trade` (deals both ways, land or sea, convoys, #1244) | partial: save age (text tested, #1128) |
 | G24 | International market contracts | save | note | `dlc/market.md`, `dlc_page` market | partial: save age (text tested, #1128) |
 | G25 | MIOs: size, funds, traits | save | pull | `mio.py` | partial: save age (text tested, #1128) |

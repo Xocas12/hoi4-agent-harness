@@ -54,8 +54,11 @@ def test_there_are_80_kinds_and_every_one_is_a_tool():
     # #1076: prepare_operation, crew_operation, launch_operation, cancel_operation: 78.
     # #1084: wing_order, fleet_order: 80.
     # #1164: set_idea_slot, clear_idea_slot, check_office_slot (a mod's idea-held offices): 83.
-    # #1233: set_template: 84. #1244: trade_resource: 85.
-    assert len(tools.kinds(include_refused=True)) == 85
+    # #1233: set_template: 84.
+    # #1292: assign_scientist, remove_scientist, cancel_special_project, recruit_scientist,
+    # dismantle_facility: 89. #1290: set_raid_risk, set_raid_auto_launch: 91.
+    # #1244: trade_resource: 92.
+    assert len(tools.kinds(include_refused=True)) == 92
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

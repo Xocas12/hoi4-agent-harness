@@ -55,7 +55,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--tag", default="GER")
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
     ap.add_argument("what", choices=("view", "plan", "launch", "cancel", "hold", "scan", "odds",
-                                       "reach"))
+                                       "reach", "risk", "auto"))
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args(argv)
 
@@ -95,7 +95,8 @@ def main(argv: list[str]) -> int:
     if a.what == "hold":
         return _hold(route, int(a.rest[0]) if a.rest else 900, said)
     args = {k: _value(v) for k, v in (kv.split("=", 1) for kv in a.rest)}
-    name = {"plan": "plan_raid", "launch": "launch_raid", "cancel": "cancel_raid"}[a.what]
+    name = {"plan": "plan_raid", "launch": "launch_raid", "cancel": "cancel_raid",
+            "risk": "set_raid_risk", "auto": "set_raid_auto_launch"}[a.what]     # #1290
     got = route({"name": name, "arguments": args})
     for line in said:
         print("log:", line)

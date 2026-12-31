@@ -633,7 +633,7 @@ def test_special_projects_own_only_with_progress_and_waiting_reward(index):
     assert active["rewards_rolled"] == ["sp_nuclear_minor_progress_generic_reward"]
     assert out["completed"] == ["Flamethrower Tank"]
     assert out["not_started_ids"] == {"nuclear": ["sp_nuclear_bomb"]}
-    assert out["breakthrough_points"] == {"nuclear": 7401}
+    assert out["breakthrough_points"] == {"nuclear": 0.74}
     one = projects_raids.special_projects_view(ctx(index), "sp_nuclear_bomb")
     assert one["needs_first"] == ["Nuclear Reactor"] and one["status"] == "not started"
     assert "add_nuclear_bombs = 1" in one["output"]

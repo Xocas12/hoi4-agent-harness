@@ -15,6 +15,16 @@ back nothing is asked for and no prompt waits for anything.
 
 The sight here is a stand-in whose tree index lists every log line a pass was given, so a
 prompt shows which lines its pages had.
+
+What these tests take from the clock (#1266, #1268). A tick on another thread is waited for
+until it has returned (``ticked``, ``two_ticks_then_idle``), not until its pass shows: a tick
+ends with a chat turn of its own, and a line posted while it is still on its way has two turns
+(tests/test_1266_tick_chat_turn.py). "Waited for nothing" is the waits a prompt made
+(``waits_of``), not the seconds it took. Where the tick has to make a pass for a prompt on
+another thread, the wait's bound is set far out (``patient``): that bound has tests of its
+own. What is left on the real clock is what is about the clock: how long a pass took (lower
+bounds, from real pauses), when the next one is due (set 4 and 5 s before it is), and the
+bound of a wait that nobody ends (0.6 s; answered within 20 s).
 """
 
 from __future__ import annotations
@@ -89,27 +99,56 @@ def hold_back(monkeypatch) -> None:
     monkeypatch.setattr(responder_mod, "TREE_MAX_S", 3600.0, raising=False)
 
 
+def waits_of(r, monkeypatch) -> list:
+    """Every wait a prompt makes for the tick's pass from here on: the timeouts it was given
+    (``_tree_settle`` waits on the tree's condition and nowhere else). [] is "waited for
+    nothing", however long this machine took between two lines of the test."""
+    made: list = []
+    real = r._tree_cv.wait
+
+    def wait(timeout=None):
+        made.append(timeout)
+        return real(timeout)
+
+    monkeypatch.setattr(r._tree_cv, "wait", wait)
+    return made
+
+
+def patient(monkeypatch) -> None:
+    """A prompt waits for the tick's pass for as long as this test may take. The bound itself
+    (3 s) is not what a test that calls this is about, and a tick's thread that comes a few
+    seconds late on a busy machine must not decide it."""
+    monkeypatch.setattr(responder_mod, "TREE_WAIT_S", 60.0, raising=False)
+
+
 def two_ticks_then_idle(r, news, sight, monkeypatch):
     """A tick thread that passes line 0, holds line 1 back and then never ticks again (it stays
-    alive). Returns it, a call that waits for line 1 to be held back, and the event that ends
-    it."""
+    alive). Returns it, a call that waits until line 1 is held back and that tick has
+    returned, and the event that ends it.
+
+    Returned, and not only "its pass shows" (#1266): a tick ends with a chat turn of its own.
+    A test that posts a line from the person while the tick is still on its way has two
+    turns for that line, the tick's and the one it asks for."""
     go, idle = threading.Event(), threading.Event()
+    first, second = threading.Event(), threading.Event()
 
     def run():
         tick(r, news, "line 0")
+        first.set()
         go.wait(60)
         tick(r, news, "line 1")
+        second.set()
         idle.wait(60)
 
     ticker = threading.Thread(target=run, daemon=True)
     ticker.start()
 
     def held() -> bool:
-        if not _wait_for(lambda: sight.batches() == [["line 0"]]):
+        if not first.wait(60) or sight.batches() != [["line 0"]]:
             return False
         hold_back(monkeypatch)
         go.set()
-        return bool(_wait_for(lambda: r._tree_lines == ["line 1"] and not r.kick.is_set()))
+        return second.wait(60) and r._tree_lines == ["line 1"] and not r.kick.is_set()
 
     return ticker, held, idle
 
@@ -159,10 +198,10 @@ def test_1173_what_a_pass_took_sets_the_wait_for_the_next(tmp_path, monkeypatch)
     w, r, news, sight = world(tmp_path, monkeypatch, took=0.35)
     tick(r, news, "line 0")
     took = r._tree_took
-    assert 0.3 <= took < 5.0                             # (the clock here ticks every 16 ms)
-    assert r._tree_gap() == pytest.approx(4 * took)
+    assert took >= 0.3                                   # (the clock here ticks every 16 ms)
+    assert r._tree_gap() == pytest.approx(min(10.0, 4 * took))
     tick(r, news)                                        # a tick with no line passes none
-    r._tree_at = time.monotonic() - 0.5 * r._tree_gap()
+    r._tree_at = float("inf")                            # not due, whatever the clock says
     tick(r, news, "line 1")                              # a tick whose pass is held back
     assert r._tree_took == took and sight.batches() == [["line 0"]]
     sight.took = took + 0.5                              # the next pass is a slower one
@@ -256,7 +295,9 @@ def test_1173_a_line_from_another_llm_country_has_the_held_back_lines_in_its_pro
 
 def test_1173_the_chat_thread_waits_for_the_tick_to_make_the_pass_and_reads_the_tree_after_it(
         tmp_path, monkeypatch):
-    w, r, news, sight = world(tmp_path, monkeypatch, chat=_answer("the front holds"))
+    said: list[str] = []
+    w, r, news, sight = world(tmp_path, monkeypatch, chat=_answer("the front holds"), log=said.append)
+    patient(monkeypatch)
     tick(r, news, "line 0")
     hold_back(monkeypatch)
     news.pending = ["line 1"]
@@ -266,12 +307,13 @@ def test_1173_the_chat_thread_waits_for_the_tick_to_make_the_pass_and_reads_the_
         time.sleep(0.3)
         assert sight.batches() == [["line 0"]]           # and tick after tick holds it back
         w.log.post("person", "SOV", "how is the front?")
-        assert _wait_for(lambda: _marks(r, "chat_reply"), 30)
+        assert _wait_for(lambda: _marks(r, "chat_reply"), 60)
         assert "pages have: line 0, line 1." in r.chat_session.prompts[-1]
         assert sight.batches() == [["line 0"], ["line 1"]]
         assert sight.made_by[-1] is loop.thread          # the tick made it; the chat thread waited
         row = _marks(r, "chat_reply")[0]
-        assert row["sent"] == 1 and 0 <= row["stages"]["tree_wait_s"] < responder_mod.TREE_WAIT_S
+        assert row["sent"] == 1 and row["stages"]["tree_wait_s"] >= 0
+        assert not [line for line in said if "world tree:" in line]      # the wait ended with the pass
     finally:
         loop.close()
 
@@ -305,15 +347,16 @@ def test_1173_a_tick_long_inside_one_pass_is_not_waited_for(tmp_path, monkeypatc
     asked for meanwhile would wait its whole bound for nothing, every time."""
     said: list[str] = []
     w, r, news, sight = world(tmp_path, monkeypatch, chat=_answer("the front holds"), log=said.append)
-    monkeypatch.setattr(responder_mod, "TREE_WAIT_S", 1.5, raising=False)
     ticker = carrying_pass(r, news, sight, monkeypatch)  # the tick is inside it, with line 1 and 2
+    waits = waits_of(r, monkeypatch)
     try:
-        time.sleep(1.7)                                  # inside it for longer than the bound
+        r._tree_began -= 58.0                            # inside it for far longer than the bound
         w.log.post("person", "SOV", "how is the front?")
         result = r.chat_turn()
         assert [s.message.to for s in result.sent] == ["person"]
         assert "pages have: line 0." in r.chat_session.prompts[-1]
-        assert _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"] < 0.75
+        assert waits == []                               # the prompt waited for nothing
+        assert "tree_wait_s" in _marks(r, "chat_reply")[0]["stages"]
         assert any("the tick has been in one pass for" in line
                    and "does not wait for the lines held back" in line for line in said)
         assert not any("were not passed within" in line for line in said)
@@ -329,6 +372,7 @@ def test_1173_a_prompt_waits_for_the_pass_that_carries_the_lines_held_back(tmp_p
     prompt. The prompt waits for it to end; nothing is asked for, the pass is on already."""
     said: list[str] = []
     w, r, news, sight = world(tmp_path, monkeypatch, chat=_answer("the front holds"), log=said.append)
+    patient(monkeypatch)
     ticker = carrying_pass(r, news, sight, monkeypatch)
     waits, real_wait = threading.Event(), r._tree_cv.wait
 
@@ -337,7 +381,7 @@ def test_1173_a_prompt_waits_for_the_pass_that_carries_the_lines_held_back(tmp_p
         return real_wait(timeout)
 
     def opener():
-        waits.wait(30)                                   # the prompt is waiting for the pass
+        waits.wait(60)                                   # the prompt is waiting for the pass
         time.sleep(0.4)
         sight.gate.set()
 
@@ -350,8 +394,9 @@ def test_1173_a_prompt_waits_for_the_pass_that_carries_the_lines_held_back(tmp_p
         assert [s.message.to for s in result.sent] == ["person"]
         assert "pages have: line 0, line 1, line 2." in r.chat_session.prompts[-1]
         assert r._tree_asked == 0 and sight.made_by[-1] is ticker
-        waited = _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"]
-        assert 0.3 <= waited < responder_mod.TREE_WAIT_S
+        # it waited (the pass was let go 0.4 s after its wait began), and the wait ended with
+        # the pass and not at its bound: the log has no line of a late pass
+        assert waits.is_set() and _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"] >= 0.3
         assert not [line for line in said if "world tree:" in line]
     finally:
         sight.gate.set()
@@ -369,12 +414,14 @@ def test_1173_a_pass_of_lines_that_were_never_held_back_is_not_waited_for(tmp_pa
     ticker = threading.Thread(target=tick, args=(r, news, "line 0"), daemon=True)
     ticker.start()
     try:
-        assert sight.entered.wait(20)
+        assert sight.entered.wait(60)
+        waits = waits_of(r, monkeypatch)
         w.log.post("person", "SOV", "how is the front?")
         result = r.chat_turn()
         assert [s.message.to for s in result.sent] == ["person"]
         assert "pages have: nothing." in r.chat_session.prompts[-1]
-        assert _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"] < 0.1
+        assert waits == []                               # the prompt waited for nothing
+        assert "tree_wait_s" in _marks(r, "chat_reply")[0]["stages"]
         assert r._tree_asked == 0 and not [line for line in said if "world tree:" in line]
     finally:
         sight.gate.set()
@@ -389,18 +436,24 @@ def test_1173_with_no_line_held_back_nothing_is_asked_for_and_the_prompt_waits_f
     must not wait for it: there is nothing its pass would add."""
     said: list[str] = []
     w, r, news, sight = world(tmp_path, monkeypatch, chat=_answer("the front holds"), log=said.append)
-    idle = threading.Event()
-    ticker = threading.Thread(target=lambda: (tick(r, news, "line 0"), idle.wait(60)), daemon=True)
+    ticked, idle = threading.Event(), threading.Event()
+    ticker = threading.Thread(target=lambda: (tick(r, news, "line 0"), ticked.set(), idle.wait(60)),
+                              daemon=True)
     ticker.start()
     try:
-        assert _wait_for(lambda: sight.batches() == [["line 0"]] and not r.kick.is_set())
+        # The tick has returned, its own chat turn behind it. This waited for the pass to show
+        # once, which it does in the middle of the tick: a line posted then had two turns, the
+        # tick's and this test's, and the tick's answered it (#1266).
+        assert ticked.wait(60) and sight.batches() == [["line 0"]] and not r.kick.is_set()
         hold_back(monkeypatch)
         passes = len(sight.passes)
+        waits = waits_of(r, monkeypatch)
         w.log.post("person", "SOV", "how is the front?")
         result = r.chat_turn()                           # this thread: not the tick's, which is alive
         assert [s.message.to for s in result.sent] == ["person"]
         assert "pages have: line 0." in r.chat_session.prompts[-1]
-        assert _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"] < 0.1
+        assert waits == []                               # the prompt waited for nothing
+        assert "tree_wait_s" in _marks(r, "chat_reply")[0]["stages"]
         assert r._tree_asked == 0 and not r.kick.is_set() and len(sight.passes) == passes
         assert not [line for line in said if "world tree:" in line]
     finally:
@@ -434,12 +487,12 @@ def test_1173_a_responder_that_is_closing_does_not_wait(tmp_path, monkeypatch):
     ticker, held, idle = two_ticks_then_idle(r, news, sight, monkeypatch)
     try:
         assert held()
+        waits = waits_of(r, monkeypatch)
         r._stopping.set()
         r.tree_now()
         assert r._tree_asked == 1                        # asked for, and no tick comes
-        began = time.monotonic()
         text = r._tree_text("chat")
-        assert time.monotonic() - began < responder_mod.TREE_WAIT_S - 1.0
+        assert waits == []                               # closing: it waited for nothing
         assert "pages have: line 0." in text
     finally:
         idle.set()
@@ -491,6 +544,7 @@ def test_1173_a_prompt_built_on_another_thread_waits_for_the_tick_to_pass_the_li
         tmp_path, monkeypatch):
     """Any turn: here the plan job of a wake that is not urgent, which asked for nothing."""
     w, r, news, sight = world(tmp_path, monkeypatch)
+    patient(monkeypatch)
     tick(r, news, "line 0")
     hold_back(monkeypatch)
     news.pending = ["line 1"]
@@ -512,6 +566,7 @@ def test_1173_a_prompt_built_on_another_thread_waits_for_the_tick_to_pass_the_li
 def test_1173_a_wake_on_the_fast_path_thread_waits_for_the_tick_to_make_the_pass(tmp_path,
                                                                                  monkeypatch):
     w, r, news, sight = world(tmp_path, monkeypatch)
+    patient(monkeypatch)
     tick(r, news, "line 0")
     hold_back(monkeypatch)
     news.pending = ["line 1"]

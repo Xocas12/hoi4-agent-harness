@@ -266,9 +266,11 @@ def test_1244_the_layout_is_static_and_posts_only_opted_in(tmp_path):
     assert not r.usable() and not r(order()).ok and game.posted == []
 
 
-@pytest.mark.parametrize("spec, offered", [("trade=command,unproven=trade", True), ("trade=command", False)])
+@pytest.mark.parametrize("spec, offered", [
+    ("standard,trade=command,unproven=trade", True), ("standard,trade=command", False)])
 def test_1244_trade_command_puts_the_order_on_the_route(tmp_path, monkeypatch, spec, offered):
     monkeypatch.setattr(live_routes, "_COMMAND", set())
+    monkeypatch.setattr(live_routes, "_REPLACED", {})
     monkeypatch.setattr(cli, "_command_link",
                         lambda *a, **k: SimpleNamespace(channel=lambda: None, dll=Path("x.dll")))
     delivery = Delivery("GER", None, enabled=False, queue=False)
