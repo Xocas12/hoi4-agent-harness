@@ -46,9 +46,6 @@ MISSIONS = {
     "boost_ideology": (5, "state"), "control_trade": (6, "country"),
     "diplomatic_pressure": (7, "country"), "propaganda": (8, "state"),
 }
-#: Missions the command takes with the country that controls the state.
-STATE_AND_COUNTRY = frozenset({"build_intel_network", "quiet_network", "boost_ideology",
-                               "propaganda"})
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
                   "cancel_upgrade", "become_spy_master", "ask_for_spy_master",
                   "take_faction_post", "ask_for_faction_post", "operations_priority")
@@ -740,6 +737,8 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
                 raise Refused(f"you do not control state {state} ({holder} does)")
             if state not in w.resisting:
                 raise Refused(f"state {state} is not subject to resistance activity")
+            # the command takes a state with the country that controls it, ours too (0x19e2260)
+            values["target"] = number(holder)
         else:
             if asked and asked != holder:
                 raise Refused(f"state {state} is controlled by {holder}, not {asked}")

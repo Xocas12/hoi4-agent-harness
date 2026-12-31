@@ -347,7 +347,7 @@ def ctx(index, **kw):
      "CSetOperativeMissionCommand", dict(mission=3, target=1, operative_type=[4713],
                                          operative_id=[101]), "Bruno: counter_intelligence (GER)"),
     ("set_operative_mission", dict(operatives=[101], mission="root_out_resistance", state=6),
-     "CSetOperativeMissionCommand", dict(mission=4, target=0, state=6, operative_type=[4713],
+     "CSetOperativeMissionCommand", dict(mission=4, target=1, state=6, operative_type=[4713],
                                          operative_id=[101]), "Bruno: root_out_resistance in state 6"),
     ("set_operative_mission", dict(operatives=[101], mission="boost_ideology", state=2),
      "CSetOperativeMissionCommand", dict(mission=5, target=2, state=2, ideology="fascism",
