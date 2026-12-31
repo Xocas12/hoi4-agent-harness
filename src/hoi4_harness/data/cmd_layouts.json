@@ -246,8 +246,8 @@
           "ctor_rva": "0x11895a0",
           "size": 120,
           "order": "run_agency",
-          "status": "static",
-          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x2930 set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x2930 set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0). Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ITA asked GER; owner of the fourth of the faction's upgrades.slots went from GER to ITA on 1942.2.1, faction initiative 3.6 to 2.6."
         },
         "transfert_spymaster": {
           "class": "CTransferSpyMasterAction",
@@ -255,8 +255,8 @@
           "size": 120,
           "id": "0x165",
           "order": "run_agency",
-          "status": "static",
-          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1246). The Become Spy Master button (0x1ab3b80) opens the diplomacy screen with this request when the seat has an owner. The constructor takes a fifth argument, the action's id; the game's AI passes 0x165 (0x1382398), which the constructor turns into the class's own, 0x4ac5. The sender must be able to take the seat (0x1063fb0); one faction initiative is paid when it is accepted (0x1197090)."
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#1246). The Become Spy Master button (0x1ab3b80) opens the diplomacy screen with this request when the seat has an owner. The constructor takes a fifth argument, the action's id; the game's AI passes 0x165 (0x1382398), which the constructor turns into the class's own, 0x4ac5. The sender must be able to take the seat (0x1063fb0); one faction initiative is paid when it is accepted (0x1197090). Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ITA asked GER; owner of the first of the faction's upgrades.slots went from GER to ITA on 1942.1.29, faction initiative 4.57 to 3.6."
         }
       },
       "args": [
@@ -1557,9 +1557,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: starts the creation of the intelligence agency (AGENCY_CREATION_FACTORIES civilian factories for AGENCY_CREATION_DAYS)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4850, execute 0x1ac27c0. The check: a country; no agency (+0xc0) and none being created (+0xc1); at least [0x33f11b0] free civilian factories. CIntelligenceAgencyAI builds it at 0x138a1d7 through 0x1abfb90."
+      "effect": "starts the creation of the intelligence agency (AGENCY_CREATION_FACTORIES civilian factories for AGENCY_CREATION_DAYS)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4850, execute 0x1ac27c0. The check: a country; no agency (+0xc0) and none being created (+0xc1); at least [0x33f11b0] free civilian factories. CIntelligenceAgencyAI builds it at 0x138a1d7 through 0x1abfb90. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): SPR's agency is being founded in the save of 1941.9.17 and exists in that of 1941.10.26."
     },
     "CIntelligenceAgencyCancelCreationCommand": {
       "mode": "factory",
@@ -1576,9 +1576,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: stops the creation of the agency",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac47a0, execute 0x1ac25a0. The check: no agency yet and one being created."
+      "effect": "stops the creation of the agency",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac47a0, execute 0x1ac25a0. The check: no agency yet and one being created. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): SPR's agency was being founded on 1941.9.17.3 and is not in the save of 1941.9.17.17."
     },
     "CIntelligenceAgencyQueueUpgradeCommand": {
       "mode": "factory",
@@ -1614,9 +1614,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: adds an agency upgrade to the queue, or takes it out",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac48c0, execute 0x1ac28b0. The check when adding: the agency exists, the upgrade is available (0x66d840) and its level, the one under way and the queued ones are below its maximum (0x1065120: levels +0x60, current +0xd0, queue +0xd8, maximum +0x21c of the upgrade); when removing: it is queued (0x10686d0)."
+      "effect": "adds an agency upgrade to the queue, or takes it out",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac48c0, execute 0x1ac28b0. The check when adding: the agency exists, the upgrade is available (0x66d840) and its level, the one under way and the queued ones are below its maximum (0x1065120: levels +0x60, current +0xd0, queue +0xd8, maximum +0x21c of the upgrade); when removing: it is queued (0x10686d0). Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's upgrade_portable_radios went under way on 1941.9.15 and was done by 1941.10.26; upgrade_diplo_training was queued on 9.15 and out of the queue on 9.16."
     },
     "CIntelligenceAgencyUpgradeCommand": {
       "mode": "factory",
@@ -1683,9 +1683,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: stops the agency upgrade under way",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4800, execute 0x1ac2650."
+      "effect": "stops the agency upgrade under way",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4800, execute 0x1ac2650. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's upgrade_crypto_strength_2 was under way and is not in the save of 1941.9.14.21."
     },
     "CRecruitOperativeCommand": {
       "mode": "factory",
@@ -1717,9 +1717,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: recruits an operative on offer into a free slot",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5810, execute 0x1ac2bf0. Constructor 0x1abfc80(obj, &tag, operative). The check asks only for a country and an operative: whether a slot is free (0x10651c0: agency created, operatives +0xfc below the slots +0x108 and +0x10c) is asked by its callers, so the harness asks it. COperativesAi posts it for recruitable_operatives[0] at 0x1164b8e."
+      "effect": "recruits an operative on offer into a free slot",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5810, execute 0x1ac2bf0. Constructor 0x1abfc80(obj, &tag, operative). The check asks only for a country and an operative: whether a slot is free (0x10651c0: agency created, operatives +0xfc below the slots +0x108 and +0x10c) is asked by its callers, so the harness asks it. COperativesAi posts it for recruitable_operatives[0] at 0x1164b8e. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's recruit 1020 is one of its operatives in the save of 1941.10.26."
     },
     "CDismissOperativeCommand": {
       "mode": "factory",
@@ -1748,9 +1748,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: dismisses an operative",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4610, execute 0x1ac2380. Constructor 0x1abfa00."
+      "effect": "dismisses an operative",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4610, execute 0x1ac2380. Constructor 0x1abfa00. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's operative 9541 is gone from the save of 1941.9.24.23."
     },
     "CSetOperativeMissionCommand": {
       "mode": "factory",
@@ -1816,9 +1816,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: gives operatives a mission, or none (they go idle)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6920, execute 0x1ac35f0. Constructor 0x1ac0220 (no arguments) sets the operative array at +0x30 and the mission at +0x48 (vtable 0x29deb18). The check, in its words: Invalid country tag; No operatives; then per mission type (0x104d8d0): 3, 6 and 7 take a country and no state, 4 a state, 1, 2, 5 and 8 a country and a state of it (state +0xcc), 5 an ideology group too; above 8 is refused. Execute leaves out operatives that are not the country's (+0x120)."
+      "effect": "gives operatives a mission, or none (the game then puts them on counter-intelligence at home)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6920, execute 0x1ac35f0. Constructor 0x1ac0220 (no arguments) sets the operative array at +0x30 and the mission at +0x48 (vtable 0x29deb18). The check, in its words: Invalid country tag; No operatives; then per mission type (0x104d8d0): 3, 6 and 7 take a country and no state, 4, 1, 2, 5 and 8 a state and the country that controls it (state +0xcc), 5 an ideology group too; above 8 is refused. Execute leaves out operatives that are not the country's (+0x120). Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's 19698 builds a network in state 361 (USA) and has built one by 1941.10.26, 17769 is on counter-intelligence; none puts an operative there too (#1339). rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's 10572 on quiet_network, propaganda and boost_ideology in state 6, control_trade and diplomatic_pressure on SWE, each in the save after its order. root_out_resistance was refused in that run because the order named no country (#1367); mended, and not seen live yet."
     },
     "CStartStopDecryptionCommand": {
       "mode": "factory",
@@ -1847,9 +1847,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: starts or stops decrypting a country's cipher",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6f60, execute 0x1ac3960. The check: the target can be decrypted (0x149cd10) and is not already being decrypted (start) or is (stop). CCryptologyAI builds it at 0x137f1f1 and 0x137f252 through 0x1ac0290."
+      "effect": "starts or stops decrypting a country's cipher",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6f60, execute 0x1ac3960. The check: the target can be decrypted (0x149cd10) and is not already being decrypted (start) or is (stop). CCryptologyAI builds it at 0x137f1f1 and 0x137f252 through 0x1ac0290. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): decryption=yes for SOV goes from GER's record in one save and is back in the next, 1941.9.14."
     },
     "CActivateActiveDecryptionBonuses": {
       "mode": "factory",
@@ -1872,9 +1872,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: spends a broken cipher on its active bonuses (CRYPTO_CRYPTO_ACTIVE_BONUS_DURATION days)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac3e60, execute 0x1ac1e40. The check: the cipher is fully decrypted (0x149ce10) and its bonuses are not already active."
+      "effect": "spends a broken cipher on its active bonuses (CRYPTO_CRYPTO_ACTIVE_BONUS_DURATION days)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac3e60, execute 0x1ac1e40. The check: the cipher is fully decrypted (0x149ce10) and its bonuses are not already active. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's record of ROM went from amount 12000 to 6000 with active=yes and days=30 in the save of 1942.1.21."
     },
     "CBecomeSpyMasterCommand": {
       "mode": "factory",
@@ -1891,9 +1891,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: makes the country the spy master of its faction (BECOME_SPYMASTER_PP_COST political power)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac4050, execute 0x1ac1f20."
+      "effect": "makes the country the spy master of its faction while the seat is empty (1 faction initiative, or BECOME_SPYMASTER_PP_COST political power without the faction DLC)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac4050, execute 0x1ac1f20. P8b passed: rig run of 2026-12-30 (scripts/spy_live_check.py --plan spymaster, V1B_1941-07-03): posted for USA with the game paused, ack posted=1 guard=0; the next save, the same hour, 1941.7.4.2, names USA in the empty seat and faction initiative went from 16 to 15; USA still held it on 1941.7.11.5."
     },
     "CCreateOperationCommand": {
       "mode": "factory",
@@ -1951,9 +1951,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: starts preparing an operation against a country; its operatives are then named one slot at a time (CReserveOperativeForOperationCommand)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac42e0 (0x1ac40d0), execute 0x1ac2210 (0x1231f40). Constructor 0x1abf900(obj, symbol, &tag, &target, province, auto_commence, repeat, &operatives). The check: invalid tag; invalid target; the operation is one of the country's (0x1231870); it can be prepared (0xad39f0) and its target is allowed (0xad3820). The operative array at +0x30 (12-byte elements) is left empty here. COperativesAi posts it at 0x1167aa6."
+      "effect": "starts preparing an operation against a country; its operatives are then named one slot at a time (CReserveOperativeForOperationCommand)",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac42e0 (0x1ac40d0), execute 0x1ac2210 (0x1231f40). Constructor 0x1abf900(obj, symbol, &tag, &target, province, auto_commence, repeat, &operatives). The check: invalid tag; invalid target; the operation is one of the country's (0x1231870); it can be prepared (0xad39f0) and its target is allowed (0xad3820). The operative array at +0x30 (12-byte elements) is left empty here. COperativesAi posts it at 0x1167aa6. Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's operations 44597 and 44806 against SOV are in preparation in the saves of 1941.9.20 and 9.23. rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's 52634, aimed at state 1, started on 1942.1.27 and was under way on 2.15 with our province 3838."
     },
     "CReserveOperativeForOperationCommand": {
       "mode": "factory",
@@ -2011,9 +2011,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: puts an operative in a slot of an operation being prepared, or empties the slot",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076)."
+      "effect": "puts an operative in a slot of an operation being prepared, or empties the slot",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5e30, execute 0x1ac2cf0. Constructors 0x1abfd60, 0x1abfe70. The check asks for a slot; the rest is asked in execute, which does nothing (and says nothing) when the operation is not in its first phase (+0x80), the operative does not resolve, or it is already on this operation (0x14a4780). So the harness reads the next save. Left as the factory makes them (0xfb39c0): the target tag at 0x44 (0) and the operation's symbol at 0x48 (-1), read only when there is no handle; with them the recipe would hold nine entries, one too many (#1076). Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): 44597 has 1 of 2 operatives on 1941.9.20 and 2 of 2 on 9.21."
     },
     "CLaunchOperationCommand": {
       "mode": "factory",
@@ -2041,9 +2041,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: launches an operation that is ready",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac5680 (0x1ac4be0), execute 0x1ac2b40. The check: invalid tag; invalid operation instance; then 0x1ac4be0, the test COperationsAI makes before it launches one. COperationsAI posts it at 0x13b0b20 (constructor 0x1abfc40)."
+      "effect": "launches an operation that is ready",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac5680 (0x1ac4be0), execute 0x1ac2b40. The check: invalid tag; invalid operation instance; then 0x1ac4be0, the test COperationsAI makes before it launches one. COperationsAI posts it at 0x13b0b20 (constructor 0x1abfc40). Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's operation 43243 is started in the save of 1941.9.24."
     },
     "CDeleteOperationCommand": {
       "mode": "factory",
@@ -2078,9 +2078,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: cancels an operation",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac45f0 (0x1ac4300), execute 0x1ac2260. COperationsAI posts it weekly at 0x13b09f8 (constructor 0x1abf9c0) for an operation that can no longer run or that it scores at or below OPERATION_AI_MINIMUM_SCORE ([0x33f5c90])."
+      "effect": "cancels an operation",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac45f0 (0x1ac4300), execute 0x1ac2260. COperationsAI posts it weekly at 0x13b09f8 (constructor 0x1abf9c0) for an operation that can no longer run or that it scores at or below OPERATION_AI_MINIMUM_SCORE ([0x33f5c90]). Rig run P8 of 2026-12-31 (scripts/spy_live_check.py, GER and SPR from R10_S4d_1941): GER's operation 44597 is gone from the save of 1941.9.21.19."
     },
     "CSetOperationAutoCommenceCommand": {
       "mode": "factory",
@@ -2114,9 +2114,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: sets whether an operation launches by itself when ready",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac6350, execute 0x1ac31d0. The check: invalid operation instance; operation has already started."
+      "effect": "sets whether an operation launches by itself when ready",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac6350, execute 0x1ac31d0. The check: invalid operation instance; operation has already started. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's operation 49552 has auto_commence on 1942.1.27 and started on 1.29 with no order to launch."
     },
     "CSetOperationAutoRepeatCommand": {
       "mode": "factory",
@@ -2150,9 +2150,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: sets whether an operation is prepared again when done",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac64c0, execute 0x1ac3210."
+      "effect": "sets whether an operation is prepared again when done",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x1ac64c0, execute 0x1ac3210. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's operation 49552 has repeat=yes in the save of 1942.1.22 and not in that of 1.23."
     },
     "CSetOperationTargetCommand": {
       "mode": "factory",
@@ -2186,9 +2186,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: moves an operation that has not started to another target province of the same country",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1288). Validity check 0x1ac68d0 (0x1ac6630), execute 0x1ac3250. The check: a valid tag; invalid operation instance; operation already started. It does not look at the province: the harness checks the state before posting."
+      "effect": "moves an operation that has not started to another target province of the same country",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1288). Validity check 0x1ac68d0 (0x1ac6630), execute 0x1ac3250. The check: a valid tag; invalid operation instance; operation already started. It does not look at the province: the harness checks the state before posting. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's operation 49552 went from target_provinces 11519 to 516 on 1942.1.22 and was under way there on 2.15."
     },
     "NFactions::CUpdateIntelligenceAdvisorSlotCommand": {
       "mode": "factory",
@@ -2236,9 +2236,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: takes a free intelligence post of the country's faction for one faction initiative",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Validity check 0x1c44130, execute 0x1c41040. The check: a country; its faction; a valid post; a post another country holds is refused (tried using command to take over instead of diplomatic actions); one that is not ours needs faction initiative. The factory leaves the advisor (+0x30) null, as the faction screen's own button does (0x1ca2d10). Posted for a post already held it would take its advisor out, so the harness refuses that."
+      "effect": "takes a free intelligence post of the country's faction for one faction initiative",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1287). Validity check 0x1c44130, execute 0x1c41040. The check: a country; its faction; a valid post; a post another country holds is refused (tried using command to take over instead of diplomatic actions); one that is not ours needs faction initiative. The factory leaves the advisor (+0x30) null, as the faction screen's own button does (0x1ca2d10). Posted for a post already held it would take its advisor out, so the harness refuses that. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG took the empty operations post on 1942.1.25, faction initiative 2.25 to 1.25, operative slots 9 to 10. Posted without an advisor: that field has its own status."
     },
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {
       "mode": "factory",
@@ -2286,9 +2286,9 @@
         }
       ],
       "needs": "class_tests",
-      "effect": "as read from the executable, not posted: sets the priority of the country's operations for equipment",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x11f9800, execute 0x11ec200. The check: a country and a priority of 0 to 2. Execute writes the save's operations priority. COperationsAI builds it at 0x13b0c14."
+      "effect": "sets the priority of the country's operations for equipment",
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1073). Validity check 0x11f9800, execute 0x11ec200. The check: a country and a priority of 0 to 2. Execute writes the save's operations priority. COperationsAI builds it at 0x13b0c14. Rig run P8R of 2026-12-31 (scripts/spy_live_check.py --plan rest, ENG and ITA from V1B_1942-01-12): ENG's operations priority is 1 in the save of 1942.1.23 and 2 again in that of 1.24."
     },
     "CSetResearchCommand": {
       "mode": "named",
@@ -3573,8 +3573,8 @@
         }
       ],
       "effect": "holds the four modules that play a country's spies for it: operatives (missions, recruiting, new operations), cryptology, the agency and its upgrades, and operations (launch, cancel, priority)",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1074). The country AI builds one of each per country (0x2c4d10); vtable slots 13 to 17 are the hourly, daily, weekly, monthly and yearly update (the base ones log Module.DailyUpdate and so on), and these classes override 14 and 15. Each keeps its owner at +0x40 and asks 0x2c0e40 for the country, whose tag is at +8."
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1074). The country AI builds one of each per country (0x2c4d10); vtable slots 13 to 17 are the hourly, daily, weekly, monthly and yearly update (the base ones log Module.DailyUpdate and so on), and these classes override 14 and 15. Each keeps its owner at +0x40 and asks 0x2c0e40 for the country, whose tag is at +8. Rig run P8 of 2026-12-31: GER held for 30 days, 144 calls held back, and its missions, ciphers, upgrade queue and operations stood; after the release its AI gave a free operative work."
     }
   },
   "call_holds": {

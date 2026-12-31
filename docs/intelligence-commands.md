@@ -3,9 +3,15 @@
 What a player does on the intelligence agency and operations screens (La Resistance), as commands
 inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as a file.
 
-**Everything here is `static`**: read from the disassembly, checked against the image by
-`cmdmap.check_layouts`, and not posted. A layout becomes `confirmed` in `cmd_layouts.json` only
-when a rig run has posted it and a later save shows the effect.
+Read from the disassembly and checked against the image by `cmdmap.check_layouts`. A layout is
+`confirmed` in `cmd_layouts.json` when a rig run (`scripts/spy_live_check.py`) posted it and a later
+save shows the effect; its `evidence` names the run, the save's date and the field. The runs: P8b
+(2026-12-30, become spy master), P8 and P8R (2026-12-31, the rest).
+
+Still `static`, and so not posted: the immediate upgrade, an advisor put in or taken out of a
+faction post, and the requests for the cryptology and counter-intelligence posts. Mended after P8R
+and not seen live yet: root out resistance (#1367). Never run live: an operation that asks for a
+token, and the rescue of a captive; they go by the same commands as the operations that did run.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |
@@ -38,8 +44,8 @@ An operative, a recruit on offer and a running operation are handles `{type, id}
 
 ## The orders (#1075, #1076)
 
-At `intelligence=command`, with the command DLL and `--command-route intelligence-unproven` until
-the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
+At `intelligence=command` (the commander profile's default) with the command DLL (`spycmd.py`,
+`spy_plan.py`):
 
 | Order | Command |
 | --- | --- |
@@ -167,10 +173,10 @@ operatives, not on score); and recruiting asks no strategy at all.
 
 ## Becoming spy master (#1237)
 
-Both spy master orders are left out of the tool the LLM sees, and refused if it names one, until
-their own layouts are confirmed: `CBecomeSpyMasterCommand` for `become_spy_master`, and the status of
-`actions.transfert_spymaster` for `ask_for_spy_master`. A confirmed `CDiplomaticActionCommand` does
-not turn the request on. `--command-route intelligence-unproven` offers both.
+Each spy master order goes by its own layout: `CBecomeSpyMasterCommand` for `become_spy_master`
+(P8b), and the status of `actions.transfert_spymaster` for `ask_for_spy_master` (P8R). An order whose
+layout is not confirmed is left out of the tool the LLM sees, and refused if it names one. A
+confirmed `CDiplomaticActionCommand` does not turn a request on.
 
 `run_agency become_spy_master` posts the command the button posts while the faction's seat is empty
 (0x1ab3b80). The game's check (0x1ac4050, 0x1063fb0) wants an agency with three different upgrades, a
@@ -182,7 +188,8 @@ the request `transfert_spymaster`, and `run_agency ask_for_spy_master` sends tha
 It is `CTransferSpyMasterAction` (constructor 0x1189670), carried by `CDiplomaticActionCommand` like
 the desk's own sends. Its constructor takes a fifth argument, the action's id, so its recipe has
 eight arguments; every other action keeps seven. It has its own `status` in `cmd_layouts.json`:
-the command being confirmed with another action does not confirm this one. The sender needs what the
+the command being confirmed with another action does not confirm this one, and this one confirmed is
+posted while the command itself is `static`, which then stands for the other actions only. The sender needs what the
 empty seat needs, and 180 days since the seat last changed; the faction initiative is paid when the
 ally accepts (0x1197090). The answer says what the save shows: the seat is ours, or the request is
 listed as made, or neither ("sent, not confirmed"). How a refusal looks in a save is not known yet;
@@ -248,5 +255,5 @@ While it stands, `steer_intelligence`, `spy_mission`, `spy_operation`, `agency_u
 `decrypt_cipher` and `recruit_operative` are not offered, since the AI they steer does not run;
 when it is lost they come back, and an order's answer says that the AI may change what it did.
 
-Not shown from the file, and so what a rig run settles: that no other code moves a held country's
-operatives, and that skipping the two update slots leaves the modules fit to resume.
+A rig run settled what the file does not show: held for a month, GER's missions, ciphers, queue and
+operations stood (144 calls held back), and the AI gave a free operative work after the release (P8).

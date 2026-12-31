@@ -54,6 +54,7 @@ STEERS_OFF = ("the game's AI does not run your spies in this game, so there is n
 REUSE_S = 20.0
 HOLD_S, BEAT_S, RETRY_S = 300, 60.0, 15.0
 WHAT = "intelligence"
+ASKS = "CDiplomaticActionCommand"            # carries the requests to an ally (#1246, #1287)
 
 
 class Holder:
@@ -171,18 +172,21 @@ class SpyRoute(_Route):
                 and (status == "confirmed" or (self.unproven and status == "static")))
 
     def _asks(self, request: str) -> bool:
-        """Whether this request to an ally may be posted here, by its own status."""
+        """Whether this request to an ally may be posted here, by its own status. One that is
+        confirmed was carried by the diplomacy command, whose own status is about the others."""
+        lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
+        if (lay["commands"].get(ASKS) or {}).get("status") not in ("confirmed", "static"):
+            return False
         own = cmdchannel.action_status(request, layouts=self.layouts)
         return own == "confirmed" or (self.unproven and own == "static")
 
     def master_orders(self) -> tuple[str, ...]:
         """The actions of ``run_agency`` that wait for their own layout and may be posted here."""
-        sends = self._usable("CDiplomaticActionCommand")
         return tuple(action for action, may in (
             ("become_spy_master", self._usable("CBecomeSpyMasterCommand")),
-            ("ask_for_spy_master", sends and self._asks(spy_plan.HANDOVER)),
+            ("ask_for_spy_master", self._asks(spy_plan.HANDOVER)),
             ("take_faction_post", self._usable("NFactions::CUpdateIntelligenceAdvisorSlotCommand")),
-            ("ask_for_faction_post", sends and all(map(self._asks, spy_plan.POST_REQUESTS.values()))),
+            ("ask_for_faction_post", any(map(self._asks, spy_plan.POST_REQUESTS.values()))),
             ("operations_priority", self._usable("CSetCountryOperationsPriorityCommand")),
             ("appoint_post_advisor", self._names_advisor()),
             ("remove_post_advisor", self._usable(
@@ -247,11 +251,11 @@ class SpyRoute(_Route):
         return command, values, f"{args.get('action') or 'start'} {args.get('target')}"
 
     def _recipe(self, command: str, values: dict):
-        if not self._usable(command):
+        if command == ASKS:
+            if not self._asks(values["action"]):
+                raise NotNow(f"the request {values['action']} is not confirmed for this game build")
+        elif not self._usable(command):
             raise NotNow(f"{command}'s layout is not confirmed for this game build")
-        if "action" in values and command == "CDiplomaticActionCommand" and not (
-                self._asks(values["action"])):
-            raise NotNow(f"the request {values['action']} is not confirmed for this game build")
         if values.get("advisor") and not self._names_advisor():
             raise NotNow("naming an advisor for a post is not confirmed for this game build")
         return cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,

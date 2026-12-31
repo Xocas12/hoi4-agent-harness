@@ -1039,7 +1039,7 @@
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1047,7 +1047,7 @@
     "tests/test_1300_post_advisors.py"
    ],
    "key": "take_faction_post",
-   "note": "offered only once their own layouts are confirmed (#1287, #1300)"
+   "note": "taking the operations post and asking an ally for it (P8R); the advisor orders and the requests for the other two posts wait for their own layouts (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1913,7 +1913,7 @@
     "CIntelligenceAgencyCancelCreationCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "without the command route the AI founds it; steer_intelligence factories weighs its spending",
    "route": "run_agency found, cancel_founding (intelligence=command)",
    "where": "spycmd.py",
@@ -1931,7 +1931,7 @@
     "CIntelligenceAgencyCancelUpgradeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1963,14 +1963,14 @@
     "CSetOperativeMissionCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "set_operative_mission (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
     "tests/test_1075_intelligence_orders.py"
    ],
    "key": "set_operative_mission",
-   "note": "all eight missions; without the command route: spy_mission (steer, live)"
+   "note": "all eight missions; root out resistance not seen live yet (#1367); without the command route: spy_mission (steer, live)"
   },
   {
    "id": "I5",
@@ -1986,7 +1986,7 @@
     "CSetCountryOperationsPriorityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
@@ -1994,7 +1994,7 @@
     "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "change_operation (move, auto launch, repeat) and operations_priority are offered only once their own layouts are confirmed (#1288); without the command route: spy_operation (steer, live)"
+   "note": "an operation that needs a token and the rescue of a captive not seen live yet; without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",
@@ -2004,7 +2004,7 @@
     "CActivateActiveDecryptionBonuses"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_decryption (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -2020,7 +2020,7 @@
     "CDismissOperativeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "by the command only: no script effect does it",
    "route": "dismiss_operative (intelligence=command)",
    "where": "spycmd.py",
@@ -2036,7 +2036,7 @@
     "CBecomeSpyMasterCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency become_spy_master, ask_for_spy_master (intelligence=command)",
    "where": "spycmd.py",
    "tests": [

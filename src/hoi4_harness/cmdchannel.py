@@ -320,7 +320,10 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
         raise ValueError(f"no layout for {name}")
     if cmd["status"] == "unsafe":                # it crashed the game in the rig: never, whoever asks
         raise ValueError(f"{name}'s layout is unsafe: posting it crashed the game in the rig")
-    if cmd["status"] != "confirmed" and not (allow_static and cmd["status"] == "static"):
+    # an action seen in the rig was carried by this command, so it needs no other proof (#1246)
+    carried = (cmd.get("mode") == "action" and cmd["status"] == "static"
+               and action_status(str(values.get("action")), name, layouts=lay) == "confirmed")
+    if cmd["status"] != "confirmed" and not carried and not (allow_static and cmd["status"] == "static"):
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
     needs = cmd.get("needs")
     if needs is not None:
