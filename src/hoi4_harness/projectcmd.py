@@ -579,6 +579,10 @@ class ProjectRoute(_Route):
     _stamp = EventRoute._stamp
     _save = EventRoute._save
 
+    def offers(self, kind: str) -> bool:
+        """An order is offered when every command it may need can be posted (#1248)."""
+        return self.usable() and all(self._usable(c) for c in ORDERS.get(kind, ()))
+
     def _refuse(self, name: str, ident: str, why: str, **kw):
         from .baked import Delivered
 

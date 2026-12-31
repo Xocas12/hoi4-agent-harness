@@ -143,12 +143,26 @@ operatives, not on score); and recruiting asks no strategy at all.
 
 ## Becoming spy master (#1237)
 
+Both spy master orders are left out of the tool the LLM sees, and refused if it names one, until
+their own layouts are confirmed: `CBecomeSpyMasterCommand` for `become_spy_master`, and the status of
+`actions.transfert_spymaster` for `ask_for_spy_master`. A confirmed `CDiplomaticActionCommand` does
+not turn the request on. `--command-route intelligence-unproven` offers both.
+
 `run_agency become_spy_master` posts the command the button posts while the faction's seat is empty
 (0x1ab3b80). The game's check (0x1ac4050, 0x1063fb0) wants an agency with three different upgrades, a
 faction, an empty seat and one faction initiative; the save has the seat as the first of the
 faction's `upgrades.slots` and the initiative in `faction_system`. It is done when a later save names
-the country there. When an ally holds the seat, a player asks that ally by a diplomatic request
-instead: the harness has no order for that yet, and says who holds the seat.
+the country there. When an ally holds the seat, the same button opens the diplomacy screen with
+the request `transfert_spymaster`, and `run_agency ask_for_spy_master` sends that request (#1246).
+
+It is `CTransferSpyMasterAction` (constructor 0x1189670), carried by `CDiplomaticActionCommand` like
+the desk's own sends. Its constructor takes a fifth argument, the action's id, so its recipe has
+eight arguments; every other action keeps seven. It has its own `status` in `cmd_layouts.json`:
+the command being confirmed with another action does not confirm this one. The sender needs what the
+empty seat needs, and 180 days since the seat last changed; the faction initiative is paid when the
+ally accepts (0x1197090). The answer says what the save shows: the seat is ours, or the request is
+listed as made, or neither ("sent, not confirmed"). How a refusal looks in a save is not known yet;
+`scripts/spy_live_check.py --plan handover` keeps both sides' diplomacy to find out.
 
 ## The hold
 

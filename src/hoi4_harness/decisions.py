@@ -907,6 +907,9 @@ class Desk:
             reset = getattr(route, "reset", None)   # a command route's answers that still waited
             if reset is not None:
                 reset()
+        from . import templatecmd
+
+        templatecmd.new_timeline(self.tag)      # what is paid is the loaded save's to say (#1233)
         self._forget_events()
         self._keep_events()
         self.diplo.clear()

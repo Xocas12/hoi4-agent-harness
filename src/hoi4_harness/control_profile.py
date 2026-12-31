@@ -146,12 +146,18 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: "you also queue buildings in named states and provinces"},
        {STEER: ("construction_target", "construction_level_target"),
         DECIDE: ("queue_construction", "queue_province_building")}),
-    _D("templates", "division templates", (AI, STEER, DECIDE), {
+    _D("templates", "division templates", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI designs and picks division templates",
         STEER: "you weigh which kinds of division it builds (steer_army)",
         DECIDE: "you design and edit templates in the plan written before launch; no order "
-                "changes a template in a running game yet, where the game's AI does it"},
-       {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template")}),
+                "changes a template in a running game yet, where the game's AI does it",
+        COMMAND: "you make, copy, change and rename division templates in the running game "
+                 "(set_template, the division designer's own command through the DLL, for the army "
+                 "experience it asks); the game's AI still makes templates of its own beside "
+                 "yours"},
+       {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template"),
+        COMMAND: ("set_template",)},
+       route=("templates",)),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
@@ -287,11 +293,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "intelligence-unproven": ("intelligence", "unproven"),
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
+    "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "air", "navy")
+            "intelligence", "air", "navy", "templates")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}

@@ -89,7 +89,12 @@ def overview(ctx) -> dict:
     if held is None:
         return {}
     world, board = held
-    return {"your_operations": in_hand(ctx, world, board),
+    seat = {}
+    if world.faction:
+        seat["faction_spy_master"] = (world.spy_master + (f" since {world.seat_since}"
+                                                          if world.seat_since else "")
+                                      if world.spy_master else "nobody: the seat is empty")
+    return {**seat, "your_operations": in_hand(ctx, world, board),
             "upgrade_queue": list(world.queue),
             "network_strength_for_operations": world.strength,
             "tokens": {t: sorted(names) for t, names in board.tokens.items()}}
