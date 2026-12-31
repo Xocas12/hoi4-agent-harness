@@ -215,6 +215,7 @@ KaiserreduX start saves have the same 406. The newest save is still read again w
 | `set_doctrine` | the mod's order |
 | a new production line | the mod's minimum; existing lines are still edited |
 | `set_research` | `steer_research` only |
+| `trade_resource` | nothing: the game's AI trades |
 | `plan_raid` | `raid_priority` only |
 | the nine intelligence orders | the spy steers only |
 | `answer_request` | nothing |

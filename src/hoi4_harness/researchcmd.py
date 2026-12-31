@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from . import hooks, tech_view
+from . import cmdchannel, hooks, tech_view
 from . import savescan as S
 from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route
 from .prodcmd import NotNow
@@ -134,7 +134,7 @@ class ResearchRoute(_Route):
             self._log(f"research {self.tag}: {what} failed: {type(exc).__name__}: {exc}")
             return Delivered("live", False, text=f"{what} not carried: {type(exc).__name__}: {exc}")
         if ack.refused or not ack.posted:
-            why = ack.refused or "refused by the game's own check"
+            why = ack.refused or "refused by the game's own check" + cmdchannel.said(ack)
             self._log(f"research {self.tag}: {what} not posted: {why}")
             return Delivered("live", False, guard=not ack.refused, text=f"{what}: {why}")
         self._log(f"research {self.tag}: {what} posted, {words}")

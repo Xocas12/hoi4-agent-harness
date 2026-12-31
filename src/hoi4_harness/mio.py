@@ -597,7 +597,8 @@ def mio_view(ctx, ident):
             one = {"token": trait.token, "name": tnames.get(trait.name, trait.name),
                    "status": status(trait, done, tree, facts)}
             if trait.bonuses:
-                one["bonuses"] = trait.bonuses
+                from .effect_words import words_for
+                one["bonuses"] = words_for(ctx.index).of_bonuses(trait.bonuses, full=True)
             if trait.parents:
                 one["after"] = (("all of " if trait.needed > 1 and trait.needed == len(trait.parents)
                                  else f"{max(trait.needed, 1)} of ") + ", ".join(trait.parents))

@@ -127,15 +127,16 @@ class EventOption:
     shown: bool | None = None
 
     def describe(self) -> dict:
+        from ..effect_words import visible
+
         out = {"option": self.index, "key": self.key, "text": self.text or self.key,
-               "effects": S.readable(self.effects, limit=14, width=420) or "(no effect)"}
+               "effects": S.readable(visible(self.effects), limit=14, width=420) or "(no effect)"}
         if self.trigger:
             out["shown_if"] = S.readable(self.trigger, limit=8, width=300)
             out["shown"] = "yes" if self.shown is True else "no" if self.shown is False else "unknown"
         if self.fires:
             out["fires_events"] = list(self.fires)
-        if self.ai_chance:
-            out["ai_chance"] = self.ai_chance
+        # ai_chance is the AI's weight: no window shows it (#1314)
         return out
 
 

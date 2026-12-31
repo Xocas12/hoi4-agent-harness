@@ -2026,7 +2026,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "intelligence-unproven": ("intelligence", True), "air": ("air", False),
              "air-unproven": ("air", True), "navy": ("navy", False),
              "navy-unproven": ("navy", True), "templates": ("templates", False),
-             "templates-unproven": ("templates", True)}
+             "templates-unproven": ("templates", True), "trade": ("trade", False),
+             "trade-unproven": ("trade", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -2035,7 +2036,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research", "intelligence", "air", "navy", "templates")
+                         "raids", "research", "intelligence", "air", "navy", "templates", "trade")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2118,6 +2119,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
             command_routes.update({name: route for name in projectcmd.ORDERS})
             live_routes.carry_by_command(projectcmd.ORDERS)
+            projectcmd.ROUTES[tag.upper()] = route          # #1293: the responder keeps its hold
             say("decisions: start_special_project goes through the projects screen's own commands, "
                 "as do its scientists, cancelling and dismantling (#1020, #1292)"
                 + ("" if unproven["projects"] else "; their layouts are not confirmed, "
@@ -2185,6 +2187,23 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_template is not offered until they are, or until --command-route names "
                 "templates-unproven")
         built = [k for k in built if k != "templates"]     # not a desk kind: no desk route
+    if "trade" in built:
+        from . import live_routes, tradecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = tradecmd.TradeRoute(tag, link.channel, autosave, indexes, index, run_dir,
+                                    unproven=unproven["trade"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[tradecmd.ORDER] = route
+            tradecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([tradecmd.ORDER])
+            say("decisions: trade_resource goes through the command route (the trade screen's own "
+                "command; the game's AI still trades beside it and may cut a purchase)")
+        else:
+            say("decisions: trade has a command route, but its layout is not confirmed: "
+                "trade_resource is not offered until it is, or until --command-route names "
+                "trade-unproven")
+        built = [k for k in built if k != "trade"]         # not a desk kind: no desk route
     if "intelligence" in built:
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
                             unproven["intelligence"], say)
@@ -2195,14 +2214,25 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
+            profile = getattr(args, "_profile", None)
+            filtered = [k for k in domains if k in getattr(profile, "aifilter", ())]
             route = deskcmd.AirNavyRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
                                          index, domains=domains,
-                                         unproven=[k for k in domains if unproven[k]], log=say)
+                                         unproven=[k for k in domains if unproven[k]],
+                                         filtered=filtered, log=say)
             for name in deskcmd.AIRNAVY_ORDERS:
                 command_routes[name] = route
             airnavy_cmd.ROUTED.add(tag.upper())
             airnavy_cmd.BOOKS[tag.upper()] = route
             live_routes.carry_by_command(deskcmd.AIRNAVY_ORDERS)
+            if filtered:
+                # #1275: the DLL keeps the game's AI off the fleets and wings the LLM ordered
+                # (aifilter=<domain>; static until the rig run of docs/ai-filter.md)
+                deskcmd.AI_FILTERS[tag.upper()] = route
+                say(f"decisions: the game's AI may not order the {' and '.join(filtered)} units the "
+                    "LLM ordered (the command DLL's AI filter, aifilter=); they go back to it on "
+                    "release, when the harness stops, and by themselves within "
+                    f"{route.FILTER_LEASE_S} s if it dies")
             closed = [k for k in domains if not unproven[k]]
             say(f"decisions: {' and '.join(domains)} orders (wing_order, fleet_order) go through the "
                 "command route (the air and navy screens' own commands, with agreeing steering and "
@@ -2264,6 +2294,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
     espionage.ROUTED.add(tag.upper())
     live_routes.carry_by_command(spycmd.ORDERS)
     live_routes.open_values("run_agency", "action", route.master_orders())
+    live_routes.open_values("change_operation", "change", route.change_orders())
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "

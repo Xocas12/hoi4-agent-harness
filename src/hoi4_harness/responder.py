@@ -2078,6 +2078,57 @@ class Responder:
         thread.start()
         return thread
 
+    def ai_filter_tick(self) -> threading.Thread | None:
+        """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
+        holds), on a side thread (the post waits for its ack). The DLL gives the units back to the
+        game's AI by itself when renewals stop."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        if route is None:
+            return None
+        last = getattr(self, "_ai_filter_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                said = route.keep_filter()
+                if said:
+                    self._log(f"responder {self.tag}: {said}")
+            except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
+                self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"aifilter-{self.tag}")
+        self._ai_filter_thread = thread
+        thread.start()
+        return thread
+
+    def project_hold_tick(self) -> threading.Thread | None:
+        """#1293: while the LLM changes a special project facility, keep the game's AI off it, on a
+        side thread; what ended or started wakes the LLM."""
+        from . import projectcmd
+
+        route = projectcmd.ROUTES.get(self.tag.upper())
+        if route is None or not (route.changes or route.held):
+            return None
+        last = getattr(self, "_project_hold_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                for said in route.keep_hold(self._date()):
+                    self._log(f"responder {self.tag}: {said}")
+                    self.queue_plan(GAME_NEWS + said)
+            except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
+                self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"projecthold-{self.tag}")
+        self._project_hold_thread = thread
+        thread.start()
+        return thread
+
     def template_tick(self) -> threading.Thread | None:
         """#1233: collect what a division template's price still wants, and look at a newer save for
         the templates ordered, on a side thread (a save may have to be asked for)."""
@@ -2097,6 +2148,28 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"templates-{self.tag}")
         self._template_thread = thread
+        thread.start()
+        return thread
+
+    def trade_tick(self) -> threading.Thread | None:
+        """#1244: the purchases ordered against a newer save, on a side thread. One the game cut is
+        told with the next news."""
+        from . import tradecmd
+
+        if tradecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_trade_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                self._late_news.extend(tradecmd.tick(self.tag))
+            except Exception as exc:  # noqa: BLE001 - tried again at the next save
+                self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"trade-{self.tag}")
+        self._trade_thread = thread
         thread.start()
         return thread
 
@@ -5219,9 +5292,21 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
         try:
+            self.ai_filter_tick()
+        except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
+            self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
+            self.project_hold_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the project hold
+            self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
+        try:
             self.template_tick()
         except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
             self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+        try:
+            self.trade_tick()
+        except Exception as exc:  # noqa: BLE001 - the purchases must never stop the tick
+            self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
         self.waiting_tick()
         if woke:
             for a in woke:
@@ -5426,6 +5511,18 @@ class Responder:
         except (AttributeError, TypeError, OSError):
             return True
 
+    def _release_ai_filter(self) -> None:
+        """#1275: the fleets and wings go back to the game's AI when this responder stops."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        try:
+            said = route.release_filter() if route is not None else ""
+        except Exception as exc:  # noqa: BLE001 - the lease lets go all the same
+            said = f"AI filter not released: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"responder {self.tag}: {said}")
+
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
@@ -5440,6 +5537,7 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
+        self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
         # The commit thread is read under its lock: _queue_commit assigns it and starts it under

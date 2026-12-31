@@ -181,7 +181,7 @@ run yet.
 | B20 | Our operative captured / killed / operation done | live | wake | `spy_page` (spy on_actions) | covered |
 | B21 | Enemy operative caught in our country | live | wake | evt 37, `spy_page` | covered |
 | B22 | We are strategically bombed | live | wake | `bomb_alerts` (#829) names the state and the damaged buildings; `air_page` `enemy_air_mission` (save); live war-support malus `wsb` pushed | covered (#829) |
-| B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip | covered |
+| B23 | Event popup for our country (title, text, options) | live | push | `event_steer` `evopen` lines, INDEX strip; `look event`: each option with what its tooltip says it does, without `hidden_effect` or `ai_chance`, and only events the country can meet (`effect_words.py`, #1314) | covered |
 | B24 | News events (world news) | live | push | `world_news.py` | covered |
 | B25 | Incoming request: faction invite, access, call to arms, lend-lease, peace / surrender offer | live | wake | evt 60 `on_offer_join_faction`, evt 61 `on_call_allies`, `diplo` access/lend-lease/guarantee lines, `perception._event` / `_granted` (#844): who asked, answered or not, the lever | partial: the game offers no hook for peace or surrender offers or for a refused request (no on_action in common/on_actions/_documentation.md); they are seen only in the save. Seen live 2026-12-27: evt 60 fires at the offer (GER to BUL, keyed `offer`) and evt 61 at calls the game's AI made for GER (SPR, D04); both woke the LLM (#844). A forced `add_to_faction = SWE` posted before launch logged evt 60 (GER, SWE) then evt 61 the next day: the hook fires on add_to_faction too |
 | B26 | Election held | live | wake | `event_lines` `k=election` (#836, `on_new_term_election`); the result is the party line | covered |
@@ -206,7 +206,7 @@ run yet.
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |
 | C8 | Civilian factory use (consumer goods, trade, construction, free) | live | push | Factories line: free (`avail_civ`) and free for a new construction (`civp`) (#831) | partial: consumer goods and the trade split have no script variable |
-| C9 | Fuel stock, capacity, gain | live | push | Factories line "fuel Nk of Mk (r%, +x.xk/day)" from `fuel_k`, `max_fuel_k`, `fuelr` (#831) | covered |
+| C9 | Fuel stock, capacity, gain | live | push | Factories line "fuel Nk of Mk (r%, +x.xk/day)" from `fuel_k`, `max_fuel_k`, `fuelr` (#831); the economy look adds the fuel the oil left after use gives, from the defines, before modifiers (`fuel_link.py`, #1317) | covered |
 | C10 | Command power and daily gain | live | push | Factories line "command power N (+x/day)" from `cp`, `cpg` (`command_power_daily`) (#831) | covered |
 | C11 | Army, navy, air experience | live | push | Factories line "experience army, navy, air" from `xpa`, `xpn`, `xpr` (#831) | covered |
 | C12 | Convoys | live | push | Factories line "convoys N" from `convoys` (#831) | covered |
@@ -327,17 +327,17 @@ run yet.
 | G14 | Timed decisions and missions, days left | save | wake | `missions.py`, `dlc_page` | partial: save age (text tested, #1128) |
 | G15 | Research slots and progress | live | push | probe, `rslots` | covered |
 | G16 | Research days left | save | push | `country_screens.py` view `research_slots`; brief line with days left per slot | partial: from the save, an estimate at the save's points a day |
-| G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py`, `read_doctrines` | partial: save age (text tested, #1128) |
+| G17 | Research bonuses, doctrines, mastery | save | pull | `tech_view.py` (`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines`; view `doctrines` (`doctrine_view.py`, #1318): each folder's grand doctrines and each track's sub-doctrines the screen lists (visible tag and DLC tests applied), with experience cost, effects in words, milestones and mastery rewards with the mastery each needs, held ones with their mastery; cost reductions not applied | partial: save age (text tested, #1128) |
 | G18 | Officer corps spirits | live | pull | `country_screens.py` view `officer_corps` (experience live, doctrines and mastery from the save, spirits); spirits held or takeable live in view `picks` | partial: doctrines and mastery from the save |
 | G19 | Generals and admirals with traits | save | pull | `officer_view.py` | partial: save age (the save's date is on every look, #1140; a fresh save within a game week only with --fresh-save on, never yet run in a real game: depends on #1199, unproven live) |
 | G20 | Production lines, efficiency, output, licences | save | pull | `production.py` | partial: save age (text tested, #1128) |
 | G21 | Stockpile and equipment needed | live | push | weekly `equip` | covered |
-| G22 | Resources produced, imported, exported | live | pull | weekly `res` (six resources) | partial |
-| G23 | Trade routes, who buys from us | save | pull | `world_file` trade routes | partial: save age (text tested, #1128) |
+| G22 | Resources produced, imported, exported | live | pull | weekly `res` (six resources); view `trade` (every resource: produced, imported, exported, needed, balance, who sells what is short, #1244) | partial: the view is save age |
+| G23 | Trade routes, who buys from us | save | pull | `world_file` trade routes; view `trade` (deals both ways, land or sea, convoys, #1244) | partial: save age (text tested, #1128) |
 | G24 | International market contracts | save | note | `dlc/market.md`, `dlc_page` market | partial: save age (text tested, #1128) |
 | G25 | MIOs: size, funds, traits | save | pull | `mio.py` | partial: save age (text tested, #1128) |
 | G26 | Special projects, scientists | save | pull | `projects_raids.py` | partial: save age (text tested, #1128) |
-| G27 | Construction queue and progress | save | pull | `production.py:152` | partial: save age (text tested, #1128) |
+| G27 | Construction queue and progress | save | pull | `production.py:152` (`construction id=<building>`: what a level gives and costs, its tooltip, #1316) | partial: save age (text tested, #1128) |
 | G28 | Energy and coal (Gotterdammerung) | live | push | `country_watch.py`: `energy_ratio`, `resource@coal`, `resource_produced@coal` daily on the Factories line | covered (rig drill 2026-12-27: energy and coal on the brief's Factories line, read live, #935) |
 | G29 | Opinion and its modifiers | save | pull | `world_extras_view.py` opinions | partial |
 | G30 | Guarantees, NAP, access, lend-lease of any country | live | push | `diplo` lines, world news; save `public` view | covered |
