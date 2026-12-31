@@ -523,6 +523,25 @@ def _instance(raid: dict) -> dict:
     return out
 
 
+def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    """#1284: the save writes ``victim_country`` only once a raid has ended; until then a raid's
+    victim is whoever holds its target now (raid_plan.victim_of), as the raids screen shows it."""
+    if index is None or not any(not r.get("victim") and "id" in r for r in mine):
+        return
+    w = _world(scan, me)
+    if w is None:
+        return
+    raids = {r.id: r for r in w.raids if r.tag == me}
+    for row in mine:
+        found = raids.get(row.get("id"))
+        if row.get("victim") or found is None:
+            continue
+        holder = raid_plan.victim_of(found, w, index)
+        if holder:
+            row["victim"] = holder
+            row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
+
+
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     """The raid icons of the alert strip in the game's words (#1139, row A54; localisation
     alert_raid_available_* and alert_raid_launchable_*): the raid types a unit of yours qualifies
@@ -538,7 +557,8 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
-            f"{r.get('type')} against {r.get('victim')} ({r.get('target')}"
+            f"{r.get('type')}" + (f" against {r['victim']}" if r.get("victim") else "")
+            + f" ({r.get('target')}"
             + (f", id {r['id']}" if "id" in r else "") + ")" for r in ready))
     return out
 
@@ -561,6 +581,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 **_detail(scan, index, me, d), "reach": reach_note(me), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    _fill_holders(scan, index, me, mine)
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)

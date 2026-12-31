@@ -253,7 +253,9 @@ def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(i
     assert [w["id"] for w in units["air_wings"]] == [30]       # not 31 (5 planes), not ENG's 50
     assert units["air_wings"][0] == {"id": 30, "definition": "strat_bomber", "planes": 80, "state": 1}
     # air bases in states GER controls (1, and 3 which it occupies), not ENG's state 2
-    assert [s["state"] for s in one["your_sources"]["air_base"]] == [1, 3]
+    bases = one["your_sources"]["air_base"]
+    assert sorted(s for states in bases["states_by_level"].values() for s in states) == [1, 3]
+    assert bases["count"] == 2
     assert one["command_power"] == {"needed": 20.0, "you_have": 60.5}
     para = projects_raids.raids_view(ctx(index), "mine_sabotage_raid")
     assert [d["id"] for d in para["your_units_that_qualify"]["divisions"]] == [16]
