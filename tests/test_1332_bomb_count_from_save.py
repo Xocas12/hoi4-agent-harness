@@ -92,7 +92,9 @@ def test_1332_the_nukes_view_says_reactors_make_bombs_and_how_to_build_one():
     how = projects_raids.nukes(S.SaveScan(_save("12.5", "0")), None, "USA")["how"]
     assert "1000 x nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE" in how
     assert "nuclear reactors are what make bombs" in how
-    assert "construction_level_target" in how and "sp_nuclear_reactor" in how
+    # #1356: the order that works while the game runs, not construction_level_target (next launch)
+    assert "queue_construction" in how and "sp_nuclear_reactor" in how
+    assert "construction_level_target" not in how
 
 
 def test_1332_with_two_bombs_a_raids_bomb_is_taken_off_only_until_the_amount_drops():

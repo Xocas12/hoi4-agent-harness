@@ -1143,10 +1143,11 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                    "nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE (2555), so 1 point is one "
                    "bomb in 7 years (V1-B's USA, 4.70 a day, had 12). Technology alone gives a "
                    "fraction of a point; nuclear reactors are what make bombs in wartime: each "
-                   "one multiplies nuclear_production (reactor_effects). Build one with "
-                   "construction_level_target (building nuclear_reactor or "
-                   "nuclear_reactor_heavy_water, a state id, level 1) once sp_nuclear_reactor is "
-                   "completed. Bombs are dropped through a nuclear raid once sp_nuclear_bomb is "
+                   "one multiplies nuclear_production (reactor_effects). Queue one with "
+                   "queue_construction (building nuclear_reactor or nuclear_reactor_heavy_water, "
+                   "a state you own and control; one per state) once sp_nuclear_reactor is "
+                   "completed: your civilian factories build it, as on the construction screen. "
+                   "Bombs are dropped through a nuclear raid once sp_nuclear_bomb is "
                    "completed (raid category nuclear_raids)",
             "orders": {"launch_nuke": f"refused: {REFUSED['launch_nuke']}",
                        "raid_priority": "weights the game's AI raids (nuclear ones too) against a country"}}
