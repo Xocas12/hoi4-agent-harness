@@ -8,6 +8,7 @@ tests. No game is involved; the game's own behaviour is live probe 4 (docs/platf
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
@@ -339,16 +340,50 @@ print(os.getpid(), root.winfo_id(), flush=True)
 root.mainloop()
 """
 
+#: A stand-in for a window manager, for the tests of the wait for one (#1327): it names itself
+#: on the root window at once, reads nothing for argv[1] seconds (its start), and from then on
+#: answers each request for a window's frame when argv[2] is "answers".
+STANDIN = r"""
+import ctypes, os, sys, time
+from hoi4_harness.plat import x11
 
-@pytest.fixture(scope="module", params=["no window manager", "openbox"])
-def xserver(request):
-    """An Xvfb of this file's own, once bare (the backend's fallbacks: the window tree, the
-    input focus) and once with a window manager (its lists: _NET_CLIENT_LIST,
-    _NET_ACTIVE_WINDOW). Skipped where Xvfb is missing (Windows, macOS)."""
-    if not sys.platform.startswith("linux") or not shutil.which("Xvfb"):
-        pytest.skip("needs Linux with Xvfb installed")
-    if request.param == "openbox" and not shutil.which("openbox"):
-        pytest.skip("openbox is not installed")
+starting, answers = float(sys.argv[1]), sys.argv[2] == "answers"
+backend = x11.X11(os.environ["DISPLAY"])
+x, d, root = backend.x, backend.d, backend.root
+x.XCreateSimpleWindow.restype = ctypes.c_ulong
+x.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong,
+                                  ctypes.c_ulong]
+x.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+x.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+                              ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.POINTER(x11.Event)]
+
+
+def put(window, name, kind, values):
+    data = (ctypes.c_ulong * len(values))(*values)
+    x.XChangeProperty(d, window, backend.atom(name), backend.atom(kind), 32, 0, data, len(values))
+    x.XFlush(d)
+
+
+own = x.XCreateSimpleWindow(d, root, -10, -10, 1, 1, 0, 0, 0)
+x.XSelectInput(d, root, x11.SUBSTRUCTURE)       # what is sent to the root window comes here now
+put(own, "_NET_SUPPORTING_WM_CHECK", "WINDOW", [own])
+put(root, "_NET_SUPPORTING_WM_CHECK", "WINDOW", [own])
+time.sleep(starting)                            # named, and still starting: nothing is read
+event = x11.Event()
+while True:
+    x.XNextEvent(d, ctypes.byref(event))
+    message = event.client
+    if (answers and message.type == x11.CLIENT_MESSAGE
+            and message.message_type == backend.atom("_NET_REQUEST_FRAME_EXTENTS")):
+        put(message.window, "_NET_FRAME_EXTENTS", "CARDINAL", [0, 0, 0, 0])
+"""
+
+
+def _xvfb():
+    """Starts an Xvfb on a display number it picks: (process, display), or (None, None) when
+    it did not start."""
     read, write = os.pipe()
     server = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten",
                                "tcp"], pass_fds=[write], stderr=subprocess.DEVNULL)
@@ -359,18 +394,109 @@ def xserver(request):
         os.close(read)
     if not number:
         server.kill()
+        return None, None
+    return server, f":{number}"
+
+
+def _running(display, manager, seconds):
+    """Returns once the window manager started on ``display`` is running, and raises when it
+    is not within ``seconds`` (#1327). Its process being started is not enough. The first
+    start of openbox in a CI job has taken a second and a half, and a window manager that
+    takes over the display after a test has begun starts with nothing focused: that took the
+    keyboard from the window a panel script had just put in front, for good.
+
+    Running is read from the server, in two steps. The window manager names itself on the
+    root window (_NET_SUPPORTING_WM_CHECK). Then it answers a request, which only its event
+    loop does, so its start is behind it: the request EWMH gives any program for a window it
+    has not shown yet, the frame the window would get (_NET_REQUEST_FRAME_EXTENTS). The
+    request changes nothing and is made once. openbox reads a request that reaches it while
+    it is still starting and then acts on it only when the next message arrives (its start
+    moves what it has read to a queue its event loop does not look at until then), so until
+    the answer is there the wait goes on sending an empty message of a kind no window manager
+    knows."""
+    from hoi4_harness.plat import x11
+
+    def tell(kind):
+        event = x11.Event()
+        message = event.client
+        message.type, message.send_event, message.display = x11.CLIENT_MESSAGE, 1, d
+        message.window, message.message_type, message.format = unshown, backend.atom(kind), 32
+        x.XSendEvent(d, root, 0, x11.SUBSTRUCTURE, ctypes.byref(event))
+        x.XFlush(d)
+
+    backend = x11.X11(display)
+    x, d, root = backend.x, backend.d, backend.root
+    x.XCreateSimpleWindow.restype = ctypes.c_ulong
+    x.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong,
+                                      ctypes.c_ulong]
+    x.XDestroyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    unshown = x.XCreateSimpleWindow(d, root, 0, 0, 1, 1, 0, 0, 0)
+    end, named, asked, turn = time.monotonic() + seconds, False, False, 0
+    try:
+        while manager.poll() is None:
+            named = bool(backend.prop(root, "_NET_SUPPORTING_WM_CHECK"))
+            if named and not asked:
+                tell("_NET_REQUEST_FRAME_EXTENTS")
+                asked = True
+            elif asked and backend.prop(unshown, "_NET_FRAME_EXTENTS") is not None:
+                return
+            elif asked and turn % 5 == 0:
+                tell("_HOI4_HARNESS_TEST_WAKE")
+            if time.monotonic() >= end:
+                break
+            turn += 1
+            time.sleep(0.02)
+    finally:
+        x.XDestroyWindow(d, unshown)
+        backend.close()
+    if manager.poll() is not None:
+        raise AssertionError(f"the window manager ended (exit code {manager.returncode}) before it was "
+                             f"running")
+    if not named:
+        raise AssertionError(f"no window manager named itself on the root window in {seconds:g} s")
+    raise AssertionError(f"the window manager named itself on the root window but answered no request "
+                         f"in {seconds:g} s")
+
+
+def _window_manager(display, command=("openbox",), seconds=30.0):
+    """Starts the window manager on ``display`` and returns it once it is running (#1327)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
+    manager = subprocess.Popen(list(command), env=dict(env, DISPLAY=display),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _running(display, manager, seconds)
+    except BaseException:
+        manager.kill()
+        manager.wait(timeout=20)
+        raise
+    return manager
+
+
+@pytest.fixture(scope="module", params=["no window manager", "openbox"])
+def xserver(request):
+    """An Xvfb of this file's own, once bare (the backend's fallbacks: the window tree, the
+    input focus) and once with a window manager (its lists: _NET_CLIENT_LIST,
+    _NET_ACTIVE_WINDOW). The display is handed over when the window manager is running, not a
+    fixed time after it was started (#1327); one that does not come is an error, not a skip.
+    Skipped where Xvfb is missing (Windows, macOS)."""
+    if not sys.platform.startswith("linux") or not shutil.which("Xvfb"):
+        pytest.skip("needs Linux with Xvfb installed")
+    if request.param == "openbox" and not shutil.which("openbox"):
+        pytest.skip("openbox is not installed")
+    server, display = _xvfb()
+    if server is None:
         pytest.skip("Xvfb did not start")
     manager = None
-    if request.param == "openbox":
-        env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
-        manager = subprocess.Popen(["openbox"], env=dict(env, DISPLAY=f":{number}"),
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.0)
-    yield f":{number}"
-    if manager is not None:
-        manager.kill()
-    server.kill()
-    server.wait(timeout=20)
+    try:
+        if request.param == "openbox":
+            manager = _window_manager(display)
+        yield display
+    finally:
+        if manager is not None:
+            manager.kill()
+        server.kill()
+        server.wait(timeout=20)
 
 
 def _client(display, tmp_path, title, geometry, pid_property="pid"):
@@ -523,7 +649,14 @@ model = ChatModel(ChatLog(folder / "chat.jsonl"),
                   ("GER",), {"SOV": "Soviet Union"})
 assert wait(backend.find_games)
 window = backend.find_games()[0][0]
-elsewhere = next(w for w in backend.clients() if backend.title(w) == "Some Other Program")
+
+
+def other_program():
+    return next((w for w in backend.clients() if backend.title(w) == "Some Other Program"), None)
+
+
+assert wait(other_program), "the other program's window is not among the windows"
+elsewhere = other_program()
 if late:
     activate(elsewhere)                     # the other program is in front when the game comes
     assert wait(lambda: front() == elsewhere), "the other window did not come in front"
@@ -631,9 +764,9 @@ def test_471_real_x11_the_panel_follows_the_game_hides_and_opens_on_ctrl_enter(x
 def test_1327_real_x11_the_panel_script_passes_when_the_window_manager_answers_late(xserver, tmp_path):
     """The same script on the same X server, with the window manager's answer to each
     activate() held back from the overlay through a check's own ticks and one more. A check
-    that judges the panel straight after a fixed number of ticks fails here, as one did on CI;
-    the four checks that follow a change of the window in front tick on to their state, and
-    say that they had to."""
+    that judges the panel straight after a fixed number of ticks fails here; the four checks
+    that follow a change of the window in front tick on to their state, and say that they
+    had to."""
     done = _panel(xserver, tmp_path, late=LATE)
     assert done.returncode == 0 and done.stdout.strip().endswith("OK"), done.stdout + done.stderr
     for check in ("the panel on the game window", "hidden behind another program",
@@ -717,6 +850,110 @@ def test_1327_no_check_of_the_panel_script_follows_a_fixed_number_of_ticks():
             if line.startswith("assert ") and "overlay." in line and "wait(" not in line]
     assert bare == [], bare
     assert PANEL.count("\nsettle(") == 6
+
+
+@pytest.fixture
+def bare_display():
+    """An Xvfb of the test's own with nothing on it, for the tests of the wait for the window
+    manager."""
+    if not sys.platform.startswith("linux") or not shutil.which("Xvfb"):
+        pytest.skip("needs Linux with Xvfb installed")
+    server, display = _xvfb()
+    if server is None:
+        pytest.skip("Xvfb did not start")
+    yield display
+    server.kill()
+    server.wait(timeout=20)
+
+
+def test_1327_real_x11_a_window_manager_that_starts_late_is_running_when_the_display_is_handed_over(
+        bare_display, tmp_path):
+    """What failed on CI: openbox took longer to start than the second the fixture gave it, the
+    tests began with no window manager, and openbox took over in the middle of a panel script.
+    Here openbox starts a second and a half late on purpose, through the call the fixture
+    makes. When that call returns the window manager is there: it names itself, its start (which
+    leaves the keyboard on its own window) is behind it, and a window shown from now on is
+    one it manages and puts in front, with no call of the backend's own."""
+    from hoi4_harness.plat import x11
+
+    if not shutil.which("openbox"):
+        pytest.skip("openbox is not installed")
+    late, began = 1.5, time.monotonic()
+    manager = _window_manager(bare_display, ("sh", "-c", f"sleep {late}; exec openbox"))
+    waited = time.monotonic() - began
+    backend, game = x11.X11(bare_display), None
+    try:
+        named = backend.prop(backend.root, "_NET_SUPPORTING_WM_CHECK")
+        assert named and backend.title(named[0]) == "Openbox", named
+        focus, revert = ctypes.c_ulong(0), ctypes.c_int(0)
+        backend.x.XGetInputFocus(backend.d, ctypes.byref(focus), ctypes.byref(revert))
+        assert focus.value == named[0], (focus.value, named)    # nothing focused: its start is over
+        assert waited >= late, waited                           # and it did start late
+        game, _, _ = _client(bare_display, tmp_path, "Hearts of Iron IV (OpenGL)", "640x480+100+60")
+        found = _wait(backend.find_games)
+        assert len(found) == 1, found
+        assert _wait(lambda: backend.prop(backend.root, "_NET_ACTIVE_WINDOW") == [found[0][0]]), (
+            backend.prop(backend.root, "_NET_ACTIVE_WINDOW"), found)
+        assert backend.prop(backend.root, "_NET_CLIENT_LIST") == [found[0][0]]
+    finally:
+        backend.close()
+        for child in (game, manager):
+            if child is not None:
+                child.kill()
+
+
+def test_1327_real_x11_a_window_manager_that_has_named_itself_is_waited_for_until_it_answers(
+        bare_display, tmp_path):
+    """Its name on the root window is among the first things a window manager sets, and its
+    start goes on after it: openbox then reads its configuration and its theme, leaves the
+    keyboard on its own window and takes over the windows that are there. A display handed
+    over at the name is handed over in the middle of that. A stand-in names itself at once and
+    reads nothing for a second and a half: the hand-over comes when it answers."""
+    from hoi4_harness.plat import x11
+
+    script = tmp_path / "standin.py"
+    script.write_text(STANDIN, encoding="utf-8")
+    held, manager = x11.X11(bare_display), None  # a client that stays: an Xvfb with none left resets
+    try:
+        began = time.monotonic()
+        manager = _window_manager(bare_display, (sys.executable, str(script), "1.5", "answers"))
+        waited = time.monotonic() - began
+        assert held.prop(held.root, "_NET_SUPPORTING_WM_CHECK"), "the stand-in did not name itself"
+        assert waited >= 1.5, waited
+    finally:
+        held.close()
+        if manager is not None:
+            manager.kill()
+
+
+def test_1327_real_x11_a_window_manager_that_does_not_come_is_an_error_that_says_what_is_missing(
+        bare_display, tmp_path):
+    """No skip and no test run without the window manager it is named for: a window manager
+    that does not name itself, one that ends, and one that names itself and answers nothing
+    each fail the hand-over in words."""
+    from hoi4_harness.plat import x11
+
+    script = tmp_path / "standin.py"
+    script.write_text(STANDIN, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
+    held, silent = x11.X11(bare_display), None   # a client that stays: an Xvfb with none left resets
+    try:
+        began = time.monotonic()
+        with pytest.raises(AssertionError, match="no window manager named itself on the root .* in 0.5 s"):
+            _window_manager(bare_display, ("sleep", "30"), seconds=0.5)
+        assert 0.5 <= time.monotonic() - began < 10
+        with pytest.raises(AssertionError, match=r"ended \(exit code 3\) before it was running"):
+            _window_manager(bare_display, ("sh", "-c", "exit 3"))
+        silent = subprocess.Popen([sys.executable, str(script), "0", "silent"],
+                                  env=dict(env, DISPLAY=bare_display))
+        assert _wait(lambda: held.prop(held.root, "_NET_SUPPORTING_WM_CHECK")), "the stand-in did not start"
+        with pytest.raises(AssertionError, match="named itself on the root window but answered no request "
+                                                 "in 1 s"):
+            _running(bare_display, silent, 1.0)
+    finally:
+        held.close()
+        if silent is not None:
+            silent.kill()
 
 
 def test_471_real_x11_a_display_that_is_not_there_is_an_error_in_words():
