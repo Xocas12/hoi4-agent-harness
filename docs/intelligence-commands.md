@@ -6,12 +6,12 @@ inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as 
 Read from the disassembly and checked against the image by `cmdmap.check_layouts`. A layout is
 `confirmed` in `cmd_layouts.json` when a rig run (`scripts/spy_live_check.py`) posted it and a later
 save shows the effect; its `evidence` names the run, the save's date and the field. The runs: P8b
-(2026-12-30, become spy master), P8 and P8R (2026-12-31, the rest).
+(2026-12-30, become spy master), P8, P8R, P8R2, P8ADV and P8ADV2 (2026-12-31, the rest).
 
-Still `static`, and so not posted: the immediate upgrade, an advisor put in or taken out of a
-faction post, and the requests for the cryptology and counter-intelligence posts. Mended after P8R
-and not seen live yet: root out resistance (#1367). Never run live: an operation that asks for a
-token, and the rescue of a captive; they go by the same commands as the operations that did run.
+Still `static`, and so not posted: the immediate upgrade, and the requests for the
+cryptology and counter-intelligence posts. Seen only in part: an operation that asks for a token was
+prepared and cancelled, never launched; the rescue of a captive started by itself, and how it ends
+was not seen; an advisor put in a post was still there a day later, and nobody looked further.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ At `intelligence=command` (the commander profile's default) with the command DLL
 | `change_operation` move, auto_launch, repeat | `CSetOperationTargetCommand`, `CSetOperationAutoCommenceCommand`, `CSetOperationAutoRepeatCommand` |
 | `run_agency` operations_priority | `CSetCountryOperationsPriorityCommand` |
 | `run_agency` take_faction_post, ask_for_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `CDiplomaticActionCommand` |
-| `run_agency` appoint_post_advisor, remove_post_advisor | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
+| `run_agency` appoint_post_advisor, leave_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -90,6 +90,15 @@ that is not a capital in that save; why it stands is not known. Not checked befo
 coverage. Two rules are the harness's own, not read from the
 screen's code: the quiet network needs a network of ours in the state, and an operative who is
 captured, in hiding, on an operation or being dismissed takes no new mission.
+
+**A quiet network sends the others home (#1378).** After a mission set in a state the game goes over
+our operatives on that network (0x1287c00): a quiet network takes off the active ones (0x104b6b0),
+any other mission the quiet ones (0x104b680), and each gets its default mission, counter-intelligence
+at home (0xc80800). The screen's own order goes through the same code. Both ways were
+seen in the rig run P8QUIET (2026-12-31), where propaganda beside three who were building moved
+nobody. So such an order is refused
+with the names until it says `others_go_home`, and the answer names whoever is at home in the save
+after it. The harness moves nobody by itself.
 
 **Operations (#1076, `spy_ops.py`).** The order of things is the screen's: preparing starts the
 civilian factory work and collects the equipment; operatives can be assigned from then on; launch
@@ -216,9 +225,11 @@ country asked is not run by a person.
 ### Its advisor (#1300)
 
 `appoint_post_advisor` puts one of our advisors in a post we hold (the spy master's included), in
-place of the one there, and costs nothing; `remove_post_advisor` takes one out and keeps the post.
-Neither command asks who the advisor is, and removing does not ask whose post it is, so the harness
-asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
+place of the one there, and costs nothing. `leave_faction_post` posts the "remove advisor" command,
+which gives up the post itself (P8ADV: no owner, no advisor and no date afterwards, one operative slot
+less, no initiative back); the game has shown no way to empty a post and keep it. It does not ask
+whose post it is, so the harness does, and it is not offered for the spy master's seat, where no run
+has shown it. The first command does not ask who the advisor is, so the harness asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
 `NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT`, not hired and in no post. The save lists the
 hired in `characters.appointed_advisors` and those in a post in the faction's `upgrades.slots`; one
 in a post takes no hire slot, as `politics_live` counts them (#1238).
@@ -228,7 +239,7 @@ The advisor goes as a pointer, which the DLL finds (`OBJ_ADVISOR`, 6): the actin
 two that match is a refusal. It then asks the game's own question, 0x1178040(politics, advisor, 0,
 1, 0), so an advisor whose `visible` or `available` does not hold, or who repeats a hired one's
 trait, is refused too. Nothing is written before that. The field has its own status, apart from the
-command's: a post seen taken without an advisor does not prove it.
+command's: a post seen taken without an advisor does not prove it. P8ADV2 does (ENG, cryptology).
 
 ## The hold
 

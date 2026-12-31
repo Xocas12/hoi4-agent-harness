@@ -54,7 +54,7 @@ def test_1227_a_default_game_offers_and_posts_the_spy_orders(default_game):
     actions = specs["run_agency"].parameters["properties"]["action"]["enum"]
     assert {"found", "queue_upgrade", "become_spy_master", "ask_for_spy_master", "take_faction_post",
             "ask_for_faction_post", "operations_priority"} <= set(actions)
-    assert "appoint_post_advisor" not in actions          # no run has shown it
+    assert {"appoint_post_advisor", "leave_faction_post"} <= set(actions)       # P8ADV, P8ADV2
     route = delivery.command_routes["run_agency"]
     route._clock, route._sleep = game.clock, lambda s: None
     for name, args, command in (

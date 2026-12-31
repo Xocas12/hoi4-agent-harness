@@ -189,7 +189,7 @@ class SpyRoute(_Route):
             ("ask_for_faction_post", any(map(self._asks, spy_plan.POST_REQUESTS.values()))),
             ("operations_priority", self._usable("CSetCountryOperationsPriorityCommand")),
             ("appoint_post_advisor", self._names_advisor()),
-            ("remove_post_advisor", self._usable(
+            ("leave_faction_post", self._usable(
                 "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"))) if may)
 
     def _names_advisor(self) -> bool:
@@ -233,7 +233,7 @@ class SpyRoute(_Route):
                 return command, {**values, "actor": self._index(self.tag),
                                  "target": self._index(to)}, f"{words} to {to}"
             detail = {"take_faction_post": "post", "operations_priority": "priority",
-                      "appoint_post_advisor": "post", "remove_post_advisor": "post"}.get(
+                      "appoint_post_advisor": "post", "leave_faction_post": "post"}.get(
                 str(args.get("action")))
             return command, values, " ".join(x for x in (
                 str(args.get("action")), values.get("upgrade", ""),
