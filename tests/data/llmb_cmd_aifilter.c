@@ -29,10 +29,10 @@ void **t_idler_object = t_idler_vtable;
 void *t_idler = &t_idler_object;
 
 /* --- the stand-in command classes and the AI's post ------------------------------------- */
-static int g_calls[3];
+static int g_check_calls[3];
 static uint64_t g_args[3];
 #define CHECKFN(n, ret) __attribute__((noinline)) uint64_t t_check_##n(void *cmd, uint64_t b, \
-    uint64_t c, uint64_t d) { (void)cmd; g_calls[n]++; g_args[0] = b; g_args[1] = c; g_args[2] = d; \
+    uint64_t c, uint64_t d) { (void)cmd; g_check_calls[n]++; g_args[0] = b; g_args[1] = c; g_args[2] = d; \
     return ret; }
 CHECKFN(0, 0x1234567800000001ull)
 CHECKFN(1, 0x00000000000000a1ull)
@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
 
     /* 2: before anything, the AI's orders go through and the checks are the classes' own */
     array_cmd(&o, 1, &h585);
-    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_calls[0] == 1 && theirs());
+    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_check_calls[0] == 1 && theirs());
 
     /* 3: a list before any class is refused; byte mismatches refuse and take nothing */
     deliver(argv[1], "list.bin", 1);
@@ -168,29 +168,29 @@ int main(int argc, char **argv) {
     /* 5: country 5 holds TF 585 and wing 28 */
     deliver(argv[1], "list.bin", 7);
     CHECK(g_af.armed && ours());
-    int before = g_calls[0];
+    int before = g_check_calls[0];
     array_cmd(&o, 1, &h585);
-    CHECK(t_ai_post(&o) == 0 && g_calls[0] == before);                 /* held: dropped */
+    CHECK(t_ai_post(&o) == 0 && g_check_calls[0] == before);                 /* held: dropped */
     array_cmd(&o, 1, &h590);
-    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_calls[0] == before + 1);  /* not held */
+    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_check_calls[0] == before + 1);  /* not held */
     { const uint64_t two[2] = {h590, h585}; array_cmd(&o, 2, two); }
-    CHECK(t_ai_post(&o) == 0 && g_calls[0] == before + 1);             /* one of several held */
+    CHECK(t_ai_post(&o) == 0 && g_check_calls[0] == before + 1);             /* one of several held */
     array_cmd(&o, 0, NULL);
-    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_calls[0] == before + 2);  /* empty list */
+    CHECK(t_ai_post(&o) == 0x1234567800000001ull && g_check_calls[0] == before + 2);  /* empty list */
     one_cmd(&o, 1, w28, 0);
-    CHECK(t_ai_post(&o) == 0 && g_calls[1] == 0);                      /* one handle at +0x28 */
+    CHECK(t_ai_post(&o) == 0 && g_check_calls[1] == 0);                      /* one handle at +0x28 */
     one_cmd(&o, 1, WING(40), w28);
-    CHECK(t_ai_post(&o) == 0xa1 && g_calls[1] == 1);                   /* +0x40 is not read there */
+    CHECK(t_ai_post(&o) == 0xa1 && g_check_calls[1] == 1);                   /* +0x40 is not read there */
     one_cmd(&o, 2, w28, h590);
-    CHECK(t_ai_post(&o) == 0xfedcba9800000000ull && g_calls[2] == 1);  /* class 2 reads +0x40 */
+    CHECK(t_ai_post(&o) == 0xfedcba9800000000ull && g_check_calls[2] == 1);  /* class 2 reads +0x40 */
     one_cmd(&o, 2, h590, h585);
-    CHECK(t_ai_post(&o) == 0 && g_calls[2] == 1);
+    CHECK(t_ai_post(&o) == 0 && g_check_calls[2] == 1);
     /* any other caller: the same arguments through, the same 64-bit return back, held or not */
     array_cmd(&o, 1, &h585);
     CHECK(t_other(&o, 7, 0x1111222233334444ull, 9) == 0x1234567800000001ull
           && g_args[0] == 7 && g_args[1] == 0x1111222233334444ull && g_args[2] == 9);
     one_cmd(&o, 2, 0, h585);
-    CHECK(t_other(&o, 0, 0, 0) == 0xfedcba9800000000ull && g_calls[2] == 2);
+    CHECK(t_other(&o, 0, 0, 0) == 0xfedcba9800000000ull && g_check_calls[2] == 2);
     CHECK(g_af.cls[0].blocked == 2 && g_af.cls[1].blocked == 1 && g_af.cls[2].blocked == 1);
 
     /* 6: a list in two messages: the first alone changes nothing; with the second the new list
