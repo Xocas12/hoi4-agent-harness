@@ -206,7 +206,7 @@ run yet.
 | C6 | Manpower and its breakdown | live | push | `mpf_k`, `mp_k`, `mpdep_k`, `dep_k` | covered |
 | C7 | Factories civ / mil / dock | live | push | state line | covered |
 | C8 | Civilian factory use (consumer goods, trade, construction, free) | live | push | Factories line: free (`avail_civ`) and free for a new construction (`civp`) (#831) | partial: consumer goods and the trade split have no script variable |
-| C9 | Fuel stock, capacity, gain | live | push | Factories line "fuel Nk of Mk (r%, +x.xk/day)" from `fuel_k`, `max_fuel_k`, `fuelr` (#831) | covered |
+| C9 | Fuel stock, capacity, gain | live | push | Factories line "fuel Nk of Mk (r%, +x.xk/day)" from `fuel_k`, `max_fuel_k`, `fuelr` (#831); the economy look adds the fuel the oil left after use gives, from the defines, before modifiers (`fuel_link.py`, #1317) | covered |
 | C10 | Command power and daily gain | live | push | Factories line "command power N (+x/day)" from `cp`, `cpg` (`command_power_daily`) (#831) | covered |
 | C11 | Army, navy, air experience | live | push | Factories line "experience army, navy, air" from `xpa`, `xpn`, `xpr` (#831) | covered |
 | C12 | Convoys | live | push | Factories line "convoys N" from `convoys` (#831) | covered |

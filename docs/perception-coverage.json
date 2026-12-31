@@ -1308,7 +1308,7 @@
    "sensed": "live",
    "reaches": "push",
    "status": "covered",
-   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831)",
+   "where": "Factories line \"fuel Nk of Mk (r%, +x.xk/day)\" from `fuel_k`, `max_fuel_k`, `fuelr` (#831); the economy look adds the fuel the oil left after use gives, from the defines, before modifiers (`fuel_link.py`, #1317)",
    "tests": [
     "tests/test_831_topbar_live.py::test_831_the_factories_line_shows_the_top_bar_and_is_in_the_index_now_cut",
     "tests/test_831_topbar_live.py::test_831_the_state_line_logs_the_top_bar_from_documented_variables"
