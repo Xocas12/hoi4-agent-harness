@@ -1,188 +1,104 @@
 name: ci
 
+# THROWAWAY (#1327): this branch is never merged. It runs the X11 panel test many times with
+# diagnostics, to find why it fails on Linux CI. The real workflow is on main.
+
 on:
-  push:
-    branches: [main]
   pull_request:
 
 jobs:
-  test:
-    name: tests (py${{ matrix.python-version }})
+  x11:
+    name: x11 diag (${{ matrix.mode }} ${{ matrix.n }})
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        mode: [xcold, xwarm, with1282, without1282]
+        n: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
       - run: pip install -e ".[dev,maps]"
-      - run: ruff check src tests
-      # Xvfb and openbox for the platform layer's X11 tests (#471: their fixture starts its own
-      # server and window manager, so it needs the packages), and xvfb-run so the Tk window
-      # tests have a display. The real-kernel tests of the layer (/proc, the launch shim,
-      # another process's memory) need nothing installed.
       - name: display for the X11 tests
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends xvfb openbox
-      - run: xvfb-run -a pytest -q
-
-  # The suite on macOS (#472): one Python version, no matrix. The runner has no game, so the
-  # install-gated tests skip, as they do on Linux.
-  test-macos:
-    name: tests (macOS, py3.12)
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -e ".[dev,maps]"
-      - run: ruff check src tests
-      - run: pytest -q
-      # The tests that call macOS itself (named real_macos: the Mach task port of #470, and
-      # the window list once #471 is in), again with their output shown: what this macOS
-      # answered is the evidence, since nobody has run them on a Mac. Then the task port as
-      # root, where it must be granted: that is the only run of the read and write calls.
-      - name: what macOS answered
-        run: pytest -q -s -p no:cacheprovider -k real_macos
-      - name: the task port as root
-        run: sudo HOI4_REQUIRE_TASK_PORT=1 "$(which python)" -m pytest -q -s -p no:cacheprovider -k real_macos_the_task_port tests/test_470_platform_memory.py
-
-  # The command DLL's tests and the Windows-only tests (#685). The DLL tests compile
-  # mod/command_dll/llmb_cmd.c with llvm-mingw into small programs and run them, and build the
-  # DLL itself with -Wall -Wextra -Werror (#709); under CI a missing compiler fails them instead
-  # of skipping (tests/llmb_cc.py). The files are found by .github/scripts/windows_tests.py.
-  # Tests that need the game installed skip here as everywhere on CI.
-  test-windows:
-    name: tests (Windows, command DLL, py3.12)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      LLVM_MINGW: llvm-mingw-20261215-ucrt-x86_64
-      LLVM_MINGW_SHA256: 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: cache llvm-mingw
-        id: llvm
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/${{ env.LLVM_MINGW }}
-          key: ${{ env.LLVM_MINGW }}
-      - name: install llvm-mingw (pinned release, checked)
-        if: steps.llvm.outputs.cache-hit != 'true'
-        shell: pwsh
+      - name: what is installed
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW.zip"
-          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$env:LLVM_MINGW.zip" -OutFile $zip
-          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($got -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw checksum: $got" }
-          7z x $zip "-o$env:RUNNER_TEMP" -y | Out-Null
-      - name: LLMB_CC
-        shell: pwsh
-        run: |
-          $cc = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin\clang.exe"
-          & $cc --version
-          "LLMB_CC=$cc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - run: pip install -e ".[dev,maps]"
-      - name: the DLL tests and the Windows-only tests
-        shell: bash
-        # (tr: Python on Windows ends its lines with CR LF, and bash keeps the CR in a name)
-        run: pytest -q -rs $(python .github/scripts/windows_tests.py | tr -d '\r')
-
-  # What a player does (#1054): the release folder, in a path with spaces, installed by
-  # Install.cmd on a clean runner, then checked from the installed copy, not the source tree.
-  install-windows:
-    name: clean install (Windows, from a wheel)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: make the release folder
-        shell: pwsh
-        run: |
-          python scripts/make_release.py --out "$env:RUNNER_TEMP\release out"
-          $zip = Get-ChildItem "$env:RUNNER_TEMP\release out\*.zip" | Select-Object -First 1
-          Expand-Archive $zip.FullName "$env:RUNNER_TEMP\a downloaded folder"
-      - name: run Install.cmd
-        shell: pwsh
+          nproc; free -m | sed -n 1,2p; df -h / | tail -1
+          dpkg -l | grep -E "openbox|libobt|libobrender|xvfb|xserver-common|libxcursor|cursor|libpango-1|fontconfig |yaru|adwaita" | awk '{print $2, $3}'
+          ls /usr/share/icons 2>/dev/null | tr '\n' ' '; echo
+          cat /usr/share/icons/default/index.theme 2>/dev/null | head -5
+          fc-list 2>/dev/null | wc -l
+          python - <<'PY'
+          import tkinter
+          print("tk", tkinter.Tcl().eval("info patchlevel"))
+          PY
+      - name: loop
         env:
-          HOI4_INSTALL_NOPAUSE: "1"
-          HOI4_HARNESS_HOME: ${{ runner.temp }}\harness home
+          MODE: ${{ matrix.mode }}
         run: |
-          cmd /c "`"$env:RUNNER_TEMP\a downloaded folder\Install.cmd`" -Target `"$env:RUNNER_TEMP\an install folder`""
-          if ($LASTEXITCODE -ne 0) { throw "Install.cmd ended with $LASTEXITCODE" }
-          $link = Join-Path $env:USERPROFILE "Desktop\Play HOI4 vs AI.lnk"
-          if (-not (Test-Path $link)) { throw "no desktop shortcut" }
-          if (-not (Test-Path "$env:HOI4_HARNESS_HOME\play\start.cmd")) { throw "no launcher" }
-      - name: the Play window at 100 to 200 percent scaling
-        run: python scripts/window_shot.py --scale 1 1.5 2
-      - name: check the installed copy
-        shell: pwsh
-        run: python scripts/clean_install.py --python "$env:RUNNER_TEMP\an install folder\venv\Scripts\python.exe"
+          set +e
+          cat > /tmp/evict.py <<'PY'
+          import glob, os, subprocess, sys, sysconfig
 
-  agent-smoke:
-    name: agent smoke run
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -e ".[dev]"
+          def libs(path):
+              out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
+              return {os.path.realpath(p) for line in out.splitlines() for p in line.split() if p.startswith("/")}
 
-      # The offline path must keep working with no API key and no game installed.
-      - name: doctor
-        run: hoi4-harness doctor
-      - name: the prompt is printable in every guidance mode
-        run: |
-          for pack in none unconstrained minimal doctrine historical coach hybrid; do
-            hoi4-harness prompt --guidance "$pack" > /dev/null
+          keep = libs(sys.executable) | libs("/usr/bin/Xvfb")
+          for so in glob.glob(os.path.join(sysconfig.get_path("stdlib"), "lib-dynload", "_tkinter*.so")):
+              keep |= libs(so)
+          drop = (libs("/usr/bin/openbox") | {"/usr/bin/openbox"}) - keep
+          for pattern in ("/etc/xdg/openbox/*", "/usr/share/themes/*/openbox-3/*", "/usr/share/icons/*/cursors/*",
+                          "/usr/share/icons/*/index.theme", "/usr/share/icons/*/cursor.theme"):
+              drop.update(p for p in glob.glob(pattern) if os.path.isfile(p))
+          done = 0
+          for path in drop:
+              try:
+                  fd = os.open(path, os.O_RDONLY)
+                  os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                  os.close(fd)
+                  done += 1
+              except OSError:
+                  pass
+          print("evicted", done, "files of openbox's from the page cache")
+          PY
+          case "$MODE" in
+            xcold|xwarm) rounds=40 ;;
+            *) rounds=9 ;;
+          esac
+          all=$(ls tests/test_*.py | sort | awk '$0>="tests/test_1282" && $0<="tests/test_471_platform_overlay.py"')
+          case "$MODE" in
+            xcold|xwarm) files="tests/test_471_platform_overlay.py" ;;
+            with1282) files="$all" ;;
+            without1282) files=$(echo "$all" | grep -v test_1282_targets_allowed) ;;
+          esac
+          fails=0
+          for i in $(seq 1 $rounds); do
+            if [ $((i % 2)) -eq 0 ]; then export X11_DIAG_OBLOG=/tmp/ob-$i.log; else unset X11_DIAG_OBLOG; fi
+            export X11_DIAG_NOTES=/tmp/notes-$i.txt
+            if [ "$MODE" != xwarm ] && [ "$i" -gt 1 ]; then python /tmp/evict.py; fi
+            start=$(date +%s)
+            xvfb-run -a pytest -q -p no:cacheprovider $files > /tmp/out-$i.txt 2>&1
+            rc=$?
+            echo "round $i rc=$rc $(( $(date +%s) - start )) s oblog=${X11_DIAG_OBLOG:-off}: $(tail -1 /tmp/out-$i.txt)"
+            if grep -q -E "^(FAILED|ERROR) tests/test_471_platform_overlay.py::test_(471|1327)_real_x11" /tmp/out-$i.txt; then
+              fails=$((fails + 1))
+              echo "::group::round $i output (X11 failure)"
+              cat /tmp/out-$i.txt
+              echo "::endgroup::"
+            elif [ $rc -ne 0 ]; then
+              echo "::group::round $i other failure"
+              grep -E "^(FAILED|ERROR)" /tmp/out-$i.txt | head -20
+              echo "::endgroup::"
+            fi
+            echo "::group::round $i notes"
+            grep -E "openbox started|\[openbox\]|clients up" /tmp/notes-$i.txt 2>/dev/null | tail -9
+            echo "::endgroup::"
           done
-
-      # A full run in each control mode, then assert on the transcript rather
-      # than on the exit code -- a run that "succeeds" while taking no actions
-      # is the failure this is here to catch.
-      - name: direct control
-        run: hoi4-harness play --turns 30 --run-dir runs/direct
-      - name: hybrid control (native AI runs operations)
-        run: |
-          HOI4_OPERATIONAL_CONTROL=ai hoi4-harness play \
-            --guidance hybrid --turns 30 --live --allow-all --run-dir runs/hybrid
-      - name: scenarios
-        run: hoi4-harness eval --run-dir runs/eval
-
-      - name: assert the runs did something
-        run: python .github/scripts/check_run.py runs/direct runs/hybrid runs/eval
-
-      # The transcripts are a convenience for reading a failed run, not a gate.
-      # GitHub's artifact storage answered 403 on a finalize once and turned a
-      # green run red, which is the one thing CI must never do.
-      - uses: actions/upload-artifact@v4
-        if: always()
-        continue-on-error: true
-        with:
-          name: transcripts
-          path: runs/
-          retention-days: 7
-
-  mod:
-    name: mod static checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -e ".[dev]"
-      - run: pytest tests/test_mod.py -q
+          echo "X11 failures: $fails of $rounds rounds (mode $MODE)"
+          [ "$fails" -eq 0 ]
