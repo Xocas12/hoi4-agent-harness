@@ -1645,6 +1645,8 @@ class Responder:
                         for order, result in zip(orders, results, strict=False):
                             if result.channel == "queued":
                                 left.append({**order, "queued": result.item})
+                            elif result.channel == "refused" and not result.guard:
+                                continue        # a team's gate said no: not for the next launch
                             elif result.channel not in ("live", "superseded"):
                                 left.append(order)
                                 if result.guard:
@@ -1784,6 +1786,8 @@ class Responder:
                     # plan is then logged (deliver.jsonl and the console) like any other.
                     kept, results = baked.deliver_rule(self.delivery, rule)
                     report += [f"rule {rid}: {r.text}" for r in results]
+                    if kept is None:                # a team's gate let none of it go
+                        continue
                     if isinstance(kept, dict):
                         plan_readback.record(kept, rule.get("do") or [], results, self._order_date())
                     rules.append(kept)

@@ -199,6 +199,8 @@ class LiveQueue:
                             "idle_s": {}, "slowest_post": None, "slowest_settle": None}
         self._idle_why = "empty"
         self._stats_at = 0.0
+        #: team.gate.Gate: asked right before an order is written to the game. None: nothing is.
+        self.gate = None
         self._load()
 
     # --- storage -----------------------------------------------------------------------------
@@ -263,7 +265,34 @@ class LiveQueue:
         return item
 
     def put_order(self, order: dict, rule: str | None = None, urgent: bool = False) -> Item:
-        return self.put(Item("order", supersede_key(order), order=order, rule=rule, urgent=urgent))
+        item = Item("order", supersede_key(order), order=order, rule=rule, urgent=urgent)
+        if self.gate is not None:
+            self.gate.queued(item.id)           # before the drainer can take it
+        return self.put(item)
+
+    def cancel(self, ids, why: str) -> set[str]:
+        """Take the waiting items ``ids`` out. Returns the ones taken; the item being posted is
+        not among them (it is on its way)."""
+        with self._lock:
+            gone = [i for i in self.items if i.id in ids]
+            self.items = [i for i in self.items if i.id not in ids]
+            if gone:
+                self._save()
+        for item in gone:
+            self.on_drop(item, why)
+            event = self.done.get(item.id)
+            if event is not None:
+                event.set()
+        return {i.id for i in gone}
+
+    def _gated(self, item: Item) -> str | None:
+        """Why the team's gate does not let ``item`` go any more (None: it may)."""
+        if self.gate is None:
+            return None
+        try:
+            return self.gate.may_post(item)
+        except Exception as exc:  # noqa: BLE001 - no answer is a no: never past the gate
+            return f"the gate failed ({type(exc).__name__}: {exc})"
 
     def put_probe(self, op: str, args: dict, key: str, rule: str | None = None) -> Item:
         return self.put(Item("probe", key, op=op, args=dict(args), rule=rule))
@@ -320,6 +349,16 @@ class LiveQueue:
                 self._idle_why = "empty"
                 return False
             item = self.current = self.items.pop(0)
+        stopped = self._gated(item)
+        if stopped is not None:
+            with self._lock:
+                self.current = None
+                self._save()
+            self.on_drop(item, stopped)
+            event = self.done.get(item.id)
+            if event is not None:
+                event.set()
+            return True
         item.tries += 1
         session = self.session_fn()
         began = self.clock()
@@ -351,6 +390,8 @@ class LiveQueue:
                 if event is not None:
                     event.set()
             else:
+                if self.gate is not None:
+                    self.gate.requeued(item)
                 self.items.insert(0, item)
                 self._retry_at = self.clock() + self.retry_s
             self._save()
