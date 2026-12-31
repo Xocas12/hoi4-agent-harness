@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover|rest|advisor|again] [--skip step,step]
+        [--plan kx|spymaster|handover|rest|advisor|again|load] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -18,7 +18,8 @@ Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER)
 ``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
 every order no other plan has given, then handover's steps, then ITA asks for a second post),
 ``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300),
-``again`` (the same save, started afresh: what ``rest`` could not show in P8R).
+``again`` (the same save, started afresh: what ``rest`` could not show in P8R),
+``load`` (the same save, started afresh, with no hold and no order: what a load alone does).
 Rig only.
 """
 
@@ -584,11 +585,32 @@ def advisor(s: Session) -> None:
         s, 3, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
 
 
+def first_hour(s: Session, tag: str):
+    """Who still has the mission the save was loaded with, once the game has run an hour with no
+    order of ours. In P8R four of ENG's were home by then (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ran = s.wait(1, lambda: s.date != since)
+        now = s.side(tag).w.operatives
+        s.keep("HOUR1")
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i not in now or now[i].doing != o.doing]
+        return ran and not lost, f"{since} to {s.date}: " + ("; ".join(lost) or "every mission stands")
+    return run
+
+
+def load(s: Session) -> None:
+    """The control for ``again``: nothing held, nothing ordered."""
+    s.trial("first_hour", "ENG", first_hour(s, "ENG"))
+    s.wait(1)
+
+
 def again(s: Session) -> None:
     """V1B_1942-01-12.hoi4, ENG: what P8R could not show. There the four operatives on the network
     in GER were home within the first hour, and an operation cannot use a network nobody is on: so
     one goes back first. No operative here is one of operation 49552's."""
     e = "ENG"
+    s.trial("first_hour", e, first_hour(s, e))
     s.step("network_manned", e, simple(
         s, e, "set_operative_mission", lambda x: doing(s, e, 10572, "build_intel_network", state=6),
         operatives=[10572], mission="build_intel_network", state=6))
@@ -607,17 +629,20 @@ def again(s: Session) -> None:
 
 
 PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
-         "advisor": advisor, "again": again}
+         "advisor": advisor, "again": again, "load": load}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
                      "handover": {"ITA"}, "rest": {"ENG", "ITA"},
-                     "advisor": {"ENG"}, "again": {"ENG"}}[plan.__name__]
+                     "advisor": {"ENG"}, "again": {"ENG"}, "load": set()}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
+        if plan in (again, load) and not s.report["steps"]:
+            s.save()
+            s.keep("LOADED")            # before the hold: what the save itself says
         s.report["hold"] = s.hold()
         s.say(f"held: {s.report['hold']}. Let the clock run now.")
         s.save()
