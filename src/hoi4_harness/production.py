@@ -679,7 +679,10 @@ def _archetypes_in(text: str) -> set[str]:
              "and the cv_cas role are documented for this strategy, never used with it by the game's files "
              "(unverified live). It stands until a later production_target for the same id replaces it "
              "(clear: true drops it). The game does not check how many factories or dockyards you own: keep "
-             "the sum of your targets below them. steer_production kind=min_factories adds to a role target "
+             "the sum of your targets below them. "
+             "A line gets no factory while the lines above it on the production screen take them all, "
+             "whatever its target (the briefing names such lines). "
+             "steer_production kind=min_factories adds to a role target "
              "(the game adds both); steer_production kind=units sets the mix. This is how a plan sets "
              "production; add_production_line is only a one-off line (the AI often removes those within "
              "days).",
