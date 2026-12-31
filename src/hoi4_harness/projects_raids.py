@@ -40,12 +40,14 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
   days_to_prepare unit_requirements essential_equipment launchable ... } }`` and
   ``categories/*.txt``; names ``raid_type_<id>`` and ``raid_category_<id>``;
 * ``countries.<TAG>.nukes = { { amount nukes_ready } { amount nukes_ready } }``: two entries,
-  fission then thermonuclear; ``amount`` is production PROGRESS, not bombs (#1265: V1-B's USA
-  had amount=1018.79 and no bomb), the bombs are the game's num_of_nukes (``llmb_nukes``,
-  raid_plan.bomb_counts); the entries follow the order of the two production defines
-  (NUCLEAR_BOMB_PRODUCTION_SCALE, THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type``
-  values in common/raids/_documentation.md. Both were 0 in every save at hand, so the order is
-  not proven by a save; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
+  fission then thermonuclear; ``amount`` is 1000 x bombs + production progress toward the next
+  bomb (#1332: cancelling a nuclear raid added exactly 1000, planning one took exactly 1000), so
+  the fission count is floor(amount / 1000), cross-checked with the game's num_of_nukes
+  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry has never held a bomb in a
+  save read: its count is inferred, never observed, and stays unconfirmed for every check. The
+  entries follow the order of the two production defines (NUCLEAR_BOMB_PRODUCTION_SCALE,
+  THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type`` values in
+  common/raids/_documentation.md; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
   their country modifiers; the save's ``states.<id>.buildings`` for where they stand.
 
 Never another country's projects, raids or bombs: none of these screens shows them.
@@ -729,7 +731,8 @@ def raid_orders(me: str) -> dict:
             "plan_raid": "the raids screen's own command (DLL): type, target, source, unit; the "
                          "game's check and costs apply",
             "launch_raid": "launch a prepared raid of yours by id (at war with the target)",
-            "cancel_raid": "cancel a raid of yours by id before it is under way",
+            "cancel_raid": "cancel a raid of yours by id before it is under way; a nuclear bomb "
+                           "already on it goes back to your stock",
             "ai": ai_side(me)})
     else:
         out.update({k: "not in this game: raids are carried only by the command DLL (raids="
@@ -933,9 +936,8 @@ STRIKE_OF = {"nuclear_bomb": "nuclear_strike", "thermonuclear_bomb": "thermonucl
 
 
 def bomb_stock(text: str, me: str) -> dict[str, int | None]:
-    """#1265: the country's own bombs as the game counts them (raid_plan.bomb_counts: num_of_nukes
-    through the bridge's ``llmb_nukes``), None where no count is confirmed. Never the save's
-    ``nukes.amount``, which is production progress."""
+    """#1265, #1332: the country's own free bombs (raid_plan.bomb_counts: the save's nukes amount
+    over 1000, cross-checked with num_of_nukes), None where no count is confirmed."""
     return raid_plan.bomb_counts(S.SaveScan(text), me)
 
 
@@ -975,22 +977,29 @@ def progress_scales(index) -> dict[str, float]:
 
 
 def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
-    """#1265: per kind, the confirmed bombs and the production progress, apart."""
+    """#1265, #1332: per kind, the free bombs and the production progress toward the next one."""
     counts = raid_plan.bomb_counts(scan, me)
     progress = raid_plan.bomb_progress(scan, me)
-    scales = (S.cached(index, "bomb_scales", progress_scales) if index is not None
-              else dict(raid_plan.BOMB_SCALE))
+    whole = raid_plan.save_bombs(scan, me)
+    on_raids = raid_plan.bombs_on_live_raids(scan, me)
     block = scan.country(me, "nukes") or {}
     stocks = [e for e in S.items(block) if isinstance(e, dict)]
     ready = {k: int(S.num(e.get("nukes_ready"))) for k, e in zip(NUKE_TYPES, stocks, strict=False)}
+    unit = raid_plan.BOMB_UNIT
     out = {}
     for kind in NUKE_TYPES:
         have, done = counts.get(kind), progress.get(kind, 0.0)
-        out[kind] = {"bombs": have if have is not None else raid_plan.NO_CONFIRMED_COUNT,
-                     "production_progress": f"{done:.1f} of {scales[kind]:g} toward the next "
-                                            f"bomb ({100 * min(done / scales[kind], 1):.0f}%)"
-                                            if scales[kind] else f"{done:.1f}",
-                     "save_nukes_ready": ready.get(kind, 0)}
+        row = {"bombs": have if have is not None else raid_plan.NO_CONFIRMED_COUNT,
+               "production_progress": f"{done:.1f} of {unit:g} toward the next bomb "
+                                      f"({100 * done / unit:.0f}%)",
+               "save_nukes_ready": ready.get(kind, 0)}
+        if on_raids.get(kind):
+            row["bombs_on_your_raids"] = on_raids[kind]
+        if have is None and kind in whole:
+            row["inferred_bombs"] = whole[kind]
+            row["inferred_note"] = ("floor(amount / 1000) for this block, inferred from the "
+                                    "fission block's layout and never observed with a bomb")
+        out[kind] = row
     return out
 
 
@@ -1049,11 +1058,13 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                for i, d in sorted(types.items()) if d.get("category") == "nuclear_raids"]
     return {"view": "nukes", "country": me,
             "bombs": held or "the save has no nukes block for your country",
-            "bombs_note": "bombs is the game's own count (num_of_nukes), fission bombs; no "
-                          "count of thermonuclear bombs is confirmed, so a thermonuclear strike "
-                          "is refused. production_progress is the save's nukes.amount, progress "
-                          "toward the next bomb, not bombs. save_nukes_ready is shown as the "
-                          "save writes it; its meaning is not confirmed (#1265)",
+            "bombs_note": "bombs is your free fission bombs: the save's nukes amount over 1000 "
+                          "(1000 a bomb, the rest is progress toward the next), checked against "
+                          "the game's own num_of_nukes, less the bombs already on your raids. "
+                          "Cancelling a nuclear raid that carries a bomb puts it back in your "
+                          "stock. No thermonuclear bomb has been seen in a save, so a "
+                          "thermonuclear strike is refused (#1332). save_nukes_ready is shown as "
+                          "the save writes it; its meaning is not confirmed",
             "reactors": _reactors(scan, me, kinds),
             "reactor_effects": buildings,
             "projects": projects,
@@ -1237,7 +1248,8 @@ def launch_raid(args: dict, tag: str, index) -> list[str]:
 @hooks.order("cancel_raid",
              "Cancel a raid of yours that is assembling, preparing or prepared, as the raids "
              "screen's cancel button does, through its own command (DLL); its command power "
-             "comes back as the game gives it.",
+             "comes back as the game gives it, and a nuclear bomb already on the raid goes back "
+             "to your stock.",
              {"type": "object", "properties": _RAID_ARG, "required": ["raid"]})
 def cancel_raid(args: dict, tag: str, index) -> list[str]:
     _routed("cancel_raid", tag)

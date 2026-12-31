@@ -32,6 +32,8 @@ Never another country's raid, unit or source: the country is compared with the s
 
 from __future__ import annotations
 
+import logging
+
 import re
 from dataclasses import dataclass, field
 
@@ -207,37 +209,80 @@ NUKE_KINDS = ("nuclear_bomb", "thermonuclear_bomb")
 #: #1265: the defines' NUCLEAR_BOMB_PRODUCTION_SCALE / THERMONUCLEAR_BOMB_PRODUCTION_SCALE in
 #: vanilla 1.20 (a mod can change them: progress_scales reads the install's defines)
 BOMB_SCALE = {"nuclear_bomb": 2555.0, "thermonuclear_bomb": 2555.0}
-NO_CONFIRMED_COUNT = ("no confirmed count: the save's nukes.amount is production progress, not "
-                      "bombs, and the game's own count (num_of_nukes) is in the save only for a "
-                      "country the harness runs (llmb_nukes)")
+NO_CONFIRMED_COUNT = ("no confirmed count: the save's second nukes block (thermonuclear) has "
+                      "never held a bomb in any save read, so its count is inferred, not "
+                      "observed, and the game's raid command does not check the stock itself")
+#: #1332: the save's nukes amount per bomb. ``amount`` is 1000 x bombs + progress toward the next
+#: one: cancelling USA raid 545 raised it by exactly 1000.00000 (270.44819 -> 1270.44819, same
+#: date) and planning raid 549 took exactly 1000.00000 (1284.53820 + 4 daily ticks of 4.69667 -
+#: 1000 = 303.32488). Observed for the first (fission) block only.
+BOMB_UNIT = 1000.0
+log = logging.getLogger(__name__)
+
+
+def _strike_kind(raid_type: str) -> str:
+    return "thermonuclear_bomb" if "thermonuclear" in raid_type else "nuclear_bomb"
+
+
+def bombs_on_live_raids(scan, me: str) -> dict[str, int]:
+    """#1332: bombs the game has put on ``me``'s raids that have not ended. For up to a day such a
+    bomb is in the raid record (``nukes=1``) and still in the stock (V1-B B5: raid 549 nukes=1,
+    amount 1284.5), and afterwards only on the raid; the free stock is the stock less these, never
+    below 0, which can only undercount."""
+    out = {kind: 0 for kind in NUKE_KINDS}
+    for raid in raids_of(scan):
+        if raid.tag == me and raid.phase != "ENDED" and raid.bombs > 0:
+            out[_strike_kind(raid.type)] += raid.bombs
+    return out
+
+
+def save_bombs(scan, me: str) -> dict[str, int]:
+    """#1332: floor(amount / BOMB_UNIT) per kind, as the save writes it (before the bombs on raids
+    are taken off). The thermonuclear value is inferred from the shared layout, never observed."""
+    block = scan.country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    return {kind: int(float(S.num(e.get("amount"))) // BOMB_UNIT)
+            for kind, e in zip(NUKE_KINDS, stocks, strict=False)}
 
 
 def bomb_counts(scan, me: str) -> dict[str, int | None]:
-    """#1265: the country's bombs as the game counts them, or None where no count is confirmed.
+    """The country's free bombs, or None where no count is confirmed.
 
-    The save's ``countries.<TAG>.nukes = { { amount nukes_ready } ... }`` is NOT a stock:
-    ``amount`` is production progress (one bomb per NUCLEAR_BOMB_PRODUCTION_SCALE = 2555; V1-B's
-    USA had amount=1018.79, nukes_ready=0 with no bomb), and which field holds bombs is not
-    confirmed. The confirmed count is the game's own trigger ``num_of_nukes`` (the trigger vanilla
-    tests before ``add_nuclear_bombs = -1``, nuclear_projects.txt:787-789), which the bridge mod
-    stores as the country variable ``llmb_nukes`` (llm_bridge_telemetry.txt) for the countries
-    the harness runs. num_of_nukes is read as fission bombs: no trigger counts thermonuclear ones,
-    so those stay None (unconfirmed) and every check that needs one fails closed."""
+    #1332: the save's ``countries.<TAG>.nukes = { { amount nukes_ready } { ... } }`` (fission,
+    then thermonuclear) holds the stock: ``amount`` is BOMB_UNIT x bombs + production progress.
+    The fission count is floor(amount / 1000), cross-checked with the game's own num_of_nukes
+    where the bridge stores it (``llmb_nukes``, countries the harness runs): a mismatch is logged
+    and the LOWER count used (the bridge's value lags a refresh). Bombs already on our raids that
+    have not ended are then taken off (bombs_on_live_raids). The thermonuclear count stays None:
+    its block has never held a bomb in a save read, and the game's raid create command does not
+    check the stock (CCreateRaidCommand validity 0x1bceb30, 1.20.2.1), so nothing would stop a
+    strike planned on a wrong count."""
+    counted = save_bombs(scan, me)
+    fission = counted.get("nuclear_bomb")
     variables = scan.country(me, "variables") or {}
     raw = variables.get("llmb_nukes") if isinstance(variables, dict) else None
     try:
-        fission = int(float(raw)) if raw is not None else None
+        bridge = int(float(raw)) if raw is not None else None
     except (TypeError, ValueError):
-        fission = None
+        bridge = None
+    if fission is None:
+        fission = bridge
+    elif bridge is not None and bridge != fission:
+        log.warning("%s bombs: the save's nukes amount says %d, num_of_nukes (llmb_nukes) %d; "
+                    "using the lower", me, fission, bridge)
+        fission = min(fission, bridge)
+    if fission is not None:
+        fission = max(0, fission - bombs_on_live_raids(scan, me)["nuclear_bomb"])
     return {"nuclear_bomb": fission, "thermonuclear_bomb": None}
 
 
 def bomb_progress(scan, me: str) -> dict[str, float]:
-    """#1265: the save's ``nukes.amount`` per kind (fission first): production progress toward
-    the next bomb, in the defines' units (BOMB_SCALE a bomb)."""
+    """#1332: per kind (fission first), production progress toward the next bomb: the save's
+    ``nukes.amount`` less the whole bombs in it, 0 to BOMB_UNIT."""
     block = scan.country(me, "nukes") or {}
     stocks = [e for e in S.items(block) if isinstance(e, dict)]
-    return {kind: float(S.num(e.get("amount"))) for kind, e in zip(NUKE_KINDS, stocks, strict=False)}
+    return {kind: float(S.num(e.get("amount"))) % BOMB_UNIT
+            for kind, e in zip(NUKE_KINDS, stocks, strict=False)}
 
 
 def bomb_short(have: int | None, need: int, kind: str) -> str | None:

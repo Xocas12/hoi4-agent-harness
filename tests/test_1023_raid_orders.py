@@ -156,9 +156,9 @@ def make_save(rows=None, command_power=60.5, bombs=(2, 0)) -> str:
         "countries={\n"
         "\tGER={\n"
         f"\t\tcommand_power={command_power}\n"
-        # #1265: amount is production progress, never bombs; the game's count is llmb_nukes
+        # #1332: amount is 1000 x bombs + progress; llmb_nukes is the game's count, the cross-check
         "\t\tnukes={\n"
-        "\t\t\t{\n\t\t\t\tamount=812.5\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
+        f"\t\t\t{{\n\t\t\t\tamount={1000 * (bombs[0] or 0) + 812.5}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n"
         "\t\t\t{\n\t\t\t\tamount=0\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
         "\t\t}\n"
         + (f"\t\tvariables={{\n\t\t\tllmb_nukes={bombs[0]}\n\t\t}}\n" if bombs[0] is not None else "")
