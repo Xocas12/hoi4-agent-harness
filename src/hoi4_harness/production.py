@@ -150,8 +150,11 @@ def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int,
 
 
 @hooks.view("construction", "your construction queue, factories, each state's buildings and free "
-                            "building slots, resources; id=<state id> for one state in full")
+                            "building slots, resources; id=<state id> for one state in full; "
+                            "id=<building> for what one level gives and costs")
 def construction_view(ctx, ident):
+    if ident and str(ident).strip() in files.buildings(ctx.index):
+        return building_view(ctx.index, str(ident).strip(), ctx.tag.upper())
     try:
         industry = _industry(ctx)
     except LookupError as exc:
@@ -218,6 +221,67 @@ def construction_view(ctx, ident):
         out["queue_not_shown"] = (f"{len(queue) - MAX_QUEUE} more constructions; id=<state id> "
                                   "lists what is queued in one state")
     return out
+
+
+def building_view(index, building: str, tag: str) -> dict:
+    """One building as its construction-screen tooltip shows it (#1316): its description, what
+    one level gives, the resources it extracts, its cost in production points, its level cap,
+    and the country's own construction speed when the live modifier line has come in."""
+    from .effect_words import NUMBERS_NOTE, words_for
+
+    words = words_for(index)
+    info = files.buildings(index).get(building)
+    fx = files.building_effects(index).get(building, {})
+    out: dict = {"view": "construction", "building": building, "name": words.name(building)}
+    desc = words.tooltip(f"{building}_desc")
+    if desc:
+        out["description"] = desc
+    gives = []
+    if fx.get("state"):
+        gives.append("in its state: " + ", ".join(words.modifier(k, v) for k, v in fx["state"]))
+    if fx.get("country"):
+        gives.append("for the country: " + ", ".join(words.modifier(k, v) for k, v in fx["country"]))
+    if fx.get("resources"):
+        gives.append("extracts " + ", ".join(f"{v} {words.name(r)}" for r, v in fx["resources"].items()))
+    if gives:
+        out["each_level_gives"] = gives
+    costs = fx.get("costs") or {}
+    if costs.get("base_cost"):
+        out["cost"] = f"{costs['base_cost']} production points a level"
+        if costs.get("per_level_extra_cost"):
+            out["cost"] += f", {_signed(costs['per_level_extra_cost'])} for each level already built"
+        if costs.get("per_controlled_building_extra_cost"):
+            out["cost"] += (f", {_signed(costs['per_controlled_building_extra_cost'])} for each one "
+                            "the country already controls")
+    if info is not None:
+        cap = info.province_max if info.provincial else info.state_max
+        if cap:
+            out["max_level"] = f"{cap} per {'province' if info.provincial else 'state'}"
+        if info.shares_slots:
+            out["uses"] = "one shared building slot of its state a level"
+    speed = _construction_speed(tag)
+    if speed is not None:
+        out["your_construction_speed"] = (f"{_signed(f'{speed:g}')} (Construction Speed, every "
+                                          "modifier summed, live)")
+    out["numbers"] = NUMBERS_NOTE
+    return out
+
+
+def _signed(value) -> str:
+    text = str(value)
+    return text if text.startswith("-") else "+" + text
+
+
+def _construction_speed(tag: str) -> float | None:
+    try:
+        from .country_screens import screens_for
+
+        live = screens_for(tag)
+    except Exception:  # noqa: BLE001 - no live screens: nothing to add
+        return None
+    if not getattr(live, "runs", 0):
+        return None
+    return (live.modifiers.get("economy") or {}).get("production_speed_buildings_factor")
 
 
 def _mio_names(production) -> dict[str, str]:
