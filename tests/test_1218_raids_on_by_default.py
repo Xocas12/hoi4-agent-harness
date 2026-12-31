@@ -56,6 +56,9 @@ def test_1218_a_default_game_offers_and_posts_plan_launch_and_cancel(tmp_path, m
 
     monkeypatch.setattr(projects_raids, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())
+    # the routes cli builds take kinds out of the offer; none of that may outlive this test
+    monkeypatch.setattr(live_routes, "_REPLACED", {})
+    monkeypatch.setattr(live_routes, "_VALUES", {})
     game_root = tmp_path / "g"
     game_root.mkdir()
     for rel, text in T.FILES.items():
