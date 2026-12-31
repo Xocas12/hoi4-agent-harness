@@ -231,13 +231,14 @@ def ctx(index, tag="GER", **kw):
 def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units(index):
     out = projects_raids.raids_view(ctx(index), None)
     assert out["command_power"] == 60.5
-    # #1265: the game's count for fission bombs; thermonuclear has none confirmed
-    assert out["bombs"] == {"nuclear_bomb": 2, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
+    # #1265: the game's count for fission bombs; thermonuclear has none confirmed. #1332: GER's
+    # raid 500 (nuclear_strike, no nukes field yet) claims one of the 2
+    assert out["bombs"] == {"nuclear_bomb": 1, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
     rows = {r["id"]: r for r in out["types_with_a_unit_of_yours"]}
     # wing 30 (80 strategic bombers) qualifies for the nuclear strike and the facility strike;
     # division 16 (four paratrooper battalions) for the mine sabotage
     assert {"nuclear_strike", "facility_strike", "mine_sabotage_raid"} <= set(rows)
-    assert rows["nuclear_strike"]["bombs"] == 2 and "short_of" not in rows["nuclear_strike"]
+    assert rows["nuclear_strike"]["bombs"] == 1 and "short_of" not in rows["nuclear_strike"]
     assert rows["thermonuclear_strike"]["short_of"] == "a confirmed thermonuclear bomb"
     assert rows["grand_raid"]["short_of"].endswith("command power")
     assert "nuclear_missile_strike" not in rows          # no missile of GER's
@@ -248,7 +249,7 @@ def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units
 def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(index):
     one = projects_raids.raids_view(ctx(index), "nuclear_strike")
     assert one["target_kinds"] == {"province": "any"} and one["starts_from"] == ["air_base"]
-    assert one["bombs_needed"] == 1 and one["bombs_in_stock"] == 2
+    assert one["bombs_needed"] == 1 and one["bombs_in_stock"] == 1
     units = one["your_units_that_qualify"]
     assert [w["id"] for w in units["air_wings"]] == [30]       # not 31 (5 planes), not ENG's 50
     assert units["air_wings"][0] == {"id": 30, "definition": "strat_bomber", "planes": 80, "state": 1}

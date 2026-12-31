@@ -1052,6 +1052,7 @@ def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
     progress = raid_plan.bomb_progress(scan, me)
     whole = raid_plan.save_bombs(scan, me)
     on_raids = raid_plan.bombs_on_live_raids(scan, me)
+    claims = raid_plan.bomb_claims(scan, me)
     block = scan.country(me, "nukes") or {}
     stocks = [e for e in S.items(block) if isinstance(e, dict)]
     ready = {k: int(S.num(e.get("nukes_ready"))) for k, e in zip(NUKE_TYPES, stocks, strict=False)}
@@ -1065,6 +1066,17 @@ def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
                "save_nukes_ready": ready.get(kind, 0)}
         if on_raids.get(kind):
             row["bombs_on_your_raids"] = on_raids[kind]
+        claim = claims.get(kind) or {}
+        if claim.get("awaiting"):
+            row["raids_awaiting_a_bomb"] = claim["awaiting"]
+            row["awaiting_note"] = ("planned nuclear raids that carry no bomb yet: each holds one "
+                                    "bomb of the stock, which the game takes at a later daily "
+                                    "tick, so those bombs are not counted as free")
+        if claim.get("uncovered"):
+            row["raids_without_a_bomb"] = claim["uncovered"]
+            row["without_note"] = ("these raids carry no bomb and your stock has none left for "
+                                   "them: they cannot drop one until a bomb is made. Cancel one "
+                                   "(cancel_raid) or wait for production")
         if have is None and kind in whole:
             row["inferred_bombs"] = whole[kind]
             row["inferred_note"] = ("floor(amount / 1000) for this block, inferred from the "

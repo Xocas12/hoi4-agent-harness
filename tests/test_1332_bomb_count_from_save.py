@@ -125,3 +125,35 @@ def test_1332_only_the_rig_flag_counts_thermonuclear_bombs(monkeypatch):
     assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] is None
     monkeypatch.setenv(raid_plan.INFERRED_THERMO_ENV, "1")
     assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] == 1
+
+
+# NB2 (livechecks/NB2, USA): C1 549 cancelled, its bomb back; C2 raid 550 planned with NO nukes
+# field while the amount still holds the bomb; C3 550 carries nukes=1 and the amount is down by
+# exactly 1000 (1397.25828 + 4 ticks of 4.69667 - 1000 = 416.04496).
+@pytest.mark.parametrize("name,date,amount,raids,free,awaiting", [
+    ("C1", "1944.8.29.1", "1392.56161", [(549, "ENDED", 0)], 1, []),
+    ("C2", "1944.8.30.20", "1397.25828", [(550, "ASSEMBLING", 0)], 0, [550]),
+    ("C3", "1944.9.3.1", "416.04496", [(550, "PREPARING", 1)], 0, []),
+])
+def test_1332_a_nuclear_raid_with_no_bomb_yet_claims_one(name, date, amount, raids, free,
+                                                         awaiting):
+    scan = S.SaveScan(_save(amount, None, raids, date=date))
+    assert raid_plan.bomb_counts(scan, "USA")["nuclear_bomb"] == free, name
+    assert raid_plan.bomb_claims(scan, "USA")["nuclear_bomb"]["awaiting"] == awaiting, name
+
+
+def test_1332_c2_cannot_plan_a_second_strike_on_the_claimed_bomb():
+    text = _save("1397.25828", None, [(550, "ASSEMBLING", 0)], date="1944.8.30.20")
+    assert raid_plan.bomb_short(_free(text), 1, "nuclear_bomb") == \
+        "it drops a nuclear bomb and you have 0 in stock"
+
+
+def test_1332_a_raid_the_stock_cannot_cover_is_shown_in_the_view():
+    # two planned strikes, one bomb in the amount: 551 has nothing left for it
+    scan = S.SaveScan(_save("1397.25828", None, [(550, "ASSEMBLING", 0), (551, "ASSEMBLING", 0)],
+                            date="1944.8.30.20"))
+    assert raid_plan.bomb_claims(scan, "USA")["nuclear_bomb"] == {"awaiting": [550, 551],
+                                                                  "uncovered": [551]}
+    row = projects_raids.nukes(scan, None, "USA")["bombs"]["nuclear_bomb"]
+    assert row["bombs"] == 0 and row["raids_awaiting_a_bomb"] == [550, 551]
+    assert row["raids_without_a_bomb"] == [551] and "cancel_raid" in row["without_note"]

@@ -264,6 +264,38 @@ def bombs_on_live_raids(scan, me: str, pending_only: bool = False) -> dict[str, 
     return out
 
 
+def is_nuclear(raid_type: str) -> bool:
+    """A raid type that drops a bomb (vanilla: nuclear_strike, nuclear_missile_strike,
+    thermonuclear_strike, each with ``essential_equipment = { nukes = 1 }``)."""
+    return "nuclear" in str(raid_type)
+
+
+def raids_awaiting_bomb(scan, me: str) -> dict[str, list[int]]:
+    """#1332: per kind, ``me``'s nuclear raids that have not ended and carry no bomb yet. Seen
+    live (NB2, USA raid 550): planned 1944.8.30 with no ``nukes`` field and the stock still at
+    1397.3; on 9.3 ``nukes=1`` and the amount down by exactly 1000 (416.0). Each one claims a
+    bomb of the stock: the game never checks the stock, so a bomb it has not taken yet would
+    otherwise look free and a second strike could be planned on it."""
+    out: dict[str, list[int]] = {kind: [] for kind in NUKE_KINDS}
+    for raid in raids_of(scan):
+        if raid.tag == me and raid.phase != "ENDED" and raid.bombs <= 0 and is_nuclear(raid.type):
+            out[_strike_kind(raid.type)].append(raid.id)
+    return out
+
+
+def bomb_claims(scan, me: str) -> dict[str, dict[str, list[int]]]:
+    """#1332: per kind, the raids awaiting a bomb, and those of them the stock cannot cover (the
+    stock before the claims, less the earlier claims, in raid id order)."""
+    awaiting = raids_awaiting_bomb(scan, me)
+    before = _counts(scan, me)
+    out = {}
+    for kind, ids in awaiting.items():
+        stock = before.get(kind)
+        covered = len(ids) if stock is None else min(len(ids), stock)
+        out[kind] = {"awaiting": sorted(ids), "uncovered": sorted(ids)[covered:]}
+    return out
+
+
 def save_bombs(scan, me: str) -> dict[str, int]:
     """#1332: floor(amount / BOMB_UNIT) per kind, as the save writes it (before the bombs on raids
     are taken off). The thermonuclear value is inferred from the shared layout, never observed."""
@@ -274,6 +306,16 @@ def save_bombs(scan, me: str) -> dict[str, int]:
 
 
 def bomb_counts(scan, me: str) -> dict[str, int | None]:
+    """The country's free bombs (see _counts), less one for each of its nuclear raids that has
+    not ended and carries no bomb yet (raids_awaiting_bomb, #1332)."""
+    counts = _counts(scan, me)
+    for kind, ids in raids_awaiting_bomb(scan, me).items():
+        if counts.get(kind) is not None and ids:
+            counts[kind] = max(0, counts[kind] - len(ids))
+    return counts
+
+
+def _counts(scan, me: str) -> dict[str, int | None]:
     """The country's free bombs, or None where no count is confirmed.
 
     #1332: the save's ``countries.<TAG>.nukes = { { amount nukes_ready } { ... } }`` (fission,
@@ -344,6 +386,9 @@ class World:
     command_power: float = 0.0
     #: #1265: confirmed bombs per kind; None when no count the game itself keeps is in the save
     nukes: dict[str, int | None] = field(default_factory=dict)
+    #: #1332: per kind, our nuclear raids awaiting a bomb whose claim the stock covers (each is
+    #: already taken off ``nukes``: launching one needs no further bomb)
+    covered_claims: dict[str, list[int]] = field(default_factory=dict)
     #: #1265: the save's nukes.amount per kind: production progress, NOT bombs
     bomb_progress: dict[str, float] = field(default_factory=dict)
     wings: dict[int, Wing] = field(default_factory=dict)
@@ -574,6 +619,8 @@ def world(text: str, me: str) -> World:
     except ValueError:
         out.command_power = 0.0
     out.nukes = bomb_counts(scan, me)
+    out.covered_claims = {kind: [i for i in c["awaiting"] if i not in c["uncovered"]]
+                          for kind, c in bomb_claims(scan, me).items()}
     out.bomb_progress = bomb_progress(scan, me)
     _states(text, out)
     _provinces(text, out)
@@ -925,7 +972,11 @@ def launch(args: dict, w: World, types: dict, index=None) -> Raid:
                           "save names, so the war its launch needs cannot be checked")
         if victim not in w.enemies:
             raise Refused(f"raid {found.id} is launched only at war with {victim}, and you are not")
-    short = bomb_short(w.nukes.get(_nuke_kind(d)), bombs_to_find(found, d), _nuke_kind(d))
+    kind = _nuke_kind(d)
+    need = bombs_to_find(found, d)
+    if found.id in w.covered_claims.get(kind, ()):
+        need = max(0, need - 1)        # its claim was taken off the free count (#1332)
+    short = bomb_short(w.nukes.get(kind), need, kind)
     if short:
         raise Refused(f"raid {found.id}: {short}")
     return found
