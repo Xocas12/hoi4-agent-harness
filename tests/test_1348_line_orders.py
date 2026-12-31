@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from hoi4_harness import industry_save, linecmd, live_routes
+from hoi4_harness import world as W
 from hoi4_harness.control_profile import parse
 from hoi4_harness.deskcmd import Refused
 
@@ -96,3 +97,12 @@ def test_1348_offered_only_with_unproven_production_until_seen_live(tmp_path):
     assert "production-unproven" not in parse("commander").route_words()
     for kind in linecmd.ORDERS:
         assert kind in live_routes.HIDDEN
+
+
+def test_1348_the_starved_lines_text_names_the_orders_when_they_are_offered(monkeypatch):
+    line = W.ProductionLine("small_plane_airframe_2", 28, 0.0, kind="military")
+    line.requested, line.active, line.short = 28, 0, {}
+    pic = W.Picture("GER", "1941-05-22", [], {}, {}, {}, {"civ": 1, "mil": 20, "dock": 1}, [line])
+    assert "move_line" not in "\n".join(W._industry_lines(pic, None))
+    monkeypatch.setitem(linecmd.ROUTES, "GER", object())
+    assert "move_line it up" in "\n".join(W._industry_lines(pic, None))

@@ -32,7 +32,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
 | Politics | 11 | 5 | 0 | 2 | 4 | 0 |
-| Diplomacy and factions | 34 | 10 | 0 | 16 | 8 | 0 |
+| Diplomacy and factions | 34 | 11 | 0 | 16 | 7 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
 | Battle plans | 8 | 0 | 0 | 7 | 1 | 0 |
@@ -44,9 +44,9 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **157** | **53** | **3** | **37** | **63** | **1** |
+| **All** | **157** | **54** | **3** | **37** | **62** | **1** |
 
-Of the exact rows, 26 are proven live, 25 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 26 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -68,10 +68,10 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
 | PR1 | Open a production line | `CAddProductionLineCommand`, `CAddMassProductionsLineCommand` | exact | live | production=command: ProductionRoute posts CAddProductionLineCommand; add_production_line (mod effect add_equipment_production) is a head start the AI keeps or drops | - |
-| PR2 | Set the factories on a line | `CAddProductionLineFactoriesCommand`, `CProductionLineInterfaceFactoriesScaleCommand`, `CAddMassFactoryAssignmentCommand` | exact | live | production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed) | - |
+| PR2 | Set the factories on a line | `CAddProductionLineFactoriesCommand`, `CProductionLineInterfaceFactoriesScaleCommand`, `CAddMassFactoryAssignmentCommand` | exact | live | production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348) | - |
 | PR3 | Change what a line builds (equipment or variant) | `CSetProductionLineCommand` | exact | live | production=command: ProductionRoute (CSetProductionLineCommand, confirmed) | - |
-| PR4 | Reorder production lines | `CChangeProductionLinePriorityCommand`, `CSetProductionLinePriorityCommand` | exact | live | production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed) | - |
-| PR5 | Remove a production line | `CRemoveProductionLineCommand`, `CMassRemoveProductionsLineCommand`, `CRemoveAllProductionLineCommand` | exact | live | production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed) | - |
+| PR4 | Reorder production lines | `CChangeProductionLinePriorityCommand`, `CSetProductionLinePriorityCommand` | exact | live | production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348) | - |
+| PR5 | Remove a production line | `CRemoveProductionLineCommand`, `CMassRemoveProductionsLineCommand`, `CRemoveAllProductionLineCommand` | exact | live | production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348) | - |
 | PR6 | Set a line's amount to produce | `CSetProductionLineAmountToProduceCommand` | exact | live | production=command: ProductionRoute (confirmed) | - |
 | PR7 | Convert equipment on a line (conversion line) | `CSetProductionLineConvertCommand` | none | none | - | the AI posts it; no layout read, no effect |
 | PR8 | Line placement and a carrier line's air wing composition | `CSetProductionLinePlacementCommand`, `CSetNavalProductionLineAirWingCompositionCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CSetProductionLinePlacementCommand |
@@ -169,7 +169,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D30 | Change a faction rule | `NFactions::CSetFactionRuleCommand`, `NFactions::CEraseFactionRuleCommand` | steer | live | set_faction_rule (the AI pays 1 initiative) | - |
 | D31 | Faction programs, upgrades and research | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand`, `NFactions::CSetFactionUpgradeCommand`, `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | steer | offline | faction_initiative_priority program | - |
 | D32 | Faction theaters and the faction commander | `NFactions::CCreateFactionTheater`, `NFactions::CModifyFactionTheater`, `NFactions::CClearFactionTheater`, `NFactions::CFactionSetCommanderCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CCreateFactionTheater |
-| D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand |
+| D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | exact | static | run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command) | offered only once their own layouts are confirmed (#1287, #1300) |
 | D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | exact | static | diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute; unproven=diplomacy, #1028) | the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender; rig run pending |
 
 ## Trade and the market
@@ -264,7 +264,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | I2 | Agency upgrades | `CIntelligenceAgencyQueueUpgradeCommand`, `CIntelligenceAgencyUpgradeCommand`, `CIntelligenceAgencyCancelUpgradeCommand` | exact | static | run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command) | without the command route: agency_upgrade, steer_intelligence branch (steer, live) |
 | I3 | Recruit an operative | `CRecruitOperativeCommand` | exact | live | recruit_operative: only into a slot the game opened (create_operative_leader bypass_recruitment) | at intelligence=command hire_operative picks the operative (static) |
 | I4 | An operative's mission | `CSetOperativeMissionCommand` | exact | static | set_operative_mission (intelligence=command) | all eight missions; without the command route: spy_mission (steer, live) |
-| I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | exact | static | prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command) | retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live) |
+| I5 | Run an operation | `CCreateOperationCommand`, `CLaunchOperationCommand`, `CDeleteOperationCommand`, `CSetOperationTargetCommand`, `CReserveOperativeForOperationCommand`, `CSetOperationAutoCommenceCommand` (+2) | exact | static | prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command) | change_operation (move, auto launch, repeat) and operations_priority are offered only once their own layouts are confirmed (#1288); without the command route: spy_operation (steer, live) |
 | I6 | Decrypt a cipher, activate the bonuses | `CStartStopDecryptionCommand`, `CActivateActiveDecryptionBonuses` | exact | static | run_decryption (intelligence=command) | without the command route: decrypt_cipher (steer, live) |
 | I7 | Dismiss an operative | `CDismissOperativeCommand` | exact | static | dismiss_operative (intelligence=command) | by the command only: no script effect does it |
 | I8 | Become spymaster | `CBecomeSpyMasterCommand` | exact | static | run_agency become_spy_master, ask_for_spy_master (intelligence=command) | without the command route: steer_intelligence spymaster (steer, offline) |

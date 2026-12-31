@@ -22,7 +22,7 @@ static uint8_t g_state[0x600];
 void *t_game = g_state;
 void *t_opnew(uint64_t size) { g_new_n++; return malloc(size); }
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
 /* 246f60(&out, name, fallback) */
@@ -80,9 +80,9 @@ void *t_ctor(void *obj, int32_t *tag, void *type, raid_target_t *target, raid_so
     g_ct.source = *source; g_ct.unit = *unit; g_ct.risk = risk; g_ct.autol = autol;
     return obj;
 }
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }

@@ -101,7 +101,7 @@ HIDDEN: dict[str, Hidden] = {
                  "intelligence=command with --command-dll), and this game has no such route")
        for k in ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                  "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                 "cancel_operation")},
+                 "cancel_operation", "change_operation")},
 }
 
 #: The op name of a kind a command route carries in this process (:func:`carry_by_command`).
@@ -138,7 +138,15 @@ def replace_by_command(kinds, reason: str | None) -> None:
 _CLOSED: dict[str, dict[str, dict[str, str]]] = {
     "run_agency": {"action": {
         "become_spy_master": "its command is not confirmed for this game build",
-        "ask_for_spy_master": "this request is not confirmed for this game build"}}}
+        "ask_for_spy_master": "this request is not confirmed for this game build",
+        "take_faction_post": "its command is not confirmed for this game build",
+        "ask_for_faction_post": "these requests are not confirmed for this game build",
+        "operations_priority": "its command is not confirmed for this game build",
+        "appoint_post_advisor": "its command is not confirmed for this game build",
+        "remove_post_advisor": "its command is not confirmed for this game build"}},
+    "change_operation": {"change": {
+        change: "its command is not confirmed for this game build"
+        for change in ("move", "auto_launch", "repeat")}}}
 _OPENED: set[tuple[str, str, str]] = set()
 
 

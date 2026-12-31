@@ -33,7 +33,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "route": "production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -64,7 +64,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "route": "production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -81,7 +81,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "route": "production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_479_cmdchannel.py"
@@ -1040,9 +1040,16 @@
     "NFactions::CUpdateIntelligenceAdvisorSlotCommand",
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command)",
+   "where": "spycmd.py",
+   "tests": [
+    "tests/test_1287_faction_posts.py",
+    "tests/test_1300_post_advisors.py"
+   ],
+   "key": "take_faction_post",
+   "note": "offered only once their own layouts are confirmed (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1948,13 +1955,14 @@
    ],
    "grade": "exact",
    "proof": "static",
-   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command)",
+   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
-    "tests/test_1076_operations.py"
+    "tests/test_1076_operations.py",
+    "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live)"
+   "note": "change_operation (move, auto launch, repeat) and operations_priority are offered only once their own layouts are confirmed (#1288); without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",
