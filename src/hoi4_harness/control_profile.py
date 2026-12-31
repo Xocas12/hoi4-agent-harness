@@ -163,12 +163,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh which project starts next and where MIO points go",
         DECIDE: "you also pick prototype options, design equipment and take MIO traits",
         COMMAND: "as decide, and you work the projects screen yourself: recruit, assign and remove "
-                 "scientists, start and cancel projects, dismantle a facility (the screen's own "
-                 "commands through the DLL)"},
+                 "scientists, start and cancel projects, dismantle a facility, share one with your "
+                 "faction and lend scientists to allies (the screens' own commands through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
         COMMAND: ("start_special_project", "assign_scientist", "remove_scientist",
-                  "cancel_special_project", "recruit_scientist", "dismantle_facility")},
+                  "cancel_special_project", "recruit_scientist", "dismantle_facility",
+                  "share_facility", "lend_scientist", "recall_scientist")},
        desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",

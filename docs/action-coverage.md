@@ -32,7 +32,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
 | Politics | 11 | 5 | 0 | 2 | 4 | 0 |
-| Diplomacy and factions | 34 | 10 | 0 | 16 | 8 | 0 |
+| Diplomacy and factions | 36 | 12 | 0 | 16 | 8 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
 | Battle plans | 8 | 0 | 0 | 7 | 1 | 0 |
@@ -44,9 +44,9 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **157** | **53** | **3** | **37** | **63** | **1** |
+| **All** | **159** | **55** | **3** | **37** | **63** | **1** |
 
-Of the exact rows, 26 are proven live, 25 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 26 are proven live, 27 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -167,10 +167,12 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D28 | Create a faction | `CCreateFactionCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CCreateFactionCommand |
 | D29 | Add a faction goal | `NFactions::CAddFactionGoalCommand` | exact | live | add_faction_goal | - |
 | D30 | Change a faction rule | `NFactions::CSetFactionRuleCommand`, `NFactions::CEraseFactionRuleCommand` | steer | live | set_faction_rule (the AI pays 1 initiative) | - |
-| D31 | Faction programs, upgrades and research | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand`, `NFactions::CSetFactionUpgradeCommand`, `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | steer | offline | faction_initiative_priority program | - |
+| D31 | Faction upgrades | `NFactions::CSetFactionUpgradeCommand` | steer | offline | faction_initiative_priority program | - |
 | D32 | Faction theaters and the faction commander | `NFactions::CCreateFactionTheater`, `NFactions::CModifyFactionTheater`, `NFactions::CClearFactionTheater`, `NFactions::CFactionSetCommanderCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CCreateFactionTheater |
 | D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand |
 | D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | exact | static | diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute; unproven=diplomacy, #1028) | the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender; rig run pending |
+| D35 | Share a special project facility with the faction, or take it back | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand` | exact | static | projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (unproven=projects, #1328) | 1 faction initiative, 3 facilities at most; rig run pending |
+| D36 | Lend a scientist to an ally's shared facility, or call them home | `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | exact | static | projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (unproven=projects, #1328) | 25 political power, one per country and facility, 3 at most; 10 days to come home; rig run pending |
 
 ## Trade and the market
 

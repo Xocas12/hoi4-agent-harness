@@ -1003,13 +1003,9 @@
   },
   {
    "id": "D31",
-   "action": "Faction programs, upgrades and research",
+   "action": "Faction upgrades",
    "classes": [
-    "NFactions::CAddFactionProgramCommand",
-    "NFactions::CRemoveFactionProgramCommand",
-    "NFactions::CSetFactionUpgradeCommand",
-    "NFactions::CFactionAttachScientistCommand",
-    "NFactions::CFactionUnattachScientistCommand"
+    "NFactions::CSetFactionUpgradeCommand"
    ],
    "grade": "steer",
    "proof": "offline",
@@ -1059,6 +1055,40 @@
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request"
+  },
+  {
+   "id": "D35",
+   "action": "Share a special project facility with the faction, or take it back",
+   "classes": [
+    "NFactions::CAddFactionProgramCommand",
+    "NFactions::CRemoveFactionProgramCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (unproven=projects, #1328)",
+   "where": "joint_research.py, projectcmd.py",
+   "tests": [
+    "tests/test_1328_joint_research.py"
+   ],
+   "key": "share_facility",
+   "note": "1 faction initiative, 3 facilities at most; rig run pending"
+  },
+  {
+   "id": "D36",
+   "action": "Lend a scientist to an ally's shared facility, or call them home",
+   "classes": [
+    "NFactions::CFactionAttachScientistCommand",
+    "NFactions::CFactionUnattachScientistCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (unproven=projects, #1328)",
+   "where": "joint_research.py, projectcmd.py",
+   "tests": [
+    "tests/test_1328_joint_research.py"
+   ],
+   "key": "lend_scientist",
+   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home; rig run pending"
   },
   {
    "id": "T1",
@@ -4532,7 +4562,7 @@
    "posted_by": []
   },
   "NFactions::CAddFactionProgramCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D35",
    "posted_by": []
   },
   "NFactions::CClearFactionTheater": {
@@ -4550,7 +4580,7 @@
    "posted_by": []
   },
   "NFactions::CFactionAttachScientistCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D36",
    "posted_by": []
   },
   "NFactions::CFactionSetCommanderCommand": {
@@ -4561,7 +4591,7 @@
    ]
   },
   "NFactions::CFactionUnattachScientistCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D36",
    "posted_by": [
     "session"
    ]
@@ -4573,7 +4603,7 @@
    ]
   },
   "NFactions::CRemoveFactionProgramCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D35",
    "posted_by": []
   },
   "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {

@@ -1,5 +1,5 @@
 """The projects screen's own commands: recruit, assign, start, remove, cancel, dismantle (#1020,
-#1292, #1295).
+#1292, #1295), and the faction screen's for joint research (joint_research.py, #1328).
 
 No script effect starts a special project: ``complete_special_project`` finishes one at once and
 ``add_project_progress_ratio`` gives progress, both skipping what a player pays. The projects
@@ -40,7 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cmdchannel
+from . import cmdchannel, joint_research
 from . import industry_save as save
 from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route
 from .prodcmd import NotNow
@@ -53,7 +53,8 @@ ORDER = "start_special_project"
 #: every order this route carries, with the commands it posts
 ORDERS = {ORDER: (START, ATTACH), "assign_scientist": (ATTACH, UNATTACH),
           "remove_scientist": (UNATTACH,), "cancel_special_project": (STOP,),
-          "recruit_scientist": (RECRUIT,), "dismantle_facility": (DISMANTLE, ABORT)}
+          "recruit_scientist": (RECRUIT,), "dismantle_facility": (DISMANTLE, ABORT),
+          **joint_research.ORDERS}
 #: the facility building of each specialization (common/buildings/00_buildings.txt)
 FACILITIES = {"land": "land_facility", "naval": "naval_facility", "air": "air_facility",
               "nuclear": "nuclear_facility"}
@@ -88,6 +89,8 @@ class Program:
     lead_leaving: bool = False
     #: days until the facility is gone (``delayed_dismantle_facility timed=yes``), None when it stays
     dismantling: int | None = None
+    #: ids of the supporting scientists that were called home and leave in some days
+    supporting_leaving: frozenset[int] = frozenset()
 
     @property
     def specialization(self) -> str:
@@ -120,6 +123,8 @@ class ProjectState:
     skills: dict = field(default_factory=dict)
     techs: frozenset[str] | None = None
     doctrines: frozenset[str] | None = None
+    #: the faction's joint research (joint_research.Faction), None without a faction
+    faction: object = None
 
     def busy(self) -> set[Handle]:
         out = {p.lead for p in self.programs if p.lead is not None}
@@ -154,11 +159,13 @@ def _program(body) -> Program | None:
         return None
     sci = save.get(body, "scientist")
     lead = _handle(save.get(sci, "scientist"))
-    supporting = []
+    supporting, leaving = [], set()
     for _k, entry in save.get(body, "supportive_scientist") or []:
         s = _handle(save.get(entry, "scientist"))
         if s is not None:
             supporting.append(s)
+            if save.get(save.get(entry, "delayed_unassigned_scientist"), "timed") == "yes":
+                leaving.add(s.id)
     project = save.get(body, "project")
     gone = save.get(body, "delayed_dismantle_facility")
     left = (max(0, _int(save.get(gone, "target")) - _int(save.get(gone, "current")))
@@ -166,17 +173,20 @@ def _program(body) -> Program | None:
     return Program(h, _int(save.get(body, "province")), str(save.get(body, "building") or "").strip('"'),
                    str(project) if isinstance(project, str) and project else None, lead,
                    tuple(supporting),
-                   save.get(save.get(sci, "delayed_unassigned_scientist"), "timed") == "yes", left)
+                   save.get(save.get(sci, "delayed_unassigned_scientist"), "timed") == "yes", left,
+                   frozenset(leaving))
 
 
 def _lent(text: str, own: tuple[int, int]) -> frozenset[int]:
     """Characters in any other country's ``supportive_scientist`` lists."""
-    out = set()
-    for m in re.finditer(r"\bsupportive_scientist=\{", text):
-        if own[0] <= m.start() < own[1]:
-            continue
-        end = save.close(text, m.end() - 1)
-        out.update(int(i) for i in re.findall(r"scientist=\{\s*id=(\d+)", text[m.end():end]))
+    out, key = set(), "\tsupportive_scientist={"        # a plain find: a pattern took 12 s in a late save
+    at = text.find(key)
+    while at >= 0:
+        start = at + len(key)
+        if not own[0] <= at < own[1]:
+            out.update(int(i) for i in re.findall(r"scientist=\{\s*id=(\d+)",
+                                                  text[start:save.close(text, start - 1)]))
+        at = text.find(key, start)
     return frozenset(out)
 
 
@@ -237,7 +247,7 @@ def project_state(text: str, tag: str) -> ProjectState | None:
         save.num(power) if power is not None else None, skills,
         frozenset(_states(tech)[0]) if isinstance(tech, dict) else None,
         frozenset(d for grand, tracks in doctrine.folders.values() for d in (grand, *tracks) if d)
-        if doctrine is not None else None)
+        if doctrine is not None else None, joint_research.read(scan, tag.upper()))
 
 
 # --- what the screen would say ------------------------------------------------------------------
@@ -591,6 +601,8 @@ class ProjectRoute(_Route):
 
     def _plan(self, name: str, args: dict, state: ProjectState) -> list[tuple[str, dict]]:
         ident = str(args.get("project") or "")
+        if name in joint_research.ORDERS:
+            return joint_research.plan(name, args, state, self.tag, self._index(self.tag))
         if name == ORDER:
             d = (self.specializations() or {}).get(ident) or {}
             return plan_start(state, ident, d.get("specialization"), args.get("facility"),
@@ -677,11 +689,14 @@ class ProjectRoute(_Route):
 #: the log's verb (docs/live-order-checks.md greps "<project> started by the projects screen's ...")
 _LOGGED = {ORDER: "started", "assign_scientist": "assigned", "remove_scientist": "taken out",
            "cancel_special_project": "cancelled", "recruit_scientist": "recruited",
-           "dismantle_facility": "dismantling changed"}
+           "dismantle_facility": "dismantling changed", "share_facility": "shared or taken back",
+           "lend_scientist": "lent", "recall_scientist": "called home"}
 
 
 def _said(name: str, args: dict, state: ProjectState, prices) -> str:
     """What the order did, once the game took its commands."""
+    if name in joint_research.ORDERS:
+        return joint_research.said(name, args)
     if name == ORDER:
         return "started by the projects screen's own command; the next save shows it under way"
     if name == "assign_scientist":
