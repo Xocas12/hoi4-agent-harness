@@ -170,12 +170,19 @@ fails when a new kind is in neither list.
 | politics | yes: laws, advisors, decisions |
 | diplomacy | partly: guarantees, leaving a faction, embargoes, recalls by script; the rest needs the DLL's diplomacy commands |
 | focus, events | only through the DLL's commands, once proven |
-| fronts | no: every front order steers the AI. `micro` (unit orders) through the DLL is the only way to move divisions |
+| army (`fronts`, `micro`) | partly: moving divisions and pulling them back, by unit orders through the DLL (both commands are confirmed). Holding, attacking and your battle plans: not yet, see [the army](#the-army) |
 | strategy, timing | no: the first is AI steering, and the clock is yours |
 
 The harness works this out at start from the same gates everything else uses (`postable.py`), so when an
-area is proven live it becomes available without a change here. An area it cannot run is refused at
-start with the reason, and never offered silently.
+area is proven live it becomes available without a change here.
+
+**An area that is not available is shown as not available, with the reason.** The setup window lists every
+area; one that cannot run has its box greyed out and says why beside it, for example "Air force: not
+available yet. Its commands have not been proven in a live game." or "The clock: always yours." It is never
+hidden and never ticked by itself. The same words come from `hoi4-harness team --areas`, from `give air` in
+the chat, and from `--delegate air`, which refuses to start and names the area. If a release ships with an
+area's gate still closed, that is what everybody sees until the gate opens. `unproven=air` in the control
+profile opens it for a test, and the window then says "being tested" instead of offering it as finished.
 
 **To delegate:** the setup window ("Let a model run part of my country"), `--delegate air,navy`, or in
 the chat to your staff: `give navy`.
@@ -186,6 +193,60 @@ the chat to your staff: `give navy`.
 2. queued orders of that area leave the queue; standing rules, claims that are re-posted and front
    intents are dropped; clock holds end; desk questions of that area are forgotten;
 3. an order already written to the game cannot be recalled. You are told which one it was.
+
+### The army
+
+The game's AI does not run your armies, but your own battle plans do run by themselves: an army with a
+front line holds it, and an executed plan advances without anybody's AI. So an army delegate does not need
+to imitate the AI. It needs what you do with the plan buttons. What there is, read from the code and
+`cmd_layouts.json`:
+
+| What an army chief does | Command | Today |
+|---|---|---|
+| send divisions to another state by rail | `CStrategicRedeploymentCommand` | works: posted and seen in a save |
+| march divisions to the next state | `CMoveCommand` | works: same |
+| pull divisions back from a salient | the same two, `front_intent pull_back` | works |
+| buy doctrines | script, at the price | works by script, not seen live for a person's country |
+| change templates | `set_template` (DLL) | built, unproven |
+| start or stop a drawn plan | `COrderExecuteCommand` | layout read, never posted; which flag means stop, and whether it wants the army's or the plan's id, are open |
+| careful, balanced, rush | `CSetOrderGroupExecutionTypeCommand` | layout read, never posted |
+| put divisions into an army | `COrderAssignCommand` | layout read, guarded builder exists (`orderassign.py`), never posted |
+| make a new army | `COrderGroupCommand` | layout read, guarded builder exists (`ordergroup.py`); an earlier wrong layout crashed the game, the corrected one is not confirmed |
+| take divisions off a plan, stop a march, support an attack | `COrderUnassignCommand`, `CCancelMovementCommand`, `CSupportAttackCommand` | layouts read, never posted |
+| draw a front line, a fallback line, an offensive arrow, delete a plan | `COrderNewFrontCommand`, `COrderNewFallbackCommand`, `COrderSetPathCommand`, `COrderDeleteCommand` | constructors located, no layouts |
+| appoint a general or field marshal | `CSetArmyLeaderCommand` | no layout |
+| train and deploy divisions, naval invasions, paradrops | their own families | not read |
+
+`adapters/armies.py` and `adapters/battle_plans.py` do draw plans and assign armies, but by mouse and
+keyboard. The harness must never send those, so they cannot be used here.
+
+**An army delegate today** can shift N divisions from one state to another and pull divisions out, and choose
+doctrines. That is a reserve manager, not an army commander, and the setup window says so in those words. Two
+things differ from a model's country. The steering that normally goes out beside each unit order is left out,
+because there is no AI to steer (`FrontDesk(pair=False)`). And a division that is on one of your plans
+goes back to it when its march ends, as it does when you move it by hand, so the delegate is told to use
+divisions that are on no plan, or that you gave it. Neither has been seen live on a person's country.
+
+**What is missing, in order of worth.** Sizes are compared with work already in the repo.
+
+1. *Run your plans* (execute, stop, pace). You draw, the delegate decides when and how hard to push. Two
+   commands with layouts. Needs an order kind, a route, a check in the next save (`armies.py` already reads
+   `execution_type` and the plans) and one rig session to settle the two open points. About half of the
+   intelligence route (`spycmd.py`, 420 lines). No DLL change expected: both fit the present recipes.
+2. *Own its divisions* (assign, unassign, new army, cancel a march). Four commands, two with guarded builders.
+   About the size of the intelligence route and one rig session. The crash history makes the rig session the
+   risk, not the code. No DLL change expected.
+3. *Draw its own plans* (front, fallback, offensive, delete). Four commands whose constructors take live objects
+   and province lists. First an offline reading of each, then layouts. The present recipe carries fifteen
+   entries, so a long line may need a larger one, which **would** be a DLL change. About the size of the raid
+   route with its planning (`raid_plan.py`, 1164 lines) and two rig sessions.
+4. *Generals.* One command, small, one rig check.
+5. *Training, invasions, paradrops.* Not read; each is a piece of its own.
+
+With 1 and 2 a delegate can run a front you drew. With 3 it can run an army alone. None of 1 to 5 is started
+here: this is the design, and DLL work waits for a decision.
+
+### Talking to them, and acting yourself
 
 **To talk to them:** each delegate has a line in the chat panel ("Air force"), and so has the chief of
 staff. Only you see these lines. The chief of staff passes on wishes that touch several areas and
@@ -300,6 +361,7 @@ the `planner` role.
 ## Not known without a live game
 
 - Whether six models that see the same world play better than one. Nothing here measures strength.
+- Whether unit orders hold for a division of a person's country, on and off a plan.
 - Whether direct air, naval, intelligence, raid and research commands work for a country a person plays. The
   commands are the screens' own, so they should; their layouts are unproven for any country today.
 - How often "changed, not by you" is wrong.
