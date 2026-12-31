@@ -157,3 +157,12 @@ def test_1332_a_raid_the_stock_cannot_cover_is_shown_in_the_view():
     row = projects_raids.nukes(scan, None, "USA")["bombs"]["nuclear_bomb"]
     assert row["bombs"] == 0 and row["raids_awaiting_a_bomb"] == [550, 551]
     assert row["raids_without_a_bomb"] == [551] and "cancel_raid" in row["without_note"]
+
+
+def test_1332_a_missile_strike_stays_off_until_seen_live():
+    w = raid_plan.World("USA", command_power=99.0, nukes={"nuclear_bomb": 3})
+    types = {"nuclear_missile_strike": {"command_power": 5, "nukes": 1, "starts": ["rocket_site"]},
+             "nuclear_missile_strike_submarine": {"nukes": 1, "starts": ["submarine"]}}
+    for rtype in types:
+        with pytest.raises(raid_plan.Refused, match="has not been seen in a running game"):
+            raid_plan.plan({"type": rtype}, w, types, None, {}, lambda t: 1)

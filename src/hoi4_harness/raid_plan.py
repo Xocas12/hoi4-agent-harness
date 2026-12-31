@@ -769,6 +769,12 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
     cost = float(d["command_power"]) if _isnum(d.get("command_power")) else 0.0
     if cost and w.command_power + 1e-6 < cost:
         raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
+    if d.get("nukes") and "air_base" not in (d.get("starts") or ()):
+        # #1332: only the bomber's strike from an air base has been seen live (NB2, raid 550);
+        # a missile from a rocket site or a submarine has not (RIG_QUEUE E5), so it stays off
+        raise Refused(f"{rtype} is not offered yet: a nuclear strike from "
+                      f"{' or '.join(d.get('starts') or ['its source'])} has not been seen in a "
+                      "running game, only the bomber's from an air base")
     if d.get("nukes"):
         kind = _nuke_kind(d)
         short = bomb_short(w.nukes.get(kind), int(d["nukes"]), kind)
