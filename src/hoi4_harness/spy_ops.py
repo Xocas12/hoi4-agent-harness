@@ -165,7 +165,22 @@ def _province(state: int, target: str, shape: Shape, w: World, index) -> int:
     provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
     if not provinces:
         raise Refused(f"the map does not say which provinces state {state} has")
-    return provinces[0]
+    # #1326: the operation keeps the province and reads nothing from it but its state (0x14a5aa0,
+    # 0x14a87f0), so any of them aims it. This is the one the game's AI names: 19 of its 22 in our
+    # saves are their state's most valuable.
+    theirs = [p for p in provinces if w.held_provinces.get(p, w.owners.get(state, holder))
+              == target] or provinces
+    return max(theirs, key=lambda p: (w.points.get(p, 0.0), -p))
+
+
+def _unmanned(w: World, target: str) -> str:
+    """Why a network that stands counts for nothing: the game takes the strongest part an operative
+    of ours is in (0x1268c40), and its screen says there is none on it (0xad31e8)."""
+    states = w.networks.get(target)
+    if not states or w.strength.get(target):
+        return ""
+    return (f": no operative is on your network there, which stands at {max(states.values()):g} and "
+            "falls; send one with build_intel_network")
 
 
 def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
@@ -186,7 +201,7 @@ def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
     need, have = op.network_strength or 0, w.strength.get(target, 0.0)
     if have < need:
         raise Refused(f"you do not have the required network strength of {need} in {target} "
-                      f"(you have {have:g})")
+                      f"(you have {have:g}{_unmanned(w, target)})")
     crew = op.operatives or 0
     if len(w.operatives) + 1 < crew:                    # 0xad3a88: the roster plus one
         raise Refused(f"it takes {crew} operatives and you have {len(w.operatives)}")
@@ -247,7 +262,7 @@ def lacks(op: Op, w: World, index) -> str:
     known = E.catalog(index).operations.get(op.kind) if index is not None else None
     need, have = (known.network_strength or 0) if known else 0, w.strength.get(op.target, 0.0)
     if have < need:
-        out.append(f"network strength {have:g} of {need}")
+        out.append(f"network strength {have:g} of {need}{_unmanned(w, op.target)}")
     return "; ".join(out)
 
 

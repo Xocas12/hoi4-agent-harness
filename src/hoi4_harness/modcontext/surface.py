@@ -338,12 +338,18 @@ class Decision:
     #: ``available`` is ``always = no`` at its top level: it is drawn, never takeable
     #: (a timer, a spacer, an information line).
     blocked: bool = False
+    #: What taking it does, what it does while active and when it ends (#1314).
+    complete_effect: list = field(default_factory=list, repr=False)
+    modifier: list = field(default_factory=list, repr=False)
+    remove_effect: list = field(default_factory=list, repr=False)
 
     @property
     def takeable(self) -> bool:
         return self.kind != "mission" and not self.inert and not self.blocked
 
-    def describe(self, names: dict[str, str] | None = None, tag: str | None = None) -> dict:
+    def describe(self, names: dict[str, str] | None = None, tag: str | None = None,
+                 words=None) -> dict:
+        """``words`` (effect_words.Words): add what the decision does, as its tooltip says it."""
         names = names or {}
         out = {
             "id": self.id, "category": self.category, "kind": self.kind, "source": self.source,
@@ -364,6 +370,12 @@ class Decision:
             out["targets"] = self.targets or ("dynamic" if self.targets_dynamic else [])
             out["target_trigger"] = S.readable(self.target_trigger)
         out["allowed"] = S.readable(self.allowed)
+        if words is not None:
+            out["effects"] = "; ".join(words.effects(self.complete_effect))
+            if self.modifier:
+                out["while_active"] = ", ".join(words.modifiers(self.modifier))
+            if self.remove_effect:
+                out["when_it_ends"] = "; ".join(words.effects(self.remove_effect))
         return {k: v for k, v in out.items() if v not in ("", None, [])}
 
 
@@ -547,6 +559,8 @@ class ModContext:
             target_trigger=S.block(spec, "target_trigger") or [],
             custom_cost_trigger=S.block(spec, "custom_cost_trigger") or [],
             inert=not any(effects),
+            complete_effect=effects[0] or [], remove_effect=effects[1] or [],
+            modifier=S.block(spec, "modifier") or [],
             blocked=any(k == "always" and v == "no" for k, _o, v in (S.block(spec, "available") or [])))
 
     def decision_for(self, tag: str) -> list[Decision]:
@@ -1379,7 +1393,10 @@ class ModContext:
         decision = self.find_decision(ident)
         if decision is not None:
             names = self.names({decision.id, f"{decision.id}_desc", decision.category})
-            out = {"type": "decision", **decision.describe(names, tag)}
+            from ..effect_words import NUMBERS_NOTE, words_for
+
+            out = {"type": "decision", **decision.describe(names, tag, words_for(self.index)),
+                   "numbers": NUMBERS_NOTE}
             plan = self.plan_take(ident, tag, decision.targets[0] if decision.targets else None)
             if plan is not None:
                 out["headless"] = ("take_decision (guarded by its own conditions and cost)"
