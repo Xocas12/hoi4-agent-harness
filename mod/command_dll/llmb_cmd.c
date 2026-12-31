@@ -1454,6 +1454,14 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
  *            the last chunk of one generation is in, all at once.
  *   release  the country's list goes (country 0: every country's); when no country is held any
  *            longer the classes' own functions go back in their slots.
+ *   request  (#1294) one more class, the answer to a diplomatic request: arg1 the call site again,
+ *            arg2 the vtable and its slot 9's function, arg3 the recipient's offset in the command
+ *            (low 16 bits; the request's handle follows it) and the engine's function that finds
+ *            an object by its handle (RVA, high half), arg4 where the request keeps its action and
+ *            the action its sender, recipient, kind and answer (8 bits each, from the lowest).
+ *            blob: the call site's 5 bytes, from byte 8 the check's, from byte 16 the finder's.
+ *            In a country's list a handle {0xffffffff, sender's tag index} holds its AI's answer
+ *            to every request of that sender, and a request's own handle lets that one through.
  * Ours runs on whatever thread the AI runs on: it allocates nothing, logs nothing and calls
  * nothing of the game but the class's own function. It reads one table pointer; a table is never
  * written after it is published, and the pool it comes from is reused only after AIF_POOL - 1
@@ -1465,8 +1473,9 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
 #define AIF_PER_CHUNK 15
 #define AIF_TAGS 2048
 #define AIF_SIG 8
-enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3 };
-enum { AIF_ARRAY = 0, AIF_ONE = 1 };
+enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4 };
+enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2 };
+#define AIF_SENDER 0xffffffffu
 typedef uint64_t (*af_check_t)(void *cmd, uint64_t b, uint64_t c, uint64_t d);
 typedef struct { uint64_t handle; int32_t tag; int32_t pad; } af_entry_t;
 typedef struct { LONG n; af_entry_t e[AIF_MAX]; } af_table_t;
@@ -1493,10 +1502,91 @@ static int af_named(const af_table_t *t, uint64_t h, LONG64 now) {
     return 0;
 }
 
+/* The requests whose answer was held back (#1294), for the harness to answer: written by the AI's
+ * thread, logged once each by request_watch from the game's main thread, which also says when one
+ * is over. The AI's thread never waits for the lock: it asks again an hour later. */
+#define RQ_MAX 16
+typedef void *(*rq_find_t)(const uint64_t *handle);
+typedef struct { uint64_t h; int32_t to, from; uint32_t kind; LONG64 seen; int said; } rq_t;
+static struct {
+    SRWLOCK lock;
+    rq_find_t find;
+    uint8_t action, from, to, kind, answer;     /* where the request and its action keep them */
+    rq_t e[RQ_MAX];
+} g_rq;
+
+/* The action of a request that still waits for `to`'s answer, or NULL; its answer in *answer. */
+static const char *rq_action(uint64_t h, int32_t to, int32_t *answer) {
+    const char *request = (uint32_t)h || (uint32_t)(h >> 32) ? g_rq.find(&h) : NULL;
+    const char *action = request ? *(const char *const *)(request + g_rq.action) : NULL;
+    int32_t is;
+    if (!action) return NULL;
+    memcpy(&is, action + g_rq.to, 4);
+    if (is != to) return NULL;
+    memcpy(answer, action + g_rq.answer, 4);
+    return action;
+}
+
+static int rq_held(const af_table_t *t, const char *cmd, LONG64 now) {
+    int32_t to, from, answer; uint32_t kind; uint64_t h;
+    memcpy(&to, cmd, 4); memcpy(&h, cmd + 4, 8);
+    if (to <= 0 || to >= AIF_TAGS || now >= g_af.until[to]) return 0;
+    int any = 0;
+    for (LONG i = 0; i < t->n; i++) {
+        if (t->e[i].tag != to) continue;
+        if (t->e[i].handle == h) return 0;
+        any |= (uint32_t)t->e[i].handle == AIF_SENDER;
+    }
+    const char *action = any ? rq_action(h, to, &answer) : NULL;
+    if (!action || answer) return 0;
+    memcpy(&from, action + g_rq.from, 4); memcpy(&kind, action + g_rq.kind, 4);
+    for (any = 0; any < t->n; any++)
+        if (t->e[any].tag == to && t->e[any].handle == ((uint64_t)(uint32_t)from << 32 | AIF_SENDER)) break;
+    if (any == t->n) return 0;
+    if (TryAcquireSRWLockExclusive(&g_rq.lock)) {
+        rq_t *at = NULL, *old = &g_rq.e[0];
+        for (int i = 0; i < RQ_MAX; i++) {
+            if (g_rq.e[i].h == h) { at = &g_rq.e[i]; break; }
+            if (g_rq.e[i].seen < old->seen) old = &g_rq.e[i];
+        }
+        if (!at) { at = old; at->h = h; at->to = to; at->from = from; at->kind = kind; at->said = 0; }
+        at->seen = now;
+        ReleaseSRWLockExclusive(&g_rq.lock);
+    }
+    return 1;
+}
+
+/* Once a frame, on the game's main thread: a request held back is logged once (and again after
+ * the country's list is renewed, for a harness that came later), and once more when it is over:
+ * answer 1 declined, 2 accepted, -1 the request is gone. */
+static void request_watch(void) {
+    if (!g_rq.find || check_path() != CHECK_WRAPPER || !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) return;
+    if (!TryAcquireSRWLockExclusive(&g_rq.lock)) return;
+    for (int i = 0; i < RQ_MAX; i++) {
+        rq_t *q = &g_rq.e[i];
+        if (!q->h) continue;
+        int32_t answer = 0;
+        if (!rq_action(q->h, q->to, &answer)) answer = -1;
+        if (q->said && !answer) continue;
+        llmb_log("LLMB|v5|dll|request|to=%d|from=%d|kind=%u|type=%u|id=%u|answer=%d", q->to, q->from,
+                 q->kind, (uint32_t)q->h, (uint32_t)(q->h >> 32), answer);
+        if (answer) memset(q, 0, sizeof *q);
+        else q->said = 1;
+    }
+    ReleaseSRWLockExclusive(&g_rq.lock);
+}
+
+static void rq_say_again(int32_t tag) {
+    AcquireSRWLockExclusive(&g_rq.lock);
+    for (int i = 0; i < RQ_MAX; i++) if (g_rq.e[i].to == tag) g_rq.e[i].said = 0;
+    ReleaseSRWLockExclusive(&g_rq.lock);
+}
+
 static int af_held(const af_class_t *k, const char *cmd) {
     const af_table_t *t = g_af.table;
     if (!t || !t->n) return 0;
     const LONG64 now = (LONG64)GetTickCount64();
+    if (k->how == AIF_REQUEST) return rq_held(t, cmd + k->off, now);
     if (k->how == AIF_ONE) {
         uint64_t h; memcpy(&h, cmd + k->off, 8);
         return af_named(t, h, now);
@@ -1609,6 +1699,36 @@ static const char *af_install(const recipe3_t *r) {
     return NULL;
 }
 
+/* The request class (#1294), taken as af_install takes a unit class. */
+static const char *af_requests(const recipe3_t *r) {
+    const uint32_t site = (uint32_t)r->arg[1], vtable = (uint32_t)r->arg[2], fn = (uint32_t)(r->arg[2] >> 32);
+    const uint32_t off = (uint32_t)r->arg[3] & 0xffff, find = (uint32_t)(r->arg[3] >> 32);
+    if (r->argc != 5) return "bad ai filter recipe";
+    if (!in_text(site) || site + 5 > g_text_hi || memcmp(RVA(site), r->blob, 5) != 0)
+        return "the AI post's call site is not the recipe's (another game build?)";
+    if (g_af.ret && g_af.site_rva != site) return "another AI post site is filtered already";
+    if ((vtable & 7) || vtable < 0x1000 || in_text(vtable) || (uint64_t)vtable + 80 > g_image_size
+        || !in_text(fn) || fn + AIF_SIG > g_text_hi || !in_text(find) || find + AIF_SIG > g_text_hi
+        || off < 0x28 || off > 0x200)
+        return "bad ai filter class";
+    if (memcmp(RVA(fn), r->blob + 8, AIF_SIG) != 0 || memcmp(RVA(find), r->blob + 16, AIF_SIG) != 0)
+        return "a command check's first bytes are not the recipe's (another game build?)";
+    void **slot = (void **)RVA(vtable) + 9;
+    for (LONG j = 0; j < g_af.classes; j++) if (g_af.cls[j].slot == slot) return NULL;
+    if (*slot != (void *)RVA(fn)) return "a command class's slot 9 is not that function (another game build?)";
+    if (g_af.classes >= AIF_CLASSES) return "no room for another command class";
+    g_af.site_rva = site; g_af.ret = RVA(site) + 3;
+    g_rq.action = (uint8_t)r->arg[4]; g_rq.from = (uint8_t)(r->arg[4] >> 8);
+    g_rq.to = (uint8_t)(r->arg[4] >> 16); g_rq.kind = (uint8_t)(r->arg[4] >> 24);
+    g_rq.answer = (uint8_t)(r->arg[4] >> 32); g_rq.find = (rq_find_t)RVA(find);
+    af_class_t *k = &g_af.cls[g_af.classes];
+    k->vtable = RVA(vtable); k->slot = slot; k->orig = (af_check_t)*slot;
+    k->off = (uint16_t)off; k->how = AIF_REQUEST;
+    InterlockedIncrement(&g_af.classes);
+    if (g_af.armed && !af_write(slot, (void *)af_valid)) return "a command slot could not be written";
+    return NULL;
+}
+
 static const char *af_list(const recipe3_t *r, int32_t tag, int *done) {
     const uint32_t chunk = (uint32_t)r->arg[2] & 0xff, total = (uint32_t)(r->arg[2] >> 8) & 0xff;
     const uint32_t n = (uint32_t)(r->arg[2] >> 16) & 0xffff, gen = (uint32_t)(r->arg[2] >> 32);
@@ -1647,7 +1767,7 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
     const int32_t tag = (int32_t)((r->arg[0] >> 16) & 0xffff);
     int done = 1;
     if (r->flags != FLAG_AI_FILTER || c->wire != 4 || r->argc < 1 || r->argc > MAX_ARGS
-        || op < AIF_INSTALL || op > AIF_RELEASE || tag >= AIF_TAGS || (op != AIF_RELEASE && op != AIF_INSTALL && !tag))
+        || op < AIF_INSTALL || op > AIF_REQUESTS || tag >= AIF_TAGS || (op == AIF_LIST && !tag))
         why = "bad ai filter recipe";
     for (uint32_t i = 0; !why && i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) why = "bad ai filter recipe";
@@ -1655,9 +1775,11 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
     else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
     if (!why) {
         if (op == AIF_INSTALL) why = af_install(r);
+        else if (op == AIF_REQUESTS) why = af_requests(r);
         else if (op == AIF_LIST) {
             why = af_list(r, tag, &done);
             if (!why && done && af_count(tag)) af_arm(1, "");
+            if (!why && done) rq_say_again(tag);
         } else {
             if (tag) { InterlockedExchange64(&g_af.until[tag], 0); af_publish(tag, NULL, 0); }
             else {
@@ -2346,6 +2468,7 @@ static void drain_queue(void) {
 static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, UINT flags) {
     if (InterlockedExchange(&g_ready, 1) == 0) llmb_log("LLMB|v5|dll|present|first frame");
     template_watch();
+    request_watch();
     drain_queue();
     return g_present_orig(swap, sync, flags);
 }
@@ -2434,6 +2557,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     llmb_log("llmb_cmd raid ai hold (pid %lu)", GetCurrentProcessId());
     /* The naval and air AI filter (#1275). A DLL built before it refuses that flag as malformed. */
     llmb_log("llmb_cmd ai filter (pid %lu)", GetCurrentProcessId());
+    /* The answers to a person's requests (#1294): one more operation of the AI filter. */
+    llmb_log("llmb_cmd ai filter requests (pid %lu)", GetCurrentProcessId());
     /* Three holds side by side (#1293). A DLL built before it answers "another call is held". */
     llmb_log("llmb_cmd call holds %d (pid %lu)", CALL_SITES, GetCurrentProcessId());
 #ifdef LLMB_HAVE_WRAPPER

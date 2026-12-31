@@ -2075,8 +2075,14 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
         if isinstance(command_routes, dict):
             from . import live_routes, person_requests
 
-            requests = deskcmd.RequestRoute(tag, link.channel, indexes, run_dir,
-                                            unproven=unproven["diplomacy"], log=say)
+            if person:
+                from .requestcmd import HeldRequestRoute
+
+                requests = HeldRequestRoute(tag, link.channel, indexes, run_dir, person=person,
+                                            autosave=autosave, unproven=unproven["diplomacy"], log=say)
+            else:
+                requests = deskcmd.RequestRoute(tag, link.channel, indexes, run_dir,
+                                                unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
                 routes["diplomacy"].requests = requests
                 command_routes[person_requests.ORDER] = requests
@@ -2085,7 +2091,14 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                     person_requests.PERSON[tag.upper()] = person.upper()
                 live_routes.carry_by_command([person_requests.ORDER])
                 say("decisions: answer_request goes through the command route (a person's requests: "
-                    "the matching proposal, or the country's automatic response)")
+                    + ("held for the LLM and answered by the popup's own command; where the DLL cannot "
+                       "hold them, " if person and requests.usable_hold() else "")
+                    + "the matching proposal, or the country's automatic response)")
+                if person and requests.usable_hold():
+                    # one filter list per country (#1275): the air and navy route's, when it has
+                    # one, sends this route's entries with its own
+                    deskcmd.REQUEST_HOLDS[tag.upper()] = requests
+                    deskcmd.AI_FILTERS[tag.upper()] = requests
     if "focus" in built:
         routes["focus"] = deskcmd.FocusRoute(tag, delivery.deliver, link.channel, autosave, indexes,
                                              index=index, unproven=unproven["focus"], log=say)

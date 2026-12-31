@@ -875,7 +875,7 @@ def call_hold_ack(line: str) -> dict | None:
 
 
 #: The AI filter's operations (#1275) and how many handles one list message carries.
-AF_INSTALL, AF_LIST, AF_RELEASE = 1, 2, 3
+AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS = 1, 2, 3, 4
 AF_PER_CHUNK, AF_MAX = 15, 512
 _AF_UNITS = {"array": 0, "one": 1}
 
@@ -911,6 +911,54 @@ def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False
             blob += sig
         out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
     return out
+
+
+def ai_filter_requests(*, layouts: dict | None = None, allow_static: bool = False) -> Recipe:
+    """The recipe that adds the answer to a diplomatic request to the filtered classes (#1294).
+    Nothing is held until a list names a sender (:func:`af_sender`)."""
+    f = _ai_filter_layout(layouts, allow_static)
+    q = f.get("requests")
+    if q is None:
+        raise ValueError("no request class in the AI filter's layout")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the request filter is {q['status']}, not confirmed in the rig")
+    where = 0
+    for i, key in enumerate(("request_action", "action_from", "action_to", "action_kind", "action_answer")):
+        where |= int(q[key], 16) << 8 * i
+    return Recipe(0, 0x28, (AF_REQUESTS, int(f["post_site_rva"], 16),
+                            int(q["vtable_rva"], 16) | int(q["check_rva"], 16) << 32,
+                            int(q["recipient_offset"], 16) | int(q["find_rva"], 16) << 32, where),
+                  bytes.fromhex(f["post_site_sig"]) + bytes(3) + bytes.fromhex(q["check_sig"])
+                  + bytes.fromhex(q["find_sig"]), FLAG_AI_FILTER, name="ai filter requests")
+
+
+def af_sender(country: int) -> int:
+    """The list entry that holds the AI's answers to every request of the country with this tag
+    index; a request's own handle in the same list lets that one through (#1294)."""
+    return 0xFFFFFFFF | country << 32
+
+
+@dataclass(frozen=True)
+class HeldRequest:
+    """A diplomatic request whose answer by the game's AI the DLL holds back (#1294)."""
+    to: int                      # tag indexes
+    sender: int
+    kind: int                    # person_requests.RESPONSES
+    type: int
+    id: int
+    #: 0 waiting, 1 declined, 2 accepted, -1 gone
+    answer: int = 0
+
+
+def parse_request(line: str) -> HeldRequest | None:
+    """A HeldRequest from a DLL log line; None for any other line."""
+    if "|dll|request|" not in line:
+        return None
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    try:
+        return HeldRequest(*(int(kv[k]) for k in ("to", "from", "kind", "type", "id", "answer")))
+    except (KeyError, ValueError):
+        return None
 
 
 def ai_filter_list(country: int, handles, seconds: int, generation: int, *,
@@ -1167,6 +1215,8 @@ class CommandChannel:
     _late: set[int] = field(default_factory=set)
     #: seq -> what became of a posted template command (#1233), until it is asked for.
     _applied: dict[int, Applied] = field(default_factory=dict, repr=False, compare=False)
+    #: requests the DLL reported and nobody took yet (#1294), oldest first
+    _requests: list[HeldRequest] = field(default_factory=list, repr=False, compare=False)
     #: #681: a command whose ack did not come in time is still queued in the DLL (it drains its
     #: queue on the next frame). The same command (its packed bytes, seq 0) -> (seq, when):
     #: posting it again first asks ``late(seq)``.
@@ -1230,6 +1280,9 @@ class CommandChannel:
                 ack = parse_ack(line)
                 if ack is not None:
                     self._seen[ack.seq] = ack
+                asked = parse_request(line)
+                if asked is not None:
+                    self._requests = [*self._requests[-ACKS_KEPT:], asked]
                 done = parse_applied(line)
                 if done is not None:
                     self._applied[done.seq] = done
@@ -1299,6 +1352,14 @@ class CommandChannel:
         self.deliver()
         with self._lock:
             return self._applied.pop(seq, None)
+
+    def requests(self, country: int) -> list[HeldRequest]:
+        """What the DLL said since the last call of the requests to ``country`` (#1294)."""
+        self.deliver()
+        with self._lock:
+            mine = [r for r in self._requests if r.to == country]
+            self._requests = [r for r in self._requests if r.to != country]
+        return mine
 
     def forget(self, seq: int) -> None:
         with self._lock:
