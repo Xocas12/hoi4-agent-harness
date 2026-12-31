@@ -45,7 +45,6 @@ import time
 import traceback
 import types
 from dataclasses import dataclass, field, replace
-from datetime import date as _Date
 from pathlib import Path
 
 from . import hooks, playset_countries, playset_text, reflex_conditions, war_ledger, world_news
@@ -749,6 +748,7 @@ class Delivery:
         if held is None:
             return None
         from .surface_probe import PRESS_NOW, UNCHECKED
+        from .game_calendar import days_between
         from .world_news import iso_day
 
         state, probed = self._offer(key[0])
@@ -756,9 +756,8 @@ class Delivery:
         offered = state == PRESS_NOW and (probed != held[2][1] or held[2][0] != state)
         offered = offered or (state == UNCHECKED and held[2][0] not in (state, PRESS_NOW))
         try:
-            since = (_Date.fromisoformat(iso_day(probed))
-                     - _Date.fromisoformat(iso_day(held[1]))).days
-        except (ValueError, TypeError):
+            since = days_between(iso_day(held[1]), iso_day(probed))
+        except ValueError:
             since = None
         if offered or since is None or since >= REFUSAL_HELD_DAYS:
             del self._refused_press[key]
