@@ -2473,7 +2473,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`tech_view.py`, `read_doctrines`",
+   "where": "`tech_view.py` (`tech id=` also says what a technology does and names what it unlocks, base stats for non-modular equipment, #1315), `read_doctrines`",
    "tests": [
     "tests/test_448_own_screens.py::test_448_tech_bonuses_and_researched_per_folder",
     "tests/test_847_country_screens.py::test_847_officer_corps_experience_doctrines_and_spirits",

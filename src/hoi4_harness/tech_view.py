@@ -11,6 +11,13 @@ and how many uses are left.
   its state for you, the years ahead at the save's date, and the bonuses that would apply;
 * ``id=<folder>``: the folder's technologies by year with their state.
 
+``id=<technology>`` also says what it does, as its tooltip on the research screen does (#1315):
+its modifiers and its bonuses to unit and equipment types in the playset's words
+(effect_words), what researching it runs (``on_research_complete``), and the names of what it
+unlocks: equipment (non-modular ones with their base stats from ``common/units/equipment``,
+labelled base stats: the screens add the country's modifiers), sub-units, buildings, designer
+modules and tactics.
+
 Another country's research is on its intel-gated ``research id=TAG`` view, and its bonuses are
 on none of your screens, so ``id=TAG`` is refused here.
 
@@ -97,6 +104,125 @@ def tree(index) -> dict[str, dict]:
             if nxt in out:
                 out[nxt]["prerequisites"].append(tech)
     return out
+
+
+#: A technology's lines that are not what it does (cost, layout, the AI's weights, links).
+TECH_META = frozenset({
+    "research_cost", "start_year", "is_special_project_tech", "show_effect_as_desc",
+    "xp_research_type", "xp_boost_cost", "xp_research_bonus", "force_use_small_tech_layout",
+    "show_equipment_icon", "sub_tech_index", "desc", "categories", "ai_will_do", "folder", "path",
+    "special_project_specialization", "allow", "allow_branch", "sub_technologies",
+    "ai_research_weights", "on_research_complete_limit", "XOR", "xor", "dependencies",
+    "doctrine", "doctrine_name", "icon", "picture",
+})
+#: ``enable_*`` block -> what the look calls the things it unlocks.
+UNLOCKS = {"enable_equipments": "equipment", "enable_subunits": "sub_units",
+           "enable_equipment_modules": "modules", "enable_tactic": "tactics"}
+#: Equipment lines that are not stats.
+NOT_STATS = frozenset({"year", "priority", "visual_level", "lend_lease_cost", "is_buildable",
+                       "interface_overview_category_index", "sprite", "type", "group_by",
+                       "air_map_icon_frame", "is_convertable", "can_license", "picture"})
+
+
+def effects(index) -> dict[str, dict]:
+    """technology -> {modifiers: [(key, value)], units: [(type, [(stat, value)])],
+    on_complete: [nodes], unlocks: {kind: [ids]}} from ``common/technologies`` (#1315)."""
+    from .modcontext import script as P
+
+    out: dict[str, dict] = {}
+    for path in S.files(index, "common/technologies"):
+        text = S.read(path)
+        if not text:
+            continue
+        variables = dict(_VAR.findall(text))
+        try:
+            nodes = P.parse(text)
+        except Exception:  # noqa: BLE001 - an unreadable file adds nothing
+            continue
+        for key, _op, body in nodes:
+            if key != "technologies" or not isinstance(body, list):
+                continue
+            for tech, _o, spec in body:
+                if not tech or tech.startswith("@") or not isinstance(spec, list):
+                    continue
+                one: dict = {"modifiers": [], "units": [], "on_complete": [], "unlocks": {}}
+                for k, _o2, v in spec:
+                    if k is None or k in TECH_META:
+                        continue
+                    if k in UNLOCKS:
+                        ids = [x for kk, _o3, x in v if kk is None] if isinstance(v, list) else [v]
+                        one["unlocks"].setdefault(UNLOCKS[k], []).extend(ids)
+                    elif k == "enable_building" and isinstance(v, list):
+                        building = P.text(v, "building")
+                        if building:
+                            level = P.text(v, "level")
+                            one["unlocks"].setdefault("buildings", []).append(
+                                building + (f" (level {level})" if level else ""))
+                    elif k == "on_research_complete" and isinstance(v, list):
+                        one["on_complete"] = v
+                    elif isinstance(v, list):
+                        stats = [(a, variables.get(b, b)) for a, _o3, b in v
+                                 if a and isinstance(b, str)]
+                        if stats:
+                            one["units"].append((k, stats))
+                    else:
+                        one["modifiers"].append((k, variables.get(v, v)))
+                out[tech] = one
+    return out
+
+
+def does(index, tech: str) -> dict:
+    """What ``tech`` does and unlocks, in the playset's words (the ``tech id=`` look)."""
+    from .effect_words import words_for
+
+    spec = S.cached(index, "tech_effects", effects).get(tech) if index is not None else None
+    if not spec:
+        return {}
+    words = words_for(index)
+    parts = [words.modifier(k, v) for k, v in spec["modifiers"]]
+    for unit, stats in spec["units"]:
+        name = words.name(unit)
+        if name == unit and unit.startswith("category_"):
+            name = unit[len("category_"):].replace("_", " ")
+        parts.append(f"{name}: " + ", ".join(words.modifier(a, b) for a, b in stats))
+    parts += words.effects(spec["on_complete"])
+    out: dict = {}
+    if parts:
+        out["does"] = "; ".join(p for p in parts if p)
+    unlocks = {}
+    for kind, ids in spec["unlocks"].items():
+        if kind == "equipment":
+            unlocks[kind] = [_equipment(index, words, e) for e in ids]
+        elif kind == "buildings":
+            unlocks[kind] = [words.name(b.split(" ")[0]) + b[len(b.split(" ")[0]):] for b in ids]
+        else:
+            unlocks[kind] = [f"{words.name(i)} ({i})" if words.name(i) != i else i for i in ids]
+    if unlocks:
+        out["unlocks"] = unlocks
+    return out
+
+
+def _equipment(index, words, ident: str) -> str:
+    """``Infantry Equipment I (infantry_equipment_1): base stats soft_attack 3, ...``."""
+    name = words.name(ident)
+    head = f"{name} ({ident})" if name != ident else ident
+    designers = getattr(index, "designers", None)
+    try:
+        chassis = designers().chassis if callable(designers) else {}
+    except Exception:  # noqa: BLE001 - no designer data: treated as non-modular
+        chassis = {}
+    if ident in chassis:
+        return head + ": modular (stats from the design: the designs look)"
+    try:
+        from .template_designer import load_units
+
+        found = load_units(index).equipment.get(ident)
+    except Exception:  # noqa: BLE001 - no unit files: the name alone
+        found = None
+    if found is None or not found.stats:
+        return head
+    stats = ", ".join(f"{k} {v:g}" for k, v in found.stats.items() if k not in NOT_STATS)
+    return head + (f": base stats {stats}" if stats else "")
 
 
 def claims(block: dict) -> dict[str, str]:
@@ -255,7 +381,7 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                     "prerequisites": spec["prerequisites"], "leads_to": spec["leads_to"],
                     "excludes": spec["xor"], "categories": spec["categories"],
                     "state": _state(key, spec, done, busy), **price(spec, save_date(scan.text), applies),
-                    "bonuses_that_apply": applies}
+                    "bonuses_that_apply": applies, **does(index, key)}
         folder = {t: s for t, s in techs.items() if key in s.get("folders", [])}
         if folder:
             rows = sorted(folder.items(), key=lambda kv: (kv[1].get("year") or 0, kv[0]))
