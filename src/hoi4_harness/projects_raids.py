@@ -610,6 +610,73 @@ def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
             row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
 
 
+def _keep_live(rows: list[dict], cap: int) -> list[dict]:
+    """#1305: every raid that has not ended, then the newest ended ones up to ``cap`` rows, in
+    the save's order: a raid being prepared or under way never drops out of the view."""
+    live = [i for i, r in enumerate(rows) if r.get("phase") != "ENDED"]
+    ended = [i for i, r in enumerate(rows) if r.get("phase") == "ENDED"]
+    keep = set(live) | set(ended[max(0, len(ended) - max(0, cap - len(live))):])
+    return [r for i, r in enumerate(rows) if i in keep]
+
+
+#: #1322: (country, raid id) -> the first save date it was seen ASSEMBLING in this run
+_ASSEMBLING_SINCE: dict[tuple[str, int], str] = {}
+
+
+def _days_between(a: str, b: str) -> int | None:
+    """Days from save date ``a`` to ``b`` (y.m.d[.h] or y-m-d); the game's calendar has no leap days."""
+    starts = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    try:
+        days = []
+        for date in (a, b):
+            y, m, d = (int(x) for x in re.split(r"[.-]", date)[:3])
+            days.append(y * 365 + starts[m - 1] + d)
+    except (ValueError, IndexError):
+        return None
+    return days[1] - days[0]
+
+
+def stuck_raids(text: str, index, me: str) -> dict[int, str]:
+    """#1322: ``{raid id: why}`` for our raids stuck in ASSEMBLING: one whose source names the
+    wrong province (for good), one whose wing already sits at the source base, and one assembling
+    longer than raid_plan.STUCK_DAYS since this run first saw it."""
+    if index is None or "\nraids={" not in text:
+        return {}
+    try:
+        w = raid_plan.world(text, me)
+    except Exception:  # noqa: BLE001 - nothing to say without the screen's reading
+        return {}
+    date = save_date(text) or w.date
+    out = {}
+    for raid in w.raids:
+        if raid.tag != me:
+            continue
+        key = (me, raid.id)
+        if raid.phase != "ASSEMBLING":
+            _ASSEMBLING_SINCE.pop(key, None)
+            continue
+        since = _ASSEMBLING_SINCE.setdefault(key, date)
+        why = raid_plan.stuck_reason(raid, w, index)
+        days = _days_between(since, date) if since and date else None
+        if not why and days is not None and days > raid_plan.STUCK_DAYS:
+            why = (f"assembling for {days} days (since {since}): its wing has not reached the "
+                   "source base, or the game's other checks fail (the command power for it, the "
+                   "type's available trigger). Check the wing's base in air_navy_command, or "
+                   f"cancel_raid raid={raid.id} and plan it again from the wing's own base")
+        if why:
+            out[raid.id] = why
+    return out
+
+
+def _add_stuck(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    if not any(r.get("phase") == "ASSEMBLING" for r in mine):
+        return
+    stuck = stuck_raids(scan.text, index, me)
+    for row in mine:
+        if row.get("id") in stuck:
+            row["stuck"] = stuck[row["id"]]
+
+
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     """The raid icons of the alert strip in the game's words (#1139, row A54; localisation
     alert_raid_available_* and alert_raid_launchable_*): the raid types a unit of yours qualifies
@@ -620,8 +687,8 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     can = [r["id"] for r in screen.get("types_with_a_unit_of_yours") or [] if "short_of" not in r]
     if can:
         names = S.loc(index, {f"raid_type_{i}" for i in can}) if index is not None else {}
-        out.append("Raids available: the following raids can be created: " + ", ".join(
-            S.clean(names.get(f"raid_type_{i}", "")) or i for i in can))
+        shown = dict.fromkeys(S.clean(names.get(f"raid_type_{i}", "")) or i for i in can)  # #1305
+        out.append("Raids available: the following raids can be created: " + ", ".join(shown))
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
@@ -650,6 +717,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
     _fill_holders(scan, index, me, mine)
+    _add_stuck(scan, index, me, mine)
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
@@ -660,7 +728,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     for row in rows:
         row["name"] = S.clean(names.get(f"raid_type_{row['id']}", "")) or row["id"]
     strip = raid_strip(index, screen, mine)
-    return {"view": "raids", "country": me, "your_raids": mine[-15:],
+    return {"view": "raids", "country": me, "your_raids": _keep_live(mine, 15),
             **({"alert_strip": strip} if strip else {}),
             "detected_raids_against_you": against[-15:], "raid_types": rows, **screen,
             "note": "a raid type shows on the raids screen only when its category and type are "
@@ -986,14 +1054,33 @@ def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
 @detector
 def detect_raids(prev_ctx, ctx) -> list:
     """#855: raids detected against us, raids that hit us, our raids ended, since the previous
-    save. Nothing from the first save read or an unchanged one."""
+    save. Nothing from the first save read or an unchanged one. #1322: and our raids stuck in
+    ASSEMBLING, once per raid."""
     if prev_ctx is None or ctx is None:
         return []
     old, new = save_text_of(prev_ctx), save_text_of(ctx)
     if not old or not new or old == new:
         return []
     me = str(ctx.tag).upper()
-    return raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, save_date(new))
+    date = save_date(new)
+    out = raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, date)
+    return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+
+
+#: #1322: raids already reported stuck, so the alert is said once
+_STUCK_SAID: set[tuple[str, int, str]] = set()
+
+
+def stuck_alerts(text: str, index, me: str, date: str = "") -> list:
+    out = []
+    for rid, why in sorted(stuck_raids(text, index, me).items()):
+        kind = why.split(":", 1)[0].split(" ")[0]
+        if (me, rid, kind) in _STUCK_SAID:
+            continue
+        _STUCK_SAID.add((me, rid, kind))
+        out.append(Alert("raid_stuck", 2, me, f"your raid {rid} is stuck assembling: {why} "
+                         "(raids view)", date, f"{me}:raid_stuck:{rid}:{kind}"))
+    return out
 
 
 # --- nukes ----------------------------------------------------------------------------------

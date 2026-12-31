@@ -1216,7 +1216,8 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
                      + (f", led by {leader}" if leader else ""))
     if spirits is not None and (country.ideas or country.dynamic):
         lines.append("- national spirits, advisors and designers (name (id, days left if timed): "
-                     "what each does now):")
+                     "what each does now; ... = more on the spirits look by id; numbers as the "
+                     "game stores them, 0.1 for +10%):")
         lines += spirits.lines(holding(country))
     elif politics.get("spirits"):
         lines.append("- national spirits: " + ", ".join(politics["spirits"]))
