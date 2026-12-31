@@ -1069,9 +1069,15 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
             "reactor_effects": buildings,
             "projects": projects,
             "strikes": strikes,
-            "how": "bombs come from nuclear_production (one bomb per NUCLEAR_BOMB_PRODUCTION_SCALE "
-                   "= 2555 days per point; a reactor multiplies it); they are dropped through a "
-                   "nuclear raid once sp_nuclear_bomb is completed (raid category nuclear_raids)",
+            "how": "bombs come from nuclear_production: each day the amount grows by 1000 x "
+                   "nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE (2555), so 1 point is one "
+                   "bomb in 7 years (V1-B's USA, 4.70 a day, had 12). Technology alone gives a "
+                   "fraction of a point; nuclear reactors are what make bombs in wartime: each "
+                   "one multiplies nuclear_production (reactor_effects). Build one with "
+                   "construction_level_target (building nuclear_reactor or "
+                   "nuclear_reactor_heavy_water, a state id, level 1) once sp_nuclear_reactor is "
+                   "completed. Bombs are dropped through a nuclear raid once sp_nuclear_bomb is "
+                   "completed (raid category nuclear_raids)",
             "orders": {"launch_nuke": f"refused: {REFUSED['launch_nuke']}",
                        "raid_priority": "weights the game's AI raids (nuclear ones too) against a country"}}
 

@@ -81,3 +81,10 @@ def test_1332_the_view_says_a_cancel_returns_the_bomb():
                                 None, "USA")
     assert "Cancelling a nuclear raid that carries a bomb puts it back" in view["bombs_note"]
     assert view["bombs"]["nuclear_bomb"]["bombs_on_your_raids"] == 1
+
+
+def test_1332_the_nukes_view_says_reactors_make_bombs_and_how_to_build_one():
+    how = projects_raids.nukes(S.SaveScan(_save("12.5", "0")), None, "USA")["how"]
+    assert "1000 x nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE" in how
+    assert "nuclear reactors are what make bombs" in how
+    assert "construction_level_target" in how and "sp_nuclear_reactor" in how
