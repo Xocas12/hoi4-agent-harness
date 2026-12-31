@@ -7,6 +7,8 @@ the order, and before a later order replaced it.
 
 from __future__ import annotations
 
+import re
+
 from hoi4_harness import air_navy, diplomacy_claims, industry_save
 from hoi4_harness.deskcmd import _country
 
@@ -65,12 +67,32 @@ def read(text: str, tags: list[str]) -> dict[str, dict]:
             "queue": queue,
             "missions": {w["mission"] for w in air.get(tag, []) if w["active"]},
             "pacts": pacts,
+            "designs": {kind for kind, _name, creator in industry.designs.values() if creator == tag},
         }
     return out
 
 
 def _words(text: str) -> str:
     return str(text).lower().replace("_", " ").strip()
+
+
+def design_owned(family: str, when: int, saves: list[dict], tag: str) -> str:
+    """Whether ``tag`` had a design of its own for ``family`` on day ``when``: yes, no, or unknown
+    (it got one between the saves round the order). Designs are only ever added."""
+    family = re.sub(r"_\d+$", "", family)
+    names = FAMILIES.get(family, (family,))
+
+    def has(save: dict) -> bool:
+        return any(kind.startswith(names) for kind in save["countries"][tag]["designs"])
+
+    held = [s for s in saves if tag in s["countries"]]
+    before = [s for s in held if s["date"] <= when]
+    after = [s for s in held if s["date"] > when]
+    if before and has(before[-1]):
+        return "yes"
+    if after and not has(after[0]):
+        return "no"
+    return "unknown"
 
 
 def judge(name: str, args: dict, state: dict, days: int):
