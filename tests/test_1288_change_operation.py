@@ -128,7 +128,7 @@ def test_1288_each_change_is_offered_by_its_own_layout(tmp_path, index):  # noqa
     r = route(game, index, unproven=False, layouts=lay)
     assert r.change_orders() == () and not r.offers("change_operation") and r.offers("crew_operation")
     got = r(order("change_operation", operation=500, change="move", state=10))
-    assert not got.ok and "not confirmed" in got.text and not game.posted
+    assert not got.ok and "switched off in this setup" in got.text and not game.posted
     lay["commands"][MOVE]["status"] = "confirmed"
     assert r.change_orders() == ("move",) and r.offers("change_operation")
 
