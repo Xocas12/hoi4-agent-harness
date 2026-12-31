@@ -885,7 +885,13 @@ def _check_filter(img: Image, data: bytes, f: dict) -> list[str]:
     o = img.off(site)
     if o is None or data[o:o + 5] != bytes.fromhex(f["post_site_sig"]):
         out.append(f"ai_filter: the AI post's call site {site:#x} is not {f['post_site_sig']}")
-    for name, k in sorted(f["classes"].items()):
+    classes = dict(f["classes"])
+    if (q := f.get("requests")) is not None:                                    # #1294
+        classes[q["command"]] = q
+        o = img.off(int(q["find_rva"], 16))
+        if o is None or data[o:o + 8] != bytes.fromhex(q["find_sig"]):
+            out.append(f"ai_filter requests: {q['find_rva']} does not start {q['find_sig']}")
+    for name, k in sorted(classes.items()):
         vt = class_vtable(data, f".?AV{name}@@")
         if vt != int(k["vtable_rva"], 16):
             out.append(f"ai_filter {name}: vtable {k['vtable_rva']} is not the class's "
