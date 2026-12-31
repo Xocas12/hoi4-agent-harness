@@ -199,7 +199,7 @@ def test_428_fire_only_once_and_cooldowns_track_the_harness_own_takes(cat):
 def test_428_refused_items_say_why_and_steered_items_go_to_the_ai(cat, monkeypatch):
     # a variable cost is pressed with a live test since #649; a refused item still says why
     assert "political_power" in press(cat, "FIN", {"item": "FIN_priced_by_script"})
-    with pytest.raises(PressError, match="has no item"):
+    with pytest.raises(PressError, match="is not on FIN's screen"):
         press(cat, "FIN", {"item": "FIN_no_such_thing"})
     with pytest.raises(PressError, match="not a decision"):
         press(cat, "FIN", {"decision_id": "fin_reform_inlay.fin_push_reform"}, kind="take_decision")
@@ -239,22 +239,14 @@ def test_428_plan_order_compiles_through_the_hooks_registry(cat):
         hooks.ORDERS["press"].fn({}, "TAG", None)
 
 
-def test_428_press_tool_offers_the_country_item_list(cat, monkeypatch):
-    _steer_patch(monkeypatch, types.SimpleNamespace())
+def test_428_press_tool_points_at_what_the_screen_shows(cat):
+    # #1296: it listed every item of the country, also the ones its screen does not show
     text = surface_ops.offer_text("FIN", cat)
-    assert "FIN has 10 items to press (4 more are listed but cannot be pressed)" in text
-    assert "FIN_court_a_listed_one (target: SWE, GER)" in text
-    assert "FIN_council_gui.fin_member_pick_click (row)" in text
-    assert "FIN_council_continuous (AI-steered)" in text
-    assert "FIN_priced_by_script" in text          # a variable cost, tested live (#649)
-    _steer_patch(monkeypatch, None)
-    bare = surface_ops.offer_text("FIN", cat)
-    assert "FIN has 8 items to press (6 more are listed but cannot be pressed)" in bare
-    assert "AI-steered" not in bare
+    assert "you/surfaces.md" in text and "FIN_hold_a_vote" not in text
     surface_ops.bind(catalog=cat)
     try:
         spec = next(s for s in tools.order_specs("FIN") if s.name == "press")
-        assert "FIN_hold_a_vote" in spec.description
+        assert "you/surfaces.md" in spec.description
     finally:
         surface_ops._BOUND["catalog"] = None
 
