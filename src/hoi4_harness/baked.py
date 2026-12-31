@@ -925,16 +925,29 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
 
 def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=None,
                      plan: dict | None = None, person: str | None = None,
-                     first=(), profile=None, strong: bool | None = None) -> list[Path]:
+                     first=(), profile=None, strong: bool | None = None,
+                     llm=None) -> list[Path]:
     """``mb_ops.install_live`` for one country, keeping every other country's op tables: the tag
     dispatch is rewritten from the op files present (each responder installs only its own).
     Then the domain files the live MIO and project ops need (written once: a file another
-    country's install patched first is left alone)."""
+    country's install patched first is left alone).
+
+    ``llm``: the session's LLM countries, when the caller knows them (play-ai names them to every
+    helper): the static strategies are allowed for exactly those and this one (#1282). None: for
+    this one and the countries the installed files name already."""
     from . import mb_ops
 
     mod_dir = Path(mod_dir)
     with _INSTALL_LOCK, install_lock(mod_dir):
         index = index if index is not None else getattr(channel, "index", None)
+        # #1282: the install below writes the per-target strategies again from their generator,
+        # without the countries allowed so far. The session's countries when they are known; else
+        # the ones the files name now, read before anything is written
+        from . import ai_allowed
+
+        before = ai_allowed.named(mod_dir)
+        allowed = ({str(t).upper() for t in llm if t} if llm is not None else set(before))
+        allowed.add(tag.upper())
         # steer_patch first: its op (steer_patch.want) has a leaf only once its dispatch is in
         # the mod, and the op files are compiled next (docs/steer-patch.md, 2b)
         steer = _install_steer(mod_dir, tag, index, profile)
@@ -944,11 +957,15 @@ def install_live_for(mod_dir: Path, tag: str, channel, *, states=None, index=Non
         tags = sorted(p.stem.rsplit("_", 1)[-1] for p in folder.glob("llm_bridge_mb_ops_*.txt"))
         stub = mod_dir / mb_ops.DISPATCH_TAGS_FILE
         stub.write_text(mb_ops.dispatch_tags_text(tags), encoding="utf-8", newline="\n")
-        # #699: the static strategies are allowed for the harness countries only (this one
-        # added to the ones an earlier install of the session named)
-        from . import ai_allowed
-
-        written += ai_allowed.restrict(mod_dir, [tag.upper()])
+        # #699: the static strategies are allowed for the harness countries only. With the
+        # session's countries known the lines are replaced, so a country of an earlier session,
+        # or one that is no LLM country any more, is not left in them
+        written += ai_allowed.restrict(mod_dir, sorted(allowed), replace=llm is not None)
+        if before - allowed:
+            # said out loud: right for a country of an earlier session, and the first thing to
+            # look at when a helper was told too few countries (--llm-tags names all of them)
+            _logger.warning("ai strategies: %s no longer allowed; this session's LLM countries "
+                            "are %s", ", ".join(sorted(before - allowed)), ", ".join(sorted(allowed)))
         if strong is not None:
             # #641: the directive and posture weights an AI mod needs, set daily by the mailbox
             # config every harness country runs (modgen.mailbox_config)

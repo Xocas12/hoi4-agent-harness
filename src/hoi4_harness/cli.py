@@ -1327,8 +1327,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
+            # #1282: play-ai names the session's LLM countries to every helper, and each one's
+            # install allows exactly those. A helper told of no other country (a hand-started
+            # run, or a stack left at its default) cannot tell "alone" from "not told", so it
+            # only adds itself to the countries the files name: it never takes one out
+            others = {t for t in llm_tags if t and t != tag}
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong):
+                                               first=first, profile=profile, strong=strong,
+                                               llm=sorted({*others, tag}) if others else None):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
@@ -4556,7 +4562,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="no person plays: only LLM countries (--llm-tags names the others)")
     baked.add_argument("--llm-tags", dest="llm_tags", default="",
                        help="every LLM-played country of the game, comma-separated (the chat "
-                            "names them; this one is skipped)")
+                            "names them; this one is skipped). With another country named, the "
+                            "AI strategies of the installed mod are allowed for exactly these")
     baked.add_argument("--game-dir", dest="game_dir", required=True)
     baked.add_argument("--model", default="sonnet")
     baked.add_argument("--run-dir", dest="run_dir")
