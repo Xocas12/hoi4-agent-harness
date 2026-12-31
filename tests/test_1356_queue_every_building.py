@@ -174,11 +174,7 @@ def test_1356_every_vanilla_building_a_person_queues_compiles_through_the_order(
 
 
 @pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
-def test_1356_the_province_table_holds_only_what_the_screen_offers_there():
-    """The live table writes one leaf per province and building: a coastal-only building is
-    refused (no leaf) in a province without a coast, and a one-per-state facility is queued in
-    its state's first province only, so the table stays near its old size (#1363 measured SOV's
-    op 24 at 11.08 MB with every province, 5.06 MB like this, 4.89 MB before #1356)."""
+def test_1356_a_coastal_building_is_refused_inland_and_the_map_settles_the_coast():
     from hoi4_harness import baked
 
     channel = baked.offline_channel(INSTALL, "USA")
@@ -196,15 +192,91 @@ def test_1356_the_province_table_holds_only_what_the_screen_offers_there():
     got = order("naval_base", inland[0])
     assert not got.get("accepted") and "coastal province" in str(got), got
     assert order("bunker", inland[1]).get("accepted")
-    got = order("air_facility", inland[1])
-    assert not got.get("accepted") and f"province {inland[0]}" in str(got), got
-    line = order("air_facility", inland[0])["lines"][0]
-    assert "instant_build = no" in line and '|slot"' in line
     # a province known coastal from the map needs no coast clause in the effect
-    port = next(p for p in sorted(coastal))
-    holder = next(s for s in index.states.values() if str(port) in s.provinces)
-    assert holder is not None
+    port = min(coastal)
     assert '|coast"' not in order("naval_base", port)["lines"][0]
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
+@pytest.mark.parametrize("province,state", [(1097, "282"), (3499, "64")])
+def test_1356_a_facility_goes_in_any_province_of_its_state(province, state):
+    """A person picks the province of a facility (NB2's W_3 save: 22 of its 25 facilities are not
+    in their state's lowest province; nuclear_facility in 1097 of state 282, land_facility in
+    3499 of state 64). Each is ordered there, and the live table has its leaf."""
+    from hoi4_harness import baked
+
+    channel = baked.offline_channel(INSTALL, "USA")
+    index = channel.index
+    holder = index.states[state] if state in index.states else next(
+        s for s in index.states.values() if str(s.id) == state)
+    assert str(province) in holder.provinces
+    assert min(int(p) for p in holder.provinces) != province
+    for building in ("nuclear_facility", "air_facility", "land_facility"):
+        got = baked.compile_order("USA", {"name": "queue_province_building", "arguments": {
+            "building": building, "province": province, "count": 1}}, channel)
+        assert got.get("accepted"), (building, got)
+        with cr.compact({}) as found:
+            got = baked.compile_order("USA", {"name": "queue_province_building", "arguments": {
+                "building": building, "province": province, "count": 1}}, channel)
+        assert got.get("accepted") and ("USA", building) in found, (building, got)
+        assert f"province = {province}" in got["lines"][0]
+
+
+def test_1356_the_live_leaf_calls_one_trigger_and_one_effect_that_name_the_clause():
+    rule = cr.Rule("naval_supply_hub", True, True, coastal=True, dmz=True,
+                   techs=("t_a", "t_b"), prerequisite=("naval_base", 8))
+    long = cr.guarded_build(rule, "GER", 492, ' log = "LLMB|v5|click|qx"')
+    with cr.compact({}) as found:
+        short = cr.guarded_build(rule, "GER", 492, ' log = "LLMB|v5|click|qx"')
+    assert len(short) < len(long) * 0.75, (len(short), len(long))
+    assert short.startswith("if = { limit = { llmb_cr_GER_naval_supply_hub = yes ")
+    assert "province = { id = 492 }" in short and "free_building_slots" in short
+    assert '|prerequisite"' in short and short.endswith("else = { llmb_crw_GER_naval_supply_hub = yes }")
+    assert "instant_build = no" in short and "LLMB|v5|click|qx" in short
+    triggers, effects = cr.definitions(found)
+    assert "llmb_cr_GER_naval_supply_hub = {" in triggers
+    for test in ("is_owned_by = GER", "is_controlled_by = GER", "is_demilitarized_zone = no",
+                 "is_coastal = yes", "has_tech = t_a"):
+        assert test in triggers
+    (why, name), = effects.items()
+    assert name == "llmb_crw_GER_naval_supply_hub"
+    # the refusal still names the clause: every state clause, then the slot, by the same log line
+    for clause in ("owner", "control", "dmz", "coast", "tech", "slot"):
+        line = f"LLMB|v5|build|GER|naval_supply_hub|{clause}"
+        assert line in why
+        assert cr.news(f'[effectimplementation.cpp:1]: "{line}"', "GER")
+    # outside compact() (the console route) the long form, every clause in the leaf
+    assert "llmb_cr_" not in cr.guarded_build(rule, "GER", 492)
+
+
+def test_1356_an_op_over_the_leaf_budget_stops_the_install():
+    from hoi4_harness import mb_ops
+
+    op = mb_ops.LiveOp("t", (mb_ops.Arg("item", "t.items"),), lambda tag, args: "log = x", op=90)
+    tables = mb_ops.Tables(extra={"t.items": tuple(f"i{n}" for n in range(50))})
+    with pytest.raises(mb_ops.LeafBudgetError):
+        mb_ops.op_tree(op, "GER", tables, max_leaves=10)
+    assert issubclass(mb_ops.LeafBudgetError, mb_ops.OpError)
+
+
+def test_1356_the_dispatch_raises_on_the_budget_and_still_notes_a_refused_op(monkeypatch):
+    from hoi4_harness import mb_ops
+
+    op = mb_ops.LiveOp("t", (mb_ops.Arg("item", "t.items"),), lambda tag, args: "log = x", op=90)
+    tables = mb_ops.Tables(extra={"t.items": ("a",)})
+
+    def over(*a, **k):
+        raise mb_ops.LeafBudgetError("t: more than 16000 leaves")
+
+    monkeypatch.setattr(mb_ops, "op_tree", over)
+    with pytest.raises(mb_ops.LeafBudgetError):
+        mb_ops.dispatch_text("GER", [op], tables)
+
+    def refused(*a, **k):
+        raise mb_ops.OpError("no table")
+
+    monkeypatch.setattr(mb_ops, "op_tree", refused)
+    assert "# op 90 t not generated: no table" in mb_ops.dispatch_text("GER", [op], tables)
 
 
 # --- advice names only orders that work while the game runs ----------------------------------

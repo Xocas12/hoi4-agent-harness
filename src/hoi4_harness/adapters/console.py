@@ -683,13 +683,6 @@ class ConsoleChannel:
         count = int(args.get("count", 1))
         if not 1 <= count <= 10:
             raise Refused("count is the levels to queue: 1 to 10 (a province holds at most 10)")
-        if rule.state_max == 1 and holder.provinces:
-            # #1356: one per state (the special project facilities): one province of the state
-            # takes it, so the live table holds one leaf per state, not one per province
-            first = min(int(p) for p in holder.provinces)
-            if int(province) != first:
-                raise Refused(f"{kind} is one per state: the harness queues it in province {first}, "
-                              f"the first province of {holder.name}; give that province")
         coastal = rules_mod.coastal_provinces(index) if rule.coastal else None
         if coastal is not None and int(province) not in coastal:
             raise Refused(f"{kind} needs a coastal province, and province {province} has no coast "
