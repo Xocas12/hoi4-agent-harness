@@ -173,6 +173,7 @@ def test_1356_every_vanilla_building_a_person_queues_compiles_through_the_order(
     assert list(tables.buildings[:len(catalog.BUILDINGS)]) == list(catalog.BUILDINGS)
 
 
+@pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
 def test_1356_the_province_table_holds_only_what_the_screen_offers_there():
     """The live table writes one leaf per province and building: a coastal-only building is
     refused (no leaf) in a province without a coast, and a one-per-state facility is queued in
