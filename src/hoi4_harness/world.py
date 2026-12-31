@@ -1396,6 +1396,12 @@ def _industry_lines(pic: Picture, index) -> list[str]:
            + (f"; {gap}" if gap else "")
            + f"; lines running/requested @efficiency: {making}"
            + (f" (+{len(lines_) - 5} more lines)" if len(lines_) > 5 else "")]
+    # #1342: the five shown are the largest, so a line the game gives nothing was never named
+    idle = [f"{p.equipment} 0/{p.requested}" for p in pic.production
+            if getattr(p, "requested", 0) and getattr(p, "active", None) == 0]
+    if idle:
+        out.append("  Lines with no factory or dockyard (they are filled from the top of the "
+                   "production screen down): " + ", ".join(idle))
     world = pic.world
     queue = list(getattr(world, "construction", None) or [])
     trade = getattr(world, "trade", None) or {}
@@ -3066,12 +3072,30 @@ class WorldObserver:
         trend = self.fuel_lines(pic)
         if trend and isinstance(data.get("fuel"), dict):
             data["fuel"] = {**data["fuel"], "trend": trend[0].split(": ", 1)[-1]}
+        data = _fuel_live(self.index, state, data)
         gaps = data.get("equipment_vs_need")
         if isinstance(gaps, dict):
             data["equipment_vs_need"] = {
                 name: {k: v for k, v in line.items() if k != "short"} if real_gap(line) is False else line
                 for name, line in gaps.items()}
         return _fit(data, ECONOMY_CHARS)
+
+
+def _fuel_live(index, state: GameState, data: dict) -> dict:
+    """The fuel tooltip's numbers (#1317): the stock and its change a day from the live state
+    line, and the fuel the oil left after use gives (fuel_link)."""
+    from . import fuel_link
+
+    raw = state.raw if isinstance(getattr(state, "raw", None), dict) else {}
+    extra = fuel_link.live(raw.get("topbar"))
+    oil = (data.get("resources") or {}).get("oil") if isinstance(data.get("resources"), dict) else None
+    line = fuel_link.from_oil(index, oil.get("net") if isinstance(oil, dict) else None)
+    if line:
+        extra["from_oil"] = line
+    if not extra:
+        return data
+    fuel = data.get("fuel") if isinstance(data.get("fuel"), dict) else {}
+    return {**data, "fuel": {**fuel, **extra}}
 
 
 def real_gap(line: dict) -> bool | None:

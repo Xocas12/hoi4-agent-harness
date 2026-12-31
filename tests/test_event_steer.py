@@ -74,7 +74,8 @@ def test_view_and_news_line_name_the_event_and_option():
     one = events.view("soviet.1")
     assert one["title"] == "Japanese Build-Up" and one["options"][1]["name"] == "Yield"
     assert "only when another script" in one["fires"]
-    assert events.view("SOV")["events"] == ["news.9: news.9.t (hidden) (1 options)"]
+    # #1314: a hidden event shows no window, so it is on no screen of the country
+    assert events.view("SOV")["events"] == []
     assert events.line("soviet.1", 1, "SOV") == (
         "event 'Japanese Build-Up' (soviet.1): you took option 1 'Push back'")
 

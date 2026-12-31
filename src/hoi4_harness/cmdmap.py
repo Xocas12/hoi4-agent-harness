@@ -590,6 +590,56 @@ def validity_guard(data: bytes) -> dict | None:
             "main_thread_prologue": bytes(img.data[img.off(main):img.off(main) + 24]).hex()}
 
 
+#: The game's command runner asks the wrapper with a string for the reason (#1302): it makes an
+#: empty MSVC std::string on its stack (capacity 15 at +0x18, the first byte 0), passes its
+#: address in rdx, and frees it with the sized operator delete (capacity + 1 bytes; from 0x1000
+#: the block's start is the pointer before the text and the size 0x27 more).
+_REASON_MAKE = re.compile(rb"\x48\xc7\x44\x24(.)\x0f\x00\x00\x00.{0,12}?\x48\x8d\x54\x24(.)"
+                          rb".{0,8}?\xe8(....)", re.S)
+_REASON_FREE = re.compile(rb"\x48\x8b\x4c\x24(.)\x48\x8b\xc1\x48\x81\xfa\x00\x10\x00\x00"
+                          rb"\x72(.)\x48\x83\xc2\x27\x48\x8b\x49\xf8", re.S)
+
+
+def reason_string(data: bytes, wrapper: int | None = None) -> dict | None:
+    """How the game asks a command for its reason, from the file, read-only (#1302): the one
+    caller of the validity wrapper that passes a string (``site``, 0x22d0f1a in 1.20.2.1) and the
+    sized operator delete it frees the string with (``delete_rva``, ``delete_prologue``). None
+    unless exactly one call site makes the string, passes it and frees it with one function."""
+    img = read_image(data)
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    if wrapper is None:
+        found = validity_guard(data)
+        if found is None:
+            return None
+        wrapper = found["rva"]
+    hits = []
+    for m in _REASON_MAKE.finditer(text):
+        call = tva + m.end(3) - 5
+        if call + 5 + struct.unpack("<i", m.group(3))[0] != wrapper:
+            continue
+        cap, at = m.group(1)[0], m.group(2)[0]
+        if cap != at + 0x18:
+            continue
+        free = _REASON_FREE.search(text, m.end(), m.end() + 0x200)
+        if free is None or free.group(1)[0] != at:
+            continue
+        jb = tva + free.start(2) + 1 + free.group(2)[0]
+        jo = img.off(jb)
+        if jo is None or img.data[jo] != 0xE8:
+            continue
+        delete = jb + 5 + struct.unpack("<i", img.data[jo + 1:jo + 5])[0]
+        hits.append((call, delete))
+    if len(hits) != 1:
+        return None
+    site, delete = hits[0]
+    do = img.off(delete)
+    if do is None:
+        return None
+    return {"site": site, "delete_rva": delete,
+            "delete_prologue": bytes(img.data[do:do + 24]).hex()}
+
+
 #: The object the command sink and the pause state are asked of is "the current idler": the
 #: in-game one while a game is on screen, another class in the menus and on a loading screen.
 INGAME_IDLER = ".?AVCInGameIdler@@"
@@ -707,18 +757,6 @@ def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | N
         sizes, passed = set(), False
         ident = struct.pack("<I", int(made["id"], 16)) if "id" in made else None
         named = ident is None
-        if ident is not None:
-            # built on the stack by its callers: the class's own copy (operator new, then the
-            # vtable) says the size
-            alloc = b"\xb9" + struct.pack("<I", int(made["size"])) + b"\xe8"
-            for m in re.finditer(re.escape(alloc), text):
-                i = m.end()
-                if tva + i + 4 + struct.unpack_from("<i", text, i)[0] != opnew:
-                    continue
-                if any(tva + n.start() + 7 + struct.unpack("<i", n.group(1))[0] == vtable
-                       for n in _LEA_ANY.finditer(text, i, i + 64)):
-                    sizes.add(int(made["size"]))
-                    break
         for m in re.finditer(rb"\xe8", text):
             i = m.start()
             if i + 5 > len(text) or tva + i + 5 + struct.unpack_from("<i", text, i + 1)[0] != ctor:
@@ -738,6 +776,18 @@ def _check_actions(img: Image, data: bytes, name: str, lay: dict, opnew: int | N
             passed = passed or (set(when) <= seen and date in window)
             # the fifth argument: mov dword ptr [rsp + 0x20], id
             named = named or b"\xc7\x44\x24\x20" + ident in window
+        if not sizes:
+            # built on the stack by its callers (#1246, #1287): the class's own copy (operator
+            # new, then the vtable) says the size
+            alloc = b"\xb9" + struct.pack("<I", int(made["size"])) + b"\xe8"
+            for m in re.finditer(re.escape(alloc), text):
+                i = m.end()
+                if tva + i + 4 + struct.unpack_from("<i", text, i)[0] != opnew:
+                    continue
+                if any(tva + n.start() + 7 + struct.unpack("<i", n.group(1))[0] == vtable
+                       for n in _LEA_ANY.finditer(text, i, i + 64)):
+                    sizes.add(int(made["size"]))
+                    break
         if int(made["size"]) not in sizes:
             out.append(f"{what}: size {made['size']} is not what a call site allocates "
                        f"({', '.join(str(n) for n in sorted(sizes)) or 'none found'})")
@@ -899,6 +949,8 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
         if call is None or b"\x48\x83\xc1\x08\x48\x8b\x01" + call not in read:
             return [f"{what}: slot {obj.get('slot')!r} is not the province getter's its Read slot calls"]
         return []
+    if kind == "advisor":
+        return _check_advisor(img, what, obj, cls)
     if kind not in ("symbol", "mapped", "found"):
         return [f"{what}: kind {kind!r} is not one the DLL finds"]
     out = []
@@ -926,6 +978,43 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
                 break
         else:
             out.append(f"{what}: {obj['read_by']} does not probe a map at [{table:#x}] with these offsets")
+    return out
+
+
+def _check_advisor(img: Image, what: str, obj: dict, cls: dict) -> list[str]:
+    """An advisor of the acting country (#1300): the class's Read slot asks for the symbol, the
+    country, its politics, its advisors, each one's idea and slot by the small getters given, which
+    read the offsets given, and compares the idea's symbol at +0x18; and the screen's function
+    ``asked_by`` asks ``check_rva`` with no price and past full slots, on those same politics."""
+    slots = _slots(img, cls["vtable"])
+    read = slots[23] if len(slots) > 23 else 0
+
+    def body(rva: int, size: int = 8) -> bytes:
+        o = img.off(rva)
+        return img.data[o:o + size] if o is not None else b""
+
+    def calls(rva: int, size: int) -> set[int]:         # its unwind record ends before it does
+        code = body(rva, size)
+        return {rva + i + 5 + struct.unpack_from("<i", code, i + 1)[0]
+                for i in range(len(code) - 4) if code[i] == 0xE8}
+    called = calls(read, 0x1F0)
+    at = {k: int(obj[f"{k}_offset"], 16) for k in ("politics", "list", "idea", "slot")}
+    shapes = {"politics": b"\x48\x8b\x81" + struct.pack("<I", at["politics"]),
+              "list": b"\x48\x8d\x41" + bytes([at["list"]]), "idea": b"\x48\x8b\x41" + bytes([at["idea"]]),
+              "slot": b"\x48\x8d\x81" + struct.pack("<I", at["slot"])}
+    out = [f"{what}: {key} {obj[key]} is not called by the class's Read slot"
+           for key in ("country_rva", *(f"{k}_getter" for k in shapes))
+           if int(obj[key], 16) not in called]
+    out += [f"{what}: {k}_getter {obj[f'{k}_getter']} does not read +{at[k]:#x}"
+            for k, want in shapes.items()
+            if want not in body(int(obj[f"{k}_getter"], 16), 0x80 if k == "politics" else 8)]
+    if b"\x39\x58\x18" not in body(read, 0x1F0):
+        out.append(f"{what}: its Read slot does not compare the idea's symbol at +0x18")
+    asks, politics = int(obj["asked_by"], 16), int(obj["politics_of"], 16)
+    if not {int(obj["check_rva"], 16), politics} <= calls(asks, 0xC0) \
+            or b"\x41\xb1\x01\xc6\x44\x24\x20\x00\x45\x33\xc0" not in body(asks, 0xC0) \
+            or b"\x48\x81\xc1" + struct.pack("<I", at["politics"]) not in body(politics):
+        out.append(f"{what}: {obj['asked_by']} does not ask {obj['check_rva']} that way")
     return out
 
 

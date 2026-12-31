@@ -33,7 +33,7 @@ from .prodcmd import NotNow
 
 ORDERS = ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
           "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-          "cancel_operation")
+          "cancel_operation", "change_operation")
 OPERATIONS = ORDERS[5:]
 COMMANDS = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCreationCommand",
             "CIntelligenceAgencyQueueUpgradeCommand", "CIntelligenceAgencyCancelUpgradeCommand",
@@ -41,7 +41,10 @@ COMMANDS = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCrea
             "CSetOperativeMissionCommand", "CStartStopDecryptionCommand",
             "CActivateActiveDecryptionBonuses", "CCreateOperationCommand",
             "CReserveOperativeForOperationCommand", "CLaunchOperationCommand",
-            "CDeleteOperationCommand")
+            "CDeleteOperationCommand", "CSetOperationTargetCommand",
+            "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
+            "CSetCountryOperationsPriorityCommand",
+            "NFactions::CUpdateIntelligenceAdvisorSlotCommand")
 #: The orders that steer the AI the hold stops.
 STEERS = ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
           "decrypt_cipher", "recruit_operative")
@@ -167,13 +170,40 @@ class SpyRoute(_Route):
         return (all(self._usable(name) for name in ("CSetOperativeMissionCommand", SAVE))
                 and (status == "confirmed" or (self.unproven and status == "static")))
 
-    def offers(self) -> tuple[str, ...]:
-        """The spy master orders whose own layout may be posted here, each by its own status."""
-        asks = cmdchannel.action_status(spy_plan.HANDOVER, layouts=self.layouts)
+    def _asks(self, request: str) -> bool:
+        """Whether this request to an ally may be posted here, by its own status."""
+        own = cmdchannel.action_status(request, layouts=self.layouts)
+        return own == "confirmed" or (self.unproven and own == "static")
+
+    def master_orders(self) -> tuple[str, ...]:
+        """The actions of ``run_agency`` that wait for their own layout and may be posted here."""
+        sends = self._usable("CDiplomaticActionCommand")
         return tuple(action for action, may in (
             ("become_spy_master", self._usable("CBecomeSpyMasterCommand")),
-            ("ask_for_spy_master", self._usable("CDiplomaticActionCommand")
-             and (asks == "confirmed" or (self.unproven and asks == "static")))) if may)
+            ("ask_for_spy_master", sends and self._asks(spy_plan.HANDOVER)),
+            ("take_faction_post", self._usable("NFactions::CUpdateIntelligenceAdvisorSlotCommand")),
+            ("ask_for_faction_post", sends and all(map(self._asks, spy_plan.POST_REQUESTS.values()))),
+            ("operations_priority", self._usable("CSetCountryOperationsPriorityCommand")),
+            ("appoint_post_advisor", self._names_advisor()),
+            ("remove_post_advisor", self._usable(
+                "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"))) if may)
+
+    def _names_advisor(self) -> bool:
+        """Whether an advisor may go with the post command: the layout of that field has its own
+        status (#1300), since a post seen taken without one says nothing about it."""
+        name = "NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+        own = cmdchannel.object_status(name, "advisor", layouts=self.layouts)
+        return self._usable(name) and (own == "confirmed" or (self.unproven and own == "static"))
+
+    def change_orders(self) -> tuple[str, ...]:
+        """The changes ``change_operation`` may post here, each by its own layout (#1288)."""
+        return tuple(change for change, command in (
+            ("move", "CSetOperationTargetCommand"),
+            ("auto_launch", "CSetOperationAutoCommenceCommand"),
+            ("repeat", "CSetOperationAutoRepeatCommand")) if self._usable(command))
+
+    def offers(self, kind: str) -> bool:
+        return self.usable() and (kind != "change_operation" or bool(self.change_orders()))
 
     def reset(self) -> None:
         self._last = None
@@ -194,10 +224,16 @@ class SpyRoute(_Route):
             command, values = spy_plan.agency(args, world, self.index)
             if "to" in values:                  # #1246: a request to an ally, not a command of ours
                 to = values.pop("to")
+                words = " ".join(x for x in (args["action"], args.get("post")
+                                             if "post" in args["action"] else "") if x)
                 return command, {**values, "actor": self._index(self.tag),
-                                 "target": self._index(to)}, f"ask_for_spy_master to {to}"
-            return command, values, " ".join(x for x in (str(args.get("action")),
-                                                         values.get("upgrade", "")) if x)
+                                 "target": self._index(to)}, f"{words} to {to}"
+            detail = {"take_faction_post": "post", "operations_priority": "priority",
+                      "appoint_post_advisor": "post", "remove_post_advisor": "post"}.get(
+                str(args.get("action")))
+            return command, values, " ".join(x for x in (
+                str(args.get("action")), values.get("upgrade", ""),
+                str(args.get(detail)) if detail else "", values.get("advisor", "")) if x)
         if name == "hire_operative":
             command, values, one = spy_plan.hire(args, world)
             return command, values, f"{one.id} {one.name}"
@@ -214,9 +250,10 @@ class SpyRoute(_Route):
         if not self._usable(command):
             raise NotNow(f"{command}'s layout is not confirmed for this game build")
         if "action" in values and command == "CDiplomaticActionCommand" and not (
-                cmdchannel.action_status(values["action"], layouts=self.layouts) == "confirmed"
-                or self.unproven):
+                self._asks(values["action"])):
             raise NotNow(f"the request {values['action']} is not confirmed for this game build")
+        if values.get("advisor") and not self._names_advisor():
+            raise NotNow("naming an advisor for a post is not confirmed for this game build")
         return cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                      class_tests=True, country=self._index(self.tag), **values)
 
@@ -233,7 +270,8 @@ class SpyRoute(_Route):
         if ack.refused:
             raise _Stop(f"{what} not posted: {ack.refused}")
         if not ack.posted:
-            raise _Stop(f"{what} refused by the game's own check" + _HINT.get(command, ""),
+            raise _Stop(f"{what} refused by the game's own check" + cmdchannel.said(ack)
+                        + _HINT.get(command, ""),
                         guard=True)
 
     def __call__(self, order: dict, rule: str | None = None):
@@ -289,6 +327,16 @@ class SpyRoute(_Route):
                    board: spy_ops.Board) -> tuple[str, bool, str]:
         """The operation orders. Preparing one is several commands: the operation is created, the
         save names it, then each operative is put in its slot."""
+        if name == "change_operation":
+            op, command, values = spy_ops.change(args, before, board, self.index)
+            what = f"{op.id} {op.kind} against {op.target}: {args.get('change')}"
+            self._give(channel, command, {**values, "operation_type": op.type,
+                                          "operation_id": op.id}, what)
+            try:
+                now = self._world(channel, fresh=True)[1].ops.get(op.id)
+            except Exception as exc:  # noqa: BLE001 - posted all the same
+                return what, False, f"the save after it could not be read ({exc})"
+            return what, *spy_ops.changed(args, op, now, self.index)
         if name in ("launch_operation", "cancel_operation"):
             starts = name == "launch_operation"
             op = (spy_ops.launch(args, before, board, self.index) if starts
@@ -361,7 +409,9 @@ _HINT = {
     "CIntelligenceAgencyQueueUpgradeCommand": ": the upgrade's own condition does not hold",
     "CBecomeSpyMasterCommand": ": it costs political power or faction initiative, or your faction "
                                "has a spy master",
-    "CDiplomaticActionCommand": ": the spy master may not be asked for the seat now",
+    "CDiplomaticActionCommand": ": the ally may not be asked for that post now",
+    "NFactions::CUpdateIntelligenceAdvisorSlotCommand": ": somebody holds the post, or it costs "
+                                                        "more faction initiative than you have",
     "CCreateOperationCommand": ": the operation's own conditions do not hold for that target "
                                "(intelligence_agency, id=<operation>)",
     "CLaunchOperationCommand": ": its conditions do not hold now, or its equipment is not all "

@@ -5,7 +5,7 @@ import pytest
 from hoi4_harness import cli
 
 
-@pytest.mark.parametrize("command,steps", [("soak", "plan,run,report"),
+@pytest.mark.parametrize("command,steps", [("soak", "plan,run,report,grade"),
                                            ("bench-live", "plan,run,report")])
 def test_864_help_prints_the_subcommands_own_usage_and_exits_0(command, steps, capsys):
     with pytest.raises(SystemExit) as stop:

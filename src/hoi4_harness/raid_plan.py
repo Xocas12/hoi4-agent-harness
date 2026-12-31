@@ -45,7 +45,9 @@ LAUNCHABLE = frozenset({"PREPARED"})
 #: and of a ship (51, a carrier's ``carrier={ id type=51 }``).
 RAID_TYPE, WING_TYPE, SHIP_TYPE = 84, 69, 51
 SOURCES = ("air_base", "rocket_site", "naval_base", "carrier", "submarine", "building")
-ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
+#: #1290: the risk dial's values (RAID_*_RISK_SETTING_* in the defines: low, medium, high)
+RISK_LEVELS = {0: "low", 1: "medium", 2: "high"}
 
 _COMMENT = re.compile(r"#[^\n]*")
 _BLOCK_KEY = re.compile(r"\b([A-Za-z0-9_]+)\s*=\s*\{")
@@ -198,6 +200,63 @@ class Raid:
     #: hours prepared so far (the type's days_to_prepare * 24 when done) and days since PREPARED
     prep_hours: float | None = None
     days_launchable: int | None = None
+    #: #1274: bombs the game has already put on this raid (the raid record's ``nukes=``; V1-B's
+    #: USA raid 535 carried nukes=1 from ASSEMBLING to its launch). They count for this raid only.
+    bombs: int = 0
+    #: #1322: the record's raid_source type and province, and its air wing
+    source: str = ""
+    source_province: int | None = None
+    wing: int | None = None
+
+
+NUKE_KINDS = ("nuclear_bomb", "thermonuclear_bomb")
+#: #1265: the defines' NUCLEAR_BOMB_PRODUCTION_SCALE / THERMONUCLEAR_BOMB_PRODUCTION_SCALE in
+#: vanilla 1.20 (a mod can change them: progress_scales reads the install's defines)
+BOMB_SCALE = {"nuclear_bomb": 2555.0, "thermonuclear_bomb": 2555.0}
+NO_CONFIRMED_COUNT = ("no confirmed count: the save's nukes.amount is production progress, not "
+                      "bombs, and the game's own count (num_of_nukes) is in the save only for a "
+                      "country the harness runs (llmb_nukes)")
+
+
+def bomb_counts(scan, me: str) -> dict[str, int | None]:
+    """#1265: the country's bombs as the game counts them, or None where no count is confirmed.
+
+    The save's ``countries.<TAG>.nukes = { { amount nukes_ready } ... }`` is NOT a stock:
+    ``amount`` is production progress (one bomb per NUCLEAR_BOMB_PRODUCTION_SCALE = 2555; V1-B's
+    USA had amount=1018.79, nukes_ready=0 with no bomb), and which field holds bombs is not
+    confirmed. The confirmed count is the game's own trigger ``num_of_nukes`` (the trigger vanilla
+    tests before ``add_nuclear_bombs = -1``, nuclear_projects.txt:787-789), which the bridge mod
+    stores as the country variable ``llmb_nukes`` (llm_bridge_telemetry.txt) for the countries
+    the harness runs. num_of_nukes is read as fission bombs: no trigger counts thermonuclear ones,
+    so those stay None (unconfirmed) and every check that needs one fails closed."""
+    variables = scan.country(me, "variables") or {}
+    raw = variables.get("llmb_nukes") if isinstance(variables, dict) else None
+    try:
+        fission = int(float(raw)) if raw is not None else None
+    except (TypeError, ValueError):
+        fission = None
+    return {"nuclear_bomb": fission, "thermonuclear_bomb": None}
+
+
+def bomb_progress(scan, me: str) -> dict[str, float]:
+    """#1265: the save's ``nukes.amount`` per kind (fission first): production progress toward
+    the next bomb, in the defines' units (BOMB_SCALE a bomb)."""
+    block = scan.country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    return {kind: float(S.num(e.get("amount"))) for kind, e in zip(NUKE_KINDS, stocks, strict=False)}
+
+
+def bomb_short(have: int | None, need: int, kind: str) -> str | None:
+    """#1265: why a raid needing ``need`` bombs of ``kind`` cannot go, or None when it can.
+    Fails closed: no confirmed count is a refusal."""
+    if not need:
+        return None
+    name = kind.replace("_", " ")
+    if have is None:
+        return f"it drops a {name} and the harness has {NO_CONFIRMED_COUNT}"
+    if have < need:
+        return f"it drops a {name} and you have {have} in stock"
+    return None
 
 
 @dataclass
@@ -205,7 +264,10 @@ class World:
     """One country's side of the raids screen, from one text save."""
     tag: str
     command_power: float = 0.0
-    nukes: dict[str, int] = field(default_factory=dict)
+    #: #1265: confirmed bombs per kind; None when no count the game itself keeps is in the save
+    nukes: dict[str, int | None] = field(default_factory=dict)
+    #: #1265: the save's nukes.amount per kind: production progress, NOT bombs
+    bomb_progress: dict[str, float] = field(default_factory=dict)
     wings: dict[int, Wing] = field(default_factory=dict)
     divisions: dict[int, Division] = field(default_factory=dict)
     raids: list[Raid] = field(default_factory=list)
@@ -383,12 +445,48 @@ def raids_of(scan: S.SaveScan) -> list[Raid]:
                      else f"province {target.get('province')}" if target.get("province")
                      else f"state {target.get('state')}" if target.get("state") else "?")
             province = building.get("location") if building else target.get("province")
+            source = raid.get("raid_source") if isinstance(raid.get("raid_source"), dict) else {}
+            unit = raid.get("unit") if isinstance(raid.get("unit"), dict) else {}
+            wing = unit.get("air_wing") if isinstance(unit.get("air_wing"), dict) else {}
             out.append(Raid(rid, str(entry["tag"]), str(raid.get("type") or ""),
                             str(raid.get("phase") or ""), str(raid.get("victim_country") or ""),
                             str(raid.get("outcome") or ""), where, _maybe_int(province),
                             _maybe_int(target.get("state")), _maybe_float(raid.get("prep_time")),
-                            _maybe_int(raid.get("nr_days_launchable"))))
+                            _maybe_int(raid.get("nr_days_launchable")),
+                            _maybe_int(raid.get("nukes")) or 0, str(source.get("type") or ""),
+                            _maybe_int(source.get("province")), _maybe_int(wing.get("id"))))
     return out
+
+
+#: #1322: days a raid of ours may assemble, its wing not yet at the source base, before it is
+#: called stuck. A judgement, not a game number: an air transfer takes a few days.
+STUCK_DAYS = 7
+
+
+def stuck_reason(raid: Raid, w: World, index) -> str:
+    """#1322: why a raid of ours that is ASSEMBLING will not, or does not, move on; '' when nothing
+    says so from this save alone. The engine moves a raid to PREPARING at the daily update once its
+    wing sits at the base the source names (matched by the source's province), its command power
+    is there and the type's available trigger holds (0x1077400)."""
+    if raid.phase != "ASSEMBLING" or raid.source not in BASE_SPAWN:
+        return ""
+    sid = province_state(index).get(raid.source_province) if raid.source_province is not None else None
+    if sid is None:
+        return ""
+    want, _why = base_province(index, sid, raid.source)
+    if want is not None and want != raid.source_province:
+        return (f"for good: its source names province {raid.source_province}, but the "
+                f"{raid.source.replace('_', ' ')} in state {sid} stands on province {want}, and the "
+                "game starts preparing only once the wing is at the base the source names. "
+                f"cancel_raid raid={raid.id}, then plan_raid again (it now names province {want})")
+    wing = w.wings.get(raid.wing) if raid.wing is not None else None
+    if raid.source == "air_base" and wing is not None and wing.state == sid:
+        return (f"its wing {wing.id} already sits at the source air base (state {sid}), so the "
+                "game should start preparing it at the next daily update. If a later save still "
+                "shows it assembling, one of the game's other checks fails: the command power for "
+                "it, or the type's available trigger")
+    return ""
+
 
 
 def _maybe_int(value) -> int | None:
@@ -432,10 +530,8 @@ def world(text: str, me: str) -> World:
         out.command_power = float(scan.country_value(me, "command_power") or 0)
     except ValueError:
         out.command_power = 0.0
-    block = scan.country(me, "nukes") or {}
-    stocks = [e for e in S.items(block) if isinstance(e, dict)]
-    for kind, entry in zip(("nuclear_bomb", "thermonuclear_bomb"), stocks, strict=False):
-        out.nukes[kind] = int(S.num(entry.get("amount")))
+    out.nukes = bomb_counts(scan, me)
+    out.bomb_progress = bomb_progress(scan, me)
     _states(text, out)
     _provinces(text, out)
     _air(text, out, me)
@@ -473,12 +569,78 @@ def province_state(index) -> dict[int, int]:
     return S.cached(index, "raid_province_state", _province_state) if index is not None else {}
 
 
-def state_province(index, state: int) -> int | None:
-    """A province of ``state`` (the lowest id): the engine finds a state's air base or rocket site
-    from any of its provinces (0x1634e90 reads the province's state)."""
+#: #1322: the map/buildings.txt entry that places each raid source building in a state
+BASE_SPAWN = {"air_base": "air_base", "rocket_site": "rocket_site_spawn"}
+
+
+def _base_positions(index) -> dict[str, dict[int, list[int]]]:
+    """#1322: ``{buildings.txt kind: {state: [province under each position]}}`` for the kinds in
+    BASE_SPAWN, from the loaded playset's map. Empty when the map files cannot be read."""
+    from . import mapdata
+
+    playset = getattr(index, "playset", None)
+    if playset is None:
+        return {}
+    try:
+        names = mapdata._default_map_names(playset)   # noqa: SLF001 - the map's own file names
+        bmp_path = mapdata.resolve_file(playset, "map/" + names["provinces"])
+        defs_path = mapdata.resolve_file(playset, "map/" + names["definitions"])
+        spots = mapdata.resolve_file(playset, "map/buildings.txt")
+        if bmp_path is None or defs_path is None or spots is None:
+            return {}
+        bmp = mapdata.Bmp24.open(bmp_path)
+        defs = mapdata.read_definitions(defs_path.read_text(encoding="utf-8-sig", errors="replace"))
+        lines = spots.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except (OSError, mapdata.MapError):
+        return {}
+    by_colour = {p.colour: p.id for p in defs.values()}
+    wanted = set(BASE_SPAWN.values())
+    rows: dict[int, object] = {}
+    out: dict[str, dict[int, list[int]]] = {}
+    for line in lines:
+        parts = line.split("#", 1)[0].strip().split(";")
+        if len(parts) < 5 or parts[1] not in wanted:
+            continue
+        try:
+            state, x, z = int(parts[0]), int(float(parts[2])), int(float(parts[4]))
+        except ValueError:
+            continue
+        y = bmp.height - 1 - z            # buildings.txt counts z up from the map's bottom edge
+        if not (0 <= x < bmp.width and 0 <= y < bmp.height):
+            continue
+        if y not in rows:
+            rows[y] = bmp.row(y)
+        province = by_colour.get(rows[y][x])
+        if province is not None:
+            out.setdefault(parts[1], {}).setdefault(state, []).append(province)
+    return out
+
+
+def base_positions(index) -> dict[str, dict[int, list[int]]]:
+    return S.cached(index, "raid_base_positions", _base_positions) if index is not None else {}
+
+
+def base_province(index, state: int, kind: str) -> tuple[int | None, str]:
+    """#1322: the province a raid from ``state``'s ``kind`` (air_base or rocket_site) must name,
+    or (None, why not). The engine matches the wing's base to the source by this province: the
+    one under the building's map position (map/buildings.txt), the province the game's own AI
+    names for every air base source in our saves (51 of 51 states). The state's lowest province,
+    sent before #1322, left USA raid 549 (Sicily: 1009, base on 1156) assembling for good."""
+    spawn = BASE_SPAWN.get(kind)
+    if spawn is None:
+        return None, f"{kind} is not a state building source"
+    found = base_positions(index)
+    if not found:
+        return None, ("the map files that place the bases (map/buildings.txt, provinces.bmp, "
+                      "definition.csv) could not be read, so the province the game needs is unknown")
     info = (getattr(index, "states", None) or {}).get(str(state))
-    provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
-    return provinces[0] if provinces else None
+    own = {int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit()}
+    spots = [p for p in found.get(spawn, {}).get(int(state), []) if not own or p in own]
+    if not spots:
+        return None, (f"the map places no {kind.replace('_', ' ')} in state {state}, so the game "
+                      "cannot start a raid from it")
+    # vanilla places exactly one per state; a map with more is not read in the game yet: the first
+    return spots[0], ""
 
 
 def wing_fits(d: dict, wing: Wing, air: dict[str, set[str]]) -> bool:
@@ -521,8 +683,14 @@ def sources(d: dict, w: World, index) -> dict:
     prov_state = province_state(index)
     for kind in d.get("starts", ()):
         if kind in ("air_base", "rocket_site"):
-            out[kind] = [{"state": s, "level": b[kind]} for s, b in sorted(w.state_buildings.items())
-                         if kind in b and w.controls_state(s, who)][:20]
+            # #1284: every one, grouped by level (highest first): a cut at the 20 lowest state ids
+            # hid USA's Iwo Jima base (state 645), the one its own nuclear strike flew from
+            levels: dict[int, list[int]] = {}
+            for s, b in sorted(w.state_buildings.items()):
+                if b.get(kind) and w.controls_state(s, who):
+                    levels.setdefault(int(b[kind]), []).append(s)
+            out[kind] = {"count": sum(len(v) for v in levels.values()),
+                         "states_by_level": {str(lv): levels[lv] for lv in sorted(levels, reverse=True)}}
         elif kind == "naval_base":
             rows = []
             for p, level in sorted(w.naval_bases.items()):
@@ -579,9 +747,9 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
         raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
     if d.get("nukes"):
         kind = _nuke_kind(d)
-        if w.nukes.get(kind, 0) < d["nukes"]:
-            raise Refused(f"{rtype} drops a {kind.replace('_', ' ')} and you have "
-                          f"{w.nukes.get(kind, 0)} in stock")
+        short = bomb_short(w.nukes.get(kind), int(d["nukes"]), kind)
+        if short:
+            raise Refused(f"{rtype}: {short}")
     values: dict = {"raid_type": rtype}
     values.update(_target(args, d, w, index))
     # the engine's check: "multiple raids same target" (docs/raid-commands.md)
@@ -718,9 +886,9 @@ def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
             raise Refused(f"state {state} has no {kind.replace('_', ' ')}")
         if not w.controls_state(state, who):
             raise Refused(f"state {state} is not controlled by you or your faction")
-        province = state_province(index, state)
+        province, why = base_province(index, state, kind)
         if province is None:
-            raise Refused(f"state {state} has no province in the game's files")
+            raise Refused(why)
         owner, ctl = w.states[state]
         return {"source": kind, "source_province": province, "source_tag_name": ctl or owner}
     if kind == "naval_base":
@@ -780,21 +948,29 @@ def launch(args: dict, w: World, types: dict, index=None) -> Raid:
                           "save names, so the war its launch needs cannot be checked")
         if victim not in w.enemies:
             raise Refused(f"raid {found.id} is launched only at war with {victim}, and you are not")
-    if d.get("nukes") and w.nukes.get(_nuke_kind(d), 0) < d["nukes"]:
-        raise Refused(f"raid {found.id} drops a {_nuke_kind(d).replace('_', ' ')} and none is in stock")
+    short = bomb_short(w.nukes.get(_nuke_kind(d)), bombs_to_find(found, d), _nuke_kind(d))
+    if short:
+        raise Refused(f"raid {found.id}: {short}")
     return found
+
+
+def bombs_to_find(raid: Raid, d: dict) -> int:
+    """#1274: how many of the type's bombs a launch still needs from the country's stock. A bomb
+    the game has already put on the raid (its record's ``nukes=``) is no longer in the stock the
+    game counts, so it counts here, and for this raid only."""
+    return max(0, int(d.get("nukes") or 0) - max(0, raid.bombs))
 
 
 def candidates(text: str, types: dict, index, tags) -> list[dict]:
     """#1213, for the rig's launch and nuke checks, offline: per country in ``tags``, its raids
-    still to launch (with the victim, the war and how far prepared), its bombs and its strategic
-    bomber wings."""
+    not ended, under way included (#1305; with the phase, the victim, the war and how far
+    prepared), its bombs and its strategic bomber wings."""
     out = []
     for tag in tags:
         w = world(text, tag)
         raids = []
         for r in w.raids:
-            if r.tag != tag or r.phase not in CANCELLABLE:
+            if r.tag != tag or r.phase not in CANCELLABLE | {"IN_PROGRESS"}:     # #1305
                 continue
             d = types.get(r.type) or {}
             victim = victim_of(r, w, index)
@@ -803,17 +979,42 @@ def candidates(text: str, types: dict, index, tags) -> list[dict]:
                           "victim": victim, "at_war": bool(victim) and victim in w.enemies,
                           "prepared_days": None if r.prep_hours is None else round(r.prep_hours / 24, 1),
                           "days_to_prepare": days, "days_launchable": r.days_launchable,
-                          "nukes": d.get("nukes") or 0})
+                          "nukes": d.get("nukes") or 0, "bombs_on_raid": r.bombs})
         bombers = [{"wing": x.id, "planes": x.planes, "state": x.state}
                    for x in w.wings.values() if "strat" in x.definition.lower() and x.planes >= 10]
         out.append({"country": tag, "date": w.date, "command_power": round(w.command_power, 1),
-                    "nukes": {k: v for k, v in w.nukes.items() if v}, "raids": raids,
+                    "nukes": {k: v for k, v in w.nukes.items() if v is not None},
+                    "bomb_progress": {k: round(v, 1) for k, v in w.bomb_progress.items() if v},
+                    "raids": raids,
                     "strategic_bomber_wings": bombers, "enemies": sorted(w.enemies)})
     return out
 
 
 def cancel(args: dict, w: World) -> Raid:
     return own_raid(args, w, CANCELLABLE, "cancel_raid")
+
+
+def set_risk(args: dict, w: World) -> tuple[Raid, int]:
+    """#1290: the risk dial of a raid of yours not yet under way, as the raids screen sets it."""
+    raw = args.get("risk_level")
+    if isinstance(raw, bool) or not str(raw).isdigit():
+        raise Refused("set_raid_risk needs risk_level: 0 low, 1 medium, 2 high")
+    level = int(raw)
+    if level not in RISK_LEVELS:
+        raise Refused(f"risk_level {level} is not 0 (low), 1 (medium) or 2 (high)")
+    return own_raid(args, w, CANCELLABLE, "set_raid_risk"), level
+
+
+def set_auto_launch(args: dict, w: World) -> tuple[Raid, int]:
+    """#1290: whether a raid of yours launches by itself once prepared, as the screen's toggle."""
+    raw = args.get("auto_launch")
+    if raw in (True, 1, "1", "yes", "true", "on"):
+        value = 1
+    elif raw in (False, 0, "0", "no", "false", "off"):
+        value = 0
+    else:
+        raise Refused("set_raid_auto_launch needs auto_launch: true or false")
+    return own_raid(args, w, CANCELLABLE, "set_raid_auto_launch"), value
 
 
 def _isnum(value) -> bool:

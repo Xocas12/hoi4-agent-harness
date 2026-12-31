@@ -10,10 +10,13 @@ from hoi4_harness.alerts import WAKE
 
 
 def _save(date: str, stocks: dict[str, tuple[int, int]]) -> str:
+    """``stocks``: tag -> (fission bombs, production progress). The bombs are the game's count
+    (num_of_nukes, the bridge's ``llmb_nukes``); ``amount`` is progress, never bombs (#1265)."""
     body = "".join(
-        f"\t{tag}={{\n\t\tnukes={{\n\t\t\t{{\n\t\t\t\tamount={a}\n\t\t\t\tnukes_ready={a}\n\t\t\t}}\n"
-        f"\t\t\t{{\n\t\t\t\tamount={t}\n\t\t\t\tnukes_ready={t}\n\t\t\t}}\n\t\t}}\n\t}}\n"
-        for tag, (a, t) in stocks.items())
+        f"\t{tag}={{\n\t\tnukes={{\n\t\t\t{{\n\t\t\t\tamount={p}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n"
+        f"\t\t\t{{\n\t\t\t\tamount=0\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n\t\t}}\n"
+        f"\t\tvariables={{\n\t\t\tllmb_nukes={a}\n\t\t}}\n\t}}\n"
+        for tag, (a, p) in stocks.items())
     return f'HOI4txt\ndate="{date}"\ncountries={{\n{body}}}\n'
 
 
@@ -26,7 +29,7 @@ AFTER = _save("1944.3.2.12", {"USA": (1, 0), "SOV": (2, 0)})
 
 
 def test_1228_the_stock_is_read_per_country():
-    assert projects_raids.bomb_stock(AFTER, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": 0}
+    assert projects_raids.bomb_stock(AFTER, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": None}
     assert projects_raids.bomb_stock(AFTER, "SOV")["nuclear_bomb"] == 2
 
 
@@ -40,11 +43,10 @@ def test_1228_a_new_bomb_wakes_the_holder_with_the_order_that_uses_it():
     assert "SOV" not in a.text                                    # never another's stock
 
 
-def test_1228_thermonuclear_names_its_own_strike():
-    after = _save("1947.1.2.12", {"USA": (3, 1)})
-    got = projects_raids.detect_bombs(_ctx(_save("1947.1.1.12", {"USA": (3, 0)})), _ctx(after))
-    assert [a.text.split(":")[0] for a in got] == ["you now hold 1 thermonuclear bomb (was 0)"]
-    assert "plan_raid type=thermonuclear_strike" in got[0].text
+def test_1228_thermonuclear_has_no_confirmed_count_so_no_alert():
+    # #1265: no trigger counts thermonuclear bombs, so none is claimed (fails closed)
+    after = _save("1947.1.2.12", {"USA": (3, 2000)})
+    assert projects_raids.detect_bombs(_ctx(_save("1947.1.1.12", {"USA": (3, 0)})), _ctx(after)) == []
 
 
 def test_1228_no_alert_on_the_first_save_an_unchanged_stock_or_a_fall():

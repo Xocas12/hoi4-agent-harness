@@ -262,7 +262,12 @@ def test_1084_keep_reposts_what_the_ai_undid():
     assert lines and "posted again" in lines[0] and len(ch.recipes) == 2
 
 
-def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_do_not_post():
+def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_do_not_post(
+        monkeypatch):
+    from hoi4_harness import postable
+    from test_892_route_in_force_prompt import _all_static
+
+    monkeypatch.setattr(postable, "layouts", lambda path=None: _all_static())   # #1248
     p = CP.parse("commander")
     assert {"wing_order", "fleet_order"} <= p.offered_kinds()
     assert "air" in p.route_words() and "navy" in p.route_words()

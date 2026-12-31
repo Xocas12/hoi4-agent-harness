@@ -158,16 +158,25 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template"),
         COMMAND: ("set_template",)},
        route=("templates",)),
+    _D("trade", "trade", (AI, COMMAND), {
+        AI: "the game's AI buys the resources the country lacks",
+        COMMAND: "you also buy a resource from the country you pick, change a deal or end it "
+                 "(trade_resource, the trade screen's own command through the DLL, for the civilian "
+                 "factories it asks; view trade shows who sells what); the game's AI still trades "
+                 "beside you, and trims an import above the need it computes"},
+       {COMMAND: ("trade_resource",)}, route=("trade",)),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
         DECIDE: "you also pick prototype options, design equipment and take MIO traits",
-        COMMAND: "as decide, and you start a special project yourself, in the facility and with "
-                 "the scientist you pick (start_special_project, the projects screen's own "
-                 "command through the DLL)"},
+        COMMAND: "as decide, and you work the projects screen yourself: recruit, assign and remove "
+                 "scientists, start and cancel projects, dismantle a facility, share one with your "
+                 "faction and lend scientists to allies (the screens' own commands through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
-        COMMAND: ("start_special_project",)},
+        COMMAND: ("start_special_project", "assign_scientist", "remove_scientist",
+                  "cancel_special_project", "recruit_scientist", "dismantle_facility",
+                  "share_facility", "lend_scientist", "recall_scientist")},
        desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",
@@ -175,14 +184,15 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         COMMAND: "you run the agency yourself: you found it, queue its upgrades, hire operatives, "
                  "give each one its mission, choose the ciphers and run the operations (run_agency, "
                  "hire_operative, dismiss_operative, set_operative_mission, run_decryption, "
-                 "prepare_operation, crew_operation, launch_operation, cancel_operation), posted as the "
-                 "intelligence screen's own commands (DLL) at the screen's costs; the game's AI is "
+                 "prepare_operation, crew_operation, launch_operation, cancel_operation, "
+                 "change_operation), posted as the intelligence screen's own commands (DLL) at the "
+                 "screen's costs; the game's AI is "
                  "held off your spies meanwhile, so what you leave undone stays undone"},
        {STEER: ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
                 "decrypt_cipher", "recruit_operative"),
         COMMAND: ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                   "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                  "cancel_operation")},
+                  "cancel_operation", "change_operation")},
        route=("intelligence",)),
     _D("navy", "navy", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the fleets",
@@ -210,10 +220,12 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
                "launches them",
         COMMAND: "as steer, and you plan, launch and cancel raids and nuclear strikes yourself "
-                 "(plan_raid, launch_raid, cancel_raid), posted as the raids screen's own "
+                 "(plan_raid, launch_raid, cancel_raid; set_raid_risk and "
+                 "set_raid_auto_launch on a planned raid), posted as the raids screen's own "
                  "commands (DLL) at the screen's costs; the AI's raid planner still runs beside "
                  "you"},
-       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid")},
+       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid",
+                                             "set_raid_risk", "set_raid_auto_launch")},
        route=("raids",)),
     _D("fronts", "battle plans and front allocation", (AI, STEER), {
         AI: "the game's AI draws the plans and moves the armies",
@@ -293,11 +305,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
     "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
+    "trade": ("trade", None), "trade-unproven": ("trade", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "templates")
+            "intelligence", "templates", "trade")
 #: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
 AI_FILTER_DOMAINS = ("air", "navy")
 #: Domains that have left UNPROVEN: ``unproven=<domain>`` is still taken, and posts the layouts
@@ -313,7 +326,8 @@ _DOMAIN_WORDS = {"grand_strategy": "strategy", "goals": "strategy", "focuses": "
                  "prototypes": "projects", "special_projects": "projects",
                  "spies": "intelligence", "battle_plans": "fronts", "front": "fronts",
                  "units": "micro", "unit_micro": "micro", "clock": "timing", "speed": "timing",
-                 "raid": "raids", "nukes": "raids", "nuclear": "raids"}
+                 "raid": "raids", "nukes": "raids", "nuclear": "raids", "resources": "trade",
+                 "trades": "trade"}
 
 
 def _domain(word) -> str:
@@ -468,8 +482,11 @@ class Profile:
             return ""
         if not dll:
             return "no command DLL is loaded in this game"
-        if domain in UNPROVEN and domain not in self.unproven:
-            return "its command layout is not confirmed yet, so nothing is posted through the DLL"
+        from . import postable
+
+        # #1248: from the layouts' status and unproven=, as the route itself decides
+        if postable.domain_posts(domain, domain in self.unproven) is False:
+            return postable.GAP
         return ""
 
     def _does(self, name: str, dll: bool | None) -> str:

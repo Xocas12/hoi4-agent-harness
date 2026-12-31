@@ -150,8 +150,11 @@ def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int,
 
 
 @hooks.view("construction", "your construction queue, factories, each state's buildings and free "
-                            "building slots, resources; id=<state id> for one state in full")
+                            "building slots, resources; id=<state id> for one state in full; "
+                            "id=<building> for what one level gives and costs")
 def construction_view(ctx, ident):
+    if ident and str(ident).strip() in files.buildings(ctx.index):
+        return building_view(ctx.index, str(ident).strip(), ctx.tag.upper())
     try:
         industry = _industry(ctx)
     except LookupError as exc:
@@ -218,6 +221,67 @@ def construction_view(ctx, ident):
         out["queue_not_shown"] = (f"{len(queue) - MAX_QUEUE} more constructions; id=<state id> "
                                   "lists what is queued in one state")
     return out
+
+
+def building_view(index, building: str, tag: str) -> dict:
+    """One building as its construction-screen tooltip shows it (#1316): its description, what
+    one level gives, the resources it extracts, its cost in production points, its level cap,
+    and the country's own construction speed when the live modifier line has come in."""
+    from .effect_words import NUMBERS_NOTE, words_for
+
+    words = words_for(index)
+    info = files.buildings(index).get(building)
+    fx = files.building_effects(index).get(building, {})
+    out: dict = {"view": "construction", "building": building, "name": words.name(building)}
+    desc = words.tooltip(f"{building}_desc")
+    if desc:
+        out["description"] = desc
+    gives = []
+    if fx.get("state"):
+        gives.append("in its state: " + ", ".join(words.modifier(k, v) for k, v in fx["state"]))
+    if fx.get("country"):
+        gives.append("for the country: " + ", ".join(words.modifier(k, v) for k, v in fx["country"]))
+    if fx.get("resources"):
+        gives.append("extracts " + ", ".join(f"{v} {words.name(r)}" for r, v in fx["resources"].items()))
+    if gives:
+        out["each_level_gives"] = gives
+    costs = fx.get("costs") or {}
+    if costs.get("base_cost"):
+        out["cost"] = f"{costs['base_cost']} production points a level"
+        if costs.get("per_level_extra_cost"):
+            out["cost"] += f", {_signed(costs['per_level_extra_cost'])} for each level already built"
+        if costs.get("per_controlled_building_extra_cost"):
+            out["cost"] += (f", {_signed(costs['per_controlled_building_extra_cost'])} for each one "
+                            "the country already controls")
+    if info is not None:
+        cap = info.province_max if info.provincial else info.state_max
+        if cap:
+            out["max_level"] = f"{cap} per {'province' if info.provincial else 'state'}"
+        if info.shares_slots:
+            out["uses"] = "one shared building slot of its state a level"
+    speed = _construction_speed(tag)
+    if speed is not None:
+        out["your_construction_speed"] = (f"{_signed(f'{speed:g}')} (Construction Speed, every "
+                                          "modifier summed, live)")
+    out["numbers"] = NUMBERS_NOTE
+    return out
+
+
+def _signed(value) -> str:
+    text = str(value)
+    return text if text.startswith("-") else "+" + text
+
+
+def _construction_speed(tag: str) -> float | None:
+    try:
+        from .country_screens import screens_for
+
+        live = screens_for(tag)
+    except Exception:  # noqa: BLE001 - no live screens: nothing to add
+        return None
+    if not getattr(live, "runs", 0):
+        return None
+    return (live.modifiers.get("economy") or {}).get("production_speed_buildings_factor")
 
 
 def _mio_names(production) -> dict[str, str]:
@@ -679,7 +743,10 @@ def _archetypes_in(text: str) -> set[str]:
              "and the cv_cas role are documented for this strategy, never used with it by the game's files "
              "(unverified live). It stands until a later production_target for the same id replaces it "
              "(clear: true drops it). The game does not check how many factories or dockyards you own: keep "
-             "the sum of your targets below them. steer_production kind=min_factories adds to a role target "
+             "the sum of your targets below them. "
+             "A line gets no factory while the lines above it on the production screen take them all, "
+             "whatever its target (the briefing names such lines). "
+             "steer_production kind=min_factories adds to a role target "
              "(the game adds both); steer_production kind=units sets the mix. This is how a plan sets "
              "production; add_production_line is only a one-off line (the AI often removes those within "
              "days).",
@@ -903,6 +970,69 @@ def strategies(index, tag, plan, refused):
                 f"\tai_strategy = {{ {strategy} }}",
                 "}", ""]
     return {strategy_file(tag): "\n".join(out)}
+
+
+#: The ship roles' lines are named by hull in a save.
+_ROLE_HULLS = {"screen_ship": ("ship_hull_light",), "capital_ship": ("ship_hull_heavy", "ship_hull_cruiser"),
+               "submarine": ("ship_hull_submarine",), "carrier": ("ship_hull_carrier",)}
+
+
+@hooks.government
+def dead_targets(ctx):
+    """A standing production_target the save shows with no factory working on it (#1349): the
+    order was delivered, so only the save tells that it did nothing."""
+    industry = save.from_context(ctx)
+    if industry is None or industry.production is None:
+        return []
+    from . import savescan
+
+    held = savescan.of(ctx).country(ctx.tag.upper(), "variables") or {}
+    lines = []
+    for kind, body in industry.production:
+        if kind not in ("military_lines", "naval_lines"):
+            continue
+        ref = save.ref(save.get(body, "equipment_variant_index"))
+        lines.append((industry.designs.get(ref, ("?",))[0], int(save.num(save.get(body, "active_factories"))),
+                      int(save.num(save.get(body, "requested_factories")))))
+    starved, missing = [], []
+    for key, value in held.items():
+        if not key.startswith("llmb_pt_") or save.num(value) < 1:
+            continue
+        ident = key[len("llmb_pt_"):]
+        try:
+            if target_id(ident, ctx.index)[0] != ident:
+                continue
+        except hooks.OrderError:
+            continue                        # a construction target's variable: a building
+        mine = [row for row in lines if _line_of(row[0], ident, ctx.index)]
+        if any(active for _n, active, _r in mine):
+            continue
+        if mine:
+            starved.append(f"{ident} {save.num(value):g} (its line has 0 of "
+                           f"{sum(r for _n, _a, r in mine)} factories)")
+        else:
+            missing.append(f"{ident} {save.num(value):g}")
+    why = []
+    if starved:
+        why.append(f"{', '.join(starved)}: the game fills lines from the top of the production screen "
+                   "and the lines above took every factory")
+    if missing:
+        why.append(f"{', '.join(missing)}: there is no line for it (the game opens one once you have "
+                   "a design and a factory for it)")
+    if not why:
+        return []
+    return [f"- production_target with NO EFFECT in the {industry.date} save: " + "; ".join(why)
+            + ". No order of yours moves a line or takes factories off one, so a higher target will "
+              "not help"]
+
+
+def _line_of(design: str, ident: str, index) -> bool:
+    if design.startswith(_ROLE_HULLS.get(ident, (ident,))):
+        return True
+    try:
+        return target_id(design, index)[0] == ident
+    except hooks.OrderError:
+        return False
 
 
 @hooks.government

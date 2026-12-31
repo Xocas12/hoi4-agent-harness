@@ -61,6 +61,28 @@ WING_ACTIONS = ("mission", "region", "rebase", "cancel_rebase", "period", "aggre
 FLEET_ACTIONS = ("mission", "add_region", "remove_region", "set_regions", "engagement", "repair",
                  "home_base", "move", "release")
 ORDERS = ("wing_order", "fleet_order")
+#: The command each action posts (plan_wing, plan_fleet; "" for release, which posts nothing):
+#: an action is offered only while its layout may be posted (#1248, deskcmd.AirNavyRoute.offers).
+ACTION_COMMANDS: dict[tuple[str, str], str] = {
+    ("wing_order", "mission"): "CStratAirSetMissionCommand",
+    ("wing_order", "region"): "CStratAirEnableMissionCommand",
+    ("wing_order", "rebase"): "CStratAirTransferCommand",
+    ("wing_order", "cancel_rebase"): "CStratAirCancelTransferCommand",
+    ("wing_order", "period"): "CStratAirDayNightCommand",
+    ("wing_order", "aggressiveness"): "CStratAirChangeAggressivnessCommand",
+    ("wing_order", "split"): "CStratAirSplitCommand",
+    ("wing_order", "disband"): "CDeleteAirWingCommand",
+    ("wing_order", "release"): "",
+    ("fleet_order", "mission"): "CNavalMissionSetTypeCommand",
+    ("fleet_order", "add_region"): "CNavalMissionAddRegionCommand",
+    ("fleet_order", "remove_region"): "CNavalMissionRemoveRegionCommand",
+    ("fleet_order", "set_regions"): "CNavalMissionSetRegionsCommand",
+    ("fleet_order", "engagement"): "CSetNavyEngagementCommand",
+    ("fleet_order", "repair"): "CNavyRepairModeCommand",
+    ("fleet_order", "home_base"): "CSetFleetHomeBaseCommand",
+    ("fleet_order", "move"): "CNavalMissionMoveCommand",
+    ("fleet_order", "release"): "",
+}
 
 #: In-game hours of one AI planning cycle: a standing order is posted again at most this often.
 CYCLE_HOURS = {"wing": 4 * 24, "task_force": 5 * 24}

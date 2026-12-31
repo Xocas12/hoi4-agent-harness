@@ -274,6 +274,7 @@ def test_1152_slot_free_counts_only_the_countrys_own_advisors():
     vm.run("GER", "probe")
     assert [line.split("]: ")[1] for line in vm.log] == ["free"]
     ger.characters.add("GER_hermann_goring")
+    ger.hired.add("GER_hermann_goring")
     vm.log.clear()
     vm.run("GER", "probe")
     assert vm.log == [] and vm.unknown == []
