@@ -233,7 +233,8 @@ class SpyRoute(_Route):
         if ack.refused:
             raise _Stop(f"{what} not posted: {ack.refused}")
         if not ack.posted:
-            raise _Stop(f"{what} refused by the game's own check" + _HINT.get(command, ""),
+            raise _Stop(f"{what} refused by the game's own check" + cmdchannel.said(ack)
+                        + _HINT.get(command, ""),
                         guard=True)
 
     def __call__(self, order: dict, rule: str | None = None):

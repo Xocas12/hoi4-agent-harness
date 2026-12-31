@@ -652,8 +652,7 @@ class ProjectRoute(_Route):
                                  text=f"{name} {ident}: {command} sent, not answered yet"
                                       + self._after(done, args))
             if ack.refused or not ack.posted:
-                said = getattr(ack, "reason", "")
-                why = ack.refused or "refused by the game's own check" + (f": {said}" if said else "")
+                why = ack.refused or ("refused by the game's own check" + cmdchannel.said(ack))
                 return self._stopped(name, ident, command, done, args, why, guard=not ack.refused)
             done.append(command)
         self._log(f"projects {self.tag}: {ident} {_LOGGED[name]} by the projects screen's commands")

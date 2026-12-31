@@ -26,7 +26,7 @@ void *t_opnew(uint64_t size) {
 }
 
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
 /* the focus database: 247a90 (no arguments) and 2eb610(db, name) */
@@ -83,9 +83,9 @@ void *t_ctor_sub(void *obj, int32_t *tag, uint32_t track, void *sub, void *folde
     g_ct.calls++; g_ct.tag = *tag; g_ct.heap = (void *)tag == g_last_new; g_ct.track = track; g_ct.first = sub; g_ct.second = folder;
     return obj;
 }
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }

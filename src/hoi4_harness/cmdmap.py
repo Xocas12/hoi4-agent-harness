@@ -590,6 +590,56 @@ def validity_guard(data: bytes) -> dict | None:
             "main_thread_prologue": bytes(img.data[img.off(main):img.off(main) + 24]).hex()}
 
 
+#: The game's command runner asks the wrapper with a string for the reason (#1302): it makes an
+#: empty MSVC std::string on its stack (capacity 15 at +0x18, the first byte 0), passes its
+#: address in rdx, and frees it with the sized operator delete (capacity + 1 bytes; from 0x1000
+#: the block's start is the pointer before the text and the size 0x27 more).
+_REASON_MAKE = re.compile(rb"\x48\xc7\x44\x24(.)\x0f\x00\x00\x00.{0,12}?\x48\x8d\x54\x24(.)"
+                          rb".{0,8}?\xe8(....)", re.S)
+_REASON_FREE = re.compile(rb"\x48\x8b\x4c\x24(.)\x48\x8b\xc1\x48\x81\xfa\x00\x10\x00\x00"
+                          rb"\x72(.)\x48\x83\xc2\x27\x48\x8b\x49\xf8", re.S)
+
+
+def reason_string(data: bytes, wrapper: int | None = None) -> dict | None:
+    """How the game asks a command for its reason, from the file, read-only (#1302): the one
+    caller of the validity wrapper that passes a string (``site``, 0x22d0f1a in 1.20.2.1) and the
+    sized operator delete it frees the string with (``delete_rva``, ``delete_prologue``). None
+    unless exactly one call site makes the string, passes it and frees it with one function."""
+    img = read_image(data)
+    tva, tvs, tro, trs = img.sections[".text"]
+    text = img.data[tro:tro + min(tvs, trs)]
+    if wrapper is None:
+        found = validity_guard(data)
+        if found is None:
+            return None
+        wrapper = found["rva"]
+    hits = []
+    for m in _REASON_MAKE.finditer(text):
+        call = tva + m.end(3) - 5
+        if call + 5 + struct.unpack("<i", m.group(3))[0] != wrapper:
+            continue
+        cap, at = m.group(1)[0], m.group(2)[0]
+        if cap != at + 0x18:
+            continue
+        free = _REASON_FREE.search(text, m.end(), m.end() + 0x200)
+        if free is None or free.group(1)[0] != at:
+            continue
+        jb = tva + free.start(2) + 1 + free.group(2)[0]
+        jo = img.off(jb)
+        if jo is None or img.data[jo] != 0xE8:
+            continue
+        delete = jb + 5 + struct.unpack("<i", img.data[jo + 1:jo + 5])[0]
+        hits.append((call, delete))
+    if len(hits) != 1:
+        return None
+    site, delete = hits[0]
+    do = img.off(delete)
+    if do is None:
+        return None
+    return {"site": site, "delete_rva": delete,
+            "delete_prologue": bytes(img.data[do:do + 24]).hex()}
+
+
 #: The object the command sink and the pause state are asked of is "the current idler": the
 #: in-game one while a game is on screen, another class in the menus and on a loading screen.
 INGAME_IDLER = ".?AVCInGameIdler@@"

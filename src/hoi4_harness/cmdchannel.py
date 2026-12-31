@@ -644,6 +644,17 @@ class Ack:
     #: the designer's, and what the game asks of this country. None on any other ack.
     full: int | None = None
     asked: int | None = None
+    #: The game's own reason when its check refused the command (#1302): the text the check
+    #: wrote, the colour codes dropped, '' when it gave none or the DLL is older.
+    reason: str = ""
+
+
+def said(ack) -> str:
+    """The game's reason for a refusal as a clause to add to one: '' when there is none.
+    "#~ invalid target province" -> " (the game says: invalid target province)"."""
+    text = getattr(ack, "reason", "") or ""
+    text = " ".join(text.replace("#~", " ").split()).strip(" :.")
+    return f" (the game says: {text})" if text else ""
 
 
 @dataclass(frozen=True)
@@ -702,7 +713,7 @@ def parse_ack(line: str) -> Ack | None:
                check=check if check in VALIDATION_PATHS else "",
                lax=None if lax is None or lax < 0 else lax,
                held=num("hold"), skipped=num("skipped"),
-               full=num("full"), asked=num("asked"))
+               full=num("full"), asked=num("asked"), reason=kv.get("reason", "").strip())
 
 
 #: How the DLL asks a command whether it is valid (#542).

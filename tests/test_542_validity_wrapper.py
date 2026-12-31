@@ -187,7 +187,7 @@ def test_542_a_transport_that_says_nothing_is_raw():
 
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\n"
-    "unsigned char t_wrapper(void *, unsigned long long);\nunsigned char t_is_main(void);\n"
+    "unsigned char t_wrapper(void *, void *);\nunsigned char t_is_main(void);\n"
     "unsigned char t_post(void *, void *, unsigned char);\nextern unsigned char t_class_byte;\n"
     "#define LLMB_SESSION_POST_RVA ((uintptr_t)&t_post)\n"
     "static const unsigned char LLMB_SESSION_POST_SIG[] = {0};\n"

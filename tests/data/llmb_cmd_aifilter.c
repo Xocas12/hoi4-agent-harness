@@ -18,7 +18,7 @@ static int g_checks;
 static uint8_t g_state[0x600];
 void *t_game = g_state;
 void *t_opnew(uint64_t size) { return malloc(size); }
-uint8_t t_wrapper(void *cmd, uint64_t unused) { (void)cmd; (void)unused; return 1; }
+uint8_t t_wrapper(void *cmd, void *unused) { (void)cmd; (void)unused; return 1; }
 static uint8_t g_main = 1;
 uint8_t t_is_main(void) { return g_main; }
 uint8_t t_post(void *sink, void *cmd, uint8_t forced) { (void)sink; (void)cmd; (void)forced; return 1; }

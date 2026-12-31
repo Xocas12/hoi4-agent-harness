@@ -394,7 +394,8 @@ class DiplomacyRoute(_Route):
         if not ack.posted:
             self._log(f"diplomacy {self.tag}: the game refused {action} to {target}")
             return replace(got, ok=False, guard=True,
-                           text=f"{got.text}; sending it now was refused by the game's own check")
+                           text=f"{got.text}; sending it now was refused by the game's own check"
+                                f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")
 
@@ -454,7 +455,7 @@ class RequestRoute(_Route):
         if ack.refused:
             raise Refused(f"not posted ({ack.refused})")
         if not ack.posted:
-            raise Refused("refused by the game's own check")
+            raise Refused("refused by the game's own check" + cmdchannel.said(ack))
 
     def _respond(self, channel, request: int, accept: bool | None) -> None:
         self._carry(channel, RESPONSE, country=self._index(self.tag), request=request,
@@ -705,7 +706,7 @@ class FocusRoute(_Route):
             raise NotNow(f"not posted ({ack.refused})")
         self.standing = None
         if not ack.posted:
-            raise Refused(f"the game's own check refused {fid}")
+            raise Refused(f"the game's own check refused {fid}{cmdchannel.said(ack)}")
         return f"{fid} started by the focus window's command"
 
     def _attempt(self) -> tuple[str | None, bool]:
@@ -921,7 +922,8 @@ class DoctrineRoute(_Route):
         if not ack.posted:
             self._log(f"doctrines {self.tag}: the game's own check refused {ident}")
             return Delivered("live", False, guard=True,
-                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check")
+                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         where = f" (track {values['track']} of {values['folder']})" if "track" in values else ""
         self._log(f"doctrines {self.tag}: {ident}{where} posted as the officer corps screen's command")
         return Delivered("live", True, text=f"{DOCTRINE_ORDER} {ident}{where}: taken by the officer "
@@ -1093,7 +1095,8 @@ class RaidRoute(_Route):
         if not ack.posted:
             self._log(f"raids {self.tag}: the game's own check refused {name} {what}")
             return Delivered("live", False, guard=True,
-                             text=f"{name} {what} refused by the game's own check")
+                             text=f"{name} {what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         after = self._after(channel, name, raid, known) + (f". Note: {note}" if note else "")
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
@@ -1383,7 +1386,8 @@ class AirNavyRoute(_Route):
             return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
         if not ack.posted:
             return Delivered("live", False, guard=True,
-                             text=f"{name} {plan.what} refused by the game's own check")
+                             text=f"{name} {plan.what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:
