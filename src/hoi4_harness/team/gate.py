@@ -103,6 +103,8 @@ def objects_of(order: dict) -> tuple[str, ...]:
         return tuple(f"decision:{i}" for i in ids("decision_id", "decision", "item"))
     if name in ("set_front_order", "front_intent"):
         return tuple(f"state:{i}" for i in ids("state"))
+    if name == "unit_order":
+        return tuple(f"division:{i}" for i in ids("division"))
     if name in ("set_army_plan", "army_order"):
         return tuple(f"army:{i}" for i in ids("army"))
     return ()
@@ -516,11 +518,33 @@ STATE_WORDS = {
 }
 
 
+#: Orders that are no kind of tools.py: the decision desk's focus pick, the front desk's units.
+ELSE_AREAS = {"pick_focus": ("focus",), "unit_order": ("fronts",)}
+
+
 def kind_areas(kind: str, args: dict | None) -> tuple[str, ...]:
     """The control-profile domains of an order."""
     from ..control_profile import Profile
 
-    return tuple(Profile.kind_domains(kind, args))
+    return tuple(Profile.kind_domains(kind, args)) or ELSE_AREAS.get(kind, ())
 
 
-__all__ = ["Gate", "HARNESS", "HEAD", "Turn", "Verdict", "kind_areas", "objects_of"]
+class Through:
+    """A route that posts by itself (the decision desk's, the front desk's), with the gate before
+    it. Everything else about it is the route's own."""
+
+    def __init__(self, gate: Gate, route: Callable):
+        self._gate, self._route = gate, route
+
+    def __getattr__(self, name: str):
+        return getattr(self._route, name)
+
+    def __call__(self, order: dict, *args, **kw):
+        from ..baked import Delivered
+
+        return self._gate.send(
+            order, args[0] if args else kw.get("rule"), lambda: self._route(order, *args, **kw),
+            lambda text, again: Delivered("refused", False, guard=again, text=text))
+
+
+__all__ = ["ELSE_AREAS", "Gate", "HARNESS", "HEAD", "Through", "Turn", "Verdict", "kind_areas", "objects_of"]

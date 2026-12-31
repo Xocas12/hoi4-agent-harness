@@ -466,7 +466,11 @@ class Session:
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
                  fresh_save: str | None = None, answer_ticks: str = "uncertain",
-                 warmup: bool = False):
+                 warmup: bool = False, teams: dict[str, str] | None = None,
+                 team_args: list[str] | None = None):
+        #: play-ai --team (team/wire.py): tag -> the roster of an LLM country several models run,
+        #: and the team settings given on the command line, passed on as they are.
+        self.teams, self.team_args = dict(teams or {}), list(team_args or [])
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: #1093: read each country's start ahead in its own process while its model plans
         #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
@@ -1113,7 +1117,8 @@ class Session:
                     + (["--command-route", self.command_route] if self.command_route else [])
                     + (["--fresh-save", self.fresh_save] if self.fresh_save else [])
                     + (["--control", self.control] if self.control else [])
-                    + (["--role-model", role_text(self.role_models)] if self.role_models else []))
+                    + (["--role-model", role_text(self.role_models)] if self.role_models else [])
+                    + (["--team", self.teams[tag], *self.team_args] if tag in self.teams else []))
             # #1093: the responder writes the start stage it has reached here (startup_clock), for
             # the progress line of wait_ready
             from .startup_clock import STAGE_ENV, STAGE_FILE

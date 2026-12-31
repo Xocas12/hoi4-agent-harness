@@ -20,7 +20,7 @@ from . import ledger as L
 from . import prices, prompts, routing, tool
 from .budget import RESOURCES, Budget, Stock, stocks_from_save
 from .desk import Desk
-from .gate import Gate, Turn, kind_areas
+from .gate import Gate, Through, Turn, kind_areas
 from .roster import HARNESS, HEAD, HEAD_ONLY, PERSON, Roster, deputy
 from .state import StateError, TeamState, date_text, hours
 from .talk import Talk
@@ -93,6 +93,10 @@ class Crew:
         #: ``fn(text)``: tells the person. The default goes to their alert feed.
         self.tell = self._tell
         self.save_listeners: list[Callable[[str, int | None], None]] = []
+        #: staff.Staff: the person's line to their own models (a person's country only).
+        self.staff = None
+        #: The decision desk, and who it asks for each kind while the area is a model's.
+        self.desk, self._desk_kinds = None, {}
         self._attach(responder)
         for name in ([HEAD] if roster.seat == PERSON else []) + roster.names():
             if name == HEAD or self.state.base_areas(name):
@@ -107,6 +111,58 @@ class Crew:
         for host in (r.chat_host, r.plan_host, r.urgent_host):
             if host is not None:
                 host.team = Desk(self, HEAD)
+
+        controller = getattr(getattr(r, "fronts", None), "controller", None)
+        if getattr(controller, "post", None) is not None:
+            controller.post = self._unit_post(controller.post)
+
+    def _unit_post(self, post: Callable) -> Callable:
+        """The front desk's unit orders, with the gate before each."""
+        from ..baked import Delivered
+        from ..micro.tactical import Posted, as_order
+
+        def go(unit):
+            kept = []
+
+            def out():
+                kept.append(post(unit))
+                p = kept[0]
+                return Delivered("live" if not p.unavailable else "plan", p.ok, guard=p.guard or
+                                 p.unavailable, pending=p.pending, text=p.text)
+
+            said = self.gate.send(as_order(unit), None, out,
+                                  lambda text, again: Delivered("refused", False, text=text))
+            return kept[0] if kept else Posted(False, guard=True, text=said.text)
+
+        return go
+
+    def attach_desk(self, desk) -> None:
+        """The decision desk posts by routes of its own: the gate goes before each, and it asks for
+        no choice of an area the person runs."""
+        if desk is None:
+            return
+        self.desk, self._desk_kinds = desk, dict(desk.settings)
+        deliver = self.r.delivery.deliver
+        for kind, route in list(desk.routes.items()):
+            if route != deliver and not isinstance(route, Through):
+                desk.routes[kind] = Through(self.gate, route)
+        self._desk_areas()
+
+    def _desk_areas(self) -> None:
+        if self.desk is None:
+            return
+        from ..control_profile import DECIDE_KINDS
+        from ..decisions import GAME_AI
+
+        for kind, was in self._desk_kinds.items():
+            now = was if self.runs(DECIDE_KINDS.get(kind, "strategy")) else GAME_AI
+            if self.desk.settings.get(kind) == now:
+                continue
+            self.desk.settings[kind] = now
+            reset = getattr(self.desk.routes.get(kind), "reset", None)
+            if now == GAME_AI and callable(reset):
+                with contextlib.suppress(Exception):
+                    reset()                     # what still waited there is forgotten
 
     def _open(self, name: str) -> lane_mod.Lane:
         lane = self.lanes[name] = lane_mod.Lane(self, name, lambda: self._make(name),
@@ -647,6 +703,9 @@ class Crew:
 
     def give(self, name: str, areas) -> list[str]:
         """The person hands ``areas`` to member ``name`` (while playing)."""
+        areas = [a for a in areas if a not in self.areas_refused]
+        if not areas:
+            return []
         with self.state.change() as s:
             for area in areas:
                 s.set_owner(area, name)
@@ -656,6 +715,7 @@ class Crew:
             lane = self._open(name)
         else:
             lane.renew()
+        self._desk_areas()
         self.state.journal("give", member=name, areas=list(areas))
         lane.offer("the person gave you this area just now: look at it and run it", asked=True)
         return list(areas)
@@ -671,6 +731,7 @@ class Crew:
             theirs = {a for a, who in s.owners().items() if who == PERSON}
             if theirs and self.roster.seat == PERSON:
                 self._clear_standing(theirs)
+                self._desk_areas()
             if not r._plan_lock.acquire(blocking=False):
                 return False
             try:
@@ -877,9 +938,13 @@ class Crew:
         """On disk before the model is asked: a restart takes it up again."""
         with contextlib.suppress(StateError), self.state.change():
             self._member(name)["busy"] = [str(x)[:200] for x in [*job.reasons, *job.lines]][:4]
+        if self.staff is not None and job.lines:
+            self.staff.drafting(name, True)
 
     def turn_done(self, name: str, job, answer: dict | None, applied, shown: dict) -> None:
         """A member's turn ended: noted, counted, its lines sent."""
+        if self.staff is not None and job.lines:
+            self.staff.drafting(name, False)
         hour = self.hour()
         with self.state.change():
             row = self._member(name)
@@ -906,6 +971,12 @@ class Crew:
 
     def say(self, name: str, text: str) -> None:
         """A member's line to the person (only a person's own team has one)."""
+        if self.staff is not None:
+            self.staff.say(name, text)
+
+    def _staff_step(self) -> None:
+        if self.staff is not None:
+            self.staff.poll()
 
     def status_text(self) -> str:
         """Who runs what, on which goal, and what is free: for a prompt and for the person."""
@@ -955,8 +1026,8 @@ class Crew:
             self.tick()
 
     def tick(self) -> None:
-        for step in (self._clock_step, self.adopt_rules, self._save_step, self._deadlines, self.sweep,
-                     self._head_watch, self._lanes_step):
+        for step in (self._staff_step, self._clock_step, self.adopt_rules, self._save_step,
+                     self._deadlines, self.sweep, self._head_watch, self._lanes_step):
             try:
                 step()
             except Exception as exc:  # noqa: BLE001 - one step must never stop the others
@@ -1084,6 +1155,8 @@ class Crew:
 
     def close(self) -> None:
         self._stop.set()
+        if self.staff is not None:
+            self.staff.close()
         closing = [lane.stop() for lane in self.lanes.values() if not lane.closed]
         for thread in closing:
             if thread is not None:

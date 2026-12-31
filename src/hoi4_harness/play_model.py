@@ -34,6 +34,8 @@ LEVELS = {"ai": "Left to the game", "steer": "The AI player guides it",
 #: the jobs a model can be chosen for besides planning (--model) and chat (--chat-model)
 ROLE_JOBS = (("decide", "Answering events and requests"), ("urgent", "Emergencies"),
              ("debrief", "The after-game summary"))
+#: --team: one model for a country, or a head with six specialists (docs/team-play.md)
+TEAM = ((False, "One model"), (True, "A team of models with one head"))
 _TAG = re.compile(r"^[A-Z0-9]{3}$")
 
 
@@ -41,13 +43,14 @@ def defaults() -> dict:
     """``play-ai``'s own defaults: its parser's, the control profile it would use with no
     --control (so $HOI4_CONTROL counts here as it does there) and the pause setting."""
     from . import cli, control_profile
+    from .team.crew import TURNS_PER_MONTH
 
     args = cli.build_parser().parse_args(["play-ai"])
     profile = control_profile.resolve(None, None, None, None)
     return {"model": args.model, "chat_model": args.chat_model, "talk": args.talk,
             "debrief": args.debrief, "spectate": args.spectate, "vanilla": args.vanilla,
             "start": args.start or _session_start(), "levels": dict(profile.levels),
-            "pause": profile.pause}
+            "pause": profile.pause, "team_turns": TURNS_PER_MONTH}
 
 
 def _session_start() -> str:
@@ -82,6 +85,8 @@ class Choices:
     spectate: bool = False
     uncertain_ticks: bool = True    # the diplomacy window's yes and no marks (answer_ticks.py)
     load_last_save: bool = False
+    team: bool = False              # each AI country is run by a team (--team full)
+    team_turns: int = 0             # the specialists' ordinary turns a game month; 0: play-ai's own
     game_dir: str = ""
 
     def problems(self) -> list[str]:
@@ -156,6 +161,10 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         out += ["--answer-ticks", "game"]
     if choices.load_last_save and not choices.new:
         out.append("--continue-save")
+    if choices.team:
+        out += ["--team", "full"]
+        if choices.team_turns:
+            out += ["--team-turns", str(choices.team_turns)]
     if choices.game_dir:
         out += ["--game-dir", choices.game_dir]
     return out
