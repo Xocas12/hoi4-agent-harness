@@ -483,7 +483,7 @@ def handover(s: Session) -> None:
 
 
 #: The missions no other plan gives, each possible for ENG in V1B_1942-01-12.hoi4.
-MISSIONS = (("quiet_network", {"state": 6}), ("propaganda", {"state": 6}),
+MISSIONS = (("quiet_network", {"state": 6, "others_go_home": True}), ("propaganda", {"state": 6}),
             ("boost_ideology", {"state": 6}), ("root_out_resistance", {"state": 116}),
             ("control_trade", {"target": "SWE"}), ("diplomatic_pressure", {"target": "SWE"}))
 
@@ -609,7 +609,7 @@ def moved_alone(s: Session, tag: str, ident: int, name: str, mission: str, state
     def run():
         was, since = s.side(tag).w.operatives, s.date
         ok, text = s.order(tag, "set_operative_mission", operatives=[ident], mission=mission,
-                           state=state)
+                           state=state, others_go_home=True)
         s.keep(name)
         shown = doing(s, tag, ident, mission, state=state)
         now = s.side(tag).w.operatives
@@ -626,6 +626,41 @@ def one_moves(s: Session) -> None:
     agrees, so GER's 33710 is the control."""
     s.step("eng_one_moves", "ENG", moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6))
     s.step("ger_one_moves", "GER", moved_alone(s, "GER", 33710, "GER_MOVED", "quiet_network", 126))
+
+
+def with_others(s: Session, name: str, ident: int, mission: str, home: set[int], **args):
+    """An order to one of ENG's: exactly ``home`` of the others are home after it, the rest keep
+    theirs, and the answer names those (#1378)."""
+    def run():
+        was, since = s.side("ENG").w.operatives, s.date
+        ok, text = s.order("ENG", "set_operative_mission", operatives=[ident], mission=mission,
+                           state=6, **args)
+        s.keep(name)
+        now = s.side("ENG").w.operatives
+        moved = {i: f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                 if i != ident and (i not in now or now[i].doing != o.doing)}
+        right = (set(moved) == home and all(spy_plan.at_home(now[i], "ENG") for i in home)
+                 and all(str(i) in text for i in home))
+        return ok and right and doing(s, "ENG", ident, mission, state=6), (
+            f"{since} to {s.date}: " + ("; ".join(moved.values()) or "the others keep theirs")
+            + " | " + text)
+    return run
+
+
+def quiet(s: Session) -> None:
+    """V1B_1942-01-12.hoi4 (#1378). ENG's 8846, 9932, 10257 and 10572 are on one network in GER."""
+    e, three = "ENG", {8846, 9932, 10257}
+    s.step("active_leaves_others", e, with_others(s, "ACTIVE", 10572, "propaganda", set()))
+    s.step("quiet_refused", e, refused(
+        s, e, "sends home your others on it", "set_operative_mission", operatives=[10572],
+        mission="quiet_network", state=6))
+    s.step("quiet_accepted", e, with_others(s, "QUIET", 10572, "quiet_network", three,
+                                            others_go_home=True))
+    s.step("active_on_quiet_refused", e, refused(
+        s, e, "expected to send home your others on it", "set_operative_mission",
+        operatives=[10257], mission="build_intel_network", state=6))
+    s.step("active_on_quiet_accepted", e, with_others(
+        s, "WOKEN", 10257, "build_intel_network", {10572}, others_go_home=True))
 
 
 def one_moves_later(s: Session) -> None:
@@ -665,7 +700,8 @@ def again(s: Session) -> None:
 
 PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
          "advisor": advisor, "again": again, "load": load,
-         "one_moves": one_moves, "one_moves_later": one_moves_later}
+         "one_moves": one_moves, "one_moves_later": one_moves_later,
+         "quiet": quiet}
 
 
 def run(s: Session, plan) -> int:
@@ -674,11 +710,12 @@ def run(s: Session, plan) -> int:
                      "handover": {"ITA"}, "rest": {"ENG", "ITA"},
                      "advisor": {"ENG"}, "again": {"ENG"}, "load": set(),
                      "one_moves": {"ENG", "GER"},
-                     "one_moves_later": {"ENG", "GER"}}[plan.__name__]
+                     "one_moves_later": {"ENG", "GER"},
+                     "quiet": {"ENG"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
-        if plan in (again, load, one_moves, one_moves_later) and not s.report["steps"]:
+        if plan in (again, load, one_moves, one_moves_later, quiet) and not s.report["steps"]:
             s.save()
             s.keep("LOADED")            # before the hold: what the save itself says
         s.report["hold"] = s.hold()

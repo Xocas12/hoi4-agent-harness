@@ -46,6 +46,8 @@ MISSIONS = {
     "boost_ideology": (5, "state"), "control_trade": (6, "country"),
     "diplomatic_pressure": (7, "country"), "propaganda": (8, "state"),
 }
+#: The missions that work through a network of ours in the state (0x1287c00, #1378)
+ON_NETWORK = ("build_intel_network", "quiet_network", "boost_ideology", "propaganda")
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
                   "cancel_upgrade", "become_spy_master", "ask_for_spy_master",
                   "take_faction_post", "ask_for_faction_post", "operations_priority")
@@ -715,6 +717,19 @@ def _country(args: dict, w: World, default: str = "") -> str:
     return target
 
 
+def sent_home(w: World, who: list[Operative], name: str, holder: str) -> list[Operative]:
+    """#1378: our others that the game takes off the network in ``holder`` when ``who`` get mission
+    ``name`` there (0x1287c00): the active ones for a quiet network, the quiet ones for any other.
+    The game follows the network from the state; every one in the country is named here, since the
+    save does not say which states hang together."""
+    if name not in ON_NETWORK:
+        return []
+    ids = {o.id for o in who}
+    return [o for o in w.operatives.values() if o.id not in ids and o.status not in BUSY
+            and o.mission in ON_NETWORK and o.target == holder
+            and (o.mission == "quiet_network") != (name == "quiet_network")]
+
+
 def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operative]]:
     """``set_operative_mission``: ``(command, values, operatives)``, or Refused with the screen's
     reason. ``number(tag)`` is a country's tag index."""
@@ -760,6 +775,15 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
                               + (f"yours on {holder} does not reach it" if w.networks.get(holder)
                                  else f"you have none on {holder}") + ")")
             _open_state(w, state, MIN_VP if name != "quiet_network" else 0.0, index)
+            others = sent_home(w, who, name, holder)
+            if others and args.get("others_go_home") is not True:
+                raise Refused(
+                    ("a quiet network goes to sleep as a whole, and the game sends home"
+                     if name == "quiet_network" else
+                     "the network there is kept quiet, and an active mission is expected to send home")
+                    + " your others on it: "
+                    + ", ".join(f"{o.id} {o.name} ({o.doing})" for o in others)
+                    + ". Nothing was sent; to do it all the same, order it with others_go_home: true")
             values["target"] = number(holder)
         if name == "boost_ideology":
             values["ideology"] = _ideology(args, w, index)
@@ -901,7 +925,13 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
         ok = all(o is not None and (at_home(o, after.tag) if want == "none" else
                                     o.mission == want and (not o.state or o.state == state))
                  for o in found)
-        return ok, "; ".join(f"{o.name}: {o.doing}" if o else "gone" for o in found)
+        named = {o.id for o in found if o is not None}
+        home = [o for i, o in before.operatives.items() if i not in named
+                and o.status not in BUSY and not at_home(o, before.tag)
+                and i in after.operatives and at_home(after.operatives[i], after.tag)]
+        return ok, "; ".join(f"{o.name}: {o.doing}" if o else "gone" for o in found) + (
+            "; now at home as well: " + ", ".join(f"{o.id} {o.name} (was {o.doing})" for o in home)
+            if home else "")
     target = str(args.get("target") or "").upper()
     now = after.ciphers.get(target, Cipher(target))
     says = (f"{target}'s cipher is " + ("in use" if now.in_use else "being decrypted" if now.working

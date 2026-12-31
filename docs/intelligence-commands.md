@@ -91,6 +91,14 @@ coverage. Two rules are the harness's own, not read from the
 screen's code: the quiet network needs a network of ours in the state, and an operative who is
 captured, in hiding, on an operation or being dismissed takes no new mission.
 
+**A quiet network sends the others home (#1378).** After a mission set in a state the game goes over
+our operatives on that network (0x1287c00): a quiet network takes off the active ones (0x104b6b0),
+any other mission the quiet ones (0x104b680), and each gets its default mission, counter-intelligence
+at home (0xc80800). The screen's own order goes through the same code. Seen in the rig runs P8R and
+P8MOVE_A for the quiet network; the other way round is read, not seen. So such an order is refused
+with the names until it says `others_go_home`, and the answer names whoever is at home in the save
+after it. The harness moves nobody by itself.
+
 **Operations (#1076, `spy_ops.py`).** The order of things is the screen's: preparing starts the
 civilian factory work and collects the equipment; operatives can be assigned from then on; launch
 when all is there; one that has started cannot be cancelled. `prepare_operation` creates the
