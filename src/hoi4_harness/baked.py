@@ -747,8 +747,8 @@ class Delivery:
         held = self._refused_press.get(key)
         if held is None:
             return None
-        from .surface_probe import PRESS_NOW, UNCHECKED
         from .game_calendar import days_between
+        from .surface_probe import PRESS_NOW, UNCHECKED
         from .world_news import iso_day
 
         state, probed = self._offer(key[0])
