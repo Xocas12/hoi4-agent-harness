@@ -57,7 +57,8 @@ def test_there_are_80_kinds_and_every_one_is_a_tool():
     # #1233: set_template: 84.
     # #1292: assign_scientist, remove_scientist, cancel_special_project, recruit_scientist,
     # dismantle_facility: 89. #1290: set_raid_risk, set_raid_auto_launch: 91.
-    assert len(tools.kinds(include_refused=True)) == 91
+    # #1348: set_line_factories, move_line, close_line: 94.
+    assert len(tools.kinds(include_refused=True)) == 94
     assert tools.CANNOT_DO == ()
     offered = {s.name for s in tools.order_specs("SOV")}
     for kind in tools.CANNOT_DO:

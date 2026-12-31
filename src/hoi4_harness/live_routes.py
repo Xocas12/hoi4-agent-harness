@@ -80,6 +80,9 @@ HIDDEN: dict[str, Hidden] = {
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
+    **{k: Hidden("only the command DLL carries it (the production screen's own command: "
+                 "production=command with --command-dll, and unproven=production until seen live)")
+       for k in ("set_line_factories", "move_line", "close_line")},
     "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "

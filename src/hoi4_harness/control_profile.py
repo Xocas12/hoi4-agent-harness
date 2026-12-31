@@ -138,7 +138,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                 "the lines and may not hold a minimum",
         COMMAND: "as decide, and the lines themselves are edited by the game's own command (DLL)"},
        {STEER: ("production_target", "steer_production", "steer_market"),
-        DECIDE: ("add_production_line",)},
+        DECIDE: ("add_production_line",),
+        COMMAND: ("set_line_factories", "move_line", "close_line")},
        desk="production", route=("production",)),
     _D("construction", "construction", (AI, STEER, DECIDE), {
         AI: "the game's AI builds",
@@ -281,6 +282,7 @@ DECIDE_KINDS = {"focus": "focus", "events": "events", "diplomacy": "diplomacy",
 #: --command-route words -> (domain, option): "unproven", "unpaired" or None
 ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "production": ("production", None),
+    "production-unproven": ("production", "unproven"),
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
@@ -299,7 +301,7 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
+UNPROVEN = ("production", "events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
             "intelligence", "air", "navy", "templates")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
