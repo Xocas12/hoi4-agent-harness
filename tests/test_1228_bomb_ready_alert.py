@@ -13,7 +13,8 @@ def _save(date: str, stocks: dict[str, tuple[int, int]]) -> str:
     """``stocks``: tag -> (fission bombs, production progress). #1332: ``amount`` is 1000 x bombs +
     progress, and the bridge's ``llmb_nukes`` (num_of_nukes) agrees."""
     body = "".join(
-        f"\t{tag}={{\n\t\tnukes={{\n\t\t\t{{\n\t\t\t\tamount={1000 * a + p}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n"
+        f"\t{tag}={{\n\t\tnukes={{\n\t\t\t{{\n\t\t\t\tamount={1000 * a + p}\n"
+        f"\t\t\t\tnukes_ready=0\n\t\t\t}}\n"
         f"\t\t\t{{\n\t\t\t\tamount=0\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n\t\t}}\n"
         f"\t\tvariables={{\n\t\t\tllmb_nukes={a}\n\t\t}}\n\t}}\n"
         for tag, (a, p) in stocks.items())

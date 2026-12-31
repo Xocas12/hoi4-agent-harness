@@ -33,7 +33,6 @@ Never another country's raid, unit or source: the country is compared with the s
 from __future__ import annotations
 
 import logging
-
 import re
 from dataclasses import dataclass, field
 
