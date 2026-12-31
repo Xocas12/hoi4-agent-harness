@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 
 from . import gencache
+from .effect_words import NUMBERS_NOTE, words_for
 from .event_steer import _Doc, _flat
 from .loctext import strip_codes
 
@@ -181,12 +182,15 @@ class Spirits:
             out["kind"] = ("law" if idea.law else "spirit"
                            if idea.category in ("country", "dynamic", "hidden_ideas")
                            else idea.category)
-            out["effects"] = idea.effects or "(no effects of its own: see its description)"
+            words = words_for(self.index)
+            out["effects"] = (words.of_idea(idea.effects, full=full)
+                              or "(no effects of its own: see its description)")
             if holding is not None and ident in holding.dynamic and idea.keys:
                 values = holding.dynamic[ident]
                 if len(values) == len(idea.keys):
-                    out["effects"] = "now: " + " ".join(
-                        f"{k} = {v:g}" for k, v in zip(idea.keys, values, strict=True) if v)
+                    out["effects"] = "now: " + ", ".join(
+                        words.modifier(k, f"{v:g}")
+                        for k, v in zip(idea.keys, values, strict=True) if v)
         if holding is not None and ident in holding.timed:
             out["days_left"] = holding.timed[ident]
         if full:
@@ -236,9 +240,10 @@ class Spirits:
                            "country's spirits with their effects"}
         tag = (ident or me).upper()
         if tag in holdings:
-            return {"view": "spirits", "country": tag, **self.of(holdings[tag], full=True)}
+            return {"view": "spirits", "country": tag, **self.of(holdings[tag], full=True),
+                    "numbers": NUMBERS_NOTE}
         if ident and ident in self.ideas:
-            return {"view": "spirits", **self._one(ident, full=True)}
+            return {"view": "spirits", **self._one(ident, full=True), "numbers": NUMBERS_NOTE}
         return {"error": f"no country {ident!r} in the last save and no idea of that id"}
 
 

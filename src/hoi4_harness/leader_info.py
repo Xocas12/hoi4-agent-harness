@@ -53,30 +53,31 @@ def _traits(index) -> dict[str, str]:
         for a, b in doc.blocks(0, len(text), "leader_traits"):
             for trait, ta, tb in _children(doc, a, b):
                 body = text[ta + 1:tb]
-                parts = [f"{k} = {variables.get(v, v)}" for k, v in _top_lines(body)
-                         if k not in META and not k.startswith("ai_")]
+                top = [f"{k} = {variables.get(v, v)}" for k, v in _top_lines(body)
+                       if k not in META and not k.startswith("ai_")]
+                # the form spirits.Idea.effects has, so effect_words.of_idea reads both (#1314)
+                parts = ["modifier: " + " ".join(top)] if top else []
                 for key in EFFECT_BLOCKS:
                     for x, y in doc.blocks(ta + 1, tb, key):
                         parts.append(f"{key}: {_flat(text[x + 1:y], 300)}")
                 tip = doc.value(ta + 1, tb, "custom_modifier_tooltip")
                 if tip:
-                    parts.append(f"tooltip:{tip}")
-                out[trait] = " ".join(parts)
+                    parts.append(f"tooltip: {tip}")
+                out[trait] = " | ".join(parts)
     return out
 
 
-def _effects(index, traits: list[str]) -> list[dict]:
+def _effects(index, traits: list[str], full: bool = False) -> list[dict]:
+    from .effect_words import words_for
+
     known = S.cached(index, "leader_traits", _traits) if index is not None else {}
-    tips = {t: re.search(r"tooltip:(\S+)", known.get(t, "")) for t in traits}
-    names = S.loc(index, set(traits) | {m.group(1) for m in tips.values() if m}) if index else {}
+    names = S.loc(index, set(traits)) if index else {}
+    words = words_for(index)
     out = []
     for trait in traits:
-        effects = known.get(trait)
-        if effects and tips[trait]:
-            tip = S.clean(names.get(tips[trait].group(1), ""))
-            effects = effects.replace(f"tooltip:{tips[trait].group(1)}", f"({tip})" if tip else "")
+        effects = words.of_idea(known.get(trait, ""), full=full)
         out.append({"trait": S.clean(names.get(trait, "")) or trait, "id": trait,
-                    "effects": (effects or "").strip() or "(no effects in common/country_leader)"})
+                    "effects": effects or "(no effects in common/country_leader)"})
     return out
 
 
@@ -135,7 +136,7 @@ def view(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     if ident and not scan.has_country(tag):
         known = S.cached(index, "leader_traits", _traits) if index is not None else {}
         if ident in known:
-            return {"view": "leader", **_effects(index, [ident])[0]}
+            return {"view": "leader", **_effects(index, [ident], full=True)[0]}
         return {"error": f"no country {ident!r} in the last save and no leader trait of that id"}
     head = leader(scan, index, tag)
     if head is None:

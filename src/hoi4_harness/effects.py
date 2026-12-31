@@ -260,6 +260,25 @@ def ledger(sessions: Path, ais: list[str], run: Path, saves: list[dict], flags: 
     return book
 
 
+def designs_section(sessions: Path, ais: list[str], run: Path, saves: list[dict]) -> str:
+    """One row per accepted production_target: whether the country owned a design for it then."""
+    times = clock(run)
+    rows = []
+    for tag in ais:
+        for order in orders_of(sessions / tag.lower() / "deliver.jsonl", times):
+            args = order["args"]
+            if order["name"] != "production_target" or not order["accepted"] or args.get("clear") \
+                    or not order["date"]:
+                continue
+            family = str(args.get("equipment", ""))
+            owned = effects_state.design_owned(family, order["date"], saves, tag)
+            rows.append(f"- {from_number(order['date'])} {tag} {family} {args.get('factories')}: "
+                        f"own design {owned}")
+    if not rows:
+        return ""
+    return "\n".join(["", "### Production targets: a design of its own at the order", "", *rows]) + "\n"
+
+
 def red_flags(book: dict) -> list[str]:
     out = []
     for (tag, kind), row in sorted(book.items()):
@@ -329,7 +348,7 @@ def grade(run: str | Path, save_paths: list[Path], mod_dir: str | Path | None = 
     notes.append(f"Saves read: {len(saves)} ({', '.join(from_number(s['date']) for s in saves)}).")
     book = ledger(sessions, ais, run, saves, record["flags"])
     flags = mod_coverage.lines(record, ais) + red_flags(book)
-    return render(book, flags, notes), flags
+    return render(book, flags, notes) + designs_section(sessions, ais, run, saves), flags
 
 
 def saves_in(run: Path, extra: str | None) -> list[Path]:

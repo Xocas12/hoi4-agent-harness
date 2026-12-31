@@ -132,8 +132,7 @@ def _render(index, tag, focuses, texts, done, roots, owner, children, gist_chars
             if fid in done:
                 line += " Done"
             if gist_chars:
-                reward = info.reward if info is not None else (
-                    focus_info.script(focus.reward) if focus.reward else "")
+                reward = focus_info._reward(index, focus, info)
                 line += ": " + (focus_info.gist(reward, gist_chars) or "(no reward)")
             out.append("  " + line)
     return "\n".join(out)

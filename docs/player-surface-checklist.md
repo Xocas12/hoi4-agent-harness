@@ -393,7 +393,7 @@ Wiki: https://hoi4.paradoxwikis.com/Faction
 - [ ] Enact or remove faction rules (1 initiative). DO, faction screen. (b) `set_faction_rule` with `add_faction_initiative = -1`.
 - [ ] Manpower contribution level (0/5/10/15%). DO, faction screen. (b) `set_faction_member_upgrade_min` (unverified whether it is the member's own setting); otherwise (d).
 - [ ] Faction theaters and theater commanders. DO, faction screen. (c) `common/ai_faction_theaters`; otherwise (d).
-- [ ] Joint research facility; supportive scientist. DO, faction screen. (d).
+- [ ] Joint research facility; supportive scientist. DO, faction screen. (d) `share_facility`, `lend_scientist`, `recall_scientist` through the command DLL (#1328); not run in a game yet.
 - [x] Become spymaster. DO, faction intelligence. (a, steer) `steer_intelligence spymaster` (`become_spymaster`).
 
 ## 24. War goals and world tension
