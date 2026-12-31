@@ -72,6 +72,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
     expected.update({k: ["Hidden", "no live route yet"]
                      for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
+    # #1348: the production screen's line commands, only the command DLL's line route
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
+                     for k in ("set_line_factories", "move_line", "close_line")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that
