@@ -44,9 +44,12 @@ def test_1359_the_raid_route_refuses_cancel_with_the_true_reason(tmp_path):
     route = deskcmd.RaidRoute("GER", lambda order, rule=None: None, lambda: None, tmp_path / "a.hoi4",
                               lambda: {}, None, unproven=False,
                               log=lambda s: None)
+    # NB2's live refusal of cancel_raid 549 had the raid layout static; it is confirmed since #1225
+    lay = cmdchannel.load_layouts()
+    route.layouts = {**lay, "commands": {**lay["commands"], "CExecuteRaidCommand": {
+        **lay["commands"]["CExecuteRaidCommand"], "status": "static"}}}
     with pytest.raises(deskcmd.NotNow) as raised:
         route._ready()
-    # the shipped layouts, as in NB2's live refusal of cancel_raid 549
     assert str(raised.value).startswith("raids orders are switched off in this setup: "
                                         "CExecuteRaidCommand is read from the executable")
     assert "not confirmed for this game build" not in str(raised.value)

@@ -51,7 +51,7 @@ def test_1218_a_default_game_offers_and_posts_plan_launch_and_cancel(tmp_path, m
     from types import SimpleNamespace
 
     import test_1023_raid_orders as T
-    from hoi4_harness import cli, deskcmd, live_routes, projects_raids
+    from hoi4_harness import cli, deskcmd, live_routes, projects_raids, spycmd
     Delivery = T.Delivery
 
     monkeypatch.setattr(projects_raids, "ROUTED", set())
@@ -59,6 +59,8 @@ def test_1218_a_default_game_offers_and_posts_plan_launch_and_cancel(tmp_path, m
     # the routes cli builds take kinds out of the offer; none of that may outlive this test
     monkeypatch.setattr(live_routes, "_REPLACED", {})
     monkeypatch.setattr(live_routes, "_VALUES", {})
+    # spies are on by default too (#1227): their hold thread is not started here
+    monkeypatch.setattr(spycmd.Holder, "start", lambda self: None)
     game_root = tmp_path / "g"
     game_root.mkdir()
     for rel, text in T.FILES.items():
