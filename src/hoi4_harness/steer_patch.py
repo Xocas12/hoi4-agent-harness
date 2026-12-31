@@ -49,6 +49,7 @@ import json
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -677,6 +678,8 @@ def _generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
     control profile leaves to the game's AI, or an AI mod, gets none, so that mod's files
     stand); ``plans`` False leaves the strategy plan copies out (they serve the focus pick only).
     The row numbering and the dispatch cover every kind whatever is copied."""
+    from . import gencache
+
     catalog = build(index)
     tags = list(tags)
     wanted = {(i.kind, i.file) for t in tags for i in tag_rows(index, t) if i.kind in kinds}
@@ -684,13 +687,23 @@ def _generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
         refused += [f"steer_patch: {rel} was not read ({why}); its entries cannot be weighed"
                     for rel, why in sorted(catalog.skipped.items())]
     out: dict[str, str] = {}
+    listed: dict[str, dict[str, Path]] = {}
     for kind, rel in sorted(wanted):
-        path = source_files(index, kind).get(rel)
+        if kind not in listed:
+            # #1093: one walk of a kind's folders for the call, not one for each of its files
+            # (KaiserreduX: 4.5 s of every install that asked for a new set of countries)
+            listed[kind] = source_files(index, kind)
+        path = listed[kind].get(rel)
         if path is None:
             continue
         rows = {i.id: i.row for i in catalog.items if i.kind == kind and i.file == rel and i.steerable}
         try:
-            patched, _count = patch_text(kind, read_text(path), rows)
+            # #1093: a file's copy is the same for any set of countries, so it is kept by file
+            # (and by its rows): the second country's install, a start whose helpers install in
+            # another order, and a country's warm-up process each patch only what is new
+            patched, _count = gencache.of_file(
+                "steer_copy", path, lambda kind=kind, path=path, rows=rows: patch_text(
+                    kind, read_text(path), rows), kind, rows)
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             if refused is not None:
                 refused.append(f"steer_patch: {rel} could not be patched ({exc}); its {kind} "
@@ -700,6 +713,7 @@ def _generate_files(index, tags: Iterable[str], kinds: Sequence[str] = KINDS,
     if "focus" in kinds and plans:
         out.update(plan_files(index))      # #477: the LLM's pick outranks a historical focus list
     out[DISPATCH_FILE] = dispatch_text(catalog)
+    gencache.flush()
     return out
 
 
@@ -763,12 +777,13 @@ _COMMENT_OR_SPACE = re.compile(r"(?:\s|#[^\n]*)*")
 
 def plan_files(index) -> dict[str, str]:
     """``rel path -> copy`` of every strategy plan file of the playset with a focus list."""
-    from . import industry_files
+    from . import gencache, industry_files
 
     out = {}
     for rel, path in sorted(industry_files.source_files(index, PLAN_FOLDER).items()):
         try:
-            patched, count = plan_patch(read_text(path))
+            patched, count = gencache.of_file("steer_plan_copy", path,
+                                              lambda path=path: plan_patch(read_text(path)))
         except (OSError, UnicodeDecodeError, ValueError):
             continue
         if count:
@@ -967,6 +982,26 @@ def mark_installed(mod_dir: Path) -> bool:
 def bound() -> bool:
     """The op has its leaf: the dispatch is installed."""
     return "installed" in _BOUND
+
+
+@contextmanager
+def as_installed(mod_dir: Path):
+    """The switch on for the length of the block, as it is once :func:`install` has put the
+    dispatch into ``mod_dir``, and after the block as it was before. For what a live install
+    computes with the switch on, computed before the install lock is taken
+    (mb_ops.bound_as_install, #1264): the ops' leaves are the same text whatever the mod folder
+    holds, and nothing in the block reads the folder."""
+    with _LOCK:
+        had = _BOUND.get("installed")
+        _BOUND["installed"] = str(mod_dir)
+    try:
+        yield
+    finally:
+        with _LOCK:
+            if had is None:
+                _BOUND.pop("installed", None)
+            else:
+                _BOUND["installed"] = had
 
 
 #: The order that weighs one doctrine (#641): ``{"doctrine": <id>, "level": <step>}``.

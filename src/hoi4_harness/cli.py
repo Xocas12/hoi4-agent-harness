@@ -1327,9 +1327,22 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
+            at = {"start": time.time()}
+
+            def told(what: str, at=at, clock=clock) -> None:
+                # #1264: when the compute ahead of the mod's lock ended and when the lock was held
+                at[what] = time.time()
+                clock.event({"computed": "live tables computed",
+                             "locked": "install lock held"}.get(what, what))
+
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong):
+                                               first=first, profile=profile, strong=strong,
+                                               peers=llm_tags, told=told):
                 say(f"wrote {path}")
+            if "computed" in at and "locked" in at:
+                say(f"live install: {at['computed'] - at['start']:.1f} s computing before the mod's "
+                    f"install lock, {at['locked'] - at['computed']:.1f} s waiting for it, "
+                    f"{time.time() - at['locked']:.1f} s under it")
             from .multi_llm import op_budget, op_sizes
 
             # every LLM country's op files share the one mod (#576): each within its budget
@@ -2433,7 +2446,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
-                                   answer_ticks=args.answer_ticks)
+                                   answer_ticks=args.answer_ticks,
+                                   # #1093: each country's start is read ahead while it plans
+                                   warmup=True)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
