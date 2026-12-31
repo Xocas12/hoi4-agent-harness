@@ -54,7 +54,8 @@ def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_the
     lines = _lines(COMMANDER.prompt_text(dll=True))
     assert lines["production"] == CP.DOMAINS["production"].does[CP.COMMAND]
     assert lines["micro"] == CP.DOMAINS["micro"].does[CP.COMMAND]
-    for name in CP.UNPROVEN:
+    # #1348: unproven=production gates only the line orders; the target's lines are confirmed
+    for name in set(CP.UNPROVEN) - {"production"}:
         # raids (#1023), research (#1089), intelligence (#1075), air and navy (#1084) have no
         # mod route: their steer stands and the commands are not posted
         steered = name in ("raids", "research", "intelligence", "air", "navy")

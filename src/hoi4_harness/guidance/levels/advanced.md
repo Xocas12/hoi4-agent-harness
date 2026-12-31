@@ -138,10 +138,9 @@ Three DLC features let a country design its own equipment instead of taking the 
 - **Content and numbers change; the machine does not.** Organization, width, supply, efficiency and political power work the same. Expect different start dates, ideologies, factions, tech trees, unit types and resources.
 - **Read the playset section and use the tools.**
   - `list_decisions` shows the country's decisions.
-  - `list_gui_buttons` shows the buttons in its custom windows, with how the game's AI weighs each.
+  - `list_gui_buttons` shows the buttons in its custom windows.
   - `describe_action` shows any decision, focus, window, button or balance of power bar in full.
   - A mod's mechanics are usually there: elections, cabinets, factions, economy programmes, unification, crises.
-- **Weigh what the game's AI does.** `ai_weights` on a button and `ai_will_do` on a decision are what the mod's authors think the AI should do. They are a good guide to what a mechanic is for, not a command.
 - **Balance of power bars** run between two sides, with bands that each carry a modifier, and the outer bands often run effects or unlock focuses. They move through the decisions in their category, focuses and events, never by a click on the bar. Choose the band you want; the extremes usually cost as well as give.
 - **Global and other-country buttons.** Some windows change the rules for everyone (settings menus, cheat menus, world events). The harness refuses those clicks unless the run allows it, because they would change the other players' game.
 

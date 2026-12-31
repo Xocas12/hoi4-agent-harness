@@ -2015,7 +2015,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     if not asked:
         return decisions.routes_for(delivery.deliver)
     #: word -> (kind, post a layout that is only read from the executable)
-    words = {"production": ("production", False), "events": ("events", False),
+    words = {"production": ("production", False),
+             "production-unproven": ("production", True), "events": ("events", False),
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
@@ -2057,6 +2058,21 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             tag, delivery.deliver, link.channel, autosave, index, indexes, log=say)
         say("decisions: production goes through the command route (the lines are edited; the "
             "mod's minimum is set as well)")
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            from . import linecmd, live_routes
+
+            route = linecmd.LineRoute(tag, link.channel, autosave, indexes, index, run_dir,
+                                      unproven=unproven["production"], log=say)
+            if route.usable():
+                command_routes.update({name: route for name in linecmd.ORDERS})
+                linecmd.ROUTES[tag.upper()] = route
+                live_routes.carry_by_command(linecmd.ORDERS)
+                say("decisions: set_line_factories, move_line and close_line go through the "
+                    "production screen's own commands")
+            else:
+                say("decisions: the line orders have not been seen live: they are not offered until "
+                    "--command-route names production-unproven")
     if "events" in built:
         routes["events"] = deskcmd.EventRoute(tag, delivery.deliver, link.channel, autosave, indexes,
                                               unproven=unproven["events"], log=say)
@@ -2483,7 +2499,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    role_models=role_models,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
-                                   answer_ticks=args.answer_ticks)
+                                   answer_ticks=args.answer_ticks,
+                                   # #1093: each country's start is read ahead while it plans
+                                   warmup=True)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
