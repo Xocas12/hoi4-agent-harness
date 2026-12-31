@@ -626,6 +626,11 @@ class Delivery:
 
                 # #673: which rules the guard checks, so the model can tell which one failed
                 why = guarantee_refused()
+            if result.ok == 2 and name == "hire_advisor":
+                from .picks import full_slot_refusal
+
+                # #1261: a full slot is named, with its seats and who holds them
+                why = full_slot_refusal(self.tag, args) or why
             out = self._plan(name, why)
             if result.ok == 2:
                 out = replace(out, guard=True)
