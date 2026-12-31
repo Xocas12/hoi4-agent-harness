@@ -1,7 +1,8 @@
-"""#1265: the save's ``nukes.amount`` is nuclear production progress, not bombs. The bombs are
-the game's own count (num_of_nukes, kept by the bridge as ``llmb_nukes``); with no confirmed
-count every check that needs a bomb refuses. Built from V1-B's real values: USA on 1943-08-01
-had amount=1018.78664, nukes_ready=0 and no bomb."""
+"""#1265, corrected by #1332: the save's ``nukes.amount`` is 1000 x bombs + production progress,
+so floor(amount / 1000) is the stock, cross-checked with the game's own count (num_of_nukes, kept
+by the bridge as ``llmb_nukes``; the lower wins). USA on 1943-08-01 had amount=1018.78664: one bomb
+and 18.8 toward the next (#1265 had read it as progress and no bomb; USA planned nuclear raid 529
+with it later that year)."""
 
 from __future__ import annotations
 
@@ -31,23 +32,22 @@ def _ctx(text):
     return SimpleNamespace(tag="USA", save_text=text)
 
 
-def test_1265_production_progress_is_not_a_bomb():
+def test_1265_the_amount_holds_whole_bombs_and_progress():
     scan = S.SaveScan(BEFORE)
-    assert raid_plan.bomb_counts(scan, "USA") == {"nuclear_bomb": None, "thermonuclear_bomb": None}
-    assert raid_plan.bomb_progress(scan, "USA")["nuclear_bomb"] == pytest.approx(1018.78664)
-    assert projects_raids.bomb_stock(BEFORE, "USA")["nuclear_bomb"] is None
+    assert raid_plan.bomb_counts(scan, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": None}
+    assert raid_plan.bomb_progress(scan, "USA")["nuclear_bomb"] == pytest.approx(18.78664)
+    assert projects_raids.bomb_stock(BEFORE, "USA")["nuclear_bomb"] == 1
 
 
 def test_1265_rising_progress_raises_no_bomb_alert():
     assert projects_raids.detect_bombs(_ctx(BEFORE), _ctx(AFTER)) == []
-    # the same with the game's count present and 0 on both sides
-    assert projects_raids.detect_bombs(_ctx(_save("1943.8.1.2", "1018.78664", "0")),
-                                       _ctx(_save("1943.8.4.16", "1025.83163", "0"))) == []
+    assert projects_raids.detect_bombs(_ctx(_save("1943.8.1.2", "18.78664", "0")),
+                                       _ctx(_save("1943.8.4.16", "25.83163", "0"))) == []
 
 
 def test_1265_the_games_count_is_the_stock_and_its_rise_alerts():
-    got = projects_raids.detect_bombs(_ctx(_save("1945.1.1.2", "2500", "0")),
-                                      _ctx(_save("1945.1.2.2", "3", "1")))
+    got = projects_raids.detect_bombs(_ctx(_save("1945.1.1.2", "999", "0")),
+                                      _ctx(_save("1945.1.2.2", "1003", "1")))
     assert [a.kind for a in got] == ["bomb_ready"]
     assert "you now hold 1 nuclear bomb (was 0)" in got[0].text
 
@@ -82,12 +82,13 @@ def _world(text):
     return w
 
 
-@pytest.mark.parametrize("llmb,why", [(None, "no confirmed count"), ("0", "you have 0 in stock")])
-def test_1265_a_nuclear_launch_with_no_confirmed_bomb_is_refused(llmb, why):
-    w = _world(_save("1943.8.1.2", "1018.78664", llmb))
-    with pytest.raises(raid_plan.Refused, match=why):
+@pytest.mark.parametrize("amount,llmb", [("18.78664", None), ("18.78664", "0"), ("1018.78664", "0")])
+def test_1265_a_nuclear_launch_with_no_bomb_is_refused(amount, llmb):
+    w = _world(_save("1943.8.1.2", amount, llmb))
+    with pytest.raises(raid_plan.Refused, match="you have 0 in stock"):
         raid_plan.launch({"raid": 900}, w, TYPES, INDEX)
-    assert raid_plan.launch({"raid": 900}, _world(_save("1945.1.2.2", "3", "1")), TYPES, INDEX).id == 900
+    assert raid_plan.launch({"raid": 900}, _world(_save("1945.1.2.2", "1003", "1")), TYPES,
+                            INDEX).id == 900
 
 
 def test_1265_thermonuclear_has_no_confirmed_count_and_fails_closed():
@@ -99,9 +100,9 @@ def test_1265_thermonuclear_has_no_confirmed_count_and_fails_closed():
 def test_1265_the_nukes_view_shows_bombs_and_progress_apart():
     view = projects_raids.nukes(S.SaveScan(_save("1943.8.1.2", "1018.78664", "0")), None, "USA")
     row = view["bombs"]["nuclear_bomb"]
-    assert row["bombs"] == 0
-    assert row["production_progress"] == "1018.8 of 2555 toward the next bomb (40%)"
-    assert "not bombs" in view["bombs_note"]
+    assert row["bombs"] == 0                      # the lower of 1 (the amount) and 0 (llmb_nukes)
+    assert row["production_progress"] == "18.8 of 1000 toward the next bomb (2%)"
+    assert "over 1000" in view["bombs_note"]
 
 
 def test_1265_the_scale_comes_from_the_defines(tmp_path):
@@ -116,8 +117,8 @@ def test_1265_the_scale_comes_from_the_defines(tmp_path):
 
 
 @pytest.mark.skipif(not V1B.exists(), reason="needs the rig's V1-B save (read only)")
-def test_1265_the_real_v1b_save_has_progress_and_no_bomb():
+def test_1265_the_real_v1b_save_has_one_bomb_and_progress():
     text = V1B.read_text(encoding="utf-8", errors="replace")
     w = raid_plan.world(text, "USA")
-    assert w.nukes["nuclear_bomb"] is None and w.bomb_progress["nuclear_bomb"] > 1000
-    assert raid_plan.bomb_short(w.nukes["nuclear_bomb"], 1, "nuclear_bomb")
+    assert w.nukes["nuclear_bomb"] == 1 and w.bomb_progress["nuclear_bomb"] < 1000
+    assert raid_plan.bomb_short(w.nukes["nuclear_bomb"], 1, "nuclear_bomb") is None

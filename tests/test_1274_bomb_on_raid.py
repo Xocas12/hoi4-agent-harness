@@ -83,7 +83,7 @@ def test_1274_a_launch_with_the_bomb_on_the_raid_is_not_refused_for_bombs(llmb):
     assert raid_plan.launch({"raid": 535}, _world(llmb), TYPES, INDEX).id == 535
 
 
-@pytest.mark.parametrize("llmb,why", [(0, "you have 0 in stock"), (None, "no confirmed count")])
+@pytest.mark.parametrize("llmb,why", [(0, "you have 0 in stock"), (None, "cannot read your stock")])
 def test_1274_the_bomb_counts_for_its_own_raid_only(llmb, why):
     with pytest.raises(raid_plan.Refused, match=why):
         raid_plan.launch({"raid": 536}, _world(llmb), TYPES, INDEX)
