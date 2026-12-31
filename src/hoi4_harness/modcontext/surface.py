@@ -797,8 +797,6 @@ class ModContext:
                     row["cannot_press"] = why
                 if b.enabled:
                     row["enabled_when"] = S.readable(b.enabled)
-                if b.ai_will_do is not None:
-                    row["game_ai_weight"] = S.readable(b.ai_will_do)
                 buttons.append({k: v for k, v in row.items() if v != ""})
             if not buttons:
                 continue
@@ -809,8 +807,6 @@ class ModContext:
                 entry["opened_by"] = openers[w.id]
             if w.category:
                 entry["decision_category"] = w.category
-            if w.ai_enabled is not None:
-                entry["game_ai_uses_it"] = S.readable(w.ai_enabled) or "yes"
             rows.append(entry)
         shown, count = [], 0
         for entry in rows:
