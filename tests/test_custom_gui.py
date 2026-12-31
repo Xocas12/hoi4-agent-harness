@@ -88,7 +88,7 @@ def test_the_listing_labels_buttons_weighs_them_and_says_how_to_open_the_window(
     fund = next(b for b in reform["buttons"] if b["button"] == "swe_fund_click")
     assert fund["label"] == "Fund the Reform" and fund["kind"] == "action"
     assert fund["enabled_when"] == "has_political_power > 30"
-    assert fund["game_ai_weight"] == "base 5"
+    assert "game_ai_weight" not in fund      # #1357: no screen shows the AI's weight
     decree = next(b for b in reform["buttons"] if b["button"] == "swe_decree_click")
     assert decree["label"] == "Decree for All" and "set_global_flag" in decree["cannot_press"]
     assert reform["open_when"] == "has_country_flag swe_reform_open"
@@ -189,3 +189,10 @@ def test_a_refused_button_sends_nothing(tmp_path, index):
     result = _click(channel, "swe_decree_click")
     assert not result.ok and "nothing was sent" in result.message
     assert channel.inbox.pending == []
+
+
+def test_1357_the_button_list_shows_no_ai_weight_or_ai_use(ctx):
+    data = ctx.list_gui_buttons("SWE")
+    text = repr(data)
+    assert data["list"] and "game_ai_weight" not in text and "game_ai_uses_it" not in text
+    assert "base 5" not in text                       # swe_fund_click's ai_weights
