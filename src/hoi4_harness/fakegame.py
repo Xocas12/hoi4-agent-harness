@@ -1672,7 +1672,8 @@ class FakeGame:
             if state is None:
                 raise ScriptError("is_demilitarized_zone needs a state scope")
             return getattr(state, "demilitarized", False) == (entry.value == "yes")
-        if re.fullmatch(r"[A-Z][A-Z0-9]{2}", key) and isinstance(entry.value, list):
+        if re.fullmatch(r"[A-Z][A-Z0-9]{2}", key) and isinstance(entry.value, list) \
+                and key not in ("AND", "NOT", "OR"):
             # another country's scope: only the played country is modelled
             if key != self.country:
                 raise ScriptError(f"only {self.country}'s own scope is modelled, not {key}")

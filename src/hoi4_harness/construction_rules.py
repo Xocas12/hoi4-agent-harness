@@ -132,12 +132,31 @@ def province_buildings(index) -> list[str]:
     return [r.id for r in rules(index).values() if r.buildable and r.provincial]
 
 
-def clauses(rule: Rule, tag: str, province: int | None = None) -> list[tuple[str, str]]:
-    """``(label, trigger)`` in the screen's order, in the state's scope."""
+def coastal_provinces(index) -> frozenset[int] | None:
+    """The playset's coastal land provinces (``map/definition.csv``), None when it cannot be read.
+    A coastal-only province building is refused for any other province when the order is
+    compiled, so the live table holds no leaf for it (#1356: op 24 would otherwise write every
+    province times every naval building, and SOV's table no longer fit)."""
+    def build() -> frozenset[int] | None:
+        from .mapdata import read_definitions, resolve_file
+
+        playset = getattr(index, "playset", None)
+        path = resolve_file(playset, "map/definition.csv") if playset is not None else None
+        if path is None:
+            return None
+        found = read_definitions(path.read_text(encoding="utf-8-sig", errors="replace"))
+        return frozenset(p.id for p in found.values() if p.coastal and p.kind == "land")
+    return _cached(index, "_llmb_coastal_provinces", build)
+
+
+def clauses(rule: Rule, tag: str, province: int | None = None, *,
+            coast_known: bool = False) -> list[tuple[str, str]]:
+    """``(label, trigger)`` in the screen's order, in the state's scope. ``coast_known``: the
+    province is known coastal from the map, so the coast clause is not written."""
     out = [("owner", f"is_owned_by = {tag}"), ("control", f"is_controlled_by = {tag}")]
     if rule.dmz:
         out.append(("dmz", "is_demilitarized_zone = no"))
-    if rule.coastal:
+    if rule.coastal and not coast_known:
         out.append(("coast", "is_coastal = yes"))
     if rule.dlc and not _QUOTED_SPACE.search(rule.dlc):
         # a quoted DLC name with a space cannot go through the console (check_console_line); the
@@ -157,13 +176,14 @@ def clauses(rule: Rule, tag: str, province: int | None = None) -> list[tuple[str
     return out
 
 
-def guarded_build(rule: Rule, tag: str, province: int | None = None, marker: str = "") -> str:
+def guarded_build(rule: Rule, tag: str, province: int | None = None, marker: str = "", *,
+                  coast_known: bool = False) -> str:
     """One level queued if every clause holds; else the first failing clause is logged."""
     where = f" province = {province}" if province is not None else ""
     build = (f"add_building_construction = {{ type = {rule.id} level = 1{where} "
              f"instant_build = no }}{marker}")
     parts = []
-    for i, (label, test) in enumerate(clauses(rule, tag, province)):
+    for i, (label, test) in enumerate(clauses(rule, tag, province, coast_known=coast_known)):
         word = "if" if i == 0 else "else_if"
         parts.append(f"{word} = {{ limit = {{ NOT = {{ {test} }} }} "
                      f"{LOG.format(tag=tag, building=rule.id, clause=label)} }}")

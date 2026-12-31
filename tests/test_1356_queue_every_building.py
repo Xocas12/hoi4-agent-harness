@@ -157,15 +157,53 @@ def test_1356_every_vanilla_building_a_person_queues_compiles_through_the_order(
         assert got.get("accepted"), (building, got)
         line = got["lines"][0]
         assert "instant_build = no" in line and '|slot"' in line, building
+    # a coastal province that is its state's first, so the naval buildings and the one-per-state
+    # facilities all take it
+    coastal = cr.coastal_provinces(index)
+    first = next(min(int(p) for p in s.provinces) for s in index.states.values()
+                 if s.provinces and min(int(p) for p in s.provinces) in coastal)
     for building in VANILLA_PROVINCE:
         got = baked.compile_order("USA", {"name": "queue_province_building", "arguments": {
-            "building": building, "province": 3878, "count": 1}}, channel)
+            "building": building, "province": first, "count": 1}}, channel)
         assert got.get("accepted"), (building, got)
     reactor = baked.compile_order("USA", {"name": "queue_construction", "arguments": {
         "building": "nuclear_reactor_heavy_water", "state": "358"}}, channel)["lines"][0]
     assert "USA = { has_tech = nuclear_reactor_heavy_water }" in reactor
     tables = mb_ops.Tables.from_index(index)
     assert list(tables.buildings[:len(catalog.BUILDINGS)]) == list(catalog.BUILDINGS)
+
+
+def test_1356_the_province_table_holds_only_what_the_screen_offers_there():
+    """The live table writes one leaf per province and building: a coastal-only building is
+    refused (no leaf) in a province without a coast, and a one-per-state facility is queued in
+    its state's first province only, so the table stays near its old size (#1363 measured SOV's
+    op 24 at 11.08 MB with every province, 5.06 MB like this, 4.89 MB before #1356)."""
+    from hoi4_harness import baked
+
+    channel = baked.offline_channel(INSTALL, "USA")
+    index = channel.index
+    coastal = cr.coastal_provinces(index)
+    assert coastal and len(coastal) < 4000          # 2362 coastal land provinces in 1.20
+
+    def order(building, province):
+        return baked.compile_order("USA", {"name": "queue_province_building", "arguments": {
+            "building": building, "province": province, "count": 1}}, channel)
+
+    state = next(s for s in index.states.values()
+                 if len(s.provinces) > 1 and not set(map(int, s.provinces)) & coastal)
+    inland = sorted(int(p) for p in state.provinces)
+    got = order("naval_base", inland[0])
+    assert not got.get("accepted") and "coastal province" in str(got), got
+    assert order("bunker", inland[1]).get("accepted")
+    got = order("air_facility", inland[1])
+    assert not got.get("accepted") and f"province {inland[0]}" in str(got), got
+    line = order("air_facility", inland[0])["lines"][0]
+    assert "instant_build = no" in line and '|slot"' in line
+    # a province known coastal from the map needs no coast clause in the effect
+    port = next(p for p in sorted(coastal))
+    holder = next(s for s in index.states.values() if str(port) in s.provinces)
+    assert holder is not None
+    assert '|coast"' not in order("naval_base", port)["lines"][0]
 
 
 # --- advice names only orders that work while the game runs ----------------------------------
