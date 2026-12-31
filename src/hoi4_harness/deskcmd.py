@@ -176,6 +176,126 @@ class _Route:
         """Another timeline (an earlier save was loaded): nothing of the last one stands."""
 
 
+class _Filter:
+    """The keeper of one country's AI filter list in the DLL (#1275, #1294). The DLL has one list
+    and one lease per country, so one keeper sends everything in it: its own units
+    (:meth:`filter_handles`) and, where a person's requests are held, :data:`REQUEST_HOLDS`'s
+    senders. ``AI_FILTERS`` names the keeper the responder renews."""
+
+    #: The DLL gives everything back to the game's AI by itself this long after the last list, so
+    #: a responder that is gone, or a person who stopped it, leaves nothing without the AI for
+    #: longer. The responder renews every FILTER_RENEW_S from its tick, which planning turns and
+    #: the 20 s re-finds do not stop: two renewals may be missed before anything lapses.
+    FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
+
+    _filter_installed = _requests_installed = False
+    _filter_sent: list[int] | None = None
+    _filter_at = float("-inf")
+    _filter_gen = 0
+    #: the DLL's last answer to a list: {"held", "blocked", ...} (the rig's count, #1275)
+    last_filter: dict | None = None
+    #: whether this keeper has units of its own to hold
+    _units_held = False
+
+    def filter_handles(self) -> list[int]:
+        return []
+
+    def held_units(self) -> list[tuple[str, int]]:
+        return []
+
+    def _filter_post(self, channel, recipe):
+        ack = channel.post_wait(recipe, self.ack_s)
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            raise NotNow("no answer from the command DLL yet", later=True)
+        if ack.refused:
+            if "no command class" in ack.refused:   # a DLL loaded since: install again
+                self._filter_installed = self._requests_installed = False
+            raise NotNow(ack.refused)
+        return ack
+
+    def _filter_requests(self, channel, route) -> tuple[list[int], str]:
+        """The request senders and kinds for the list, the request class first. A DLL that refuses the class
+        leaves the units' part as it is: ``(nothing, why)``."""
+        handles = route.request_handles()
+        if handles and not self._requests_installed:
+            try:
+                self._filter_post(channel, cmdchannel.ai_filter_requests(layouts=self.layouts,
+                                                                         allow_static=True))
+            except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+                route.unheld(getattr(exc, "later", False))
+                return [], f"requests are left to the game's AI: {exc}"
+            self._requests_installed = True
+        return handles, ""
+
+    def keep_filter(self) -> str:
+        """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
+        lease; the classes first, once per DLL. What happened, '' when nothing was due."""
+        requests = REQUEST_HOLDS.get(self.tag)
+        if not self._units_held and requests is None:
+            return ""
+        units = self.filter_handles() if self._units_held else []
+        want = units + (requests.request_handles() if requests is not None else [])
+        now = self._clock()
+        if want == self._filter_sent and now < self._filter_at + self.FILTER_RENEW_S:
+            return ""
+        if not want and not self._filter_sent:
+            return ""                               # nothing held, nothing to renew
+        self._filter_at = now
+        try:
+            channel = self.channel()
+            if channel is None:
+                return "AI filter not sent: the command DLL is not in the game"
+            if units and not self._filter_installed:
+                for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
+                    self._filter_post(channel, recipe)
+                self._filter_installed = True
+            asked, why = (self._filter_requests(channel, requests) if requests is not None
+                          else ([], ""))
+            handles = units + asked
+            if not handles and not self._filter_sent:
+                return why                          # only requests were wanted, and refused
+            self._filter_gen = self._filter_gen % 0xFFFFFFFF + 1
+            ack = None
+            for recipe in cmdchannel.ai_filter_list(self._index(self.tag), handles,
+                                                    self.FILTER_LEASE_S, self._filter_gen,
+                                                    layouts=self.layouts, allow_static=True):
+                ack = self._filter_post(channel, recipe)
+        except NotNow as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {exc}"
+        except (cmdchannel.NotReady, OSError, ValueError) as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {type(exc).__name__}: {exc}"
+        changed = handles != self._filter_sent
+        self._filter_sent = handles
+        self.last_filter = cmdchannel.ai_filter_ack(ack.line) if ack is not None else None
+        if asked:
+            requests.held(now + self.FILTER_LEASE_S)
+        if not changed:
+            return why
+        held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        return "; ".join(x for x in (
+            f"the game's AI may not order: {held}" if units or not asked else "",
+            f"the game's AI does not answer {requests.holds_text()}" if asked else "",
+            why) if x)
+
+    def release_filter(self) -> str:
+        """Give everything of this country back to the game's AI now (the responder closing)."""
+        if not self._filter_sent:
+            return ""
+        self._filter_sent = None
+        try:
+            channel = self.channel()
+            if channel is None:
+                return ""
+            self._filter_post(channel, cmdchannel.ai_filter_release(
+                self._index(self.tag), layouts=self.layouts, allow_static=True))
+        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+            return f"AI filter not released ({exc}); it lapses within {self.FILTER_LEASE_S} s"
+        return "the game's AI has the fleets and wings back" if self._units_held else (
+            "the game's AI answers requests again")
+
+
 class EventRoute(_Route):
     """``route(order) -> Delivered`` for the decision desk's events kind (decisions.routes_for).
     ``autosave`` is the file the game's autosave command writes. ``standing`` holds the answers
@@ -434,18 +554,22 @@ class RequestRoute(_Route):
 
     def _read(self) -> None:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self.standing = {k: dict(v) for k, v in raw["standing"].items()
-                             if k in person_requests.RESPONSES}
-            self.stale = bool(raw["stale"])
+            self._take_state(json.loads(self.path.read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.standing, self.stale = {}, True
+
+    def _state(self) -> dict:
+        return {"standing": self.standing, "stale": self.stale}
+
+    def _take_state(self, raw: dict) -> None:
+        self.standing = {k: dict(v) for k, v in raw["standing"].items()
+                         if k in person_requests.RESPONSES}
+        self.stale = bool(raw["stale"])
 
     def _write(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"standing": self.standing, "stale": self.stale},
-                                            indent=1), encoding="utf-8")
+            self.path.write_text(json.dumps(self._state(), indent=1), encoding="utf-8")
         except OSError as exc:
             self._log(f"requests {self.tag}: {self.path.name} not written ({exc})")
 
@@ -482,14 +606,14 @@ class RequestRoute(_Route):
         why = person_requests.problem(args, self.tag)
         if order.get("name") != person_requests.ORDER or why:
             return Delivered("live", False, text=f"{order.get('name')} refused: {why or 'not its route'}")
-        country, request = str(args["country"]).strip().upper(), args["request"]
-        what = f"{person_requests.ORDER} {request} {args['answer']}"
+        country, request = str(args["country"]).strip().upper(), args.get("request")
+        what = f"{person_requests.ORDER} {request or 'request ' + str(args.get('id'))} {args['answer']}"
         try:
             with self._lock:
                 channel = self._ready()
                 them = self._index(country)
                 self._fresh(channel)
-                text = self._answer(channel, args["answer"], request, country, them)
+                text = self._answer_order(channel, args, country, them)
         except Refused as exc:
             self._log(f"requests {self.tag}: {what} ({country}): {exc}")
             return Delivered("live", False, guard=True, text=f"{what} for {country}: {exc}")
@@ -507,6 +631,12 @@ class RequestRoute(_Route):
                                                  f"{type(exc).__name__}: {exc}")
         self._log(f"requests {self.tag}: {what} ({country}): {text}")
         return Delivered("live", True, text=f"{what} for {country}: {text}")
+
+    def _answer_order(self, channel, args: dict, country: str, them: int) -> str:
+        if not args.get("request"):
+            raise Refused("requests are not held for you in this game: answer a kind of request, "
+                          "not one by its id")
+        return self._answer(channel, args["answer"], args["request"], country, them)
 
     def _answer(self, channel, answer: str, request: str, country: str, them: int) -> str:
         if answer == "stop":
@@ -986,9 +1116,12 @@ def reach_text(got, args: dict, values: dict) -> str:
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
-#: tag -> AirNavyRoute, for the countries whose claimed fleets and wings the DLL's AI filter
-#: holds (#1275); the responder renews the list (keep_filter) and releases it at close.
-AI_FILTERS: dict[str, AirNavyRoute] = {}
+#: tag -> the keeper of that country's AI filter list (:class:`_Filter`): the AirNavyRoute whose
+#: claimed fleets and wings it holds (#1275), else the RequestRoute alone (#1294). The responder
+#: renews the list (keep_filter) and releases it at close.
+AI_FILTERS: dict[str, _Filter] = {}
+#: tag -> RequestRoute, for the countries that answer requests themselves (#1294, #1329).
+REQUEST_HOLDS: dict[str, RequestRoute] = {}
 
 
 class RaidRoute(_Route):
@@ -1249,7 +1382,7 @@ class RaidRoute(_Route):
 AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 
 
-class AirNavyRoute(_Route):
+class AirNavyRoute(_Filter, _Route):
     """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
     air and navy screens' own commands (#1058). The order reads a save asked for now and is
     refused there when the screen would not offer it (airnavy_cmd.plan_wing, plan_fleet); the
@@ -1275,10 +1408,6 @@ class AirNavyRoute(_Route):
         #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
         self.filtered = set(filtered) & self.domains
         self._fleet_of: dict[int, int] = {}
-        self._filter_installed, self._filter_sent, self._filter_at = False, None, float("-inf")
-        self._filter_gen = 0
-        #: the DLL's last answer to a list: {"held", "blocked", ...} (the rig's count, #1275)
-        self.last_filter: dict | None = None
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -1444,11 +1573,6 @@ class AirNavyRoute(_Route):
                 f"{len(got)} (it may take effect within the hour)")
 
     # --- the AI filter (#1275) ------------------------------------------------------------------
-    #: The DLL gives the units back to the game's AI by itself this long after the last list, so
-    #: a responder that is gone, or a person who stopped it, leaves no unit without the AI for
-    #: longer. The responder renews every FILTER_RENEW_S from its tick, which planning turns and
-    #: the 20 s re-finds do not stop: two renewals may be missed before anything lapses.
-    FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
     def _fleets(self, world) -> None:
         self._fleet_of = {t.id: t.fleet for t in world.task_forces.values()}
@@ -1471,77 +1595,16 @@ class AirNavyRoute(_Route):
                     out.append(("fleet", fleet))
         return out
 
+    @property
+    def _units_held(self) -> bool:
+        return bool(self.filtered)
+
     def filter_handles(self) -> list[int]:
         from .airnavy_cmd import TF_TYPE, WING_TYPE
 
         # a fleet's handle has the task force's type (the navy screen's commands, #1058)
         return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
                 for kind, ident in self.held_units()]
-
-    def _filter_post(self, channel, recipe):
-        ack = channel.post_wait(recipe, self.ack_s)
-        if ack is None or isinstance(ack, cmdchannel.Pending):
-            raise NotNow("no answer from the command DLL yet", later=True)
-        if ack.refused:
-            if "no command class" in ack.refused:
-                self._filter_installed = False      # a DLL loaded since: install again
-            raise NotNow(ack.refused)
-        return ack
-
-    def keep_filter(self) -> str:
-        """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
-        lease; the classes first, once per DLL. What happened, '' when nothing was due."""
-        if not self.filtered:
-            return ""
-        handles = self.filter_handles()
-        now = self._clock()
-        if handles == self._filter_sent and now < self._filter_at + self.FILTER_RENEW_S:
-            return ""
-        if not handles and not self._filter_sent:
-            return ""                               # nothing held, nothing to renew
-        self._filter_at = now
-        try:
-            channel = self.channel()
-            if channel is None:
-                return "AI filter not sent: the command DLL is not in the game"
-            if not self._filter_installed:
-                for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
-                    self._filter_post(channel, recipe)
-                self._filter_installed = True
-            self._filter_gen = self._filter_gen % 0xFFFFFFFF + 1
-            ack = None
-            for recipe in cmdchannel.ai_filter_list(self._index(self.tag), handles,
-                                                    self.FILTER_LEASE_S, self._filter_gen,
-                                                    layouts=self.layouts, allow_static=True):
-                ack = self._filter_post(channel, recipe)
-        except NotNow as exc:
-            self._filter_sent = None
-            return f"AI filter not sent: {exc}"
-        except (cmdchannel.NotReady, OSError, ValueError) as exc:
-            self._filter_sent = None
-            return f"AI filter not sent: {type(exc).__name__}: {exc}"
-        changed = handles != self._filter_sent
-        self._filter_sent = handles
-        self.last_filter = cmdchannel.ai_filter_ack(ack.line) if ack is not None else None
-        if not changed:
-            return ""
-        units = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
-        return f"the game's AI may not order: {units}"
-
-    def release_filter(self) -> str:
-        """Give every unit of this country back to the game's AI now (the responder closing)."""
-        if not self._filter_sent:
-            return ""
-        self._filter_sent = None
-        try:
-            channel = self.channel()
-            if channel is None:
-                return ""
-            self._filter_post(channel, cmdchannel.ai_filter_release(
-                self._index(self.tag), layouts=self.layouts, allow_static=True))
-        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
-            return f"AI filter not released ({exc}); it lapses within {self.FILTER_LEASE_S} s"
-        return "the game's AI has the fleets and wings back"
 
     def keep(self) -> list[str]:
         """The standing orders' pass (the responder's tick): at most every ``keep_every_s``

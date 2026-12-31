@@ -1457,6 +1457,53 @@
       "status": "static",
       "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. Not posted in the rig yet."
     },
+    "CIncomingDiplomaticActionActingCommand": {
+      "mode": "factory",
+      "factory_rva": "0x11df530",
+      "ctor_rva": "0x11d57a0",
+      "size": 64,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "recipient",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the answering country's tag index"
+        },
+        {
+          "name": "request_type",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "the request's own handle, as the DLL reports it or the save's incoming_diplomatic_action id"
+        },
+        {
+          "name": "request_id",
+          "offset": "0x30",
+          "width": 4
+        },
+        {
+          "name": "answer",
+          "offset": "0x34",
+          "width": 4,
+          "note": "1 decline, 2 accept"
+        },
+        {
+          "name": "by_ai",
+          "offset": "0x38",
+          "width": 1,
+          "default": 0,
+          "note": "1 only when the game's AI accepts of its own will; the popup passes 0"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "answers one diplomatic request that has arrived, as the popup's accept and decline do",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1294): factory 0x11df530 allocates 0x40; check 0x11f7910 asks for a country, a request that exists and an answer of 1 or 2; Execute 0x11e7a90 passes the request, the answer and the byte to 0x15b7470 for the country at +0x28. The popup builds it at 0x1b43a21 (the recipient from the request's action +0x1c, last byte 0); the game's AI at 0x1387f8b, where r14d is 1 on the way that logs 'Declining: ' (0x1387d92) and 2 on those that log 'IsAutoAccept: ' and 'WillAIAccept: '. Not posted in the rig yet."
+    },
     "CStartProjectCommand": {
       "mode": "factory",
       "factory_rva": "0x1f75110",
@@ -3618,6 +3665,23 @@
     }
   },
   "ai_filter": {
+    "requests": {
+      "command": "CIncomingDiplomaticActionActingCommand",
+      "vtable_rva": "0x2a20150",
+      "check_rva": "0x11f7910",
+      "check_sig": "48895c2410574883",
+      "recipient_offset": "0x28",
+      "find_rva": "0x228e830",
+      "find_sig": "4883ec288b013d68",
+      "request_action": "0x18",
+      "action_from": "0x14",
+      "action_to": "0x1c",
+      "action_kind": "0x8",
+      "action_answer": "0x68",
+      "status": "static",
+      "effect": "the game's AI does not answer a person's requests to a country the LLM plays until the LLM has, or lets the request go",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1294). CAIForeignMinister's hourly update (0x13884b0 -> 0x1387a20) walks the country's requests, takes those that need an answer (action slot +0xd0) and have none (action +0x68 is 0), builds the acting command and posts it through 0x2b6be0 at 0x1387f97; the result is not used, so a request whose answer is refused is walked again the next hour. The request keeps its action at +0x18 (0x1b43a50); the action its kind at +8, the sender's tag index at +0x14 and the recipient's at +0x1c (the popup reads it there, 0x1b43a1a)."
+    },
     "status": "static",
     "post_site_rva": "0x2b6cd1",
     "post_site_sig": "ff504884c0",
