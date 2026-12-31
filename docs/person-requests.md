@@ -1,4 +1,4 @@
-# A person's requests: how the LLM's yes or no is made true (#1028, #1042)
+# Requests: how the LLM's yes or no is made true (#1028, #1042, #1294, #1329)
 
 A person plays one country and bargains with the LLM countries in the chat. When an LLM says "yes,
 you can cross my land", the diplomacy screen has to agree. Left alone, the game's AI answers a
@@ -25,13 +25,41 @@ them the chat is told not to promise anything about a person's request.
 Given ahead, without an id: a refusal is posted each time the person sends that kind; an acceptance is used
 once, within about three months. Neither touches anybody else's requests.
 
+### What other countries ask (#1329)
+
+The game's AI answers another country's request, and `diplomacy_steer` can say its answer beforehand. For
+some kinds there is no such order, so the AI would decide alone. Those are held whoever sends them, for the
+LLM's own country only: a list entry is a receiver and a kind, so a request to a country the harness does not
+run is never touched. The LLM is told who asks, the terms and the id, and answers with `answer_request` and
+that id. A person's request of such a kind is one request with one answer. With nobody in the game these
+entries stand alone.
+
+| Request | Id | Who answers for an LLM country |
+| --- | --- | --- |
+| `offer_docking_rights`, `offer_air_base_access` | 0x3AFB, 0x2855 | the LLM, by id (held) |
+| `incoming_lend_lease` (they ask for it) | 0x36CB | the LLM, by id, with the terms (held) |
+| `send_volunteers`, `send_expeditionary_force` (they offer troops) | 0x3415, 0x33FE | the LLM, by id (held) |
+| `peace_proposal` | 0x30BA | the LLM, by id, with the terms (held); `accept_surrender` weighs only what the AI answers |
+| `access_to_licence_production` | 0x4B99 | the LLM, by id, with the terms (held) |
+| the faction's intelligence posts: spy master, head of counter intelligence, cryptology, operations | 0x4AC5, 0x292C, 0x292D, 0x2930 | the LLM, by id (held) |
+| access, docking, air bases, offered military access, pact, joining or inviting to a faction, call to arms, lend-lease they send, licences, state control, garrison manpower, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the answer `diplomacy_steer` set for that sender |
+| `join_ally` (they offer to join your war) | 0x355F | the game's AI, alone: a faction rule can accept it by itself (slot +0x118), and an ally should not wait at the border |
+| buying equipment on the market | 0x33E9 | the game's AI, alone |
+| a mod's or the game's scripted diplomatic actions | set by each script, not one id | the game's AI, alone |
+
+The ids are the ones each action's constructor writes at action+8 (1.20.2.1), and every held one says it
+needs an answer (vtable slot +0xd0). None of the held kinds from another country has been seen answered in a
+running game yet.
+
 **Terms.** The DLL's line does not carry a request's contents. For the kinds whose name says it all no save
 is asked for. For a call to arms, lend-lease either way, a licence, state control and kinds not named here,
 the harness asks for one save when the request arrives, because the equipment, state or war is only there.
 Such a request is never accepted before the LLM has seen the terms, also when it said yes ahead.
 
-**Nobody is left without an answer.** A request lives 30 game days. After 25 the harness lets it go and
-the game's AI answers it; the same when the game refuses the LLM's answer, or an answer settles nothing
+**Nobody is left without an answer.** A request lives 30 game days. After 18 the LLM is told once more, as
+urgent: with nobody playing, `pause=auto` holds the clock for that answer; with a person playing it never
+does. After 25 (three days after a last call that came late, 28 at most) the harness lets it go, the game's
+AI answers it, and the LLM is told that it did; the same when the game refuses the LLM's answer, or an answer settles nothing
 within 10 seconds. If the harness stops, it releases the hold; if it dies, the DLL's lease ends within
 180 seconds.
 
@@ -107,3 +135,25 @@ timeline. If the person later plays that save without the harness, a no that sto
 
 The engine ids of the request kinds (`action+8`, set through 0x11d01e0 by each constructor) are in
 `person_requests.RESPONSES`.
+
+## In a game nobody plays
+
+With `--no-person` and `pause=auto` the last call for a request (18 days unanswered) holds the clock. A
+request the LLM answers earlier never gets one, so a game without a last call shows nothing either way. To
+check a finished run, for each LLM country's log and `timeline.jsonl`:
+
+    grep -E "Last call: answer_request|clock hold .*(paused the game|the game runs again|letting the clock go)" <log>
+    grep '"clock_hold"' timeline.jsonl
+
+| Look for | Means |
+| --- | --- |
+| `responder GER: HUN's offer_docking_rights (request 123) still waits for your answer after 18 days. Last call: ...` | the last call |
+| `clock hold ger-plan: paused the game (something happened in the game: HUN's offer_docking_rights (request 123) still waits ...` (or `ger-urgent`), and the row `"step":"begin","ours":true` with the same `why` | it held for that request |
+| `clock hold ger-plan: the game runs again at speed 5`, and the row `"step":"end"` for the same country | it let go |
+| the answer: `answer_request` for that id, or `waited N days for you: the game's AI answers it now` | what the hold bought |
+| `clock hold ger-plan: held for N s; letting the clock go` | the cap ended it: still let go, but the LLM was slow |
+| `"step":"skip","reason":"budget"` with the same `why` | not held: the hour's pause budget was spent |
+
+Pass: a last call followed by a begin that names it, then an end, and the game's date moving again. Fail: a
+begin without an end, or a last call with neither a begin nor a skip while the clock was free. When another
+country still holds the clock, `the game runs again` comes from the last one to let go.

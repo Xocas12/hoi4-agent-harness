@@ -53,6 +53,8 @@ def test_1294_the_dll_holds_the_answer_to_one_sender_and_says_so(tmp_path):
 
 LAY = cmdchannel.load_layouts()
 INDEXES = {"GER": 1, "SOV": 2, "FRA": 3}
+#: the entries that hold a kind from anybody (#1329)
+KINDS = [cmdchannel.af_kind(k) for k in person_requests.HELD_KINDS]
 FACTORY = {int(LAY["commands"][n]["factory_rva"], 16): n for n in (requestcmd.ANSWER, deskcmd.RESPONSE)}
 
 
@@ -97,7 +99,8 @@ class Game:
 
 
 def route(tmp_path, game, **kw):
-    r = requestcmd.HeldRequestRoute("SOV", lambda: game, lambda: INDEXES, tmp_path, person="GER",
+    r = requestcmd.HeldRequestRoute("SOV", lambda: game, lambda: INDEXES, tmp_path,
+                                    person=kw.pop("person", "GER"),
                                     autosave=tmp_path / "autosave.hoi4", layouts=LAY,
                                     unproven=kw.pop("unproven", True), clock=lambda: game.now, **kw)
     return r
@@ -174,10 +177,13 @@ def test_1294_the_person_is_never_left_without_an_answer(held):
     game, r = held
     game.sends("docking_rights", 7)
     r.watch("1942-02-01")
+    assert r.watch("1942-02-18") == []
+    last = r.watch("1942-02-19")                            # 18 days: said once more, as urgent
+    assert last[0].wake and last[0].urgent and "Last call" in last[0].text and "id 7" in last[0].text
     assert r.watch("1942-02-25") == []
     assert "the game's AI answers it now" in r.watch("1942-02-26")[0].text
     r.keep_filter()                                         # the request's own handle lets it through
-    assert r._filter_sent == [cmdchannel.af_sender(1), 4713 | 7 << 32]
+    assert r._filter_sent == [cmdchannel.af_sender(1), *KINDS, 4713 | 7 << 32]
     # an answer the game's check refuses, and one that settles nothing
     game.guard = True
     game.sends("military_access", 30)
@@ -231,7 +237,7 @@ def test_1294_one_list_carries_the_units_and_the_person(held):
     keeper = Units()
     said = keeper.keep_filter()
     assert "may not order: fleet 5" in said and "does not answer GER's requests" in said
-    assert keeper._filter_sent == [5, cmdchannel.af_sender(1)]
+    assert keeper._filter_sent == [5, cmdchannel.af_sender(1), *KINDS]
     # a DLL that refuses the request class still holds the fleets
     game.requests_class, other = False, Units()
     other.keep_filter()

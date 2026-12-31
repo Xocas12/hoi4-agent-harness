@@ -1461,7 +1461,8 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
  *            the action its sender, recipient, kind and answer (8 bits each, from the lowest).
  *            blob: the call site's 5 bytes, from byte 8 the check's, from byte 16 the finder's.
  *            In a country's list a handle {0xffffffff, sender's tag index} holds its AI's answer
- *            to every request of that sender, and a request's own handle lets that one through.
+ *            to every request of that sender, {0xfffffffe, kind} its answer to every request of
+ *            that kind (#1329), and a request's own handle lets that one through.
  * Ours runs on whatever thread the AI runs on: it allocates nothing, logs nothing and calls
  * nothing of the game but the class's own function. It reads one table pointer; a table is never
  * written after it is published, and the pool it comes from is reused only after AIF_POOL - 1
@@ -1476,6 +1477,7 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
 enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4 };
 enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2 };
 #define AIF_SENDER 0xffffffffu
+#define AIF_KIND 0xfffffffeu       /* | kind << 32: the requests of that kind, whoever sends them (#1329) */
 typedef uint64_t (*af_check_t)(void *cmd, uint64_t b, uint64_t c, uint64_t d);
 typedef struct { uint64_t handle; int32_t tag; int32_t pad; } af_entry_t;
 typedef struct { LONG n; af_entry_t e[AIF_MAX]; } af_table_t;
@@ -1505,7 +1507,7 @@ static int af_named(const af_table_t *t, uint64_t h, LONG64 now) {
 /* The requests whose answer was held back (#1294), for the harness to answer: written by the AI's
  * thread, logged once each by request_watch from the game's main thread, which also says when one
  * is over. The AI's thread never waits for the lock: it asks again an hour later. */
-#define RQ_MAX 16
+#define RQ_MAX 64
 typedef void *(*rq_find_t)(const uint64_t *handle);
 typedef struct { uint64_t h; int32_t to, from; uint32_t kind; LONG64 seen; int said; } rq_t;
 static struct {
@@ -1535,13 +1537,14 @@ static int rq_held(const af_table_t *t, const char *cmd, LONG64 now) {
     for (LONG i = 0; i < t->n; i++) {
         if (t->e[i].tag != to) continue;
         if (t->e[i].handle == h) return 0;
-        any |= (uint32_t)t->e[i].handle == AIF_SENDER;
+        any |= (uint32_t)t->e[i].handle >= AIF_KIND;
     }
     const char *action = any ? rq_action(h, to, &answer) : NULL;
     if (!action || answer) return 0;
     memcpy(&from, action + g_rq.from, 4); memcpy(&kind, action + g_rq.kind, 4);
     for (any = 0; any < t->n; any++)
-        if (t->e[any].tag == to && t->e[any].handle == ((uint64_t)(uint32_t)from << 32 | AIF_SENDER)) break;
+        if (t->e[any].tag == to && (t->e[any].handle == ((uint64_t)(uint32_t)from << 32 | AIF_SENDER)
+                                    || t->e[any].handle == ((uint64_t)kind << 32 | AIF_KIND))) break;
     if (any == t->n) return 0;
     if (TryAcquireSRWLockExclusive(&g_rq.lock)) {
         rq_t *at = NULL, *old = &g_rq.e[0];

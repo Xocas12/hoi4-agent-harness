@@ -75,12 +75,38 @@ ALL = 0x2B97
 #: the outcome is the popup's own accept or decline; ``all`` skips them, so they are cleared by name.
 NOT_LISTED = ("join_faction", "offer_join_faction")
 
+#: Requests with no order for the answer, and no name on the Auto Responses list's side of this
+#: harness (#1329): ``name -> (id, what it is)``. The ids are read as :data:`RESPONSES`' are, and
+#: each of these actions asks for an answer (vtable slot +0xd0).
+OTHERS: dict[str, tuple[int, str]] = {
+    "send_volunteers": (0x3415, "they offer you volunteer divisions for your war"),
+    "send_expeditionary_force": (0x33FE, "they offer you divisions to command"),
+    "peace_proposal": (0x30BA, "they propose a peace"),
+    "access_to_licence_production": (0x4B99, "they want access to your licences"),
+    "transfer_spy_master": (0x4AC5, "they want to be the faction's spy master in your place"),
+    "transfer_head_of_counter_intelligence": (
+        0x292C, "they want to be the faction's head of counter intelligence in your place"),
+    "transfer_head_of_cryptology": (
+        0x292D, "they want to be the faction's head of cryptology in your place"),
+    "transfer_head_of_operations": (
+        0x2930, "they want to be the faction's head of operations in your place"),
+}
+#: What each request is, by name.
+MEANS = {**REQUESTS, **{k: v[1] for k, v in OTHERS.items()}}
+
 #: The kind of a request by the engine's id, as the DLL reports it.
-KINDS = {v: k for k, v in RESPONSES.items()}
+KINDS = {**{v: k for k, v in RESPONSES.items()}, **{v[0]: k for k, v in OTHERS.items()}}
+#: The kinds held whoever sends them (#1329): the LLM has no order for its answer to another
+#: country's, so the game's AI would decide alone. Every other kind an AI or LLM country sends is
+#: ``diplomacy_steer``'s, or has no answer. docs/person-requests.md has the whole table.
+HELD_KINDS: tuple[int, ...] = (
+    *(RESPONSES[k] for k in ("offer_docking_rights", "offer_air_base_access", "incoming_lend_lease")),
+    *(v[0] for v in OTHERS.values()))
 #: Kinds whose name does not say what is agreed to (which equipment, which state, which war): the
 #: LLM sees the contents before any yes, and only these need a save read for it.
 TERMS = frozenset({"call_allies", "incoming_lend_lease", "lend_lease", "request_licensed_production",
-                   "ask_for_state_control", "give_state_control"})
+                   "ask_for_state_control", "give_state_control", "peace_proposal",
+                   "access_to_licence_production"})
 
 #: What stays out of the LLM's hands with a person's request, said where a promise is made.
 LIMITS = (
@@ -109,8 +135,8 @@ def problem(args: dict, tag: str) -> str | None:
     if args.get("id") is not None:
         if not str(args["id"]).isdigit():
             return f"id is the number of a request you were told about, got {args['id']!r}"
-        if request and request not in REQUESTS:
-            return f"with an id, leave request out or give one of {', '.join(REQUESTS)}"
+        if request and request not in MEANS:
+            return f"with an id, leave request out or give one of {', '.join(MEANS)}"
     elif request not in REQUESTS:
         return f"request is one of {', '.join(REQUESTS)}, got {request!r}"
     if answer not in ANSWERS:
@@ -120,9 +146,9 @@ def problem(args: dict, tag: str) -> str | None:
     if country == tag.upper():
         return "the country is your own"
     person = PERSON.get(tag.upper())
-    if person and country != person:
-        return (f"{country} is run by the game's AI, not the person ({person}): diplomacy_steer "
-                "answers its requests exactly, for that country alone")
+    if person and country != person and args.get("id") is None:
+        return (f"{country} is not the person ({person}): diplomacy_steer answers its requests ahead, "
+                "for that country alone; a request of its you were told about is answered by its id")
     return None
 
 
@@ -131,6 +157,9 @@ def problem(args: dict, tag: str) -> str | None:
     "Your answer to the person on the diplomacy screen, through the game's own commands (DLL). When "
     "they send you a request you are told what they ask, its id and its terms, and it waits for you: "
     "answer with that id, and that one request is accepted or refused as the popup's button does. "
+    "The same for what other countries ask that diplomacy_steer cannot answer (they offer ports, "
+    "air bases or troops, they ask for lend-lease, access to licences or a faction intelligence post, "
+    "they propose a peace): you are told, and answer by the id. "
     "Without an id you answer a kind ahead: refuse is given each time the person sends it, until "
     "you accept or say stop; accept is given to the next one, within about "
     f"{ACCEPT_MONTHS} months, and tell them to send it. A request with contents (a call to arms, "
@@ -141,7 +170,7 @@ def problem(args: dict, tag: str) -> str | None:
     "automatic answer to everyone). " + LIMITS + " Requests: "
     + "; ".join(f"{k} ({v})" for k, v in REQUESTS.items()) + ".",
     {"type": "object", "properties": {
-        "country": {"type": "string", "description": "The person's country tag."},
+        "country": {"type": "string", "description": "The country that asks (the person's, without an id)."},
         "id": {"type": "integer", "description": "The waiting request you were told about."},
         "request": {"type": "string", "enum": list(REQUESTS),
                     "description": "The kind of request; needed without an id."},
@@ -199,13 +228,15 @@ def _flat(body: dict, under: str = "") -> list[str]:
     return out
 
 
-def asked_text(person: str, ident: int, kind: str, contents: str, until: str, promised: bool) -> str:
-    """What the LLM is told when a person's request waits for its answer."""
-    what = f"{kind} ({REQUESTS[kind]})" if kind in REQUESTS else kind or "a request"
-    return (f"{person} (the person) sent you a request on the diplomacy screen: {what}."
+def asked_text(country: str, ident: int, kind: str, contents: str, until: str, promised: bool, *,
+               person: bool = True) -> str:
+    """What the LLM is told when a request waits for its answer."""
+    what = f"{kind} ({MEANS[kind]})" if kind in MEANS else kind or "a request"
+    return (country + (" (the person)" if person else "")
+            + f" sent you a request on the diplomacy screen: {what}."
             + (f" Terms: {contents}." if contents else "")
             + (" You said yes to this ahead; look at the terms and answer." if promised else "")
-            + f" It waits for you: answer_request country {person} id {ident}, accept or refuse"
+            + f" It waits for you: answer_request country {country} id {ident}, accept or refuse"
             + (f", before {until}" if until else ", soon") + ". After that the game's AI answers it.")
 
 
