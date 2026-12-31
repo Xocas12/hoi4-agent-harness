@@ -60,6 +60,9 @@ POST_REQUESTS = {"cryptology": "transfer_cryptology",
                  "operations": "transfer_operations"}
 #: #1288: CSetCountryOperationsPriorityCommand's numbers
 PRIORITIES = {"low": 0, "normal": 1, "high": 2}
+#: #1300: every post an advisor may sit in, by the number in the save
+SEATS = {"spy_master": 0, **POSTS}
+ADVISOR_SLOT = "political_advisor"
 CIPHER_ACTIONS = ("start", "stop", "use")
 #: NOperatives.INTEL_NETWORK_MIN_VP_TO_TARGET and BECOME_SPYMASTER_MIN_UPGRADES
 #: (00_defines.lua), when the playset's defines cannot be read.
@@ -129,6 +132,14 @@ class Post:
     since: str = ""
 
 
+@dataclass(frozen=True)
+class Advisor:
+    """A character of ours with a political advisor role: its idea, its token and its traits."""
+    id: str
+    name: str = ""
+    traits: tuple[str, ...] = ()
+
+
 @dataclass
 class World:
     """One country's side of the intelligence screens, from one text save."""
@@ -157,6 +168,10 @@ class World:
     seat_since: str = ""
     #: the faction's intelligence posts, the spy master's first
     posts: tuple[Post, ...] = ()
+    #: idea -> our characters with a political advisor role, hired or not (#1300)
+    advisors: dict[str, Advisor] = field(default_factory=dict)
+    #: the tokens of those in a hire slot. One in a faction post is not among them (#1238)
+    hired: frozenset[str] = frozenset()
     #: the requests the save lists as made by us, by the save's names
     asked: frozenset[str] = frozenset()
     #: our autonomy level when we are a subject ('' when we are not), for can_be_spymaster
@@ -329,6 +344,42 @@ def _seat(scan: S.SaveScan, out: World) -> None:
         out.initiative = float(ours.get("initiative") or 0.0)
 
 
+#: a character of the save, its idea and its country, and each of its advisor roles
+_CHARACTER = re.compile(r"\n\t\tcharacter=\{\n(.*?)\n\t\t\}", re.S)
+_ROLE = re.compile(r"\n\t\t\t\tadvisor=\{\n(.*?)\n\t\t\t\t\}", re.S)
+
+
+def _advisors(scan: S.SaveScan, out: World) -> None:
+    text, at = scan.text, scan.text.find("\ncharacter_manager={")
+    block = scan.country(out.tag, "characters")
+    if at < 0 or not isinstance(block, dict):
+        return
+
+    def who(entry) -> str:
+        return str((entry.get("character") or {}).get("id")) if isinstance(entry, dict) else ""
+    ours = {who(e) for e in S.items(block.get("character_status"))}
+    seated = {who(e) for e in S.items(block.get("appointed_advisors"))
+              if isinstance(e, dict) and e.get("slot") == ADVISOR_SLOT}
+    hired = set()
+    for found in _CHARACTER.finditer(text, at, text.find("\n}", at)):
+        body = "\n" + found.group(1) + "\n"
+        ident = re.search(r"\n\t\t\tid=\{ id=(\d+)", body)
+        if ident is None or ident.group(1) not in ours:
+            continue
+        name = re.search(r'\n\t\t\ttoken="([^"]+)"', body)
+        for role in _ROLE.findall(body):
+            idea = re.search(r'\bidea_token="?([^"\s]+)', role)
+            traits = re.search(r"\btraits=\{([^}]*)\}", role)
+            if idea and f'slot="{ADVISOR_SLOT}"' in role:
+                token = name.group(1) if name else idea.group(1)
+                if ident.group(1) in seated:
+                    hired.add(token)
+                out.advisors[idea.group(1)] = Advisor(
+                    idea.group(1), token,
+                    tuple(re.findall(r'[^\s"]+', traits.group(1))) if traits else ())
+    out.hired = frozenset(hired)
+
+
 def world(text: str, me: str) -> World:
     """The intelligence screens' reading of ``me`` in a text save."""
     from . import mapmodes
@@ -342,6 +393,7 @@ def world(text: str, me: str) -> World:
     _lands(text, out)
     _countries(scan, out)
     _seat(scan, out)
+    _advisors(scan, out)
     priority = str((scan.country(me, "operations") or {}).get("priority") or "")
     out.priority = int(priority) if priority.isdigit() else None
     politics = scan.country(me, "politics") or {}
@@ -446,6 +498,58 @@ def _post(asks: bool, name: str, w: World, index) -> tuple[str, dict]:
     return "NFactions::CUpdateIntelligenceAdvisorSlotCommand", {"post": at}
 
 
+def _post_traits(index) -> frozenset[str]:
+    """NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT: the last definition stands."""
+    out: frozenset[str] = frozenset()
+    if index is None or not hasattr(index, "playset"):
+        return out
+    for path in index.playset.layered("common/defines", "*.lua"):
+        text = re.sub(r"--[^\n]*", "", S.read(path))
+        for body in re.findall(r"\bFACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT\s*=\s*\{([^}]*)\}", text):
+            out = frozenset(re.findall(r"[\"'](\w+)[\"']", body))
+    return out
+
+
+def post_advisors(w: World, index) -> dict[str, Advisor]:
+    """Our advisors the pick list of a post may show, as far as the save tells: with a trait it
+    asks for, not hired and in no post. Their own conditions are the game's to judge."""
+    fit = S.cached(index, "post_traits", _post_traits) if index is not None else frozenset()
+    busy = {p.advisor for p in w.posts} | w.hired        # the save names both by the character
+    return {k: a for k, a in w.advisors.items() if a.name not in busy and fit & set(a.traits)}
+
+
+def _post_advisor(puts: bool, name: str, args: dict, w: World, index) -> tuple[str, dict]:
+    """#1300: an advisor put in a post we hold, or taken out of it. The commands ask neither whose
+    post it is (removing) nor who the advisor is, so both are asked here."""
+    if name not in SEATS:
+        raise Refused(f"post is one of {', '.join(SEATS)}, not {name!r}")
+    at = SEATS[name]
+    if not w.faction or at >= len(w.posts):
+        raise Refused("you are in no faction" if not w.faction else f"your faction has no {name} post")
+    post = w.posts[at]
+    if post.owner != w.tag:
+        raise Refused(f"{post.owner or 'nobody'} holds your faction's {name} post: "
+                      "only its holder names its advisor")
+    if not puts:
+        if not post.advisor:
+            raise Refused(f"no advisor is in the {name} post")
+        return "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand", {"post": at}
+    asked = str(args.get("advisor") or "")
+    one = w.advisors.get(asked) or next((a for a in w.advisors.values() if a.name == asked), None)
+    free = post_advisors(w, index)
+    who = ", ".join(sorted(free)) or "none"
+    if one is None:
+        raise Refused(f"{asked!r} is not a political advisor of yours; those who may take a post: {who}")
+    seat = next((k for k, i in SEATS.items() if i < len(w.posts) and w.posts[i].advisor == one.name), None)
+    if seat:
+        raise Refused(f"{one.id} is in the {seat} post already")
+    if one.name in w.hired:
+        raise Refused(f"{one.id} is one of your hired advisors (fire_advisor first)")
+    if one.id not in free:
+        raise Refused(f"{one.id} has no trait for an intelligence post; those who may take one: {who}")
+    return "NFactions::CUpdateIntelligenceAdvisorSlotCommand", {"post": at, "advisor": one.id}
+
+
 def agency(args: dict, w: World, index) -> tuple[str, dict]:
     """``run_agency``: ``(command, values)`` without the country, or Refused."""
     action = str(args.get("action") or "")
@@ -483,6 +587,9 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
         return "CDiplomaticActionCommand", {"action": HANDOVER, "to": w.spy_master}
     if action in ("take_faction_post", "ask_for_faction_post"):
         return _post(action == "ask_for_faction_post", str(args.get("post") or ""), w, index)
+    if action in ("appoint_post_advisor", "remove_post_advisor"):
+        return _post_advisor(action == "appoint_post_advisor", str(args.get("post") or ""), args, w,
+                             index)
     if action == "operations_priority":
         want = str(args.get("priority") or "")
         if want not in PRIORITIES:
@@ -741,6 +848,16 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             return action == "ask_for_faction_post" and listed and (
                 POST_REQUESTS[name] not in before.asked), says + (
                 "; your request is listed as made, and no answer shows" if listed else "")
+        if action in ("appoint_post_advisor", "remove_post_advisor"):
+            at = SEATS[str(args.get("post"))]
+            now = after.posts[at] if at < len(after.posts) else Post()
+            was, asked = before.posts[at].advisor, str(args.get("advisor"))
+            named = before.advisors.get(asked)
+            want = "" if action == "remove_post_advisor" else named.name if named else asked
+            ok = now.owner == after.tag and now.advisor == want
+            return ok, (f"your faction's {args.get('post')} post is held by {now.owner or 'nobody'} "
+                        + (f"with {now.advisor}" if now.advisor else "with no advisor")
+                        + (f" (it was {was})" if was and was != now.advisor else ""))
         if action == "operations_priority":
             named = {v: k for k, v in PRIORITIES.items()}.get(after.priority, "not in the save")
             return after.priority == PRIORITIES[str(args.get("priority"))], (

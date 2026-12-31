@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover|rest] [--skip step,step]
+        [--plan kx|spymaster|handover|rest|advisor] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -16,7 +16,8 @@ passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
 Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER),
 ``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA),
 ``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
-every order no other plan has given, then handover's steps, then ITA asks for a second post).
+every order no other plan has given, then handover's steps, then ITA asks for a second post),
+``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300).
 Rig only.
 """
 
@@ -562,13 +563,29 @@ def rest(s: Session) -> None:
         and s.side(e).w.operatives[18704].status != "on_capture", "operative 18704 is free"))
 
 
-PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest}
+def advisor(s: Session) -> None:
+    """V1B_1942-01-12.hoi4, alone or after ``rest`` in the same game: ENG's cryptology post (#1300)."""
+    e = "ENG"
+    # Turing out of the cryptology post and back; the second needs a DLL with the lookup
+    s.step("post_advisor_out", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner == e and not x.w.posts[1].advisor,
+        action="remove_post_advisor", post="cryptology"))
+    s.step("post_advisor_in", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].advisor == "ENG_alan_turing",
+        action="appoint_post_advisor", post="cryptology", advisor="eng_alan_turing"))
+    s.step("post_advisor_stays", e, later(
+        s, 3, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
+
+
+PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
+         "advisor": advisor}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
-                     "handover": {"ITA"}, "rest": {"ENG", "ITA"}}[plan.__name__]
+                     "handover": {"ITA"}, "rest": {"ENG", "ITA"},
+                     "advisor": {"ENG"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save

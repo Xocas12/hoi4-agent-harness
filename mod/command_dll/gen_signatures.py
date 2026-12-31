@@ -83,6 +83,15 @@ def main(exe: str) -> int:
         print("static const unsigned char LLMB_MAIN_THREAD_SIG[] = "
               f"{_sig(data, img, w['main_thread_rva'])};")
         print(f"#define LLMB_CLASS_BYTE_RVA 0x{w['byte_rva']:x}u")
+        # The game's reason for a refusal (#1302): the string the command runner passes the
+        # wrapper is freed with this operator delete. Left out when not found: the DLL then
+        # passes no string, and a refusal's ack has an empty reason.
+        why = cmdmap.reason_string(data, w["rva"])
+        if why:
+            print("#define LLMB_HAVE_REASON 1")
+            print(f"#define LLMB_OPERATOR_DELETE_RVA 0x{why['delete_rva']:x}u")
+            print("static const unsigned char LLMB_OPERATOR_DELETE_SIG[] = "
+                  f"{_sig(data, img, why['delete_rva'])};")
     print("#endif")
     return 0
 

@@ -16,7 +16,7 @@ static int g_posts, g_dtors, g_checks, g_seen_byte = -1;
  * 2 = another class (an army where a theatre is wanted). */
 typedef struct { void **vt; int cls; } t_cmd;
 static void t_dtor(void *cmd, uint32_t free_it) { (void)cmd; (void)free_it; g_dtors++; }
-static uint8_t t_slot(void *cmd, uint8_t unused) {
+static uint8_t t_slot(void *cmd, void *unused) {
     (void)unused;
     int cls = ((t_cmd *)cmd)->cls;
     g_seen_byte = t_class_byte;
@@ -25,9 +25,9 @@ static uint8_t t_slot(void *cmd, uint8_t unused) {
 }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }
