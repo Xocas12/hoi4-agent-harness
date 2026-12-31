@@ -118,7 +118,8 @@ def test_915_play_ai_compiles_before_it_launches():
     calls = []
     session = SimpleNamespace(**{name: (lambda n=name: lambda *a, **k: calls.append(n) or [])()
                                  for name in ("check", "prepare_playset", "plans", "start_helpers",
-                                              "wait_ready", "check_tables", "compile_start_answers", "record_mod",
+                                              "wait_ready", "check_tables",
+                                              "record_mod", "compile_start_answers",
                                               "launch", "wait", "finish", "restore_continue", "settle_dll",
                                               "out", "last_backup", "clean_backup")},
                               backup=None,
