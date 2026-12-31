@@ -11,9 +11,12 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -381,21 +384,124 @@ while True:
 """
 
 
-def _xvfb():
-    """Starts an Xvfb on a display number it picks: (process, display), or (None, None) when
-    it did not start."""
+#: A stand-in for an X server, for the test of how the display pipe is read (#1380). It writes
+#: its display number as Xvfb does, in two writes, with a pause between them where Xvfb has
+#: none, and like Xvfb it ends with an error when the pipe has been closed by then.
+SERVER_STANDIN = r"""
+import os, sys, time
+
+fd = int(sys.argv[sys.argv.index("-displayfd") + 1])
+os.write(fd, sys.argv[1].encode())
+time.sleep(float(sys.argv[2]))
+try:
+    os.write(fd, b"\n")
+except OSError:
+    sys.exit(f"Fatal server error: Cannot write display number to fd {fd}")
+"""
+
+#: The X servers this file started and has not stopped: display -> (process, what it wrote).
+_SERVERS = {}
+
+
+def _state(server, said):
+    """In words: whether an X server this file started is still running or how it ended, and
+    the end of what it wrote."""
+    code = server.poll()
+    how = ("is still running" if code is None else f"has ended (exit code {code})" if code >= 0
+           else f"was ended by signal {-code}")
+    size = os.fstat(said.fileno()).st_size
+    wrote = os.pread(said.fileno(), 2000, max(0, size - 2000)).decode(errors="replace")
+    return f"the X server {how} and wrote: {' '.join(wrote.split()) or 'nothing'}"
+
+
+def _xvfb(command=("Xvfb",)):
+    """Starts an X server on a display number it picks: (process, display), or (None, why)
+    when it did not start. What it writes is kept, for the words of an error.
+
+    Xvfb writes its display number in two writes, the number and then the end of the line,
+    and a write to a pipe that nobody reads any more is a fatal error to it. So the pipe is
+    read to the end of the line before it is closed (#1380). One read returned the number
+    alone when the server was held up between its two writes: the pipe was closed, the server
+    ended with "Cannot write display number", and the first connection to the display it had
+    just named was refused. That was seen once on Linux CI, and in 280 of 300 starts on a
+    machine kept busy."""
+    said = tempfile.TemporaryFile()
     read, write = os.pipe()
-    server = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten",
-                               "tcp"], pass_fds=[write], stderr=subprocess.DEVNULL)
+    server = subprocess.Popen([*command, "-displayfd", str(write), "-screen", "0", "1280x800x24",
+                               "-nolisten", "tcp"], pass_fds=[write], stderr=said)
     os.close(write)
-    try:
-        number = os.read(read, 16).decode().strip()
-    finally:
-        os.close(read)
-    if not number:
+    with os.fdopen(read, "rb", buffering=0) as pipe:
+        line = pipe.readline()
+    if not line.strip():
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        why = _state(server, said)
         server.kill()
-        return None, None
-    return server, f":{number}"
+        server.wait(timeout=20)
+        said.close()
+        return None, why
+    display = f":{line.decode().strip()}"
+    _SERVERS[display] = (server, said)
+    return server, display
+
+
+def _stop(display):
+    """Ends the X server this file started on ``display``."""
+    server, said = _SERVERS.pop(display)
+    server.kill()
+    server.wait(timeout=20)
+    said.close()
+
+
+def _sockets(display):
+    """In words: whether each of the two sockets of ``display`` takes a connection now. One
+    that is closed before anything is sent over it is not a client to the server."""
+    found = []
+    for name, address in (("abstract socket", "\0/tmp/.X11-unix/X"), ("socket file", "/tmp/.X11-unix/X")):
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(2.0)
+            probe.connect(address + display.lstrip(":"))
+            found.append(f"its {name} took a connection")
+        except OSError as error:
+            found.append(f"its {name} took none ({error.strerror or error})")
+        finally:
+            probe.close()
+    return " and ".join(found)
+
+
+def _connect(display, seconds=10.0):
+    """A connection to the X server this file started on ``display``, waited for until the
+    server takes one (#1380). A refusal is tried again while the server runs and ``seconds``
+    are not over. After that it is an error in words: whether the server runs or how it
+    ended, what it wrote, and whether its sockets took a connection. A connection that is
+    taken after a refusal is a warning with the same words, so that a run shows it."""
+    from hoi4_harness.plat import x11
+
+    server, said = _SERVERS[display]
+    began, refused, first = time.monotonic(), 0, ""
+    while True:
+        try:
+            backend = x11.X11(display)
+        except windowing.BackendError as error:
+            if "could not be opened" not in str(error):
+                raise
+            refused += 1
+            first = first or _sockets(display)
+            if server.poll() is None and time.monotonic() - began < seconds:
+                time.sleep(0.05)
+                continue
+            raise AssertionError(
+                f"the X display {display} took no connection, {refused} refused in "
+                f"{time.monotonic() - began:.1f} s: {_state(server, said)}; at the first refusal {first}, "
+                f"at the last {_sockets(display)}") from error
+        if refused:
+            warnings.warn(f"the X display {display} refused {refused} connections in "
+                          f"{time.monotonic() - began:.2f} s before it took one: {_state(server, said)}; "
+                          f"at the first refusal {first}", stacklevel=2)
+        return backend
 
 
 def _running(display, manager, seconds):
@@ -424,7 +530,7 @@ def _running(display, manager, seconds):
         x.XSendEvent(d, root, 0, x11.SUBSTRUCTURE, ctypes.byref(event))
         x.XFlush(d)
 
-    backend = x11.X11(display)
+    backend = _connect(display)
     x, d, root = backend.x, backend.d, backend.root
     x.XCreateSimpleWindow.restype = ctypes.c_ulong
     x.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
@@ -485,7 +591,7 @@ def xserver(request):
         pytest.skip("openbox is not installed")
     server, display = _xvfb()
     if server is None:
-        pytest.skip("Xvfb did not start")
+        pytest.skip(f"Xvfb did not start: {display}")     # here ``display`` is why
     manager = None
     try:
         if request.param == "openbox":
@@ -494,8 +600,7 @@ def xserver(request):
     finally:
         if manager is not None:
             manager.kill()
-        server.kill()
-        server.wait(timeout=20)
+        _stop(display)
 
 
 def _client(display, tmp_path, title, geometry, pid_property="pid"):
@@ -859,10 +964,9 @@ def bare_display():
         pytest.skip("needs Linux with Xvfb installed")
     server, display = _xvfb()
     if server is None:
-        pytest.skip("Xvfb did not start")
+        pytest.skip(f"Xvfb did not start: {display}")     # here ``display`` is why
     yield display
-    server.kill()
-    server.wait(timeout=20)
+    _stop(display)
 
 
 def test_1327_real_x11_a_window_manager_that_starts_late_is_running_when_the_display_is_handed_over(
@@ -873,14 +977,12 @@ def test_1327_real_x11_a_window_manager_that_starts_late_is_running_when_the_dis
     makes. When that call returns the window manager is there: it names itself, its start (which
     leaves the keyboard on its own window) is behind it, and a window shown from now on is
     one it manages and puts in front, with no call of the backend's own."""
-    from hoi4_harness.plat import x11
-
     if not shutil.which("openbox"):
         pytest.skip("openbox is not installed")
     late, began = 1.5, time.monotonic()
     manager = _window_manager(bare_display, ("sh", "-c", f"sleep {late}; exec openbox"))
     waited = time.monotonic() - began
-    backend, game = x11.X11(bare_display), None
+    backend, game = _connect(bare_display), None
     try:
         named = backend.prop(backend.root, "_NET_SUPPORTING_WM_CHECK")
         assert named and backend.title(named[0]) == "Openbox", named
@@ -908,11 +1010,9 @@ def test_1327_real_x11_a_window_manager_that_has_named_itself_is_waited_for_unti
     keyboard on its own window and takes over the windows that are there. A display handed
     over at the name is handed over in the middle of that. A stand-in names itself at once and
     reads nothing for a second and a half: the hand-over comes when it answers."""
-    from hoi4_harness.plat import x11
-
     script = tmp_path / "standin.py"
     script.write_text(STANDIN, encoding="utf-8")
-    held, manager = x11.X11(bare_display), None  # a client that stays: an Xvfb with none left resets
+    held, manager = _connect(bare_display), None  # a client that stays: an Xvfb with none left resets
     try:
         began = time.monotonic()
         manager = _window_manager(bare_display, (sys.executable, str(script), "1.5", "answers"))
@@ -930,12 +1030,10 @@ def test_1327_real_x11_a_window_manager_that_does_not_come_is_an_error_that_says
     """No skip and no test run without the window manager it is named for: a window manager
     that does not name itself, one that ends, and one that names itself and answers nothing
     each fail the hand-over in words."""
-    from hoi4_harness.plat import x11
-
     script = tmp_path / "standin.py"
     script.write_text(STANDIN, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
-    held, silent = x11.X11(bare_display), None   # a client that stays: an Xvfb with none left resets
+    held, silent = _connect(bare_display), None   # a client that stays: an Xvfb with none left resets
     try:
         began = time.monotonic()
         with pytest.raises(AssertionError, match="no window manager named itself on the root .* in 0.5 s"):
@@ -953,6 +1051,113 @@ def test_1327_real_x11_a_window_manager_that_does_not_come_is_an_error_that_says
         held.close()
         if silent is not None:
             silent.kill()
+
+
+def test_1380_the_display_pipe_is_read_to_the_end_of_its_line_before_it_is_closed(tmp_path):
+    """What refused a first connection on CI. Xvfb writes its display number and the end of
+    the line in two writes, and ends with a fatal error when the second finds the pipe closed.
+    A stand-in writes the same way with half a second between the two: its second write goes
+    through, so the pipe was still open then."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the X server of this file is started on Linux only")
+    script = tmp_path / "server.py"
+    script.write_text(SERVER_STANDIN, encoding="utf-8")
+    began = time.monotonic()
+    server, display = _xvfb((sys.executable, str(script), "4712", "0.5"))
+    assert server is not None, display
+    try:
+        assert server.wait(timeout=20) == 0, _state(*_SERVERS[display])
+        assert display == ":4712" and time.monotonic() - began >= 0.5
+    finally:
+        _stop(display)
+
+
+def test_1380_real_x11_an_x_server_that_does_not_start_says_why_in_its_own_words(bare_display):
+    """A server that ends before it has named a display: how it ended and what it wrote are
+    the reason the tests are skipped with, where "Xvfb did not start" was all there was. Xvfb
+    itself refuses a second server on a display that has one."""
+    before = dict(_SERVERS)
+    server, why = _xvfb(("Xvfb", bare_display))
+    assert server is None
+    assert "the X server has ended (exit code 1) and wrote: " in why and "Fatal server error" in why, why
+    assert _SERVERS == before                   # and nothing is left of it
+
+
+def _free_display():
+    """A display number with no X server and nothing left of one."""
+    return next(f":{number}" for number in range(4712, 4812)
+                if not os.path.exists(f"/tmp/.X{number}-lock")
+                and not os.path.exists(f"/tmp/.X11-unix/X{number}"))
+
+
+def test_1380_real_x11_a_first_connection_is_waited_for_until_the_server_takes_it():
+    """A server that takes its first connection late: the connection is tried again until it
+    is taken, and the refusals before it are a warning in words, not nothing."""
+    if not sys.platform.startswith("linux") or not shutil.which("Xvfb"):
+        pytest.skip("needs Linux with Xvfb installed")
+    display, late, said = _free_display(), 0.7, tempfile.TemporaryFile()
+    began = time.monotonic()
+    server = subprocess.Popen(["sh", "-c", f"sleep {late}; exec Xvfb {display} -screen 0 1280x800x24 "
+                                           f"-nolisten tcp"], stderr=said)
+    _SERVERS[display] = (server, said)
+    backend = None
+    try:
+        with pytest.warns(UserWarning, match=f"the X display {display} refused [0-9]+ connections") as told:
+            backend = _connect(display)
+        assert time.monotonic() - began >= late
+        words = next(str(one.message) for one in told if "refused" in str(one.message))
+        assert "the X server is still running and wrote: " in words, words
+        assert "its abstract socket took none" in words and "its socket file took none" in words, words
+        assert backend.find_games() == []       # and it is a connection the backend can use
+    finally:
+        if backend is not None:
+            backend.close()
+        server.terminate()                      # not killed: Xvfb then removes its lock and socket files
+        server.wait(timeout=20)
+        _stop(display)
+
+
+def test_1380_real_x11_a_display_that_takes_no_connection_is_an_error_in_the_servers_own_words(
+        bare_display):
+    """A refused connection was "could not be opened" and nothing else. Now the error says how
+    the server is and what it wrote: one that was ended, one that ended by itself with an
+    error, and one that runs and takes nothing, which is waited for until the time is up."""
+    server = _SERVERS[bare_display][0]
+    server.kill()
+    server.wait(timeout=20)
+    began = time.monotonic()
+    with pytest.raises(AssertionError, match=f"the X display {bare_display} took no connection, 1 refused in "
+                                             "[0-9.]+ s: the X server was ended by signal 9 and wrote: "):
+        _connect(bare_display)
+    assert time.monotonic() - began < 5         # a server that has ended is not waited for
+    with pytest.raises(AssertionError, match="took no connection, 1 refused in [0-9.]+ s: the X server was "
+                                             "ended by signal 9"):
+        _window_manager(bare_display, ("sleep", "30"))      # the hand-over says the same
+    display, said = _free_display(), tempfile.TemporaryFile()
+    ended = subprocess.Popen(["sh", "-c", "echo 'stand-in: a fatal error' >&2; exit 7"], stderr=said)
+    _SERVERS[display] = (ended, said)
+    try:
+        ended.wait(timeout=20)
+        with pytest.raises(AssertionError, match=(
+                r"the X server has ended \(exit code 7\) and wrote: stand-in: a fatal error; at the first "
+                r"refusal its abstract socket took none \(Connection refused\) and its socket file took "
+                r"none")):
+            _connect(display)
+    finally:
+        _stop(display)
+    display, said = _free_display(), tempfile.TemporaryFile()
+    _SERVERS[display] = (subprocess.Popen(["sh", "-c", "echo 'stand-in: takes nothing' >&2; exec sleep 30"],
+                                          stderr=said), said)
+    try:
+        assert _wait(lambda: "takes nothing" in _state(*_SERVERS[display])), "the stand-in did not start"
+        began = time.monotonic()
+        with pytest.raises(AssertionError, match=(
+                r"the X server is still running and wrote: stand-in: takes nothing; at the first refusal "
+                r"its abstract socket took none \(Connection refused\) and its socket file took none")):
+            _connect(display, seconds=0.5)
+        assert 0.5 <= time.monotonic() - began < 10     # it was waited for, and no longer than asked
+    finally:
+        _stop(display)
 
 
 def test_471_real_x11_a_display_that_is_not_there_is_an_error_in_words():

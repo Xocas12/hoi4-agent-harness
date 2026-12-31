@@ -1,23 +1,22 @@
 name: ci
 
-# THROWAWAY (#1327): this branch is never merged. It compares the X11 fixture's hand-over on
-# main (openbox started, then one second) with the fixed one (the display is handed over when
-# openbox is running): at the job's first start of openbox, with the page cache dropped, and
-# with the start of openbox held back on purpose. The real workflow is on main.
+# THROWAWAY (#1327, #1380): this branch is never merged. On Linux CI it shows how Xvfb writes
+# its display number and what one read of the display pipe does to the server (main's
+# fixture), then runs the fixed test file: its negative controls, the whole file 20 times, and
+# the whole file with the runner kept busy beside main's. The real workflow is on main.
 
 on:
   pull_request:
 
 jobs:
   x11:
-    name: x11 hand-over (${{ matrix.mode }} ${{ matrix.n }})
+    name: x11 first connection (${{ matrix.n }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        mode: [oldfirst, newfirst]
-        n: [1, 2, 3, 4]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,68 +27,27 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends xvfb openbox
-      - name: the first start of openbox in this job
-        env:
-          MODE: ${{ matrix.mode }}
+          dpkg -s xvfb | grep -i '^version'
+          echo "processors: $(nproc)"
+      - name: how Xvfb writes its display number, and what a failed write does
+        run: python ab/displayfd_probe2.py
+      - name: one read of the display pipe and then closed (main), against read to the end of the line
         run: |
-          set +e
-          cp tests/test_471_platform_overlay.py /tmp/new.py
-          if [ "$MODE" = oldfirst ]; then cp ab/main_test_471.py tests/test_471_platform_overlay.py; fi
-          xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py \
-            -k "real_x11 and openbox" --durations=8 --durations-min=0.05 > /tmp/first.txt 2>&1
-          rc=$?
-          cp /tmp/new.py tests/test_471_platform_overlay.py
-          echo "first start, $MODE: rc=$rc $(tail -1 /tmp/first.txt)"
-          grep -E "s (setup|call|teardown) " /tmp/first.txt
-          if [ $rc -ne 0 ]; then grep -E "^(E  |FAILED|ERROR)" /tmp/first.txt | cut -c1-300 | head -12; fi
-          if [ "$MODE" = newfirst ]; then exit $rc; fi
-          exit 0
-      - name: cold starts (the page cache dropped before each)
-        run: |
-          set +e
-          drop() { sudo sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"; }
-          bad_new=0
-          for i in 1 2 3 4; do
-            drop
-            python ab/first_start.py
-            for which in old new; do
-              if [ $which = old ]; then cp ab/main_test_471.py tests/test_471_platform_overlay.py; else cp /tmp/new.py tests/test_471_platform_overlay.py; fi
-              drop
-              xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py \
-                -k "real_x11 and openbox" --durations=3 --durations-min=0.05 > /tmp/cold.txt 2>&1
-              rc=$?
-              echo "cold round $i, $which fixture: rc=$rc $(tail -1 /tmp/cold.txt) | $(grep -m1 -E 's setup ' /tmp/cold.txt | cut -c1-12)"
-              if [ $rc -ne 0 ]; then
-                grep -m3 -E "^(E  |FAILED|ERROR)" /tmp/cold.txt | cut -c1-300
-                if [ $which = new ]; then bad_new=$((bad_new + 1)); fi
-              fi
-            done
-          done
-          cp /tmp/new.py tests/test_471_platform_overlay.py
-          echo "cold rounds: the fixed fixture failed $bad_new times"
-          [ $bad_new -eq 0 ]
+          echo "nothing else running:"
+          python ab/displayfd_probe.py 150 once
+          echo "the runner kept busy by 8 loops:"
+          sh ab/busy.sh 8 python ab/displayfd_probe.py 150 once
+          sh ab/busy.sh 8 python ab/displayfd_probe.py 150 line | tee /tmp/line.txt
+          grep -q "server_ended=0$" /tmp/line.txt
+      - name: the negative controls
+        run: xvfb-run -a sh ab/controls.sh
       - name: openbox held back on purpose, main's fixture and the fixed one
-        run: xvfb-run -a sh ab/ab.sh ab/main_test_471.py /tmp/new.py 3 0 0.5 1.0 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.5 2.0 3.0 60
-      - name: the negative controls (the fixed second put back; handed over at the name)
         run: |
-          set +e
-          pick="starts_late or does_not_come or until_it_answers"
-          run() {
-            cp "$1" tests/test_471_platform_overlay.py
-            xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py -k "$pick" > "$2" 2>&1
-            echo $?
-          }
-          fixed=$(run /tmp/new.py /tmp/fixed.txt)
-          second=$(run ab/mut_sleep_second.py /tmp/second.txt)
-          named=$(run ab/mut_named_only.py /tmp/named.txt)
-          cp /tmp/new.py tests/test_471_platform_overlay.py
-          echo "the fixed file: rc=$fixed $(tail -1 /tmp/fixed.txt)"
-          echo "the fixed second put back: rc=$second $(tail -1 /tmp/second.txt)"
-          grep "^FAILED" /tmp/second.txt | cut -c1-200
-          echo "handed over at the name: rc=$named $(tail -1 /tmp/named.txt)"
-          grep "^FAILED" /tmp/named.txt | cut -c1-200
-          [ "$fixed" -eq 0 ] && [ "$(grep -c '^FAILED' /tmp/second.txt)" -eq 3 ] \
-            && grep -q "^FAILED.*until_it_answers" /tmp/named.txt
-      - name: the whole file as the suite runs it, three times
-        run: |
-          for i in 1 2 3; do xvfb-run -a pytest -q -p no:cacheprovider tests/test_471_platform_overlay.py || exit 1; done
+          cp tests/test_471_platform_overlay.py /tmp/new.py
+          xvfb-run -a sh ab/ab.sh ab/main_test_471.py /tmp/new.py 3 0 1.0 1.5 2.0 3.0 60
+      - name: the whole file as the suite runs it, 20 times
+        run: xvfb-run -a sh ab/whole.sh 20 0 tests/test_471_platform_overlay.py
+      - name: the whole file with the runner kept busy, the fixed file
+        run: xvfb-run -a sh ab/whole.sh 4 8 tests/test_471_platform_overlay.py
+      - name: the whole file with the runner kept busy, main's file
+        run: xvfb-run -a sh ab/whole.sh 3 8 ab/main_test_471.py || echo "main's file failed with the runner kept busy"
