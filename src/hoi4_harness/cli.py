@@ -2188,14 +2188,25 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
+            profile = getattr(args, "_profile", None)
+            filtered = [k for k in domains if k in getattr(profile, "aifilter", ())]
             route = deskcmd.AirNavyRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
                                          index, domains=domains,
-                                         unproven=[k for k in domains if unproven[k]], log=say)
+                                         unproven=[k for k in domains if unproven[k]],
+                                         filtered=filtered, log=say)
             for name in deskcmd.AIRNAVY_ORDERS:
                 command_routes[name] = route
             airnavy_cmd.ROUTED.add(tag.upper())
             airnavy_cmd.BOOKS[tag.upper()] = route
             live_routes.carry_by_command(deskcmd.AIRNAVY_ORDERS)
+            if filtered:
+                # #1275: the DLL keeps the game's AI off the fleets and wings the LLM ordered
+                # (aifilter=<domain>; static until the rig run of docs/ai-filter.md)
+                deskcmd.AI_FILTERS[tag.upper()] = route
+                say(f"decisions: the game's AI may not order the {' and '.join(filtered)} units the "
+                    "LLM ordered (the command DLL's AI filter, aifilter=); they go back to it on "
+                    "release, when the harness stops, and by themselves within "
+                    f"{route.FILTER_LEASE_S} s if it dies")
             closed = [k for k in domains if not unproven[k]]
             say(f"decisions: {' and '.join(domains)} orders (wing_order, fleet_order) go through the "
                 "command route (the air and navy screens' own commands, with agreeing steering and "

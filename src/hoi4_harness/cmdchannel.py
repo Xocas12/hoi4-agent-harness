@@ -75,6 +75,9 @@ FLAG_CALL_HOLD = 4096
 FLAG_ODDS = 8192
 #: no command: read whether one raid or one plan is in reach, from the game (#1256)
 FLAG_REACH = 16384
+#: no command: the game's AI may not order the fleets and wings the LLM holds (#1275). See
+#: ``ai_filter_install`` and ``ai_filter_list``.
+FLAG_AI_FILTER = 32768
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -843,6 +846,87 @@ def call_hold_ack(line: str) -> dict | None:
     try:
         return {"held": kv["callhold"] == "1", "patched": kv.get("patched") == "1",
                 "skipped": int(kv.get("skipped", "0"))}
+    except ValueError:
+        return None
+
+
+#: The AI filter's operations (#1275) and how many handles one list message carries.
+AF_INSTALL, AF_LIST, AF_RELEASE = 1, 2, 3
+AF_PER_CHUNK, AF_MAX = 15, 512
+_AF_UNITS = {"array": 0, "one": 1}
+
+
+def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
+    lay = lay if lay is not None else load_layouts()
+    f = lay.get("ai_filter")
+    if f is None:
+        raise ValueError("no AI filter in the layouts")
+    if f["status"] != "confirmed" and not (allow_static and f["status"] == "static"):
+        raise ValueError(f"the AI filter is {f['status']}, not confirmed in the rig")
+    return f
+
+
+def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that give the DLL the naval and air command classes to filter (#1275), five a
+    message. Nothing is filtered until a list arrives; the DLL takes a class only when its slot 9
+    holds the layout's check and the check and the AI post's call site start with its bytes."""
+    f = _ai_filter_layout(layouts, allow_static)
+    site = bytes.fromhex(f["post_site_sig"])
+    if len(site) != 5:
+        raise ValueError("the AI filter's post_site_sig is not 5 bytes")
+    classes = list(f["classes"].items())
+    out = []
+    for at in range(0, len(classes), 5):
+        args, blob = [AF_INSTALL, int(f["post_site_rva"], 16)], site + bytes(3)
+        for name, k in classes[at:at + 5]:
+            sig = bytes.fromhex(k["check_sig"])
+            if len(sig) != 8:
+                raise ValueError(f"{name}'s check_sig is not 8 bytes")
+            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32,
+                     int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16]
+            blob += sig
+        out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
+    return out
+
+
+def ai_filter_list(country: int, handles, seconds: int, generation: int, *,
+                   layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that replace country ``country``'s held units with ``handles`` ({type, id} as
+    ``type | id << 32``) for ``seconds`` (#1275), fifteen a message; the DLL swaps the list in
+    whole when the last message of ``generation`` arrives. An empty list is one message."""
+    _ai_filter_layout(layouts, allow_static)
+    hs = list(dict.fromkeys(int(h) for h in handles))
+    if not (0 < country < 2048 and 0 <= seconds <= 86400 and 0 < generation <= 0xFFFFFFFF):
+        raise ValueError(f"country {country}, {seconds} seconds or generation {generation} is out of range")
+    if len(hs) > AF_MAX or any(not 0 < h <= 0xFFFFFFFFFFFFFFFF for h in hs):
+        raise ValueError(f"at most {AF_MAX} handles, each a {{type, id}}")
+    chunks = [hs[i:i + AF_PER_CHUNK] for i in range(0, len(hs), AF_PER_CHUNK)] or [[]]
+    return [Recipe(0, 0x28, (AF_LIST | country << 16, seconds,
+                             i | len(chunks) << 8 | len(c) << 16 | generation << 32),
+                   b"".join(struct.pack("<Q", h) for h in c), FLAG_AI_FILTER, name="ai filter list")
+            for i, c in enumerate(chunks)]
+
+
+def ai_filter_release(country: int = 0, *, layouts: dict | None = None,
+                      allow_static: bool = False) -> Recipe:
+    """The recipe that gives country ``country``'s units back to the game's AI (0: every
+    country's); the DLL puts the classes' own checks back when no country is held (#1275)."""
+    _ai_filter_layout(layouts, allow_static)
+    if not 0 <= country < 2048:
+        raise ValueError(f"country {country} is out of range")
+    return Recipe(0, 0x28, (AF_RELEASE | country << 16,), b"", FLAG_AI_FILTER,
+                  name="ai filter release")
+
+
+def ai_filter_ack(line: str) -> dict | None:
+    """``{"op", "staged", "classes", "armed", "held", "blocked"}`` from an AI filter ack, else None."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if "filter" not in kv:
+        return None
+    try:
+        return {"op": int(kv["filter"]), "staged": kv.get("staged") == "1",
+                "classes": int(kv.get("classes", "0")), "armed": kv.get("armed") == "1",
+                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0"))}
     except ValueError:
         return None
 

@@ -88,6 +88,12 @@ The old flags still work and are folded in:
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives
 are what the old flags gave.
 
+## The AI filter (#1275)
+
+`aifilter=navy` and `aifilter=air` (`"aifilter": ["navy"]` in the control file) keep the game's AI
+off the fleets and wings the LLM ordered, through the command DLL. Off by default; see
+[ai-filter.md](ai-filter.md).
+
 ## Pausing: one setting (#854)
 
 Who may pause the game is one setting, `pause`, beside the levels. It covers both things that can
