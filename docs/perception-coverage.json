@@ -2537,9 +2537,11 @@
    "sensed": "live",
    "reaches": "pull",
    "status": "partial",
-   "where": "weekly `res` (six resources)",
-   "tests": [],
-   "untested": "no test asserts the text the model is shown for this item yet"
+   "where": "weekly `res` (six resources); view `trade` (every resource: produced, imported, exported, needed, balance, who sells what is short, #1244)",
+   "tests": [
+    "tests/test_1244_trade.py::test_1244_the_view_shows_balances_deals_and_who_sells_what_is_short"
+   ],
+   "untested": "the weekly `res` line has no test of the text the model is shown; the view is save age"
   },
   {
    "id": "G23",
@@ -2547,7 +2549,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`world_file` trade routes",
+   "where": "`world_file` trade routes; view `trade` (deals both ways, land or sea, convoys, #1244)",
    "tests": [
     "tests/test_vis_own.py::test_gap12_trade_is_the_export_deals_both_ways_not_the_delivery_routes",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"

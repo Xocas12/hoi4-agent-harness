@@ -58,7 +58,8 @@ def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_the
         # raids (#1023), research (#1089), intelligence (#1075), air and navy (#1084) have no
         # mod route: their steer stands and the commands are not posted
         steered = name in ("raids", "research", "intelligence", "air", "navy")
-        route = "its commands are not posted" if steered else "by the mod's route"
+        route = ("its commands are not posted" if steered
+                 else "the game's AI buys" if name == "trade" else "by the mod's route")
         assert "command layout is not confirmed" in lines[name] and route in lines[name]
     proven = CP.parse("commander,unproven=events,unproven=focus")
     lines = _lines(proven.prompt_text(dll=True))
