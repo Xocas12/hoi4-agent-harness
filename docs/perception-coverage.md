@@ -337,7 +337,7 @@ run yet.
 | G24 | International market contracts | save | note | `dlc/market.md`, `dlc_page` market | partial: save age (text tested, #1128) |
 | G25 | MIOs: size, funds, traits | save | pull | `mio.py` | partial: save age (text tested, #1128) |
 | G26 | Special projects, scientists | save | pull | `projects_raids.py` | partial: save age (text tested, #1128) |
-| G27 | Construction queue and progress | save | pull | `production.py:152` | partial: save age (text tested, #1128) |
+| G27 | Construction queue and progress | save | pull | `production.py:152` (`construction id=<building>`: what a level gives and costs, its tooltip, #1316) | partial: save age (text tested, #1128) |
 | G28 | Energy and coal (Gotterdammerung) | live | push | `country_watch.py`: `energy_ratio`, `resource@coal`, `resource_produced@coal` daily on the Factories line | covered (rig drill 2026-12-27: energy and coal on the brief's Factories line, read live, #935) |
 | G29 | Opinion and its modifiers | save | pull | `world_extras_view.py` opinions | partial |
 | G30 | Guarantees, NAP, access, lend-lease of any country | live | push | `diplo` lines, world news; save `public` view | covered |

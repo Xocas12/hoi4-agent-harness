@@ -2598,7 +2598,7 @@
    "sensed": "save",
    "reaches": "pull",
    "status": "partial",
-   "where": "`production.py:152`",
+   "where": "`production.py:152` (`construction id=<building>`: what a level gives and costs, its tooltip, #1316)",
    "tests": [
     "tests/test_production.py::test_construction_view_queue_and_slots",
     "tests/test_891_cut_save.py::test_891_the_watch_keeps_the_last_whole_save_names_the_cut_file_and_the_looks_say_so"

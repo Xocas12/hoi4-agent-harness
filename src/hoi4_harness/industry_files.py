@@ -82,6 +82,59 @@ def buildings(index) -> dict[str, Building]:
     return _cached(index, "_llmb_buildings", build)
 
 
+#: A building's lines that only place, draw or classify it (no tooltip number).
+_BUILDING_META = frozenset({
+    "icon_frame", "level_cap", "value", "show_on_map", "infrastructure_construction_effect",
+    "damage_factor", "tags", "disabled_in_dmz", "spawn_point", "show_modifier",
+    "only_display_if_exists", "special_icon", "need_detection", "detecting_intel_type",
+    "allied_build", "hide_if_missing_tech", "always_shown", "dlc_allowed", "has_destroyed_mesh",
+    "missing_tech_loc", "centered", "show_on_map_meshes", "province_damage_modifiers",
+    "state_damage_modifier", "specialization", "modules", "building_prerequisite",
+})
+
+
+def building_effects(index) -> dict[str, dict]:
+    """building -> what one level gives and what it costs, as its tooltip on the construction
+    screen says (#1316): ``state`` / ``country`` modifier lines, ``resources`` it extracts,
+    ``costs`` (base_cost, per_level_extra_cost, per_controlled_building_extra_cost) and the
+    yes/no lines that make it a kind of building (``refinery``, ``air_base``...)."""
+    from .modcontext import script as P
+
+    def build() -> dict[str, dict]:
+        found: dict[str, dict] = {}
+        for _path, text in _texts(index, "common/buildings"):
+            try:
+                nodes = P.parse(text)
+            except Exception:  # noqa: BLE001 - an unreadable file adds nothing
+                continue
+            for key, _op, body in nodes:
+                if key != "buildings" or not isinstance(body, list):
+                    continue
+                for ident, _o, spec in body:
+                    if not ident or not isinstance(spec, list):
+                        continue
+                    one: dict = {"state": [], "country": [], "resources": {}, "costs": {},
+                                 "kind": []}
+                    for k, _o2, v in spec:
+                        if k is None or k in _BUILDING_META:
+                            continue
+                        if k in ("state_modifiers", "country_modifiers") and isinstance(v, list):
+                            inner = P.block(v, "modifiers")
+                            lines = inner if inner is not None else v
+                            one["state" if k == "state_modifiers" else "country"] += [
+                                (a, b) for a, _o3, b in lines if a and isinstance(b, str)]
+                        elif k.startswith("local_resources_") and isinstance(v, str):
+                            one["resources"][k[len("local_resources_"):]] = v
+                        elif k in ("base_cost", "per_level_extra_cost",
+                                   "per_controlled_building_extra_cost", "base_cost_conversion"):
+                            one["costs"][k] = v
+                        elif v == "yes":
+                            one["kind"].append(k)
+                    found[ident] = one
+        return found
+    return _cached(index, "_llmb_building_effects", build)
+
+
 def categories(index) -> dict[str, int]:
     def build() -> dict[str, int]:
         found: dict[str, int] = {}
