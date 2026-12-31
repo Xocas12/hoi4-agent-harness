@@ -657,7 +657,7 @@ def quiet(s: Session) -> None:
     s.step("quiet_accepted", e, with_others(s, "QUIET", 10572, "quiet_network", three,
                                             others_go_home=True))
     s.step("active_on_quiet_refused", e, refused(
-        s, e, "expected to send home your others on it", "set_operative_mission",
+        s, e, "with an active mission the game sends home your others on it", "set_operative_mission",
         operatives=[10257], mission="build_intel_network", state=6))
     s.step("active_on_quiet_accepted", e, with_others(
         s, "WOKEN", 10257, "build_intel_network", {10572}, others_go_home=True))

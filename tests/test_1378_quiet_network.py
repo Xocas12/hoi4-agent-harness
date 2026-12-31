@@ -1,4 +1,4 @@
-"""#1378: a quiet network order sends the others on that network home (rig runs P8R, P8MOVE_A), so
+"""#1378: a quiet network order sends the others on that network home (rig run P8QUIET), so
 the LLM is told before, asked once, and told after; nobody is moved by the harness itself."""
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def game(tmp_path, *missions):
 
 @pytest.mark.parametrize("has,mission,why", [
     (BUILD, "quiet_network", "goes to sleep as a whole, and the game sends home your others on it"),
-    (QUIET, "build_intel_network", "an active mission is expected to send home your others on it")])
+    (QUIET, "build_intel_network", "with an active mission the game sends home your others on it")])
 def test_1378_refused_with_the_names_until_it_is_accepted(tmp_path, index, has, mission, why):  # noqa: F811
     g = game(tmp_path, has, None, ("control_trade", "SWE", None))
     r = route(g, index)

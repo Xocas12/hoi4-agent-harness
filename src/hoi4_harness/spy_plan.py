@@ -780,7 +780,7 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
                 raise Refused(
                     ("a quiet network goes to sleep as a whole, and the game sends home"
                      if name == "quiet_network" else
-                     "the network there is kept quiet, and an active mission is expected to send home")
+                     "the network there is kept quiet, and with an active mission the game sends home")
                     + " your others on it: "
                     + ", ".join(f"{o.id} {o.name} ({o.doing})" for o in others)
                     + ". Nothing was sent; to do it all the same, order it with others_go_home: true")
