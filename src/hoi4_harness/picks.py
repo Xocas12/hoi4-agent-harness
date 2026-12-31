@@ -707,6 +707,51 @@ def full_slot_refusal(tag: str, args: dict) -> str | None:
             "(fire_advisor) or hire for another slot; a rule's hire waits until a seat frees up")
 
 
+#: The order kinds :func:`pick_refusal` explains, with the probe's kind letter.
+PICK_ORDERS = {"change_law": "l", "hire_advisor": "a"}
+_CURRENCY = {"pp": "political power", "army_xp": "army experience",
+             "navy_xp": "navy experience", "air_xp": "air experience"}
+
+
+def pick_refusal(tag: str, name: str, args: dict) -> str | None:
+    """Why the game refused ``change_law`` or ``hire_advisor`` ``args``, from the last pick run
+    (#1341): already held, not enough to pay, or greyed out with what it needs; for a hire, a full
+    slot (:func:`full_slot_refusal`). None when the probe shows none of these."""
+    kind = PICK_ORDERS[name]
+    index = _index()
+    try:
+        if kind == "a":
+            from .politics_live import _role_token
+
+            ident = _role_token(tag, args)
+        else:
+            ident = str(args["law"])
+    except Exception:  # noqa: BLE001 - not a known role or no law: the generic reason stands
+        return None
+    probe = probe_for(tag)
+    state = probe.state.get((kind, ident))
+    as_of = f" (as of {probe.date})" if probe.date else ""
+    if state == 2:
+        return f"{tag.upper()} already has {ident}{as_of}"
+    if kind == "a":
+        full = full_slot_refusal(tag, args)
+        if full:
+            return full
+    pick = catalog_by_id(index).get((kind, ident))
+    if pick is None or state is None:
+        return None
+    why = []
+    have = probe.funds.get(pick.currency.replace("_xp", ""))
+    if pick.cost is not None and have is not None and have < pick.cost:
+        why.append(f"it costs {pick.cost:g} {_CURRENCY[pick.currency]} and you had {have:g}")
+    if state == 0:
+        from .modcontext import script as S
+
+        need = S.readable(pick.conditions.get("available") or [], limit=4)
+        why.append("the screen shows it greyed out" + (f"; it needs {need}" if need else ""))
+    return f"{ident}: {'; '.join(why)}{as_of}" if why else None
+
+
 def seat_of(why: str) -> str | None:
     """The slot a full-slot refusal names, or None."""
     found = _SLOT_FULL_RE.search(str(why or ""))
