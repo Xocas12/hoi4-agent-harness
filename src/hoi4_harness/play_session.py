@@ -48,7 +48,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import bundle
+from . import bundle, mod_coverage
 from .responder_watch import MAX_RESTARTS
 
 REPO = bundle.root()
@@ -435,7 +435,7 @@ class Session:
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
-                 fresh_save: str | None = None):
+                 fresh_save: str | None = None, answer_ticks: str = "uncertain"):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
@@ -479,8 +479,10 @@ class Session:
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
-        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off with a person).
+        #: play-ai --fresh-save (#1082): passed to every responder; None: theirs (off in every game, #1199).
         self.fresh_save = fresh_save
+        #: play-ai --answer-ticks (#1232): the diplomacy window's yes and no marks (answer_ticks.py).
+        self.answer_ticks = answer_ticks
         #: The control profile's canonical text (control_profile.Profile.text, #641), passed to
         #: every responder as ``baked --control``. None: the responders resolve their own.
         self.control = control
@@ -682,6 +684,9 @@ class Session:
         from . import ai_allowed
 
         ai_allowed.restrict(self.mod_dir, self.ais, replace=True)
+        from . import answer_ticks
+
+        self.out(answer_ticks.install(self.mod_dir, self.answer_ticks))     # #1232
         entries, folders = enabled_mod_dirs(self.user_dir)
         self.mod_folders = [f for f in folders if f.is_dir()]
         if stale(self.mod_dir, self.user_dir):
@@ -1046,6 +1051,17 @@ class Session:
             self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
+
+    def record_mod(self) -> None:
+        """#1283: what the installed mod allows each LLM country, kept in the session folder for
+        ``soak grade`` and said before the game starts."""
+        if not self.launch_game:
+            return
+        try:
+            for line in mod_coverage.record(self.mod_dir, list(self.ais), self.dir):
+                self.out("WARNING: " + line)
+        except Exception as exc:  # noqa: BLE001 - a record; the launch goes on
+            self.out(f"mod record not written ({type(exc).__name__}: {exc})")
 
     def compile_start_answers(self) -> None:
         """#915: the start answers the desks have by now into the files the game reads at launch,
@@ -1472,6 +1488,7 @@ class Session:
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
+            self.record_mod()
             self.compile_start_answers()
             self.launch()
             self.played = self.launch_game

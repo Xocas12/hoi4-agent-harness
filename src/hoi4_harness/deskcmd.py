@@ -123,6 +123,18 @@ class _Route:
         status = (lay["commands"].get(name) or {}).get("status")
         return status == "confirmed" or (self.unproven and status == "static")
 
+    def usable(self) -> bool:
+        """Every layout the gate checks may be posted in this game."""
+        return all(self._usable(name) for name in self.needed)
+
+    def offers(self, kind: str) -> bool:
+        """Whether ``kind`` can be posted at all, so the LLM is offered it (#1248)."""
+        return self.usable()
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        """``{arg: {value: reason}}``: values of ``kind`` that cannot be posted in this game."""
+        return {}
+
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
@@ -162,6 +174,126 @@ class _Route:
 
     def reset(self) -> None:
         """Another timeline (an earlier save was loaded): nothing of the last one stands."""
+
+
+class _Filter:
+    """The keeper of one country's AI filter list in the DLL (#1275, #1294). The DLL has one list
+    and one lease per country, so one keeper sends everything in it: its own units
+    (:meth:`filter_handles`) and, where a person's requests are held, :data:`REQUEST_HOLDS`'s
+    senders. ``AI_FILTERS`` names the keeper the responder renews."""
+
+    #: The DLL gives everything back to the game's AI by itself this long after the last list, so
+    #: a responder that is gone, or a person who stopped it, leaves nothing without the AI for
+    #: longer. The responder renews every FILTER_RENEW_S from its tick, which planning turns and
+    #: the 20 s re-finds do not stop: two renewals may be missed before anything lapses.
+    FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
+
+    _filter_installed = _requests_installed = False
+    _filter_sent: list[int] | None = None
+    _filter_at = float("-inf")
+    _filter_gen = 0
+    #: the DLL's last answer to a list: {"held", "blocked", ...} (the rig's count, #1275)
+    last_filter: dict | None = None
+    #: whether this keeper has units of its own to hold
+    _units_held = False
+
+    def filter_handles(self) -> list[int]:
+        return []
+
+    def held_units(self) -> list[tuple[str, int]]:
+        return []
+
+    def _filter_post(self, channel, recipe):
+        ack = channel.post_wait(recipe, self.ack_s)
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            raise NotNow("no answer from the command DLL yet", later=True)
+        if ack.refused:
+            if "no command class" in ack.refused:   # a DLL loaded since: install again
+                self._filter_installed = self._requests_installed = False
+            raise NotNow(ack.refused)
+        return ack
+
+    def _filter_requests(self, channel, route) -> tuple[list[int], str]:
+        """The request senders and kinds for the list, the request class first. A DLL that refuses the class
+        leaves the units' part as it is: ``(nothing, why)``."""
+        handles = route.request_handles()
+        if handles and not self._requests_installed:
+            try:
+                self._filter_post(channel, cmdchannel.ai_filter_requests(layouts=self.layouts,
+                                                                         allow_static=True))
+            except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+                route.unheld(getattr(exc, "later", False))
+                return [], f"requests are left to the game's AI: {exc}"
+            self._requests_installed = True
+        return handles, ""
+
+    def keep_filter(self) -> str:
+        """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
+        lease; the classes first, once per DLL. What happened, '' when nothing was due."""
+        requests = REQUEST_HOLDS.get(self.tag)
+        if not self._units_held and requests is None:
+            return ""
+        units = self.filter_handles() if self._units_held else []
+        want = units + (requests.request_handles() if requests is not None else [])
+        now = self._clock()
+        if want == self._filter_sent and now < self._filter_at + self.FILTER_RENEW_S:
+            return ""
+        if not want and not self._filter_sent:
+            return ""                               # nothing held, nothing to renew
+        self._filter_at = now
+        try:
+            channel = self.channel()
+            if channel is None:
+                return "AI filter not sent: the command DLL is not in the game"
+            if units and not self._filter_installed:
+                for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
+                    self._filter_post(channel, recipe)
+                self._filter_installed = True
+            asked, why = (self._filter_requests(channel, requests) if requests is not None
+                          else ([], ""))
+            handles = units + asked
+            if not handles and not self._filter_sent:
+                return why                          # only requests were wanted, and refused
+            self._filter_gen = self._filter_gen % 0xFFFFFFFF + 1
+            ack = None
+            for recipe in cmdchannel.ai_filter_list(self._index(self.tag), handles,
+                                                    self.FILTER_LEASE_S, self._filter_gen,
+                                                    layouts=self.layouts, allow_static=True):
+                ack = self._filter_post(channel, recipe)
+        except NotNow as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {exc}"
+        except (cmdchannel.NotReady, OSError, ValueError) as exc:
+            self._filter_sent = None
+            return f"AI filter not sent: {type(exc).__name__}: {exc}"
+        changed = handles != self._filter_sent
+        self._filter_sent = handles
+        self.last_filter = cmdchannel.ai_filter_ack(ack.line) if ack is not None else None
+        if asked:
+            requests.held(now + self.FILTER_LEASE_S)
+        if not changed:
+            return why
+        held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        return "; ".join(x for x in (
+            f"the game's AI may not order: {held}" if units or not asked else "",
+            f"the game's AI does not answer {requests.holds_text()}" if asked else "",
+            why) if x)
+
+    def release_filter(self) -> str:
+        """Give everything of this country back to the game's AI now (the responder closing)."""
+        if not self._filter_sent:
+            return ""
+        self._filter_sent = None
+        try:
+            channel = self.channel()
+            if channel is None:
+                return ""
+            self._filter_post(channel, cmdchannel.ai_filter_release(
+                self._index(self.tag), layouts=self.layouts, allow_static=True))
+        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+            return f"AI filter not released ({exc}); it lapses within {self.FILTER_LEASE_S} s"
+        return "the game's AI has the fleets and wings back" if self._units_held else (
+            "the game's AI answers requests again")
 
 
 class EventRoute(_Route):
@@ -382,7 +514,8 @@ class DiplomacyRoute(_Route):
         if not ack.posted:
             self._log(f"diplomacy {self.tag}: the game refused {action} to {target}")
             return replace(got, ok=False, guard=True,
-                           text=f"{got.text}; sending it now was refused by the game's own check")
+                           text=f"{got.text}; sending it now was refused by the game's own check"
+                                f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
         return replace(got, text=f"{got.text}; sent to {target} now")
 
@@ -421,18 +554,22 @@ class RequestRoute(_Route):
 
     def _read(self) -> None:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self.standing = {k: dict(v) for k, v in raw["standing"].items()
-                             if k in person_requests.RESPONSES}
-            self.stale = bool(raw["stale"])
+            self._take_state(json.loads(self.path.read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.standing, self.stale = {}, True
+
+    def _state(self) -> dict:
+        return {"standing": self.standing, "stale": self.stale}
+
+    def _take_state(self, raw: dict) -> None:
+        self.standing = {k: dict(v) for k, v in raw["standing"].items()
+                         if k in person_requests.RESPONSES}
+        self.stale = bool(raw["stale"])
 
     def _write(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"standing": self.standing, "stale": self.stale},
-                                            indent=1), encoding="utf-8")
+            self.path.write_text(json.dumps(self._state(), indent=1), encoding="utf-8")
         except OSError as exc:
             self._log(f"requests {self.tag}: {self.path.name} not written ({exc})")
 
@@ -442,7 +579,7 @@ class RequestRoute(_Route):
         if ack.refused:
             raise Refused(f"not posted ({ack.refused})")
         if not ack.posted:
-            raise Refused("refused by the game's own check")
+            raise Refused("refused by the game's own check" + cmdchannel.said(ack))
 
     def _respond(self, channel, request: int, accept: bool | None) -> None:
         self._carry(channel, RESPONSE, country=self._index(self.tag), request=request,
@@ -469,14 +606,14 @@ class RequestRoute(_Route):
         why = person_requests.problem(args, self.tag)
         if order.get("name") != person_requests.ORDER or why:
             return Delivered("live", False, text=f"{order.get('name')} refused: {why or 'not its route'}")
-        country, request = str(args["country"]).strip().upper(), args["request"]
-        what = f"{person_requests.ORDER} {request} {args['answer']}"
+        country, request = str(args["country"]).strip().upper(), args.get("request")
+        what = f"{person_requests.ORDER} {request or 'request ' + str(args.get('id'))} {args['answer']}"
         try:
             with self._lock:
                 channel = self._ready()
                 them = self._index(country)
                 self._fresh(channel)
-                text = self._answer(channel, args["answer"], request, country, them)
+                text = self._answer_order(channel, args, country, them)
         except Refused as exc:
             self._log(f"requests {self.tag}: {what} ({country}): {exc}")
             return Delivered("live", False, guard=True, text=f"{what} for {country}: {exc}")
@@ -494,6 +631,12 @@ class RequestRoute(_Route):
                                                  f"{type(exc).__name__}: {exc}")
         self._log(f"requests {self.tag}: {what} ({country}): {text}")
         return Delivered("live", True, text=f"{what} for {country}: {text}")
+
+    def _answer_order(self, channel, args: dict, country: str, them: int) -> str:
+        if not args.get("request"):
+            raise Refused("requests are not held for you in this game: answer a kind of request, "
+                          "not one by its id")
+        return self._answer(channel, args["answer"], args["request"], country, them)
 
     def _answer(self, channel, answer: str, request: str, country: str, them: int) -> str:
         if answer == "stop":
@@ -693,7 +836,7 @@ class FocusRoute(_Route):
             raise NotNow(f"not posted ({ack.refused})")
         self.standing = None
         if not ack.posted:
-            raise Refused(f"the game's own check refused {fid}")
+            raise Refused(f"the game's own check refused {fid}{cmdchannel.said(ack)}")
         return f"{fid} started by the focus window's command"
 
     def _attempt(self) -> tuple[str | None, bool]:
@@ -909,7 +1052,8 @@ class DoctrineRoute(_Route):
         if not ack.posted:
             self._log(f"doctrines {self.tag}: the game's own check refused {ident}")
             return Delivered("live", False, guard=True,
-                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check")
+                             text=f"{DOCTRINE_ORDER} {ident} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         where = f" (track {values['track']} of {values['folder']})" if "track" in values else ""
         self._log(f"doctrines {self.tag}: {ident}{where} posted as the officer corps screen's command")
         return Delivered("live", True, text=f"{DOCTRINE_ORDER} {ident}{where}: taken by the officer "
@@ -919,10 +1063,65 @@ class DoctrineRoute(_Route):
 # --- raids (#1023) ----------------------------------------------------------------------------
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
-RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+#: #1290: the risk dial and the auto-launch toggle of a planned raid
+RAID_RISK, RAID_AUTO = "CSetRaidRiskLevelCommand", "CSetRaidAutoLaunchOption"
+RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
+#: order -> the layout it posts, for the orders whose layout is not one of RaidRoute.needed
+RAID_SETTERS = {"set_raid_risk": RAID_RISK, "set_raid_auto_launch": RAID_AUTO}
+
+
+def odds_text(got) -> str:
+    """#1247: the chances a launch was given at, in a line, or why they are not known."""
+    if not isinstance(got, dict):
+        return f"its chances were {got}" if got else ""
+    c = {k: round(v * 100) for k, v in got["chances"].items()}
+    return (f"launched at the game's own odds read just before: critical success {c['critical_success']}%"
+            f", success {c['success']}%, limited success {c['limited_success']}%, failure "
+            f"{c['failure']}%")
+
+
+def _reach_note(args: dict, values: dict) -> str:
+    """#1251: plan_raid's word on reach, with the source and target it planned for."""
+    from . import projects_raids, raid_plan
+
+    where = []
+    if values.get("source_province"):
+        where.append(f"source {values.get('source', 'base')} at province {values['source_province']}")
+    target = raid_plan._target_text(args)                     # noqa: SLF001 - same module family
+    if target and target != "?":
+        where.append(f"target {target}")
+    return projects_raids.REACH_NOTE + (f" ({', '.join(where)})" if where else "")
+
+
+def reach_refusal(got: dict) -> str:
+    """#1256: why a plan out of reach is refused, with the game's numbers."""
+    limit = (f"max_distance {got['max_distance']}" if got["verdict"] == "max_distance"
+             else f"the unit's range {got['unit_range']}" if got["verdict"] == "range" else "")
+    nums = f" (path {got['length']} against {limit}, in the game's distance units)" if limit else ""
+    return (f"out of reach: {got['why']}{nums}, read from the game; the raids screen would not "
+            "offer this target to this unit from this source")
+
+
+def reach_text(got, args: dict, values: dict) -> str:
+    """#1256: plan_raid's word on reach: in reach with the numbers when the game said so, else the
+    not-checked note (#1251) with why."""
+    if isinstance(got, dict) and got.get("in_reach"):
+        cap = got["unit_range"] if got["unit_range"] is not None else got["max_distance"]
+        return (f"in reach, read from the game: path {got['length']}"
+                + (f" within {cap}" if cap is not None else "") + " (the game's distance units)")
+    why = got.get("why") if isinstance(got, dict) else got
+    return _reach_note(args, values) + (f"; the reach query said: {why}" if why else "")
+
+
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
+#: tag -> the keeper of that country's AI filter list (:class:`_Filter`): the AirNavyRoute whose
+#: claimed fleets and wings it holds (#1275), else the RequestRoute alone (#1294). The responder
+#: renews the list (keep_filter) and releases it at close.
+AI_FILTERS: dict[str, _Filter] = {}
+#: tag -> RequestRoute, for the countries that answer requests themselves (#1294, #1329).
+REQUEST_HOLDS: dict[str, RequestRoute] = {}
 
 
 class RaidRoute(_Route):
@@ -961,6 +1160,12 @@ class RaidRoute(_Route):
 
         return S.cached(self.index, "raid_air_units", raid_plan.air_units) if self.index is not None else {}
 
+    def offers(self, kind: str) -> bool:
+        """#1248, #1290: a setter is offered only when its own layout can post as well."""
+        if kind in RAID_SETTERS:
+            return self.usable() and self._usable(RAID_SETTERS[kind])
+        return self.usable()
+
     def __call__(self, order: dict, rule: str | None = None):
         from . import raid_plan
         from .baked import Delivered
@@ -980,22 +1185,45 @@ class RaidRoute(_Route):
                 values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
                 note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
+                reach = self.reach_plan(values)
+                if isinstance(reach, dict) and reach.get("in_reach") is False:
+                    raise raid_plan.Refused(reach_refusal(reach))
+                note = "; ".join(x for x in (note, reach_text(reach, args, values)) if x)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                                country=self._index(self.tag), **values)
                 raid = None
+            elif name in RAID_SETTERS:
+                if name == "set_raid_risk":
+                    raid, value = raid_plan.set_risk(args, world)
+                    field, said = "risk_level", f"risk {raid_plan.RISK_LEVELS[value]}"
+                else:
+                    raid, value = raid_plan.set_auto_launch(args, world)
+                    field, said = "auto_launch", f"auto-launch {'on' if value else 'off'}"
+                command = RAID_SETTERS[name]
+                what = f"raid {raid.id} ({raid.type} on {raid.target}) to {said}"
+                recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
+                                               raid_type=raid_plan.RAID_TYPE, raid_id=raid.id,
+                                               **{field: value})
             else:
-                raid = (raid_plan.launch(args, world, self._types()) if name == "launch_raid"
+                raid = (raid_plan.launch(args, world, self._types(), self.index) if name == "launch_raid"
                         else raid_plan.cancel(args, world))
                 command = RAID_LAUNCH if name == "launch_raid" else RAID_CANCEL
                 what = f"raid {raid.id} ({raid.type} on {raid.target})"
+                if name == "launch_raid":
+                    try:
+                        note = odds_text(self.odds(raid.id))
+                    except Exception as exc:  # noqa: BLE001 - the odds never stop a launch
+                        note = f"its chances could not be read ({type(exc).__name__}: {exc})"
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
                                                raid_type=raid_plan.RAID_TYPE, raid_id=raid.id)
         except raid_plan.Refused as exc:
             self._log(f"raids {self.tag}: {name} refused: {exc}; nothing posted")
-            return Delivered("live", False, text=f"{name} refused: {exc}")
+            reach = (f". Note: {_reach_note(args, {})}"
+                     if name == "plan_raid" and not str(exc).startswith("out of reach") else "")
+            return Delivered("live", False, text=f"{name} refused: {exc}{reach}")
         except NotNow as exc:
             if exc.later:
                 self._log(f"raids {self.tag}: {name} not posted: {exc}")
@@ -1022,11 +1250,72 @@ class RaidRoute(_Route):
         if not ack.posted:
             self._log(f"raids {self.tag}: the game's own check refused {name} {what}")
             return Delivered("live", False, guard=True,
-                             text=f"{name} {what} refused by the game's own check")
+                             text=f"{name} {what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         after = self._after(channel, name, raid, known) + (f". Note: {note}" if note else "")
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
                                             f"command; {after}")
+
+    def _read(self, make, parse):
+        """One read-only DLL query (#1247, #1256): ``make()`` the recipe, ``parse(line)`` the
+        answer; a string saying why there is none."""
+        try:
+            recipe = make()
+        except (ValueError, KeyError) as exc:
+            return f"not available: {exc}"
+        channel = self.channel()
+        if channel is None:
+            return "not available: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return f"not available: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return "not available: no answer from the command DLL yet"
+        if ack.refused:
+            return f"not available: {ack.refused}"
+        got = parse(ack.line)
+        return got if got else f"not available: the DLL's answer could not be read ({ack.line})"
+
+    def reach(self, raid_id: int):
+        """#1256: whether one of this country's raids is in reach, read from the game through the
+        command DLL (cmdchannel.raid_reach_ack), or a string saying why not."""
+        return self._read(lambda: cmdchannel.raid_reach(int(raid_id), layouts=self.layouts,
+                                                        allow_static=self.unproven),
+                          cmdchannel.raid_reach_ack)
+
+    def reach_plan(self, values: dict):
+        """#1256: whether a plan is in reach before it is posted: the raid recipe's own values."""
+        def make():
+            return cmdchannel.raid_reach_plan(layouts=self.layouts, allow_static=self.unproven,
+                                              country=self._index(self.tag), **values)
+        try:
+            return self._read(make, cmdchannel.raid_reach_ack)
+        except Exception as exc:  # noqa: BLE001 - a failed read is "not checked", never a refusal
+            return f"not available: {type(exc).__name__}: {exc}"
+
+    def odds(self, raid_id: int):
+        """#1247: the raids screen's chances for one of this country's raids, read from the game
+        through the command DLL (cmdchannel.raid_odds_ack), or a string saying why not."""
+        try:
+            recipe = cmdchannel.raid_odds(int(raid_id), layouts=self.layouts,
+                                          allow_static=self.unproven)
+        except (ValueError, KeyError) as exc:
+            return f"not available: {exc}"
+        channel = self.channel()
+        if channel is None:
+            return "not available: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return f"not available: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return "not available: no answer from the command DLL yet"
+        if ack.refused:
+            return f"not available: {ack.refused}"
+        got = cmdchannel.raid_odds_ack(ack.line)
+        return got if got else f"not available: the DLL's answer could not be read ({ack.line})"
 
     #: The raid AI hold's lease (#1120): the DLL lets the country go by itself this long after the
     #: last renewal, and the responder renews it every HOLD_RENEW_S.
@@ -1063,6 +1352,7 @@ class RaidRoute(_Route):
         if not got or not got["held"]:
             projects_raids.HELD.discard(self.tag)
             return f"raid AI hold refused: {ack.refused or ack.line}"
+        self.last_hold = got                    # the DLL's counters, for the rig probe (#1213)
         fresh = self.tag not in projects_raids.HELD
         projects_raids.HELD.add(self.tag)
         return (f"raid AI held ({got['skipped']} daily runs skipped so far)" if fresh else "")
@@ -1092,7 +1382,7 @@ class RaidRoute(_Route):
 AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 
 
-class AirNavyRoute(_Route):
+class AirNavyRoute(_Filter, _Route):
     """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
     air and navy screens' own commands (#1058). The order reads a save asked for now and is
     refused there when the screen would not offer it (airnavy_cmd.plan_wing, plan_fleet); the
@@ -1106,7 +1396,8 @@ class AirNavyRoute(_Route):
 
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
-                 unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0, **kw):
+                 unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0,
+                 filtered=(), **kw):
         super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
         from .airnavy_cmd import Standing
 
@@ -1114,6 +1405,9 @@ class AirNavyRoute(_Route):
         self.domains, self.unproven_domains = set(domains), set(unproven)
         self.book = Standing()
         self.keep_every_s, self._kept = keep_every_s, float("-inf")
+        #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
+        self.filtered = set(filtered) & self.domains
+        self._fleet_of: dict[int, int] = {}
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -1124,13 +1418,38 @@ class AirNavyRoute(_Route):
 
     def _allowed(self, name: str) -> bool:
         """A layout is posted when its domain is opted in as unproven, or when the layout is
-        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same)."""
+        confirmed and its domain has left control_profile.UNPROVEN (the prompt says the same;
+        #1248: the tools offered read this too)."""
         from .control_profile import UNPROVEN
         lay = self._layout(name)
         domain = lay.get("domain")
         if domain in self.unproven_domains:
             return lay.get("status") in ("confirmed", "static")
         return lay.get("status") == "confirmed" and domain not in UNPROVEN
+
+    def _actions(self, kind: str) -> dict[str, bool]:
+        """``{action: can be posted}`` for ``wing_order`` or ``fleet_order`` in this game."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        domain = "air" if kind == "wing_order" else "navy"
+        on = domain in self.domains
+        return {a: on and (not c or self._allowed(c))
+                for (k, a), c in ACTION_COMMANDS.items() if k == kind}
+
+    def offers(self, kind: str) -> bool:
+        """A kind is offered when one of its actions other than release can be posted."""
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        return self.usable() and any(ok for a, ok in self._actions(kind).items()
+                                     if ACTION_COMMANDS[(kind, a)])
+
+    def withheld(self, kind: str) -> dict[str, dict[str, str]]:
+        from .airnavy_cmd import ACTION_COMMANDS
+
+        out = {a: f"its command ({ACTION_COMMANDS[(kind, a)]}) has a layout that is not "
+                  "confirmed for this game build yet, so it cannot be posted"
+               for a, ok in self._actions(kind).items() if not ok}
+        return {"action": out} if out else {}
 
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
@@ -1199,6 +1518,7 @@ class AirNavyRoute(_Route):
         try:
             channel = self._ready()
             world = anc.world(self._save(channel), self.tag)
+            self._fleets(world)
             plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
             if plan.release:
                 self.book.claim(plan, world.hour)
@@ -1223,7 +1543,8 @@ class AirNavyRoute(_Route):
             return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
         if not ack.posted:
             return Delivered("live", False, guard=True,
-                             text=f"{name} {plan.what} refused by the game's own check")
+                             text=f"{name} {plan.what} refused by the game's own check"
+                                  f"{cmdchannel.said(ack)}")
         steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:
@@ -1257,6 +1578,40 @@ class AirNavyRoute(_Route):
         return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
                 f"{len(got)} (it may take effect within the hour)")
 
+    # --- the AI filter (#1275) ------------------------------------------------------------------
+
+    def _fleets(self, world) -> None:
+        self._fleet_of = {t.id: t.fleet for t in world.task_forces.values()}
+
+    def held_units(self) -> list[tuple[str, int]]:
+        """``(kind, id)`` of what the AI filter holds: the wings and task forces the LLM claimed
+        in a filtered domain, and the fleet of each such task force (the home base order names the
+        fleet). A unit gone from the country's own (sunk, captured, handed over) left the claims
+        at the last pass, and so the list."""
+        with self.book.lock:
+            keys = sorted({(k[0], k[1]) for k in self.book.claims})
+        out: list[tuple[str, int]] = []
+        for kind, ident in keys:
+            if kind == "wing" and "air" in self.filtered:
+                out.append(("wing", ident))
+            elif kind == "task_force" and "navy" in self.filtered:
+                out.append(("task_force", ident))
+                fleet = self._fleet_of.get(ident)
+                if fleet and ("fleet", fleet) not in out:
+                    out.append(("fleet", fleet))
+        return out
+
+    @property
+    def _units_held(self) -> bool:
+        return bool(self.filtered)
+
+    def filter_handles(self) -> list[int]:
+        from .airnavy_cmd import TF_TYPE, WING_TYPE
+
+        # a fleet's handle has the task force's type (the navy screen's commands, #1058)
+        return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
+                for kind, ident in self.held_units()]
+
     def keep(self) -> list[str]:
         """The standing orders' pass (the responder's tick): at most every ``keep_every_s``
         seconds and only with claims, ask a save, post again what the AI undid (once per AI
@@ -1270,6 +1625,7 @@ class AirNavyRoute(_Route):
         try:
             channel = self._ready()
             world = anc.world(self._save(channel), self.tag)
+            self._fleets(world)
             for claim in self.book.review(world):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)

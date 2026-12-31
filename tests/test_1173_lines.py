@@ -9,6 +9,9 @@ it, and what the save worker's child took.
 Nothing of the tree itself changes: the lines only time what was there. One test builds a
 tree in a save turn and one without, from the same save and log, and compares every file.
 
+The catch-up read (the own side alone, made while the watch is busy or far behind) takes no
+save turn. It has a line of its own, which says whose turn it ran beside.
+
 The last two are (a)'s wiring: ``baked --chat`` gives the responders of one play-ai session
 the same turn file, and a responder started alone none.
 """
@@ -16,6 +19,7 @@ the same turn file, and a responder started alone none.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -23,7 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import baked, fog, save_worker, world_public
+from hoi4_harness import baked, fog, save_turn, save_worker, world_public
 from hoi4_harness import world as W
 from hoi4_harness.responder import Responder
 from hoi4_harness.types import GameState
@@ -121,14 +125,14 @@ def test_1173_the_passes_a_responder_makes_are_the_ones_its_build_line_counts(tm
 
 
 def test_1173_the_save_line_names_the_turn_and_each_part_of_the_pass(monkeypatch):
-    from hoi4_harness import save_turn
-
     monkeypatch.setattr(save_worker, "stats", lambda: {
         "last": {"public": {"wait": 3.3, "child": 3.02, "child_cpu": 2.51, "take": 0.1},
                  "own": {"wait": 2.2, "child": 1.96, "child_cpu": 1.9, "take": 0.05}},
         "low": True, "hurried": 2})
     watch = SimpleNamespace(last_pass=("1936.4.1.12", 118.4), last_parts=dict(PARTS),
-                            last_turn=save_turn.Taken(False, 23.42, "after FRA"),
+                            pass_turn=save_turn.Taken(False, 23.42, "after FRA"),
+                            # what the watch asked for since, for the next save: not this line's
+                            last_turn=save_turn.Taken(True, 0.0, "free"),
                             error=None, listener_error=None)
     me, said = responder(watch=watch, save_parts={"tree": 5.5, "views": 1.0, "names": 0.1,
                                                   "others": 0.4})
@@ -143,7 +147,8 @@ def test_1173_the_save_line_names_the_turn_and_each_part_of_the_pass(monkeypatch
 def test_1173_the_save_line_without_a_turn_or_a_worker_names_the_parts_alone(monkeypatch):
     monkeypatch.setattr(save_worker, "stats", lambda: {"last": {}, "low": False, "hurried": 0})
     watch = SimpleNamespace(last_pass=("1936.4.1.12", 118.4), last_parts=dict(PARTS),
-                            last_turn=None, error=None, listener_error=None)
+                            pass_turn=None, last_turn=save_turn.Taken(True, 0.0, "free"),
+                            error=None, listener_error=None)
     me, said = responder(watch=watch)
     Responder._tree_health(me)
     assert said == [SAVE + ": public 3.2 s, sections 0.1 s, own 2.0 s, header 0.0 s, "
@@ -231,8 +236,6 @@ def files_of(root: Path) -> dict[str, bytes]:
 
 
 def test_1173_a_pass_made_in_its_turn_builds_the_tree_a_pass_without_one_builds(tmp_path, monkeypatch):
-    from hoi4_harness import save_turn
-
     plain_sight, plain = wired(tmp_path / "plain")
     assert plain.check(settle_seconds=0)                 # as before: no turn
     plain_tree = files_of(tmp_path / "plain" / "tree")
@@ -248,13 +251,17 @@ def test_1173_a_pass_made_in_its_turn_builds_the_tree_a_pass_without_one_builds(
     thread = threading.Thread(target=turned._run, daemon=True)
     thread.start()
     try:
-        time.sleep(0.4)
+        end = time.monotonic() + 60                      # (not a sleep: on a busy machine the
+        while not turned.turn.waiting and time.monotonic() < end:       # watch's thread had not
+            time.sleep(0.02)                             # looked yet, and found the turn free)
+        assert turned.turn.waiting                       # it has looked: the turn is FRA's
         assert turned.last_pass is None                  # waiting for its turn
         other.give(held)
         end = time.monotonic() + 60
         while turned.last_pass is None and time.monotonic() < end:
             time.sleep(0.02)
         assert turned.last_pass is not None and turned.last_turn.how == "after FRA"
+        assert turned.pass_turn is turned.last_turn      # the turn that pass was read in
     finally:
         turned.stop()
         thread.join(60)
@@ -266,11 +273,90 @@ def test_1173_a_pass_made_in_its_turn_builds_the_tree_a_pass_without_one_builds(
     assert turned.text == plain.text and turned.sections == plain.sections
 
 
+# --- the catch-up read --------------------------------------------------------------------------------
+
+
+def test_1173_a_catch_up_read_has_a_line_of_its_own_that_says_whose_turn_it_ran_beside(
+        tmp_path, monkeypatch):
+    from hoi4_harness import clock
+    from test_world_file import with_ledger
+    from test_world_full import full_save
+
+    # the processes of this test's lines: FRA's (4242) runs, ITA's (5151) is gone
+    monkeypatch.setattr(clock, "_pid_alive", lambda pid: pid != 5151)
+    sight, watch = wired(tmp_path)
+    assert watch.check(settle_seconds=0)                 # the first read
+    observer, today = sight.own.observer, {"is": "1936-03-05"}
+    sight.own._state = lambda: GameState(country="SWE", date=today["is"])
+    assert sight.catch_ups == 0 and sight.caught_up is None
+
+    def later(month: int, age_s: float, busy: bool = True, today_is: str | None = None) -> str:
+        """The game finished a later autosave ``age_s`` ago; the log pass starts a catch-up read
+        (here in this thread), with the watch inside a pass of another save or idle."""
+        path = watch.save_dir / "autosave.hoi4"
+        path.write_text(with_ledger(full_save(date=f"1936.{month}.1.12")), encoding="utf-8")
+        then = time.time() - age_s
+        os.utime(path, (then, then))
+        today["is"] = today_is or f"1936-{month:02d}-03"
+        watch.reading = ("the save the watch is busy with", 0.0, 0) if busy else None
+        try:
+            sight._read_newer(observer, observer.world)
+        finally:
+            watch.reading = None
+        assert sight.tree_error is None
+        return sight.caught_up
+
+    def line(n: int, month: int, why: str = "the watch was inside a pass") -> str:
+        # the save's day as the build's line writes it ("build 7 for ... (save of 1936-04-01)")
+        return (rf"catch-up read {n}: autosave\.hoi4 \(save of 1936-{month:02d}-01\) in \d+\.\d s, "
+                rf"own side only, with no save turn \({why}\)")
+
+    # a responder alone: no turns, and its line names none
+    assert re.fullmatch(line(1, 4), later(4, 90.0))
+    sight._read_newer(observer, observer.world)          # no newer save: no read, no line
+    assert sight.catch_ups == 1
+
+    turn_file = tmp_path / save_turn.FILE
+    watch.turn = save_turn.Turn(turn_file, "SWE", poll_s=0.01)
+    other = save_turn.Turn(turn_file, "FRA", pid=4242, poll_s=0.01)
+    held = other.take()                                  # FRA is inside its save pass
+    assert re.fullmatch(line(2, 5) + "; the save turn was FRA's", later(5, 80.0))
+    other.give(held)
+    mine = watch.turn.take()                             # this responder's own pass has the turn
+    assert re.fullmatch(line(3, 6) + "; the save turn was its own", later(6, 70.0))
+    watch.turn.give(mine)
+    assert re.fullmatch(line(4, 7) + "; the save turn was nobody's", later(7, 60.0))
+    # the other reason for one: the own picture is more than 45 game days behind, watch idle
+    assert re.fullmatch(line(5, 9, "the own picture was 92 game days behind")
+                        + "; the save turn was nobody's",
+                        later(9, 50.0, busy=False, today_is="1936-10-01"))
+    assert sight.catch_ups == 5
+    # #1272: a country whose process ended inside its pass left its line on the turn. The turn
+    # is nobody's, and the read is not counted as one made beside that country's pass.
+    dead = save_turn.Turn(turn_file, "ITA", pid=5151, poll_s=0.01)
+    assert dead.take().held
+    fd, dead._fd = dead._fd, None
+    os.close(fd)                                         # the system lets its lock go; its line stays
+    assert save_turn.holder(turn_file).tag == "ITA"
+    assert re.fullmatch(line(6, 11, "the own picture was 63 game days behind")
+                        + r"; the save turn was nobody's \(ITA's process is gone and its line is "
+                        r"still there\)", later(11, 40.0))
+    assert sight.catch_ups == 6
+
+    me, said = responder(caught_up=sight.caught_up)
+    Responder._tree_health(me)
+    Responder._tree_health(me)
+    assert said == ["responder SWE: world tree: " + sight.caught_up]     # once, with its label
+    me.sight.caught_up = sight.caught_up.replace("read 6", "read 7")
+    Responder._tree_health(me)
+    assert len(said) == 2 and said[1].startswith("responder SWE: world tree: catch-up read 7: ")
+
+
 # --- the wiring ---------------------------------------------------------------------------------------
 
 
 def test_1173_the_responders_of_one_session_take_their_turns_at_one_file(tmp_path):
-    from hoi4_harness import cli, save_turn
+    from hoi4_harness import cli
 
     said: list[str] = []
     pids = str(tmp_path / "session" / "pids.json")

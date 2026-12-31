@@ -156,6 +156,33 @@ def _is_scope(key: str) -> bool:
     return all(part in SCOPES for part in key.split("."))
 
 
+#: Triggers of the CHARACTER scope (triggers_documentation.md "Supported Scopes: CHARACTER").
+CHARACTER_SCOPE_TRIGGERS = {"is_hired_as_advisor", "is_political_advisor", "has_advisor_role",
+                            "is_advisor", "is_character_slot", "has_character_flag"}
+#: The generated files that may use a character's token as a scope (#1238): the politics ops'
+#: effects (politics_live) and each country's pick probe (picks).
+CHARACTER_SCOPE_FILES = re.compile(
+    r"^common/scripted_effects/(llm_bridge_politics|llmb_[A-Z][A-Z0-9]{2}_picks)\.txt$")
+
+
+def _character_scope(value) -> bool:
+    """A block of character triggers only: what a character's token opens as a scope
+    (``DEN_christmas_moller = { is_hired_as_advisor = yes }``, vanilla common/characters/DEN.txt).
+    Its body is still checked."""
+    if not isinstance(value, list) or not value:
+        return False
+    return all(k in CHARACTER_SCOPE_TRIGGERS for k, _o, _v in value if k)
+
+
+def _tested_characters(rel: str, text: str) -> set[str]:
+    """The tokens a generated file opens as a character scope may only be ones it also tests
+    with ``has_character`` (the generator writes the scope behind that test): a misspelt or
+    hand-written token elsewhere is still reported."""
+    if not CHARACTER_SCOPE_FILES.match(rel):
+        return set()
+    return set(re.findall(r"\bhas_character\s*=\s*([A-Za-z_][\w.]*)", text))
+
+
 class Checker:
     def __init__(self, documented: dict[str, str], defined: set[str]):
         self.documented = documented
@@ -163,6 +190,8 @@ class Checker:
         self.defined = defined
         self.missing: list[tuple[str, str, str]] = []      # (file, keyword, where)
         self.used: dict[str, str] = {}                     # keyword -> citation
+        #: file -> the character tokens it may open as a scope (#1238, ``_tested_characters``)
+        self._characters: dict[str, set[str]] = {}
 
     def known(self, key: str) -> bool:
         if key in self.documented:
@@ -188,6 +217,9 @@ class Checker:
                 continue
             if key in self.defined:
                 continue
+            if key in self._characters.get(rel, ()) and _character_scope(value):
+                self.statements(rel, value, here)
+                continue
             if not self.known(key):
                 self.missing.append((rel, key, here))
                 continue
@@ -202,6 +234,7 @@ class Checker:
 
     def file(self, rel: str, text: str) -> None:
         nodes = parse(text)
+        self._characters[rel] = _tested_characters(rel, text)
         if rel.startswith(("common/scripted_effects", "common/scripted_triggers")):
             for key, _, value in nodes:
                 if key and isinstance(value, list):

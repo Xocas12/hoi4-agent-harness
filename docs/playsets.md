@@ -174,3 +174,48 @@ in the hash.
 
 To be shown in a running game: with one Workshop mod enabled, the mod loads, `llm_bridge` loads
 after it (game.log), and a live order naming a mod-only item is acknowledged.
+
+## Direct orders in a mod with its own country tags
+
+The command DLL names a country by the engine's number: its 1-based place in the country list the
+game built when it started. KaiserreduX and most conversions have a list of their own, so
+`country_index.py` (#1198) takes the number from the running game's newest text save and posts only
+when the playset's merged `common/country_tags` files give the same list. Otherwise the order is
+refused with the reason. A save older than the game process is not used: after a launch the session
+asks for one save as soon as the command channel is ready, once per game process for all its LLM
+countries, whatever `--fresh-save` says (#1206). A person's autosave is put back.
+
+**The switch.** These orders are off in such a mod until a live check has shown that the numbers
+name the right countries there:
+
+    python -m hoi4_harness.country_index status --user-dir <dir>
+    python -m hoi4_harness.country_index on --user-dir <dir>
+    python -m hoi4_harness.country_index off --user-dir <dir>
+
+It is kept per country list (`country_index.json` in the harness home), so a mod update that changes
+the list is off again. A running session sees it at its next order; no restart is needed. A playset
+with the base game's tags has no switch and works as before.
+
+**The live check.** `scripts/country_index_probe.py`, on a paused rig game: it compares the lists,
+opens one production line for its own country and looks for it in the next save under every country,
+removes it, then asks one other country for docking rights. It stops at the first wrong country.
+
+**The list does not change during a game.** Civil war tags (`D01` and up) and countries that can be
+released are on it from the start. Eight vanilla saves from 1936 to 1944 have the same 439 countries
+in the same order, with three civil war tags in use in the first and at least eight in the last; two
+KaiserreduX start saves have the same 406. The newest save is still read again whenever it changes.
+
+**While the switch is off**
+
+| Order | What is left |
+|---|---|
+| event answers | the mod's event weights |
+| focus pick | the mod's pick gate |
+| diplomacy | the mod's steers and direct clicks |
+| `set_doctrine` | the mod's order |
+| a new production line | the mod's minimum; existing lines are still edited |
+| `set_research` | `steer_research` only |
+| `trade_resource` | nothing: the game's AI trades |
+| `plan_raid` | `raid_priority` only |
+| the nine intelligence orders | the spy steers only |
+| `answer_request` | nothing |

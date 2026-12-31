@@ -46,15 +46,30 @@ MISSIONS = {
     "boost_ideology": (5, "state"), "control_trade": (6, "country"),
     "diplomatic_pressure": (7, "country"), "propaganda": (8, "state"),
 }
-#: Missions the command takes with the country that controls the state.
-STATE_AND_COUNTRY = frozenset({"build_intel_network", "quiet_network", "boost_ideology",
-                               "propaganda"})
 AGENCY_ACTIONS = ("found", "cancel_founding", "queue_upgrade", "unqueue_upgrade",
-                  "cancel_upgrade", "become_spy_master")
+                  "cancel_upgrade", "become_spy_master", "ask_for_spy_master",
+                  "take_faction_post", "ask_for_faction_post", "operations_priority")
+#: #1287: the faction's other intelligence posts, by their place in the save's ``upgrades.slots``
+#: (0 is the spy master), and the request that asks an ally for each, as the save and the game name it
+POSTS = {"cryptology": 1, "counter_intelligence": 2, "operations": 3}
+POST_REQUESTS = {"cryptology": "transfer_cryptology",
+                 "counter_intelligence": "transfer_counter_intelligence",
+                 "operations": "transfer_operations"}
+#: #1288: CSetCountryOperationsPriorityCommand's numbers
+PRIORITIES = {"low": 0, "normal": 1, "high": 2}
+#: #1300: every post an advisor may sit in, by the number in the save
+SEATS = {"spy_master": 0, **POSTS}
+ADVISOR_SLOT = "political_advisor"
 CIPHER_ACTIONS = ("start", "stop", "use")
 #: NOperatives.INTEL_NETWORK_MIN_VP_TO_TARGET and BECOME_SPYMASTER_MIN_UPGRADES
 #: (00_defines.lua), when the playset's defines cannot be read.
 MIN_VP, SPY_MASTER_UPGRADES = 15.0, 3
+#: BECOME_SPYMASTER_FI_COST: the faction initiative the seat costs (political power without that DLC)
+SPY_MASTER_INITIATIVE = 1.0
+#: ASSUME_FACTION_SPYMASTER_COOLDOWN_DAYS: how long after a change the seat may not change again
+SPY_MASTER_COOLDOWN = 180
+#: the request the button sends when an ally holds the seat (#1246), as the save and the game name it
+HANDOVER = "transfert_spymaster"
 OTHER_IDEOLOGIES = "can_boost_other_ideologies"
 #: An operative's save ``state`` -> why the screen offers it no mission.
 BUSY = {"on_capture": "is captured", "on_cooldown": "is in hiding or hurt and not available yet",
@@ -95,8 +110,31 @@ class Operative:
 class Cipher:
     target: str
     working: bool = False
-    broken: bool = False
+    #: it has been fully decrypted once; using the bonus halves ``amount`` and leaves this (#1334)
+    dated: bool = False
     in_use: bool = False
+    amount: float = 0.0
+    #: the crypto upgrades of its country's agency, which say how much is needed
+    upgrades: tuple[tuple[str, int], ...] = ()
+
+    def need(self, index) -> float | None:
+        return E.cipher_need(index, dict(self.upgrades))
+
+
+@dataclass(frozen=True)
+class Post:
+    """One of the faction's intelligence posts: who holds it, with which advisor, since when."""
+    owner: str = ""
+    advisor: str = ""
+    since: str = ""
+
+
+@dataclass(frozen=True)
+class Advisor:
+    """A character of ours with a political advisor role: its idea, its token and its traits."""
+    id: str
+    name: str = ""
+    traits: tuple[str, ...] = ()
 
 
 @dataclass
@@ -122,12 +160,32 @@ class World:
     other_ideologies: bool = False
     enemies: set[str] = field(default_factory=set)
     faction: set[str] = field(default_factory=set)
+    #: who holds the faction's spy master seat ('' empty), and our own faction initiative
+    spy_master: str = ""
+    seat_since: str = ""
+    #: the faction's intelligence posts, the spy master's first
+    posts: tuple[Post, ...] = ()
+    #: idea -> our characters with a political advisor role, hired or not (#1300)
+    advisors: dict[str, Advisor] = field(default_factory=dict)
+    #: the tokens of those in a hire slot. One in a faction post is not among them (#1238)
+    hired: frozenset[str] = frozenset()
+    #: the requests the save lists as made by us, by the save's names
+    asked: frozenset[str] = frozenset()
+    #: our autonomy level when we are a subject ('' when we are not), for can_be_spymaster
+    autonomy: str = ""
+    #: the priority of our operations for equipment, None when the save does not say
+    priority: int | None = None
+    initiative: float = 0.0
     #: our subjects and our overlord
     bound: set[str] = field(default_factory=set)
     #: a member of a faction we fight (it need not be at war with us itself)
     enemy_factions: set[str] = field(default_factory=set)
     #: state -> its controller; and the ones where resistance is active
     controllers: dict[int, str] = field(default_factory=dict)
+    owners: dict[int, str] = field(default_factory=dict)
+    #: province -> its victory points, and its controller when that is not its state's owner (#1326)
+    points: dict[int, float] = field(default_factory=dict)
+    held_provinces: dict[int, str] = field(default_factory=dict)
     resisting: set[int] = field(default_factory=set)
     #: province -> victory points; country -> its capital state; country -> its core states
     points: dict[int, float] = field(default_factory=dict)
@@ -143,6 +201,8 @@ class World:
 
 _STATE_BITS = re.compile(r'\n\t(\d+)=\{|\n\t\t(owner|controller)="([A-Z0-9]{3})"'
                          r"|\n\t\t\t(operational_status)=yes")
+_PROVINCE_BITS = re.compile(r'\n\t(\d+)=\{|\n\t\tcontroller="([A-Z0-9]{3})"'
+                            r"|\n\t\tvictory_points=([\d.]+)")
 _COUNTRY_BITS = re.compile(r"\n\t\tcapital=(\d+)|\n\t\tcores=\{([^}]*)\}")
 
 
@@ -174,6 +234,11 @@ def _operative(op) -> Operative | None:
         tuple(str(n) for n in E._items(op.get("nationalities"))))
 
 
+def _upgrades(scan: S.SaveScan, tag: str) -> tuple[tuple[str, int], ...]:
+    ups = (scan.country(str(tag), "intelligence_agency") or {}).get("upgrades")
+    return tuple((str(k), int(E._f(v))) for k, v in ups.items()) if isinstance(ups, dict) else ()
+
+
 def _agency(scan: S.SaveScan, out: World) -> None:
     agency = scan.country(out.tag, "intelligence_agency")
     if not isinstance(agency, dict):
@@ -184,8 +249,7 @@ def _agency(scan: S.SaveScan, out: World) -> None:
         one = _operative(op)
         if one is not None:
             out.operatives[one.id] = one
-    pool = agency.get("recruitment") if isinstance(agency.get("recruitment"), dict) else {}
-    for op in E._items(pool.get("recruitable_operatives")):
+    for op in E.on_offer(agency):
         one = _operative(op)
         if one is not None:
             out.recruits[one.id] = one
@@ -199,7 +263,8 @@ def _agency(scan: S.SaveScan, out: World) -> None:
     for c in E._items(crypto.get("targets")):
         if isinstance(c, dict) and c.get("target"):
             out.ciphers[str(c["target"])] = Cipher(str(c["target"]), c.get("decryption") == "yes",
-                                                   bool(c.get("date")), c.get("active") == "yes")
+                                                   bool(c.get("date")), c.get("active") == "yes",
+                                                   E._f(c.get("amount")), _upgrades(scan, c["target"]))
 
 
 def _networks(scan: S.SaveScan, out: World) -> None:
@@ -233,7 +298,17 @@ def _lands(text: str, out: World) -> None:
             owner[state] = m.group(3)
         else:
             out.controllers[state] = m.group(3)
+    out.owners = owner
     out.controllers = {**owner, **out.controllers}     # no controller written: the owner holds it
+    at = text.find("\nprovinces={")
+    province = 0
+    for m in _PROVINCE_BITS.finditer(text, at, max(at, text.find("\n}", at))) if at >= 0 else ():
+        if m.group(1):
+            province = int(m.group(1))
+        elif m.group(2):
+            out.held_provinces[province] = m.group(2)
+        else:
+            out.points[province] = float(m.group(3))
 
 
 def _countries(scan: S.SaveScan, out: World) -> None:
@@ -244,6 +319,62 @@ def _countries(scan: S.SaveScan, out: World) -> None:
                 out.capitals[tag] = int(m.group(1))
             else:
                 out.cores[tag] = frozenset(int(s) for s in m.group(2).split() if s.isdigit())
+
+
+def _seat(scan: S.SaveScan, out: World) -> None:
+    """The faction's intelligence posts, the spy master's seat first: its ``upgrades.slots``
+    (0x149f780 with 0 to 3)."""
+    from . import faction_detail
+
+    block = faction_detail._faction_of(scan, out.tag)                      # noqa: SLF001
+    upgrades = block.get("upgrades") if block else None
+    slots = E._items(upgrades.get("slots")) if isinstance(upgrades, dict) else []
+    out.posts = tuple(Post(*(str(s.get(k) or "") for k in ("owner", "advisor", "spymaster_change_date")))
+                      if isinstance(s, dict) else Post() for s in slots)
+    if out.posts:
+        out.spy_master, out.seat_since = out.posts[0].owner, out.posts[0].since
+    made = (scan.country(out.tag, "diplomacy") or {}).get("proposed_diplo_action")
+    out.asked = frozenset(str(one.get("action")) for one in (made if isinstance(made, list) else [made])
+                          if isinstance(one, dict))
+    if block:
+        ours = faction_detail._members_data(scan).get(out.tag, {})         # noqa: SLF001
+        out.initiative = float(ours.get("initiative") or 0.0)
+
+
+#: a character of the save, its idea and its country, and each of its advisor roles
+_CHARACTER = re.compile(r"\n\t\tcharacter=\{\n(.*?)\n\t\t\}", re.S)
+_ROLE = re.compile(r"\n\t\t\t\tadvisor=\{\n(.*?)\n\t\t\t\t\}", re.S)
+
+
+def _advisors(scan: S.SaveScan, out: World) -> None:
+    text, at = scan.text, scan.text.find("\ncharacter_manager={")
+    block = scan.country(out.tag, "characters")
+    if at < 0 or not isinstance(block, dict):
+        return
+
+    def who(entry) -> str:
+        return str((entry.get("character") or {}).get("id")) if isinstance(entry, dict) else ""
+    ours = {who(e) for e in S.items(block.get("character_status"))}
+    seated = {who(e) for e in S.items(block.get("appointed_advisors"))
+              if isinstance(e, dict) and e.get("slot") == ADVISOR_SLOT}
+    hired = set()
+    for found in _CHARACTER.finditer(text, at, text.find("\n}", at)):
+        body = "\n" + found.group(1) + "\n"
+        ident = re.search(r"\n\t\t\tid=\{ id=(\d+)", body)
+        if ident is None or ident.group(1) not in ours:
+            continue
+        name = re.search(r'\n\t\t\ttoken="([^"]+)"', body)
+        for role in _ROLE.findall(body):
+            idea = re.search(r'\bidea_token="?([^"\s]+)', role)
+            traits = re.search(r"\btraits=\{([^}]*)\}", role)
+            if idea and f'slot="{ADVISOR_SLOT}"' in role:
+                token = name.group(1) if name else idea.group(1)
+                if ident.group(1) in seated:
+                    hired.add(token)
+                out.advisors[idea.group(1)] = Advisor(
+                    idea.group(1), token,
+                    tuple(re.findall(r'[^\s"]+', traits.group(1))) if traits else ())
+    out.hired = frozenset(hired)
 
 
 def world(text: str, me: str) -> World:
@@ -258,6 +389,10 @@ def world(text: str, me: str) -> World:
     _networks(scan, out)
     _lands(text, out)
     _countries(scan, out)
+    _seat(scan, out)
+    _advisors(scan, out)
+    priority = str((scan.country(me, "operations") or {}).get("priority") or "")
+    out.priority = int(priority) if priority.isdigit() else None
     politics = scan.country(me, "politics") or {}
     out.ideology = str(politics.get("ruling_party") or "")
     out.ideas = tuple(str(i) for i in E._items(politics.get("ideas")) if isinstance(i, str))
@@ -267,6 +402,8 @@ def world(text: str, me: str) -> World:
         for one in E._items(body):
             if isinstance(one, dict) and isinstance(one.get("puppet"), dict):
                 out.bound.add(str(tag))
+                if one["puppet"].get("second") == me:
+                    out.autonomy = str(one["puppet"].get("autonomy_state") or "")
     try:
         facts = mapmodes.read_save(text)
     except Exception:  # noqa: BLE001 - a save without the map facts has no wars or factions
@@ -286,6 +423,16 @@ def world(text: str, me: str) -> World:
 # --- the checks -------------------------------------------------------------------------------
 
 
+def _days(since: str, now: str) -> int | None:
+    """Whole days between two of the save's dates (a year of 365 days, as the game counts)."""
+    try:
+        (y0, m0, d0), (y1, m1, d1) = ([int(x) for x in t.split(".")[:3]] for t in (since, now))
+    except ValueError:
+        return None
+    ends = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    return (y1 - y0) * 365 + ends[m1 - 1] + d1 - ends[m0 - 1] - d0
+
+
 def _agency_needed(w: World) -> None:
     if not w.founded:
         raise Refused("your intelligence agency is still being founded" if w.founding
@@ -294,6 +441,110 @@ def _agency_needed(w: World) -> None:
 
 def _roster(w: World) -> str:
     return ", ".join(f"{o.id} {o.name}: {o.doing}" for o in w.operatives.values()) or "none"
+
+
+def _may_hold(w: World, index, what: str) -> None:
+    """What the game asks of a country that wants any of the faction's intelligence posts
+    (0x1063fb0): different agency upgrades, and no autonomy level that rules it out."""
+    done = sum(1 for level in w.upgrades.values() if level > 0)     # different ones, not levels
+    if done < SPY_MASTER_UPGRADES:
+        raise Refused(f"{what} needs {SPY_MASTER_UPGRADES} different agency upgrades and "
+                      f"you have {done}")
+    if w.autonomy and index is not None and w.autonomy in S.cached(index, "no_spymaster", _barred):
+        raise Refused(f"a subject at your autonomy level ({w.autonomy}) may not hold it")
+
+
+def _barred(index) -> set[str]:
+    """The autonomy levels with the rule ``can_be_spymaster = no``."""
+    out = set()
+    for path in S.files(index, "common/autonomous_states"):
+        text = re.sub(r"#[^\n]*", "", S.read(path))
+        if re.search(r"\bcan_be_spymaster\s*=\s*no\b", text):
+            out.update(re.findall(r"\bid\s*=\s*(\w+)", text))
+    return out
+
+
+def _post(asks: bool, name: str, w: World, index) -> tuple[str, dict]:
+    """#1287: a free post is taken by the command, one an ally holds is asked for."""
+    if name not in POSTS:
+        raise Refused(f"post is one of {', '.join(POSTS)}, not {name!r} (the spy master's seat: "
+                      "become_spy_master, ask_for_spy_master)")
+    if not w.faction:
+        raise Refused("you are in no faction")
+    at = POSTS[name]
+    if at >= len(w.posts):
+        raise Refused(f"your faction has no {name} post")
+    post = w.posts[at]
+    if post.owner == w.tag:                 # posted again, the command would take its advisor out
+        raise Refused(f"you hold your faction's {name} post already")
+    if asks and not post.owner:
+        raise Refused(f"nobody holds your faction's {name} post (take_faction_post)")
+    if post.owner and not asks:
+        raise Refused(f"{post.owner} holds your faction's {name} post: ask_for_faction_post asks "
+                      "for it")
+    _may_hold(w, index, f"the {name} post")
+    since = _days(post.since, w.date)
+    if since is not None and since < SPY_MASTER_COOLDOWN:
+        raise Refused(f"the {name} post changed hands {since} days ago, and it cannot change again "
+                      f"before {SPY_MASTER_COOLDOWN} days have passed")
+    if w.initiative < SPY_MASTER_INITIATIVE:
+        raise Refused(f"the {name} post costs {SPY_MASTER_INITIATIVE:g} faction initiative and you "
+                      f"have {w.initiative:g}")
+    if asks:
+        return "CDiplomaticActionCommand", {"action": POST_REQUESTS[name], "to": post.owner}
+    return "NFactions::CUpdateIntelligenceAdvisorSlotCommand", {"post": at}
+
+
+def _post_traits(index) -> frozenset[str]:
+    """NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT: the last definition stands."""
+    out: frozenset[str] = frozenset()
+    if index is None or not hasattr(index, "playset"):
+        return out
+    for path in index.playset.layered("common/defines", "*.lua"):
+        text = re.sub(r"--[^\n]*", "", S.read(path))
+        for body in re.findall(r"\bFACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT\s*=\s*\{([^}]*)\}", text):
+            out = frozenset(re.findall(r"[\"'](\w+)[\"']", body))
+    return out
+
+
+def post_advisors(w: World, index) -> dict[str, Advisor]:
+    """Our advisors the pick list of a post may show, as far as the save tells: with a trait it
+    asks for, not hired and in no post. Their own conditions are the game's to judge."""
+    fit = S.cached(index, "post_traits", _post_traits) if index is not None else frozenset()
+    busy = {p.advisor for p in w.posts} | w.hired        # the save names both by the character
+    return {k: a for k, a in w.advisors.items() if a.name not in busy and fit & set(a.traits)}
+
+
+def _post_advisor(puts: bool, name: str, args: dict, w: World, index) -> tuple[str, dict]:
+    """#1300: an advisor put in a post we hold, or taken out of it. The commands ask neither whose
+    post it is (removing) nor who the advisor is, so both are asked here."""
+    if name not in SEATS:
+        raise Refused(f"post is one of {', '.join(SEATS)}, not {name!r}")
+    at = SEATS[name]
+    if not w.faction or at >= len(w.posts):
+        raise Refused("you are in no faction" if not w.faction else f"your faction has no {name} post")
+    post = w.posts[at]
+    if post.owner != w.tag:
+        raise Refused(f"{post.owner or 'nobody'} holds your faction's {name} post: "
+                      "only its holder names its advisor")
+    if not puts:
+        if not post.advisor:
+            raise Refused(f"no advisor is in the {name} post")
+        return "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand", {"post": at}
+    asked = str(args.get("advisor") or "")
+    one = w.advisors.get(asked) or next((a for a in w.advisors.values() if a.name == asked), None)
+    free = post_advisors(w, index)
+    who = ", ".join(sorted(free)) or "none"
+    if one is None:
+        raise Refused(f"{asked!r} is not a political advisor of yours; those who may take a post: {who}")
+    seat = next((k for k, i in SEATS.items() if i < len(w.posts) and w.posts[i].advisor == one.name), None)
+    if seat:
+        raise Refused(f"{one.id} is in the {seat} post already")
+    if one.name in w.hired:
+        raise Refused(f"{one.id} is one of your hired advisors (fire_advisor first)")
+    if one.id not in free:
+        raise Refused(f"{one.id} has no trait for an intelligence post; those who may take one: {who}")
+    return "NFactions::CUpdateIntelligenceAdvisorSlotCommand", {"post": at, "advisor": one.id}
 
 
 def agency(args: dict, w: World, index) -> tuple[str, dict]:
@@ -309,14 +560,40 @@ def agency(args: dict, w: World, index) -> tuple[str, dict]:
             raise Refused("no agency is being founded")
         return "CIntelligenceAgencyCancelCreationCommand", {}
     _agency_needed(w)
-    if action == "become_spy_master":
+    if action in ("become_spy_master", "ask_for_spy_master"):
+        asks = action == "ask_for_spy_master"
         if not w.faction:
             raise Refused("you are in no faction")
-        done = sum(w.upgrades.values())
-        if done < SPY_MASTER_UPGRADES:
-            raise Refused(f"a spy master needs {SPY_MASTER_UPGRADES} agency upgrades and you "
-                          f"have {done}")
-        return "CBecomeSpyMasterCommand", {}
+        if asks and not w.spy_master:
+            raise Refused("your faction has no spy master to ask: the seat is empty "
+                          "(become_spy_master)")
+        if w.spy_master and (not asks or w.spy_master == w.tag):
+            raise Refused("you are your faction's spy master already" if w.spy_master == w.tag else
+                          f"{w.spy_master} is your faction's spy master, and the seat can be taken by "
+                          "this order only while it is empty")
+        _may_hold(w, index, "a spy master")
+        if 0 < w.initiative < SPY_MASTER_INITIATIVE:        # 0: perhaps a game without the DLC
+            raise Refused(f"the seat costs {SPY_MASTER_INITIATIVE:g} faction initiative and you have "
+                          f"{w.initiative:g}")
+        if not asks:
+            return "CBecomeSpyMasterCommand", {}
+        since = _days(w.seat_since, w.date)
+        if since is not None and since < SPY_MASTER_COOLDOWN:
+            raise Refused(f"{w.spy_master} took the seat {since} days ago, and it cannot change "
+                          f"hands again before {SPY_MASTER_COOLDOWN} days have passed")
+        return "CDiplomaticActionCommand", {"action": HANDOVER, "to": w.spy_master}
+    if action in ("take_faction_post", "ask_for_faction_post"):
+        return _post(action == "ask_for_faction_post", str(args.get("post") or ""), w, index)
+    if action in ("appoint_post_advisor", "remove_post_advisor"):
+        return _post_advisor(action == "appoint_post_advisor", str(args.get("post") or ""), args, w,
+                             index)
+    if action == "operations_priority":
+        want = str(args.get("priority") or "")
+        if want not in PRIORITIES:
+            raise Refused(f"priority is one of {', '.join(PRIORITIES)}, not {want!r}")
+        if w.priority == PRIORITIES[want]:
+            raise Refused(f"your operations' equipment priority is {want} already")
+        return "CSetCountryOperationsPriorityCommand", {"priority": PRIORITIES[want]}
     upgrade = str(args.get("upgrade") or "")
     if action == "cancel_upgrade":
         if not w.upgrading or upgrade not in ("", w.upgrading):
@@ -460,6 +737,8 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
                 raise Refused(f"you do not control state {state} ({holder} does)")
             if state not in w.resisting:
                 raise Refused(f"state {state} is not subject to resistance activity")
+            # the command takes a state with the country that controls it, ours too (0x19e2260)
+            values["target"] = number(holder)
         else:
             if asked and asked != holder:
                 raise Refused(f"state {state} is controlled by {holder}, not {asked}")
@@ -493,22 +772,27 @@ def mission(args: dict, w: World, index, number) -> tuple[str, dict, list[Operat
     return "CSetOperativeMissionCommand", values, who
 
 
-def cipher(args: dict, w: World, number) -> tuple[str, dict]:
-    """``run_decryption``."""
+def cipher(args: dict, w: World, number, index=None) -> tuple[str, dict]:
+    """``run_decryption``. Without the game's files nobody knows how much a cipher needs, and the
+    game's own check is left to say it."""
     _agency_needed(w)
     action, target = str(args.get("action") or "start"), _country(args, w)
     if target == w.tag:
         raise Refused("the cipher is your own")
     held = w.ciphers.get(target, Cipher(target))
+    need = held.need(index)
+    if action in ("use", "start") and held.in_use:
+        raise Refused(f"the bonus from {target}'s cipher is active already")
     if action == "use":
-        if not held.broken:
+        if not held.dated:
             raise Refused(f"{target}'s cipher is not fully decrypted yet")
-        if held.in_use:
-            raise Refused(f"the bonus from {target}'s cipher is active already")
+        if need is not None and held.amount < need:
+            raise Refused(f"{target}'s cipher is not fully decrypted yet: {held.amount:g} of {need:g} "
+                          "since its bonus was used or its agency got better (action start goes on)")
         return "CActivateActiveDecryptionBonuses", {"target": number(target)}
     if action not in CIPHER_ACTIONS:
         raise Refused(f"action is one of {', '.join(CIPHER_ACTIONS)}, not {action!r}")
-    if action == "start" and held.broken:
+    if action == "start" and need is not None and held.amount >= need:
         raise Refused(f"{target}'s cipher is fully decrypted already (action use spends it)")
     if held.working == (action == "start"):
         raise Refused(f"you are {'already' if held.working else 'not'} decrypting {target}'s cipher")
@@ -517,6 +801,15 @@ def cipher(args: dict, w: World, number) -> tuple[str, dict]:
 
 
 # --- what the next save shows -------------------------------------------------------------------
+
+
+def at_home(one: Operative, tag: str) -> bool:
+    """Free: no mission, or the counter-intelligence at home that the agency's update gives one
+    without (0x10688c0, 0xc80800); the save after shows the second (#1339). One on an operation,
+    captured or in hiding has no mission in the save either, and is not free."""
+    return one.status not in BUSY and (
+        one.mission == "none" or (one.mission == "counter_intelligence"
+                                  and one.target in ("", tag)))
 
 
 def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str]:
@@ -531,7 +824,43 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
             return not after.founding, ("the agency is still being founded" if after.founding
                                         else "no agency is being founded")
         if action == "become_spy_master":
-            return True, f"{after.slots_max} operative slots (they were {before.slots_max})"
+            return after.spy_master == after.tag, (
+                f"your faction's spy master is {after.spy_master or 'nobody'}; {after.slots_max} "
+                f"operative slots (they were {before.slots_max})")
+        if action == "ask_for_spy_master":
+            if after.spy_master == after.tag:
+                return True, f"{before.spy_master} gave you the seat: you are your faction's spy master"
+            # what the save proves and no more: a request listed, and who holds the seat
+            listed = HANDOVER in after.asked
+            return listed and HANDOVER not in before.asked, (
+                f"{after.spy_master or 'nobody'} holds the seat"
+                + ("; your request is listed as made, and no answer shows" if listed else ""))
+        if action in ("take_faction_post", "ask_for_faction_post"):
+            name = str(args.get("post"))
+            was, now = (w.posts[POSTS[name]] if len(w.posts) > POSTS[name] else Post()
+                        for w in (before, after))
+            says = (f"your faction's {name} post is held by {now.owner or 'nobody'}; your faction "
+                    f"initiative is {after.initiative:g} (it was {before.initiative:g})")
+            if now.owner == after.tag:
+                return True, (f"{was.owner} gave you the post: " if was.owner else "") + says
+            listed = POST_REQUESTS[name] in after.asked
+            return action == "ask_for_faction_post" and listed and (
+                POST_REQUESTS[name] not in before.asked), says + (
+                "; your request is listed as made, and no answer shows" if listed else "")
+        if action in ("appoint_post_advisor", "remove_post_advisor"):
+            at = SEATS[str(args.get("post"))]
+            now = after.posts[at] if at < len(after.posts) else Post()
+            was, asked = before.posts[at].advisor, str(args.get("advisor"))
+            named = before.advisors.get(asked)
+            want = "" if action == "remove_post_advisor" else named.name if named else asked
+            ok = now.owner == after.tag and now.advisor == want
+            return ok, (f"your faction's {args.get('post')} post is held by {now.owner or 'nobody'} "
+                        + (f"with {now.advisor}" if now.advisor else "with no advisor")
+                        + (f" (it was {was})" if was and was != now.advisor else ""))
+        if action == "operations_priority":
+            named = {v: k for k, v in PRIORITIES.items()}.get(after.priority, "not in the save")
+            return after.priority == PRIORITIES[str(args.get("priority"))], (
+                f"your operations' equipment priority is {named}")
         says = (f"{after.upgrading or 'no upgrade'} is under way, "
                 f"queued: {', '.join(after.queue) or 'none'}")
         count = [w.upgrades.get(up, 0) + w.queue.count(up) + (w.upgrading == up)
@@ -553,7 +882,8 @@ def shown(name: str, args: dict, before: World, after: World) -> tuple[bool, str
         ids = args.get("operatives")
         found = [after.operatives.get(int(E._f(i))) for i in (ids if isinstance(ids, list) else [ids])]
         want, state = str(args.get("mission")), int(E._f(args.get("state")))
-        ok = all(o is not None and o.mission == want and (not o.state or o.state == state)
+        ok = all(o is not None and (at_home(o, after.tag) if want == "none" else
+                                    o.mission == want and (not o.state or o.state == state))
                  for o in found)
         return ok, "; ".join(f"{o.name}: {o.doing}" if o else "gone" for o in found)
     target = str(args.get("target") or "").upper()

@@ -122,6 +122,15 @@ regions, change back.
 static and `unproven=air` / `unproven=navy` is not given, nothing is posted and the steering
 orders stay the LLM's means.
 
+Each action posts by its own layout's status (#1248): a confirmed layout once its domain has
+left `control_profile.UNPROVEN` (the gate PR takes it out with the layout flips), a confirmed or
+static one with `unproven=air` / `unproven=navy`. The tool offers only the
+actions that can post (`airnavy_cmd.ACTION_COMMANDS`, `AirNavyRoute.offers` and `withheld`);
+the others are taken out of the action list and named in the description with the reason, and
+a kind with nothing but `release` left is not offered at all. Flipping a layout to confirmed in
+`cmd_layouts.json` (with the domain out of `UNPROVEN`) brings its action back with no other edit, and the role table's "not
+confirmed yet" follows the same status (`postable.domain_posts`).
+
 - `wing_order`: action `mission` (wings, mission), `region` (wings, region), `rebase` (wing,
   base), `cancel_rebase`, `period` (day, night, both), `aggressiveness` (no_retreat, normal,
   low), `split` (wing, planes), `disband`, `release`.
@@ -147,6 +156,10 @@ Against the game's AI, which runs the country and re-plans:
   planning cycle (96 hours for wings, 120 for task forces), each undo is counted, and after 3
   undos the claim is dropped and the LLM is told, in the view's news, that the order does not
   hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
+
+- the AI filter (`aifilter=navy`, `aifilter=air`; off by default, static): the command DLL drops
+  the game's AI orders to the claimed wings and task forces and their fleets, and passes every
+  other call through. See [ai-filter.md](ai-filter.md) (#1275).
 
 The player seat for the country (no game AI at all) is not built: it would take the AI away
 from every domain, and that is the owner's decision (#880).

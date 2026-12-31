@@ -16,7 +16,7 @@ static int g_posts, g_dtors, g_made, g_checks;
 /* cls at +0x28: 0 resolves to nothing, 1 the class wanted, 2 another class */
 typedef struct { void **vt; uint8_t base[0x20]; uint8_t cls; } t_cmd;
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) {
+static uint8_t t_slot(void *cmd, void *unused) {
     (void)unused;
     int cls = ((t_cmd *)cmd)->cls;
     if (cls == 0) return 0;
@@ -26,9 +26,9 @@ static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_s
 void *t_factory(void) {
     t_cmd *c = calloc(1, sizeof *c); c->vt = t_vtable; g_made++; return c;
 }
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
     t_send_as(RECIPE3_MAGIC, 6, need, 1);
     CHECK(g_made == 3 && g_posts == 2);
     /* 7: a flag bit this build does not know is malformed too, under v4's magic: never ignored */
-    t_send_as(RECIPE4_MAGIC, 7, FLAG_FACTORY | 0x4000, 1);
+    t_send_as(RECIPE4_MAGIC, 7, FLAG_FACTORY | 0x10000, 1);
     CHECK(g_made == 3 && g_posts == 2);
     fclose(g_log);
     printf("ok %d\n", g_checks);

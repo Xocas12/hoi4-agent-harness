@@ -169,9 +169,13 @@ def resolve(cat, tag: str, kind: str, args: dict) -> tuple[SurfaceItem, str | No
     item = cat.item(tag, ident)
     if item is None:
         ids = [it.id for it in cat.items(tag) if it.kind in PRESSABLE_KINDS]
-        close = difflib.get_close_matches(ident, ids, n=3)
-        raise PressError(f"{tag} has no item {ident!r}" + (f"; did you mean {', '.join(close)}?" if close
-                                                          else ""))
+        # only what the screen shows may be suggested (#1296)
+        from . import surface_page
+
+        seen = surface_page.on_screen(tag, getattr(getattr(cat, "ctx", None), "index", None))
+        close = difflib.get_close_matches(ident, [i for i in ids if i in seen], n=3)
+        raise PressError(f"{ident!r} is not on {tag}'s screen" + (
+            f"; did you mean {', '.join(close)}?" if close else ""))
     if item.kind not in PRESSABLE_KINDS:
         raise PressError(f"{item.id} is a {item.kind}: something to read, not to press")
     if kind == "take_decision" and item.kind not in ("decision", "targeted_decision"):
@@ -839,12 +843,43 @@ for _alias in ALIASES:
     hooks.order(_alias, ALIAS_DESCRIPTIONS[_alias], ALIAS_SCHEMAS[_alias])(compile_order(_alias))
 
 
-#: Items listed by name in the tool's description (the rest by count).
-OFFER_LIMIT = 150
+#: ``LLMB|v5|act|tag=SOV|item=<id>[|target=EST]|ok=0|fail=<clause label>``: a press the guard stopped.
+_ACT_FAIL = re.compile(r"LLMB\|v5\|act\|tag=(?P<tag>\w+)\|item=(?P<item>[^|]+)"
+                       r"(?:\|target=(?P<target>[^|]+))?\|ok=0\|fail=(?P<fail>[\w.]+)")
+#: Characters of a failed clause's script in the note (the screen's tooltip is about this long).
+WHY_CHARS = 300
+
+
+@hooks.news
+def news(line: str, tag: str) -> str | None:
+    """A press the game's guard stopped, with the clause that did not hold, as the decision's
+    tooltip shows it to a person (#1214: V1-B's 29 Baltic ultimatums each came back as "political
+    power, or the order's own condition" while the game had logged category.visible)."""
+    if "|act|" not in line or "|ok=0|" not in line:
+        return None
+    m = _ACT_FAIL.search(line)
+    if m is None or m["tag"].upper() != str(tag).upper():
+        return None
+    ident, fail, target = m["item"], m["fail"], m["target"]
+    what = f"{ident}" + (f" on {target}" if target and not target.startswith("[") else "")
+    script = ""
+    cat = catalog_for()
+    item = cat.item(m["tag"].upper(), ident) if cat is not None else None
+    for clause in getattr(item, "guard", ()) or ():
+        if clause.label == fail:
+            script = clause.readable or clause.script
+            break
+    if script:
+        script = " ".join(str(script).split())
+        script = script if len(script) <= WHY_CHARS else script[:WHY_CHARS - 3] + "..."
+        return f"the game refused {what}: its {fail} condition does not hold ({script})"
+    return f"the game refused {what}: its {fail} condition does not hold"
 
 
 def offer_text(tag: str, cat=None) -> str:
-    """The country's pressable items, for the press tool's description (empty without a playset)."""
+    """For the press tool's description: where the items are listed, and no names (#1296). A list
+    made here would hold every decision the country has, also the ones its screen does not show
+    (V1-B's models kept ordering those, and every order was refused)."""
     cat = cat if cat is not None else catalog_for()
     if cat is None or not tag:
         return ""
@@ -854,22 +889,57 @@ def offer_text(tag: str, cat=None) -> str:
         return ""
     if not rows:
         return ""
+    return (" Name only what your screen shows: the surfaces view (you/surfaces.md) lists the "
+            "decisions and buttons you can see, with their targets and, for a greyed one, what "
+            "is missing. Anything not listed there is hidden from you and will be refused.")
+
+
+#: Failed clause -> what a person would see.
+_REFUSED_WORDS = {
+    "category.allowed": "your country does not have this decision category",
+    "category.visible": "your screen does not show this decision's category yet",
+    "allowed": "your country does not have this one",
+    "visible": "your screen does not show it",
+    "available": "it is greyed out: a condition is not met",
+    "cost": "you cannot pay its cost",
+    "cooldown": "it is running or cooling down",
+    "fire_only_once": "it can be taken only once and you have taken it",
+}
+
+
+def refusal_words(tag: str, ident: str, fail: str) -> str:
+    """The failed clause in plain words, with its script from the catalog."""
+    words = _REFUSED_WORDS.get(fail, f"its {fail} condition does not hold")
+    cat = catalog_for()
+    item = cat.item(tag.upper(), ident) if cat is not None else None
+    for clause in getattr(item, "guard", ()) or ():
+        if clause.label == fail:
+            script = " ".join(str(clause.readable or clause.script).split())
+            if len(script) > WHY_CHARS:
+                script = script[:WHY_CHARS - 3] + "..."
+            return f"{words} ({script})"
+    return words
+
+
+#: The end of game.log read for a refusal that was just logged.
+_LOG_TAIL = 256 * 1024
+
+
+def logged_refusal(game_log, tag: str, ident: str) -> tuple[str, str] | None:
+    """``(clause label, game date as logged)`` of the newest refusal of ``ident`` in game.log."""
     try:
-        from . import steer_patch  # type: ignore[attr-defined]
-        steerable = _steer_installed(steer_patch)
-    except ImportError:
-        steerable = False
-    can = [it for it in rows if it.fidelity != "no" and (steerable or it.kind not in AI_STEERED)]
-    shown = []
-    for it in can[:OFFER_LIMIT]:
-        mark = ""
-        if it.kind in AI_STEERED:
-            mark = " (AI-steered)"
-        elif "target" in it.args:
-            mark = f" (target: {', '.join(it.targets) or 'a country'})"
-        elif "row" in it.args:
-            mark = " (row)"
-        shown.append(it.id + mark)
-    more = f", and {len(can) - len(shown)} more" if len(can) > len(shown) else ""
-    return (f" {tag.upper()} has {len(can)} items to press ({len(rows) - len(can)} more are listed "
-            f"but cannot be pressed): " + "; ".join(shown) + more + ".")
+        with open(game_log, "rb") as handle:
+            handle.seek(max(0, handle.seek(0, 2) - _LOG_TAIL))
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if "|act|" not in line or f"|item={ident}|" not in line:
+            continue
+        m = _ACT_FAIL.search(line)
+        if m is None:
+            return None  # the newest line about it is not a refusal
+        if m["tag"].upper() == tag.upper():
+            stamp = re.search(r"\[(\d{4}\.\d+\.\d+)[.\d]*\]", line)
+            return m["fail"], stamp.group(1) if stamp else ""
+    return None

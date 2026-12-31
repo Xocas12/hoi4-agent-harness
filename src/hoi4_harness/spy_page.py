@@ -140,8 +140,10 @@ def render(ctx) -> str:
     if pic.agency.get("ciphers"):
         lines += ["## Ciphers"]
         for c in pic.agency["ciphers"]:
-            state = (f"fully decrypted on {c['decrypted_on']}" if c.get("decrypted")
-                     else f"progress {c.get('progress')}")
+            of = f" of {c['needed']}" if c.get("needed") else ""
+            state = (f"fully decrypted on {c.get('decrypted_on', '?')}" if c.get("decrypted")
+                     else f"bonus in use, {c['bonus_days_left']} days left" if "bonus_days_left" in c
+                     else f"progress {c.get('progress')}{of}")
             lines.append(f"- {c.get('target')}: {state}" + (" (selected)" if c.get("selected") else ""))
         lines.append("")
     if pic.networks:

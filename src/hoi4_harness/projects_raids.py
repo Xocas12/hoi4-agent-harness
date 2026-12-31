@@ -40,10 +40,14 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
   days_to_prepare unit_requirements essential_equipment launchable ... } }`` and
   ``categories/*.txt``; names ``raid_type_<id>`` and ``raid_category_<id>``;
 * ``countries.<TAG>.nukes = { { amount nukes_ready } { amount nukes_ready } }``: two entries,
-  read as fission then thermonuclear bombs, the order of the two production defines
-  (NUCLEAR_BOMB_PRODUCTION_SCALE, THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type``
-  values in common/raids/_documentation.md. Both were 0 in every save at hand, so the order is
-  not proven by a save; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
+  fission then thermonuclear; ``amount`` is 1000 x bombs + production progress toward the next
+  bomb (#1332: cancelling a nuclear raid added exactly 1000, planning one took exactly 1000), so
+  the fission count is floor(amount / 1000), cross-checked with the game's num_of_nukes
+  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry has never held a bomb in a
+  save read: its count is inferred, never observed, and stays unconfirmed for every check. The
+  entries follow the order of the two production defines (NUCLEAR_BOMB_PRODUCTION_SCALE,
+  THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type`` values in
+  common/raids/_documentation.md; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
   their country modifiers; the save's ``states.<id>.buildings`` for where they stand.
 
 Never another country's projects, raids or bombs: none of these screens shows them.
@@ -98,7 +102,9 @@ def _project_defs(index) -> dict[str, dict]:
                           "complexity": (doc.value(a + 1, b, "complexity") or "").split(".")[-1],
                           "prototype_time": (doc.value(a + 1, b, "prototype_time") or "").split(".")[-1],
                           "parents": inner("special_project_parent").split(),
-                          "available": inner("available"), "cost": inner("resource_cost", 200),
+                          "available": inner("available"), "conditions": inner("available", 10 ** 6),
+                          "breakthrough_cost": inner("breakthrough_cost"),
+                          "cost": inner("resource_cost", 200),
                           "output": inner("project_output", 600),
                           "choices": _choices(doc, a, b)}
     return out
@@ -342,6 +348,65 @@ def _scientists(scan: S.SaveScan, index, me: str, facilities: list[dict],
     return out
 
 
+def _screen_facts(scan: S.SaveScan, index, me: str, defs: dict, facilities: list[dict]) -> dict:
+    """What an order would be told (projectcmd, #1292), before it is given: per idle facility the
+    projects that can start and what the others lack; who can be recruited, and the price; the
+    faction's joint research (#1328)."""
+    from . import joint_research, projectcmd
+    from .world_full import _scientist, person
+
+    state = projectcmd.project_state(scan.text, me)
+    if state is None:
+        return {}
+    dlcs = getattr(getattr(index, "playset", None), "dlcs", None)
+    prices = projectcmd.recruit_prices(index)
+    for program in state.programs:
+        row = next((f for f in facilities if f["province"] == str(program.province)), None)
+        if row is None:
+            continue
+        if program.dismantling is not None:
+            row["being_dismantled_days_left"] = program.dismantling
+        if program.lead_leaving:
+            row["scientist_leaving"] = True
+        if program.project is not None or program.dismantling is not None:
+            continue
+        spec = program.specialization
+        can, unsure, lack = [], {}, {}
+        for pid, d in defs.items():
+            p = state.pool.get(pid)
+            if d.get("specialization") != spec or p is None or p.completed or state.runs(pid):
+                continue
+            why = projectcmd.blockers(state, pid, d, dlcs)
+            if why:
+                lack[pid] = "; ".join(why)
+            elif projectcmd.conditions(state, d, dlcs)[0] is None:
+                unsure[pid] = d.get("available", "")
+            else:
+                can.append(pid)
+        row["can_start"] = can
+        if unsure:
+            row["can_start_if_this_holds"] = unsure
+        if lack:
+            row["cannot_start_yet"] = lack
+        if program.lead is None or projectcmd.skill(state, program.lead.id, spec) == 0:
+            row["needs_lead"] = (f"a scientist with {spec} skill; "
+                                 + projectcmd.who_can_lead(state, spec, prices))
+    chars, pool = scan.characters(), []
+    for r in state.recruits:
+        char = chars.get(r.id)
+        if char:
+            pool.append({"id": r.id, "name": S.name_of(index, str(char.get("name", "")),
+                                                       person(char.get("token"))), **_scientist(char)})
+    places = S.cached(index, "province_states", _province_states) if index is not None else {}
+    shared = {i for s in (state.faction.shared if state.faction else ())
+              for i in (s.program.project, s.program.building) if i}
+    names = S.loc(index, shared) if index is not None and shared else {}
+    joint = joint_research.view(state, me, places, lambda i: S.clean(names.get(i, "")) or i)
+    return {**({"recruits": pool,
+                "recruit_cost_up_to_pp": projectcmd.recruit_price(state, prices)} if pool else {}),
+            **joint}
+
+
 def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     status = scan.country(me, "program_status")
     if not isinstance(status, dict):
@@ -359,14 +424,24 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
         out = {"view": "special_projects", "id": ident,
                "name": S.clean(names.get(ident, "")) or ident,
                "description": S.cut(S.clean(names.get(f"{ident}_desc", "")), 400),
-               **{k: v for k, v in d.items() if v and k != "parents"},
+               **{k: v for k, v in d.items()
+                  if v and k not in ("parents", "conditions", "breakthrough_cost")},
                "needs_first": [S.clean(names.get(p, "")) or p for p in d.get("parents", [])]}
         out.pop("choices", None)
         if d.get("choices"):
             out["prototype_choices"] = _choice_rows(index, d["choices"])
+        from . import projectcmd
+
+        if d:
+            out["breakthrough_points_needed"] = projectcmd.points_cost(d)
         if ident in pool:
             out["status"] = _status(pool[ident])
             out.update(_progress(pool[ident]))
+            state = projectcmd.project_state(scan.text, me)
+            dlcs = getattr(getattr(index, "playset", None), "dlcs", None)
+            why = projectcmd.blockers(state, ident, d, dlcs) if state else []
+            if out["status"] == "not started":
+                out["can_start"] = "; ".join(why) or "yes, in an idle facility with a fit lead"
         return out
     chars = scan.characters()
     states = S.cached(index, "province_states", _province_states) if index is not None else {}
@@ -421,6 +496,7 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
         if f.get("project"):
             f["project"] = n(str(f["project"]))
     scientists = _scientists(scan, index, me, facilities, assigned)
+    recruiting = _screen_facts(scan, index, me, defs, facilities)
     by_spec: dict[str, list[str]] = {}
     for pid in idle:
         by_spec.setdefault(defs.get(pid, {}).get("specialization") or "other", []).append(pid)
@@ -428,8 +504,9 @@ def special_projects(scan: S.SaveScan, index, me: str, ident: str | None) -> dic
             "scientists": scientists,
             "in_progress": active, "completed": [n(p) for p in done],
             "not_started_ids": {k: v for k, v in sorted(by_spec.items())},
-            "breakthrough_points": {k.replace("specialization_", ""): int(S.num(v))
+            "breakthrough_points": {k.replace("specialization_", ""): int(S.num(v) / 100) / 100
                                     for k, v in (status.get("breakthrough") or {}).items()},
+            **recruiting,
             "note": "not_started_ids are every project the game lists for you, open or not; "
                     "id=<project id> shows what one needs and gives",
             "orders": {**PROJECT_ORDERS,
@@ -442,6 +519,11 @@ PROJECT_ORDERS = {
     "start_special_project": "exact, with the command DLL (projects=command): starts the project "
                              "in a free facility of its kind with the scientist you give, as the "
                              "screen does",
+    "assign_scientist, remove_scientist, cancel_special_project, recruit_scientist, "
+    "dismantle_facility": "exact, with the command DLL (projects=command): the screen's other buttons",
+    "share_facility, lend_scientist, recall_scientist": "exact, with the command DLL "
+                                                        "(projects=command): the faction's joint "
+                                                        "research (faction_research)",
     "prefer_special_project": "steered: the AI starts this project in the next free facility of "
                               "its kind, with the scientist it picks, paying what the game charges",
     "prefer_prototype_option": "exact once the reward rolls, not yet verified in a game (#554): "
@@ -510,11 +592,101 @@ def _instance(raid: dict) -> dict:
            "victim": raid.get("victim_country")}
     if raid.get("outcome"):
         out["outcome"] = raid.get("outcome")
+    bombs = int(S.num(raid.get("nukes"))) if raid.get("nukes") is not None else 0
+    if bombs > 0:
+        # #1274: the game has put this many bombs on the raid; its launch needs no more from stock
+        out["bombs_on_raid"] = bombs
     if source:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
         out["ended"] = raid.get("end_date")
     return out
+
+
+def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    """#1284: the save writes ``victim_country`` only once a raid has ended; until then a raid's
+    victim is whoever holds its target now (raid_plan.victim_of), as the raids screen shows it."""
+    if index is None or not any(not r.get("victim") and "id" in r for r in mine):
+        return
+    w = _world(scan, me)
+    if w is None:
+        return
+    raids = {r.id: r for r in w.raids if r.tag == me}
+    for row in mine:
+        found = raids.get(row.get("id"))
+        if row.get("victim") or found is None:
+            continue
+        holder = raid_plan.victim_of(found, w, index)
+        if holder:
+            row["victim"] = holder
+            row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
+
+
+def _keep_live(rows: list[dict], cap: int) -> list[dict]:
+    """#1305: every raid that has not ended, then the newest ended ones up to ``cap`` rows, in
+    the save's order: a raid being prepared or under way never drops out of the view."""
+    live = [i for i, r in enumerate(rows) if r.get("phase") != "ENDED"]
+    ended = [i for i, r in enumerate(rows) if r.get("phase") == "ENDED"]
+    keep = set(live) | set(ended[max(0, len(ended) - max(0, cap - len(live))):])
+    return [r for i, r in enumerate(rows) if i in keep]
+
+
+#: #1322: (country, raid id) -> the first save date it was seen ASSEMBLING in this run
+_ASSEMBLING_SINCE: dict[tuple[str, int], str] = {}
+
+
+def _days_between(a: str, b: str) -> int | None:
+    """Days from save date ``a`` to ``b`` (y.m.d[.h] or y-m-d); the game's calendar has no leap days."""
+    starts = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    try:
+        days = []
+        for date in (a, b):
+            y, m, d = (int(x) for x in re.split(r"[.-]", date)[:3])
+            days.append(y * 365 + starts[m - 1] + d)
+    except (ValueError, IndexError):
+        return None
+    return days[1] - days[0]
+
+
+def stuck_raids(text: str, index, me: str) -> dict[int, str]:
+    """#1322: ``{raid id: why}`` for our raids stuck in ASSEMBLING: one whose source names the
+    wrong province (for good), one whose wing already sits at the source base, and one assembling
+    longer than raid_plan.STUCK_DAYS since this run first saw it."""
+    if index is None or "\nraids={" not in text:
+        return {}
+    try:
+        w = raid_plan.world(text, me)
+    except Exception:  # noqa: BLE001 - nothing to say without the screen's reading
+        return {}
+    date = save_date(text) or w.date
+    out = {}
+    for raid in w.raids:
+        if raid.tag != me:
+            continue
+        key = (me, raid.id)
+        if raid.phase != "ASSEMBLING":
+            _ASSEMBLING_SINCE.pop(key, None)
+            continue
+        since = _ASSEMBLING_SINCE.setdefault(key, date)
+        why = raid_plan.stuck_reason(raid, w, index)
+        days = _days_between(since, date) if since and date else None
+        if not why and days is not None and days > raid_plan.STUCK_DAYS:
+            why = (f"assembling for {days} days (since {since}): its wing has not reached the "
+                   "source base, or the game's other checks fail (the command power for it, the "
+                   "type's available trigger). Check the wing's base in air_navy_command, or "
+                   f"cancel_raid raid={raid.id} and plan it again from the wing's own base")
+        if why:
+            out[raid.id] = why
+    return out
+
+
+def _add_stuck(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    if not any(r.get("phase") == "ASSEMBLING" for r in mine):
+        return
+    stuck = stuck_raids(scan.text, index, me)
+    for row in mine:
+        if row.get("id") in stuck:
+            row["stuck"] = stuck[row["id"]]
 
 
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
@@ -527,12 +699,13 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     can = [r["id"] for r in screen.get("types_with_a_unit_of_yours") or [] if "short_of" not in r]
     if can:
         names = S.loc(index, {f"raid_type_{i}" for i in can}) if index is not None else {}
-        out.append("Raids available: the following raids can be created: " + ", ".join(
-            S.clean(names.get(f"raid_type_{i}", "")) or i for i in can))
+        shown = dict.fromkeys(S.clean(names.get(f"raid_type_{i}", "")) or i for i in can)  # #1305
+        out.append("Raids available: the following raids can be created: " + ", ".join(shown))
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
-            f"{r.get('type')} against {r.get('victim')} ({r.get('target')}"
+            f"{r.get('type')}" + (f" against {r['victim']}" if r.get("victim") else "")
+            + f" ({r.get('target')}"
             + (f", id {r['id']}" if "id" in r else "") + ")" for r in ready))
     return out
 
@@ -552,9 +725,13 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 "available_when": " ".join(x for x in (cat.get("available", ""), d["available"]) if x),
                 "once_only": d["once"], **({"nuke_type": d["nuke_type"]} if d["nuke_type"] else {}),
                 "detected_by": f"{cat.get('intel', '?')} intel",
-                **_detail(scan, index, me, d), "orders": raid_orders(me)}
+                **_detail(scan, index, me, d), "reach": reach_note(me), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    _fill_holders(scan, index, me, mine)
+    _add_stuck(scan, index, me, mine)
+    _add_odds(me, mine)
+    _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
     against = [{"by": tag, **_instance(r)} for tag, r in found
                if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
@@ -563,13 +740,106 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     for row in rows:
         row["name"] = S.clean(names.get(f"raid_type_{row['id']}", "")) or row["id"]
     strip = raid_strip(index, screen, mine)
-    return {"view": "raids", "country": me, "your_raids": mine[-15:],
+    return {"view": "raids", "country": me, "your_raids": _keep_live(mine, 15),
             **({"alert_strip": strip} if strip else {}),
             "detected_raids_against_you": against[-15:], "raid_types": rows, **screen,
             "note": "a raid type shows on the raids screen only when its category and type are "
                     "visible and available (DLC, technology, a completed project); id=<raid type> "
                     "shows its conditions, targets, sources and the units of yours that qualify",
-            "orders": raid_orders(me)}
+            "reach": reach_note(me), "orders": raid_orders(me)}
+
+
+#: #1251: the raids screen offers only targets within reach; the create command does not check it,
+#: and the harness does not check it yet. Read from hoi4.exe 1.20 (not seen live): the daily raid
+#: update (0x1079606) cancels a raid not yet launched whose source can no longer reach the target,
+#: except for types with unlimited_ai_range, which an LLM country (an AI to the engine) never loses.
+#: Said wherever a raid is planned.
+UNLIMITED_AI_RANGE = ("JAP_pearl_harbor_strike", "INS_militia_port_raid",
+                      "AST_malaya_communist_foothold_raid")
+REACH_NOTE = ("reach is not checked by the harness: the raids screen offers only targets your "
+              "unit can reach from its source. Read from the game's code, not yet seen in a game: "
+              "a raid planned out of reach is cancelled at the next daily update, and whether the "
+              "command power comes back is unverified. Types with unlimited_ai_range ("
+              + ", ".join(UNLIMITED_AI_RANGE) + " in the base game) are not cancelled for your "
+              "country, out of reach or not, but a person could not plan them out of reach either. "
+              "Judge the distance from the source to the target yourself")
+#: #1256: the same when the command DLL can read reach for the country
+REACH_READ = ("reach is read from the game where the command DLL can: plan_raid refuses a target "
+              "the game's reach test puts out of reach (path, max_distance and the unit's range, "
+              "without the unlimited_ai_range exemption the engine gives AI countries, which a "
+              "person never gets), and each raid of yours still to launch shows in_reach. A source "
+              "the game measures with its pathfinder (a naval base, a building) and any read that "
+              "fails are not checked: judge those yourself. A raid out of reach is cancelled at the "
+              "game's next daily update (read from its code, not yet seen in a game)")
+
+
+def reach_note(me: str) -> str:
+    """#1251 / #1256: the view's word on reach for this country."""
+    return REACH_READ if me in REACH else REACH_NOTE
+
+
+#: #1247: tag -> ``odds(raid_id) -> dict | str`` (deskcmd.RaidRoute.odds), the raids screen's
+#: chances read from the game through the command DLL; cli._command_routes fills it.
+ODDS: dict = {}
+#: at most this many of a country's raids are read per view (each is one DLL query)
+ODDS_PER_VIEW = 4
+ODDS_NONE = ("not available: the command DLL is not in this game, and the chances are read from "
+             "the game, never estimated")
+ODDS_WORDS = ("the game's own figures for this raid, read from the game's functions now (its "
+              "outcome roll's inputs; they move with air superiority, interception, anti-air and "
+              "intel); not yet compared with the raids screen")
+
+
+def _add_odds(me: str, mine: list[dict]) -> None:
+    """The game's chances on each of the country's raids still to launch, newest first."""
+    live = [r for r in mine if r.get("phase") in ("ASSEMBLING", "PREPARING", "PREPARED") and "id" in r]
+    ask = ODDS.get(me)
+    for row in sorted(live, key=lambda r: -r["id"])[:ODDS_PER_VIEW]:
+        if ask is None:
+            row["odds"] = ODDS_NONE
+            continue
+        try:
+            got = ask(row["id"])
+        except Exception as exc:  # noqa: BLE001 - a view never fails on a read
+            got = f"not available: {type(exc).__name__}: {exc}"
+        row["odds"] = ({"chances": got["chances"], "success_or_better": got["success_or_better"],
+                        "risk_level": got["risk_level"], "source": ODDS_WORDS}
+                       if isinstance(got, dict) else got)
+
+
+#: #1256: tag -> ``reach(raid_id) -> dict | str`` (deskcmd.RaidRoute.reach), whether a raid's unit
+#: reaches its target, read from the game through the command DLL; cli._command_routes fills it.
+REACH: dict = {}
+#: at most this many of a country's raids are read per view (each is one DLL query)
+REACH_PER_VIEW = 4
+REACH_UNCHECKED = "not checked"
+
+
+def _add_reach(me: str, mine: list[dict]) -> None:
+    """In reach or not for each of the country's raids still to launch, newest first, as the
+    game's reach test reads it (without its unlimited_ai_range step, which a person never gets).
+    No answer is "not checked", never "in reach"."""
+    live = [r for r in mine if r.get("phase") in ("ASSEMBLING", "PREPARING", "PREPARED") and "id" in r]
+    ask = REACH.get(me)
+    for row in sorted(live, key=lambda r: -r["id"])[:REACH_PER_VIEW]:
+        if ask is None:
+            row["in_reach"] = f"{REACH_UNCHECKED}: the command DLL is not in this game"
+            continue
+        try:
+            got = ask(row["id"])
+        except Exception as exc:  # noqa: BLE001 - a view never fails on a read
+            got = f"{type(exc).__name__}: {exc}"
+        if isinstance(got, dict) and got.get("in_reach") is not None:
+            row["in_reach"] = (
+                f"yes: path {got['length']}" + (f" within the unit's range {got['unit_range']}"
+                                                 if got["unit_range"] is not None else "")
+                if got["in_reach"] else
+                f"no: {got['why']} (path {got['length']}, unit's range {got['unit_range']}, "
+                f"max_distance {got['max_distance']}); the game cancels it at its next daily update")
+            row["in_reach"] += " (the game's distance units, read from the game now)"
+        else:
+            why = got.get("why") if isinstance(got, dict) else got
+            row["in_reach"] = f"{REACH_UNCHECKED}: {why}"
 
 
 #: Tags whose raid orders go through the command DLL in this process (cli._command_routes puts a
@@ -607,7 +877,10 @@ def raid_orders(me: str) -> dict:
             "plan_raid": "the raids screen's own command (DLL): type, target, source, unit; the "
                          "game's check and costs apply",
             "launch_raid": "launch a prepared raid of yours by id (at war with the target)",
-            "cancel_raid": "cancel a raid of yours by id before it is under way",
+            "cancel_raid": "cancel a raid of yours by id before it is under way; a nuclear bomb "
+                           "already on it goes back to your stock",
+            "set_raid_risk": "turn a planned raid's risk dial: 0 low, 1 medium, 2 high",
+            "set_raid_auto_launch": "turn a planned raid's auto-launch on or off",
             "ai": ai_side(me)})
     else:
         out.update({k: "not in this game: raids are carried only by the command DLL (raids="
@@ -649,11 +922,15 @@ def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
             row["short_of"] = f"{cost - w.command_power:.1f} command power"
         if d.get("nukes"):
             kind = d.get("nuke_type") or "nuclear_bomb"
-            row["bombs"] = w.nukes.get(kind, 0)
-            if row["bombs"] < d["nukes"]:
-                row["short_of"] = f"a {kind.replace('_', ' ')}"
+            have = w.nukes.get(kind)
+            row["bombs"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT
+            if raid_plan.bomb_short(have, int(d["nukes"]), kind):
+                row["short_of"] = (f"a {kind.replace('_', ' ')}" if have is not None
+                                   else f"a confirmed {kind.replace('_', ' ')}")
         ready.append(row)
-    return {"command_power": round(w.command_power, 1), "bombs": w.nukes,
+    return {"command_power": round(w.command_power, 1),
+            "bombs": {k: (v if v is not None else raid_plan.NO_CONFIRMED_COUNT)
+                      for k, v in w.nukes.items()},
             "types_with_a_unit_of_yours": ready[:25],
             "raid_ai": ai_side(me)}
 
@@ -673,7 +950,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
     out["command_power"] = {"needed": float(d["command_power"]) if _isnum(d["command_power"]) else 0,
                             "you_have": round(w.command_power, 1)}
     if d.get("nukes"):
-        out["bombs_in_stock"] = w.nukes.get(d.get("nuke_type") or "nuclear_bomb", 0)
+        have = w.nukes.get(d.get("nuke_type") or "nuclear_bomb")
+        out["bombs_in_stock"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT
     return out
 
 
@@ -789,17 +1067,131 @@ def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
 @detector
 def detect_raids(prev_ctx, ctx) -> list:
     """#855: raids detected against us, raids that hit us, our raids ended, since the previous
-    save. Nothing from the first save read or an unchanged one."""
+    save. Nothing from the first save read or an unchanged one. #1322: and our raids stuck in
+    ASSEMBLING, once per raid."""
     if prev_ctx is None or ctx is None:
         return []
     old, new = save_text_of(prev_ctx), save_text_of(ctx)
     if not old or not new or old == new:
         return []
     me = str(ctx.tag).upper()
-    return raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, save_date(new))
+    date = save_date(new)
+    out = raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, date)
+    return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+
+
+#: #1322: raids already reported stuck, so the alert is said once
+_STUCK_SAID: set[tuple[str, int, str]] = set()
+
+
+def stuck_alerts(text: str, index, me: str, date: str = "") -> list:
+    out = []
+    for rid, why in sorted(stuck_raids(text, index, me).items()):
+        kind = why.split(":", 1)[0].split(" ")[0]
+        if (me, rid, kind) in _STUCK_SAID:
+            continue
+        _STUCK_SAID.add((me, rid, kind))
+        out.append(Alert("raid_stuck", 2, me, f"your raid {rid} is stuck assembling: {why} "
+                         "(raids view)", date, f"{me}:raid_stuck:{rid}:{kind}"))
+    return out
 
 
 # --- nukes ----------------------------------------------------------------------------------
+
+#: #1228: the raid type that drops each kind of bomb (common/raids/nuclear_raids.txt)
+STRIKE_OF = {"nuclear_bomb": "nuclear_strike", "thermonuclear_bomb": "thermonuclear_strike"}
+
+
+def bomb_stock(text: str, me: str) -> dict[str, int | None]:
+    """#1265, #1332: the country's own free bombs (raid_plan.bomb_counts: the save's nukes amount
+    over 1000, cross-checked with num_of_nukes), None where no count is confirmed."""
+    return raid_plan.bomb_counts(S.SaveScan(text), me)
+
+
+def bomb_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
+    """#1228: a WAKE alert for each kind of bomb whose confirmed stock rose (#1265: a kind with no
+    confirmed count before or after says nothing)."""
+    out = []
+    for kind in NUKE_TYPES:
+        was, now = before.get(kind), after.get(kind)
+        if was is not None and now is not None and now > was:
+            name = kind.replace("_", " ")
+            out.append(Alert("bomb_ready", 2, me,
+                             f"you now hold {now} {name}{'s' if now != 1 else ''} (was {was}): "
+                             f"plan_raid type={STRIKE_OF[kind]} drops one from an air base with a "
+                             "strategic bomber wing in reach; the launch needs a war with the "
+                             "target (nukes and raids views)", date,
+                             f"{me}:bomb_ready:{kind}:{now}:{date}"))
+    return out
+
+
+def progress_scales(index) -> dict[str, float]:
+    """#1265: production progress per bomb, NUCLEAR_BOMB_PRODUCTION_SCALE and
+    THERMONUCLEAR_BOMB_PRODUCTION_SCALE from the game's (or a mod's) common/defines, else
+    vanilla's 2555."""
+    out = dict(raid_plan.BOMB_SCALE)
+    names = {"NUCLEAR_BOMB_PRODUCTION_SCALE": "nuclear_bomb",
+             "THERMONUCLEAR_BOMB_PRODUCTION_SCALE": "thermonuclear_bomb"}
+    if index is None:
+        return out
+    for path in sorted(S.files(index, "common/defines"), key=str):
+        if not str(path).endswith(".lua"):
+            continue
+        for define, kind in names.items():
+            for m in re.finditer(rf"(?<![A-Z_]){define}\s*=\s*([0-9.]+)", S.read(path)):
+                out[kind] = float(m.group(1))
+    return out
+
+
+def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
+    """#1265, #1332: per kind, the free bombs and the production progress toward the next one."""
+    counts = raid_plan.bomb_counts(scan, me)
+    progress = raid_plan.bomb_progress(scan, me)
+    whole = raid_plan.save_bombs(scan, me)
+    on_raids = raid_plan.bombs_on_live_raids(scan, me)
+    claims = raid_plan.bomb_claims(scan, me)
+    block = scan.country(me, "nukes") or {}
+    stocks = [e for e in S.items(block) if isinstance(e, dict)]
+    ready = {k: int(S.num(e.get("nukes_ready"))) for k, e in zip(NUKE_TYPES, stocks, strict=False)}
+    unit = raid_plan.BOMB_UNIT
+    out = {}
+    for kind in NUKE_TYPES:
+        have, done = counts.get(kind), progress.get(kind, 0.0)
+        row = {"bombs": have if have is not None else raid_plan.NO_CONFIRMED_COUNT,
+               "production_progress": f"{done:.1f} of {unit:g} toward the next bomb "
+                                      f"({100 * done / unit:.0f}%)",
+               "save_nukes_ready": ready.get(kind, 0)}
+        if on_raids.get(kind):
+            row["bombs_on_your_raids"] = on_raids[kind]
+        claim = claims.get(kind) or {}
+        if claim.get("awaiting"):
+            row["raids_awaiting_a_bomb"] = claim["awaiting"]
+            row["awaiting_note"] = ("planned nuclear raids that carry no bomb yet: each holds one "
+                                    "bomb of the stock, which the game takes at a later daily "
+                                    "tick, so those bombs are not counted as free")
+        if claim.get("uncovered"):
+            row["raids_without_a_bomb"] = claim["uncovered"]
+            row["without_note"] = ("these raids carry no bomb and your stock has none left for "
+                                   "them: they cannot drop one until a bomb is made. Cancel one "
+                                   "(cancel_raid) or wait for production")
+        if have is None and kind in whole:
+            row["inferred_bombs"] = whole[kind]
+            row["inferred_note"] = ("floor(amount / 1000) for this block, inferred from the "
+                                    "fission block's layout and never observed with a bomb")
+        out[kind] = row
+    return out
+
+
+@detector
+def detect_bombs(prev_ctx, ctx) -> list:
+    """#1228: the country's own bomb stock rose since the previous save."""
+    if prev_ctx is None or ctx is None:
+        return []
+    old, new = save_text_of(prev_ctx), save_text_of(ctx)
+    if not old or not new or old == new:
+        return []
+    me = str(ctx.tag).upper()
+    return bomb_alerts(bomb_stock(old, me), bomb_stock(new, me), me, save_date(new))
 
 
 def _reactors(scan: S.SaveScan, me: str, kinds) -> list[dict]:
@@ -831,12 +1223,7 @@ def _reactors(scan: S.SaveScan, me: str, kinds) -> list[dict]:
 
 
 def nukes(scan: S.SaveScan, index, me: str) -> dict:
-    block = scan.country(me, "nukes") or {}
-    stocks = [e for e in S.items(block) if isinstance(e, dict)]
-    held = {}
-    for kind, entry in zip(NUKE_TYPES, stocks, strict=False):
-        held[kind] = {"amount": int(S.num(entry.get("amount"))),
-                      "ready": int(S.num(entry.get("nukes_ready")))}
+    held = bomb_rows(scan, index, me) if scan.country(me, "nukes") is not None else {}
     buildings = S.cached(index, "reactor_buildings", _reactor_buildings) if index is not None else {}
     kinds = list(buildings) or ["nuclear_reactor", "nuclear_reactor_heavy_water"]
     pool = ((scan.country(me, "program_status") or {}).get("project_pool") or {}).get("project") or {}
@@ -850,15 +1237,27 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                for i, d in sorted(types.items()) if d.get("category") == "nuclear_raids"]
     return {"view": "nukes", "country": me,
             "bombs": held or "the save has no nukes block for your country",
-            "bombs_note": "first entry read as fission bombs, second as thermonuclear (the save "
-                          "does not name them; see projects_raids docstring)",
+            "bombs_note": "bombs is your free fission bombs: the save's nukes amount over 1000 "
+                          "(1000 a bomb, the rest is progress toward the next), checked against "
+                          "the game's own num_of_nukes, less the bombs already on your raids. "
+                          "Cancelling a nuclear raid that carries a bomb puts it back in your "
+                          "stock. No thermonuclear bomb has been seen in a save, so a "
+                          "thermonuclear strike is refused (#1332). save_nukes_ready is shown as "
+                          "the save writes it; its meaning is not confirmed",
             "reactors": _reactors(scan, me, kinds),
             "reactor_effects": buildings,
             "projects": projects,
             "strikes": strikes,
-            "how": "bombs come from nuclear_production (one bomb per NUCLEAR_BOMB_PRODUCTION_SCALE "
-                   "= 2555 days per point; a reactor multiplies it); they are dropped through a "
-                   "nuclear raid once sp_nuclear_bomb is completed (raid category nuclear_raids)",
+            "how": "bombs come from nuclear_production: each day the amount grows by 1000 x "
+                   "nuclear_production / NUCLEAR_BOMB_PRODUCTION_SCALE (2555), so 1 point is one "
+                   "bomb in 7 years (V1-B's USA, 4.70 a day, had 12). Technology alone gives a "
+                   "fraction of a point; nuclear reactors are what make bombs in wartime: each "
+                   "one multiplies nuclear_production (reactor_effects). Queue one with "
+                   "queue_construction (building nuclear_reactor or nuclear_reactor_heavy_water, "
+                   "a state you own and control; one per state) once sp_nuclear_reactor is "
+                   "completed: your civilian factories build it, as on the construction screen. "
+                   "Bombs are dropped through a nuclear raid once sp_nuclear_bomb is "
+                   "completed (raid category nuclear_raids)",
             "orders": {"launch_nuke": f"refused: {REFUSED['launch_nuke']}",
                        "raid_priority": "weights the game's AI raids (nuclear ones too) against a country"}}
 
@@ -1035,13 +1434,50 @@ def launch_raid(args: dict, tag: str, index) -> list[str]:
 @hooks.order("cancel_raid",
              "Cancel a raid of yours that is assembling, preparing or prepared, as the raids "
              "screen's cancel button does, through its own command (DLL); its command power "
-             "comes back as the game gives it.",
+             "comes back as the game gives it, and a nuclear bomb already on the raid goes back "
+             "to your stock.",
              {"type": "object", "properties": _RAID_ARG, "required": ["raid"]})
 def cancel_raid(args: dict, tag: str, index) -> list[str]:
     _routed("cancel_raid", tag)
     if not str(args.get("raid") or "").isdigit():
         raise hooks.OrderError("cancel_raid needs raid, the raid's id")
     return _carried("cancel_raid", args)
+
+
+@hooks.order("set_raid_risk",
+             "Turn the risk dial of a raid of yours that is assembling, preparing or prepared, as "
+             "the raids screen does, through its own command (DLL): 0 low, 1 medium (the default), "
+             "2 high. A higher risk raises the success chance and the chance of disaster "
+             "(RAID_*_RISK_SETTING_* in the defines).",
+             {"type": "object", "properties": {
+                 **_RAID_ARG,
+                 "risk_level": {"type": "integer", "minimum": 0, "maximum": 2,
+                                "description": "0 low, 1 medium, 2 high."}},
+              "required": ["raid", "risk_level"]})
+def set_raid_risk(args: dict, tag: str, index) -> list[str]:
+    _routed("set_raid_risk", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("set_raid_risk needs raid, the raid's id")
+    if str(args.get("risk_level")) not in ("0", "1", "2"):
+        raise hooks.OrderError("set_raid_risk needs risk_level 0, 1 or 2")
+    return _carried("set_raid_risk", args)
+
+
+@hooks.order("set_raid_auto_launch",
+             "Turn auto-launch on or off for a raid of yours that is assembling, preparing or "
+             "prepared, as the raids screen's toggle does, through its own command (DLL). With it "
+             "on, the game launches the raid by itself once it is prepared.",
+             {"type": "object", "properties": {
+                 **_RAID_ARG,
+                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."}},
+              "required": ["raid", "auto_launch"]})
+def set_raid_auto_launch(args: dict, tag: str, index) -> list[str]:
+    _routed("set_raid_auto_launch", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("set_raid_auto_launch needs raid, the raid's id")
+    if not isinstance(args.get("auto_launch"), bool):
+        raise hooks.OrderError("set_raid_auto_launch needs auto_launch, true or false")
+    return _carried("set_raid_auto_launch", args)
 
 
 #: The live channel's raid ladder: one scripted effect per target of modgen.DEFAULT_TAGS, a static
@@ -1107,6 +1543,22 @@ def raid_targets(index=None) -> tuple[str, ...]:
     from .modgen import target_tags
 
     return target_tags(getattr(index, "tags", None) or () if index is not None else ())
+
+
+def laddered(index=None, tags=None) -> tuple[str, ...]:
+    """The countries with a raid ladder: modgen.DEFAULT_TAGS the playset defines (``tags``), and in
+    a mod the countries of its own that hold land (diplo_live.table_for, #1191)."""
+    from .diplo_live import table_for
+    from .modgen import DEFAULT_TAGS, default_tags
+
+    more = table_for(index).steer - set(DEFAULT_TAGS) if index is not None else ()
+    return (*default_tags(tags), *sorted(more))
+
+
+def raid_branches(index, tag: str) -> tuple[tuple[int, ...], set[tuple[int, ...]]]:
+    """The target rows ``tag``'s raid_priority finds a ladder for (mb_ops.LiveOp.branches)."""
+    have = set(laddered(index)) - {tag.upper()}
+    return (0,), {(r,) for r, t in enumerate(raid_targets(index), 1) if t in have}
 
 
 def _live_raid(tag: str, args: dict) -> str:
@@ -1385,26 +1837,85 @@ def prefer_special_project(args: dict, tag: str, index) -> list[str]:
     return [f"if = {{ limit = {{ {startable(project)} }} set_country_flag = {PROJECT_FLAG}{project} }}"]
 
 
-@hooks.order("start_special_project",
-             "Start a special project now, as the projects screen does: in a free facility of its "
-             "specialisation (facility: a province id from the special_projects view, or the first "
-             "free one), with a lead scientist (scientist: a character id of the view; needed when "
-             "the facility has none, as the screen asks for one). The game's own start check runs "
-             "and charges what the screen charges (breakthrough points where the project costs "
-             "them). Only with the command DLL and projects at command; otherwise use "
-             "prefer_special_project, which steers the AI.",
-             {"type": "object", "properties": {"project": {"type": "string"},
-                                               "facility": {"type": "integer"},
-                                               "scientist": {"type": "integer"}},
-              "required": ["project"]})
-def start_special_project(args: dict, tag: str, index) -> list[str]:
-    # The mod has no route: no effect starts a project at a player's price. The command route
-    # (projectcmd.ProjectRoute) carries the order; this body is reached only without it.
-    raise hooks.OrderError(
-        "start_special_project goes only through the projects screen's own command (the command "
-        "DLL, projects=command); no effect starts a project at a player's price "
-        "(complete_special_project skips the prototype time). prefer_special_project steers the "
-        "AI to start it in the next free facility of its kind")
+def _projects_screen(name: str, instead: str = ""):
+    """The body of an order only projectcmd.ProjectRoute carries: reached without the command DLL."""
+    def refuse(args: dict, tag: str, index) -> list[str]:
+        raise hooks.OrderError(f"{name} goes only through the projects screen's own command (the "
+                               f"command DLL, projects=command){instead}")
+    refuse.__name__ = name
+    return refuse
+
+
+_FACILITY = {"type": "integer", "description": "the facility's province id (special_projects view)"}
+_SCIENTIST = {"type": "integer", "description": "a character id (special_projects view)"}
+_PROJECT = {"type": "string"}
+
+hooks.order("start_special_project",
+            "Start a special project now, as the projects screen does: in an idle facility of its "
+            "specialization (facility: a province id, or the best free one), led by a scientist with "
+            "skill in it (scientist: needed when the facility has no lead). It takes the project's "
+            "breakthrough points, 1 of its own specialization when it lists no cost. Everything the "
+            "game asks is checked first: a start that cannot pass changes nothing and says what is "
+            "missing. The special_projects view lists what each idle facility can start.",
+            {"type": "object", "properties": {"project": _PROJECT, "facility": _FACILITY,
+                                              "scientist": _SCIENTIST},
+             "required": ["project"]})(_projects_screen(
+                 "start_special_project",
+                 "; no effect starts a project at a player's price. prefer_special_project steers the "
+                 "AI to start it in the next free facility of its kind"))
+
+hooks.order("assign_scientist",
+            "Put one of your free scientists in charge of an idle special project facility; a lead it "
+            "has goes free. The scientist needs skill in the facility's specialization. While a "
+            "project runs the lead cannot be swapped: remove_scientist first.",
+            {"type": "object", "properties": {"facility": _FACILITY, "scientist": _SCIENTIST},
+             "required": ["facility", "scientist"]})(_projects_screen("assign_scientist"))
+
+hooks.order("remove_scientist",
+            "Take the lead scientist out of a special project facility: at once when it is idle, in "
+            "10 days when a project runs.",
+            {"type": "object", "properties": {"facility": _FACILITY},
+             "required": ["facility"]})(_projects_screen("remove_scientist"))
+
+hooks.order("cancel_special_project",
+            "Cancel a special project that is under way. The facility is free after 10 days; the "
+            "breakthrough points come back only when no prototype iteration was finished. "
+            "start_special_project on it within those days takes the cancelling back.",
+            {"type": "object", "properties": {"project": _PROJECT},
+             "required": ["project"]})(_projects_screen("cancel_special_project"))
+
+hooks.order("recruit_scientist",
+            "Recruit a scientist from your pool (recruits in the special_projects view) for political "
+            "power: 25, 50, 75, then 100, rising with the scientists you have available. Refused when "
+            "you cannot pay the most it can cost.",
+            {"type": "object", "properties": {"scientist": _SCIENTIST},
+             "required": ["scientist"]})(_projects_screen("recruit_scientist"))
+
+hooks.order("dismantle_facility",
+            "Dismantle an idle special project facility for good: it takes 100 days. abort: true "
+            "stops a dismantling under way.",
+            {"type": "object", "properties": {"facility": _FACILITY, "abort": {"type": "boolean"}},
+             "required": ["facility"]})(_projects_screen("dismantle_facility"))
+
+hooks.order("share_facility",
+            "Put one of your special project facilities into your faction's joint research, for 1 "
+            "faction initiative: each ally can then lend it a scientist, which speeds its projects "
+            "up. A faction shares at most 3. stop: true takes it back, and their scientists go home.",
+            {"type": "object", "properties": {"facility": _FACILITY, "stop": {"type": "boolean"}},
+             "required": ["facility"]})(_projects_screen("share_facility"))
+
+hooks.order("lend_scientist",
+            "Lend one of your free scientists to a facility an ally shares (faction_research in the "
+            "special_projects view) for 25 political power. They work at a quarter of their strength; "
+            "you get 10% of the progress of each finished iteration for the same project, and "
+            "contribution in your faction every day. One per facility.",
+            {"type": "object", "properties": {"facility": _FACILITY, "scientist": _SCIENTIST},
+             "required": ["facility", "scientist"]})(_projects_screen("lend_scientist"))
+
+hooks.order("recall_scientist",
+            "Call a scientist you lent to an ally's facility home: they are free after 10 days.",
+            {"type": "object", "properties": {"scientist": _SCIENTIST},
+             "required": ["scientist"]})(_projects_screen("recall_scientist"))
 
 
 @hooks.order("prefer_prototype_option",
@@ -1471,7 +1982,7 @@ def live_mod_files(index, tag: str) -> dict[str, str]:
     ladder is static: mod_texts)."""
     files = project_files(index, tag)
     if files or getattr(index, "tags", None):
-        files[PICK_FILE] = pick_text(*_live_lists(index), raid_targets(index))
+        files[PICK_FILE] = pick_text(*_live_lists(index), raid_targets(index), index)
     return files
 
 
@@ -1571,8 +2082,10 @@ def startable(project: str) -> str:
             f"NOT = {{ is_special_project_being_researched = sp:{project} }}")
 
 
-def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
-    """The shared pick effects (check_variable: triggers_documentation.md; set/clr_country_flag,
+def pick_text(projects, choices: dict[str, list[str]], targets=(), index=None) -> str:
+    """``index``: the playset; one with mods has raid ladders for its own countries too, and a raid
+    order against a country that does not exist now answers ok=2 (#1191).
+    The shared pick effects (check_variable: triggers_documentation.md; set/clr_country_flag,
     set_variable: effects_documentation.md); llmb_mb_a0 is the row of the op's first argument."""
     out = ["# GENERATED by hoi4_harness.projects_raids for the live channel's project and option "
            "ops. Do not edit by hand.",
@@ -1599,11 +2112,17 @@ def pick_text(projects, choices: dict[str, list[str]], targets=()) -> str:
                    f"set_variable = {{ llmb_mb_ok = {OK_DONE} }} }} }}")
     out.extend(["}", ""])
     chain(PICK_CLEAR, [(r, f"clr_country_flag = {PROJECT_FLAG}{p}") for r, p in rows])
-    from .modgen import default_tags
+    have = set(laddered(index))
+    mod = not getattr(getattr(index, "playset", None), "is_vanilla", True)
 
-    laddered = set(default_tags())
-    chain(PICK_RAID, [(r, f"if = {{ limit = {{ NOT = {{ tag = {t} }} }} {raid_ladder_effect(t)} = yes }}")
-                      for r, t in enumerate(targets, 1) if t in laddered])
+    def raid(t: str) -> str:
+        if not mod:
+            return f"if = {{ limit = {{ NOT = {{ tag = {t} }} }} {raid_ladder_effect(t)} = yes }}"
+        return (f"if = {{ limit = {{ NOT = {{ tag = {t} }} country_exists = {t} }} "
+                f"{raid_ladder_effect(t)} = yes }} "
+                f"else = {{ set_variable = {{ llmb_mb_ok = {OK_REFUSED} }} }}")
+
+    chain(PICK_RAID, [(r, raid(t)) for r, t in enumerate(targets, 1) if t in have])
     by_option = _option_rows(choices)
     chain(PICK_OPTION, [(r, f"set_variable = {{ {option_variable(by_option[o][0])} = {by_option[o][1]} }}")
                         for r, o in enumerate(sorted(by_option), 1)])
@@ -1632,7 +2151,7 @@ def _live_ops():
         # the weight (VALUE table) both ride in their cells: one leaf, the pick file branches.
         LiveOp("raid_priority", (Arg("target", "ai.targets", carry=True),
                                  Arg("weight", VALUE_TABLE, RAID_MAX)),
-               _live_raid, order="raid_priority"),
+               _live_raid, order="raid_priority", branches=raid_branches),
         LiveOp("prefer_special_project",
                {"type": "object", "properties": {"project": {"type": "string", "enum": list(projects)},
                                                  "clear": clear},
@@ -1641,7 +2160,8 @@ def _live_ops():
         LiveOp("prefer_prototype_option",
                {"type": "object", "properties": {"option": {"type": "string", "enum": list(options)}},
                 "required": ["option"]},
-               _live_option, order="prefer_prototype_option"),
+               _live_option, order="prefer_prototype_option",
+               branches=lambda index, tag: ((0,), {(r,) for r in range(1, len(options) + 1)})),
     ]
 
 

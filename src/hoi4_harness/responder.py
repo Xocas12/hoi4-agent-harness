@@ -67,6 +67,7 @@ from . import (
     chat_facts,
     control_profile,
     goal_review,
+    llm_status,
     manpower_words,
     pace,
     person_requests,
@@ -120,6 +121,10 @@ QUIET_HINT = (" If the person asks you to be quiet or to stop talking, set quiet
 QUICK_QUIET_FIELD = ", \"quiet_days\": <0-60, only if they asked for quiet or lifted it>"
 QUICK_QUIET = " In your JSON answer that is the quiet_days field; leave it out otherwise."
 
+#: The same swallowed failure this many times and the responder warns once and only counts it
+#: from then on, in FAILURES_FILE in its run folder (#1199).
+REPEAT_WARN = 3
+FAILURES_FILE = "failures.json"
 #: A chat answer is due in this many seconds (the person is waiting). Past it the quick session
 #: answers (QUICK_DEADLINE_S). Nothing is sent while the model drafts: the typing indicator is
 #: what a person sees from another player who is typing (#338).
@@ -256,6 +261,18 @@ PROBE_OPS_FILE = "probe-ops.jsonl"
 FRONT_PROBE_FILE = "front-intent-probe.jsonl"
 FRONT_PROBE_OUT = "front-intent-probe.out.jsonl"
 FRONT_PROBE_SEEN = "front-intent-probe.seen"
+#: The rig's way to give this country any one order without a model (#1222): one JSON object a line,
+#: ``{"id": ..., "order": {"name": ..., "arguments": {...}}}``, delivered as the LLM's own order is
+#: (the desk's route for a decision kind, else the delivery's), its answer a row of
+#: ORDER_PROBE_OUT. Read only with ORDER_PROBE_ENV=1, which only a rig run sets; how far it was
+#: read is kept in ORDER_PROBE_SEEN.
+ORDER_PROBE_ENV = "HOI4_RIG_ORDERS"
+ORDER_PROBE_FILE = "order-probe.jsonl"
+ORDER_PROBE_OUT = "order-probe.out.jsonl"
+ORDER_PROBE_SEEN = "order-probe.seen"
+#: The orders the decision desk's own routes carry (decisions.py's table): name -> kind.
+DESK_ORDERS = {"pick_focus": "focus", "answer_events": "events", "diplomacy_steer": "diplomacy",
+               "production_target": "production", "prefer_prototype_option": "prototypes"}
 #: The only ops a probe may ask for: they change nothing in the game.
 PROBE_OPS = ("echo", "noop")
 #: What the chat is, as a fact (#467: no persona, no tone; it was VOICE, #333/#338). Whether it
@@ -348,7 +365,7 @@ def _pass_parts(sight) -> str:
     if not parts:
         return ""
     bits = []
-    taken = getattr(watch, "last_turn", None)
+    taken = getattr(watch, "pass_turn", None)   # this pass's own turn (not the watch's last ask)
     if taken is not None:
         bits.append(f"turn {taken.waited:.1f} s ({taken.how})")
     built = getattr(sight, "save_parts", None) or {}
@@ -763,6 +780,7 @@ class Responder:
         self.sight, self.news = sight, news
         playset_text.use(self._playset())
         self.delivery = delivery or baked.Delivery(self.tag, run_dir=self.run_dir)
+        self.delivery.game_log_of = self._game_log  # a refused press names its clause (#1296)
         self.typing = typing or Typing()
         self.feed = feed or AlertFeed()
         self.factions = factions or Factions()
@@ -793,6 +811,8 @@ class Responder:
         self.feedback: list[str] = []
         #: What the plan job did last, for the next chat prompt (never sent to anyone: #338).
         self.plan_news: list[str] = []
+        #: #1223: lines of the waiting launch orders' thread, for the next tick's news.
+        self._late_news: list[str] = []
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
         self._chat_fails = 0
         self._chat_retry_at = float("-inf")
@@ -1047,6 +1067,130 @@ class Responder:
             self.urgent_session = factory(urgent_lane.ROLE, self._write_system(urgent_lane.ROLE),
                                           self.tree_dir, tools.PLAN_SCHEMA, configs[urgent_lane.ROLE])
             self.urgent = urgent_lane.Lane(self, self.urgent_session, self.urgent_host, urgent_hold)
+        self._wire_llm_health()
+
+    # --- is the LLM online (#1271) -------------------------------------------------------------
+
+    def _wire_llm_health(self) -> None:
+        """Every model call of this country goes through llm_status.Health: while the LLM is
+        offline (a usage limit, a failed login, an outage) the call is not made, except a probe
+        now and then, the person is told once, and the game is held when the harness may pause."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        self.llm_health = llm_status.Health(
+            self.tag, self.run_dir.parent, tags=[self.tag, *self.llm_tags], push=self._llm_notice,
+            mark=self.mark, log=self._log, pausing=base is not None, on_change=self._llm_changed)
+        self._llm_hold = None
+        self._llm_probe: threading.Thread | None = None
+        for name in ("chat_session", "plan_session", "speak_session", "quick_session",
+                     "review_session", "fact_guard_session", "urgent_session"):
+            session = getattr(self, name, None)
+            if session is not None:
+                self._gate_session(session)
+
+    def _gate_session(self, session) -> None:
+        ask = session.ask
+        health = self.llm_health
+
+        def gated(*args, **kwargs):
+            why = health.gate()
+            if why is not None:
+                from .agent.llm.claude_session import Reply
+
+                return Reply(is_error=True, error=why)
+            reply = ask(*args, **kwargs)
+            health.result(reply)
+            return reply
+
+        session.ask = gated
+
+    def _llm_notice(self, text: str, state: str) -> None:
+        self.feed.push("", "info", text, severity="urgent" if state == "offline" else "info",
+                       date=self._date(), audience="person", key=f"llm-{state}")
+
+    def _llm_changed(self, state: str, row: dict) -> None:
+        """Hold the game while offline, when the harness may pause it (its own hold, kept as
+        long as the outage should last: the plan hold's watchdog would let it go in 15 min);
+        let it go when the LLM answers again. A person can unpause it all the same."""
+        base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
+        if state == "offline" and base is not None and self._llm_hold is None \
+                and not llm_status.unpaused(self.llm_health.folder):
+            try:
+                from . import clock as game_clock
+
+                hold = game_clock.ClockHold(base.clock, f"{self.tag.lower()}-llm-offline",
+                                            base.folder, max_s=self.llm_health.hold_s(),
+                                            log=self._log, mark=self.mark)
+                if hold.begin(f"the LLM is offline: {row.get('kind')}"):
+                    self._llm_hold = hold
+            except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+                self._log(f"responder {self.tag}: LLM offline hold: {type(exc).__name__}: {exc}")
+        elif state == "online" and self._llm_hold is not None:
+            hold, self._llm_hold = self._llm_hold, None
+            try:
+                hold.end()
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    #: Seconds between two looks at the clock while this country's offline hold stands.
+    LLM_HOLD_LOOK_S = 15.0
+
+    def _llm_hold_tick(self) -> bool:
+        """While the offline hold stands: a game seen running means a person unpaused it (no
+        hold lets it run while one is in its ``think`` phase, except a hold delivering orders or
+        a live look, which are left alone). Then every country's offline hold is given up, with
+        no command to the game and the record of our pause cleared, and none is taken again in
+        this outage: the LLM coming back must not resume a game the person paused, and one
+        country's hold must not keep a game paused that the person runs. True: given up."""
+        hold = getattr(self, "_llm_hold", None)
+        if hold is None or self._mono() - getattr(self, "_llm_hold_looked", float("-inf")) \
+                < self.LLM_HOLD_LOOK_S:
+            return False
+        self._llm_hold_looked = self._mono()
+        from . import clock as game_clock
+
+        try:
+            if not hold._file().exists():
+                # another country gave every offline hold up: let ours go, the record is not ours
+                self._llm_hold = None
+                hold.abandon(clear=False)
+                return True
+            others = game_clock.live_holds(hold.folder, skip=hold._file())
+            if any(o.get("phase") in ("apply", "peek") for o in others):
+                return False
+            if hold.clock.state().paused:
+                return False
+        except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
+            self._log(f"responder {self.tag}: LLM offline hold look: {type(exc).__name__}: {exc}")
+            return False
+        llm_status.mark_unpaused(self.llm_health.folder)
+        for path in hold.folder.glob("*-llm-offline.hold"):
+            path.unlink(missing_ok=True)
+        self._llm_hold = None
+        hold.abandon()
+        self._log(f"responder {self.tag}: the game runs while the LLM is offline (a person "
+                  "unpaused it): every offline hold is given up for this outage")
+        self.mark("llm_hold_given_up")
+        return True
+
+    def _llm_probe_tick(self) -> threading.Thread | None:
+        """While offline, one small call when a probe is due, on a side thread: a held game makes
+        no news, so no turn would ever find out that the LLM is back."""
+        health = getattr(self, "llm_health", None)
+        if health is None or not health.probe_due() or getattr(self, "quick_session", None) is None:
+            return None
+        if self._llm_probe is not None and self._llm_probe.is_alive():
+            return None
+
+        def run() -> None:
+            try:
+                self.quick_session.ask("Reply with the word OK.", deadline_s=60.0)
+            except Exception as exc:  # noqa: BLE001 - a probe is a note
+                self._log(f"responder {self.tag}: LLM probe: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"llm-probe-{self.tag}")
+        self._llm_probe = thread
+        thread.start()
+        return thread
 
     # --- the system prompts ------------------------------------------------------------------
 
@@ -1243,6 +1387,9 @@ class Responder:
         self.live_rules = live_rules.LiveRules(
             self.tag, self.run_dir, fire=self._fire_rule, probe=self._probe_cond,
             plan_off=self._plan_off, items=items, log=self._log)
+        from . import picks
+
+        self.live_rules.seat_free = lambda slot, tag=self.tag: picks.seat_free(tag, slot)
         self.delivery.listeners.append(self._on_live_result)
         self.delivery.probe_listeners.append(self._on_probe)
         if self.perception is not None:
@@ -1273,6 +1420,42 @@ class Responder:
 
     def _plan_off(self, rid: str):
         return self.delivery.probe("plan_off", {"rule": rid}, f"plan_off|{rid}", rid)
+
+    def ask_picks_full(self) -> bool:
+        """#1211: the pick probe prints changes only, so ask for one full set once the live
+        channel is attached (this responder's picture starts empty) and after each reload it sees
+        (the game's changes are then counted from the save's states), and after a run the reader
+        rejected for a lost line. True when queued."""
+        if not self.live:
+            return False
+        requester = self.__dict__.setdefault("_picks_full", None)
+        if requester is None:
+            from .picks import FullRequester
+
+            requester = self._picks_full = FullRequester()
+        try:
+            from . import surface_page
+
+            rewinds = int(getattr(surface_page.state_for(self.tag), "rewinds", 0) or 0)
+        except Exception:  # noqa: BLE001 - no surface layer: the attachment alone
+            rewinds = 0
+        try:
+            from .picks import probe_for
+
+            gaps = int(getattr(probe_for(self.tag), "gaps", 0) or 0)
+        except Exception:  # noqa: BLE001 - no reader yet: no gap
+            gaps = 0
+        try:
+            queued = requester.tick(self.delivery, rewinds, gaps)
+        except Exception as exc:  # noqa: BLE001 - a request never stops the tick
+            self._log(f"responder {self.tag}: picks full set request: {type(exc).__name__}: {exc}")
+            return False
+        if queued:
+            try:
+                self.mark("picks_full_asked", rewinds=rewinds, gaps=gaps)
+            except AttributeError:      # a responder built without its timeline (tests)
+                pass
+        return queued
 
     def ask_owner_sweep(self) -> bool:
         """#1169: ask the game for one owner sweep per session (owner_sweep.py): once the live
@@ -1503,8 +1686,24 @@ class Responder:
         rule (the planning turn reads it); an order refused twice in a row for the same reason is
         held (out of the rule and the live copy, no longer posted) and the model is told. Returns
         the orders still to be tried."""
+        from .picks import seat_of
+
         retry = []
         for order in orders:
+            slot = seat_of(why) if order.get("name") == "hire_advisor" else None
+            if slot:
+                # #1261: a full slot is not a reason that two tries settle. The rule waits for a
+                # seat (live_rules.wait_seat) and the model hears once who holds the slot.
+                waits = f"waits for a free seat in {slot}, not sent until one frees up"
+                plan_readback.note_refused(rule, order, why, date, waits=waits)
+                live_rules = getattr(self, "live_rules", None)
+                if live_rules is not None:
+                    live_rules.wait_seat(str(rid), slot)
+                args = ", ".join(f"{k}={v}" for k, v in (order.get("arguments") or {}).items())
+                facts.append(f"rule {rid}: {order.get('name')}({args}) was refused: {why}; it "
+                             f"{waits}, or until you change the rule")
+                retry.append(order)
+                continue
             if plan_readback.note_refused(rule, order, why, date):
                 live_rules = getattr(self, "live_rules", None)
                 if live_rules is not None:
@@ -1710,14 +1909,9 @@ class Responder:
             return date, watch_mod.log_hour(log)
         return date, watch_mod.game_hour(date)
 
-    def front_probe(self) -> list[dict]:
-        """New rows of FRONT_PROBE_FILE, each given to the front desk as one ``front_intent``
-        call; the answers, appended to FRONT_PROBE_OUT. Nothing without the desk. A row that is
-        not a front intent call is answered as refused, never run as anything else."""
-        fronts = getattr(self, "fronts", None)
-        if fronts is None:
-            return []
-        path, seen = self.run_dir / FRONT_PROBE_FILE, self.run_dir / FRONT_PROBE_SEEN
+    def _probe_rows(self, name: str, mark: str) -> list:
+        """The rows added to a probe file since ``mark``: each line's JSON (None when it is not)."""
+        path, seen = self.run_dir / name, self.run_dir / mark
         try:
             offset = int(seen.read_text(encoding="utf-8").strip() or 0)
         except (OSError, ValueError):
@@ -1735,14 +1929,61 @@ class Responder:
             return []
         # the mark first: a crash mid-call must not state the same intent again at the restart
         seen.write_text(str(offset + end + 1), encoding="utf-8")
-        answers = []
+        rows = []
         for line in data[:end].decode("utf-8", "replace").splitlines():
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
+                rows.append(json.loads(line))
             except ValueError:
-                row = None
+                rows.append(None)
+        return rows
+
+    def order_probe(self) -> threading.Thread | None:
+        """New rows of ORDER_PROBE_FILE, given in order on one side thread (a command route may
+        wait for a save). While one batch runs, later rows wait in the file."""
+        if os.environ.get(ORDER_PROBE_ENV) != "1":
+            return None
+        last = getattr(self, "_order_probe_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        rows = self._probe_rows(ORDER_PROBE_FILE, ORDER_PROBE_SEEN)
+        if not rows:
+            return None
+        self._order_probe_thread = threading.Thread(
+            target=lambda: [self._probe_order(row) for row in rows], daemon=True,
+            name=f"order-probe-{self.tag}")
+        self._order_probe_thread.start()
+        return self._order_probe_thread
+
+    def _probe_order(self, row) -> None:
+        order = row.get("order") if isinstance(row, dict) else None
+        answer = {"id": row.get("id") if isinstance(row, dict) else None, "tag": self.tag,
+                  "order": order, "ok": False, "date": self._now_date()}
+        if not isinstance(order, dict) or not order.get("name"):
+            answer["text"] = "not an order row"
+        else:
+            route = (getattr(self, "desk_routes", None) or {}).get(DESK_ORDERS.get(order["name"]))
+            try:
+                got = route(order) if route is not None else self.delivery.deliver(order)
+                answer.update(ok=bool(got.ok), channel=got.channel, guard=bool(got.guard),
+                              pending=bool(got.pending), text=got.text)
+            except Exception as exc:  # noqa: BLE001 - the answer says what failed
+                answer["text"] = f"{type(exc).__name__}: {exc}"
+        self._log(f"responder {self.tag}: order probe {answer['id']}: "
+                  f"{'ok' if answer['ok'] else 'not ok'}: {answer['text']}")
+        with (self.run_dir / ORDER_PROBE_OUT).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(answer, sort_keys=True, default=str) + "\n")
+
+    def front_probe(self) -> list[dict]:
+        """New rows of FRONT_PROBE_FILE, each given to the front desk as one ``front_intent``
+        call; the answers, appended to FRONT_PROBE_OUT. Nothing without the desk. A row that is
+        not a front intent call is answered as refused, never run as anything else."""
+        fronts = getattr(self, "fronts", None)
+        if fronts is None:
+            return []
+        answers = []
+        for row in self._probe_rows(FRONT_PROBE_FILE, FRONT_PROBE_SEEN):
             args = row.get("front_intent") if isinstance(row, dict) else None
             if not isinstance(args, dict):
                 ok, text = False, "not a front_intent row"
@@ -1837,6 +2078,157 @@ class Responder:
         thread.start()
         return thread
 
+    def ai_filter_tick(self) -> threading.Thread | None:
+        """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
+        holds), on a side thread (the post waits for its ack). The DLL gives the units back to the
+        game's AI by itself when renewals stop."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        if route is None:
+            return None
+        last = getattr(self, "_ai_filter_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                said = route.keep_filter()
+                if said:
+                    self._log(f"responder {self.tag}: {said}")
+            except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
+                self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"aifilter-{self.tag}")
+        self._ai_filter_thread = thread
+        thread.start()
+        return thread
+
+    def request_tick(self) -> threading.Thread | None:
+        """#1294, #1329: take in the requests held for this country, on a side thread (an answer
+        waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
+        from . import deskcmd
+
+        route = deskcmd.REQUEST_HOLDS.get(self.tag.upper())
+        if route is None:
+            return None
+        last = getattr(self, "_request_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                today = str(self._now_date() or self._date() or "")
+                for news in route.watch(today):
+                    self._log(f"responder {self.tag}: {news.text}")
+                    if news.wake:
+                        self.fast_wake([alerts_mod.Alert("person_request", alerts_mod.URGENT if news.urgent
+                                                         else alerts_mod.WAKE, self.tag,
+                                                         news.text, today, news.key)])
+                    else:
+                        self._late_news.append(news.text)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"requests-{self.tag}")
+        self._request_thread = thread
+        thread.start()
+        return thread
+
+    def project_hold_tick(self) -> threading.Thread | None:
+        """#1293: while the LLM changes a special project facility, keep the game's AI off it, on a
+        side thread; what ended or started wakes the LLM."""
+        from . import projectcmd
+
+        route = projectcmd.ROUTES.get(self.tag.upper())
+        if route is None or not (route.changes or route.held):
+            return None
+        last = getattr(self, "_project_hold_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                for said in route.keep_hold(self._date()):
+                    self._log(f"responder {self.tag}: {said}")
+                    self.queue_plan(GAME_NEWS + said)
+            except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
+                self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"projecthold-{self.tag}")
+        self._project_hold_thread = thread
+        thread.start()
+        return thread
+
+    def template_tick(self) -> threading.Thread | None:
+        """#1233: collect what a division template's price still wants, and look at a newer save for
+        the templates ordered, on a side thread (a save may have to be asked for)."""
+        from . import templatecmd
+
+        if templatecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_template_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                templatecmd.tick(self.tag)
+            except Exception as exc:  # noqa: BLE001 - the tick must never kill its thread
+                self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"templates-{self.tag}")
+        self._template_thread = thread
+        thread.start()
+        return thread
+
+    def trade_tick(self) -> threading.Thread | None:
+        """#1244: the purchases ordered against a newer save, on a side thread. One the game cut is
+        told with the next news."""
+        from . import tradecmd
+
+        if tradecmd.ROUTES.get(self.tag.upper()) is None:
+            return None
+        last = getattr(self, "_trade_thread", None)
+        if last is not None and last.is_alive():
+            return last
+
+        def run() -> None:
+            try:
+                self._late_news.extend(tradecmd.tick(self.tag))
+            except Exception as exc:  # noqa: BLE001 - tried again at the next save
+                self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"trade-{self.tag}")
+        self._trade_thread = thread
+        thread.start()
+        return thread
+
+    def waiting_tick(self) -> threading.Thread | None:
+        """#1223: launch orders that needed a save, once one has been read, on a side thread (they
+        may go out live). What came of them is told with the next news."""
+        from . import plan_waiting
+
+        last = getattr(self, "_waiting_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        if self.run_dir is None or not (Path(self.run_dir) / plan_waiting.FILE).exists():
+            return None
+
+        def run() -> None:
+            try:
+                for line in plan_waiting.settle(self):
+                    self._log(f"responder {self.tag}: {line}")
+                    self._late_news.append(line)
+            except Exception as exc:  # noqa: BLE001 - tried again at the next tick
+                self._log(f"responder {self.tag}: launch orders that wait for a save: "
+                          f"{type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"waiting-{self.tag}")
+        self._waiting_thread = thread
+        thread.start()
+        return thread
+
     # --- the watch list (#496) ------------------------------------------------------------------
 
     def watch_tick(self, wait: bool = False) -> threading.Thread | None:
@@ -1913,17 +2305,44 @@ class Responder:
         if fresh is None or fresh.effective == "off" or (not demand and fresh.effective != "weekly"):
             return False
         try:
-            from .fresh_save import file_date
-
             now = self._now_date() or self._date() or ""
             if not demand:
                 if not now or now[:10] == getattr(self, "_fresh_day", ""):
                     return False                     # weekly: looked at once a game day
                 self._fresh_day = now[:10]
-            return fresh.maybe(file_date(self._save()), now, demand=demand)
+            # the newest save in the saves folder, whatever wrote it (#1199: this called a
+            # LiveLink method the Responder does not have, and failed every time)
+            return fresh.maybe(fresh.newest_date(), now, demand=demand)
         except Exception as exc:  # noqa: BLE001 - a save not asked for leaves the old one
-            self._log(f"responder {self.tag}: fresh save: {type(exc).__name__}: {exc}")
+            self._swallowed("fresh save", exc)
             return False
+
+    def _swallowed(self, where: str, exc: BaseException) -> None:
+        """Log an exception a helper swallows. The same one (where, type, text) is logged its first
+        ``REPEAT_WARN - 1`` times, then one WARNING says it keeps failing and it is only counted:
+        in ``failures.json`` in the run folder, which runhealth reports (#1199: one failed 636
+        times in V1-B and nobody saw it)."""
+        text = f"{where}: {type(exc).__name__}: {exc}"
+        counts = self.__dict__.setdefault("_failures", {})
+        row = counts.setdefault(text, {"where": where, "error": f"{type(exc).__name__}: {exc}",
+                                       "count": 0, "first": time.time()})
+        row["count"] += 1
+        row["last"] = time.time()
+        row["date"] = getattr(self, "_log_date_seen", None) or self._date()
+        if row["count"] < REPEAT_WARN:
+            self._log(f"responder {self.tag}: {text}")
+        elif row["count"] == REPEAT_WARN:
+            self._log(f"responder {self.tag}: WARNING: {text} has now failed {REPEAT_WARN} times "
+                      f"the same way; it is not logged again, only counted in failures.json "
+                      f"(scripts/runhealth.py shows it)")
+        try:
+            path = Path(self.run_dir) / FAILURES_FILE
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(sorted(counts.values(), key=lambda r: -r["count"]), indent=1),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+        except (OSError, TypeError, AttributeError):
+            pass
 
     def _order_date(self) -> str | None:
         """The game date an order went live (#516): the log's newest stamp, else the tick's."""
@@ -4592,6 +5011,11 @@ class Responder:
             self._watch_screens_said = screens
             self._log(f"responder {self.tag}: world tree: the save's usual screens rendered by the "
                       f"watch in {screens:.1f} s ({len(getattr(watch, 'prewarmed', ()) or ())} screens)")
+        caught = getattr(self.sight, "caught_up", None)
+        if isinstance(caught, str) and caught != getattr(self, "_catch_up_said", None):
+            # #1173: a read made outside the save turns (baked.GameSight._read_newer)
+            self._catch_up_said = caught
+            self._log(f"responder {self.tag}: world tree: {caught}")
         errors = [getattr(self.sight, "tree_error", None), getattr(tree, "error", None)]
         for label, name in (("save watch", "error"), ("save listener", "listener_error")):
             found = getattr(watch, name, None)
@@ -4787,6 +5211,8 @@ class Responder:
         out: dict = {"chat": None, "woke": [], "speak": None}
         self._tick_thread = threading.current_thread()
         self.kick.clear()
+        self._llm_hold_tick()
+        self._llm_probe_tick()
         if self.clock_sweep is not None and time.monotonic() - self._hold_swept >= 30.0:
             # a pause whose holder died (a responder killed mid-decision) is lifted here (#481)
             self._hold_swept = time.monotonic()
@@ -4812,6 +5238,9 @@ class Responder:
             news += (read_dated() if read_dated is not None
                      else [(self._date(), n) for n in self.news.read()])
             lines = list(getattr(self.news, "lines", []) or [])
+            from .mb_ops import dropped_notes
+
+            news += [(self._date(), text) for text in dropped_notes(lines, self.tag)]    # #1206
             if self.news.month and self.news.month != self.month:
                 self.month = self.news.month
                 label = f"{self.month[0]}-{self.month[1]:02d}"
@@ -4823,8 +5252,11 @@ class Responder:
                             self._rebuilt_at[role] = self.clock()
                     except Exception:  # noqa: BLE001
                         pass
+        while self._late_news:
+            news.append((self._date(), self._late_news.pop(0)))
         self.probe_after_reload()
         self.ask_owner_sweep()
+        self.ask_picks_full()
         # Every chat line is stamped with the game date at sending, the person's too (#338).
         self._write_game_date(self._date())
         self.warm()
@@ -4841,6 +5273,9 @@ class Responder:
         self._tree_health()
         found += self.line_alerts(lines)
         self._fresh(demand=False)                                      # #1082: weekly
+        numbers = getattr(self, "country_numbers", None)
+        if numbers is not None:
+            numbers.tick()                                             # #1206: a launch's first save
         with self._wake_lock:
             woke = self.debounce.wake(found, alerts_mod.WAKE)
             self._hold_back([a for a in found if a.severity >= alerts_mod.WAKE
@@ -4868,6 +5303,10 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - a rig file must never stop the tick
             self._log(f"responder {self.tag}: front intent probe: {type(exc).__name__}: {exc}")
         try:
+            self.order_probe()
+        except Exception as exc:  # noqa: BLE001 - as above
+            self._log(f"responder {self.tag}: order probe: {type(exc).__name__}: {exc}")
+        try:
             self.watch_tick()
         except Exception as exc:  # noqa: BLE001 - the watch list must never stop the tick
             self._log(f"responder {self.tag}: watch: {type(exc).__name__}: {exc}")
@@ -4883,6 +5322,27 @@ class Responder:
             self.raid_hold_tick()
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+        try:
+            self.ai_filter_tick()
+        except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
+            self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
+            self.request_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the person's requests
+            self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
+        try:
+            self.project_hold_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the project hold
+            self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
+        try:
+            self.template_tick()
+        except Exception as exc:  # noqa: BLE001 - the templates must never stop the tick
+            self._log(f"responder {self.tag}: division templates: {type(exc).__name__}: {exc}")
+        try:
+            self.trade_tick()
+        except Exception as exc:  # noqa: BLE001 - the purchases must never stop the tick
+            self._log(f"responder {self.tag}: trade: {type(exc).__name__}: {exc}")
+        self.waiting_tick()
         if woke:
             for a in woke:
                 self._push(f"{self.tag}: {a.text}", a.kind,
@@ -5086,6 +5546,18 @@ class Responder:
         except (AttributeError, TypeError, OSError):
             return True
 
+    def _release_ai_filter(self) -> None:
+        """#1275: the fleets and wings go back to the game's AI when this responder stops."""
+        from . import deskcmd
+
+        route = deskcmd.AI_FILTERS.get(self.tag.upper())
+        try:
+            said = route.release_filter() if route is not None else ""
+        except Exception as exc:  # noqa: BLE001 - the lease lets go all the same
+            said = f"AI filter not released: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"responder {self.tag}: {said}")
+
     def close(self) -> None:
         self._stopping.set()
         self._chat_kick.set()
@@ -5100,6 +5572,7 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
+        self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
         # The commit thread is read under its lock: _queue_commit assigns it and starts it under

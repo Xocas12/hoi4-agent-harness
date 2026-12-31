@@ -14,6 +14,16 @@ about to read a save takes the turn, reads, and gives it back. While it is anoth
 in its save watch's thread, where nothing else of the responder waits for it: the tick, the
 chat and the looks go on with the picture held.
 
+A holder that gives the turn back clears its line before it lets the lock go, and nothing else
+clears it. So a line still there under a free lock is a turn that was never given back: its
+process was killed, or ended some other way inside its pass. The take that finds one is a
+takeover and says so (#1272). What the system answers when it is asked about that process only
+picks the words: ``its process is gone`` when it says so, ``the turn was not given back`` when
+the process's number still answers. It answers for a process that is dead and not collected
+yet, and for a number that is another process's by now, so a take that took a yes for a
+hand-over called a kill "after FRA". Nothing but those words depends on which it was: a
+responder reads the save itself in either case, and takes nothing over from the one before.
+
 The turn is a courtesy between processes that would all read anyway, so every wait ends:
 
 * the holder's process is gone: the system has let its lock go, and a waiter has the turn at
@@ -80,8 +90,10 @@ class Taken:
     held: bool = False
     #: Seconds from the ask to its answer.
     waited: float = 0.0
-    #: In a few words, for the log: ``free``, ``after FRA``, ``took over from FRA (its process
-    #: is gone)``, ``went ahead: FRA still held the turn after 60 s``, ``off``.
+    #: In a few words, for the log: ``free``; ``after FRA`` (FRA gave the turn back); ``took
+    #: over from FRA (its process is gone)`` and ``took over from FRA (the turn was not given
+    #: back)`` (FRA's line was still on the turn); ``went ahead: FRA still held the turn after
+    #: 60 s``; ``off``.
     how: str = "free"
     #: A word of this take's own: ``give`` lets go only of the take it is given.
     mine: str = ""
@@ -122,6 +134,30 @@ def holder(path: Path) -> Holder | None:
         os.close(fd)
 
 
+def whose(path: Path, *, alive: Callable[[int], bool] | None = None) -> str:
+    """Whose turn the file at ``path`` says it is now, in a word or two for a line of the log:
+    ``nobody's``, ``its own`` (this process's), ``FRA's``. It is read without the lock, so it
+    is what the line says and no more. But a line whose process is gone is nobody's turn (it
+    was never given back, and the next take says so), and this says whose line that is rather
+    than call the turn that country's (#1272)."""
+    now = holder(path)
+    if now is None:
+        return "nobody's"
+    if now.pid == os.getpid():
+        return "its own"
+    if alive is None:
+        from .clock import _pid_alive
+
+        alive = _pid_alive
+    try:
+        runs = bool(alive(now.pid))
+    except Exception:  # noqa: BLE001 - not known: the line stands
+        runs = True
+    if not runs:
+        return f"nobody's ({now.tag}'s process is gone and its line is still there)"
+    return f"{now.tag}'s"
+
+
 class Turn:
     """The save turn of one responder: ``take()`` before a save pass, ``give()`` after it.
     One thread uses it (the save watch's). Neither call raises."""
@@ -138,6 +174,11 @@ class Turn:
         self.pid = os.getpid() if pid is None else int(pid)
         #: The last answer ``take`` gave.
         self.last: Taken | None = None
+        #: Whether ``take`` is waiting behind another holder right now: it has looked, the turn
+        #: was not free, and it has read whose line was on it. (It was set before that read
+        #: once. A holder that gave the turn back in between was "another country" to the
+        #: waiter, which a test that had waited for this flag did not expect: #1268.)
+        self.waiting = False
         self._fd: int | None = None             # the handle the lock is on, while the turn is held
         self._mine = ""
 
@@ -156,6 +197,16 @@ class Turn:
 
         return _pid_alive(pid)
 
+    def _gone(self, left: Holder) -> bool:
+        """Whether the system says the process of a line left on the turn is gone. Its own
+        number is not asked about, and a question that breaks is not a yes."""
+        if left.pid == self.pid:
+            return False
+        try:
+            return not self._runs(left.pid)
+        except Exception:  # noqa: BLE001 - the turn is held by now: the words are all this picks
+            return False
+
     # -- taking and giving -----------------------------------------------------------------------
 
     def take(self, stop=None) -> Taken:
@@ -169,6 +220,8 @@ class Turn:
         except Exception as exc:  # noqa: BLE001 - without a turn the save is read as it always was
             out = Taken(False, self._clock() - began, f"no turn ({type(exc).__name__}: {exc})"[:200])
             self._say(out.how)
+        finally:
+            self.waiting = False
         self.last = out
         return out
 
@@ -190,11 +243,17 @@ class Turn:
                     except OSError:
                         pass                    # held all the same; the waiters' lines name nobody
                     self._fd, fd = fd, None
-                    if left is not None and left.pid != self.pid and not self._runs(left.pid):
-                        how = f"took over from {left.tag} (its process is gone)"
+                    if left is not None:
+                        # A give clears the line before it unlocks and a killed process cannot,
+                        # so the line itself says the turn was never given back. Whether its
+                        # process still runs only picks the words: the system says yes for one
+                        # that is dead and not collected yet, and for a number that is another
+                        # process's by now, and neither of those handed the turn over.
+                        how = (f"took over from {left.tag} "
+                               + ("(its process is gone)" if self._gone(left)
+                                  else "(the turn was not given back)"))
                         self._say(f"{how}; waited {waited:.1f} s")
                     else:
-                        behind = behind or (left.tag if left is not None else "")
                         how = (f"after {behind}" if behind else "free" if not looks
                                else "after another country")
                     return Taken(True, waited, how, self._mine)
@@ -202,6 +261,7 @@ class Turn:
                 now = _read(fd)
                 if now is not None:
                     behind = now.tag
+                self.waiting = True             # it has looked, and read whose line is on the turn
                 waited = self._clock() - began
                 if now is not None and now == seen and time.time() - now.since > self.hold_s:
                     # the same holder at two looks, and for too long: nobody waits for it
@@ -240,9 +300,10 @@ class Turn:
         if fd is None:
             return True
         try:
-            _write(fd, "")                      # nobody's now: the next one is not "after" a stale line
-        except OSError:
-            pass
+            _write(fd, "")                      # nobody's now: the mark of a turn that was given back
+        except OSError as exc:
+            # the next holder finds the line and calls its take a takeover: this log says why
+            self._say(f"its line could not be cleared as it gave the turn back ({type(exc).__name__})")
         try:
             _unlock(fd)
         except OSError:
