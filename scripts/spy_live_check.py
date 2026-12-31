@@ -3,7 +3,8 @@
 by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
-        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 [--plan kx|spymaster]
+        --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
+        [--plan kx|spymaster|handover] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -13,7 +14,8 @@ start, at the end and at each failure. Run again with the same ``--out`` it goes
 passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
 
 Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER),
-``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA). Rig only.
+``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA),
+``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused). Rig only.
 """
 
 from __future__ import annotations
@@ -379,12 +381,57 @@ def kx(s: Session) -> None:
     s.step("hold_released", g, handed_back(s, g, 350, 5))
 
 
-PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster}
+def ask_for_seat(s: Session, tag: str, days: int):
+    """The seat asked of the ally who holds it. Passes on the answer: the seat is ours and paid for.
+    A no has not been seen in a save before, so both sides' diplomacy is kept at every look, and
+    the step does not pass on it."""
+    def run():
+        s.save()
+        was = s.side(tag).w
+
+        def diplomacy(name: str) -> None:
+            for one in (tag, was.spy_master):
+                (s.out / "steps" / f"handover-{name}-{one}.txt").write_text(
+                    s.raw(one, "diplomacy") + "\n" + s.raw(one, "incoming_diplomatic_action"),
+                    encoding="utf-8")
+
+        def answered() -> bool:
+            diplomacy(s.date)
+            return s.side(tag).w.spy_master == tag
+        diplomacy("before")
+        ok, text = s.order(tag, "run_agency", action="ask_for_spy_master")
+        diplomacy("asked")
+        if not ok and "sent, not confirmed" not in text:
+            return False, text
+        s.wait(days, answered)
+        now = s.side(tag).w
+        return now.spy_master == tag and was.initiative - now.initiative > 0.5, (
+            f"{text} | seat: {now.spy_master}, initiative {was.initiative:g} -> {now.initiative:g}, "
+            f"request listed in the save: {now.seat_asked}")
+    return run
+
+
+def handover(s: Session) -> None:
+    """V1B_1942-01-12.hoi4: GER has held the Axis seat since 1941.2.27 and ITA can pay for it (9
+    different upgrades, 4.5 initiative). USA, in ENG's faction, has 0.05 initiative."""
+    s.tags = {"ITA"}
+
+    def refused():
+        was = s.side("USA").w.spy_master
+        ok, text = s.order("USA", "run_agency", action="ask_for_spy_master")
+        return not ok and "refused" in text and "initiative" in text and was == "ENG", text
+    s.step("handover_refused", "USA", refused)
+
+    s.step("handover_answered", "ITA", ask_for_seat(s, "ITA", 30))
+
+
+PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover}
 
 
 def run(s: Session, plan) -> int:
     try:
-        plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"}}[plan.__name__]
+        plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
+                     "handover": {"ITA"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
@@ -444,7 +491,7 @@ def main(argv: list[str]) -> int:
         with log.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     routes = {t: spycmd.SpyRoute(t, lambda order, rule=None: None, lambda: channel, autosave, indexes,
-                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SWE", "USA")}
+                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SWE", "USA", "ITA")}
 
     def hold(tag: str, seconds: int):
         return channel.post_wait(cmdchannel.hold(spycmd.WHAT, indexes()[tag], seconds,

@@ -1063,6 +1063,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")
+    from . import plan_waiting
+
+    if not getattr(args, "restarted", False):       # the game reads this plan: what it lacks (#1223)
+        plan_waiting.write(run_dir, compiled.waiting)
+    for entry in plan_waiting.read(run_dir):
+        print(f"not in the launch plan: {plan_waiting.words(entry)}: it needs a save, and none has been "
+              "read yet. Once one is read it goes to the running game, or the LLM is told that it was "
+              "dropped")
     if plan.get("summary"):
         print(f"plan: {plan['summary']}")
     if not args.chat:
@@ -2011,7 +2019,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "research-unproven": ("research", True), "intelligence": ("intelligence", False),
              "intelligence-unproven": ("intelligence", True), "air": ("air", False),
              "air-unproven": ("air", True), "navy": ("navy", False),
-             "navy-unproven": ("navy", True)}
+             "navy-unproven": ("navy", True), "templates": ("templates", False),
+             "templates-unproven": ("templates", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -2020,7 +2029,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research", "intelligence", "air", "navy")
+                         "raids", "research", "intelligence", "air", "navy", "templates")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2116,6 +2125,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             for name in deskcmd.RAID_ORDERS:
                 command_routes[name] = route
             projects_raids.ROUTED.add(tag.upper())
+            projects_raids.ODDS[tag.upper()] = route.odds          # #1247
+            projects_raids.REACH[tag.upper()] = route.reach        # #1256
             if unproven["raids"]:
                 # #1120: the LLM runs this country's raids, so the game's raid AI is held for it
                 # (static until a rig run proves it; only with raids-unproven, as the layouts)
@@ -2147,6 +2158,24 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_research is not offered until it is, or until --command-route names "
                 "research-unproven")
         built = [k for k in built if k != "research"]      # not a desk kind: no desk route
+    if "templates" in built:
+        from . import live_routes, templatecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = templatecmd.TemplateRoute(tag, link.channel, autosave, indexes, index,
+                                          templatecmd.charger(delivery, tag), run_dir,
+                                          unproven=unproven["templates"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[templatecmd.ORDER] = route
+            templatecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([templatecmd.ORDER])
+            say("decisions: set_template goes through the command route (the division designer's own "
+                "command, at the designer's full price)")
+        else:
+            say("decisions: templates have a command route, but its layouts are not confirmed: "
+                "set_template is not offered until they are, or until --command-route names "
+                "templates-unproven")
+        built = [k for k in built if k != "templates"]     # not a desk kind: no desk route
     if "intelligence" in built:
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
                             unproven["intelligence"], say)
@@ -2225,6 +2254,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
     live_routes.carry_by_command(spycmd.ORDERS)
+    live_routes.open_values("run_agency", "action", route.master_orders())
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "

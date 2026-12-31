@@ -371,7 +371,7 @@ def test_edit_template_refuses_what_a_player_cannot_do(world, args, why):
 
 
 def test_edit_template_needs_a_save(world):
-    with pytest.raises(baked.PlanError, match="wait for an autosave"):
+    with pytest.raises(baked.PlanError, match="none has been read yet"):
         compile_order(world, "edit_template", {"template": "Infanteri", "add_support": ["engineer"]})
 
 

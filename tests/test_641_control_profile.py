@@ -123,10 +123,11 @@ def test_641b_standard_is_what_play_ai_did_before():
     # (#1023, raids=command) start_special_project (#1020, projects=command),
     # answer_request (#1028, diplomacy=command), set_research (#1089, research=command), the
     # intelligence commands (#1075, intelligence=command) and the air and navy orders (#1084)
+    # and set_template (#1233, templates=command)
     command_only = {"plan_raid", "launch_raid", "cancel_raid", "set_raid_risk",
                     "set_raid_auto_launch", "start_special_project",
                     "answer_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"],
-                    "wing_order", "fleet_order"}
+                    "wing_order", "fleet_order", "set_template"}
     assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}
 
 
