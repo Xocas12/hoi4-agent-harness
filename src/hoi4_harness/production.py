@@ -451,7 +451,8 @@ def _building(args, index, provincial_ok: bool):
     info = known.get(ident)
     if info is not None and info.provincial and not provincial_ok:
         raise hooks.OrderError(f"{ident} is a province building: a country-wide count of it has no "
-                               "strategy; use construction_level_target with a province")
+                               "strategy; queue it with queue_province_building (a province), as "
+                               "the screen does")
     return ident, info
 
 

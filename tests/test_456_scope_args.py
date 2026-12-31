@@ -311,6 +311,10 @@ def test_456_op_14_keeps_a_marker_the_body_already_has():
 # --- the real playset (install-gated) -----------------------------------------------------------
 
 
+#: The states the per-state form is built for here (#1356: all of them is over MAX_LEAVES).
+PER_ID_STATES = tuple(range(1, 401))
+
+
 @pytest.fixture(scope="module", params=[("GER", "POL"), ("SOV", "GER")], ids=["GER", "SOV"])
 def ger_both(request):
     if not INSTALL.exists():
@@ -329,7 +333,11 @@ def ger_both(request):
                                                  first=[person])
             ops = [op for op in mb_ops.all_ops(mb_ops.baked_body_fn(channel)) if op.op in ALL_OPS]
             grids: dict = {}
-            text = mb_ops.dispatch_text(tag, ops, mb_ops.with_op_tables(tables, ops),
+            # #1356: one leaf per state and building is over MAX_LEAVES since queue_construction
+            # takes every building of the screen, so the per-state form is walked for part of the
+            # states (the scope form covers all of them in one leaf per building)
+            states = None if scope else PER_ID_STATES
+            text = mb_ops.dispatch_text(tag, ops, mb_ops.with_op_tables(tables, ops), states=states,
                                         domains={"province": domains["province"]}, subs={}, grids=grids)
             out[scope] = (ops, tables, text, grids)
         out["tag"] = tag
