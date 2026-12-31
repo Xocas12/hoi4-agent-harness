@@ -38,6 +38,8 @@ class Shape:
     select: str = ""
     resistance: bool = False
     tokens: tuple[str, ...] = ()
+    #: tokens that hide it: what it would earn is held already (``visible``'s ``NOT``)
+    unless: tuple[str, ...] = ()
     risk: float | None = None
     bonus: float | None = None
 
@@ -96,8 +98,10 @@ def _shapes(index) -> dict[str, Shape]:
                     select = "strategic_region" if kind and kind.group(1) == "strategic_region" \
                         else "state"
                 tokens = " ".join(_blocks(body, "required_tokens")).split()
+                unless = [t for v in _blocks(body, "visible") for n in _blocks(v, "NOT")
+                          for t in re.findall(r"\btoken\s*=\s*(\w+)", n)]
                 out[ident] = Shape(select, any(re.search(r"has_resistance\s*=\s*yes", s)
-                                               for s in states), tuple(tokens),
+                                               for s in states), tuple(tokens), tuple(unless),
                                    _number(body, "risk_chance"), _number(body, "outcome_extra_chance"))
     return out
 
@@ -161,7 +165,22 @@ def _province(state: int, target: str, shape: Shape, w: World, index) -> int:
     provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
     if not provinces:
         raise Refused(f"the map does not say which provinces state {state} has")
-    return provinces[0]
+    # #1326: the operation keeps the province and reads nothing from it but its state (0x14a5aa0,
+    # 0x14a87f0), so any of them aims it. This is the one the game's AI names: 19 of its 22 in our
+    # saves are their state's most valuable.
+    theirs = [p for p in provinces if w.held_provinces.get(p, w.owners.get(state, holder))
+              == target] or provinces
+    return max(theirs, key=lambda p: (w.points.get(p, 0.0), -p))
+
+
+def _unmanned(w: World, target: str) -> str:
+    """Why a network that stands counts for nothing: the game takes the strongest part an operative
+    of ours is in (0x1268c40), and its screen says there is none on it (0xad31e8)."""
+    states = w.networks.get(target)
+    if not states or w.strength.get(target):
+        return ""
+    return (f": no operative is on your network there, which stands at {max(states.values()):g} and "
+            "falls; send one with build_intel_network")
 
 
 def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
@@ -182,7 +201,7 @@ def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
     need, have = op.network_strength or 0, w.strength.get(target, 0.0)
     if have < need:
         raise Refused(f"you do not have the required network strength of {need} in {target} "
-                      f"(you have {have:g})")
+                      f"(you have {have:g}{_unmanned(w, target)})")
     crew = op.operatives or 0
     if len(w.operatives) + 1 < crew:                    # 0xad3a88: the roster plus one
         raise Refused(f"it takes {crew} operatives and you have {len(w.operatives)}")
@@ -191,6 +210,9 @@ def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
     if missing:
         raise Refused(f"it needs {', '.join(missing)} in {target}, which an earlier operation "
                       "there gives")
+    had = [t for t in shape.unless if t in b.tokens.get(target, ())]
+    if had:
+        raise Refused(f"you have {', '.join(had)} in {target} already, which is what it gives")
     values = {"target": number(target), "operation": kind,
               "auto_commence": int(bool(args.get("auto_launch"))),
               "repeat": int(bool(args.get("repeat")))}
@@ -240,7 +262,7 @@ def lacks(op: Op, w: World, index) -> str:
     known = E.catalog(index).operations.get(op.kind) if index is not None else None
     need, have = (known.network_strength or 0) if known else 0, w.strength.get(op.target, 0.0)
     if have < need:
-        out.append(f"network strength {have:g} of {need}")
+        out.append(f"network strength {have:g} of {need}{_unmanned(w, op.target)}")
     return "; ".join(out)
 
 
@@ -252,6 +274,57 @@ def launch(args: dict, w: World, b: Board, index) -> Op:
     if missing:
         raise Refused(f"operation {op.id} is not ready yet to be launched: {missing}")
     return op
+
+
+CHANGES = ("move", "auto_launch", "repeat")
+
+
+def change(args: dict, w: World, b: Board, index) -> tuple[Op, str, dict]:
+    """``change_operation`` (#1288): ``(the operation, command, values)``. The command that moves
+    one does not look at the province, so the state is checked here as for a new operation."""
+    what = str(args.get("change") or "")
+    if what not in CHANGES:
+        raise Refused(f"change is one of {', '.join(CHANGES)}, not {what!r}")
+    op = mine(args, b)
+    if op.started and what != "repeat":
+        raise Refused(f"operation {op.id} has started already: "
+                      + ("its target stands" if what == "move" else "there is nothing to launch"))
+    if what == "move":
+        shape = shapes(index).get(op.kind, Shape())
+        if not shape.select:
+            raise Refused(f"{op.kind} aims at the whole country: it has no target state to change")
+        state = int(E._f(args.get("state")))
+        province = _province(state, op.target, shape, w, index)
+        if state in states_of(op, index):
+            raise Refused(f"operation {op.id} aims at state {state} already")
+        return op, "CSetOperationTargetCommand", {"province": province}
+    if not isinstance(args.get("on"), bool):
+        raise Refused(f"{what} needs on: true or false")
+    on = args["on"]
+    if on == (op.auto if what == "auto_launch" else op.repeat):
+        raise Refused(f"operation {op.id} has {what} {'on' if on else 'off'} already")
+    return op, ("CSetOperationAutoCommenceCommand" if what == "auto_launch"
+                else "CSetOperationAutoRepeatCommand"), {"on": int(on)}
+
+
+def states_of(op: Op, index) -> list[int]:
+    """The state or states an operation's target province is in."""
+    mine_ = {str(p) for p in op.provinces}
+    return [int(s) for s, info in (getattr(index, "states", None) or {}).items()
+            if mine_ and str(s).isdigit() and mine_ & {str(p) for p in getattr(info, "provinces", ())}]
+
+
+def changed(args: dict, op: Op, now: Op | None, index) -> tuple[bool, str]:
+    """Whether the save after a change shows it, and what it shows."""
+    if now is None:
+        return False, f"{op.id} is no longer among your operations"
+    what = str(args.get("change"))
+    if what == "move":
+        at = states_of(now, index)
+        return int(E._f(args.get("state"))) in at, (
+            f"{now.id} {now.text}, aimed at state {', '.join(map(str, at)) or 'unknown'}")
+    on = now.auto if what == "auto_launch" else now.repeat
+    return on == args.get("on"), f"{now.id} {now.text}, {what} {'on' if on else 'off'}"
 
 
 def cancel(args: dict, b: Board) -> Op:

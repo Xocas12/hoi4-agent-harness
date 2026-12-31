@@ -224,6 +224,39 @@
           "class": "COfferAirBaseAccessAction",
           "ctor_rva": "0x1b38880",
           "size": 120
+        },
+        "transfer_cryptology": {
+          "class": "CTransferHeadOfCryptologyAction",
+          "ctor_rva": "0x11894d0",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x292d set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
+        "transfer_counter_intelligence": {
+          "class": "CTransferHeadOfCounterIntelAction",
+          "ctor_rva": "0x1189400",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x292c set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
+        "transfer_operations": {
+          "class": "CTransferHeadOfOperationsAction",
+          "ctor_rva": "0x11895a0",
+          "size": 120,
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Built by the spy master request's constructor (0x1189670) with its own id 0x2930 set inside, so it takes the usual arguments. The sender must be able to take the post (0x1063fb0)."
+        },
+        "transfert_spymaster": {
+          "class": "CTransferSpyMasterAction",
+          "ctor_rva": "0x1189670",
+          "size": 120,
+          "id": "0x165",
+          "order": "run_agency",
+          "status": "static",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1246). The Become Spy Master button (0x1ab3b80) opens the diplomacy screen with this request when the seat has an owner. The constructor takes a fifth argument, the action's id; the game's AI passes 0x165 (0x1382398), which the constructor turns into the class's own, 0x4ac5. The sender must be able to take the seat (0x1063fb0); one faction initiative is paid when it is accepted (0x1197090)."
         }
       },
       "args": [
@@ -1134,7 +1167,295 @@
       "needs": "class_tests",
       "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
       "status": "static",
-      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The UI builds it with the constructor 0x1f74140 and r9b=1 at 0x1c3cc48 and 0x1cbfbc0, then posts it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The scientist picker builds it with the constructor 0x1f74140 and r9b=1 at 0x1cbfbc0 and the game's AI at 0x1c3cc48; both post it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+    },
+    "CRecruitScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75050",
+      "ctor_rva": "0x1f74480",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "scientist_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the character handle of an entry of the country's recruit pool (characters.recruit_scientist, type 73)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the recruiting country's tag index"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "recruits a scientist from the country's pool at the screen's price in political power",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75050 allocates 0x38; validity 0x1f75b00 asks for a country and a valid scientist handle, and reads the price for its tooltip only; Execute 0x1f75410 takes the character out of the pool (0x117b200) and subtracts the price (0x1177fb0: RECRUIT_SCIENTIST_COST by the number of scientists available) without asking whether the country can pay, so projectcmd refuses that from the save. Not posted in the rig yet."
+    },
+    "CUnattachScientistCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f751d0",
+      "ctor_rva": "0x1f74870",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "scientist_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "program_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the facility's program handle (type 83)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "takes a scientist out of a special project facility, at once when it is idle, in DAYS_TO_REMOVE_SCIENTIST days when a project runs",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f751d0 allocates 0x38; tokens 0x4005 -> +0x28 (scientist), 0x4008 -> +0x30 (program); validity 0x1f75f80. The scientist picker posts it at 0x1cbfb6b before it attaches another lead. Not posted in the rig yet."
+    },
+    "CAddFactionProgramCommand": {
+      "class": "NFactions::CAddFactionProgramCommand",
+      "mode": "factory",
+      "factory_rva": "0x1c3f720",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "country",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the tag index of the country that pays the faction initiative: the facility's owner"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "puts a special project facility into its faction's joint research, for faction initiative",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f720 allocates 0x38, vtable 0x2acf620; validity 0x1c41ca0: '#~ invalid program', '#~ the program owner is not a faction member', '#~ not enough faction initiative' (ASSIGN_FACILITY_TO_FACTION_INITIATIVE_COST); Execute 0x1c3ff10. Not checked by the command, only by the screen (0x1cbaf80): MAX_PROJECT_COUNT, so joint_research checks it from the save. Not posted in the rig yet."
+    },
+    "CRemoveFactionProgramCommand": {
+      "class": "NFactions::CRemoveFactionProgramCommand",
+      "mode": "factory",
+      "factory_rva": "0x1c3fad0",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "takes a facility out of its faction's joint research; the supporting scientists there go home",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3fad0 allocates 0x30, vtable 0x2acf6e8; validity 0x1c43310 (valid program, owner in a faction); Execute 0x1c40760 calls 0x1a2f0c0 on the faction's programs, which first takes every supporting scientist out (0x14e7b00). No country field: joint_research checks that the facility is the posting country's. Not posted in the rig yet."
+    },
+    "CFactionAttachScientistCommand": {
+      "class": "NFactions::CFactionAttachScientistCommand",
+      "mode": "factory",
+      "factory_rva": "0x1c3f910",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "scientist_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "lends a scientist to a facility the faction shares, for political power",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f910 allocates 0x38, vtable 0x2acf7b0; validity 0x1c42760: valid program, valid scientist, the scientist's country in a faction, enough political power (FACTION_ASSIGN_SCIENTIST_COST); Execute 0x1c403d0 calls 0x14e7d10(program, scientist, 0) and pays. Checked by the screen only (0x1508f00: SPECIAL_PROJECT_CANNOT_ASSIGN_SCIENTIST_DISMANTLED, _OWN_FACILITY, _ALREADY_HAS_ONE and the cap AMOUNT_OF_SUPPORTIVE_SCIENTISTS; 0x1508390: already a support elsewhere), so joint_research checks those from the save. The AI posts the same class at 0x13b0c85. Not posted in the rig yet."
+    },
+    "CFactionUnattachScientistCommand": {
+      "class": "NFactions::CFactionUnattachScientistCommand",
+      "mode": "factory",
+      "factory_rva": "0x1c3f9d0",
+      "size": 56,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "scientist_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the scientist's character handle (type 73 in 1.20.2.1)"
+        },
+        {
+          "name": "scientist_id",
+          "offset": "0x2c",
+          "width": 4
+        },
+        {
+          "name": "program_type",
+          "offset": "0x30",
+          "width": 4,
+          "note": "the facility's program handle {type, id}: the save's program id={ id type } (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x34",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "calls a supporting scientist home from a facility the faction shares",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f9d0 allocates 0x38, vtable 0x2acf878; validity 0x1c42cf0 (the two handles only); Execute 0x1c40530 calls 0x14e7dd0(program, scientist). The screen's unassign posts it at 0x1f98308 and its picker at 0x1cc039f. No country field: joint_research checks that the scientist is the posting country's. Not posted in the rig yet."
+    },
+    "CStopProjectCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f75170",
+      "ctor_rva": "0x1f747a0",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "project_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the project's handle in the country's project_pool (type 86)"
+        },
+        {
+          "name": "project_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "cancels a running special project: DEFAULT_STOP_PROJECT_DAYS days until the facility is free",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75170 allocates 0x30; Execute calls 0x10712d0(project, 0), which does nothing for a completed project or one that waits for a reward (state 3) and else sets state 2 (stopping); 0x1070240 ends it and gives the points back only when no iteration was finished. The projects screen posts it at 0x1f7176b, the game's AI never does. Not posted in the rig yet."
+    },
+    "CDismantleFacilityCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74f80",
+      "ctor_rva": "0x1f742c0",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "starts dismantling a special project facility (DISMANTLE_FACILITY_DAYS)",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. Not posted in the rig yet."
+    },
+    "CAbortDismantleFacilityCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1f74eb0",
+      "ctor_rva": "0x1f74070",
+      "size": 48,
+      "posted_by": [
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "program_type",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the facility's program handle (type 83 in 1.20.2.1)"
+        },
+        {
+          "name": "program_id",
+          "offset": "0x2c",
+          "width": 4
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "stops the dismantling of a special project facility",
+      "status": "static",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. Not posted in the rig yet."
     },
     "CStartProjectCommand": {
       "mode": "factory",
@@ -1785,6 +2106,117 @@
       "effect": "as read from the executable, not posted: sets whether an operation is prepared again when done",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1073). Validity check 0x1ac64c0, execute 0x1ac3210."
+    },
+    "CSetOperationTargetCommand": {
+      "mode": "factory",
+      "factory_rva": "0xfb3af0",
+      "size": 56,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of its owner"
+        },
+        {
+          "name": "operation_type",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "an operation instance handle {type, id} (the save: operations running operation_x={ id={ id type } })"
+        },
+        {
+          "name": "operation_id",
+          "offset": "0x30",
+          "width": 4
+        },
+        {
+          "name": "province",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the new target province's id, a plain number"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: moves an operation that has not started to another target province of the same country",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1288). Validity check 0x1ac68d0 (0x1ac6630), execute 0x1ac3250. The check: a valid tag; invalid operation instance; operation already started. It does not look at the province: the harness checks the state before posting."
+    },
+    "NFactions::CUpdateIntelligenceAdvisorSlotCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1c3fd90",
+      "size": 64,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country that takes the post"
+        },
+        {
+          "name": "post",
+          "offset": "0x38",
+          "width": 4,
+          "note": "0 spy master, 1 cryptology, 2 counter-intelligence, 3 operations (the save: faction upgrades slots)"
+        }
+      ],
+      "objects": [
+        {
+          "name": "advisor",
+          "offset": "0x30",
+          "kind": "advisor",
+          "optional": true,
+          "slot": "political_advisor",
+          "country_field": "0x28",
+          "symbol_rva": "0x246f60",
+          "country_rva": "0xc0b430",
+          "politics_getter": "0x718370",
+          "politics_offset": "0xff0",
+          "list_getter": "0x247ee0",
+          "list_offset": "0x40",
+          "idea_getter": "0x12be30",
+          "idea_offset": "0x10",
+          "slot_getter": "0x1008d20",
+          "slot_offset": "0x80",
+          "check_rva": "0x1178040",
+          "asked_by": "0x1cc3550",
+          "politics_of": "0x736110",
+          "status": "static",
+          "note": "#1300, read from hoi4.exe 1.20.2.1, not posted: the advisor to put in a post we hold, found among the country's own as the Read slot (0x1c45730) finds it, by its idea and the slot political_advisor, but refused when two match; then the question the pick list asks (0x1cc3550): 0x1178040(politics, advisor, 0, 1, 0), which says no to one that is hired, is in a post, repeats a hired one's trait, or whose own conditions do not hold. The command's own check does not look at the advisor. Absent: the post is taken without one"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: takes a free intelligence post of the country's faction for one faction initiative",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Validity check 0x1c44130, execute 0x1c41040. The check: a country; its faction; a valid post; a post another country holds is refused (tried using command to take over instead of diplomatic actions); one that is not ours needs faction initiative. The factory leaves the advisor (+0x30) null, as the faction screen's own button does (0x1ca2d10). Posted for a post already held it would take its advisor out, so the harness refuses that."
+    },
+    "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1c3fb30",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country that holds the post"
+        },
+        {
+          "name": "post",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "0 spy master, 1 cryptology, 2 counter-intelligence, 3 operations"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: takes the advisor out of one of the faction's intelligence posts; the holder keeps the post",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1300). Validity check 0x1c434a0: a country, its faction, a valid post; it does not ask whose post it is, so the harness does. The factory's default post is 2."
     },
     "CSetCountryOperationsPriorityCommand": {
       "mode": "factory",
@@ -2845,6 +3277,197 @@
       "needs": "class_tests",
       "domain": "air",
       "evidence": "Write 0x19df230: air_wings (0x2fb5) handles at +0x28, reinforcement_setting (0x4bd7) +0x40. Read from the executable (Write slot tokens, factory size); not posted. Factory mode writes the fields a received command carries. (#1094)"
+    },
+    "CCreateDivisionTemplateCommand": {
+      "mode": "template",
+      "edit": false,
+      "ctor_rva": "0x1c34f50",
+      "size": 656,
+      "vtable_rva": "0x2a33c78",
+      "data_vtable_rva": "0x29d8930",
+      "unit_table_rva": "0x33ede58",
+      "functions": {
+        "copy": {
+          "rva": "0x13935c0",
+          "sig": "48895c241848894c"
+        },
+        "new": {
+          "rva": "0xbec420",
+          "sig": "48895c241048896c"
+        },
+        "set_line": {
+          "rva": "0xbfc330",
+          "sig": "48895c2408574883"
+        },
+        "set_support": {
+          "rva": "0xbfc530",
+          "sig": "48895c2408574883"
+        },
+        "set_regimental": {
+          "rva": "0xbfd280",
+          "sig": "48895c2408574883"
+        },
+        "recompute": {
+          "rva": "0xbfb320",
+          "sig": "48895c241048896c"
+        },
+        "modifiable": {
+          "rva": "0xbf9590",
+          "sig": "40534883ec20488b"
+        },
+        "unit_find": {
+          "rva": "0xb1ad00",
+          "sig": "48895c2410574883"
+        },
+        "symbol": {
+          "rva": "0x246f60",
+          "sig": "48895c240848896c"
+        },
+        "assign": {
+          "rva": "0x12b670",
+          "sig": "48895c241048896c"
+        },
+        "cost": {
+          "rva": "0x1734e80",
+          "sig": "48895c2410488974"
+        },
+        "ai_cost": {
+          "rva": "0x1733450",
+          "sig": "48895c2408488974"
+        },
+        "country": {
+          "rva": "0xc0b990",
+          "sig": "48895c2410574883"
+        },
+        "experience": {
+          "rva": "0xc0bb40",
+          "sig": "4883ec28e847feff"
+        },
+        "ctor": {
+          "rva": "0x1c34f50",
+          "sig": "48895c2410488974"
+        }
+      },
+      "effect": "as read from the executable, not posted: adds a division template to a country, as the division designer's save button does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1233). The designer's save button (0x17372e0) builds this command from the design on its screen: ctor(obj, design, price, &tag, template), the design a CDivisionTemplateData (vtable 0x29d8930, 0x248 bytes) copied by 0x13935c0 from the template it started from. The DLL makes the design the same way, with the game's own cell setters (0xbfc330 the regiments, 0xbfc530 the support companies, 0xbfd280 the regimental support) and recompute (0xbfb320). The price is 0x1734e80(out, base, design, &tag); for a country the game's AI runs, 0x1733450 multiplies it by NAI.DIVISION_TEMPLATE_XP_COST_FACTOR, which is what the command charges. The designer asks 0xbf9590 whether a template may be changed (locked, or with a division cap: no); the command's own check does not, so the DLL asks it. Vtable 0x2a33c78, constructor 0x1c34f50."
+    },
+    "CUpdateDivisionTemplateCommand": {
+      "mode": "template",
+      "edit": true,
+      "ctor_rva": "0x1c353e0",
+      "size": 648,
+      "vtable_rva": "0x2a33bb0",
+      "data_vtable_rva": "0x29d8930",
+      "unit_table_rva": "0x33ede58",
+      "functions": {
+        "copy": {
+          "rva": "0x13935c0",
+          "sig": "48895c241848894c"
+        },
+        "new": {
+          "rva": "0xbec420",
+          "sig": "48895c241048896c"
+        },
+        "set_line": {
+          "rva": "0xbfc330",
+          "sig": "48895c2408574883"
+        },
+        "set_support": {
+          "rva": "0xbfc530",
+          "sig": "48895c2408574883"
+        },
+        "set_regimental": {
+          "rva": "0xbfd280",
+          "sig": "48895c2408574883"
+        },
+        "recompute": {
+          "rva": "0xbfb320",
+          "sig": "48895c241048896c"
+        },
+        "modifiable": {
+          "rva": "0xbf9590",
+          "sig": "40534883ec20488b"
+        },
+        "unit_find": {
+          "rva": "0xb1ad00",
+          "sig": "48895c2410574883"
+        },
+        "symbol": {
+          "rva": "0x246f60",
+          "sig": "48895c240848896c"
+        },
+        "assign": {
+          "rva": "0x12b670",
+          "sig": "48895c241048896c"
+        },
+        "cost": {
+          "rva": "0x1734e80",
+          "sig": "48895c2410488974"
+        },
+        "ai_cost": {
+          "rva": "0x1733450",
+          "sig": "48895c2408488974"
+        },
+        "country": {
+          "rva": "0xc0b990",
+          "sig": "48895c2410574883"
+        },
+        "experience": {
+          "rva": "0xc0bb40",
+          "sig": "4883ec28e847feff"
+        },
+        "ctor": {
+          "rva": "0x1c353e0",
+          "sig": "48895c2410488974"
+        }
+      },
+      "effect": "as read from the executable, not posted: changes a division template in place, as the division designer's save button does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1233). The designer's save button (0x17372e0) builds this command from the design on its screen: ctor(obj, design, price, &tag, template), the design a CDivisionTemplateData (vtable 0x29d8930, 0x248 bytes) copied by 0x13935c0 from the template it started from. The DLL makes the design the same way, with the game's own cell setters (0xbfc330 the regiments, 0xbfc530 the support companies, 0xbfd280 the regimental support) and recompute (0xbfb320). The price is 0x1734e80(out, base, design, &tag); for a country the game's AI runs, 0x1733450 multiplies it by NAI.DIVISION_TEMPLATE_XP_COST_FACTOR, which is what the command charges. The designer asks 0xbf9590 whether a template may be changed (locked, or with a division cap: no); the command's own check does not, so the DLL asks it. Vtable 0x2a33bb0, constructor 0x1c353e0."
+    },
+    "CCreateTradeCommand": {
+      "mode": "factory",
+      "factory_rva": "0x16e26f0",
+      "size": 64,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "buyer",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the importing country"
+        },
+        {
+          "name": "seller",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "the tag index of the exporting country"
+        },
+        {
+          "name": "amount",
+          "offset": "0x38",
+          "width": 4,
+          "default": 0,
+          "note": "the units the deal is to have, not a difference: 0 ends a running deal"
+        }
+      ],
+      "objects": [
+        {
+          "name": "resource",
+          "offset": "0x30",
+          "kind": "found",
+          "getter_rva": "0x1f1ae0",
+          "find_rva": "0xb17d00",
+          "symbol_rva": "0x246f60",
+          "real_offset": "0x10",
+          "note": "the resource object, found as the Read slot finds it: the database (0x1f1ae0), then find(db, symbol) (0xb17d00), which answers an object whose byte +0x10 is 0 for a name it does not have"
+        }
+      ],
+      "effect": "as read from the executable, not posted: makes, changes or ends an import of one resource from one country, as the trade screen's button does",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1244). Vtable 0x2a6c508, factory 0x16e26f0, constructor with arguments 0x16e2000 (object, &buyer, &seller, resource, amount). Validity 0x16e2d40 asks only that both countries exist and the resource is real: every other check of the trade screen (0x1d532f0: war, embargo either way, route, exports, influence, Automatic Importing; 0x1d4eb60: free civilian factories) is the window's, so the harness makes them before it posts. Execute 0x16e29f0 calls 0xd19050(exporter, importer, resource, amount): a running deal with 0 is removed, a running deal with another amount is changed and keeps its date, no deal is made new. The game's AI reviews every running import of a country no human plays (0x139ab50, from the interior minister's 0x139e690) and posts this command to cut or end one."
     }
   },
   "ai_modules": {
@@ -2917,6 +3540,223 @@
       "status": "confirmed",
       "effect": "holds the raid AI of one country: it no longer cancels, launches or plans that country's raids, nor spends its command power on raids of its own",
       "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1120). 0x11536ab is `call 0x1b0f360` with rcx = the minister + 0x6d0, the raid AI. 0x1b0f360 runs once a day per country (the hour staggered by the tag) and calls 0x1b0f010, which walks the country's raids: cancels a phase 1-3 raid scored <= 0 by 0x1b0dfd0 (ai_will_do), cancels raids put on the make-room list by 0x1b0fc00 (every RAIDS_CREATE_FREQUENCY_DAYS when command power is short, RAIDS_SCORE_DIFF_TO_CANCEL), launches a PREPARED raid whose success chance reaches the type's threshold (CExecuteRaidCommand at 0x1b0f1d9) and cancels one left PREPARED past RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE; 0x1b0c8c0 plans the AI's own raids. The raid AI keeps its country's tag at +8 (read as a tag index, as 0xc0c530 does in single player). RAIDS_CANCEL_AFTER_DAYS_LAUNCHABLE (0x33f0c6c) is read only by the define loader and 0x1b0f148, so a held country's prepared raid does not expire. Confirmed in the rig on 2026-12-30 (V1 raid pass, livechecks/A1): callhold acks posted=1 patched=1 with skipped rising 0 -> 10 -> 704 while GER's raid 491 went PREPARING -> PREPARED and was neither launched nor cancelled by the AI; after the lease ended the DLL logged 'the raid AI call is the game's own again (every hold lapsed)', and ITA's unheld raid 489 was cancelled by its own AI as before."
+    },
+    "scientists": {
+      "site_rva": "0x1c3234d",
+      "target_rva": "0x1c3cae0",
+      "target_sig": "48895c2418555657",
+      "tag_offset": "0x0",
+      "caller": "0x1c32340, the projects part of a country's AI (from 0x139ec24)",
+      "status": "static",
+      "effect": "holds the scientist work of one country's AI: it no longer recruits scientists, nor takes them out of or puts them in facilities",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1c3234d is `call 0x1c3cae0` with rcx = the country's project AI, whose first field is the country's tag index. 0x1c3cae0 removes a lead that lacks the facility's skill, attaches the best free scientist to a facility with none (CAttachScientistCommand built at 0x1c3cc48) and recruits. Its commands go through the session post 0x22ce230, so the AI filter of #1275 does not see them."
+    },
+    "project_start": {
+      "site_rva": "0x1f73acc",
+      "target_rva": "0x1f73ca0",
+      "target_sig": "48895c2408555657",
+      "tag_offset": "0x0",
+      "caller": "0x1f73a50, the AI's walk over a country's facilities",
+      "status": "static",
+      "effect": "holds the start of special projects by one country's AI; the walk goes on, so prototype rewards are still picked (0x1f73abf)",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched."
+    }
+  },
+  "queries": {
+    "raid_odds": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "success_rva": "0x162e670",
+      "success_sig": "40534883ec204883",
+      "disaster_rva": "0x162e1c0",
+      "disaster_sig": "48895c241048896c",
+      "critical_rva": "0x162ce70",
+      "critical_sig": "40534883ec204883",
+      "risk_rva": "0x1631100",
+      "risk_sig": "85d2743183ea0174",
+      "handle_type": 84,
+      "type_offset": "0x98",
+      "factors_offset": "0x9a8",
+      "risk_offset": "0x40",
+      "phase_offset": "0x38",
+      "scale": 100000,
+      "status": "static",
+      "effect": "reads one raid's odds with the game's own functions; posts nothing and writes nothing",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1247). The outcome roll 0x1076220 (called at 0x26fa58) takes the success factors F = 0x162e670(type + 0x9a8, out, raid), the risk dial's modifier R = 0x1631100(out, [raid + 0x40]) (RAID_LOW/MEDIUM/HIGH_RISK_SETTING_SUCCESS_MODIFIER), the disaster share D = 0x162e1c0 (reads the risk at [raid + 0x40] for RAID_*_RISK_SETTING_DISASTER_MODIFIER) and the critical share C = 0x162ce70; success S = clamp(F + R, 0, 1 - D); a roll under S * C is CRITICAL_SUCCESS (outcome 4), under S SUCCESS (3), under S + D FAILURE (1), else LIMITED_SUCCESS (2). 1.0 is 100000 (0x186a0). The raid's type is at [raid + 0x98] (0xaf2530 reads ai_min_success_chance from it), its phase at +0x38 (0x1079db3). 0x580e30 is the command checks' is-a-raid test (CExecuteRaidCommand 0x1bcf520) and 0x228e830 resolves the handle (Execute 0x1bce04a). The raid AI launches on F alone against ai_min_success_chance (0x1b0f11e-0x1b0f13a); the screen's figure has not been compared with a reading yet."
+    },
+    "raid_reach": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "path_rva": "0x1635450",
+      "path_sig": "48895c2408488974",
+      "range_rva": "0x150a2d0",
+      "range_sig": "4c894c2420535741",
+      "country_rva": "0xc0b990",
+      "country_sig": "48895c2410574883",
+      "handle_type": 84,
+      "source_offset": "0xd8",
+      "target_offset": "0xa0",
+      "unit_offset": "0xc8",
+      "type_offset": "0x98",
+      "max_flag_offset": "0xbc0",
+      "max_value_offset": "0xbb8",
+      "owner_offset": "0x58",
+      "owner_tag_offset": "0x8",
+      "pathfinder_sources": [
+        "naval_base",
+        "building"
+      ],
+      "scale": 100000,
+      "status": "static",
+      "effect": "reads whether one raid or one plan is in reach with the game's own functions; posts nothing and writes nothing",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1256). The reach test 0x1635340(source, country, type, unit, target) is: if [type + 0xbc8] (unlimited_ai_range) and 0x749210(country), in reach; else len = 0x1635450(source, out, target), out of reach when not valid; out of reach when [type + 0xbc0] (max_distance set) and len > [type + 0xbb8]; then 0x150a6d0 -> 0x150a2d0(unit, out, country, type): out of reach when its range is valid and below len. The harness applies the last three steps and never the first (an LLM country is an AI one to the engine). Callers: the daily raid update 0x1079606 (cancels with raid_canceled_cannot_reach_source, source = raid + 0xd8, unit = raid + 0xc8, target = raid + 0xa0, type = [raid + 0x98], country = 0xc0b990(&[[raid + 0x58] + 8])), the create eligibility check 0x158c03a and the raid AI 0x1b0ebf0. 0x1635450 switches on the source kind ([source]): 0 air base, 1 rocket site, 3 carrier, 4 submarine take 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres (+0xb0) with the map's horizontal wrap, a pure read; 2 naval base and 5 building call the engine's pathfinder (0xefdb70, 0xefdbb0 on [global + 0x3f0]), which this query does not call. 0x150a2d0 reads the air wing's equipment range (0xfe86a0) or, for an army or fleet, a range from the country's units, times 1 + [type + 0xbb0] (range_factor). Both numbers carry the same scale (x 100000 / 300000)."
+    }
+  },
+  "ai_filter": {
+    "status": "static",
+    "post_site_rva": "0x2b6cd1",
+    "post_site_sig": "ff504884c0",
+    "caller": "0x2b6be0, the AI's post (\"AI tried to post an invalid command: %s\"): `call [rax+0x48]` with rcx = the command, edx = 0; on false it logs that line, frees the command and returns 0",
+    "effect": "the game's AI cannot order the task forces, fleets and wings the LLM holds; every other call of a listed class's check passes through",
+    "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1275). Every naval and air AI post site traced (0x1f565e0, 0x1b02360, 0x1b03b70, 0x135b6c0, 0x1363a70, 0x1f55dd0) calls 0x2b6be0; none of the ten callers checked tests its return. Each class's slot 9 is its own check (first bytes below); units: an array of {type, id} handles at `units` (data +0, count +0xc), or one handle there. CNavyDetachShipsAndMergeCommand names the task force the ships join, not the one they leave.",
+    "classes": {
+      "CNavalMissionSetTypeCommand": {
+        "vtable_rva": "0x2a37630",
+        "check_rva": "0x13f7030",
+        "check_sig": "48895c240848896c",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CNavalMissionAddRegionCommand": {
+        "vtable_rva": "0x2a377c0",
+        "check_rva": "0x13f66e0",
+        "check_sig": "48895c2408574883",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CNavalMissionRemoveRegionCommand": {
+        "vtable_rva": "0x2a37888",
+        "check_rva": "0x13f6cd0",
+        "check_sig": "48895c241048896c",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CNavalMissionSetRegionsCommand": {
+        "vtable_rva": "0x2a376f8",
+        "check_rva": "0x13f6ec0",
+        "check_sig": "48895c2408574883",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CSetNavyEngagementCommand": {
+        "vtable_rva": "0x2a3ab30",
+        "check_rva": "0x11f7050",
+        "check_sig": "837934000f95c0c3",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CNavyRepairModeCommand": {
+        "vtable_rva": "0x2a37180",
+        "check_rva": "0x13f74e0",
+        "check_sig": "8379340074228079",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CSetFleetHomeBaseCommand": {
+        "vtable_rva": "0x2a37f90",
+        "check_rva": "0x13f7f80",
+        "check_sig": "40534883ec308379",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CNavalMissionMoveCommand": {
+        "vtable_rva": "0x2a37950",
+        "check_rva": "0x13f6960",
+        "check_sig": "40535641564883ec",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CMergeNaviesCommand": {
+        "vtable_rva": "0x2a3acc0",
+        "check_rva": "0x1408800",
+        "check_sig": "48895c241048896c",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CNavyDetachShipsAndMergeCommand": {
+        "vtable_rva": "0x2a37310",
+        "check_rva": "0x13f72c0",
+        "check_sig": "48895c240848896c",
+        "units": "one",
+        "units_offset": "0x40"
+      },
+      "CStratAirSetMissionCommand": {
+        "vtable_rva": "0x2aa4010",
+        "check_rva": "0x19dcd40",
+        "check_sig": "48895c241048896c",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CStratAirEnableMissionCommand": {
+        "vtable_rva": "0x2aa3f48",
+        "check_rva": "0x19dc950",
+        "check_sig": "48895c241048896c",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CStratAirTransferCommand": {
+        "vtable_rva": "0x2aa40d8",
+        "check_rva": "0x19dced0",
+        "check_sig": "48895c2408488974",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CStratAirCancelTransferCommand": {
+        "vtable_rva": "0x2aa41a0",
+        "check_rva": "0x19dc880",
+        "check_sig": "40534883ec20488d",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CStratAirDayNightCommand": {
+        "vtable_rva": "0x2aa4588",
+        "check_rva": "0x19dc8e0",
+        "check_sig": "4883ec284883c128",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CStratAirChangeAggressivnessCommand": {
+        "vtable_rva": "0x2aa4650",
+        "check_rva": "0x19dc8e0",
+        "check_sig": "4883ec284883c128",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CStratAirSplitCommand": {
+        "vtable_rva": "0x2aa4268",
+        "check_rva": "0x19dce50",
+        "check_sig": "48895c2408574883",
+        "units": "one",
+        "units_offset": "0x28"
+      },
+      "CDeleteAirWingCommand": {
+        "vtable_rva": "0x2aa4970",
+        "check_rva": "0x19dbcb0",
+        "check_sig": "48895c240848896c",
+        "units": "array",
+        "units_offset": "0x28"
+      },
+      "CStratAirConsolidateCommand": {
+        "vtable_rva": "0x2aa4330",
+        "check_rva": "0x19dc900",
+        "check_sig": "48895c2408574883",
+        "units": "array",
+        "units_offset": "0x28"
+      }
     }
   }
 }

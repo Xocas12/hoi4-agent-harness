@@ -35,10 +35,11 @@ def test_1120_the_call_hold_is_static_and_names_the_call_and_its_bytes():
         cmdchannel.call_hold("navy", 5, 900, allow_static=True)
 
 
-def test_1120_the_call_site_and_its_bytes_are_the_executables():
+@pytest.mark.parametrize("what", ["raids", "scientists", "project_start"])
+def test_1120_1293_the_call_site_and_its_bytes_are_the_executables(what):
     if not EXE.is_file():
         pytest.skip("no hoi4.exe here")
-    hold = cmdchannel.load_layouts()["call_holds"]["raids"]
+    hold = cmdchannel.load_layouts()["call_holds"][what]
     data = EXE.read_bytes()
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     sections = struct.unpack_from("<H", data, pe + 6)[0]
@@ -56,7 +57,7 @@ def test_1120_the_call_site_and_its_bytes_are_the_executables():
     site, target = int(hold["site_rva"], 16), int(hold["target_rva"], 16)
     call = at(site, 5)
     assert call[0] == 0xE8 and site + 5 + struct.unpack_from("<i", call, 1)[0] == target
-    assert (site + 1) % 4 == 0
+    assert ((site + 1) % 4 == 0) == (what == "raids")     # the others: written with every thread still
     assert at(target, 8) == bytes.fromhex(hold["target_sig"])
 
 
@@ -79,6 +80,8 @@ def test_1120_the_dll_holds_one_country_and_gives_the_call_back(tmp_path):
     for name, seconds in (("hold.bin", 900), ("release.bin", 0), ("short.bin", 1)):
         (tmp_path / name).write_bytes(
             cmdchannel.call_hold("raids", 5, seconds, allow_static=True).pack(1))
+    for name, what in (("sci.bin", "scientists"), ("start.bin", "project_start")):       # #1293
+        (tmp_path / name).write_bytes(cmdchannel.call_hold(what, 5, 900, allow_static=True).pack(1))
     exe = tmp_path / "t.exe"
     made = subprocess.run(
         [cc, "--target=x86_64-w64-windows-gnu", "-O1", "-w", "-I", str(tmp_path),
@@ -103,12 +106,17 @@ def test_1120_the_dll_holds_one_country_and_gives_the_call_back(tmp_path):
     assert [acks[n].refused for n in (9, 10, 11)] == [
         "not on the game's main thread", "no game yet", "bad call hold recipe"]
     notes = [x for x in lines if "|note|" in x]
-    assert [n.rsplit("(", 1)[1] for n in notes] == ["released)", "every hold lapsed)", "unloaded)"]
+    whys = [n.rsplit("(", 1)[1] for n in notes]
+    assert whys[:3] == ["released)", "every hold lapsed)", "unloaded)"]
+    # #1293: one note per release, from whichever thread wrote the call back first
+    assert len(whys) == 105 and whys[-1] == "unloaded)" and "unloaded)" not in whys[3:-1]
+    assert acks[12].posted and acks[13].posted
+    assert acks[15].refused == "too many calls are held already"
 
 
 def test_1120_a_dll_from_before_refuses_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_CALL_HOLD = 4096" in src and "#define KNOWN_FLAGS 0x1fffu" in src
+    assert "FLAG_CALL_HOLD = 4096" in src and "#define KNOWN_FLAGS 0xffffu" in src
     assert 'llmb_log("llmb_cmd raid ai hold (pid %lu)"' in src
 
 

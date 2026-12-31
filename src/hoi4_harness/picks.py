@@ -632,6 +632,132 @@ def detect(owner, lines, date) -> list:
                     f"picks|{today}")]
 
 
+# --- seats per advisor slot (#1261) -------------------------------------------------------------------
+#
+# V1-B: GER's plan sent hire_advisor GER_viktor_schutze about 50 times in 1941 while its high_command
+# slot held 3 of 3, and each refusal read "political power, or the order's own condition". The
+# politics screen shows a full slot at a glance; these give the LLM the same: the seats each slot
+# has, who holds them, and the refusal of a hire into a full slot, named as such.
+
+#: The start of a full-slot refusal (:func:`full_slot_refusal`); :func:`seat_of` reads it back.
+SLOT_FULL = "the {slot} slot is full"
+_SLOT_FULL_RE = re.compile(r"\bthe (\w+) slot is full\b")
+
+
+def seats(index, tag: str) -> dict[str, dict]:
+    """Advisor slot -> ``{"taken", "of", "free", "held_by"}`` from the live pick probe (an advisor
+    the probe reads as held, state 2: hired, #1238) and the slot's ``character_slot`` count
+    (policy_effects.slot_capacity). {} before the probe's first run."""
+    from .policy_effects import slot_capacity
+
+    probe = probe_for(tag)
+    if index is None or not probe.runs:
+        return {}
+    capacity = SC.cached(index, "slot_capacity", slot_capacity)
+    known = catalog_by_id(index)
+    out: dict[str, dict] = {}
+    for pick in known.values():
+        if pick.kind == "a" and pick.group in capacity:
+            out.setdefault(pick.group, {"taken": 0, "of": capacity[pick.group], "held_by": []})
+    for (kind, ident), state in sorted(probe.state.items()):
+        pick = known.get((kind, ident))
+        if kind != "a" or state != 2 or pick is None or pick.group not in out:
+            continue
+        who = pick.character or ident
+        out[pick.group]["taken"] += 1
+        out[pick.group]["held_by"].append(SC.clean(SC.name_of(index, who, who)))
+    for row in out.values():
+        row["free"] = max(0, row["of"] - row["taken"])
+    return out
+
+
+def seats_line(index, tag: str) -> dict[str, str]:
+    """The view's ``seats``: one short line per slot, so it reads like the screen at a glance."""
+    lines = {}
+    for slot, row in sorted(seats(index, tag).items()):
+        who = f": {', '.join(row['held_by'])}" if row["held_by"] else ""
+        lines[slot] = f"{row['taken']} of {row['of']} taken, {row['free']} free{who}"
+    return lines
+
+
+def seat_free(tag: str, slot: str) -> bool | None:
+    """Whether ``slot`` has a free seat now; None when the probe has not run or the slot is
+    unknown."""
+    row = seats(_index(), tag).get(slot)
+    return None if row is None else row["free"] > 0
+
+
+def full_slot_refusal(tag: str, args: dict) -> str | None:
+    """Why the game refused ``hire_advisor`` ``args`` when the role's slot is full on the probe:
+    the slot, its seats and who holds them. None when the slot has a free seat or is unknown
+    (the guard then said no for another reason)."""
+    try:
+        from .politics_live import _role_token
+
+        token = _role_token(tag, args)
+    except Exception:  # noqa: BLE001 - not a known role: the generic reason stands
+        return None
+    index = _index()
+    pick = catalog_by_id(index).get(("a", token))
+    row = seats(index, tag).get(pick.group) if pick is not None else None
+    if row is None or row["free"] > 0:
+        return None
+    return (f"{SLOT_FULL.format(slot=pick.group)}: {row['taken']} of {row['of']} seats taken, by "
+            f"{', '.join(row['held_by']) or 'advisors the screen shows'}. Fire one of them "
+            "(fire_advisor) or hire for another slot; a rule's hire waits until a seat frees up")
+
+
+#: The order kinds :func:`pick_refusal` explains, with the probe's kind letter.
+PICK_ORDERS = {"change_law": "l", "hire_advisor": "a"}
+_CURRENCY = {"pp": "political power", "army_xp": "army experience",
+             "navy_xp": "navy experience", "air_xp": "air experience"}
+
+
+def pick_refusal(tag: str, name: str, args: dict) -> str | None:
+    """Why the game refused ``change_law`` or ``hire_advisor`` ``args``, from the last pick run
+    (#1341): already held, not enough to pay, or greyed out with what it needs; for a hire, a full
+    slot (:func:`full_slot_refusal`). None when the probe shows none of these."""
+    kind = PICK_ORDERS[name]
+    index = _index()
+    try:
+        if kind == "a":
+            from .politics_live import _role_token
+
+            ident = _role_token(tag, args)
+        else:
+            ident = str(args["law"])
+    except Exception:  # noqa: BLE001 - not a known role or no law: the generic reason stands
+        return None
+    probe = probe_for(tag)
+    state = probe.state.get((kind, ident))
+    as_of = f" (as of {probe.date})" if probe.date else ""
+    if state == 2:
+        return f"{tag.upper()} already has {ident}{as_of}"
+    if kind == "a":
+        full = full_slot_refusal(tag, args)
+        if full:
+            return full
+    pick = catalog_by_id(index).get((kind, ident))
+    if pick is None or state is None:
+        return None
+    why = []
+    have = probe.funds.get(pick.currency.replace("_xp", ""))
+    if pick.cost is not None and have is not None and have < pick.cost:
+        why.append(f"it costs {pick.cost:g} {_CURRENCY[pick.currency]} and you had {have:g}")
+    if state == 0:
+        from .modcontext import script as S
+
+        need = S.readable(pick.conditions.get("available") or [], limit=4)
+        why.append("the screen shows it greyed out" + (f"; it needs {need}" if need else ""))
+    return f"{ident}: {'; '.join(why)}{as_of}" if why else None
+
+
+def seat_of(why: str) -> str | None:
+    """The slot a full-slot refusal names, or None."""
+    found = _SLOT_FULL_RE.search(str(why or ""))
+    return found.group(1) if found else None
+
+
 # --- the view ---------------------------------------------------------------------------------------
 
 
@@ -639,7 +765,11 @@ def _effects(index, pick: Pick, ideas: dict) -> str:
     if pick.kind == "a":
         return ""
     idea = ideas.get(pick.id)
-    return idea.effects if idea is not None and idea.effects else ""
+    if idea is None or not idea.effects:
+        return ""
+    from .effect_words import words_for
+
+    return words_for(index).of_idea(idea.effects)
 
 
 def view(index, me: str, ident: str | None) -> dict:
@@ -687,6 +817,10 @@ def view(index, me: str, ident: str | None) -> dict:
     _advisor_traits(index, groups)
     _office_checks(index, me, groups, probe)
     out: dict = {"view": "picks", "country": me, "live_as_of": probe.date, "funds": probe.funds}
+    # #1261: near the top, so a cut-off view still shows which advisor slots are full
+    taken = seats_line(index, me)
+    if taken:
+        out["seats"] = taken
     if ident:
         key = ident.strip().lower()
         picked = {k: v for k, v in groups.items() if k == key.rstrip("s")}

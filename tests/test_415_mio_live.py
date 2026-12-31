@@ -314,7 +314,12 @@ def test_415_every_effect_and_trigger_the_mio_orders_write_is_documented_in_1_20
     assert {"for_loop_effect", "modify_mio_flag", "set_mio_flag", "clr_mio_flag", "has_mio_policy",
             "every_military_industrial_organization", "any_military_industrial_organization",
             "is_military_industrial_organization", "is_mio_available", "check_variable"} <= words
-    missing = sorted(w for w in words if w not in headings)
+    # #1285: the guards copy each trait's own visible/available blocks (FROM written as owner,
+    # a scope vanilla's own available blocks use 63 times); their words are the game's, not ours
+    copied = _keywords(" ".join(mio.conditions_text(t) for token in mio.tag_mios(lib, "GER")
+                                for t in lib.tree(token).values()))
+    assert "owner" in copied
+    missing = sorted(w for w in words - copied if w not in headings)
     assert not missing, missing
     # The patched files add only documented triggers on top of the game's own text.
     patched = mio.live_mod_files(index, "GER")

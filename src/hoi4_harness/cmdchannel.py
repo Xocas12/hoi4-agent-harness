@@ -66,11 +66,18 @@ FLAG_RAID = 512
 FLAG_OBJECTS = 1024
 #: Not a command: hold some of one country's own AI modules for a while (#1074). See ``hold``.
 FLAG_HOLD = 2048
-OBJ_STATE, OBJ_PROVINCE, OBJ_MAPPED, OBJ_FOUND, OBJ_SYMBOL = 1, 2, 3, 4, 5
+OBJ_STATE, OBJ_PROVINCE, OBJ_MAPPED, OBJ_FOUND, OBJ_SYMBOL, OBJ_ADVISOR = 1, 2, 3, 4, 5, 6
 OBJECTS_MAX = 3
 #: No command: hold one country's raid AI by pointing the one call that runs it at the DLL
 #: (``call_holds`` in the layouts, #1120). See ``call_hold``.
 FLAG_CALL_HOLD = 4096
+#: no command: read one raid's odds from the game (#1247)
+FLAG_ODDS = 8192
+#: no command: read whether one raid or one plan is in reach, from the game (#1256)
+FLAG_REACH = 16384
+#: no command: the game's AI may not order the fleets and wings the LLM holds (#1275). See
+#: ``ai_filter_install`` and ``ai_filter_list``.
+FLAG_AI_FILTER = 32768
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -204,6 +211,66 @@ class Recipe:
                             *kinds, *vals, self.blob.ljust(BLOB_BYTES, b"\0"))
 
 
+#: struct template_msg_t in llmb_cmd.c (#1233): a whole division template for the designer's two save
+#: commands, a message of its own (v5). Head; the 15 functions the DLL calls, each with its first
+#: bytes; the counts; the base's name and the new one; the cells; the unit types' names.
+_RECIPE5 = struct.Struct("<4Ii3IQ" + "I8s" * 15 + "2HI64s64s800s1024s4x")
+RECIPE5_BYTES = _RECIPE5.size
+RECIPE5_MAGIC = 0x354D4C4C         # "LLM5"
+TPL_EDIT = 1
+TPL_CELLS, TPL_NAMES, TPL_TEXT, TPL_NAME = 160, 40, 1024, 64
+#: The functions of a template layout, in the DLL's order (enum TF_*); the last is ``ctor_rva``.
+TEMPLATE_FNS = ("copy", "new", "set_line", "set_support", "set_regimental", "recompute", "modifiable",
+                "unit_find", "symbol", "assign", "cost", "ai_cost", "country", "experience", "ctor")
+#: A template's three grids, as a cell names them.
+GRIDS = ("regiments", "support", "regimental_support")
+
+
+@dataclass(frozen=True)
+class TemplateRecipe:
+    """A template command (#1233). ``cells``: ``(grid, x, y, was, now)`` with unit type ids or
+    None; every cell the base has must be there, or the DLL refuses the message as out of date.
+    ``base``: the template's ``(type, id)``, None for a design from nothing."""
+    size: int
+    country: int
+    now_name: str
+    cells: tuple
+    fns: tuple                      # ((rva, 8 bytes), ...) in TEMPLATE_FNS' order
+    vtables: tuple                  # the command's, the template data's, the unit table's global
+    base: tuple | None = None
+    was_name: str = ""
+    edit: bool = False
+    name: str = field(default="", compare=False)
+    flags = 0
+    wire = 5
+
+    def __post_init__(self):
+        if self.edit and self.base is None:
+            raise ValueError("an edit names the template it changes")
+        for text in (self.was_name, self.now_name):
+            if len(text.encode("utf-8")) >= TPL_NAME or "\0" in text:
+                raise ValueError(f"a template name is at most {TPL_NAME - 1} bytes")
+        if not self.now_name:
+            raise ValueError("a template has a name")
+        if len(self.cells) > TPL_CELLS or len({c[:3] for c in self.cells}) != len(self.cells):
+            raise ValueError("too many template cells, or one given twice")
+
+    def pack(self, seq: int = 0) -> bytes:
+        names = sorted({u for c in self.cells for u in c[3:] if u})
+        text = b"".join(n.encode("ascii") + b"\0" for n in names)
+        if len(names) > TPL_NAMES or len(text) > TPL_TEXT or not all(map(_NAME.match, names)):
+            raise ValueError("the template's unit types do not fit a recipe")
+        at = {n: i for i, n in enumerate(names, 1)}
+        cells = b"".join(struct.pack("<5B", GRIDS.index(g), x, y, at.get(was, 0), at.get(now, 0))
+                         for g, x, y, was, now in self.cells)
+        kind, ident = self.base or (0, 0)
+        fns = [v for rva, sig in self.fns for v in (rva, sig)]
+        return _RECIPE5.pack(RECIPE5_MAGIC, seq, TPL_EDIT if self.edit else 0, self.size, self.country,
+                             *self.vtables, kind | ident << 32, *fns, len(self.cells), len(names),
+                             len(text), self.was_name.encode("utf-8"), self.now_name.encode("utf-8"),
+                             cells, text)
+
+
 LAYOUTS = Path(__file__).resolve().parent / "data" / "cmd_layouts.json"
 
 
@@ -268,11 +335,17 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
     if cmd.get("mode") == "pending_event":
         return _event_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "action":
+        own = action_status(str(values.get("action")), name, layouts=lay)
+        if own != "confirmed" and not (allow_static and own == "static"):
+            raise ValueError(f"{name}: the action {values.get('action')} is {own}, not confirmed in "
+                             "the rig")
         return _action_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "named":
         return _named_recipe(name, cmd, values, flags)
     if cmd.get("mode") == "raid":
         return _raid_recipe(name, cmd, values, flags)
+    if cmd.get("mode") == "template":
+        return _template_recipe(name, cmd, values)
     bad = [a["kind"] for a in cmd["args"] if a["kind"] not in ("user", "imm", "blob")]
     if bad:
         raise ValueError(f"{name}: argument kind {bad[0]!r} cannot be carried by a recipe")
@@ -309,6 +382,24 @@ def _whole(name: str, values: dict, key: str, low: int = 0) -> int:
     return n
 
 
+def _template_recipe(name: str, cmd: dict, values: dict) -> TemplateRecipe:
+    """``"mode": "template"`` (#1233): ``country`` (a tag index), ``now_name``, ``cells``, and for a
+    change or a copy ``base`` (the save's ``(type, id)``) and ``was_name``."""
+    fns = [(int(f["rva"], 16), bytes.fromhex(f["sig"])) for f in
+           (cmd["functions"][k] for k in TEMPLATE_FNS)]
+    if any(len(sig) != 8 for _rva, sig in fns) or fns[-1][0] != int(cmd["ctor_rva"], 16):
+        raise ValueError(f"{name}: the layout's functions are not whole")
+    base = values.get("base")
+    if base is not None and not (len(base) == 2 and all(0 < int(v) < 1 << 32 for v in base)):
+        raise ValueError(f"{name}: {base!r} is not a template's id")
+    return TemplateRecipe(int(cmd["size"]), _whole(name, values, "country", 1), str(values["now_name"]),
+                          tuple(tuple(c) for c in values["cells"]), tuple(fns),
+                          tuple(int(cmd[k], 16) for k in ("vtable_rva", "data_vtable_rva",
+                                                          "unit_table_rva")),
+                          None if base is None else tuple(int(v) for v in base),
+                          str(values.get("was_name") or ""), bool(cmd["edit"]))
+
+
 def _event_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     """``"mode": "pending_event"``: the answer to an event the game holds as pending. ``values``:
     ``pending_id`` (the save's ``pending_id``, never 0: the empty id is the path the command's
@@ -325,9 +416,29 @@ def _event_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
 
 
 def actions(name: str = "CDiplomaticActionCommand", *, layouts: dict | None = None) -> tuple[str, ...]:
-    """The diplomatic actions ``name``'s layout can build, by the names diplo_live uses."""
+    """The diplomatic actions ``name``'s layout can build, by the names diplo_live uses. One that
+    names its own ``order`` (#1246: the spy master's seat, asked for by run_agency) is not the
+    decision desk's to send, so it is not among them."""
     lay = layouts if layouts is not None else load_layouts()
-    return tuple((lay["commands"].get(name) or {}).get("actions") or ())
+    made = (lay["commands"].get(name) or {}).get("actions") or {}
+    return tuple(action for action, entry in made.items() if "order" not in entry)
+
+
+def action_status(action: str, name: str = "CDiplomaticActionCommand", *,
+                  layouts: dict | None = None) -> str:
+    """What proves ``action``'s layout: its own ``status`` when it has one (the command being
+    confirmed with another action says nothing about it), else the command's."""
+    lay = layouts if layouts is not None else load_layouts()
+    cmd = lay["commands"].get(name) or {}
+    entry = (cmd.get("actions") or {}).get(action) or {}
+    return str(entry.get("status") or cmd.get("status") or "")
+
+
+def object_status(name: str, obj: str, *, layouts: dict | None = None) -> str:
+    """What proves the layout of ``name``'s object ``obj``: its own status, else the command's."""
+    cmd = (layouts if layouts is not None else load_layouts())["commands"].get(name) or {}
+    entry = next((o for o in cmd.get("objects") or () if o.get("name") == obj), {})
+    return str(entry.get("status") or cmd.get("status") or "")
 
 
 def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
@@ -345,6 +456,12 @@ def _action_recipe(name: str, cmd: dict, values: dict, flags: int) -> Recipe:
     first, second = (int(v, 16) for v in cmd["when"])
     args = (int(made["ctor_rva"], 16), int(made["size"]), actor, target, first, second,
             int(cmd["date_offset"], 16))
+    if "id" in made:            # #1246: a constructor that takes the action's own id as well
+        ident = int(made["id"], 16)
+        if not 0 < ident <= 0x7FFFFFFF:
+            raise ValueError(f"{name}: the action {values.get('action')} has the id {ident:#x}, "
+                             "which names no request")
+        args += (ident,)
     return Recipe(int(cmd["ctor_rva"], 16), int(cmd["size"]), args, b"", flags | FLAG_ACTION)
 
 
@@ -530,6 +647,50 @@ class Ack:
     #: country's modules were held back since the game started. None on any other ack.
     held: int | None = None
     skipped: int | None = None
+    #: A template command's price (#1233), in hundred-thousandths of a point of army experience:
+    #: the designer's, and what the game asks of this country. None on any other ack.
+    full: int | None = None
+    asked: int | None = None
+    #: The game's own reason when its check refused the command (#1302): the text the check
+    #: wrote, the colour codes dropped, '' when it gave none or the DLL is older.
+    reason: str = ""
+
+
+def said(ack) -> str:
+    """The game's reason for a refusal as a clause to add to one: '' when there is none.
+    "#~ invalid target province" -> " (the game says: invalid target province)"."""
+    text = getattr(ack, "reason", "") or ""
+    text = " ".join(text.replace("#~", " ").split()).strip(" :.")
+    return f" (the game says: {text})" if text else ""
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What became of a posted template command (#1233, llmb_cmd.c template_watch): the game ran it
+    (``ok``) and the country's army experience fell by ``taken`` meanwhile, or the DLL stopped
+    waiting (``why``). ``handle``: the template's ``(type, id)``."""
+    seq: int
+    ok: bool
+    taken: int = 0
+    full: int = 0
+    asked: int = 0
+    handle: tuple = (0, 0)
+    why: str = ""
+
+
+def parse_applied(line: str) -> Applied | None:
+    """An Applied from a DLL log line; None for any other line."""
+    parts = line.strip().split("|")
+    if len(parts) < 6 or parts[:3] != ["LLMB", "v5", "dll"] or parts[3] not in ("applied", "unapplied"):
+        return None
+    kv = dict(p.split("=", 1) for p in parts[4:] if "=" in p)
+    try:
+        if parts[3] == "unapplied":
+            return Applied(int(kv["seq"]), False, why=parts[-1])
+        return Applied(int(kv["seq"]), True, int(kv["taken"]), int(kv["full"]), int(kv["asked"]),
+                       (int(kv["type"]), int(kv["id"])))
+    except (KeyError, ValueError):
+        return None
 
 
 def parse_ack(line: str) -> Ack | None:
@@ -558,7 +719,8 @@ def parse_ack(line: str) -> Ack | None:
                speed=None if speed is None or speed < 0 else speed, line=line.strip(),
                check=check if check in VALIDATION_PATHS else "",
                lax=None if lax is None or lax < 0 else lax,
-               held=num("hold"), skipped=num("skipped"))
+               held=num("hold"), skipped=num("skipped"),
+               full=num("full"), asked=num("asked"), reason=kv.get("reason", "").strip())
 
 
 #: How the DLL asks a command whether it is valid (#542).
@@ -638,6 +800,12 @@ def _with_objects(name: str, cmd: dict, values: dict, recipe: Recipe) -> Recipe:
         elif kind == "found":
             args += [OBJ_FOUND | head | int(obj.get("real_offset", "0x0"), 16) << 24 | at << 32,
                      int(obj["getter_rva"], 16) | int(obj["find_rva"], 16) << 32, symbol]
+        elif kind == "advisor":             # #1300: the slot's name follows the advisor's
+            blob += str(obj["slot"]).encode("ascii") + b"\0"
+            args += [OBJ_ADVISOR | head | int(obj["country_field"], 16) << 24 | at << 32,
+                     symbol | int(obj["country_rva"], 16) << 32,
+                     int(obj["check_rva"], 16) | int(obj["politics_offset"], 16) << 32
+                     | int(obj["list_offset"], 16) << 48 | int(obj["slot_offset"], 16) << 56]
         else:
             raise ValueError(f"{name}: no way to find {key!r} ({kind!r})")
     if not args:
@@ -704,6 +872,230 @@ def call_hold_ack(line: str) -> dict | None:
                 "skipped": int(kv.get("skipped", "0"))}
     except ValueError:
         return None
+
+
+#: The AI filter's operations (#1275) and how many handles one list message carries.
+AF_INSTALL, AF_LIST, AF_RELEASE = 1, 2, 3
+AF_PER_CHUNK, AF_MAX = 15, 512
+_AF_UNITS = {"array": 0, "one": 1}
+
+
+def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
+    lay = lay if lay is not None else load_layouts()
+    f = lay.get("ai_filter")
+    if f is None:
+        raise ValueError("no AI filter in the layouts")
+    if f["status"] != "confirmed" and not (allow_static and f["status"] == "static"):
+        raise ValueError(f"the AI filter is {f['status']}, not confirmed in the rig")
+    return f
+
+
+def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that give the DLL the naval and air command classes to filter (#1275), five a
+    message. Nothing is filtered until a list arrives; the DLL takes a class only when its slot 9
+    holds the layout's check and the check and the AI post's call site start with its bytes."""
+    f = _ai_filter_layout(layouts, allow_static)
+    site = bytes.fromhex(f["post_site_sig"])
+    if len(site) != 5:
+        raise ValueError("the AI filter's post_site_sig is not 5 bytes")
+    classes = list(f["classes"].items())
+    out = []
+    for at in range(0, len(classes), 5):
+        args, blob = [AF_INSTALL, int(f["post_site_rva"], 16)], site + bytes(3)
+        for name, k in classes[at:at + 5]:
+            sig = bytes.fromhex(k["check_sig"])
+            if len(sig) != 8:
+                raise ValueError(f"{name}'s check_sig is not 8 bytes")
+            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32,
+                     int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16]
+            blob += sig
+        out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
+    return out
+
+
+def ai_filter_list(country: int, handles, seconds: int, generation: int, *,
+                   layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that replace country ``country``'s held units with ``handles`` ({type, id} as
+    ``type | id << 32``) for ``seconds`` (#1275), fifteen a message; the DLL swaps the list in
+    whole when the last message of ``generation`` arrives. An empty list is one message."""
+    _ai_filter_layout(layouts, allow_static)
+    hs = list(dict.fromkeys(int(h) for h in handles))
+    if not (0 < country < 2048 and 0 <= seconds <= 86400 and 0 < generation <= 0xFFFFFFFF):
+        raise ValueError(f"country {country}, {seconds} seconds or generation {generation} is out of range")
+    if len(hs) > AF_MAX or any(not 0 < h <= 0xFFFFFFFFFFFFFFFF for h in hs):
+        raise ValueError(f"at most {AF_MAX} handles, each a {{type, id}}")
+    chunks = [hs[i:i + AF_PER_CHUNK] for i in range(0, len(hs), AF_PER_CHUNK)] or [[]]
+    return [Recipe(0, 0x28, (AF_LIST | country << 16, seconds,
+                             i | len(chunks) << 8 | len(c) << 16 | generation << 32),
+                   b"".join(struct.pack("<Q", h) for h in c), FLAG_AI_FILTER, name="ai filter list")
+            for i, c in enumerate(chunks)]
+
+
+def ai_filter_release(country: int = 0, *, layouts: dict | None = None,
+                      allow_static: bool = False) -> Recipe:
+    """The recipe that gives country ``country``'s units back to the game's AI (0: every
+    country's); the DLL puts the classes' own checks back when no country is held (#1275)."""
+    _ai_filter_layout(layouts, allow_static)
+    if not 0 <= country < 2048:
+        raise ValueError(f"country {country} is out of range")
+    return Recipe(0, 0x28, (AF_RELEASE | country << 16,), b"", FLAG_AI_FILTER,
+                  name="ai filter release")
+
+
+def ai_filter_ack(line: str) -> dict | None:
+    """``{"op", "staged", "classes", "armed", "held", "blocked"}`` from an AI filter ack, else None."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if "filter" not in kv:
+        return None
+    try:
+        return {"op": int(kv["filter"]), "staged": kv.get("staged") == "1",
+                "classes": int(kv.get("classes", "0")), "armed": kv.get("armed") == "1",
+                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0"))}
+    except ValueError:
+        return None
+
+
+#: the raid outcomes in the order the game's roll tests them (0x1076220), for the words
+ODDS_OUTCOMES = ("critical_success", "success", "failure", "limited_success")
+_ODDS_FNS = ("israid", "resolve", "success", "disaster", "critical", "risk")
+
+
+def raid_odds(raid_id: int, *, layouts: dict | None = None, allow_static: bool = False) -> Recipe:
+    """The read-only query for one raid's odds (#1247): the DLL calls the game's own functions
+    (the layouts' ``queries.raid_odds``) and answers ``odds=1|factors=F|risk=R|disaster=D|
+    critical=C``; nothing is posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_odds")
+    if q is None:
+        raise ValueError("no raid odds query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid odds query is {q['status']}, not confirmed in the rig")
+    if not 0 < int(raid_id) <= 0xFFFFFFFF:
+        raise ValueError(f"raid {raid_id} is not an id")
+    rva = [int(q[f"{n}_rva"], 16) for n in _ODDS_FNS]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _ODDS_FNS)
+    if len(sig) != 8 * len(_ODDS_FNS):
+        raise ValueError("every raid odds signature is 8 bytes")
+    offs = (int(q["type_offset"], 16) | int(q["factors_offset"], 16) << 16
+            | int(q["risk_offset"], 16) << 32 | int(q["phase_offset"], 16) << 48)
+    args = (int(raid_id), int(q["handle_type"]), rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            rva[4] | rva[5] << 32, offs)
+    return Recipe(0, 0x28, args, sig, FLAG_ODDS, name="raid odds")
+
+
+def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
+    """The four outcome chances of an odds answer, as the game's roll combines its figures
+    (0x1076220): success S = clamp(F + R, 0, 1 - D); critical = S * C; plain success = S - that;
+    failure = D; limited success = the rest. None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("odds") != "1":
+        return None
+    try:
+        f, rk, d, c = (int(kv[k]) for k in ("factors", "risk", "disaster", "critical"))
+        raid, phase, level = int(kv["raid"]), int(kv["phase"]), int(kv["level"])
+    except (KeyError, ValueError):
+        return None
+    d = min(max(d, 0), scale)
+    s = min(max(f + rk, 0), scale - d)
+    crit = s * min(max(c, 0), scale) // scale
+    out = {"critical_success": crit, "success": s - crit, "failure": d,
+           "limited_success": scale - s - d}
+    return {"raid": raid, "phase": phase, "risk_level": level,
+            "chances": {k: round(v / scale, 4) for k, v in out.items()},
+            "success_or_better": round(s / scale, 4),
+            "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
+
+
+#: #1256: where a reach plan's tail starts in the blob (the names must end before it), as in
+#: llmb_cmd.c REACH_TAIL; and the reach verdicts the DLL gives, with the words for each
+REACH_TAIL = 72
+REACH_WHY = {"no_path": "the game finds no path from the source to the target",
+             "max_distance": "the path is longer than the raid type's max_distance",
+             "range": "the path is longer than the unit's range"}
+
+
+def _reach_query(layouts: dict | None, allow_static: bool) -> dict:
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_reach")
+    if q is None:
+        raise ValueError("no raid reach query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid reach query is {q['status']}, not confirmed in the rig")
+    return q
+
+
+def _hex(q: dict, key: str) -> int:
+    return int(q[key], 16)
+
+
+def raid_reach(raid_id: int, *, layouts: dict | None = None, allow_static: bool = False) -> Recipe:
+    """The read-only reach query for one of the country's raids (#1256): the DLL reads the path
+    length, the type's max_distance and the unit's range with the game's functions (the layouts'
+    ``queries.raid_reach``) and answers ``reach=1|verdict=...``; nothing is posted."""
+    q = _reach_query(layouts, allow_static)
+    if not 0 < int(raid_id) <= 0xFFFFFFFF:
+        raise ValueError(f"raid {raid_id} is not an id")
+    fns = ("israid", "resolve", "path", "range", "country")
+    rva = [_hex(q, f"{n}_rva") for n in fns]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in fns)
+    if len(sig) != 8 * len(fns):
+        raise ValueError("every raid reach signature is 8 bytes")
+    offs = (_hex(q, "source_offset") | _hex(q, "target_offset") << 16
+            | _hex(q, "unit_offset") << 32 | _hex(q, "type_offset") << 48)
+    offs2 = (_hex(q, "max_flag_offset") | _hex(q, "max_value_offset") << 16
+             | _hex(q, "owner_offset") << 32 | _hex(q, "owner_tag_offset") << 48)
+    args = (int(raid_id), int(q["handle_type"]), rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            rva[4], offs, offs2)
+    return Recipe(0, 0x28, args, sig, FLAG_REACH, name="raid reach")
+
+
+def raid_reach_plan(*, layouts: dict | None = None, allow_static: bool = False, **values) -> Recipe:
+    """The reach query for a plan not yet posted (#1256): the raid recipe ``values`` make
+    (``_raid_recipe``, the same objects the DLL would find for the raid), with the reach
+    functions after the names; nothing is built or posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = _reach_query(lay, allow_static)
+    raid = recipe_for("CCreateRaidCommand", layouts=lay, allow_static=allow_static, **values)
+    if len(raid.blob) > REACH_TAIL:
+        raise ValueError(f"the raid's names take {len(raid.blob)} bytes, more than {REACH_TAIL} "
+                         "for a reach query")
+    tail = struct.pack("<IIIHH", _hex(q, "path_rva"), _hex(q, "range_rva"), _hex(q, "country_rva"),
+                       _hex(q, "max_flag_offset"), _hex(q, "max_value_offset"))
+    tail += b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in ("path", "range", "country"))
+    blob = raid.blob.ljust(REACH_TAIL, b"\0") + tail
+    return Recipe(0, 0x28, raid.args, blob, FLAG_REACH | FLAG_RAID, name="raid reach")
+
+
+def raid_reach_ack(line: str, scale: int = 100000) -> dict | None:
+    """A reach answer: ``in_reach`` True or False, or None when not checked (a source the
+    pathfinder measures), with the path length, max_distance and the unit's range in the game's
+    distance units (the raw fixed-point numbers / ``scale``, the unit max_distance is written in;
+    not yet compared with the screen) and why. None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("reach") != "1":
+        return None
+    try:
+        out = {"raid": int(kv["raid"])} if "raid" in kv else {"plan_target": int(kv["plan"])}
+        out["source"] = int(kv["source"])
+        if kv.get("unchecked"):
+            return {**out, "in_reach": None,
+                    "why": "not checked: this source's path is measured by the game's pathfinder, "
+                           "which the harness does not call"}
+        verdict = kv["verdict"]
+        length, maxv, rng = int(kv["length"]), int(kv["max"]), int(kv["range"])
+        maxset, rangeok, pathok = kv["maxset"] == "1", kv["rangeok"] == "1", kv["pathok"] == "1"
+    except (KeyError, ValueError):
+        return None
+    if verdict not in ("in", *REACH_WHY):
+        return None
+    out.update(in_reach=verdict == "in", verdict=verdict,
+               length=round(length / scale, 1) if pathok else None,
+               max_distance=round(maxv / scale, 1) if maxset else None,
+               unit_range=round(rng / scale, 1) if rangeok else None,
+               raw={"length": length, "max": maxv, "range": rng})
+    if verdict != "in":
+        out["why"] = REACH_WHY[verdict]
+    return out
 
 
 def recipe_version(transport) -> int:
@@ -773,6 +1165,8 @@ class CommandChannel:
     gate: object = field(default=None, repr=False, compare=False)
     #: Sequence numbers whose ack did not come within the wait and is still wanted (``late``).
     _late: set[int] = field(default_factory=set)
+    #: seq -> what became of a posted template command (#1233), until it is asked for.
+    _applied: dict[int, Applied] = field(default_factory=dict, repr=False, compare=False)
     #: #681: a command whose ack did not come in time is still queued in the DLL (it drains its
     #: queue on the next frame). The same command (its packed bytes, seq 0) -> (seq, when):
     #: posting it again first asks ``late(seq)``.
@@ -836,6 +1230,11 @@ class CommandChannel:
                 ack = parse_ack(line)
                 if ack is not None:
                     self._seen[ack.seq] = ack
+                done = parse_applied(line)
+                if done is not None:
+                    self._applied[done.seq] = done
+                    for old in list(self._applied)[:-ACKS_KEPT]:
+                        del self._applied[old]
             del self._acks[:-ACKS_KEPT]
             for seq in list(self._seen)[:-ACKS_KEPT]:      # other processes' acks, never asked for
                 if seq not in self._late:
@@ -895,6 +1294,12 @@ class CommandChannel:
                 self._late.discard(seq)
         return ack
 
+    def applied(self, seq: int) -> Applied | None:
+        """What became of the template command ``seq``, once the DLL has said (#1233)."""
+        self.deliver()
+        with self._lock:
+            return self._applied.pop(seq, None)
+
     def forget(self, seq: int) -> None:
         with self._lock:
             self._late.discard(seq)
@@ -918,6 +1323,9 @@ class CommandChannel:
 # Exercised only in the rig (live probes P2/P3). It reuses memchannel's gate: a PID must be a live
 # ``game`` row in a pids.json, and the save must be text and non-ironman, before anything is
 # injected. The channel logic above is what the offline tests cover.
+
+_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|")
+
 
 class DllLog:
     """The DLL's log, read from where it ended when this object was made: the DLL appends, so a
@@ -947,7 +1355,7 @@ class DllLog:
         mine = f" (pid {self.pid})" if self.pid is not None else ""
         for line in lines:
             line = line.strip()
-            for n in (3, 4):
+            for n in (3, 4, 5):
                 if f"llmb_cmd recipe v{n}{mine}" in line:
                     v3 = max(v3, n)
             if not self._mine(line):
@@ -1007,7 +1415,8 @@ class DllLog:
         return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
     def acks(self) -> list[str]:
-        """New complete ``|dll|ack|`` and ``|dll|refused|`` lines since the last call."""
+        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|`` and ``|dll|unapplied|``
+        lines since the last call."""
         if not self.path.exists():
             return []
         with open(self.path, "rb") as fh:
@@ -1016,7 +1425,7 @@ class DllLog:
         end = chunk.rfind(b"\n") + 1                     # a half-written last line waits
         self.pos += end
         text = chunk[:end].decode("utf-8", errors="replace")
-        return [ln.strip() for ln in text.splitlines() if "|dll|ack|" in ln or "|dll|refused|" in ln]
+        return [ln.strip() for ln in text.splitlines() if any(w in ln for w in _ACK_LINES)]
 
 
 class WindowsTransport:

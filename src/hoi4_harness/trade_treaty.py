@@ -63,7 +63,9 @@ def auto_importing(ctx: hooks.ViewContext, ident: str | None) -> dict:
     if found is None:
         return {"error": "this save has no Automatic Importing settings for your country"}
     return {"view": "auto_importing", "country": me, **found,
-            "note": "the import priority order and accepted shortages are not read"}
+            "note": "these settings work only for a country a human plays (the game skips the run for "
+                    "any other): buy what you lack yourself, view trade. The import priority order "
+                    "and accepted shortages are not read"}
 
 
 def treaty(scan: S.SaveScan) -> dict:

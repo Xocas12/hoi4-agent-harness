@@ -1063,6 +1063,14 @@ def cmd_baked(args: argparse.Namespace) -> int:
     print(f"{len(compiled.rules)} rules compiled: {', '.join(compiled.rules)}")
     for problem in compiled.refused:
         print(f"left out: {problem}")
+    from . import plan_waiting
+
+    if not getattr(args, "restarted", False):       # the game reads this plan: what it lacks (#1223)
+        plan_waiting.write(run_dir, compiled.waiting)
+    for entry in plan_waiting.read(run_dir):
+        print(f"not in the launch plan: {plan_waiting.words(entry)}: it needs a save, and none has been "
+              "read yet. Once one is read it goes to the running game, or the LLM is told that it was "
+              "dropped")
     if plan.get("summary"):
         print(f"plan: {plan['summary']}")
     if not args.chat:
@@ -1319,8 +1327,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             rival = person or (player if player and player != "NONE" else None)
             # the person's country and the other models' first in the war_between pairs
             first = [t for t in (person, *llm_tags) if t and t != tag]
+            # #1282: play-ai names the session's LLM countries to every helper, and each one's
+            # install allows exactly those. A helper told of no other country (a hand-started
+            # run, or a stack left at its default) cannot tell "alone" from "not told", so it
+            # only adds itself to the countries the files name: it never takes one out
+            others = {t for t in llm_tags if t and t != tag}
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong):
+                                               first=first, profile=profile, strong=strong,
+                                               llm=sorted({*others, tag}) if others else None):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
 
@@ -2011,7 +2025,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
              "research-unproven": ("research", True), "intelligence": ("intelligence", False),
              "intelligence-unproven": ("intelligence", True), "air": ("air", False),
              "air-unproven": ("air", True), "navy": ("navy", False),
-             "navy-unproven": ("navy", True)}
+             "navy-unproven": ("navy", True), "templates": ("templates", False),
+             "templates-unproven": ("templates", True), "trade": ("trade", False),
+             "trade-unproven": ("trade", True)}
     for word in sorted(set(asked) - set(words)):
         say(f"--command-route: {word} has no command route; it stays on the mod route")
     unproven: dict[str, bool] = {}
@@ -2020,7 +2036,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             kind, flag = words[word]
             unproven[kind] = unproven.get(kind, False) or flag
     built = [k for k in ("production", "events", "diplomacy", "focus", "doctrines", "projects",
-                         "raids", "research", "intelligence", "air", "navy")
+                         "raids", "research", "intelligence", "air", "navy", "templates", "trade")
              if k in unproven]
     link = _command_link(args, run_dir, user, say) if built else None
     if built and (link is None or user is None):
@@ -2097,12 +2113,16 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            command_routes[projectcmd.ORDER] = projectcmd.ProjectRoute(
+            route = projectcmd.ProjectRoute(
                 tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
-                unproven=unproven["projects"], log=say)
-            live_routes.carry_by_command([projectcmd.ORDER])
-            say("decisions: start_special_project goes through the projects screen's own commands "
-                "(#1020)" + ("" if unproven["projects"] else "; their layouts are not confirmed, "
+                dlcs=getattr(getattr(index, "playset", None), "dlcs", None),
+                prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
+            command_routes.update({name: route for name in projectcmd.ORDERS})
+            live_routes.carry_by_command(projectcmd.ORDERS)
+            projectcmd.ROUTES[tag.upper()] = route          # #1293: the responder keeps its hold
+            say("decisions: start_special_project goes through the projects screen's own commands, "
+                "as do its scientists, cancelling and dismantling (#1020, #1292)"
+                + ("" if unproven["projects"] else "; their layouts are not confirmed, "
                              "so nothing is posted until they are, or until --command-route "
                              "names projects-unproven"))
         built = [k for k in built if k != "projects"]      # not a desk kind: no desk route
@@ -2116,11 +2136,14 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             for name in deskcmd.RAID_ORDERS:
                 command_routes[name] = route
             projects_raids.ROUTED.add(tag.upper())
+            projects_raids.ODDS[tag.upper()] = route.odds          # #1247
+            projects_raids.REACH[tag.upper()] = route.reach        # #1256
             # #1120, #1218: the LLM runs this country's raids, so the game's raid AI is held for
             # it (the hold's layout is confirmed; a lease the DLL lets lapse by itself)
             deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
-            say("decisions: plan_raid, launch_raid and cancel_raid go through the command route "
+            say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
+                "set_raid_auto_launch go through the command route "
                 "(the raids screen's own commands; no effect carries a raid, so there is no mod "
                 "route"
                 "; the game's raid AI is held for this country while the harness runs)")
@@ -2143,6 +2166,41 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "set_research is not offered until it is, or until --command-route names "
                 "research-unproven")
         built = [k for k in built if k != "research"]      # not a desk kind: no desk route
+    if "templates" in built:
+        from . import live_routes, templatecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = templatecmd.TemplateRoute(tag, link.channel, autosave, indexes, index,
+                                          templatecmd.charger(delivery, tag), run_dir,
+                                          unproven=unproven["templates"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[templatecmd.ORDER] = route
+            templatecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([templatecmd.ORDER])
+            say("decisions: set_template goes through the command route (the division designer's own "
+                "command, at the designer's full price)")
+        else:
+            say("decisions: templates have a command route, but its layouts are not confirmed: "
+                "set_template is not offered until they are, or until --command-route names "
+                "templates-unproven")
+        built = [k for k in built if k != "templates"]     # not a desk kind: no desk route
+    if "trade" in built:
+        from . import live_routes, tradecmd
+
+        command_routes = getattr(delivery, "command_routes", None)
+        route = tradecmd.TradeRoute(tag, link.channel, autosave, indexes, index, run_dir,
+                                    unproven=unproven["trade"], log=say)
+        if isinstance(command_routes, dict) and route.usable():
+            command_routes[tradecmd.ORDER] = route
+            tradecmd.ROUTES[tag.upper()] = route
+            live_routes.carry_by_command([tradecmd.ORDER])
+            say("decisions: trade_resource goes through the command route (the trade screen's own "
+                "command; the game's AI still trades beside it and may cut a purchase)")
+        else:
+            say("decisions: trade has a command route, but its layout is not confirmed: "
+                "trade_resource is not offered until it is, or until --command-route names "
+                "trade-unproven")
+        built = [k for k in built if k != "trade"]         # not a desk kind: no desk route
     if "intelligence" in built:
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
                             unproven["intelligence"], say)
@@ -2153,14 +2211,25 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
+            profile = getattr(args, "_profile", None)
+            filtered = [k for k in domains if k in getattr(profile, "aifilter", ())]
             route = deskcmd.AirNavyRoute(tag, delivery.deliver_mod, link.channel, autosave, indexes,
                                          index, domains=domains,
-                                         unproven=[k for k in domains if unproven[k]], log=say)
+                                         unproven=[k for k in domains if unproven[k]],
+                                         filtered=filtered, log=say)
             for name in deskcmd.AIRNAVY_ORDERS:
                 command_routes[name] = route
             airnavy_cmd.ROUTED.add(tag.upper())
             airnavy_cmd.BOOKS[tag.upper()] = route
             live_routes.carry_by_command(deskcmd.AIRNAVY_ORDERS)
+            if filtered:
+                # #1275: the DLL keeps the game's AI off the fleets and wings the LLM ordered
+                # (aifilter=<domain>; static until the rig run of docs/ai-filter.md)
+                deskcmd.AI_FILTERS[tag.upper()] = route
+                say(f"decisions: the game's AI may not order the {' and '.join(filtered)} units the "
+                    "LLM ordered (the command DLL's AI filter, aifilter=); they go back to it on "
+                    "release, when the harness stops, and by themselves within "
+                    f"{route.FILTER_LEASE_S} s if it dies")
             closed = [k for k in domains if not unproven[k]]
             say(f"decisions: {' and '.join(domains)} orders (wing_order, fleet_order) go through the "
                 "command route (the air and navy screens' own commands, with agreeing steering and "
@@ -2221,6 +2290,8 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
         command_routes[name] = route
     espionage.ROUTED.add(tag.upper())
     live_routes.carry_by_command(spycmd.ORDERS)
+    live_routes.open_values("run_agency", "action", route.master_orders())
+    live_routes.open_values("change_operation", "change", route.change_orders())
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "
@@ -4519,7 +4590,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="no person plays: only LLM countries (--llm-tags names the others)")
     baked.add_argument("--llm-tags", dest="llm_tags", default="",
                        help="every LLM-played country of the game, comma-separated (the chat "
-                            "names them; this one is skipped)")
+                            "names them; this one is skipped). With another country named, the "
+                            "AI strategies of the installed mod are allowed for exactly these")
     baked.add_argument("--game-dir", dest="game_dir", required=True)
     baked.add_argument("--model", default="sonnet")
     baked.add_argument("--run-dir", dest="run_dir")

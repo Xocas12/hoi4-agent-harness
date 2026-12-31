@@ -210,12 +210,14 @@ def kinds(include_refused: bool = False) -> list[str]:
 
 
 def _removed(kind: str) -> dict[str, dict[str, str]]:
-    """REMOVED_VALUES for ``kind``, with the values its command route cannot post in this game
+    """The values this process does not offer: those always refused, those no command route may
+    post yet (live_routes.closed_values) and those its command route cannot post in this game
     (live_routes.withheld_values, #1248)."""
     from . import live_routes
 
     out = {arg: dict(values) for arg, values in REMOVED_VALUES.get(kind, {}).items()}
-    for arg, values in live_routes.withheld_values(kind).items():
+    for arg, values in [*live_routes.closed_values(kind).items(),
+                        *live_routes.withheld_values(kind).items()]:
         out.setdefault(arg, {}).update(values)
     return out
 
@@ -256,6 +258,28 @@ LIVE_NOTES = {
 }
 
 
+#: What run_agency's description says of the actions it offers only when they may be posted.
+SPY_MASTER_NOTES = {
+    "become_spy_master": " become_spy_master takes your faction's spy master seat while it is empty "
+                         "(3 different upgrades and 1 faction initiative).",
+    "ask_for_spy_master": " ask_for_spy_master asks the ally who holds that seat for it (the same, "
+                          "180 days after the seat last changed; the ally answers yes or no, and you "
+                          "pay on a yes).",
+    "take_faction_post": " take_faction_post takes one of your faction's other intelligence posts "
+                         "while nobody holds it (post; 3 different upgrades and 1 faction "
+                         "initiative, 180 days after it last changed).",
+    "ask_for_faction_post": " ask_for_faction_post asks the ally who holds the post for it (the "
+                            "same conditions; the ally answers yes or no).",
+    "operations_priority": " operations_priority sets how your operations rank for equipment "
+                           "(priority).",
+    "appoint_post_advisor": " appoint_post_advisor puts one of your advisors who are not hired in a "
+                            "faction intelligence post you hold, spy_master included, in place of "
+                            "the one there (post, advisor; intelligence_agency lists who may; free).",
+    "remove_post_advisor": " remove_post_advisor takes the advisor out of a post you hold (post); "
+                           "you keep the post.",
+}
+
+
 def _description(kind: str, live: bool = False) -> str:
     description = _sources()[kind][0]
     if live and kind in LIVE_NOTES:
@@ -263,6 +287,9 @@ def _description(kind: str, live: bool = False) -> str:
     if kind == "diplomacy_act":
         description += (" (No declare_war: justify a war goal with justify_war_goal and let the "
                         "game's AI declare through set_ai_directive.)")
+    if kind == "run_agency":
+        closed = _removed(kind).get("action", {})
+        description += "".join(text for action, text in SPY_MASTER_NOTES.items() if action not in closed)
     if kind == "dismantle_faction":
         description += " Permanent: confirm must be true."
     from . import live_routes

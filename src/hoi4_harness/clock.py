@@ -712,6 +712,26 @@ class ClockHold:
                 return
             self._mark("clock_hold", step="end")
 
+    def abandon(self, *, clear: bool = True) -> None:
+        """Let this hold go without a command to the game: a person runs the clock now (#1271).
+        Its file goes, and with ``clear`` the record of a pause that was ours too, so no later
+        end resumes a game the person paused, nor puts a speed back."""
+        with self._lock:
+            self.holding, self._depth = False, 0
+            self._early, self._carry = False, ""
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            try:
+                with self._locked():
+                    self._file().unlink(missing_ok=True)
+                    if clear and "pending" not in self._shared():
+                        self._save_shared({})
+            except ClockRefused as exc:
+                self._file().unlink(missing_ok=True)
+                self._log(f"clock hold {self.name}: let go, its record left ({exc})")
+            self._mark("clock_hold", step="abandon")
+
     def drop_early(self) -> None:
         """Let an early hold go that no decision will take over (its question was dropped)."""
         with self._lock:
