@@ -212,7 +212,7 @@ class SpyRoute(_Route):
 
     def _recipe(self, command: str, values: dict):
         if not self._usable(command):
-            raise NotNow(f"{command}'s layout is not confirmed for this game build")
+            raise NotNow(cmdchannel.not_posted(command, self.kind, layouts=self.layouts))
         if "action" in values and command == "CDiplomaticActionCommand" and not (
                 cmdchannel.action_status(values["action"], layouts=self.layouts) == "confirmed"
                 or self.unproven):

@@ -267,7 +267,7 @@ def test_502_the_event_route_posts_nothing_while_its_layout_is_only_read(tmp_pat
     r = events(game, unproven=False)
     assert r(answer(ace_promoted__1=2)) == Delivered("live", True, text="steered")
     assert game.posted == [] and game.saves == 0                           # not even the save
-    assert any("CSelectEventOptionCommand's layout is not confirmed" in line for line in r.said)
+    assert any("switched off in this setup: CSelectEventOptionCommand" in line for line in r.said)
     # negative: the same order with the layout confirmed is posted
     lay = copy.deepcopy(LAY)
     lay["commands"]["CSelectEventOptionCommand"]["status"] = "confirmed"
@@ -362,7 +362,7 @@ def test_502_the_diplomacy_route_falls_back_with_a_reason(tmp_path):
     r = diplomacy(game, unproven=False)                    # the layout is only read
     assert r.sendable == ()
     assert r(steer("POL", "non_aggression_pact", "send")).text == "steered" and game.posted == []
-    assert any("CDiplomaticActionCommand's layout is not confirmed" in line for line in r.said)
+    assert any("switched off in this setup: CDiplomaticActionCommand" in line for line in r.said)
     r = diplomacy(game)
     # a send that could be asked for and was not made is not ok, and says why (review of #603)
     got = r(steer("POL", "request_licensed_production", "send"))

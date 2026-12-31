@@ -498,7 +498,7 @@ def test_1075_static_layouts_post_and_hold_nothing_without_unproven(tmp_path, in
     r = route(game, index, unproven=False)
     assert not r.usable() and route(game, index).usable()
     got = r(order("hire_operative", operative=200))
-    assert not got.ok and "layout is not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
     assert not r.holder.beat() and "not confirmed" in r.holder.error
     assert not game.posted and not game.holds
 
