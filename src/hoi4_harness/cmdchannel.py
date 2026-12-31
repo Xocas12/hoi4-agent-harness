@@ -1391,7 +1391,7 @@ class CommandChannel:
 # ``game`` row in a pids.json, and the save must be text and non-ironman, before anything is
 # injected. The channel logic above is what the offline tests cover.
 
-_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|")
+_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|", "|dll|request|")
 
 
 class DllLog:
@@ -1482,8 +1482,8 @@ class DllLog:
         return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
     def acks(self) -> list[str]:
-        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|`` and ``|dll|unapplied|``
-        lines since the last call."""
+        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|``, ``|dll|unapplied|`` and
+        ``|dll|request|`` lines since the last call."""
         if not self.path.exists():
             return []
         with open(self.path, "rb") as fh:
