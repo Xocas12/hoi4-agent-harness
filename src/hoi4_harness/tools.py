@@ -272,6 +272,11 @@ SPY_MASTER_NOTES = {
                             "same conditions; the ally answers yes or no).",
     "operations_priority": " operations_priority sets how your operations rank for equipment "
                            "(priority).",
+    "appoint_post_advisor": " appoint_post_advisor puts one of your advisors who are not hired in a "
+                            "faction intelligence post you hold, spy_master included, in place of "
+                            "the one there (post, advisor; intelligence_agency lists who may; free).",
+    "remove_post_advisor": " remove_post_advisor takes the advisor out of a post you hold (post); "
+                           "you keep the post.",
 }
 
 

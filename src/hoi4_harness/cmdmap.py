@@ -872,6 +872,8 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
         if call is None or b"\x48\x83\xc1\x08\x48\x8b\x01" + call not in read:
             return [f"{what}: slot {obj.get('slot')!r} is not the province getter's its Read slot calls"]
         return []
+    if kind == "advisor":
+        return _check_advisor(img, what, obj, cls)
     if kind not in ("symbol", "mapped", "found"):
         return [f"{what}: kind {kind!r} is not one the DLL finds"]
     out = []
@@ -899,6 +901,43 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
                 break
         else:
             out.append(f"{what}: {obj['read_by']} does not probe a map at [{table:#x}] with these offsets")
+    return out
+
+
+def _check_advisor(img: Image, what: str, obj: dict, cls: dict) -> list[str]:
+    """An advisor of the acting country (#1300): the class's Read slot asks for the symbol, the
+    country, its politics, its advisors, each one's idea and slot by the small getters given, which
+    read the offsets given, and compares the idea's symbol at +0x18; and the screen's function
+    ``asked_by`` asks ``check_rva`` with no price and past full slots, on those same politics."""
+    slots = _slots(img, cls["vtable"])
+    read = slots[23] if len(slots) > 23 else 0
+
+    def body(rva: int, size: int = 8) -> bytes:
+        o = img.off(rva)
+        return img.data[o:o + size] if o is not None else b""
+
+    def calls(rva: int, size: int) -> set[int]:         # its unwind record ends before it does
+        code = body(rva, size)
+        return {rva + i + 5 + struct.unpack_from("<i", code, i + 1)[0]
+                for i in range(len(code) - 4) if code[i] == 0xE8}
+    called = calls(read, 0x1F0)
+    at = {k: int(obj[f"{k}_offset"], 16) for k in ("politics", "list", "idea", "slot")}
+    shapes = {"politics": b"\x48\x8b\x81" + struct.pack("<I", at["politics"]),
+              "list": b"\x48\x8d\x41" + bytes([at["list"]]), "idea": b"\x48\x8b\x41" + bytes([at["idea"]]),
+              "slot": b"\x48\x8d\x81" + struct.pack("<I", at["slot"])}
+    out = [f"{what}: {key} {obj[key]} is not called by the class's Read slot"
+           for key in ("country_rva", *(f"{k}_getter" for k in shapes))
+           if int(obj[key], 16) not in called]
+    out += [f"{what}: {k}_getter {obj[f'{k}_getter']} does not read +{at[k]:#x}"
+            for k, want in shapes.items()
+            if want not in body(int(obj[f"{k}_getter"], 16), 0x80 if k == "politics" else 8)]
+    if b"\x39\x58\x18" not in body(read, 0x1F0):
+        out.append(f"{what}: its Read slot does not compare the idea's symbol at +0x18")
+    asks, politics = int(obj["asked_by"], 16), int(obj["politics_of"], 16)
+    if not {int(obj["check_rva"], 16), politics} <= calls(asks, 0xC0) \
+            or b"\x41\xb1\x01\xc6\x44\x24\x20\x00\x45\x33\xc0" not in body(asks, 0xC0) \
+            or b"\x48\x81\xc1" + struct.pack("<I", at["politics"]) not in body(politics):
+        out.append(f"{what}: {obj['asked_by']} does not ask {obj['check_rva']} that way")
     return out
 
 

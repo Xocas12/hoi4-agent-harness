@@ -53,6 +53,7 @@ the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
 | `change_operation` move, auto_launch, repeat | `CSetOperationTargetCommand`, `CSetOperationAutoCommenceCommand`, `CSetOperationAutoRepeatCommand` |
 | `run_agency` operations_priority | `CSetCountryOperationsPriorityCommand` |
 | `run_agency` take_faction_post, ask_for_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `CDiplomaticActionCommand` |
+| `run_agency` appoint_post_advisor, remove_post_advisor | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -187,8 +188,27 @@ days since the post last changed, and, for a subject, an autonomy level without
 
 `ask_for_faction_post` asks the ally who holds it, with the requests `transfer_cryptology`,
 `transfer_counter_intelligence` and `transfer_operations` (constructors 0x11894d0, 0x1189400,
-0x11895a0, the usual seven arguments: each sets its own id). Each has its own status. Not built:
-putting an advisor in a post or taking one out.
+0x11895a0, the usual seven arguments: each sets its own id). Each has its own status.
+
+An AI ally always says yes: `0x11a4bb0`, the answer to all four requests, is a flat 100 when the
+country asked is not run by a person.
+
+### Its advisor (#1300)
+
+`appoint_post_advisor` puts one of our advisors in a post we hold (the spy master's included), in
+place of the one there, and costs nothing; `remove_post_advisor` takes one out and keeps the post.
+Neither command asks who the advisor is, and removing does not ask whose post it is, so the harness
+asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
+`NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT`, not hired and in no post. The save lists the
+hired in `characters.appointed_advisors` and those in a post in the faction's `upgrades.slots`; one
+in a post takes no hire slot, as `politics_live` counts them (#1238).
+
+The advisor goes as a pointer, which the DLL finds (`OBJ_ADVISOR`, 6): the acting country's own list
+(country +0xff0, +0x40, at most 1024), the idea's symbol and the slot `political_advisor`. None or
+two that match is a refusal. It then asks the game's own question, 0x1178040(politics, advisor, 0,
+1, 0), so an advisor whose `visible` or `available` does not hold, or who repeats a hired one's
+trait, is refused too. Nothing is written before that. The field has its own status, apart from the
+command's: a post seen taken without an advisor does not prove it.
 
 ## The hold
 

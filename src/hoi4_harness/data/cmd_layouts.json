@@ -1875,10 +1875,60 @@
           "note": "0 spy master, 1 cryptology, 2 counter-intelligence, 3 operations (the save: faction upgrades slots)"
         }
       ],
+      "objects": [
+        {
+          "name": "advisor",
+          "offset": "0x30",
+          "kind": "advisor",
+          "optional": true,
+          "slot": "political_advisor",
+          "country_field": "0x28",
+          "symbol_rva": "0x246f60",
+          "country_rva": "0xc0b430",
+          "politics_getter": "0x718370",
+          "politics_offset": "0xff0",
+          "list_getter": "0x247ee0",
+          "list_offset": "0x40",
+          "idea_getter": "0x12be30",
+          "idea_offset": "0x10",
+          "slot_getter": "0x1008d20",
+          "slot_offset": "0x80",
+          "check_rva": "0x1178040",
+          "asked_by": "0x1cc3550",
+          "politics_of": "0x736110",
+          "status": "static",
+          "note": "#1300, read from hoi4.exe 1.20.2.1, not posted: the advisor to put in a post we hold, found among the country's own as the Read slot (0x1c45730) finds it, by its idea and the slot political_advisor, but refused when two match; then the question the pick list asks (0x1cc3550): 0x1178040(politics, advisor, 0, 1, 0), which says no to one that is hired, is in a post, repeats a hired one's trait, or whose own conditions do not hold. The command's own check does not look at the advisor. Absent: the post is taken without one"
+        }
+      ],
       "needs": "class_tests",
       "effect": "as read from the executable, not posted: takes a free intelligence post of the country's faction for one faction initiative",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1287). Validity check 0x1c44130, execute 0x1c41040. The check: a country; its faction; a valid post; a post another country holds is refused (tried using command to take over instead of diplomatic actions); one that is not ours needs faction initiative. The factory leaves the advisor (+0x30) null, as the faction screen's own button does (0x1ca2d10). Posted for a post already held it would take its advisor out, so the harness refuses that."
+    },
+    "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {
+      "mode": "factory",
+      "factory_rva": "0x1c3fb30",
+      "size": 48,
+      "posted_by": [],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the tag index of the country that holds the post"
+        },
+        {
+          "name": "post",
+          "offset": "0x2c",
+          "width": 4,
+          "note": "0 spy master, 1 cryptology, 2 counter-intelligence, 3 operations"
+        }
+      ],
+      "needs": "class_tests",
+      "effect": "as read from the executable, not posted: takes the advisor out of one of the faction's intelligence posts; the holder keeps the post",
+      "status": "static",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1300). Validity check 0x1c434a0: a country, its faction, a valid post; it does not ask whose post it is, so the harness does. The factory's default post is 2."
     },
     "CSetCountryOperationsPriorityCommand": {
       "mode": "factory",
