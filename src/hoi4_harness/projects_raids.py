@@ -601,6 +601,25 @@ def _instance(raid: dict) -> dict:
     return out
 
 
+def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
+    """#1284: the save writes ``victim_country`` only once a raid has ended; until then a raid's
+    victim is whoever holds its target now (raid_plan.victim_of), as the raids screen shows it."""
+    if index is None or not any(not r.get("victim") and "id" in r for r in mine):
+        return
+    w = _world(scan, me)
+    if w is None:
+        return
+    raids = {r.id: r for r in w.raids if r.tag == me}
+    for row in mine:
+        found = raids.get(row.get("id"))
+        if row.get("victim") or found is None:
+            continue
+        holder = raid_plan.victim_of(found, w, index)
+        if holder:
+            row["victim"] = holder
+            row["victim_is"] = "the target's holder now (the save names the victim once the raid ends)"
+
+
 def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     """The raid icons of the alert strip in the game's words (#1139, row A54; localisation
     alert_raid_available_* and alert_raid_launchable_*): the raid types a unit of yours qualifies
@@ -616,7 +635,8 @@ def raid_strip(index, screen: dict, mine: list[dict]) -> list[str]:
     ready = [r for r in mine if r.get("phase") == "PREPARED"]
     if ready:
         out.append("Raids ready to launch: the following raids are ready to launch: " + ", ".join(
-            f"{r.get('type')} against {r.get('victim')} ({r.get('target')}"
+            f"{r.get('type')}" + (f" against {r['victim']}" if r.get("victim") else "")
+            + f" ({r.get('target')}"
             + (f", id {r['id']}" if "id" in r else "") + ")" for r in ready))
     return out
 
@@ -639,6 +659,7 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
                 **_detail(scan, index, me, d), "reach": reach_note(me), "orders": raid_orders(me)}
     found = _instances(scan)
     mine = [_instance(r) for tag, r in found if tag == me]
+    _fill_holders(scan, index, me, mine)
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
@@ -787,6 +808,8 @@ def raid_orders(me: str) -> dict:
                          "game's check and costs apply",
             "launch_raid": "launch a prepared raid of yours by id (at war with the target)",
             "cancel_raid": "cancel a raid of yours by id before it is under way",
+            "set_raid_risk": "turn a planned raid's risk dial: 0 low, 1 medium, 2 high",
+            "set_raid_auto_launch": "turn a planned raid's auto-launch on or off",
             "ai": ai_side(me)})
     else:
         out.update({k: "not in this game: raids are carried only by the command DLL (raids="
@@ -1301,6 +1324,42 @@ def cancel_raid(args: dict, tag: str, index) -> list[str]:
     if not str(args.get("raid") or "").isdigit():
         raise hooks.OrderError("cancel_raid needs raid, the raid's id")
     return _carried("cancel_raid", args)
+
+
+@hooks.order("set_raid_risk",
+             "Turn the risk dial of a raid of yours that is assembling, preparing or prepared, as "
+             "the raids screen does, through its own command (DLL): 0 low, 1 medium (the default), "
+             "2 high. A higher risk raises the success chance and the chance of disaster "
+             "(RAID_*_RISK_SETTING_* in the defines).",
+             {"type": "object", "properties": {
+                 **_RAID_ARG,
+                 "risk_level": {"type": "integer", "minimum": 0, "maximum": 2,
+                                "description": "0 low, 1 medium, 2 high."}},
+              "required": ["raid", "risk_level"]})
+def set_raid_risk(args: dict, tag: str, index) -> list[str]:
+    _routed("set_raid_risk", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("set_raid_risk needs raid, the raid's id")
+    if str(args.get("risk_level")) not in ("0", "1", "2"):
+        raise hooks.OrderError("set_raid_risk needs risk_level 0, 1 or 2")
+    return _carried("set_raid_risk", args)
+
+
+@hooks.order("set_raid_auto_launch",
+             "Turn auto-launch on or off for a raid of yours that is assembling, preparing or "
+             "prepared, as the raids screen's toggle does, through its own command (DLL). With it "
+             "on, the game launches the raid by itself once it is prepared.",
+             {"type": "object", "properties": {
+                 **_RAID_ARG,
+                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."}},
+              "required": ["raid", "auto_launch"]})
+def set_raid_auto_launch(args: dict, tag: str, index) -> list[str]:
+    _routed("set_raid_auto_launch", tag)
+    if not str(args.get("raid") or "").isdigit():
+        raise hooks.OrderError("set_raid_auto_launch needs raid, the raid's id")
+    if not isinstance(args.get("auto_launch"), bool):
+        raise hooks.OrderError("set_raid_auto_launch needs auto_launch, true or false")
+    return _carried("set_raid_auto_launch", args)
 
 
 #: The live channel's raid ladder: one scripted effect per target of modgen.DEFAULT_TAGS, a static

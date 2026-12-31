@@ -45,7 +45,9 @@ LAUNCHABLE = frozenset({"PREPARED"})
 #: and of a ship (51, a carrier's ``carrier={ id type=51 }``).
 RAID_TYPE, WING_TYPE, SHIP_TYPE = 84, 69, 51
 SOURCES = ("air_base", "rocket_site", "naval_base", "carrier", "submarine", "building")
-ORDERS = ("plan_raid", "launch_raid", "cancel_raid")
+ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
+#: #1290: the risk dial's values (RAID_*_RISK_SETTING_* in the defines: low, medium, high)
+RISK_LEVELS = {0: "low", 1: "medium", 2: "high"}
 
 _COMMENT = re.compile(r"#[^\n]*")
 _BLOCK_KEY = re.compile(r"\b([A-Za-z0-9_]+)\s*=\s*\{")
@@ -576,8 +578,14 @@ def sources(d: dict, w: World, index) -> dict:
     prov_state = province_state(index)
     for kind in d.get("starts", ()):
         if kind in ("air_base", "rocket_site"):
-            out[kind] = [{"state": s, "level": b[kind]} for s, b in sorted(w.state_buildings.items())
-                         if kind in b and w.controls_state(s, who)][:20]
+            # #1284: every one, grouped by level (highest first): a cut at the 20 lowest state ids
+            # hid USA's Iwo Jima base (state 645), the one its own nuclear strike flew from
+            levels: dict[int, list[int]] = {}
+            for s, b in sorted(w.state_buildings.items()):
+                if b.get(kind) and w.controls_state(s, who):
+                    levels.setdefault(int(b[kind]), []).append(s)
+            out[kind] = {"count": sum(len(v) for v in levels.values()),
+                         "states_by_level": {str(lv): levels[lv] for lv in sorted(levels, reverse=True)}}
         elif kind == "naval_base":
             rows = []
             for p, level in sorted(w.naval_bases.items()):
@@ -879,6 +887,29 @@ def candidates(text: str, types: dict, index, tags) -> list[dict]:
 
 def cancel(args: dict, w: World) -> Raid:
     return own_raid(args, w, CANCELLABLE, "cancel_raid")
+
+
+def set_risk(args: dict, w: World) -> tuple[Raid, int]:
+    """#1290: the risk dial of a raid of yours not yet under way, as the raids screen sets it."""
+    raw = args.get("risk_level")
+    if isinstance(raw, bool) or not str(raw).isdigit():
+        raise Refused("set_raid_risk needs risk_level: 0 low, 1 medium, 2 high")
+    level = int(raw)
+    if level not in RISK_LEVELS:
+        raise Refused(f"risk_level {level} is not 0 (low), 1 (medium) or 2 (high)")
+    return own_raid(args, w, CANCELLABLE, "set_raid_risk"), level
+
+
+def set_auto_launch(args: dict, w: World) -> tuple[Raid, int]:
+    """#1290: whether a raid of yours launches by itself once prepared, as the screen's toggle."""
+    raw = args.get("auto_launch")
+    if raw in (True, 1, "1", "yes", "true", "on"):
+        value = 1
+    elif raw in (False, 0, "0", "no", "false", "off"):
+        value = 0
+    else:
+        raise Refused("set_raid_auto_launch needs auto_launch: true or false")
+    return own_raid(args, w, CANCELLABLE, "set_raid_auto_launch"), value
 
 
 def _isnum(value) -> bool:

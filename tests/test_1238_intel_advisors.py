@@ -1,8 +1,8 @@
-"""#1238: a faction intelligence advisor (spymaster, head of cryptology) keeps its idea, so
-has_idea is true, but it holds no seat in its slot. V1-B's 1942 autosave: GER's appointed
+"""#1238: a faction intelligence advisor (spymaster, head of operations or cryptology) keeps its
+idea, so has_idea is true, but it holds no seat in its slot. V1-B's 1942 autosave: GER's appointed
 political advisors are Seldte and Kerrl (2 of 3), while Canaris (spymaster since 1941.2.27) and
-Heydrich (1941.2.28) sit in the Axis' intelligence slots. The probe printed all four as held,
-and the political count read 4: slot_free said full and a hire would have been refused.
+Heydrich (head of operations, 1941.2.28) sit in the Axis' intelligence slots. The probe printed
+all four as held, and the political count read 4: slot_free said full and a hire would have been refused.
 
 The fixture is that save's GER characters block, the four characters and the Axis' slots block,
 copied as the game wrote them (tests/fixtures/v1b_1238/ger_1942.txt)."""
