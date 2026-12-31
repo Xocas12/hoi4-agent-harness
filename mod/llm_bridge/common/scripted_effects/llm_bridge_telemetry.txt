@@ -133,6 +133,9 @@ llm_bridge_emit_state = {
 	multiply_temp_variable = { llmb_fuelr = 100 }
 	set_temp_variable = { llmb_cpg = command_power_daily }
 	set_temp_variable = { llmb_civp = num_of_civilian_factories_available_for_projects }
+	# The same number kept in the save, for the trade order's check (#1244): the free factories the
+	# trade screen counts (its 0x1d4eb60 and this trigger's 0x40d060 call the same 0xede740).
+	set_variable = { llmb_trade_civ = num_of_civilian_factories_available_for_projects }
 	set_temp_variable = { llmb_avail_mil = num_of_available_military_factories }
 	set_temp_variable = { llmb_avail_doc = num_of_available_naval_factories }
 	set_temp_variable = { llmb_tension = global.threat }

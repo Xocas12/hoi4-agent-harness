@@ -76,7 +76,8 @@ HIDDEN: dict[str, Hidden] = {
     **{k: Hidden("it goes only through the projects screen's own command (the command DLL, "
                  "projects=command), and this game has no project route")
        for k in ("start_special_project", "assign_scientist", "remove_scientist",
-                 "cancel_special_project", "recruit_scientist", "dismantle_facility")},
+                 "cancel_special_project", "recruit_scientist", "dismantle_facility",
+                 "share_facility", "lend_scientist", "recall_scientist")},
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
@@ -87,6 +88,9 @@ HIDDEN: dict[str, Hidden] = {
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "
                            "templates=command with --command-dll)"),
+    "trade_resource": Hidden("only the command DLL carries it (the trade screen's own command: "
+                             "trade=command with --command-dll); the game's AI buys what the country "
+                             "lacks"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
        for k in ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk",

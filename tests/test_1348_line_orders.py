@@ -106,3 +106,19 @@ def test_1348_the_starved_lines_text_names_the_orders_when_they_are_offered(monk
     assert "move_line" not in "\n".join(W._industry_lines(pic, None))
     monkeypatch.setitem(linecmd.ROUTES, "GER", object())
     assert "move_line it up" in "\n".join(W._industry_lines(pic, None))
+
+
+def test_1348_the_no_effect_text_names_the_orders_when_they_are_offered(monkeypatch):
+    from types import SimpleNamespace
+
+    from hoi4_harness import production, savescan
+
+    monkeypatch.setattr(industry_save, "from_context", lambda ctx: _industry())
+    monkeypatch.setattr(savescan, "of", lambda ctx: SimpleNamespace(
+        country=lambda tag, key: {"llmb_pt_fighter": "20.000"}))
+    monkeypatch.setattr(production, "target_id", lambda ident, index: ("fighter", "role")
+                        if ident in ("fighter", "small_plane_airframe_2") else (ident, "family"))
+    ctx = SimpleNamespace(tag="GER", index=None)
+    assert "No order of yours moves a line" in production.dead_targets(ctx)[0]
+    monkeypatch.setitem(linecmd.ROUTES, "GER", SimpleNamespace(book={}))
+    assert "move_line the line up" in production.dead_targets(ctx)[0]
