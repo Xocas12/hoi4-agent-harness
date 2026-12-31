@@ -685,7 +685,7 @@ class ProjectRoute(_Route):
         try:
             for command in ORDERS[name]:
                 if not self._usable(command):
-                    raise NotNow(f"{command}'s layout is not confirmed for this game build")
+                    raise NotNow(cmdchannel.not_posted(command, self.kind, layouts=self.layouts))
             channel = self._ready()
             if not channel.class_tests_on():
                 raise NotNow("the command DLL's check is not the engine's wrapper on this thread "

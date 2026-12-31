@@ -50,15 +50,35 @@ def _image():
     return cmdmap, data
 
 
-def test_1073_the_layouts_are_static_need_the_class_tests_and_say_where_they_were_read():
+#: Laid out, and not run in a game.
+STATIC = {"CIntelligenceAgencyUpgradeCommand"}
+
+
+SPY_MASTER = "CBecomeSpyMasterCommand"
+
+
+def test_1237_the_spy_master_seat_is_decided_by_p8b():
+    """Its status follows what P8b showed, and the evidence says which."""
+    cmd = LAY["commands"][SPY_MASTER]
+    assert "TO FILL" not in cmd["evidence"], "P8b has not decided become_spy_master yet"
+    passed = "P8b passed" in cmd["evidence"]
+    assert passed or "P8b did not pass" in cmd["evidence"]
+    assert cmd["status"] == ("confirmed" if passed else "static")
+
+
+def test_1073_the_layouts_need_the_class_tests_and_say_what_proved_them():
     for name in (*NAMES, *LATER):
         cmd = LAY["commands"][name]
-        assert (cmd["status"], cmd["mode"], cmd["needs"]) == ("static", "factory", "class_tests"), name
-        assert f"not posted ({LATER.get(name, '#1073')})" in cmd["evidence"], name
-        assert "not posted" in cmd["effect"], name
-        with pytest.raises(ValueError, match="static, not confirmed"):
-            cmdchannel.recipe_for(name, class_tests=True)
-    assert LAY["ai_modules"]["intelligence"]["status"] == "static"
+        assert (cmd["mode"], cmd["needs"]) == ("factory", "class_tests"), name
+        assert cmd["status"] == ("static" if name in STATIC else "confirmed"), name
+        if name != SPY_MASTER:
+            assert "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
+        assert ("rig run" in cmd["evidence"].lower()) is (name not in STATIC), name
+        assert ("not posted" in cmd["effect"]) is (name in STATIC), name
+        if name in STATIC:
+            with pytest.raises(ValueError, match="static, not confirmed"):
+                cmdchannel.recipe_for(name, class_tests=True)
+    assert LAY["ai_modules"]["intelligence"]["status"] == "confirmed"
 
 
 def test_1073_the_layout_check_reads_objects_and_modules_off_the_executable():
@@ -106,10 +126,8 @@ def test_1073_an_object_recipe_refuses_what_the_dll_could_not_build(name, values
         recipe(name, **values)
 
 
-def test_1074_a_hold_names_the_modules_and_is_static_until_confirmed():
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.hold("intelligence", 5, 900)
-    r = cmdchannel.hold("intelligence", 5, 900, allow_static=True)
+def test_1074_a_hold_names_the_modules_and_is_confirmed():
+    r = cmdchannel.hold("intelligence", 5, 900)
     assert r.flags == cmdchannel.FLAG_HOLD and r.wire == 4 and len(r.args) == 3 + 8
     assert {a >> 32 for a in r.args[3:]} == {14, 15}
     for bad in ((0, 900), (5000, 900), (5, -1), (5, 10 ** 6)):

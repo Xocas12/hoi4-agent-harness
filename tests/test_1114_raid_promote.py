@@ -14,22 +14,18 @@ def test_1114_create_and_cancel_are_confirmed_with_the_p1_evidence():
     assert "not refunded" in cancel["evidence"]
 
 
-def test_1114_launch_stays_static():
-    assert CMDS["CExecuteRaidCommand"]["status"] == "static"
+def test_1114_launch_was_confirmed_after_create_and_cancel():
+    # #1218: the V1 raid pass confirmed launch too
+    assert CMDS["CExecuteRaidCommand"]["status"] == "confirmed"
 
 
-def test_1114_recipe_for_builds_create_and_cancel_and_still_refuses_launch():
+def test_1114_recipe_for_builds_create_and_cancel():
     c = cmdchannel.recipe_for("CCancelRaidCommand", raid_type=84, raid_id=442)
     assert c.ctor_rva == 0x1bccb10
     r = cmdchannel.recipe_for("CCreateRaidCommand", **NUKE)
     assert r.flags == cmdchannel.FLAG_RAID
-    try:
-        cmdchannel.recipe_for("CExecuteRaidCommand", raid_type=84, raid_id=442)
-    except ValueError as e:
-        assert "static, not confirmed" in str(e)
-    else:
-        raise AssertionError("launch was built without allow_static")
 
 
-def test_1114_raids_stay_unproven_so_nothing_is_posted_by_default():
-    assert "raids" in control_profile.UNPROVEN
+def test_1114_raids_left_unproven_once_launch_passed():
+    # #1218
+    assert "raids" not in control_profile.UNPROVEN and "raids" in control_profile.PROVEN

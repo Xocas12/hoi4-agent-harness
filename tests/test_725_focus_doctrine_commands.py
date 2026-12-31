@@ -397,7 +397,7 @@ def test_725_a_static_focus_layout_posts_nothing_without_unproven(tmp_path):
     r = focus_route(game, unproven=False)
     got = r(pick("GER_rhineland"))
     assert game.posted == [] and got.ok and got.text == "steered"
-    assert any("not confirmed" in line for line in r.said)
+    assert any("switched off in this setup" in line for line in r.said)
 
 
 # --- the doctrine route -----------------------------------------------------------------------
