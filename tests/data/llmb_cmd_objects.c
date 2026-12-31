@@ -18,7 +18,7 @@ static uint8_t g_state[0x600];
 void *t_game = g_state;
 void *t_opnew(uint64_t size) { g_new_n++; return malloc(size); }
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 static void *t_alloc(void *a, uint64_t n, uint32_t al) { (void)a; (void)al; return malloc(n); }
 static void t_free(void *a, void *p) { (void)a; free(p); }
@@ -35,7 +35,9 @@ void *t_factory(void) {             /* 0x68 bytes, an empty array at +0x30 */
 uint32_t *t_symfind(uint32_t *out, const char *name, uint32_t fallback) {
     *out = strcmp(name, "democratic") == 0 ? 4711u : strcmp(name, "fascism") == 0 ? 4712u
          : strcmp(name, "upgrade_passive_defense") == 0 ? 31u
-         : strcmp(name, "operation_steal_tech") == 0 ? 77u : fallback;
+         : strcmp(name, "operation_steal_tech") == 0 ? 77u
+         : strcmp(name, "GER_wilhelm_canaris") == 0 ? 501u
+         : strcmp(name, "eng_alan_turing") == 0 ? 502u : fallback;
     return out;
 }
 /* the ideology groups: a map keyed by symbol, 0x38-byte entries, table +0x48, mask +0x54,
@@ -73,11 +75,37 @@ static uint64_t t_daily(void *s, uint64_t b, uint64_t c, uint64_t d) { (void)s; 
 static uint64_t t_weekly(void *s) { (void)s; g_weekly++; return 0; }
 void *t_module_vt[24] __attribute__((aligned(8))) = {[14] = (void *)t_daily, [15] = (void *)t_weekly};
 
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
+}
+/* #1300: two countries' politics at +0xff0, the advisors at +0x40 of it (count +0x4c), each with
+ * its idea at +0x10 (its symbol at +0x18) and its slot, an engine string, at +0x80 */
+typedef struct { char pad[0x18]; uint32_t sym; } t_idea_t;
+typedef struct { char pad[0x10]; t_idea_t *idea; char gap[0x68]; char *slot; char *in2; uint64_t len, room; } t_adv_t;
+_Static_assert(offsetof(t_adv_t, slot) == 0x80, "the slot is at +0x80");
+static t_idea_t t_canaris_idea = {{0}, 501u}, t_turing_idea = {{0}, 502u};
+static char t_political[] = "political_advisor";
+static t_adv_t t_canaris = {{0}, &t_canaris_idea, {0}, t_political, 0, 17, 31},
+               t_canaris2 = {{0}, &t_canaris_idea, {0}, t_political, 0, 17, 31},
+               t_canaris_theorist = {{0}, &t_canaris_idea, {0}, 0, 0, 8, 15},
+               t_turing = {{0}, &t_turing_idea, {0}, t_political, 0, 17, 31};
+static t_adv_t *t_ger_list[1100], *t_eng_list[1] = {&t_turing};
+static char t_pol[2][0x60], t_land[2][0x1000];
+static uint32_t g_asked_tag;
+static int g_may = 1, g_may_asked;
+char *t_country(const uint32_t *tag) {
+    g_asked_tag = *tag;
+    return *tag == 5 ? t_land[0] : *tag == 9 ? t_land[1] : NULL;
+}
+uint8_t t_may(void *pol, void *adv, uint8_t price, uint8_t past, uint8_t last) {
+    g_may_asked++;
+    return g_may && pol == t_pol[0] && adv == &t_canaris && !price && past == 1 && !last;
+}
+static void t_roster(t_adv_t **list, int32_t n) {
+    memcpy(t_pol[0] + 0x40, &list, 8); memcpy(t_pol[0] + 0x4c, &n, 4);
 }
 static uint8_t g_main = 1;
 uint8_t t_is_main(void) { return g_main; }
@@ -118,6 +146,10 @@ static void objects(const char *dir, const char *name, uint32_t seq, cmd_t *c) {
     c->r.seq = seq; c->r.ctor_rva = T_RVA32(t_factory); c->r.size = 0x68;
     for (uint32_t i = 1; i + 2 < c->r.argc; i += 3) {
         const uint32_t kind = c->r.arg[i] & 0xff;
+        if (kind == OBJ_ADVISOR) {
+            c->r.arg[i + 1] = T_RVA32(t_symfind) | (uint64_t)T_RVA32(t_country) << 32;
+            c->r.arg[i + 2] = T_RVA32(t_may) | (c->r.arg[i + 2] & 0xffffffff00000000ull);
+        }
         if (kind == OBJ_SYMBOL) c->r.arg[i + 1] = T_RVA32(t_symfind);
         if (kind == OBJ_MAPPED)
             c->r.arg[i + 1] = T_RVA32(t_symfind) | (uint64_t)T_RVA32(t_ideologies) << 32;
@@ -203,7 +235,7 @@ int main(int argc, char **argv) {
     post_command(&c);
     objects(argv[1], "upgrade.bin", 14, &c); c.r.flags &= ~FLAG_FACTORY;
     post_command(&c);
-    objects(argv[1], "upgrade.bin", 15, &c); c.r.arg[1] = (c.r.arg[1] & ~0xffull) | 6;
+    objects(argv[1], "upgrade.bin", 15, &c); c.r.arg[1] = (c.r.arg[1] & ~0xffull) | 9;
     post_command(&c);                                    /* no such kind */
     CHECK(g_factories == made && g_posts == 4 && g_dtors == 0);
 
@@ -241,6 +273,45 @@ int main(int argc, char **argv) {
     objects(argv[1], "network.bin", 29, &c); post_command(&c);
     g_main = 1;
     CHECK(g_holds == 2 && t_module_vt[16] == NULL && g_posts == 4);
+
+    /* 4: an advisor of the acting country, for a faction post (#1300) */
+    for (int i = 0; i < 2; i++) { char *p = t_pol[i]; memcpy(t_land[i] + 0xff0, &p, 8); }
+    { t_adv_t **l = t_eng_list; int32_t n = 1; memcpy(t_pol[1] + 0x40, &l, 8); memcpy(t_pol[1] + 0x4c, &n, 4); }
+    memcpy(&t_canaris_theorist.slot, "theorist", 8);
+    t_ger_list[0] = &t_canaris_theorist; t_ger_list[1] = NULL; t_ger_list[2] = &t_canaris;
+    t_roster(t_ger_list, 3);
+    load(argv[1], "advisor.bin", &c);
+    CHECK(c.r.flags == (FLAG_FACTORY | FLAG_OBJECTS | FLAG_CLASS_TESTS) && c.r.argc == 4
+          && c.r.arg[0] == 2 && (c.r.arg[1] & 0xffffffff) == (6u | 0x30u << 8 | 0x28u << 24)
+          && c.r.arg[2] == (0x246f60ull | 0xc0b430ull << 32)
+          && c.r.arg[3] == (0x1178040ull | 0xff0ull << 32 | 0x40ull << 48 | 0x80ull << 56));
+    made = g_factories;
+    objects(argv[1], "advisor.bin", 30, &c); post_command(&c);
+    CHECK(g_posts == 5 && FIELD(0x30, void *) == &t_canaris && FIELD(0x28, int32_t) == 5
+          && g_asked_tag == 5 && g_may_asked == 1);         /* its other role is passed over */
+    load(argv[1], "seat.bin", &c);
+    CHECK(c.r.argc == 0 && !(c.r.flags & FLAG_OBJECTS));    /* no advisor named: no lookup */
+    t_roster(NULL, 0);
+    objects(argv[1], "advisor.bin", 31, &c); post_command(&c);          /* an empty list */
+    t_ger_list[1] = &t_canaris2; t_roster(t_ger_list, 3);
+    objects(argv[1], "advisor.bin", 32, &c); post_command(&c);          /* two of that name */
+    t_ger_list[1] = NULL;
+    objects(argv[1], "foreign.bin", 33, &c); post_command(&c);          /* ENG's, asked by GER */
+    CHECK(g_asked_tag == 5 && g_may_asked == 1);
+    g_may = 0;
+    objects(argv[1], "advisor.bin", 34, &c); post_command(&c);          /* the game says no */
+    CHECK(g_may_asked == 2);
+    g_may = 1;
+    t_roster(t_ger_list, 1025);
+    objects(argv[1], "advisor.bin", 35, &c); post_command(&c);          /* past the bound */
+    t_roster(t_ger_list, -1);
+    objects(argv[1], "advisor.bin", 36, &c); post_command(&c);
+    t_roster(t_ger_list, 3);
+    objects(argv[1], "advisor.bin", 37, &c); c.r.blob[4] = 77; post_command(&c);   /* no such country */
+    objects(argv[1], "advisor.bin", 38, &c); memset(c.r.blob + 36, 0, 18); post_command(&c); /* no slot name */
+    objects(argv[1], "advisor.bin", 39, &c);
+    c.r.arg[3] = (c.r.arg[3] & 0xffffffff00000000ull) | T_RVA32(t_pol); post_command(&c); /* not code */
+    CHECK(g_posts == 5 && g_factories == made + 1 && g_may_asked == 2);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;

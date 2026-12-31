@@ -31,18 +31,26 @@ The layouts are ``static`` until a rig run reads the effect back, so the route p
 ``unproven=projects`` (``--command-route projects-unproven``). Without the command DLL the orders
 are refused with the reason: there is no mod route at a player's price, and
 ``prefer_special_project`` is the steered substitute.
+
+**The game's AI meanwhile (#1293).** It fills an empty or idle facility within a day, with a
+scientist and a project of its own. So from the moment an order changes a facility until the
+LLM's start shows in a save, its two calls that do so are held for this country (``call_holds``
+``scientists`` and ``project_start``; prototype rewards are still picked): a lease of HOLD_LEASE_S
+that the responder renews, for HOLD_MAX_DAYS game days at most. A start given for a facility whose
+project is still being cancelled waits, and is posted when the facility is free.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import cmdchannel
+from . import cmdchannel, game_calendar
 from . import industry_save as save
-from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route
+from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route, whole
 from .prodcmd import NotNow
 
 START, ATTACH = "CStartProjectCommand", "CAttachScientistCommand"
@@ -66,6 +74,16 @@ POINT = 10000
 #: A start posted right after an attach is checked before the game has run the attach: asked again
 #: this many times, this far apart.
 START_TRIES, START_WAIT_S = 4, 1.5
+
+
+#: The calls of the game's AI that are held while a facility changes hands (#1293), the lease the
+#: DLL ends by itself, how often it is renewed, and the most game days a hold lasts
+HOLDS = ("scientists", "project_start")
+HOLD_LEASE_S, HOLD_RENEW_S, HOLD_MAX_DAYS = 180, 60, 30
+#: game days until a cancelled project or a removed lead is gone (NSpecialProject defines)
+FREE_DAYS = 10
+#: {tag: route}, for the responder's tick (Responder.project_hold_tick)
+ROUTES: dict[str, ProjectRoute] = {}
 
 
 @dataclass(frozen=True)
@@ -560,6 +578,34 @@ def plan_dismantle(state: ProjectState, facility, abort: bool = False) -> list[t
     return [(DISMANTLE, _at(program))]
 
 
+def _day(text) -> int | None:
+    """The day number of a game date (``1942.7.21.4`` or ``1942-07-21``); None when there is none."""
+    found = game_calendar.parse(str(text or ""))
+    return game_calendar.ymd_number(*found) if found else None
+
+
+def _shown(day: int | None) -> str:
+    return ".".join(str(int(n)) for n in game_calendar.from_number(day).split("-")) if day else "?"
+
+
+@dataclass
+class Change:
+    """A facility the LLM is changing: held from ``since`` until ``project``'s start shows."""
+    province: int
+    since: int | None
+    project: str | None = None
+    #: a project runs there still: it is being cancelled, or its lead leaves
+    busy: bool = False
+
+
+@dataclass
+class Waiting:
+    """A start for a facility that is not free yet."""
+    order: dict
+    province: int
+    after: int | None
+
+
 class ProjectRoute(_Route):
     """``route(order, rule) -> Delivered`` for :data:`ORDERS` (Delivery.command_routes). The
     commands go alone: there is no mod route to fall back on, so when one cannot be posted the
@@ -575,6 +621,13 @@ class ProjectRoute(_Route):
         super().__init__(tag, lambda order, rule=None: None, channel, indexes, **kw)
         self.autosave, self.specializations, self.save_wait_s = Path(autosave), specializations, save_wait_s
         self.dlcs, self.prices = dlcs, tuple(prices) or RECRUIT_COST
+        #: #1293: the facilities in change, the start that waits, what to tell the LLM
+        self.changes: dict[int, Change] = {}
+        self.waiting: Waiting | None = None
+        self.notes: list[str] = []
+        self.held = False
+        self._renewed, self._looked = float("-inf"), None
+        self._lock = threading.RLock()
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -607,7 +660,11 @@ class ProjectRoute(_Route):
         return plan_dismantle(state, args.get("facility"), abort)
 
     def __call__(self, order: dict, rule: str | None = None):
-        from .baked import Delivered
+        with self._lock:
+            return self._give(order)
+
+    def _give(self, order: dict):
+        from .tech_view import save_date
 
         name = str((order or {}).get("name") or ORDER)
         args = (order or {}).get("arguments") or {}
@@ -621,9 +678,13 @@ class ProjectRoute(_Route):
             if not channel.class_tests_on():
                 raise NotNow("the command DLL's check is not the engine's wrapper on this thread "
                              "(#542): a handle of the wrong kind would not be refused", later=True)
-            state = project_state(self._save(channel), self.tag)
+            text = self._save(channel)
+            state, today = project_state(text, self.tag), _day(save_date(text))
             if state is None:
                 raise Refused("the save has no special projects for your country")
+            later = self._not_free_yet(args, state) if name == ORDER else None
+            if later is not None:
+                return self._wait(order, ident, later, today)
             steps = self._plan(name, args, state)
             recipes = [(command, cmdchannel.recipe_for(command, layouts=self.layouts,
                                                        allow_static=self.unproven, class_tests=True,
@@ -634,7 +695,31 @@ class ProjectRoute(_Route):
             return self._refuse(name, ident, f"cannot be posted now: {exc}", pending=bool(exc.later))
         except Exception as exc:  # noqa: BLE001 - nothing was sent
             return self._refuse(name, ident, f"command route failed: {type(exc).__name__}: {exc}")
+        known = dict(self.changes)
+        where = _changed(name, args, state, steps)
+        if where is not None:
+            # held before the first command: the AI must not act between two of them
+            running = next(p for p in state.programs if p.province == where).project
+            self.changes[where] = Change(
+                where, known[where].since if where in known else today,
+                str(args.get("project")) if name == ORDER else None, busy=name != ORDER and bool(running))
+            if self.waiting is not None and self.waiting.province == where:
+                self.waiting = None
+            hold = self._renew(channel)
         done: list[str] = []
+        got = self._post_all(channel, name, ident, args, state, recipes, done)
+        if where is not None:
+            if not got.ok and not got.pending and not done:
+                self.changes = known            # nothing changed: hold no longer than before
+                if not known:
+                    self._let_go(channel)
+            else:
+                got = replace(got, text=f"{got.text}; {hold}")
+        return got
+
+    def _post_all(self, channel, name, ident, args, state, recipes, done: list[str]):
+        from .baked import Delivered
+
         for command, recipe in recipes:
             tries = START_TRIES if command == START and ATTACH in done else 1
             for again in range(tries):
@@ -652,12 +737,180 @@ class ProjectRoute(_Route):
                                  text=f"{name} {ident}: {command} sent, not answered yet"
                                       + self._after(done, args))
             if ack.refused or not ack.posted:
-                said = getattr(ack, "reason", "")
-                why = ack.refused or "refused by the game's own check" + (f": {said}" if said else "")
+                why = ack.refused or ("refused by the game's own check" + cmdchannel.said(ack))
                 return self._stopped(name, ident, command, done, args, why, guard=not ack.refused)
             done.append(command)
         self._log(f"projects {self.tag}: {ident} {_LOGGED[name]} by the projects screen's commands")
         return Delivered("live", True, text=f"{name} {ident}: {_said(name, args, state, self.prices)}")
+
+    # --- the game's AI held off (#1293) -------------------------------------------------------
+
+    def _not_free_yet(self, args: dict, state: ProjectState) -> Program | None:
+        """The facility a start is meant for when it is only a matter of days until it is free: its
+        project is being cancelled. Refused when the start could not pass then either."""
+        project = str(args.get("project") or "")
+        d = (self.specializations() or {}).get(project) or {}
+        spec = d.get("specialization")
+        if not spec or project not in state.pool or state.runs(project) is not None:
+            return None
+        mine = [p for p in state.programs if p.specialization == spec and p.dismantling is None
+                and args.get("facility") in (None, p.province)]
+        if any(p.project is None for p in mine):
+            return None
+        soon = next((p for p in mine if p.project in state.pool
+                     and state.pool[p.project].state == STOPPING), None)
+        if soon is None:
+            return None
+        then = replace(soon, project=None, lead_leaving=False,
+                       lead=None if soon.lead_leaving else soon.lead)
+        # the cancelled project may give its points back, so they are asked for only then
+        programs = tuple(then if p is soon else p for p in state.programs)
+        plan_start(replace(state, points=None, programs=programs),
+                   project, spec, soon.province, args.get("scientist"), definition=d, dlcs=self.dlcs,
+                   prices=self.prices)
+        return soon
+
+    def _wait(self, order: dict, ident: str, program: Program, today: int | None):
+        from .baked import Delivered
+
+        old = self.waiting
+        change = self.changes.get(program.province)
+        if old is not None and old.province == program.province and old.order == order:
+            after = today + 1 if today else None       # asked for, still not free
+        else:
+            since = change.since if change else today
+            after = since + FREE_DAYS if since else None
+        self.waiting = Waiting(order, program.province, after)
+        self.changes.setdefault(program.province, Change(program.province, today, busy=True))
+        self._log(f"projects {self.tag}: {ident} waits for the facility in province {program.province}")
+        return Delivered("live", True, text=(
+            f"{ORDER} {ident}: {program.project} is still being cancelled in province {program.province}; "
+            f"the start is posted when the facility is free, about {_shown(after)}, and you are told"))
+
+    def _renew(self, channel) -> str:
+        """Hold the AI's two calls for one more lease; what the LLM is told about it."""
+        self._renewed = self._clock()
+        try:
+            for what in HOLDS:
+                ack = channel.post_wait(cmdchannel.call_hold(
+                    what, self._index(self.tag), HOLD_LEASE_S, layouts=self.layouts,
+                    allow_static=self.unproven), self.ack_s)
+                got = cmdchannel.call_hold_ack(ack.line) if ack and not ack.refused else None
+                if not got or not got["held"]:
+                    raise ValueError(getattr(ack, "refused", "") or "no answer from the command DLL")
+        except (ValueError, KeyError, NotNow, cmdchannel.NotReady, OSError) as exc:
+            if self.held or not self._said_unheld:
+                self._log(f"projects {self.tag}: the game's AI is not held off the facilities: {exc}")
+            self.held, self._said_unheld = False, True
+            return ("the game's AI could not be held off, so it may fill an idle facility before your next "
+                    "order")
+        if not self.held:
+            self._log(f"projects {self.tag}: the game's AI is held off the facilities")
+        self.held, self._said_unheld = True, False
+        until = [c.since for c in self.changes.values() if c.since]
+        last = _shown(max(until) + HOLD_MAX_DAYS) if until else "30 days from now"
+        return ("the game's AI assigns no scientist and starts no project of yours until your start shows "
+                f"in a save, at the latest until {last}")
+
+    _said_unheld = False
+
+    def _let_go(self, channel) -> None:
+        self.waiting = None
+        if not self.held:
+            return
+        self.held = False
+        try:
+            for what in HOLDS:
+                channel.post_wait(cmdchannel.call_hold(what, self._index(self.tag), 0, layouts=self.layouts,
+                                                       allow_static=self.unproven), self.ack_s)
+        except (ValueError, KeyError, NotNow, cmdchannel.NotReady, OSError) as exc:
+            self._log(f"projects {self.tag}: hold not released ({exc}); it ends in {HOLD_LEASE_S} s")
+        self._log(f"projects {self.tag}: the game's AI has the facilities back")
+
+    def reset(self) -> None:
+        with self._lock:
+            self.changes.clear()
+            self.waiting = None
+
+    def keep_hold(self, today=None) -> list[str]:
+        """The responder's tick: end the changes that are over, post a start that waited, renew the
+        lease. What the LLM should be told, usually nothing."""
+        with self._lock:
+            if not self.changes and not self.held:
+                return []
+            channel = self.channel()
+            if channel is None:
+                return []
+            seen = self._look(self._newest())
+            now = max((d for d in (seen, _day(today)) if d), default=None)
+            for c in list(self.changes.values()):
+                if now is None or c.since is None:
+                    c.since = c.since or now
+                elif c.since - now > 5:                     # the log's date lags a little
+                    self._end(c, "an earlier save was loaded")
+                elif now - c.since >= HOLD_MAX_DAYS:
+                    self._end(c, f"no start of yours shows after {HOLD_MAX_DAYS} days")
+            wait = self.waiting
+            if wait is not None and now is not None and (wait.after is None or now >= wait.after):
+                got = self._give(wait.order)
+                if got.pending:                             # not posted now: asked again
+                    self.waiting = wait
+                elif self.waiting is wait or self.waiting is None:      # else put off by a day
+                    self.waiting = None
+                    self.notes.append(got.text)
+            if not self.changes:
+                self._let_go(channel)
+            elif self._clock() >= self._renewed + HOLD_RENEW_S:
+                self._renew(channel)
+            out, self.notes = self.notes, []
+            return out
+
+    def _newest(self) -> str | None:
+        """The text of the newest whole save when it was not looked at yet, else None. No save is
+        asked for: the harness and the game write them often enough."""
+        try:
+            stamp = self.autosave.stat().st_mtime_ns
+            if stamp == self._looked:
+                return None
+            text = self.autosave.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        if not text.startswith("HOI4txt") or not whole(text):
+            return None
+        self._looked = stamp
+        return text
+
+    def _look(self, text: str | None) -> int | None:
+        """End the changes whose start a save shows; its date."""
+        from .tech_view import save_date
+
+        state = project_state(text, self.tag) if text else None
+        if state is None:
+            return None
+        for c in list(self.changes.values()):
+            program = next((p for p in state.programs if p.province == c.province), None)
+            if program is None:
+                self._end(c, "the facility is not yours any more")
+            elif c.project and program.project == c.project and program.lead is not None:
+                p = state.pool.get(c.project)
+                if p is not None and p.started and p.state == RUNNING:
+                    self._end(c, f"{c.project} runs there, led by scientist {program.lead.id}")
+            elif c.busy and program.project is None:
+                c.busy = False
+                if self.waiting is None:
+                    last = _shown(c.since + HOLD_MAX_DAYS) if c.since else "30 days on"
+                    self.notes.append(f"special projects: the facility in province {c.province} is free: "
+                                      "give start_special_project, the game's AI is held off it until "
+                                      + last)
+        return _day(save_date(text))
+
+    def _end(self, change: Change, why: str) -> None:
+        self.changes.pop(change.province, None)
+        if self.waiting is not None and self.waiting.province == change.province:
+            self.waiting = None
+        self.notes.append(f"special projects: province {change.province}: {why}"
+                          + ("" if self.changes else "; the game's AI runs your facilities again where "
+                             "you leave them idle"))
 
     def _after(self, done: list[str], args: dict) -> str:
         """What the commands before the one that failed have changed."""
@@ -672,6 +925,16 @@ class ProjectRoute(_Route):
         text = f"{name} {ident}: {command} {why}{self._after(done, args)}"
         self._log(f"projects {self.tag}: {text}")
         return Delivered("live", False, guard=guard, text=text)
+
+
+def _changed(name: str, args: dict, state: ProjectState, steps) -> int | None:
+    """The province of the facility an order changes, None when it changes none the AI would fill."""
+    if name in (ORDER, "assign_scientist", "remove_scientist"):
+        _command, values = steps[0]
+        return next(p.province for p in state.programs if p.handle.id == values["program_id"])
+    if name == "cancel_special_project":
+        return state.runs(str(args.get("project"))).province
+    return None
 
 
 #: the log's verb (docs/live-order-checks.md greps "<project> started by the projects screen's ...")

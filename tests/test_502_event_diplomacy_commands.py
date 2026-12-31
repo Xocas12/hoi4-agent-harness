@@ -575,7 +575,7 @@ def test_502_command_route_words_wire_the_two_routes(tmp_path, monkeypatch):
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\nextern char __ImageBase;\n"
     "#define T_RVA(s) ((uintptr_t)&(s) - (uintptr_t)&__ImageBase)\n"
-    "unsigned char t_wrapper(void *, unsigned long long);\nunsigned char t_is_main(void);\n"
+    "unsigned char t_wrapper(void *, void *);\nunsigned char t_is_main(void);\n"
     "unsigned char t_post(void *, void *, unsigned char);\nextern unsigned char t_class_byte;\n"
     "void *t_opnew(unsigned long long);\nextern void *t_game, *t_idler;\n"
     "extern void *t_idler_vtable[];\n"
