@@ -74,6 +74,10 @@ follows those:
 | diplomatic pressure | the same, and not a member of a faction we fight | 0x19edd80 |
 | root out resistance | we control the state and resistance is active there | 0x19f0510 |
 
+The mission command itself (0x1ac6920) asks one thing more of every mission in a state: `target`
+must be the country that controls it (0x19e2260), our own for root out resistance. Without it the
+game answers "Invalid state target" (rig check P8R).
+
 Checked against real saves: of the 153 missions the game's own AI had running in three rig saves
 (1941, 1942, 1944), the reading allows 152. The other is a network in a state with no large city
 that is not a capital in that save; why it stands is not known. Not checked before posting, because the save does not write it: the 1%
@@ -91,7 +95,7 @@ reported as not assigned, and `crew_operation` tries again.
 | Checked in the save before posting | The game asks it too, at |
 | --- | --- |
 | the operation is one of the country's and may aim at the target (`allowed`, `visible`) | 0x1231870, 0xad39f0 |
-| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength` | 0xad3820 |
+| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength`; a network with no operative of ours on it counts as 0 | 0xad3820, 0x1268c40 |
 | enough operatives: at most one more than the country employs | 0xad3820 |
 | the tokens (`required_tokens`), and a target state with active resistance where the operation asks for one | the operation's file |
 | for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |

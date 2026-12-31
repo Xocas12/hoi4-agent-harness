@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover|rest|advisor] [--skip step,step]
+        [--plan kx|spymaster|handover|rest|advisor|again] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -17,7 +17,8 @@ Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER)
 ``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA),
 ``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
 every order no other plan has given, then handover's steps, then ITA asks for a second post),
-``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300).
+``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300),
+``again`` (the same save, started afresh: what ``rest`` could not show in P8R).
 Rig only.
 """
 
@@ -505,6 +506,20 @@ def takes_post(s: Session, tag: str, post: str, order: str = "take_faction_post"
     return run
 
 
+def rescue(s: Session, e: str) -> None:
+    """ENG's 10257 goes for the captive in GER; the game is to start it with no order to launch."""
+    def mine(x):
+        return x.b.ops.get(s.report.get("rescue"))
+    s.step("rescue_prepare", e, prepare(s, e, "rescue", operation="operation_rescue_operative",
+                                        target="GER", operatives=[10257]))
+    s.step("rescue_auto_launch", e, simple(
+        s, e, "change_operation", lambda x: mine(x) is not None and (mine(x).auto or mine(x).started),
+        operation=s.report.get("rescue"), change="auto_launch", on=True))
+    s.step("rescue_starts_by_itself", e, later(
+        s, 15, lambda: mine(s.side(e)) is not None and mine(s.side(e)).started,
+        "the game launched the rescue with no order to launch"))
+
+
 def rest(s: Session) -> None:
     """V1B_1942-01-12.hoi4 (1942.1.17). ENG: operation 49552 (resistance, against GER) is in
     preparation, 18704 is GER's captive, networks of 100 in GER and 90 in ITA. GER is not held: its
@@ -544,15 +559,7 @@ def rest(s: Session) -> None:
         s, e, "change_operation", lambda x: boost in x.b.ops
         and (x.b.ops[boost].auto or x.b.ops[boost].started),
         operation=boost, change="auto_launch", on=True))
-    s.step("rescue_prepare", e, prepare(s, e, "rescue", operation="operation_rescue_operative",
-                                        target="GER", operatives=[10257]))
-    s.step("rescue_auto_launch", e, simple(
-        s, e, "change_operation", lambda x: s.report["rescue"] in x.b.ops
-        and (x.b.ops[s.report["rescue"]].auto or x.b.ops[s.report["rescue"]].started),
-        operation=s.report.get("rescue"), change="auto_launch", on=True))
-    s.step("rescue_starts_by_itself", e, later(
-        s, 15, lambda: s.side(e).b.ops[s.report["rescue"]].started,
-        "the game launched the rescue with no order to launch"))
+    rescue(s, e)
     handover(s)
     s.step("post_answered", it, takes_post(s, it, "operations", "ask_for_faction_post", 30))
     s.step("operation_moved_runs", e, runs(s, e, boost, 45))
@@ -577,15 +584,37 @@ def advisor(s: Session) -> None:
         s, 3, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
 
 
+def again(s: Session) -> None:
+    """V1B_1942-01-12.hoi4, ENG: what P8R could not show. There the four operatives on the network
+    in GER were home within the first hour, and an operation cannot use a network nobody is on: so
+    one goes back first. No operative here is one of operation 49552's."""
+    e = "ENG"
+    s.step("network_manned", e, simple(
+        s, e, "set_operative_mission", lambda x: doing(s, e, 10572, "build_intel_network", state=6),
+        operatives=[10572], mission="build_intel_network", state=6))
+    s.step("network_counts", e, later(
+        s, 5, lambda: s.side(e).w.strength.get("GER", 0) >= 50, "the network in GER is at 50 or more"))
+    s.step("mission_root_out_resistance", e, simple(
+        s, e, "set_operative_mission",
+        lambda x: doing(s, e, 20570, "root_out_resistance", state=116),
+        operatives=[20570], mission="root_out_resistance", state=116))
+    s.step("operation_token", e, prepare(s, e, "token", operation="operation_steal_tech_army",
+                                         target="GER"))
+    s.step("operation_token_cancel", e, simple(
+        s, e, "cancel_operation", lambda x: s.report.get("token") not in x.b.ops,
+        operation=s.report.get("token")))
+    rescue(s, e)
+
+
 PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
-         "advisor": advisor}
+         "advisor": advisor, "again": again}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
                      "handover": {"ITA"}, "rest": {"ENG", "ITA"},
-                     "advisor": {"ENG"}}[plan.__name__]
+                     "advisor": {"ENG"}, "again": {"ENG"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
