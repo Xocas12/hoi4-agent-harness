@@ -455,7 +455,7 @@ countries={
 \t\t}
 \t\tnukes={
 \t\t\t{
-\t\t\t\tamount=3
+\t\t\t\tamount=2003
 \t\t\t\tnukes_ready=1
 \t\t\t}
 \t\t\t{
@@ -660,11 +660,12 @@ def test_raids_own_detected_against_and_types_for_this_country(index):
 
 def test_nukes_held_reactors_owned_and_projects(index):
     out = projects_raids.nukes_view(ctx(index), None)
-    # #1265: bombs are the game's count (llmb_nukes); amount is progress toward the next one
+    # #1332: amount is 1000 x bombs + progress (2003: 2 bombs), cross-checked with llmb_nukes
     assert out["bombs"]["nuclear_bomb"] == {"bombs": 2, "save_nukes_ready": 1,
-                                            "production_progress": "3.0 of 2555 toward the next "
+                                            "production_progress": "3.0 of 1000 toward the next "
                                                                    "bomb (0%)"}
     assert out["bombs"]["thermonuclear_bomb"]["bombs"].startswith("no confirmed count")
+    assert out["bombs"]["thermonuclear_bomb"]["inferred_bombs"] == 0
     assert out["reactors"] == [{"building": "nuclear_reactor", "state": 64, "level": 1}]
     assert "nuclear_production_factor = 3" in out["reactor_effects"]["nuclear_reactor"]
     assert out["projects"]["sp_nuclear_reactor"]["status"] == "in progress"
