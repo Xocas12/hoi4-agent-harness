@@ -325,7 +325,8 @@ def test_1023_the_cli_wires_the_raid_route_for_the_three_orders(tmp_path, monkey
     assert isinstance(routes[0], deskcmd.RaidRoute) and routes[0] is routes[1] is routes[2]
     assert routes[0].unproven is True and "raids" not in got
     assert projects_raids.ROUTED == {"GER"} and live_routes.is_live("cancel_raid")
-    assert any("plan_raid, launch_raid and cancel_raid go through the command route" in s for s in said)
+    assert any("plan_raid, launch_raid, cancel_raid, set_raid_risk and set_raid_auto_launch go "
+               "through the command route" in s for s in said)
     # without the DLL: no route, and the orders stay refused
     monkeypatch.setattr(projects_raids, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())

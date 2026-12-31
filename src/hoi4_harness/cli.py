@@ -2135,7 +2135,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 # (static until a rig run proves it; only with raids-unproven, as the layouts)
                 deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
-            say("decisions: plan_raid, launch_raid and cancel_raid go through the command route "
+            say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
+                "set_raid_auto_launch go through the command route "
                 "(the raids screen's own commands; no effect carries a raid, so there is no mod "
                 "route"
                 + ("; the game's raid AI is held for this country while the harness runs"
