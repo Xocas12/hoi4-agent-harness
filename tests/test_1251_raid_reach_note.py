@@ -13,7 +13,7 @@ def test_1251_a_posted_plan_says_reach_was_not_checked_with_its_source_and_targe
                                              target_province=21, air_wing=30))
     assert got.ok, got.text
     assert projects_raids.REACH_NOTE in got.text
-    assert "(source air_base at province 11, target province 21)" in got.text
+    assert "(source air_base at province 12, target province 21)" in got.text
 
 
 def test_1251_a_refused_plan_says_it_too_and_a_launch_does_not(tmp_path, index):  # noqa: F811

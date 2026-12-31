@@ -1261,7 +1261,7 @@ class Desk:
         self._keep_events()
         parts = []
         for ident, n in batch.items():
-            view = events.view(ident) if events is not None else {}
+            view = events.view(ident, known="met") if events is not None else {}
             parts.append(f"## {ident} (fired just now; the game's AI took option {n})\n"
                          + _cut(json.dumps(view, default=str), 2500))
         prompt = ("DECISION: events, for next time. These events fired for your country and the "
@@ -1335,7 +1335,7 @@ class Desk:
         self._keep_events()
         parts = []
         for ident, why in batch.items():
-            view = events.view(ident) if events is not None else {}
+            view = events.view(ident, known="announced") if events is not None else {}
             parts.append(f"## {ident} ({why})\n" + _cut(json.dumps(view, default=str), 2500))
         prompt = ("DECISION: events. These events are expected for your country. The game takes "
                   "the option you choose the moment the event opens; without an answer the game's "
@@ -1496,10 +1496,17 @@ class Desk:
         history = self._history()
         expected = self._expected()
         ranked = []
+        try:
+            screens = self.windows.bind(self.index)
+        except Exception:  # noqa: BLE001
+            screens = None
         for ident in ids:
             event = catalog.get(ident)
             if event is None or event.hidden or len(event.options) < 2:
                 continue
+            seen = getattr(screens, "seen", None)
+            if seen is not None and not seen(event):
+                continue        # #1314: an event only other countries get is on none of its screens
             if ident in self.answers or ident in self.asked_events or ident in self.every_time \
                     or ident in self.asked_after:
                 # #915: before the first dated line the restored state may be another
