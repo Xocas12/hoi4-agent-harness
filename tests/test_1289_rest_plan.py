@@ -35,7 +35,7 @@ def held(live, tmp_path, index, monkeypatch, answer="yes", deaf=False):  # noqa:
 
 
 def test_1289_every_mission_is_given_by_a_plan(live):  # noqa: F811
-    plans = "".join(inspect.getsource(p) for p in live.PLANS.values())
+    plans = "".join(inspect.getsource(p) for p in (*live.PLANS.values(), live.moved))
     given = {m for m, _where in live.MISSIONS} | {
         m for m in spy_plan.MISSIONS if f'mission="{m}"' in plans}
     assert given | {"none"} >= set(spy_plan.MISSIONS)
@@ -76,7 +76,9 @@ def test_1289_the_rig_save_can_show_every_step(live):  # noqa: F811
         spy_plan.mission({"mission": name, "operatives": [10572], **where}, w, idx, number)
     for change in ({"change": "move", "state": 6}, {"change": "repeat", "on": True}):
         spy_ops.change({"operation": 49552, **change}, w, b, idx)
-    for args in ({"operation": "operation_make_resistance_contacts", "target": "ITA", "state": 1},
+    spy_plan.cipher({"action": "use", "target": "ROM"}, w, number, idx)
+    for args in ({"operation": "operation_make_resistance_contacts", "target": "ITA", "state": 1,
+                  "operatives": [20570, 35683]},
                  {"operation": "operation_steal_tech_army", "target": "GER"},
                  {"operation": "operation_rescue_operative", "target": "GER", "operatives": [10257]}):
         spy_ops.prepare(args, w, b, idx, number)

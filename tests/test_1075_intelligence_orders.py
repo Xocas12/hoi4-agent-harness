@@ -113,6 +113,10 @@ def op(ident, name, state="on_mission", mission=None):
     return {"id": ident, "name": name, "state": state, "mission": mission}
 
 
+#: a country with no agency asks 12000 for its cipher; using the bonus halves it (#1334)
+AMOUNTS = {"working": 8450, "broken": 12000, "used": 6000}
+
+
 def agency(**kw) -> dict:
     return {"created": True, "creating": False, "slots": (4, 4),
             "ops": [op(100, "Anna", mission=("build_intel_network", "ENG", 2)), op(101, "Bruno"),
@@ -166,7 +170,7 @@ def _agency_text(a: dict) -> str:
         out += (f"\t\t\t\t\t{{\n\t\t\t\t\t\ttarget=\"{tag}\"\n"
                 + ("\t\t\t\t\t\tdecryption=yes\n" if how == "working" else "")
                 + ("\t\t\t\t\t\tactive=yes\n" if how == "used" else "")
-                + "\t\t\t\t\t\tamount=8450\n"
+                + f"\t\t\t\t\t\tamount={a.get('amounts', {}).get(tag) or AMOUNTS.get(how, 8450)}\n"
                 + ('\t\t\t\t\t\tdate="1941.1.1.1"\n' if how in ("broken", "used") else "")
                 + "\t\t\t\t\t}\n")
     out += "\t\t\t\t}\n\t\t\t}\n\t\t\trecruitment={\n\t\t\t\trecruitable_operatives={\n"

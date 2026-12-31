@@ -165,7 +165,12 @@ def _province(state: int, target: str, shape: Shape, w: World, index) -> int:
     provinces = sorted(int(p) for p in getattr(info, "provinces", ()) if str(p).isdigit())
     if not provinces:
         raise Refused(f"the map does not say which provinces state {state} has")
-    return provinces[0]
+    # #1326: the operation keeps the province and reads nothing from it but its state (0x14a5aa0,
+    # 0x14a87f0), so any of them aims it. This is the one the game's AI names: 19 of its 22 in our
+    # saves are their state's most valuable.
+    theirs = [p for p in provinces if w.held_provinces.get(p, w.owners.get(state, holder))
+              == target] or provinces
+    return max(theirs, key=lambda p: (w.points.get(p, 0.0), -p))
 
 
 def prepare(args: dict, w: World, b: Board, index, number) -> tuple[dict, list]:
