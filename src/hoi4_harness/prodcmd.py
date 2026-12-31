@@ -201,7 +201,8 @@ class ProductionRoute:
     def _ready(self):
         missing = [n for n in NEEDED if not cmdchannel.confirmed(n, layouts=self.layouts)]
         if missing:
-            raise NotNow(f"{missing[0]}'s layout is not confirmed for this game build")
+            raise NotNow(cmdchannel.not_posted(missing[0], "production", layouts=self.layouts,
+                                               can_opt_in=False))
         channel = self.channel()
         if channel is None:
             raise NotNow("the command DLL is not in the game", later=True)

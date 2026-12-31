@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover|rest|advisor|again] [--skip step,step]
+        [--plan kx|spymaster|handover|rest|advisor|again|load] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -18,7 +18,8 @@ Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER)
 ``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
 every order no other plan has given, then handover's steps, then ITA asks for a second post),
 ``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300),
-``again`` (the same save, started afresh: what ``rest`` could not show in P8R).
+``again`` (the same save, started afresh: what ``rest`` could not show in P8R),
+``load`` (the same save, started afresh, with no hold and no order: what a load alone does).
 Rig only.
 """
 
@@ -482,7 +483,7 @@ def handover(s: Session) -> None:
 
 
 #: The missions no other plan gives, each possible for ENG in V1B_1942-01-12.hoi4.
-MISSIONS = (("quiet_network", {"state": 6}), ("propaganda", {"state": 6}),
+MISSIONS = (("quiet_network", {"state": 6, "others_go_home": True}), ("propaganda", {"state": 6}),
             ("boost_ideology", {"state": 6}), ("root_out_resistance", {"state": 116}),
             ("control_trade", {"target": "SWE"}), ("diplomatic_pressure", {"target": "SWE"}))
 
@@ -571,17 +572,107 @@ def rest(s: Session) -> None:
 
 
 def advisor(s: Session) -> None:
-    """V1B_1942-01-12.hoi4, alone or after ``rest`` in the same game: ENG's cryptology post (#1300)."""
+    """V1B_1942-01-12.hoi4, alone or after ``again`` in the same game: ENG's cryptology post (#1300)."""
     e = "ENG"
-    # Turing out of the cryptology post and back; the second needs a DLL with the lookup
-    s.step("post_advisor_out", e, simple(
-        s, e, "run_agency", lambda x: x.w.posts[1].owner == e and not x.w.posts[1].advisor,
-        action="remove_post_advisor", post="cryptology"))
+    # P8ADV: leaving gives up the post, so it is taken again (1 initiative) before Turing goes in
+    s.step("post_left", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner != e,
+        action="leave_faction_post", post="cryptology"))
+    s.step("post_taken_again", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner == e,
+        action="take_faction_post", post="cryptology"))
     s.step("post_advisor_in", e, simple(
         s, e, "run_agency", lambda x: x.w.posts[1].advisor == "ENG_alan_turing",
         action="appoint_post_advisor", post="cryptology", advisor="eng_alan_turing"))
+    s.wait(3)           # P8ADV2 judged the next step on the save he was put in with
     s.step("post_advisor_stays", e, later(
-        s, 3, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
+        s, 0, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
+
+
+def first_hour(s: Session, tag: str):
+    """Who still has the mission the save was loaded with, once the game has run an hour with no
+    order of ours. In P8R four of ENG's were home by then (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ran = s.wait(1, lambda: s.date != since)
+        now = s.side(tag).w.operatives
+        s.keep("HOUR1")
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i not in now or now[i].doing != o.doing]
+        return ran and not lost, f"{since} to {s.date}: " + ("; ".join(lost) or "every mission stands")
+    return run
+
+
+def moved_alone(s: Session, tag: str, ident: int, name: str, mission: str, state: int):
+    """One operative gets another mission; the others must keep theirs. In P8R three of ENG's in
+    the same country were home an hour after such an order (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ok, text = s.order(tag, "set_operative_mission", operatives=[ident], mission=mission,
+                           state=state, others_go_home=True)
+        s.keep(name)
+        shown = doing(s, tag, ident, mission, state=state)
+        now = s.side(tag).w.operatives
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i != ident and (i not in now or now[i].doing != o.doing)]
+        return ok and shown and not lost, (f"{since} to {s.date}: "
+                                           + ("; ".join(lost) or "the others keep theirs") + " | " + text)
+    return run
+
+
+def one_moves(s: Session) -> None:
+    """V1B_1942-01-12.hoi4: at load, before the clock runs (P8R's first order again). The
+    save's record of ENG's network in GER names other states than its operatives do; GER's in ENG
+    agrees, so GER's 33710 is the control."""
+    s.step("eng_one_moves", "ENG", moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6))
+    s.step("ger_one_moves", "GER", moved_alone(s, "GER", 33710, "GER_MOVED", "quiet_network", 126))
+
+
+def with_others(s: Session, name: str, ident: int, mission: str, home: set[int], **args):
+    """An order to one of ENG's: exactly ``home`` of the others are home after it, the rest keep
+    theirs, and the answer names those (#1378)."""
+    def run():
+        was, since = s.side("ENG").w.operatives, s.date
+        ok, text = s.order("ENG", "set_operative_mission", operatives=[ident], mission=mission,
+                           state=6, **args)
+        s.keep(name)
+        now = s.side("ENG").w.operatives
+        moved = {i: f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                 if i != ident and (i not in now or now[i].doing != o.doing)}
+        right = (set(moved) == home and all(spy_plan.at_home(now[i], "ENG") for i in home)
+                 and all(str(i) in text for i in home))
+        return ok and right and doing(s, "ENG", ident, mission, state=6), (
+            f"{since} to {s.date}: " + ("; ".join(moved.values()) or "the others keep theirs")
+            + " | " + text)
+    return run
+
+
+def quiet(s: Session) -> None:
+    """V1B_1942-01-12.hoi4 (#1378). ENG's 8846, 9932, 10257 and 10572 are on one network in GER."""
+    e, three = "ENG", {8846, 9932, 10257}
+    s.step("active_leaves_others", e, with_others(s, "ACTIVE", 10572, "propaganda", set()))
+    s.step("quiet_refused", e, refused(
+        s, e, "sends home your others on it", "set_operative_mission", operatives=[10572],
+        mission="quiet_network", state=6))
+    s.step("quiet_accepted", e, with_others(s, "QUIET", 10572, "quiet_network", three,
+                                            others_go_home=True))
+    s.step("active_on_quiet_refused", e, refused(
+        s, e, "with an active mission the game sends home your others on it", "set_operative_mission",
+        operatives=[10257], mission="build_intel_network", state=6))
+    s.step("active_on_quiet_accepted", e, with_others(
+        s, "WOKEN", 10257, "build_intel_network", {10572}, others_go_home=True))
+
+
+def one_moves_later(s: Session) -> None:
+    """``one_moves`` on a fresh copy of the same save, once the clock has run some hours."""
+    s.trial("first_hour", "ENG", first_hour(s, "ENG"))
+    one_moves(s)
+
+
+def load(s: Session) -> None:
+    """The control for ``again``: nothing held, nothing ordered."""
+    s.trial("first_hour", "ENG", first_hour(s, "ENG"))
+    s.wait(1)
 
 
 def again(s: Session) -> None:
@@ -589,6 +680,7 @@ def again(s: Session) -> None:
     in GER were home within the first hour, and an operation cannot use a network nobody is on: so
     one goes back first. No operative here is one of operation 49552's."""
     e = "ENG"
+    s.trial("first_hour", e, first_hour(s, e))
     s.step("network_manned", e, simple(
         s, e, "set_operative_mission", lambda x: doing(s, e, 10572, "build_intel_network", state=6),
         operatives=[10572], mission="build_intel_network", state=6))
@@ -607,17 +699,25 @@ def again(s: Session) -> None:
 
 
 PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
-         "advisor": advisor, "again": again}
+         "advisor": advisor, "again": again, "load": load,
+         "one_moves": one_moves, "one_moves_later": one_moves_later,
+         "quiet": quiet}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
                      "handover": {"ITA"}, "rest": {"ENG", "ITA"},
-                     "advisor": {"ENG"}, "again": {"ENG"}}[plan.__name__]
+                     "advisor": {"ENG"}, "again": {"ENG"}, "load": set(),
+                     "one_moves": {"ENG", "GER"},
+                     "one_moves_later": {"ENG", "GER"},
+                     "quiet": {"ENG"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
+        if plan in (again, load, one_moves, one_moves_later, quiet) and not s.report["steps"]:
+            s.save()
+            s.keep("LOADED")            # before the hold: what the save itself says
         s.report["hold"] = s.hold()
         s.say(f"held: {s.report['hold']}. Let the clock run now.")
         s.save()

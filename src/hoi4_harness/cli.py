@@ -2163,18 +2163,15 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             projects_raids.ROUTED.add(tag.upper())
             projects_raids.ODDS[tag.upper()] = route.odds          # #1247
             projects_raids.REACH[tag.upper()] = route.reach        # #1256
-            if unproven["raids"]:
-                # #1120: the LLM runs this country's raids, so the game's raid AI is held for it
-                # (static until a rig run proves it; only with raids-unproven, as the layouts)
-                deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
+            # #1120, #1218: the LLM runs this country's raids, so the game's raid AI is held for
+            # it (the hold's layout is confirmed; a lease the DLL lets lapse by itself)
+            deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
             say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
                 "set_raid_auto_launch go through the command route "
                 "(the raids screen's own commands; no effect carries a raid, so there is no mod "
                 "route"
-                + ("; the game's raid AI is held for this country while the harness runs"
-                   if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
-                   "posted until they are, or until --command-route names raids-unproven") + ")")
+                "; the game's raid AI is held for this country while the harness runs)")
         built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
     if "research" in built:
         from . import live_routes, researchcmd, savescan, tech_view

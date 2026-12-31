@@ -23,9 +23,7 @@ EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/co
 def test_1120_the_call_hold_is_static_and_names_the_call_and_its_bytes():
     hold = cmdchannel.load_layouts()["call_holds"]["raids"]
     assert (hold["site_rva"], hold["target_rva"], hold["target_sig"], hold["tag_offset"],
-            hold["status"]) == ("0x11536ab", "0x1b0f360", "4c8bdc574883ec50", "0x8", "static")
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.call_hold("raids", 5, 900)
+            hold["status"]) == ("0x11536ab", "0x1b0f360", "4c8bdc574883ec50", "0x8", "confirmed")
     r = cmdchannel.call_hold("raids", 5, 900, allow_static=True)
     assert r.flags == cmdchannel.FLAG_CALL_HOLD and r.wire == 4
     assert r.args == (5, 900, 0x11536AB | 0x1B0F360 << 32, 8)
@@ -173,7 +171,12 @@ def test_1120_a_refused_or_static_hold_leaves_the_country_unheld():
     projects_raids.HELD.add("GER")
     r, _t = _route(_Chan(refused="the call site does not call that function (another game build?)"))
     assert "refused" in r.keep_hold() and "GER" not in projects_raids.HELD
+    import json
+
+    static = json.loads(json.dumps(cmdchannel.load_layouts()))
+    static["call_holds"]["raids"]["status"] = "static"                  # as before #1218
     r, _t = _route(_Chan(HELD_LINE), unproven=False)
+    r.layouts = static
     assert "not confirmed" in r.keep_hold() and "GER" not in projects_raids.HELD
     assert "still runs for your country" in projects_raids.ai_side("GER")
 
