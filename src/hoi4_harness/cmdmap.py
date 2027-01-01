@@ -870,6 +870,8 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_template(img, name, lay, cls, text, tva)
         for obj in lay.get("objects") or () if lay.get("mode") == "factory" else ():
             out += _check_object(img, name, obj, cls, text, tva)
+        if lay.get("resolve"):
+            out += _check_resolve(img, name, lay["resolve"], cls)
     for what, mod in sorted((layouts.get("ai_modules") or {}).items()):
         out += _check_modules(img, data, what, mod)
     if layouts.get("ai_filter"):
@@ -984,6 +986,30 @@ def _check_object(img: Image, name: str, obj: dict, cls: dict, text: bytes, tva:
                 break
         else:
             out.append(f"{what}: {obj['read_by']} does not probe a map at [{table:#x}] with these offsets")
+    return out
+
+
+def _check_resolve(img: Image, name: str, res: dict, cls: dict) -> list[str]:
+    """#1447: a layout's ``resolve`` slot is the one the class's vtable holds there, starts with
+    the bytes given (what the DLL compares before it calls it), and reads the symbol field and
+    writes the pointer field the layout names (``mov edx, [rbx+sym]`` ... ``mov [rbx+ptr], rax``)."""
+    what = f"{name}: resolve"
+    slots = _slots(img, cls["vtable"])
+    rva, slot = int(res["rva"], 16), int(res.get("slot", -1))
+    if not 0 <= slot < len(slots) or slots[slot] != rva:
+        return [f"{what}: vtable slot {slot} is not {rva:#x}"]
+    at = img.off(rva)
+    body = img.data[at:at + 0x80] if at is not None else b""
+    if body[:16].hex() != str(res["sig"]).lower():
+        return [f"{what}: {rva:#x} does not start with {res['sig']}"]
+    end = body.find(b"\xc3")
+    body = body[:end] if end >= 0 else body
+    sym, ptr = struct.pack("<I", int(res["symbol_offset"], 16)), struct.pack("<I", int(res["pointer_offset"], 16))
+    out = []
+    if re.search(rb"\x8b[\x80-\xbf]" + re.escape(sym), body) is None:
+        out.append(f"{what}: {rva:#x} does not read the symbol at {res['symbol_offset']}")
+    if re.search(rb"\x48\x89[\x80-\xbf]" + re.escape(ptr), body) is None:
+        out.append(f"{what}: {rva:#x} does not write the pointer at {res['pointer_offset']}")
     return out
 
 
