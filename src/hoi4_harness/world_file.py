@@ -93,6 +93,9 @@ _SAVE_OF = re.compile(r"^source: .*?\| save of (?P<save>[^|]*)\|", re.M)
 #: A page built from a save more than this many game days before the game's date shows its age
 #: above its text in ``look`` and in the INDEX (#1492); STALE_DAYS is the stronger warning.
 OLD_DAYS = 3
+#: the Files heading's note that pages can be of different dates (#1492)
+DATES_NOTE = ('; files can be of different dates: "save of" names the older save a page was '
+              'built from')
 
 
 def page_asof(text: str) -> str:
@@ -110,11 +113,14 @@ def page_asof(text: str) -> str:
 
 
 def age_note(text: str, today: str) -> str:
-    """The line that tells the model a page is older than the game (#1492): '' within OLD_DAYS,
-    the STALE warning past STALE_DAYS, else the save's date and age."""
+    """The line that tells the model a page is older than the game (#1492): the STALE warning past
+    STALE_DAYS; for a page whose header names an older save ("save of"), that save's date and age
+    past OLD_DAYS; else ''. A page without "save of" already says its date in "as of"."""
     stale = stale_note(text, today)
     if stale:
         return stale
+    if not _SAVE_OF.search((text or "")[:600]):
+        return ""
     asof = page_asof(text)
     age = days_between(asof, today) if asof and today else None
     if age is None or age <= OLD_DAYS:
@@ -1628,6 +1634,18 @@ def load_pages() -> dict[str, str]:
     return dict(_PAGES_LOADED["errors"])
 
 
+def _src_save(src) -> str:
+    """The SAVE sections' save date of an index source ('' when it has none)."""
+    return iso(getattr(src, "save_date", "") or "") if getattr(src, "save_date", "") else ""
+
+
+def _save_of(ctx) -> str:
+    """The save a page renders from when it is older than the build's date (#1492), else ''. A
+    context without a save date (a test's stand-in) has none."""
+    save = getattr(ctx, "save_date", "") or ""
+    return save if save and save != getattr(ctx, "date", "") else ""
+
+
 def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
     """Every registered page's sections. A page may write only its own path, or files under its
     own folder, never a built-in section's path (``reserved``): a page registered as
@@ -1684,7 +1702,7 @@ def render_page(ctx: PageContext, path: str, render, reserved) -> list[Section]:
         # #1492: a page renders from the save of ctx.save_date, whatever the log's date
         out += split_long(Section(rel, title, what or title, "page", ctx.date,
                                   body[1:] if body and body[0].startswith("# ") else body,
-                                  save_of=ctx.save_date if ctx.save_date != ctx.date else ""))
+                                  save_of=_save_of(ctx)))
     if refused:
         out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
                            "wrote outside its own path", "page", ctx.date,
@@ -3004,8 +3022,8 @@ class WorldFile:
             alone ran past INDEX_CHARS and cut the countries and "how to look" off the end."""
             out = list(head)
             out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
-                    "last looked; files can be of different dates: \"save of\" names the save a page "
-                    "was built from)", "path | what is in it | source, as of | ~tokens"]
+                    "last looked" + DATES_NOTE + ")", "path | what is in it | source, as of | ~tokens"]
+            dated[0] = len(DATES_NOTE)
             folded: list[str] = []
             for sec in built:
                 if sec.path.startswith("countries/"):
@@ -3018,13 +3036,18 @@ class WorldFile:
                 if (level >= 1 and page) or level >= 3:
                     what = what if len(what) <= 40 else what[:37] + "..."
                 asof = sec.asof or "not yet"
-                if sec.save_of and sec.save_of != sec.asof:
-                    asof += f", save of {sec.save_of}"          # #1492: pages of two dates
+                # #1492: a page from an older save than the SAVE sections' (the Freshness line
+                # above) names its save and age; one from the same save needs no words here
+                behind = bool(sec.save_of) and sec.save_of not in (sec.asof, _src_save(src))
+                if behind:
+                    asof += f", save of {sec.save_of}"
+                    dated[0] += len(f", save of {sec.save_of}")
                 age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
                 if age is not None and age > STALE_DAYS:
                     asof += f" (STALE: {age} days old)"
-                elif age is not None and age > OLD_DAYS and sec.save_of:
+                elif age is not None and age > OLD_DAYS and behind:
                     asof += f" ({age} days old)"
+                    dated[0] += len(f" ({age} days old)")
                 if level >= 2 and page:
                     out.append(f"{sec.path}{mark} | {sec.source} {asof} | "
                                f"{tokens(len(texts[sec.path])):,}")
@@ -3061,13 +3084,17 @@ class WorldFile:
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
         tail[-1] = playset_text.fit(tail[-1])
+        # #1492: the date additions (the Files heading's note, "save of" and the age) do not
+        # count against INDEX_CHARS, so the index keeps the rows and the cut it had without them
+        dated = [0]
         for level in range(5):
             text = compose(level)
-            if len(text) <= INDEX_CHARS:
+            if len(text) - dated[0] <= INDEX_CHARS:
                 break
-        if len(text) > INDEX_CHARS:
+        room = INDEX_CHARS + dated[0]
+        if len(text) > room:
             note = f"\n(index cut at {INDEX_CHARS:,} characters)\n"
-            text = text[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0] + note
+            text = text[:room - len(note)].rsplit("\n", 1)[0] + note
         return text
 
     # -- reading it back -------------------------------------------------------------------
