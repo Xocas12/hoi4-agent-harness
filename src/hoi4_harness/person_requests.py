@@ -281,7 +281,8 @@ def asked_text(country: str, ident: int, kind: str, contents: str, until: str, p
     return (country + (" (the person)" if person else "")
             + f" sent you a request on the diplomacy screen: {what}."
             + (f" Terms: {contents}." if contents else
-               " Its terms are being read, and you are told them next." if reading else "")
+               " Its terms are being read and you are told them next: you can refuse now, and accept "
+               "once you have them." if reading else "")
             + (" You said yes to this ahead; look at the terms and answer." if promised else "")
             + f" It waits for you: answer_request country {country} id {ident}, accept or refuse"
             + (", soon: it may have waited for days already, and the day it was sent is being checked"

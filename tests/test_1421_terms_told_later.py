@@ -63,13 +63,55 @@ def test_1421_nothing_else_about_requests_waits_for_the_save(slow):
     assert not any("terms:" in n.text for n in r.watch("1942-02-21"))
 
 
-def test_1421_a_save_that_never_comes_is_said_and_the_llm_can_answer(slow):
+def test_1421_an_accept_is_held_until_the_terms_are_told(slow):
+    game, r, come = slow
+    game.sends("ask_for_state_control", 9)
+    assert "ask_for_state_control" in T.order(r, "accept", request="ask_for_state_control").text
+    r.watch("1942-02-21")
+    for args in ({"id": 9}, {"request": "ask_for_state_control"}):
+        got = T.order(r, "accept", **args)
+        assert not got.ok and "terms of request 9 are still being read" in got.text
+    come()
+    assert not T.order(r, "accept", id=9).ok and game.answers == []     # read, and not told yet
+    assert "terms: state 207" in r.watch("1942-02-21")[0].text and game.answers == []
+    assert T.order(r, "accept", id=9).ok and game.answers == [(2, 4713, 9, requestcmd.ACCEPT)]
+
+
+def test_1421_a_refusal_goes_through_before_the_terms_are_in(slow):
+    game, r, _come = slow
+    game.sends("ask_for_state_control", 9)
+    r.watch("1942-02-21")
+    assert T.order(r, "refuse", id=9).ok and r._reading.is_alive()
+    assert game.answers == [(2, 4713, 9, requestcmd.DECLINE)]
+
+
+def test_1421_an_answer_given_ahead_stays_as_it_was(slow):
+    """A yes to a kind with terms is a promise to look; a yes or a no to the others is given at once."""
+    game, r, come = slow
+    assert T.order(r, "accept", request="ask_for_state_control").ok
+    assert T.order(r, "accept", request="docking_rights").ok
+    game.sends("ask_for_state_control", 9)
+    game.sends("docking_rights", 10)
+    said = [n.text for n in r.watch("1942-02-21")]
+    assert any("You said yes to this ahead" in t for t in said)
+    assert game.answers == [(2, 4713, 10, requestcmd.ACCEPT)] and not T.order(r, "accept", id=9).ok
+    come()
+    r.watch("1942-02-21")
+    assert T.order(r, "accept", id=9).ok and r.intents == {}
+
+
+def test_1421_terms_that_cannot_be_read_are_said_at_the_last_call(slow):
     game, r, come = slow
     game.sends("ask_for_state_control", 9)
     r.watch("1942-02-21")
     come(None)
-    (terms,) = r.watch("1942-02-21")
-    assert "the terms could not be read" in terms.text
+    assert r.watch("1942-02-25") == [] and not T.order(r, "accept", id=9).ok
+    game.now += requestcmd.SAVE_RETRY_S                                 # another save is asked for
+    assert r.watch("1942-02-25") == [] and game.saves == 2
+    come(None)
+    r._checked = ("1942-03-10", game.now)                               # no comparison is due (#1395)
+    (last,) = r.watch("1942-03-11")
+    assert last.wake and "terms could not be read" in last.text and "Last call" in last.text
     assert T.order(r, "accept", id=9).ok and game.answers == [(2, 4713, 9, requestcmd.ACCEPT)]
 
 

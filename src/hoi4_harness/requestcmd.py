@@ -100,6 +100,14 @@ class Waiting:
     #: its terms are still to be read (#1421); then what the save said of them, until it is told
     reading: bool = False
     terms: str | None = None
+    #: the last call said that they could not be read: it may be accepted without them
+    blind: bool = False
+
+    @property
+    def unseen(self) -> bool:
+        """Whether the LLM has still to see the terms: a person sees them before the accept button."""
+        unasked = not self.told and (not self.name or self.name in person_requests.TERMS)
+        return (self.reading or self.terms is not None or unasked) and not self.blind
 
 
 @dataclass(frozen=True)
@@ -227,6 +235,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
             if answer == "stop":
                 self._let_go(one)
                 return "the game's AI answers that request"
+            if answer == "accept" and one.unseen:
+                raise Refused(_UNSEEN.format(one.asked.id))
             self._post_answer(channel, one, answer)
             if country == self.person and self.intents.get(one.name, {}).get("answer") == "accept":
                 # the promise is kept
@@ -239,6 +249,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
             return "nothing is answered ahead any more: you are asked when they send it"
         now = [w for w in self.waiting.values()
                if w.name == kind and w.country == country and not w.posted]
+        if answer == "accept" and (unseen := next((w for w in now if w.unseen), None)) is not None:
+            raise Refused(_UNSEEN.format(unseen.asked.id))
         for one in now:
             self._post_answer(channel, one, answer)
         if now and answer == "accept":
@@ -352,7 +364,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         def run() -> None:
             try:
                 text = self._save(channel)
-            except Exception as exc:  # noqa: BLE001 - asked again for the day; the terms are given up
+            except Exception as exc:  # noqa: BLE001 - asked again; the last call says what is missing
                 self._read_after = self._clock() + SAVE_RETRY_S
                 self._log(f"requests {self.tag}: no save to read the waiting requests in: {exc}")
                 text = ""
@@ -360,23 +372,26 @@ class HeldRequestRoute(_Filter, RequestRoute):
                 return
             if text:
                 self._redate(text, ids)
-            self._read_terms(text, ids)
+                self._read_terms(text, ids)
 
         self._reading = threading.Thread(target=run, daemon=True, name=f"request-reads-{self.tag}")
         self._reading.start()
 
     def _read_terms(self, text: str, ids: list[int]) -> None:
-        """Keep the terms of ``ids`` from a save's text for the next look ('' : no save came)."""
+        """Keep the terms of ``ids`` from a save's text for the next look. One the save does not
+        show, or whose terms cannot be read, is looked for in another save."""
         for one in [w for i in ids if (w := self.waiting.get(i)) is not None and w.reading]:
             try:
-                name, terms = person_requests.terms(text, self.tag, one.asked.id) if text else ("", "")
-                terms = terms or ("the save shows no terms" if text else "")
-            except Exception as exc:  # noqa: BLE001 - asked without them, and said
+                name, terms = person_requests.terms(text, self.tag, one.asked.id)
+            except Exception as exc:  # noqa: BLE001 - asked again; the last call says it
                 self._log(f"requests {self.tag}: the terms of request {one.asked.id} were not read: {exc}")
-                name, terms = "", ""
+                name = ""
+            if not name:
+                self._read_after = self._clock() + SAVE_RETRY_S
+                continue
             with self._lock:
                 one.name, one.reading = one.name or name, False
-                one.terms = terms or "the terms could not be read"
+                one.terms = terms or "the save shows no terms"
 
     def _redate(self, text: str, ids: list[int] | None = None) -> None:
         """Take the day each waiting request (of ``ids``, when given) was sent from a save's text."""
@@ -451,9 +466,12 @@ class HeldRequestRoute(_Filter, RequestRoute):
             elif days >= LAST_CALL_DAYS and not one.last_call and days < LATEST_DAYS:
                 one.last_call = True
                 one.until = _ends_after(days)
+                one.blind = one.reading
+                blind = ("Its terms could not be read, so you would accept without having seen them. "
+                         if one.blind else "")
                 news.append(News(
                     f"{one.country}'s {self._name(one)} (request {one.asked.id}) still waits for your "
-                    f"answer after {days} days. Last call: answer_request country {one.country} id "
+                    f"answer after {days} days. {blind}Last call: answer_request country {one.country} id "
                     f"{one.asked.id}, accept or refuse, within {one.until - days} days, or the game's "
                     "AI answers it", wake=True, key=f"person_request|{one.asked.id}|last"))
             elif days >= one.until:
@@ -559,6 +577,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
         return int((self._clock() - one.at) / DAY_S)
 
 
+_UNSEEN = ("the terms of request {} are still being read. You are told them as soon as they are in: decide "
+           "then. A refusal goes through at once")
 _DONE = {"accept": "accepted", "refuse": "refused"}
 
 
