@@ -12,6 +12,17 @@ popup's command (#1294), is read from hoi4.exe 1.20.2.1 and tested offline: noth
 into a game. Both post only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without
 them the chat is told not to promise anything about a person's request.
 
+## Requests the LLM's country sends
+
+`set_ai_directive ask_military_access` and its like lean the game's AI towards asking; in a live
+game five countries had it for 18 game days and none asked (#1401). `send_request`
+(`send_request.py`) sends military access, docking rights, air base access, and offers of ports or
+air bases, by the command the diplomacy screen posts. It is refused while the same request waits
+for an answer, within a day of the last request to that country, and by the game's own check. Each
+kind is offered without `unproven=diplomacy` only once its own layout is confirmed; none is yet:
+military access and docking rights posted by the rig were seen in a save, air base access was
+refused by the game, the two offers have not been posted.
+
 ## What the LLM can do: `answer_request`
 
 1. The person sends a request. The game's AI walks the country's requests once a game hour; the DLL
@@ -62,6 +73,15 @@ does. After 25 (three days after a last call that came late, 28 at most) the har
 AI answers it, and the LLM is told that it did; the same when the game refuses the LLM's answer, or an answer settles nothing
 within 10 seconds. If the harness stops, it releases the hold; if it dies, the DLL's lease ends within
 180 seconds.
+
+The hold also ends while the harness runs, where it would keep a request from the AI that no LLM was told of
+(#1395). It is given up when the watch for requests has not come round for 180 seconds. Every 5 game days the
+newest save's own list is compared with what the DLL's lines said: a request that has waited two days
+and that no line told of is told from the save. Where the game wrote no save for 18 days one is asked for, and
+after 23 without one the game's AI answers requests again, until a save can be compared.
+
+A save that is still loading refuses the hold ("no game yet"); it is asked for again after 60 seconds (#1391).
+Until the hold is on, the game's AI answers requests as it does without this.
 
 ### The fallback
 

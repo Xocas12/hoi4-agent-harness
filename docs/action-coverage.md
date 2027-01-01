@@ -32,7 +32,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
 | Politics | 11 | 5 | 0 | 2 | 4 | 0 |
-| Diplomacy and factions | 36 | 13 | 0 | 16 | 7 | 0 |
+| Diplomacy and factions | 36 | 14 | 0 | 15 | 7 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
 | Battle plans | 8 | 0 | 0 | 7 | 1 | 0 |
@@ -44,9 +44,9 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **159** | **56** | **3** | **37** | **62** | **1** |
+| **All** | **159** | **57** | **3** | **36** | **62** | **1** |
 
-Of the exact rows, 34 are proven live, 20 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 34 are proven live, 21 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -59,7 +59,7 @@ Owner's priorities first, then what matters most to winning and is used most:
 3. **R1 Research** (exact, static): `set_research` posts `CSetResearchCommand`, the research screen's command ([research-commands.md](research-commands.md), #1089); the rig run is what is left.
 4. **N1 Naval missions** and **AR2 air missions** (steer): `CNavalMissionSetTypeCommand` and family, `CStratAirSetMissionCommand`; then **AR1** wing bases.
 5. **I4, I5 Spy missions and operations** (built as commands, not proven live: #1075, #1076): `CSetOperativeMissionCommand`, `CCreateOperationCommand` / `CLaunchOperationCommand`.
-6. **A4 Training divisions** (steer), **PR7** conversion, **C3-C5** railways and the construction queue, **G6** garrison templates, **N2-N3** fleets, repair and refit, **D5/D7/D12/D19** sends that are steered (a `CDiplomaticActionCommand` with each action object, as D3 does for three).
+6. **A4 Training divisions** (steer), **PR7** conversion, **C3-C5** railways and the construction queue, **G6** garrison templates, **N2-N3** fleets, repair and refit, **D7/D12/D19** sends that are steered (a `CDiplomaticActionCommand` with each action object, as D3 does for three).
 
 Battle plans (B rows) stay steer: the micro work moves the divisions, and drawing the AI's plan objects directly is after these.
 
@@ -141,7 +141,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D2 | Guarantee independence; revoke a guarantee | - | exact | live | diplomacy_act guarantee; revoke_guarantee (15 political power) | - |
 | D3 | Offer a non-aggression pact | `CDiplomaticActionCommand` | exact | live | diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact | - |
 | D4 | Offer military access | - | exact | static | as D3, COfferMilitaryAccessAction (offer_military_access) | - |
-| D5 | Request military access, docking rights or air base access | - | steer | offline | set_ai_directive / diplomacy_steer where listed | - |
+| D5 | Request military access, docking rights or air base access | - | exact | static | diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI | - |
 | D6 | Invite into our faction | - | exact | static | as D3, COfferJoinFactionAction (offer_join_faction) | - |
 | D7 | Ask to join a faction | - | steer | offline | set_ai_directive ally | - |
 | D8 | Leave a faction | - | exact | live | diplomacy_act leave_faction | - |

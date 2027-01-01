@@ -692,14 +692,14 @@
   {
    "id": "D5",
    "action": "Request military access, docking rights or air base access",
-   "grade": "steer",
-   "proof": "offline",
-   "route": "set_ai_directive / diplomacy_steer where listed",
-   "where": "diplo_live.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI",
+   "where": "send_request.py, diplo_live.py",
    "tests": [
-    "tests/test_418_diplo_live.py"
+    "tests/test_1401_send_request.py"
    ],
-   "key": "diplomacy_steer"
+   "key": "send_request"
   },
   {
    "id": "D6",

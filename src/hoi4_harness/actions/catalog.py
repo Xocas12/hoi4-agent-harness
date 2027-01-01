@@ -689,8 +689,9 @@ def names() -> list[str]:
 AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "ignore",
                  "prepare_war", "declare_war", "avoid_war", "volunteers", "lend_lease", "ally",
                  "spy_on", "sabotage", "steal_tech",
-                 # Diplomacy that needs the other side's answer: the AI asks or offers, with its
-                 # own timing, and the other side decides (diplo_action_desire); and how this
+                 # Diplomacy that needs the other side's answer: the AI may ask or offer, if
+                 # and when it sees a use (#1401: five countries, 18 days, nothing sent), and the
+                 # other side decides (diplo_action_desire); and how this
                  # country answers the target's own requests (diplo_action_acceptance).
                  "ask_military_access", "ask_docking_rights", "ask_air_base_access",
                  "offer_docking_rights", "offer_air_base_access", "ask_market_access",
@@ -764,7 +765,10 @@ ACTIONS += [
             "(declare when it can), avoid_war (the veto: the AI will not justify or declare "
             "war on them; it cannot end a war already running), volunteers (send volunteers "
             "to them), lend_lease (send "
-            "them lend-lease), ally (seek an alliance). Intelligence: spy_on (build an "
+            "them lend-lease), ally (seek an alliance). The ask_*, offer_*, call_to_arms and "
+            "join_their_war ones only lean the AI towards sending that request: it sends one if "
+            "and when it sees a use, maybe never, and nothing tells you that it did not. "
+            "Intelligence: spy_on (build an "
             "intel network there), sabotage (sabotage its industry), steal_tech."
         ),
         requires_confirmation=True,
