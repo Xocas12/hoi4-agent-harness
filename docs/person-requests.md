@@ -101,8 +101,14 @@ newest save's own list is compared with what the DLL's lines said: a request tha
 and that no line told of is told from the save. Where the game wrote no save for 18 days one is asked for, and
 after 23 without one the game's AI answers requests again, until a save can be compared.
 
-A save that is still loading refuses the hold ("no game yet"); it is asked for again after 60 seconds (#1391).
-Until the hold is on, the game's AI answers requests as it does without this.
+A save that is still loading refuses the hold ("no game yet"); it is asked for again after 5 seconds
+(#1391, #1477). Until the hold is on, the game's AI answers requests as it does without this.
+
+What it answered while nothing was held (a save loading, a stop, a hold that ran out) is told to the LLM once
+(#1495, `unasked.py`): who asked, on which day, and the right or pact in force since, where the save shows one.
+It is read from `active_relations/<TAG>/last_send_diplomat` of every sender, every 5 game days, and is kept in
+the run folder, so a responder that was stopped tells what came meanwhile. The save keeps only a country's last
+request and not its kind, so of two sent between two looks the earlier is not seen.
 
 ### The fallback
 
