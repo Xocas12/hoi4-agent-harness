@@ -37,7 +37,9 @@ scientist and a project of its own. So from the moment an order changes a facili
 LLM's start shows in a save, its two calls that do so are held for this country (``call_holds``
 ``scientists`` and ``project_start``; prototype rewards are still picked): a lease of HOLD_LEASE_S
 that the responder renews, for HOLD_MAX_DAYS game days at most. A start given for a facility whose
-project is still being cancelled waits, and is posted when the facility is free.
+project is still being cancelled waits, and is posted when the facility is free. With
+``aifilter=projects`` the calls stay held and the LLM is asked first about every idle facility
+(facility_choice, #1416).
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import cmdchannel, game_calendar, joint_research
+from . import cmdchannel, facility_choice, game_calendar, joint_research
 from . import industry_save as save
 from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _country, _Route, whole
 from .prodcmd import NotNow
@@ -62,7 +64,7 @@ ORDER = "start_special_project"
 ORDERS = {ORDER: (START, ATTACH), "assign_scientist": (ATTACH, UNATTACH),
           "remove_scientist": (UNATTACH,), "cancel_special_project": (STOP,),
           "recruit_scientist": (RECRUIT,), "dismantle_facility": (DISMANTLE, ABORT),
-          **joint_research.ORDERS}
+          facility_choice.LEAVE: (), **joint_research.ORDERS}
 #: the facility building of each specialization (common/buildings/00_buildings.txt)
 FACILITIES = {"land": "land_facility", "naval": "naval_facility", "air": "air_facility",
               "nuclear": "nuclear_facility"}
@@ -598,6 +600,24 @@ def _shown(day: int | None) -> str:
     return ".".join(str(int(n)) for n in game_calendar.from_number(day).split("-")) if day else "?"
 
 
+def startable(state: ProjectState, defs: dict, spec: str, dlcs=None) -> tuple[list[str], dict, dict]:
+    """The projects of ``spec`` that a free facility can start now, those whose conditions the save
+    cannot tell (with the conditions), and what the others lack."""
+    can, unsure, lack = [], {}, {}
+    for pid, d in defs.items():
+        p = state.pool.get(pid)
+        if d.get("specialization") != spec or p is None or p.completed or state.runs(pid):
+            continue
+        why = blockers(state, pid, d, dlcs)
+        if why:
+            lack[pid] = "; ".join(why)
+        elif conditions(state, d, dlcs)[0] is None:
+            unsure[pid] = d.get("available", "")
+        else:
+            can.append(pid)
+    return can, unsure, lack
+
+
 @dataclass
 class Change:
     """A facility the LLM is changing: held from ``since`` until ``project``'s start shows."""
@@ -627,7 +647,8 @@ class ProjectRoute(_Route):
 
     def __init__(self, tag: str, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], specializations: Callable[[], dict], *,
-                 dlcs=None, prices=RECRUIT_COST, save_wait_s: float = SAVE_WAIT_S, **kw):
+                 dlcs=None, prices=RECRUIT_COST, save_wait_s: float = SAVE_WAIT_S,
+                 first_choice: bool = False, **kw):
         super().__init__(tag, lambda order, rule=None: None, channel, indexes, **kw)
         self.autosave, self.specializations, self.save_wait_s = Path(autosave), specializations, save_wait_s
         self.dlcs, self.prices = dlcs, tuple(prices) or RECRUIT_COST
@@ -636,6 +657,9 @@ class ProjectRoute(_Route):
         self.waiting: Waiting | None = None
         self.notes: list[str] = []
         self.held = False
+        #: #1416: the idle facilities the LLM is asked about before the AI fills them; None: off
+        self.choice = facility_choice.FirstChoice() if first_choice else None
+        self._ask_after = float("-inf")
         self._renewed, self._looked = float("-inf"), None
         self._lock = threading.RLock()
 
@@ -644,6 +668,8 @@ class ProjectRoute(_Route):
 
     def offers(self, kind: str) -> bool:
         """An order is offered when every command it may need can be posted (#1248)."""
+        if kind == facility_choice.LEAVE and self.choice is None:
+            return False
         return self.usable() and all(self._usable(c) for c in ORDERS.get(kind, ()))
 
     def _refuse(self, name: str, ident: str, why: str, **kw):
@@ -682,6 +708,8 @@ class ProjectRoute(_Route):
         args = (order or {}).get("arguments") or {}
         ident = " ".join(str(args[k]) for k in ("project", "scientist", "facility")
                          if args.get(k) is not None and not (k != "project" and args.get("project")))
+        if name == facility_choice.LEAVE:
+            return self._leave(ident, args)
         try:
             for command in ORDERS[name]:
                 if not self._usable(command):
@@ -732,6 +760,17 @@ class ProjectRoute(_Route):
             else:
                 got = replace(got, text=f"{got.text}; {hold}")
         return got
+
+    def _leave(self, ident: str, args: dict):
+        from .baked import Delivered
+
+        why = ("the game's AI is not held off your idle facilities in this game" if self.choice is None
+               else self.choice.leave(_int(args.get("facility"))))
+        if why:
+            return self._refuse(facility_choice.LEAVE, ident, why)
+        return Delivered("live", True, text=f"{facility_choice.LEAVE} {ident}: the game's AI gets it, "
+                         "and any other facility of yours that stands idle"
+                         + (", when your own change is through" if self.changes else ""))
 
     def _post_all(self, channel, name, ident, args, state, recipes, done: list[str]):
         from .baked import Delivered
@@ -847,18 +886,26 @@ class ProjectRoute(_Route):
         with self._lock:
             self.changes.clear()
             self.waiting = None
+            if self.choice is not None:
+                self.choice.reset()
 
     def keep_hold(self, today=None) -> list[str]:
         """The responder's tick: end the changes that are over, post a start that waited, renew the
         lease. What the LLM should be told, usually nothing."""
         with self._lock:
-            if not self.changes and not self.held:
+            if not self.changes and not self.held and self.choice is None:
                 return []
             channel = self.channel()
             if channel is None:
                 return []
             seen = self._look(self._newest())
             now = max((d for d in (seen, _day(today)) if d), default=None)
+            if self.choice is not None and self.choice.wants_save(now) and self._clock() >= self._ask_after:
+                self._ask_after = self._clock() + HOLD_RENEW_S
+                try:
+                    self._look(self._save(channel))
+                except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+                    self._log(f"projects {self.tag}: no save to look for idle facilities in: {exc}")
             for c in list(self.changes.values()):
                 if now is None or c.since is None:
                     c.since = c.since or now
@@ -874,7 +921,9 @@ class ProjectRoute(_Route):
                 elif self.waiting is wait or self.waiting is None:      # else put off by a day
                     self.waiting = None
                     self.notes.append(got.text)
-            if not self.changes:
+            if self.choice is not None:
+                self.notes += self.choice.tick(now, self.changes)
+            if not self.changes and not (self.choice is not None and self.choice.holds(now)):
                 self._let_go(channel)
             elif self._clock() >= self._renewed + HOLD_RENEW_S:
                 self._renew(channel)
@@ -902,6 +951,8 @@ class ProjectRoute(_Route):
 
         state = project_state(text, self.tag) if text else None
         if state is None:
+            if text and self.choice is not None:            # no facilities to ask about: seen all the same
+                self.choice.seen = _day(save_date(text))
             return None
         for c in list(self.changes.values()):
             program = next((p for p in state.programs if p.province == c.province), None)
@@ -918,15 +969,25 @@ class ProjectRoute(_Route):
                     self.notes.append(f"special projects: the facility in province {c.province} is free: "
                                       "give start_special_project, the game's AI is held off it until "
                                       + last)
-        return _day(save_date(text))
+        day = _day(save_date(text))
+        if self.choice is not None and day is not None:
+            self.notes += self.choice.look(state, day, self.changes, lambda spec: self._choices(state, spec))
+        return day
+
+    def _choices(self, state: ProjectState, spec: str) -> tuple[list[str], str]:
+        """What the LLM may start in an idle facility of ``spec``, and who could lead it."""
+        can, unsure, _lack = startable(state, self.specializations() or {}, spec, self.dlcs)
+        return ([*can, *(f"{p} (if its conditions hold: special_projects view)" for p in unsure)],
+                who_can_lead(state, spec, self.prices))
 
     def _end(self, change: Change, why: str) -> None:
         self.changes.pop(change.province, None)
         if self.waiting is not None and self.waiting.province == change.province:
             self.waiting = None
+        back = not self.changes and self.choice is None
         self.notes.append(f"special projects: province {change.province}: {why}"
-                          + ("" if self.changes else "; the game's AI runs your facilities again where "
-                             "you leave them idle"))
+                          + ("; the game's AI runs your facilities again where you leave them idle"
+                             if back else ""))
 
     def _after(self, done: list[str], args: dict) -> str:
         """What the commands before the one that failed have changed."""

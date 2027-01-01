@@ -95,6 +95,12 @@ are what the old flags gave.
 off the fleets and wings the LLM ordered, through the command DLL. Off by default; see
 [ai-filter.md](ai-filter.md).
 
+`aifilter=projects` (#1416, off by default, not seen live yet) asks the LLM first about every special
+project facility that is new, finished its project or lost its lead. The game's AI is held off the
+country's facilities meanwhile. It gets an idle one when the LLM gives `leave_facility`, or 7 game days
+after it became idle (at least 3 after the LLM was told); it then fills every idle facility of the
+country for 2 days. Where no save has come for 7 days it has them until one does.
+
 ## Pausing: one setting (#854)
 
 Who may pause the game is one setting, `pause`, beside the levels. It covers both things that can

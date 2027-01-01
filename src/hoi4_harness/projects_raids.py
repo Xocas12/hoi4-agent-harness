@@ -371,18 +371,7 @@ def _screen_facts(scan: S.SaveScan, index, me: str, defs: dict, facilities: list
         if program.project is not None or program.dismantling is not None:
             continue
         spec = program.specialization
-        can, unsure, lack = [], {}, {}
-        for pid, d in defs.items():
-            p = state.pool.get(pid)
-            if d.get("specialization") != spec or p is None or p.completed or state.runs(pid):
-                continue
-            why = projectcmd.blockers(state, pid, d, dlcs)
-            if why:
-                lack[pid] = "; ".join(why)
-            elif projectcmd.conditions(state, d, dlcs)[0] is None:
-                unsure[pid] = d.get("available", "")
-            else:
-                can.append(pid)
+        can, unsure, lack = projectcmd.startable(state, defs, spec, dlcs)
         row["can_start"] = can
         if unsure:
             row["can_start_if_this_holds"] = unsure
@@ -1890,6 +1879,12 @@ hooks.order("recruit_scientist",
             "you cannot pay the most it can cost.",
             {"type": "object", "properties": {"scientist": _SCIENTIST},
              "required": ["scientist"]})(_projects_screen("recruit_scientist"))
+
+hooks.order("leave_facility",
+            "Leave an idle special project facility to the game's AI: you were asked what to start "
+            "there and do not want to choose. It then fills every idle facility of yours.",
+            {"type": "object", "properties": {"facility": _FACILITY},
+             "required": ["facility"]})(_projects_screen("leave_facility"))
 
 hooks.order("dismantle_facility",
             "Dismantle an idle special project facility for good: it takes 100 days. abort: true "

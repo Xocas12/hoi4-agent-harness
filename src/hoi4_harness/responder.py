@@ -2141,7 +2141,7 @@ class Responder:
         from . import projectcmd
 
         route = projectcmd.ROUTES.get(self.tag.upper())
-        if route is None or not (route.changes or route.held):
+        if route is None or not (route.changes or route.held or route.choice is not None):
             return None
         last = getattr(self, "_project_hold_thread", None)
         if last is not None and last.is_alive():

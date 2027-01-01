@@ -2150,7 +2150,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             route = projectcmd.ProjectRoute(
                 tag, link.channel, autosave, indexes, lambda: projectcmd.specializations(index),
                 dlcs=getattr(getattr(index, "playset", None), "dlcs", None),
-                prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say)
+                prices=projectcmd.recruit_prices(index), unproven=unproven["projects"], log=say,
+                first_choice="projects" in getattr(getattr(args, "_profile", None), "aifilter", ()))
             command_routes.update({name: route for name in projectcmd.ORDERS})
             live_routes.carry_by_command(projectcmd.ORDERS)
             projectcmd.ROUTES[tag.upper()] = route          # #1293: the responder keeps its hold
