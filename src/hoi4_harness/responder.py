@@ -2119,9 +2119,12 @@ class Responder:
                 self.tag, self.delivery.deliver, lambda: list(self.plan.get("rules") or []))
         return sends
 
-    def launch_sends_tick(self) -> threading.Thread | None:
-        """Send what is due, on a side thread: each waits for an ack, and some for a save."""
+    def launch_sends_tick(self, lines=()) -> threading.Thread | None:
+        """Take the launch rules that ``lines`` say have fired, and send what is due, on a side
+        thread: each waits for an ack, and some for a save."""
         sends, last = self.launch_sends(), self.__dict__.get("_launch_sends_thread")
+        if sends is not None:
+            sends.see(lines)
         if last is not None and last.is_alive():
             return last
         if sends is None or not sends.due():
@@ -4794,8 +4797,6 @@ class Responder:
         out = []
         date = self._date() or ""
         try:
-            if (sends := self.launch_sends()) is not None:
-                sends.see(lines)                # a launch rule that fired sends its requests (#1474)
             from . import air_page, dlc_page, navy_page, spy_page, topbar_alerts
 
             # small hourly plane losses are summed, not a wake each (rehearsal 10)
@@ -5365,7 +5366,7 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
             self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
         try:
-            self.launch_sends_tick()
+            self.launch_sends_tick(lines)
         except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
             self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
         try:

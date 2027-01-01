@@ -284,13 +284,16 @@ def _flat(body: dict, under: str = "") -> list[str]:
 
 
 def asked_text(country: str, ident: int, kind: str, contents: str, until: str, promised: bool, *,
-               person: bool = True, checking: bool = False) -> str:
+               person: bool = True, checking: bool = False, reading: bool = False) -> str:
     """What the LLM is told when a request waits for its answer. ``checking``: it may have waited
-    for days already, and the day it was sent is still being read (#1413)."""
+    for days already, and the day it was sent is still being read (#1413).
+    ``reading``: so are its terms (#1421)."""
     what = f"{kind} ({MEANS[kind]})" if kind in MEANS else kind or "a request"
     return (country + (" (the person)" if person else "")
             + f" sent you a request on the diplomacy screen: {what}."
-            + (f" Terms: {contents}." if contents else "")
+            + (f" Terms: {contents}." if contents else
+               " Its terms are being read and you are told them next: you can refuse now, and accept "
+               "once you have them." if reading else "")
             + (" You said yes to this ahead; look at the terms and answer." if promised else "")
             + f" It waits for you: answer_request country {country} id {ident}, accept or refuse"
             + (", soon: it may have waited for days already, and the day it was sent is being checked"

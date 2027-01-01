@@ -37,7 +37,7 @@ def test_1477_one_without_a_standing_answer_waits_for_the_llm(game_and_routes, k
     game, r, _desk = game_and_routes
     game.sends(kind, 7, sender=FRA)
     news, = r.watch("1942-02-01")
-    assert news.wake and not news.urgent and f"FRA sent you a request: {kind}" in news.text
+    assert news.wake and not news.urgent and f"FRA sent you a request on the diplomacy screen: {kind}" in news.text
     assert "country FRA id 7" in news.text and game.answers == [] and 7 in r.waiting
 
 
@@ -49,8 +49,8 @@ def test_1477_a_standing_answer_is_given_at_once_each_time(game_and_routes, kind
     desk.carry(steer("FRA", "alliance" if kind == "join_faction" else kind, said), "a_rule")
     for ident in (7, 8):
         game.sends(kind, ident, sender=FRA)
-        news, = r.watch("1942-02-01")
-        assert not news.wake and "as you said ahead" in news.text
+        news = r.watch("1942-02-01")                        # the end of the one before comes with it
+        assert not any(n.wake for n in news) and "as you said ahead" in " ".join(n.text for n in news)
     assert game.answers == [(2, 4713, 7, posted), (2, 4713, 8, posted)]
 
 
