@@ -1004,7 +1004,8 @@ def _check_resolve(img: Image, name: str, res: dict, cls: dict) -> list[str]:
         return [f"{what}: {rva:#x} does not start with {res['sig']}"]
     end = body.find(b"\xc3")
     body = body[:end] if end >= 0 else body
-    sym, ptr = struct.pack("<I", int(res["symbol_offset"], 16)), struct.pack("<I", int(res["pointer_offset"], 16))
+    sym = struct.pack("<I", int(res["symbol_offset"], 16))
+    ptr = struct.pack("<I", int(res["pointer_offset"], 16))
     out = []
     if re.search(rb"\x8b[\x80-\xbf]" + re.escape(sym), body) is None:
         out.append(f"{what}: {rva:#x} does not read the symbol at {res['symbol_offset']}")

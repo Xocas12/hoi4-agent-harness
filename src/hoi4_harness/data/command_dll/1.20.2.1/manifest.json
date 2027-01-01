@@ -10,7 +10,7 @@
     "llmb_cmd.c": "c42e1b931f483af9fdf0abb4ba6168d2fede0ae82fa202a2d7bd0fc4a5dcd467",
     "gen_signatures.py": "894389f185b4a4e9f34056939af46cbf7b4ee024ec77b509e6b6a4740871f6f1",
     "build.py": "3017869546ad23a04385a7d2b9a8f5991cf01a84671c847468a1b29d172b9eb0",
-    "cmdmap.py": "1aa43a893ff70f59b92a7c172ef2e712a52ab9ec4b03a077192a44c47b726e08"
+    "cmdmap.py": "d6bd19dfb26e520a9e530cb47e5510c5dc6871397bd645cd64d706309b524cdf"
   },
   "compiler": "clang version 23.1.8 (https://github.com/llvm/llvm-project.git 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)",
   "built_with": "python scripts/ship_command_dll.py"
