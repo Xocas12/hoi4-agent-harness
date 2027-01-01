@@ -1527,7 +1527,8 @@ class RaidRoute(_Route):
                 self.tag, str(r["raid"]), tags.get(r["by"], "an enemy"), r["type"], where,
                 r["phase"], day))
         cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
-        return out, f"incoming raids read for {day}: {len(out)} new ({cost} us)"
+        answer = ",".join(f"{r['raid']}:{r['phase']}" for r in found) or "none"
+        return out, f"incoming raids read for {day}: {len(out)} new, answer {answer} ({cost} us)"
 
     def keep_hold(self) -> str:
         """Renew the raid AI hold for this country (cmdchannel.call_hold), at most every

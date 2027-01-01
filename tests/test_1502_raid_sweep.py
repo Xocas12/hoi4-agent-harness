@@ -109,12 +109,14 @@ def test_1502_once_a_game_day_and_once_per_raid(fresh):
     assert all(a.severity == URGENT for a in alerts) and "USA's nuclear_missile_strike raid 500 on "\
         "province 3900 is being prepared" in alerts[0].text and "has been launched" in alerts[1].text
     assert "2 new" in note and "41 us" in note
+    # the log names what the game answered, for the live check's day-by-day comparison (W1 P4)
+    assert "answer 500:PREPARING,504:IN_PROGRESS" in note
     first = chan.sent[0]
     assert first.args[0] == (480 - r.WARN_BACK) | r.WARN_WINDOW << 32 and first.args[1] >> 32 == 5
     assert r.warn("1945.07.10.18") == ([], "")           # the same day: no read
     assert len(chan.sent) == 1
-    again, _note = r.warn("1945.07.11.01")                # the next day: read, nothing new
-    assert again == [] and len(chan.sent) == 2
+    again, note = r.warn("1945.07.11.01")                 # the next day: read, nothing new
+    assert again == [] and len(chan.sent) == 2 and "0 new, answer 500:" in note
 
 
 def test_1502_a_raid_the_save_said_first_is_not_said_again(fresh):
