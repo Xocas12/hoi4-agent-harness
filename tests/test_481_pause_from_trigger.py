@@ -759,4 +759,4 @@ def test_481_a_responder_that_pauses_sets_the_switch_interval(tmp_path, monkeypa
     cli._clock_setup(_baked_args(tmp_path, clock_hold="pause"), "GER", None, tmp_path, tmp_path, print)
     assert called == [1]
     cli._clock_setup(_baked_args(tmp_path, clock_hold="slow"), "GER", None, tmp_path, tmp_path, print)
-    assert called == [1]                                           # only where the hold is a pause
+    assert called == [1, 1]                # #1522: every responder, not only one that pauses

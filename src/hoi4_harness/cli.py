@@ -1731,6 +1731,10 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from . import clock as game_clock
     from . import pace as pace_mod
 
+    # #1522: every responder runs at the same thread switch interval, whoever owns the clock
+    # (0.5 ms, the setting of a process that paused, made each waiting thread spin on Windows)
+    game_clock.quick_threads()
+    say(game_clock.threads_line())
     parts = _clock_parts(args, tag, person, run_dir, user, say)
     none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
                            peek=None)
@@ -1781,7 +1785,6 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
                                   os.environ.get(pace_mod.SHARE_ENV, "")})
         say(f"clock: the harness's; {pace.text()} while {tag} decides"
             + (" (only an alert about the country itself)" if mode == pace_mod.OWN_MODE else ""))
-        game_clock.quick_threads()
         plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, scope=mode, log=say)
         # The urgent lane's own hold (#761), on the same budget: an urgent alert no rule answers
         # gets a short turn of its own, beside whatever the plan job is doing.
@@ -1792,8 +1795,6 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
             game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
             desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
-    if mode == game_clock.PAUSE:
-        game_clock.quick_threads()         # the pause is posted between this process's other work
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
     # A look made while the game is held paused lets it run for the hours it needs (#545).
     peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
