@@ -84,6 +84,8 @@ HIDDEN: dict[str, Hidden] = {
     **{k: Hidden("only the command DLL carries it (the production screen's own command: "
                  "production=command with --command-dll, and unproven=production until seen live)")
        for k in ("set_line_factories", "move_line", "close_line")},
+    "army_plan": Hidden("only the command DLL carries it, for the armies of a person who gave them to a "
+                        "model (the army card's own buttons)"),
     "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "

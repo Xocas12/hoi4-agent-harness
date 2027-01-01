@@ -105,7 +105,7 @@ def objects_of(order: dict) -> tuple[str, ...]:
         return tuple(f"state:{i}" for i in ids("state"))
     if name == "unit_order":
         return tuple(f"division:{i}" for i in ids("division"))
-    if name in ("set_army_plan", "army_order"):
+    if name == "army_plan":
         return tuple(f"army:{i}" for i in ids("army"))
     return ()
 

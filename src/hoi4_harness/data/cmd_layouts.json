@@ -532,30 +532,31 @@
             "order_type",
             "order_id"
           ],
-          "note": "a plan (COrderInstance): its {type, id} at +8. The save writes instance_id only; the type half is not settled statically (#528 clause 6)"
+          "note": "the army (COrdersGroup): its {type, id} at +8, the save's orders_group id={ id type } (#1383: the check casts it to COrdersGroup and the execute reads its orders)"
         },
         {
           "name": "value",
           "kind": "imm",
           "default": 0,
-          "note": "r8d -> +0x30; 0 at the site 0xfd490b"
+          "note": "r8d -> +0x30: a plan's instance_id as the save writes it, 0 for every plan of the army; 0 at the site 0xfd490b"
         },
         {
           "name": "flag_34",
           "kind": "imm",
           "default": 1,
-          "note": "r9b -> +0x34 (factory default 1)"
+          "note": "r9b -> +0x34: 1 starts, 0 stops (factory default 1)"
         },
         {
           "name": "flag_35",
           "kind": "imm",
           "default": 0,
-          "note": "first stack argument -> +0x35"
+          "note": "first stack argument -> +0x35: 1 takes it to the armies of a field marshal's group too"
         }
       ],
       "effect": "starts or stops the execution of a plan",
       "status": "static",
-      "evidence": "ctor 0x18d0f40: [rdx+8] -> +0x28. Not posted; which flag is execute and which is stop is not settled. Read for #537, not posted: the check (0x18e72a0) casts +0x28 to COrdersGroup and the execute (0x18de790) passes the int at +0x30 to 0xc44050 on that army (0 means the whole army), so +0x28 may be the army's handle and +0x30 the save's instance_id"
+      "needs": "class_tests",
+      "evidence": "ctor 0x18d0f40: [rdx+8] -> +0x28. Read, not posted (#537, #1383): the check (0x18e72a0) casts +0x28 to COrdersGroup and wants an order in it; the execute (0x18de790) finds the plan by the int at +0x30 (0xc44050), or takes every order of the army for 0 (0x18ee040), and writes the byte at +0x34 to the plan's +0x248 and its children's (0x10d3300, 0x10d35a0), which the save writes as can_execute=1 while set (0x10d77f1, token 0x30b2). +0x35 repeats it for the armies of a field marshal's group (+0x39, +0x230)"
     },
     "CSetOrderGroupExecutionTypeCommand": {
       "ctor_rva": "0x18d4050",
@@ -583,6 +584,7 @@
       ],
       "effect": "sets how an army executes its plans (the three buttons above the army)",
       "status": "static",
+      "needs": "class_tests",
       "evidence": "ctor 0x18d4050: [rdx+8] -> +0x28, r8d -> +0x30. Fits recipe v2. Not posted"
     },
     "COrderGroupCommand": {

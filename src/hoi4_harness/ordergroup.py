@@ -76,9 +76,9 @@ def _handle(node) -> tuple[int, int] | None:
         return None
 
 
-def theatres(text: str, tag: str) -> list[Theatre]:
-    """The theatres of ``tag`` in a text save, with their armies and the armies' divisions.
-    OrderGroupError when the save is not text or has no such country or no ``theatres`` block."""
+def country_theatres(text: str, tag: str) -> list:
+    """The parsed ``theatre`` blocks of ``tag`` in a text save. OrderGroupError when the save is not
+    text or has no such country or no ``theatres`` block."""
     if not text.startswith("HOI4txt"):
         raise OrderGroupError("the save is not a text save")
     countries = re.search(r"(?m)^countries=\{", text)
@@ -90,8 +90,14 @@ def theatres(text: str, tag: str) -> list[Theatre]:
     span = save.find(text, "theatres", 2, own[0], own[1])
     if span is None:
         raise OrderGroupError(f"{tag.upper()} has no theatres in the save")
+    return save.every(save.parse(text, span[0] + 1, span[1]), "theatre")
+
+
+def theatres(text: str, tag: str) -> list[Theatre]:
+    """The theatres of ``tag`` in a text save, with their armies and the armies' divisions.
+    OrderGroupError as :func:`country_theatres`."""
     out = []
-    for body in save.every(save.parse(text, span[0] + 1, span[1]), "theatre"):
+    for body in country_theatres(text, tag):
         ident = _handle(save.get(body, "id")) if isinstance(body, list) else None
         if ident is None:
             continue
