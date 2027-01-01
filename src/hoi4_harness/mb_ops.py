@@ -219,6 +219,8 @@ class LiveOp:
 #: other op that carries an argument without declaring its branches is left out of the install
 #: (:func:`unguarded`): its post would be acknowledged whatever its number met.
 ANSWERS_ITSELF = {
+    "faction_detail.add_faction_goal": "the slots cell is compared in the term trigger; any value "
+                                       "is answered",
     "prod_target": "the number is the amount; the family is branched on",
     "build_target": "the number is the amount; the building is branched on",
     "air_navy.an_air_mission": "the region is branched on; the mission is checked before the post",
