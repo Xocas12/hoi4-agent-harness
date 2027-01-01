@@ -6,7 +6,8 @@ modifier@<name> and has_government; the playing country stands in for ENG, a neu
 
 from __future__ import annotations
 
-from hoi4_harness import baked, memchannel, policy_effects
+from hoi4_harness import baked, mb_ops, memchannel, policy_effects
+from hoi4_harness.fakegame import parse_script
 from test_interaction import _do, _rig
 
 
@@ -65,3 +66,38 @@ def test_673_a_live_guard_refusal_of_a_guarantee_names_the_rules():
     out, why, final = delivery._outcome("diplomacy_act", memchannel.Ack(1, 15, (), 2, 0.1, 1), order)
     assert final and out.guard
     assert "guarantee_tension" in why and "can_guarantee_other_ideologies" in why
+
+
+def test_673_a_refusal_of_the_live_op_names_the_one_rule_that_failed(tmp_path):
+    game, channel, _ = _rig(tmp_path)
+    tag = game.country
+    ops = mb_ops.core_ops(mb_ops.baked_body_fn(channel))
+    op = next(o for o in ops if o.op == 15)
+    log = tmp_path / "ops.log"
+
+    def refused(target) -> str:
+        """The op's leaf in the fake game, then what the delivery says of its ok=2."""
+        before = len(game.guaranteed)
+        seen: list[str] = []
+        game._log = seen.append
+        leaf = mb_ops._leaf(op, tag, {"action": "guarantee", "target": target})
+        game._effects(parse_script(leaf), {"country": True})
+        assert len(game.guaranteed) == before
+        log.write_text("".join(f"[1][1939.9.1.1]: {line}\n" for line in seen), encoding="utf-8")
+        delivery = baked.Delivery(tag, None, enabled=True)
+        delivery.game_log_of = lambda: log
+        order = {"name": "diplomacy_act", "arguments": {"action": "guarantee", "target": target}}
+        return delivery._outcome("diplomacy_act", memchannel.Ack(1, 15, (), 2, 0.1, 1), order)[1]
+
+    _as(game, "neutrality", 0.4)
+    game.governments.update(POL="neutrality", FIN="fascism")
+    game.threat = 0.3
+    why = refused("POL")
+    assert "guarantee_tension" in why
+    assert "can_guarantee" not in why and "political power (" not in why
+    game.threat = 0.4
+    why = refused("FIN")
+    assert "can_guarantee_other_ideologies" in why and "guarantee_tension" not in why
+    game.world.state.political_power = 1.0
+    why = refused("POL")
+    assert "political power" in why and "guarantee_tension" not in why and "can_guar" not in why

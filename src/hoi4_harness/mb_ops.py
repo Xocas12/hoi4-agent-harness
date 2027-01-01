@@ -555,6 +555,10 @@ def _mark_construction(body: str, args: dict) -> str:
     return _CONSTRUCTION.sub(lambda m: f'{m.group(0)} log = "LLMB|v5|click|{nonce}"', body)
 
 
+def _guarantees(op: LiveOp, args: dict) -> bool:
+    return op.op == 15 and args.get("action") == "guarantee"
+
+
 def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) -> list[LiveOp]:
     """The fixed ops, with leaf bodies from ``body_fn`` (see :func:`baked_body_fn`)."""
     out = []
@@ -565,10 +569,17 @@ def core_ops(body_fn: Callable[[str, dict], tuple[str, float]] | None = None) ->
         if op.order and op.effect_body is None and body_fn is not None:
             def effect(tag, args, _op=op):
                 body = body_fn(tag, _order_of(_op, args))[0]
+                if _guarantees(_op, args):     # #673: a refusal says which rule failed
+                    from .policy_effects import guarantee_why
+
+                    return f"{body} {guarantee_why(tag.upper(), str(args['target']).upper())}"
                 return _mark_construction(body, args) if mark and _op.op == 14 else body
 
             def cost(tag, args, _op=op):
-                return body_fn(tag, _order_of(_op, args))[1]
+                cost = body_fn(tag, _order_of(_op, args))[1]
+                # the guard itself holds the price, and its refusal logs it (#673): the leaf's
+                # own political power check would refuse without a word
+                return 0.0 if _guarantees(_op, args) else cost
 
             op = replace(op, effect_body=effect, cost=cost)
         out.append(op)

@@ -682,8 +682,9 @@ class Delivery:
             if result.ok == 2 and name == "diplomacy_act" and args.get("action") == "guarantee":
                 from .policy_effects import guarantee_refused
 
-                # #673: which rules the guard checks, so the model can tell which one failed
-                why = guarantee_refused()
+                # #673: the rule the op logged as failed; without that line, all of them
+                why = guarantee_refused(self.game_log_of() if self.game_log_of else None,
+                                        self.tag, str(args.get("target") or ""))
             named = None
             if result.ok == 2 and name in ("change_law", "hire_advisor"):
                 from .picks import pick_refusal

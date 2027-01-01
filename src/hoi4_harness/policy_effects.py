@@ -564,10 +564,58 @@ GUARANTEE_RULES = ("world tension at least the guarantor's guarantee_tension (it
                    "one)", "not at war with the target and not guaranteeing it already")
 
 
-def guarantee_refused() -> str:
-    """Why the game's guard refused a guarantee, in the playset's terms (#673, #1159)."""
+#: Failed rule, as the live op logs it (guarantee_why) -> what the refusal says.
+GUARANTEE_FAILED = {
+    "tension": "world tension is below your guarantee_tension (your ideology's limit, e.g. 25% for "
+               "a democracy and 40% for a neutral country, plus your spirits')",
+    "ideology": "{target} has another ruling ideology and you lack can_guarantee_other_ideologies "
+                "(democracies have it in vanilla)",
+    "price": f"you lack the political power ({GUARANTEE_COST} for each guarantee held plus this one)",
+    "war": "you are at war with {target}",
+    "held": "you guarantee {target} already",
+    "gone": "{target} does not exist",
+}
+_REFUSAL_LOG = "LLMB|v5|gqno|tag={tag}|other={target}|rule="
+_LOG_TAIL = 256 * 1024
+
+
+def guarantee_why(tag: str, target: str) -> str:
+    """The ``else`` of the live op's guarantee guard: one game.log line for each rule that failed,
+    after a ``begin`` line (#673: the mailbox's ok=2 cannot say which). Every trigger is the
+    guard's own, negated; the price effect has filled the variables."""
+    line = _REFUSAL_LOG.format(tag=tag, target=target)
+    tension, other = GUARANTEE_RULE_VARS
+    failed = {
+        "tension": f"NOT = {{ check_variable = {{ {tension} > -0.001 }} }}",
+        "ideology": f"NOT = {{ has_government = {target} }} NOT = {{ check_variable = {{ {other} > 0 }} }}",
+        "price": f"NOT = {{ check_variable = {{ {GUARANTEE_VARS[1]} > -0.01 }} }}",
+        "war": f"has_war_with = {target}",
+        "held": f"has_guaranteed = {target}",
+        "gone": f"NOT = {{ country_exists = {target} }}",
+    }
+    checks = " ".join(f'if = {{ limit = {{ {trigger} }} log = "{line}{rule}" }}'
+                      for rule, trigger in failed.items())
+    return f'else = {{ log = "{line}begin" {checks} }}'
+
+
+def guarantee_refused(game_log=None, tag: str = "", target: str = "") -> str:
+    """Why the game's guard refused a guarantee: the rules the op's newest attempt logged as
+    failed, else every rule the guard checks, in the playset's terms (#673, #1159)."""
     from .playset_text import fit
 
+    mark = _REFUSAL_LOG.format(tag=tag.upper(), target=target.upper())
+    failed: list[str] = []
+    try:
+        with open(game_log, "rb") as handle:
+            handle.seek(max(0, handle.seek(0, 2) - _LOG_TAIL))
+            text = handle.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        text = ""
+    for found in re.findall(re.escape(mark) + r"(\w+)", text):
+        failed = [] if found == "begin" else [*failed, found]
+    said = [GUARANTEE_FAILED[r].format(target=target.upper()) for r in failed if r in GUARANTEE_FAILED]
+    if said:
+        return fit("the game's guard said no: " + "; ".join(said))
     return fit("the game's guard said no; a guarantee needs " + "; ".join(GUARANTEE_RULES))
 
 
