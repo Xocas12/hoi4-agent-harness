@@ -89,13 +89,38 @@ def days_between(earlier: str, later: str) -> int | None:
 #: is up to a month old by design (the game saves on the 1st), hence the margin.
 STALE_DAYS = 45
 _ASOF = re.compile(r"^source: .*?\| as of (?P<asof>[^|]*)\|", re.M)
+_SAVE_OF = re.compile(r"^source: .*?\| save of (?P<save>[^|]*)\|", re.M)
+#: A page built from a save more than this many game days before the game's date shows its age
+#: above its text in ``look`` and in the INDEX (#1492); STALE_DAYS is the stronger warning.
+OLD_DAYS = 3
 
 
 def page_asof(text: str) -> str:
-    """The newest game date in a page's "as of" header field ('' when it has none)."""
-    m = _ASOF.search((text or "")[:600])
+    """The date a page's data is as of ('' when it has none): the save it was built from when the
+    header names one (#1492), else the newest game date in its "as of" field."""
+    head = (text or "")[:600]
+    m = _SAVE_OF.search(head)
+    if m:
+        found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", m.group("save"))
+        if found:
+            return min(iso(d) for d in found)
+    m = _ASOF.search(head)
     found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", m.group("asof")) if m else []
     return max((iso(d) for d in found), default="")
+
+
+def age_note(text: str, today: str) -> str:
+    """The line that tells the model a page is older than the game (#1492): '' within OLD_DAYS,
+    the STALE warning past STALE_DAYS, else the save's date and age."""
+    stale = stale_note(text, today)
+    if stale:
+        return stale
+    asof = page_asof(text)
+    age = days_between(asof, today) if asof and today else None
+    if age is None or age <= OLD_DAYS:
+        return ""
+    return (f"AS OF {asof}: built from the save of {asof}, {age} game days before the game's date "
+            f"({today}). The live blocks of your prompt are newer.")
 
 
 def stale_note(text: str, today: str) -> str:
@@ -222,10 +247,14 @@ class Section:
     tol: dict[str, float] = field(default_factory=dict)
     #: False when the source was missing: the file says so and its old facts are kept.
     ok: bool = True
+    #: The date of the save the section was built from, when it is older than ``asof`` (#1492):
+    #: a page built on a later log pass still holds that save's data.
+    save_of: str = ""
 
     def text(self) -> str:
+        save = f"save of {self.save_of} | " if self.save_of and self.save_of != self.asof else ""
         head = [f"# {self.title}", f"source: {self.source} | as of {self.asof or 'unknown'} | "
-                f"file: {self.path}", ""]
+                f"{save}file: {self.path}", ""]
         return "\n".join(head + self.lines).rstrip() + "\n"
 
 
@@ -1645,8 +1674,10 @@ def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
             what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
             # a registered page obeys the same page size as the built-in ones (dlc/peace.md
             # ran to 15,500 characters on the 1941 save): one Read is still one look
+            # #1492: a page renders from the save of ctx.save_date, whatever the log's date
             out += split_long(Section(rel, title, what or title, "page", ctx.date,
-                                      body[1:] if body and body[0].startswith("# ") else body))
+                                      body[1:] if body and body[0].startswith("# ") else body,
+                                      save_of=ctx.save_date if ctx.save_date != ctx.date else ""))
         if refused:
             out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
                                "wrote outside its own path", "page", ctx.date,
@@ -2050,7 +2081,7 @@ def split_long(sec: Section, size: int = PAGE_CHARS) -> list[Section]:
     for i, (name, lines) in enumerate(zip(names, parts, strict=True)):
         tail = [f"(continued in {names[i + 1]})"] if i + 1 < len(names) else []
         part = Section(name, sec.title + (f" (part {i + 1})" if i else ""), sec.what, sec.source,
-                       sec.asof, lines + tail, ok=sec.ok)
+                       sec.asof, lines + tail, ok=sec.ok, save_of=sec.save_of)
         if i == 0:
             part.facts, part.tol = sec.facts, sec.tol
         out.append(part)
@@ -2814,7 +2845,8 @@ class WorldFile:
             alone ran past INDEX_CHARS and cut the countries and "how to look" off the end."""
             out = list(head)
             out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
-                    "last looked)", "path | what is in it | source, as of | ~tokens"]
+                    "last looked; files can be of different dates: \"save of\" names the save a page "
+                    "was built from)", "path | what is in it | source, as of | ~tokens"]
             folded: list[str] = []
             for sec in built:
                 if sec.path.startswith("countries/"):
@@ -2827,9 +2859,13 @@ class WorldFile:
                 if (level >= 1 and page) or level >= 3:
                     what = what if len(what) <= 40 else what[:37] + "..."
                 asof = sec.asof or "not yet"
+                if sec.save_of and sec.save_of != sec.asof:
+                    asof += f", save of {sec.save_of}"          # #1492: pages of two dates
                 age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
                 if age is not None and age > STALE_DAYS:
                     asof += f" (STALE: {age} days old)"
+                elif age is not None and age > OLD_DAYS and sec.save_of:
+                    asof += f" ({age} days old)"
                 if level >= 2 and page:
                     out.append(f"{sec.path}{mark} | {sec.source} {asof} | "
                                f"{tokens(len(texts[sec.path])):,}")
@@ -3053,7 +3089,7 @@ class WorldFile:
         except ValueError:
             number = 1
         out = {"view": "file", "id": path, "text": pages[number - 1]}
-        note = stale_note(text, self.game_today())
+        note = age_note(text, self.game_today())
         if note:
             out["stale"] = note
             out["text"] = note + "\n\n" + out["text"]
