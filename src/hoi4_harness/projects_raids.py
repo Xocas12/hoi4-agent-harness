@@ -753,8 +753,16 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
+    live_on_us = _live_victims(scan, index, me) if index is not None else {}
+
+    def _on_us(r: dict) -> bool:
+        rid = r.get("id")
+        rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        return str(r.get("victim_country") or live_on_us.get(rid, "")) == me
+
+    # #1502: a live raid names no victim in the save; its target's holder is read instead
     against = [{"by": tag, **_instance(r)} for tag, r in found
-               if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
+               if tag != me and _on_us(r) and r.get("detected") == "yes"]
     rows = [_raid_row(index, i, d) for i, d in sorted(types.items()) if _for_me(d, me)]
     names = S.loc(index, {f"raid_type_{r['id']}" for r in rows}) if index else {}
     for row in rows:
@@ -993,19 +1001,23 @@ def _text_key(text: str) -> tuple:
     return (len(text), hash(text[:4096]), hash(text[-4096:]))
 
 
-def raid_snapshot(text: str, me: str) -> dict:
+def raid_snapshot(text: str, me: str, index=None) -> dict:
     """``{raid id: {by, victim, type, phase, outcome, detected, target}}`` for the raids on us and
-    ours, from the save's ``raids`` block."""
-    key = (_text_key(text), me)
+    ours, from the save's ``raids`` block. #1502: the save names a raid's victim only once it has
+    ended; with ``index``, a live raid of another country is ours when its target is ours now
+    (raid_plan.victim_of, the game's own reading: the province's controller, else the state's)."""
+    key = (_text_key(text), me, index is not None)
     if key in _RAID_SNAPS:
         return _RAID_SNAPS[key]
     out = {}
-    for tag, raid in _instances(S.SaveScan(text)):
-        victim = str(raid.get("victim_country") or "")
-        if me not in (tag, victim):
-            continue
+    scan = S.SaveScan(text)
+    live_on_us = _live_victims(scan, index, me) if index is not None else {}
+    for tag, raid in _instances(scan):
         rid = raid.get("id")
         rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        victim = str(raid.get("victim_country") or "") or (live_on_us.get(rid, "") if tag != me else "")
+        if me not in (tag, victim):
+            continue
         if not rid:
             continue
         row = _instance(raid)
@@ -1019,6 +1031,26 @@ def raid_snapshot(text: str, me: str) -> dict:
     if len(_RAID_SNAPS) >= 4:
         _RAID_SNAPS.clear()
     _RAID_SNAPS[key] = out
+    return out
+
+
+def _live_victims(scan: S.SaveScan, index, me: str) -> dict[str, str]:
+    """#1502: ``{raid id: victim}`` for the live raids of other countries whose save record names
+    no victim yet, read from who holds each one's target now."""
+    if "raid_instance" not in scan.text:
+        return {}
+    w = _world(scan, me)
+    if w is None:
+        return {}
+    out = {}
+    for r in w.raids:
+        if r.tag != me and not r.victim and r.phase != "ENDED":
+            try:
+                v = raid_plan.victim_of(r, w, index)
+            except Exception:  # noqa: BLE001 - an unknown victim is simply not ours
+                v = ""
+            if v:
+                out[str(r.id)] = v
     return out
 
 
@@ -1080,15 +1112,26 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
     holds the target of each of our live raids in ``after`` (#1470), when known."""
     out = []
     _remember_live(before, me, None)
+    _INCOMING_LIVE.update((me, rid) for rid, row in before.items()
+                          if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
+    if me not in _BASELINED:
+        # the first comparison: what the save before already showed detected is old news
+        _BASELINED.add(me)
+        DETECT_SAID.update((me, rid) for rid, row in before.items()
+                           if row["victim"] == me and row["by"] != me and row["detected"]
+                           and row["phase"] != "ENDED")
     for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
         was = before.get(rid)
-        what = f"a {row['type']} raid on {row['target']}"
         if row["victim"] == me and row["by"] != me:
-            if row["detected"] and row["phase"] != "ENDED" and not (was and was["detected"]):
-                out.append(Alert("raid_detected", 2, me,
-                                 f"incoming raid detected: {row['by']} is preparing {what} "
-                                 "(raids view)", date, f"{me}:raid_detected:{rid}"))
-            if _carried_out(row) and not (was and was["phase"] == "ENDED"):
+            # #1502: said once per raid, whichever save (or the DLL's daily read) first shows it
+            # detected, so a skipped save does not lose it and a later one does not repeat it
+            if row["detected"] and row["phase"] != "ENDED" and (me, rid) not in DETECT_SAID:
+                DETECT_SAID.add((me, rid))
+                out.append(incoming_alert(me, rid, row["by"], row["type"], row["target"],
+                                          row["phase"], date))
+            if _carried_out(row) and (not (was and was["phase"] == "ENDED")
+                                      or (me, rid) in _INCOMING_LIVE):
+                _INCOMING_LIVE.discard((me, rid))
                 who = f"{row['by']}'s " if row["detected"] else "an enemy "
                 out.append(Alert("got_raided", 2, me,
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
@@ -1124,7 +1167,38 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
             _SEEN_PREPARING.discard((me, rid))
             _WAITING_SAID.discard((me, rid))
     _remember_live(after, me, holders)
+    _INCOMING_LIVE.update((me, rid) for rid, row in after.items()
+                          if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
     return out
+
+
+#: #1502: (country, raid id) of raids on us already reported detected, by a save or the DLL's read
+DETECT_SAID: set[tuple[str, str]] = set()
+#: #1502: (country, raid id) of raids on us seen live in a save read before; its hit is still news
+#: when the save that first showed it ended was not compared
+_INCOMING_LIVE: set[tuple[str, str]] = set()
+#: #1502: the countries whose first comparison has been made (its "before" is the baseline)
+_BASELINED: set[str] = set()
+
+
+def forget_raids() -> None:
+    """What the raid alerts remember, cleared (a new game; tests)."""
+    for held in (DETECT_SAID, _INCOMING_LIVE, _BASELINED, _PAIRS, _LIVE_SEEN, _SEEN_PREPARING,
+                 _WAITING_SAID, _RAID_SNAPS, _STUCK_SAID):
+        held.clear()
+
+
+def incoming_alert(me: str, rid: str, by: str, rtype: str, target: str, phase: str,
+                   date: str) -> Alert:
+    """#1502: the game's "Incoming Raids Detected" alert: who, which raid, on what. A nuclear one is
+    urgent; every one wakes the LLM, which can answer it before the raid is launched."""
+    nuclear = "nuclear" in rtype
+    when = {"PREPARED": "is ready to launch", "IN_PROGRESS": "has been launched"}.get(
+        phase, "is being prepared")
+    text = (f"incoming raid detected: {by}'s {rtype} raid {rid} on {target} {when}. Anti-air in "
+            "the target's state and fighters on interception or air superiority over its region "
+            "raise the chance to repel it (raids view)")
+    return Alert("raid_detected", 3 if nuclear else 2, me, text, date, f"{me}:raid_detected:{rid}")
 
 
 def _days_later(date: str, days: int) -> str:
@@ -1199,8 +1273,9 @@ def detect_raids(prev_ctx, ctx) -> list:
     pair = (me, save_date(old), len(old), hash(old), date, len(new), hash(new))
     if pair in _PAIRS:
         return list(_PAIRS[pair])
-    before = raid_snapshot(old, me)     # first: the new one's entry may clear the cache (#1418)
-    after = raid_snapshot(new, me)
+    index = getattr(ctx, "index", None)
+    before = raid_snapshot(old, me, index)  # first: the new one's entry may clear the cache (#1418)
+    after = raid_snapshot(new, me, index)
     out = raid_alerts(before, after, me, date,
                       _holders(new, getattr(ctx, "index", None), me, after))
     out += stuck_alerts(new, getattr(ctx, "index", None), me, date)
