@@ -739,12 +739,10 @@ def inputs_from_context(ctx) -> FrontInputs:
         st = Standing(run_dir)
         standing = dict(st.orders)
         since = st.stamp(None)
-    name_of = getattr(ctx, "name_of", None)
-    if name_of is None:
-        from .world import _state_name
+    from .world import _state_name
 
-        def name_of(sid, index=index):
-            return _state_name(index, sid)
+    def name_of(sid, index=index):        # a STATE's name: ctx.name_of names countries (#1429)
+        return _state_name(index, sid)
     return FrontInputs(me=me, pic=pic, layer=layer, live=live, odds=odds, enc=enc, report=report,
                        intel=intel, fog=getattr(ctx, "fog", None), regions=regions,
                        air_by_state=air, standing=standing, since=since, name_of=name_of)
