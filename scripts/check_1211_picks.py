@@ -1,8 +1,8 @@
 """Live check for #1211 (pick lines only on change, full sets) and #1152 (no foreign advisor).
 
 Reads only: the game's game.log and error.log, one save, and the run's session folder. Starts,
-stops and clicks nothing. Prints one line per check, each ending PASS, FAIL, NOT SEEN or (check 2,
-#1238's four names only) KNOWN MISMATCH, and exits 1 when any line is FAIL.
+stops and clicks nothing. Prints one line per check, each ending PASS, FAIL or NOT SEEN, and exits
+1 when any line is FAIL.
 
     PYTHONPATH=src python scripts/check_1211_picks.py --logs <user>/logs \
         --save "<user>/save games/autosave.hoi4" --session <run>/session/play-... GER ENG ...
@@ -12,9 +12,8 @@ stops and clicks nothing. Prints one line per check, each ending PASS, FAIL, NOT
 2  the reader's picture (game.log replayed through picks.Probe, the responder's own reader) at the
    save's date: held laws, spirits and offices = the save's politics.ideas among the rows the
    probe has; held advisors in the six hire slots and the count per slot = the save's
-   appointed_advisors among the probe's rows; FAIL on any difference. The four faction
-   intelligence advisors of #1238, read as hired by a probe from before its fix, print KNOWN
-   MISMATCH instead (only those four names; never PASS).
+   appointed_advisors among the probe's rows; FAIL on any difference. The picture is the reader's,
+   so an advisor the save shows in a faction intelligence post is not held (#1238).
 3  hires: each advisor change line with s=2 (taken) and how the slot's held count moved.
 4  volume: pick + pickend lines per game day (V1-B: 565) and error.log lines naming has_idea or
    "not a valid Idea" (V1-B: about 11,245); FAIL when either is not below a tenth of V1-B's.
@@ -57,10 +56,6 @@ def read_log(path: Path, tags: set[str]):
             yield (int(m.group(1)), int(m.group(2)), int(m.group(3))), m.group(4), row
 
 
-#: #1238: V1-B's faction intelligence advisors (spymaster, cryptology, operations): they keep their
-#: idea, so a probe from before #1238 reads them as hired, but they hold no seat in their slot. A
-#: run on such a probe prints these four as KNOWN MISMATCH (never PASS); any other name fails.
-KNOWN_1238 = {"eng_alan_turing", "eng_stewart_menzies", "GER_reinhard_heydrich", "GER_wilhelm_canaris"}
 HIRE_SLOTS = {"political_advisor", "theorist", "army_chief", "navy_chief", "air_chief", "high_command"}
 
 
@@ -77,15 +72,6 @@ def owners(scan, slot_of: dict) -> dict[str, str]:
         if char.get("token"):
             out.setdefault(str(char["token"]), str(char.get("country", "")))
     return out
-
-
-def intel_slots(text: str) -> dict[str, list[str]]:
-    """The faction intelligence slots' holders by owner: ``upgrades.slots`` entries of a faction,
-    ``owner="GER" advisor=GER_wilhelm_canaris``."""
-    out: dict[str, list[str]] = defaultdict(list)
-    for m in re.finditer(r'owner="(\w+)"\s+advisor=(\w+)', text):
-        out[m.group(1)].append(m.group(2))
-    return dict(out)
 
 
 def save_facts(scan, tag: str):
@@ -118,16 +104,16 @@ def main(argv=None) -> int:
         failed |= verdict == "FAIL"
         print(f"{n} {tag:3} {text} {verdict}", flush=True)
 
-    save_date, facts, owner, slot_of, intel = None, {}, {}, {}, {}
+    save_date, facts, owner, slot_of, posts = None, {}, {}, {}, {}
     if a.save:
         text = hooks.save_text(a.save)
-        intel = intel_slots(text)
         m = re.search(r'date="?(\d+)\.(\d+)\.(\d+)', text[:400])
         save_date = tuple(int(x) for x in m.groups()) if m else None
         scan = S.SaveScan(text)
         owner = owners(scan, slot_of)
         for t in tags:
             facts[t] = save_facts(scan, t)
+            posts[t] = picks.faction_posts(scan, t)
             slot_of.update(facts[t][1])     # the appointed slot wins
 
     probes = {t: picks.Probe(t) for t in tags}
@@ -158,6 +144,9 @@ def main(argv=None) -> int:
                     moves[tag][slot_of.get(key[1], "?")] += 1 if now else -1
     for t in tags:
         pictures.setdefault(t, dict(probes[t].state))
+        # as the responder reads it: a faction post holder is not held (#1238)
+        pictures[t] = {k: 0 if v == 2 and k[0] == "a" and k[1] in posts.get(t, ()) else v
+                       for k, v in pictures[t].items()}
 
     # 1: full sets, one per ask (the first run's own full set is extra)
     asks: Counter = Counter()
@@ -197,19 +186,10 @@ def main(argv=None) -> int:
         text = (f"held laws/spirits/offices {len(r_ideas)} reader, {len(s_ideas)} save; advisors "
                 f"{len(r_adv)} reader, {len(held)} save; per slot reader {dict(per_r)} save {dict(per_s)}")
         bad_i, bad_a = sorted(r_ideas ^ s_ideas), sorted(r_adv ^ set(held))
-        # #1238: only these four names, only held by the reader and not appointed in the save
-        known = [i for i in bad_a if i in KNOWN_1238 and i in r_adv and i not in held]
-        bad_a = [i for i in bad_a if i not in known]
-        for i in known:
-            per_r[slot_of.get(i, "?")] -= 1
-        per_r = +per_r
-        if known:
-            text += (f"; #1238 faction intelligence advisors the reader counts as hired: {known} "
-                     f"(the save's faction slots: {intel.get(t, [])})")
         if bad_i or bad_a or per_r != per_s:
             say(2, t, f"{text}; differ: ideas {bad_i[:6]} advisors {bad_a[:6]}", "FAIL")
         else:
-            say(2, t, text, "KNOWN MISMATCH" if known else "PASS")
+            say(2, t, text, "PASS")
 
     # 3: hires as change lines, and the slot count
     for t in sorted(tags):
