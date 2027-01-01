@@ -179,7 +179,7 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
         COMMAND: ("start_special_project", "assign_scientist", "remove_scientist",
                   "cancel_special_project", "recruit_scientist", "dismantle_facility",
-                  "share_facility", "lend_scientist", "recall_scientist")},
+                  "share_facility", "lend_scientist", "recall_scientist", "leave_facility")},
        desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",
@@ -324,7 +324,8 @@ PROVEN = ("raids", "air", "navy", "diplomacy", "projects", "research")
 #: written before that is read and changes nothing.
 CONFIRMED = ("intelligence",)
 #: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
-AI_FILTER_DOMAINS = ("air", "navy")
+#: projects: the LLM is asked first about every idle facility (#1416), off until seen live.
+AI_FILTER_DOMAINS = ("air", "navy", "projects")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -571,7 +572,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           conc: bool = False, aifilter: Iterable[str] = ()) -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
     ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>`` and
-    ``aifilter=<air|navy>`` are the options)."""
+    ``aifilter=<air|navy|projects>`` are the options)."""
     from . import pausing
 
     name = (preset or DEFAULT_PRESET).lower()
