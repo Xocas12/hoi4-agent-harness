@@ -7,9 +7,10 @@ request's class and the person as the sender), and logs each request it held bac
 answers with the command the popup's own buttons post (``CIncomingDiplomaticActionActingCommand``:
 accept or decline that request), so the person gets the game's ordinary answer and nothing else.
 
-Other countries' requests stay with the game's AI, whose answer ``diplomacy_steer`` can say
-beforehand, except the kinds it has no word for (:data:`person_requests.HELD_KINDS`): those are
-held whoever sends them. One list and one answer cover a person's request that is of such a kind.
+Other countries' requests are held by kind (:data:`person_requests.HELD_KINDS`), whoever sends them:
+the kinds ``diplomacy_steer`` has no word for, and those that decide about factions, wars, pacts and
+access (#1477), where the LLM's standing answer is given at once and the LLM is asked when it gave
+none. The rest stay with the game's AI. One list and one answer cover a person's request of a held kind.
 
 What becomes of a request:
 
@@ -41,7 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import cmdchannel, game_calendar, person_requests
+from . import cmdchannel, game_calendar, person_requests, unasked
 from .deskcmd import SAVE_WAIT_S, EventRoute, Refused, RequestRoute, _Filter
 from .prodcmd import NotNow
 
@@ -55,8 +56,10 @@ LAST_CALL_DAYS, GRACE_DAYS, LATEST_DAYS = 18, 3, 28
 DAY_S = 12.0
 #: A request still waiting this long after its answer was posted was not answered by it.
 SETTLE_S = 10.0
-#: How long a DLL that refused the hold is not asked again: it was busy, or it has no such hold.
-BUSY_S, REFUSED_S = 60.0, 600.0
+#: How long a DLL that refused the hold is not asked again: it was busy (a save still loads), or it
+#: has no such hold. The game's AI answers a request within a game hour, and in the game of
+#: 2027-01-01 one sent 30 s before the next try was lost to it (#1477).
+BUSY_S, REFUSED_S = 5.0, 600.0
 #: The hold is given up when the watch has not come round for this long (its thread died or hangs).
 WATCH_S = 180.0
 #: Game days between two comparisons with a save, after which one is asked for where none was
@@ -69,6 +72,9 @@ MISSED_DAYS = 2
 #: A request first heard of this soon after the watch began, or after the date jumped this far (a save
 #: was loaded), may be days old, and the line does not say: a save does (#1413).
 FRESH_DAYS, JUMP_DAYS = 2, 10
+#: Days between the first day seen and the next that mean a save was loaded, not that the game ran on:
+#: looks up to 17 game days apart were seen in a fast game, and a request lives for 30.
+LOAD_JUMP_DAYS = 30
 #: How long after a save that could not be had another is asked for.
 SAVE_RETRY_S = 60.0
 #: The save's names that differ from the harness's.
@@ -131,8 +137,13 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self.let_go: list[int] = []                     # handles the game's AI may answer
         self._held_until = self._hold_after = float("-inf")
         self.heard: list[int] = []                      # ids the DLL's lines or a save told of
+        #: ``(country, diplomacy_steer's word) -> "accept" | "refuse" | other``: the standing answers
+        #: (deskcmd.DiplomacyRoute.answer_to)
+        self.ahead: Callable[[str, str], str | None] = lambda country, action: None
         self._reading: threading.Thread | None = None
         self._forget_checks()
+        #: what the game's AI answered without the LLM being asked (#1495), and the day of the last look
+        self.unasked, self._looked = unasked.Unasked(tag.upper()), ""
         super().__init__(tag, channel, indexes, run_dir, **kw)
 
     def _forget_checks(self) -> None:
@@ -141,7 +152,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self._checked: tuple[str, float] | None = None
         self._save_after = self._read_after = float("-inf")
         #: the game day the watch began, or last saw the date jump; and the day it last saw
-        self._steady = self._last_day = ""
+        self._steady = self._last_day = self._first_day = ""
         self._born = time.time()                        # an older save may be another game's
         #: why the hold is given up ('' while it is not)
         self.unsure = ""
@@ -191,10 +202,11 @@ class HeldRequestRoute(_Filter, RequestRoute):
     # --- what is kept (beside the automatic responses) ------------------------------------------
 
     def _state(self) -> dict:
-        return {**super()._state(), "intents": self.intents}
+        return {**super()._state(), "intents": self.intents, "unasked": self.unasked.state()}
 
     def _take_state(self, raw: dict) -> None:
         super()._take_state(raw)
+        self.unasked.take(raw.get("unasked") or {})
         self.intents = {k: dict(v) for k, v in (raw.get("intents") or {}).items()
                         if k in person_requests.RESPONSES}
 
@@ -213,6 +225,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def reset(self) -> None:
         with self._lock:
             self.intents, self.waiting, self.let_go, self.heard = {}, {}, [], []
+            self.unasked.reset()
+            self._looked = ""
             self._forget_checks()
             super().reset()
 
@@ -310,16 +324,21 @@ class HeldRequestRoute(_Filter, RequestRoute):
         has the kind, the sender and the id but not the contents; others ask for none. The save may
         take a minute and a half, so nothing waits for it: the contents are said when they are
         read (#1421). What other countries ask is said together."""
+        before = str(self.unasked.state())
         news = self._watch(today)
+        if str(self.unasked.state()) != before:
+            with self._lock:
+                self._write()
         self._watched = self._clock()               # only a watch that came to its end counts
         return news
 
     def _watch(self, today: str) -> list[News]:
         channel = self.channel()
-        if channel is None or not (self.exact or self.waiting or self.unsure):
-            return []
         with self._lock:
             self._see_day(today)
+        if channel is None or not (self.exact or self.waiting or self.unsure):
+            return self._look_unheld(today)
+        with self._lock:
             news, ask = self._collect(channel, today)
         news += self._compare(channel, today)
         others: list[tuple[int, str]] = []
@@ -351,6 +370,17 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def _see_day(self, today: str) -> None:
         if not game_calendar.parse(today):
             return
+        if not self._last_day or today < self._last_day:
+            self.unasked.begin(today, earlier=bool(self._last_day))
+            self._first_day = today
+        elif self._first_day and today != self._first_day:
+            # A loading game writes 1936.1.1, then the save's own day: what the save tells of the
+            # time before it was loaded is no news, and no day went by without a check (#1495).
+            if game_calendar.days_between(self._first_day, today) > LOAD_JUMP_DAYS:
+                self.unasked.loaded(today)
+                self._checked, self._looked = None, ""
+            self.unasked.settle()
+            self._first_day = ""
         if not self._last_day or not 0 <= game_calendar.days_between(self._last_day, today) <= JUMP_DAYS:
             self._steady = today
         self._last_day = today
@@ -430,7 +460,11 @@ class HeldRequestRoute(_Filter, RequestRoute):
             self.let_go = [h for h in self.let_go if h != handle]
             if one is not None:
                 del self.waiting[asked.id]
-                news.append(News(_settled(f"{one.country}'s {self._name(one)}", asked, one.posted)))
+                what = f"{one.country}'s {self._name(one)}"
+                self.unasked.heard(one.country, one.since)
+                news.append(News(_settled(what, asked, one.posted) if one.told or one.posted else
+                                 f"{what} (request {asked.id}) is over before you could be asked: your "
+                                 "country's AI answered it, or they withdrew it"))
         ask = []
         for one in list(self.waiting.values()):
             if one.posted:
@@ -443,16 +477,20 @@ class HeldRequestRoute(_Filter, RequestRoute):
                                      "the game's AI answers it", wake=True,
                                      key=f"person_request|{one.asked.id}|left"))
                 continue
-            intent = (self.intents.get(one.name, {}).get("answer")
-                      if one.country == self.person else None)
-            if intent == "refuse" or (intent == "accept" and one.name not in person_requests.TERMS):
+            mine = one.country == self.person
+            intent = (self.intents.get(one.name, {}).get("answer") if mine else
+                      self.ahead(one.country, person_requests.STEER_NAMES.get(one.name, one.name)))
+            # a standing answer is for the kind, contents or not, as the game's AI would give it
+            unseen = mine and one.name in person_requests.TERMS
+            if intent == "refuse" or (intent == "accept" and not unseen):
                 if self._try(news, f"the answer to {self._name(one)}",
                              lambda one=one, intent=intent: self._post_answer(channel, one, intent)):
-                    if intent == "accept":
+                    if intent == "accept" and mine:
                         del self.intents[one.name]
                         self._write()
-                    news.append(News(f"{self.person}'s {self._name(one)} was {_DONE[intent]}, as you "
+                    news.append(News(f"{one.country}'s {self._name(one)} was {_DONE[intent]}, as you "
                                      "said ahead"))
+                    self.unasked.heard(one.country, one.since)
                     continue
             days = self._days(one, today)
             if one.checking and not one.undated:
@@ -468,6 +506,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
                                  wake=True, urgent=mine, key=f"person_request|{ident}|terms"))
             if not one.told:
                 one.told = True
+                self.unasked.heard(one.country, one.since)
                 ask.append(one)
             elif days >= LAST_CALL_DAYS and not one.last_call and days < LATEST_DAYS:
                 one.last_call = True
@@ -521,6 +560,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
             if self.unsure:
                 self.unsure = ""
                 news.append(News("requests are held for you again"))
+            news += self._unasked_news(text)
+            self._looked = today
             if missed:
                 self._log(f"requests {self.tag}: the command DLL's lines did not tell of request(s) "
                           f"{', '.join(map(str, missed))}: read from a save")
@@ -532,22 +573,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def _newer_save(self, since: str, today: str) -> str:
         """The text of this game's newest save, when it is later than ``since``; else ''."""
         from . import fresh_save
-        from .prodcmd import whole
 
-        path = fresh_save.newest_save(self.autosave.parent)
-        try:
-            if path is None or path.stat().st_mtime < self._born:
-                return ""
-            date = fresh_save.file_date(path)
-            if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
-                return ""
-            from .shared_read import read_shared
-
-            # shared: never in the way of the game removing or renaming it (#1467)
-            text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
-        except OSError:
-            return ""
-        return text if text.startswith("HOI4txt") and whole(text) else ""
+        return fresh_save.read_newer(self.autosave.parent, since, today, self._born)
 
     def _missed(self, text: str) -> list[int]:
         """Put the requests in ``text`` that wait unheard among those the LLM is told of."""
@@ -567,6 +594,26 @@ class HeldRequestRoute(_Filter, RequestRoute):
                     row.date, self._clock(), name, row.sender, from_save=True)
                 out.append(row.id)
         return out
+
+    def _look_unheld(self, today: str) -> list[News]:
+        """While nothing is held: look every COMPARE_DAYS, in a save that is there, at what the game's
+        AI answered meanwhile. No save is asked for."""
+        if not game_calendar.parse(today):
+            return []
+        if not self._looked or self._looked > today:
+            self._looked = today
+        if game_calendar.days_between(self._looked, today) < COMPARE_DAYS:
+            return []
+        text = self._newer_save(self._looked, today)
+        if not text:
+            return []
+        self._looked = today
+        return self._unasked_news(text)
+
+    def _unasked_news(self, text: str) -> list[News]:
+        with self._lock:
+            said = self.unasked.check(text, {w.country for w in self.waiting.values()})
+        return [News(said)] if said else []
 
     def _try(self, news: list[News], what: str, do: Callable[[], None]) -> bool:
         try:

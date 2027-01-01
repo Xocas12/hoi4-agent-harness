@@ -67,7 +67,8 @@ def make(texts=(), **kw):
     r = deskcmd.AirNavyRoute("GER", lambda order, rule=None: SimpleNamespace(ok=True),
                              lambda: game, Path("x"), lambda: {"GER": 5}, None,
                              unproven=("air", "navy"), filtered=("air", "navy"),
-                             clock=lambda: t[0], sleep=lambda s: None, **kw)
+                             clock=lambda: t[0], sleep=lambda s: None,
+                             **{"hold_deploys": False, **kw})   # the units alone (#1473 has its own)
     reads = iter(texts)
     r._save = lambda channel: next(reads)          # noqa: SLF001 - the save the game would write
     return r, game, t

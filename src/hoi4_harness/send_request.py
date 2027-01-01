@@ -29,6 +29,7 @@ KINDS: dict[str, str] = {
     "air_base_access": "you ask to base planes in their air bases",
     "offer_docking_rights": "you offer them your ports",
     "offer_air_base_access": "you offer them your air bases",
+    "join_faction": "you ask to join their faction, and its wars with it",
 }
 #: Countries whose route is in this process (cli._command_routes).
 ROUTED: set[str] = set()
@@ -53,7 +54,8 @@ def problem(args: dict, tag: str) -> str | None:
     "Send another country a request now, as the diplomacy screen's button does, through the game's "
     "own command (DLL). They decide, and may refuse or let it lapse; the screen's conditions apply, "
     "and one request a day may go to the same country. The reply says whether it was sent or why "
-    "not; whether they agreed shows later in the access you have. Requests: "
+    "not; you are told later what became of it. look view=likely_answers id=TAG shows beforehand "
+    "what the game's AI would answer for them and why. Requests: "
     + "; ".join(f"{k} ({v})" for k, v in KINDS.items()) + ".",
     {"type": "object", "properties": {
         "country": {"type": "string", "description": "The tag of the country to ask."},
@@ -98,6 +100,8 @@ class SendRoute(deskcmd._Route):
 
     kind = "diplomacy"
     needed = (deskcmd.SAVE,)
+    #: the :class:`sent_requests.SentRequests` that follows what this route sends (#1475)
+    ledger = None
 
     _stamp, _save = deskcmd.EventRoute._stamp, deskcmd.EventRoute._save
 
@@ -110,7 +114,11 @@ class SendRoute(deskcmd._Route):
     def waits(self, country: str, request: str) -> str | None:
         """Why ``request`` cannot go to ``country`` yet, from a save asked for now; NotNow without
         one. For deskcmd.DiplomacyRoute's sends as well (#1474)."""
-        return blocked(self._save(self._ready()), self.tag, country, request)
+        return blocked(self.save_now(), self.tag, country, request)
+
+    def save_now(self) -> str:
+        """The text of a save asked for now; NotNow without one."""
+        return self._save(self._ready())
 
     def _action_ok(self, request: str) -> bool:
         status = cmdchannel.action_status(request, deskcmd.ACTION, layouts=self.layouts)
@@ -155,4 +163,7 @@ class SendRoute(deskcmd._Route):
         if not ack.posted:
             return done(False, "not sent: refused by the game's own check" + cmdchannel.said(ack),
                         guard=True)
-        return done(True, f"sent; {country} decides")
+        if self.ledger is not None:
+            self.ledger.note(country, request)
+        return done(True, f"sent; {country} decides" + (", and you are told what became of it"
+                                                        if self.ledger is not None else ""))

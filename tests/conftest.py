@@ -203,6 +203,14 @@ def _save_guard_late_watchers():
 
 
 @pytest.fixture(autouse=True)
+def _tree_pages_in_the_build(monkeypatch):
+    """A play session renders the world pages on a thread of their own (#1492). Tests build a
+    session's tree and read its pages at once: there they render inside the build, as before.
+    tests/test_1492_pages_after.py runs the thread itself."""
+    monkeypatch.setenv("HOI4_TREE_PAGES", "now")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_input(monkeypatch):
     for module in input_ban.INPUT_MODULES:
         monkeypatch.setitem(sys.modules, module, None)        # `import pyautogui` -> ImportError
