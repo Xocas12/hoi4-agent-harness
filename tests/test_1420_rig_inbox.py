@@ -23,7 +23,7 @@ E1 = [
 
 def _session(tmp_path, **kw):
     user = tmp_path / "user"
-    (user / "save games").mkdir(parents=True)
+    (user / "save games").mkdir(parents=True, exist_ok=True)
     said: list[str] = []
     session = play_session.Session("HAI", ["USA"], game_dir=tmp_path / "game", user_dir=user,
                                    run_root=tmp_path / "runs", out=said.append,
