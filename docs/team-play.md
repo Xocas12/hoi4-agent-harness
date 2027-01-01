@@ -445,7 +445,7 @@ arrow drawn but not started, one army with no plan, and one field marshal's grou
 6. Only then set both layouts in `data/cmd_layouts.json` to `confirmed`, with the saves as evidence. The setup
    window then offers the plans as part of "Moving divisions".
 
-If the game crashes at any step: keep the dump and the last line of `cmd.jsonl`, leave both layouts
+If the game crashes at any step: keep the dump and the last lines of `cmd-posts.jsonl`, leave both layouts
 as they are, and write what was posted into #1383.
 
 ## Not known without a live game
