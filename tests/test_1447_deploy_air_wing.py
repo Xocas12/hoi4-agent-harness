@@ -24,11 +24,12 @@ def _recipe(**values):
     return cmdchannel.recipe_for(DEPLOY, allow_static=True, class_tests=True, **{**base, **values})
 
 
-def test_1447_the_deploy_layout_is_confirmed_for_missiles_only():
+def test_1473_the_deploy_layout_lists_the_units_seen_live():
     lay = LAY["commands"][DEPLOY]
-    # EDIT-B3 and EDIT-B4 deployed nuclear missiles live; planes wait for EDIT-B5 (#1469)
+    # EDIT-B3 and EDIT-B4 deployed nuclear missiles live, EDIT-B5 a tac_bomber wing (#1473)
     assert lay["status"] == "confirmed" and lay["needs"] == "class_tests"
-    assert lay["proven_units"] == ["nuclear_missile"] and "EDIT-B4" in lay["evidence"]
+    assert lay["proven_units"] == ["nuclear_missile", "tac_bomber"]
+    assert "EDIT-B4" in lay["evidence"] and "EDIT-B5" in lay["evidence"]
     with pytest.raises(ValueError):
         cmdchannel.recipe_for(DEPLOY, class_tests=False, country=5, base_id=412,
                               sub_unit="nuclear_missile")
@@ -143,7 +144,7 @@ def test_1447_a_missile_deploys_onto_the_countrys_rocket_site(index):
 @pytest.mark.parametrize("change,args,why", [
     ({"stock": 0}, {}, "takes 1 nuclear_missile_equipment and you have 0 in stock"),
     ({}, {"unit": "bomber_x"}, "is not an air unit type"),
-    ({}, {"unit": "sam_missile"}, "is not deployed by this order yet"),
+    ({}, {"unit": "sam_missile"}, "is not deployed by this order: which base takes it"),
     ({}, {"base": 7}, "there is no base 7"),
     ({}, {"base": ""}, "deploy needs base"),
     ({}, {"base": 93}, "deploys onto a rocket site; base 93 is an air base"),
@@ -175,20 +176,16 @@ class _Chan:
         return SimpleNamespace(posted=True, refused=None)
 
 
-@pytest.mark.parametrize("unproven,posted", [((), ["nuclear_missile"]),
-                                              (("air",), ["nuclear_missile", "fighter"])])
-def test_1447_planes_are_not_deployed_until_proven_live(unproven, posted):
-    # #1469: one layout serves missiles (proven in EDIT-B3/B4) and planes (EDIT-B5); its
-    # proven_units keeps planes back unless the game opted air in as unproven
+@pytest.mark.parametrize("unproven", [(), ("air",)])
+def test_1473_every_deployable_plane_is_posted_without_unproven(unproven):
+    # #1473: one command serves missiles (EDIT-B3/B4) and planes (EDIT-B5, tac_bomber); every
+    # type is posted on defaults, since the game's AI no longer deploys for an LLM that holds air
     from hoi4_harness import deskcmd
     ch = _Chan()
     r = deskcmd.AirNavyRoute("USA", lambda o, rule=None: None, lambda: ch, Path("x"),
                              lambda: {"USA": 5}, None, unproven=unproven)
-    for unit, base in (("nuclear_missile", 412), ("fighter", 93)):
-        plan = SimpleNamespace(command=DEPLOY, values={"base_id": base, "sub_unit": unit})
-        if unit in posted:
-            r._send(ch, plan)                     # noqa: SLF001
-        else:
-            with pytest.raises(deskcmd.NotNow, match="deploying fighter is not proven live yet"):
-                r._send(ch, plan)                 # noqa: SLF001
-    assert [rc.blob[8 * rc.args[0]:].split(b"\0")[0].decode() for rc in ch.recipes] == posted
+    units = [("nuclear_missile", 412), ("tac_bomber", 93), ("fighter", 93), ("cv_fighter", 93)]
+    for unit, base in units:
+        r._send(ch, SimpleNamespace(command=DEPLOY, values={"base_id": base, "sub_unit": unit}))  # noqa: SLF001
+    assert [rc.blob[8 * rc.args[0]:].split(b"\0")[0].decode() for rc in ch.recipes] == \
+        [u for u, _ in units]

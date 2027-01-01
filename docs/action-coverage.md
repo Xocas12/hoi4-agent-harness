@@ -32,7 +32,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
 | Politics | 11 | 5 | 0 | 2 | 4 | 0 |
-| Diplomacy and factions | 36 | 14 | 0 | 15 | 7 | 0 |
+| Diplomacy and factions | 36 | 15 | 0 | 14 | 7 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
 | Battle plans | 8 | 0 | 0 | 7 | 1 | 0 |
@@ -44,9 +44,9 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **159** | **58** | **3** | **35** | **62** | **1** |
+| **All** | **159** | **59** | **3** | **34** | **62** | **1** |
 
-Of the exact rows, 47 are proven live, 9 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 50 are proven live, 7 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -141,9 +141,9 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D2 | Guarantee independence; revoke a guarantee | - | exact | live | diplomacy_act guarantee; revoke_guarantee (15 political power) | - |
 | D3 | Offer a non-aggression pact | `CDiplomaticActionCommand` | exact | live | diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact | - |
 | D4 | Offer military access | - | exact | live | as D3, COfferMilitaryAccessAction (offer_military_access) | SWE's offer seen waiting with HAI (PSEND, 2027-01-01) |
-| D5 | Request military access, docking rights or air base access | - | exact | static | diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI | military access and air bases seen in force after an LLM country's request (PSEND, 2027-01-01); docking rights refused by the game's own check, so not offered |
-| D6 | Invite into our faction | - | exact | static | as D3, COfferJoinFactionAction (offer_join_faction) | SWE's two invitations were refused by the game's own check (PSEND, 2027-01-01); not offered |
-| D7 | Ask to join a faction | - | steer | offline | set_ai_directive ally | - |
+| D5 | Request military access, docking rights or air base access | - | exact | live | diplomacy=command: send_request posts the screen's command (SendRoute, #1401); set_ai_directive ask_* / offer_* only leans the AI | military access, air bases and docking rights seen in force after an LLM country's request (PSEND and G3REQ, 2027-01-01) |
+| D6 | Invite into our faction | - | exact | live | as D3, COfferJoinFactionAction (offer_join_faction) | ENG's invitation to COL arrived and COL's LLM refused it (G3REQ, 2027-01-01); none accepted by an LLM country was seen |
+| D7 | Ask to join a faction | - | exact | live | as D5, CJoinFactionAction (send_request join_faction, #1496); set_ai_directive ally leans the AI | COL's request to GER went out and GER refused (G3REQ, 2027-01-01); none accepted or waiting in a save was seen |
 | D8 | Leave a faction | - | exact | live | diplomacy_act leave_faction | - |
 | D9 | Remove a member; dismantle the faction | - | exact | live | kick_from_faction, dismantle_faction | - |
 | D10 | Call allies to war | - | none | none | - | no order names the call; the AI decides when to call. CDiplomaticActionCommand with a CCallAllyAction (D3 carries the class); the way in is DiplomacyRoute |

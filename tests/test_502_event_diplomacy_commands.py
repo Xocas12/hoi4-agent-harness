@@ -492,10 +492,15 @@ def _desk(tmp_path, route, answers):
 def test_1028_the_desk_says_why_a_request_cannot_be_sent(tmp_path):
     reply = {"answers": {}, "send": {"POL": ["offer_join_faction"]}, "why": "x"}
     game = Game(tmp_path)
-    desk, asked = _desk(tmp_path, diplomacy(game, unproven=False), reply)
+    lay = copy.deepcopy(LAY)
+    lay["commands"]["CDiplomaticActionCommand"]["actions"]["offer_join_faction"].update(
+        status="static", off="the two tried were refused by the game's own check")
+    route = diplomacy(game, unproven=False)
+    route.layouts = lay
+    desk, asked = _desk(tmp_path, route, reply)
     _orders(desk, asked, reply)
-    assert ("offer_join_faction cannot be sent: the two invitations tried in a running game were "
-            "refused by the game's own check") in asked[0]
+    assert ("offer_join_faction cannot be sent: the two tried were refused by the game's own check"
+            ) in asked[0]
     assert game.posted == []
 
 

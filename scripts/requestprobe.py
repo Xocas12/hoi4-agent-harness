@@ -1,13 +1,16 @@
 """Answer a request as the LLM's country, and send one as the seat's, in a rig game (#1028, #1042):
 the rig check of docs/person-requests.md. ``answer`` goes through deskcmd.RequestRoute, as the LLM's
 order does; ``send`` posts the request the seat's diplomacy screen would post (no click), so the
-answer can be read back; ``show`` prints both countries' waiting requests, the access pairs between
-them and the LLM country's automatic responses, from a save asked for now.
+answer can be read back; ``likely`` posts nothing and prints what ``look view=likely_answers`` gives
+the LLM's country about a request to the seat's (#1475); ``show`` prints both countries' waiting
+requests, the access pairs between them and the LLM country's automatic responses, from a save
+asked for now.
 
     python scripts/requestprobe.py --pid N --pids <pids.json> --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --tag SOV --seat GER show
     python scripts/requestprobe.py ... answer military_access refuse
     python scripts/requestprobe.py ... send military_access
+    python scripts/requestprobe.py ... likely [docking_rights]
 
 Everything posts layouts only read from the executable (``unproven``). Rig only: never the person's
 game.
@@ -78,7 +81,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
     ap.add_argument("--gate-save", type=Path, help="the save the game was started on (default: "
                                                    "the launch's, from session.json)")
-    ap.add_argument("what", choices=("show", "answer", "send"))
+    ap.add_argument("what", choices=("show", "answer", "send", "likely"))
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args(argv)
 
@@ -92,6 +95,13 @@ def main(argv: list[str]) -> int:
         reader = deskcmd.EventRoute(a.tag, None, lambda: channel, autosave, lambda: tags)
         print(json.dumps(show(reader._save(channel), a.tag, a.seat), indent=1))   # noqa: SLF001
         return 0
+    if a.what == "likely":
+        from hoi4_harness import likely_answer
+
+        route = likely_answer.AnswerRoute(a.tag, None, lambda: channel, lambda: tags, unproven=True)
+        got = {k: likely_answer.text(route.ask(a.seat, k)) for k in a.rest or likely_answer.KINDS}
+        print(json.dumps({"from": a.tag, "to": a.seat, "likely": got}, indent=1))
+        return 0 if all(not str(v).startswith("not available") for v in got.values()) else 1
     if a.what == "send":
         recipe = cmdchannel.recipe_for(deskcmd.ACTION, allow_static=True, action=a.rest[0],
                                        actor=tags[a.seat], target=tags[a.tag])
