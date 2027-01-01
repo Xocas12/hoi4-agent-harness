@@ -124,3 +124,35 @@ def test_1235_region_orders_name_the_fleet_not_the_task_force(action, region):
     w.task_forces[585].regions = [173]
     plan = anc.plan_fleet({"action": action, "task_force": 585, "region": region}, w, INDEX)
     assert plan.values["tf_id"] == 5790
+
+
+FLEET_SAVE = """date="1941.1.21.1"
+navy={
+\tfleet={
+\t\tid={ id=5950 type=61 }
+\t\tname="German Reich Flotta 1"
+\t\ttask_force={
+\t\t\tid={ id=590 type=61 }
+\t\t\tname="German Reich Task force 6"
+\t\t\tlocation=2431
+\t\t\tlogical_country="GER"
+\t\t\tmission={
+\t\t\t\tmission=1
+\t\t\t\taccessible_regions_range=2500
+\t\t\t\taccessible_regions_in_fleet={ no no }
+\t\t\t}
+\t\t}
+\t\tstrategic_region={ 174 206 }
+\t\thome_base=1130
+\t}
+}
+"""
+
+
+def test_1235_the_mission_area_is_the_fleets_even_out_of_reach():
+    """P10R4: fleet 5950, rebased by the AI to 1130, took set_regions 206 and add_region 174
+    (strategic_region={ 174 206 }), but its task forces list no accessible_regions (out of
+    reach of the new home), and the world read the area as empty."""
+    t = anc.world(FLEET_SAVE, "GER").task_forces[590]
+    assert sorted(t.regions) == [174, 206]
+    assert t.fleet == 5950 and t.home == 1130

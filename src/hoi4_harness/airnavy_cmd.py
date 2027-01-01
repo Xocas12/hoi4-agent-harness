@@ -224,11 +224,16 @@ def world(text: str, me: str) -> World:
         fleet = sg.parse_clausewitz(chunk[1:-1])
         fid = an._ref(fleet.get("id"))                          # noqa: SLF001
         w.fleets[fid] = str(fleet.get("name") or "?")
+        own = fleet.get("strategic_region") if isinstance(fleet.get("strategic_region"), dict) \
+            else None
         for tf in sg._as_list(fleet.get("task_force")):         # noqa: SLF001
             if not isinstance(tf, dict) or str(tf.get("logical_country") or "") != me:
                 continue
             mission = tf.get("mission") if isinstance(tf.get("mission"), dict) else {}
-            regions = mission.get("accessible_regions")
+            # #1235 P10R4: the mission area is the FLEET's strategic_region list. A task force's
+            # accessible_regions holds only the regions in reach of the fleet's home: fleet 5950,
+            # rebased to 1130, had strategic_region={ 174 206 } and accessible_regions none
+            regions = own if own is not None else mission.get("accessible_regions")
             regions = [an._int(r) for r in (regions.get("_items", []) if isinstance(regions, dict)  # noqa: SLF001
                                              else [])]
             tid = an._ref(tf.get("id"))                         # noqa: SLF001
