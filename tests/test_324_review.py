@@ -5,6 +5,7 @@ cache, the lock shortcut, the spare write and process handles."""
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 import pytest
@@ -256,9 +257,36 @@ def test_324_open_game_closes_the_handle_of_a_process_that_is_not_hoi4(tmp_path)
     assert proc.closed
 
 
-def test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relaunch(tmp_path):
-    """A dead game reads as empty memory, never as an error: the link must notice the exit,
-    close the handle and attach to the game pids.json names now."""
+class _Turns(threading.Event):
+    """A LiveLink's stop event that holds its thread at every wait, so the test moves it one turn
+    at a time and no wall clock decides what it has done by then (#543). ``waits``: how long each
+    wait asked for. The 60 s bounds only stop a hung link from hanging the run."""
+
+    def __init__(self):
+        super().__init__()
+        self.waits: list[float] = []
+        self._parked, self._go = threading.Semaphore(0), threading.Semaphore(0)
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        self._parked.release()
+        self._go.acquire(timeout=60)
+        return self.is_set()
+
+    def set(self):
+        super().set()
+        self._go.release()
+
+    def parked(self, said) -> None:
+        assert self._parked.acquire(timeout=60), f"the link did not finish its turn: {said}"
+
+    def turn(self, said) -> None:
+        self._go.release()
+        self.parked(said)
+
+
+def _relaunch_link(tmp_path):
+    """A link attached to the game of PID 100, held at its first wait."""
     pids = _pids(tmp_path, 100)
     procs = {100: _Proc(), 200: _Proc()}
     said: list[str] = []
@@ -269,25 +297,30 @@ def test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relau
                     mod_dir=tmp_path, run_dir=tmp_path / "run", save=_save(tmp_path),
                     starter=starter, log=said.append)
     (tmp_path / "game.log").write_text("", encoding="utf-8")
-    link.poll_s = 0.01
-    # The link may notice the crash before the relaunch's pids.json row is written (a slow CI
-    # runner does): its attach then finds only the dead PID and waits retry_s before reading the
-    # file again. Left at 5 s, that wait alone used up the 5 s deadline below.
-    link.retry_s = 0.01
+    link._stop = turns = _Turns()
+    return link, turns, procs, said
+
+
+def _stop(link) -> None:
+    link.stop()
+    link._thread.join(60)
+    assert not link._thread.is_alive()
+
+
+def test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relaunch(tmp_path):
+    """A dead game reads as empty memory, never as an error: the link must notice the exit,
+    close the handle and attach to the game pids.json names now."""
+    link, turns, procs, said = _relaunch_link(tmp_path)
     link.start()
     try:
-        deadline = time.monotonic() + 5
-        while getattr(link.session, "mem", None) is not procs[100] and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert link.session.mem is procs[100]
+        turns.parked(said)
+        assert getattr(link.session, "mem", None) is procs[100], said
         procs[100]._alive = False                        # the game crashed
         _pids(tmp_path, 100, 200)                        # the rig relaunched it (old row still live)
-        deadline = time.monotonic() + 5
-        while getattr(link.session, "mem", None) is not procs[200] and time.monotonic() < deadline:
-            time.sleep(0.01)
+        turns.turn(said)
+        assert getattr(link.session, "mem", None) is procs[200], said   # the exited PID is skipped
     finally:
-        link.stop()
-    assert getattr(link.session, "mem", None) is procs[200]     # the exited PID is skipped
+        _stop(link)
     assert procs[100].closed
     assert any("has exited" in line for line in said)
 
@@ -297,37 +330,38 @@ def test_324_a_relaunch_written_after_the_link_found_no_live_game_is_attached_wi
     """The CI flake of the test above, made deterministic: the link sees the crash, its attach
     finds only the dead PID in pids.json and gives up, and only then does the rig write the
     relaunch's row. The next attach must come retry_s later, not after a fixed 5 s."""
-    pids = _pids(tmp_path, 100)
-    procs = {100: _Proc(), 200: _Proc()}
-    said: list[str] = []
-
-    def starter(*, pid, **kw):
-        return memchannel.Session.start(pid=pid, opener=lambda p: procs[p], threaded=False, **kw)
-    link = LiveLink("SOV", pid_files=[pids], save_dir=tmp_path, game_log=tmp_path / "game.log",
-                    mod_dir=tmp_path, run_dir=tmp_path / "run", save=_save(tmp_path),
-                    starter=starter, log=said.append)
-    (tmp_path / "game.log").write_text("", encoding="utf-8")
-    link.poll_s = 0.01
+    link, turns, procs, said = _relaunch_link(tmp_path)
     link.retry_s = 0.05
     link.start()
     try:
-        deadline = time.monotonic() + 5
-        while getattr(link.session, "mem", None) is not procs[100] and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert link.session.mem is procs[100]
+        turns.parked(said)
+        assert getattr(link.session, "mem", None) is procs[100], said
         procs[100]._alive = False                        # the game crashed
-        deadline = time.monotonic() + 5                  # wait for the failed attach CI hit
-        while not any("not attached: PID 100 has exited" in line for line in said) \
-                and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert any("not attached: PID 100 has exited" in line for line in said)
+        turns.turn(said)
+        assert any("not attached: PID 100 has exited" in line for line in said), said
+        assert turns.waits[-1] == 0.05, turns.waits      # the wait it is in is retry_s
         _pids(tmp_path, 100, 200)                        # only now: the relaunch's row
-        deadline = time.monotonic() + 2                  # well under the old fixed 5 s wait
-        while getattr(link.session, "mem", None) is not procs[200] and time.monotonic() < deadline:
-            time.sleep(0.01)
+        turns.turn(said)
+        assert getattr(link.session, "mem", None) is procs[200], said
     finally:
-        link.stop()
-    assert getattr(link.session, "mem", None) is procs[200]
+        _stop(link)
+
+
+def test_543_the_relaunch_tests_do_not_depend_on_the_wall_clock(tmp_path, monkeypatch):
+    """A runner so slow that every reading of the clock is 10 s after the last one: a deadline
+    of 5 s is over before the link has had a turn."""
+    now = [time.monotonic()]
+
+    def slow():
+        now[0] += 10.0
+        return now[0]
+
+    monkeypatch.setattr(time, "monotonic", slow)
+    exited = test_324_a_live_link_lets_go_of_a_game_that_exited_and_attaches_to_the_relaunch
+    late = test_324_a_relaunch_written_after_the_link_found_no_live_game_is_attached_within_retry_s
+    for name, test in (("exited", exited), ("late", late)):
+        (tmp_path / name).mkdir()
+        test(tmp_path / name)
 
 
 def test_324_two_countries_whose_mailboxes_sit_side_by_side_each_attach_to_their_own(tmp_path):
