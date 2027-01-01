@@ -42,6 +42,10 @@ from . import game_calendar
 #: (paused or slowed), and the longest single hold in seconds.
 TARGET_HELD_SHARE = 0.05
 TARGET_HOLD_MAX_S = 20.0
+#: The longest hold is the longest time the game stood under one (#876). It stood between two rows
+#: whose hour stamps are at most this far on from the furthest seen: a stamp is the log's last
+#: line, which lags the game by an hour or two.
+STILL_H = 2
 #: The target for the reaction to an urgent wake (#759): the median game hours from the wake to
 #: the orders of the planning turn that answered it.
 TARGET_URGENT_MEDIAN_H = 48.0
@@ -161,6 +165,27 @@ def union(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
 
 def total(spans: list[tuple[float, float]]) -> float:
     return sum(b - a for a, b in union(spans))
+
+
+def standing(spans: list[tuple[float, float]], stamps: list[tuple[float, int]]
+             ) -> list[tuple[float, float]]:
+    """``spans`` without the wall time the game ran in them (#876): from a ``(ts, game hour)``
+    stamp to the next one when the hour moved on more than STILL_H. A hold's row can be written
+    well after the clock was let go (rehearsal 12-27: 37.5 s from begin to end, 105 game hours),
+    so begin to end alone does not say how long the game stood."""
+    out = []
+    for begin, end in spans:
+        inside = [s for s in stamps if begin <= s[0] <= end]
+        start, high = begin, inside[0][1] if inside else 0
+        for (ta, _), (tb, hb) in zip(inside, inside[1:], strict=False):
+            if hb - high > STILL_H:
+                if ta > start:
+                    out.append((start, ta))
+                start = tb
+            high = max(high, hb)
+        if end > start:
+            out.append((start, end))
+    return out
 
 
 def reason(hold: Hold) -> str:
@@ -293,6 +318,9 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
     years = span_h / 24 / 365.25 if span_h else 0.0
     counted = max(0.0, wall - down)
 
+    stood = standing(held_spans, [(r["ts"], h) for r in rows
+                                  if (h := game_hours(r.get("hour"))) is not None])
+
     # from a wake to its orders: the game hours that passed (what a turn costs when not held)
     react, wake = [], None
     for r in rows:
@@ -343,9 +371,9 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "holds": len(ours), "held_s": round(held, 1), "paused_s": round(paused, 1),
         "slowed_s": round(max(0.0, held - paused), 1),
         "held_share": round(held / counted, 4) if counted else None,
-        "longest_s": round(max((b - a for a, b in held_spans), default=0.0), 1),
-        "merged": _stats([b - a for a, b in held_spans]),
-        "over_target": sum(1 for a, b in held_spans if b - a > TARGET_HOLD_MAX_S),
+        "longest_s": round(max((b - a for a, b in stood), default=0.0), 1),
+        "merged": _stats([b - a for a, b in held_spans]),           # begin to end
+        "over_target": sum(1 for a, b in stood if b - a > TARGET_HOLD_MAX_S),
         "own_pauses": _stats([h.seconds for h in holds if h.own]),
         "by_reason": {k: _stats(v) for k, v in sorted(by_reason.items(), key=lambda kv: -sum(kv[1]))},
         "react_game_hours": _stats(react), "unheld": dict(skipped),
@@ -455,7 +483,8 @@ def text(rep: dict[str, dict]) -> str:
         lines.append(f"  held by the harness: {m['holds']} holds, {m['held_s'] / 60:.1f} min"
                      + (f" = {100 * share:.1f}% of the wall time" if share is not None else "")
                      + f" (paused {m['paused_s'] / 60:.1f} min, slowed {m['slowed_s'] / 60:.1f} min); "
-                     f"longest {m['longest_s']:g} s, {m['over_target']} over {TARGET_HOLD_MAX_S:g} s")
+                     f"longest {m['longest_s']:g} s with the game standing, {m['over_target']} over "
+                     f"{TARGET_HOLD_MAX_S:g} s; longest begin to end {m['merged']['max']:g} s")
         if m["own_pauses"]["n"]:
             lines.append(_line("the model's own pauses (not counted)", m["own_pauses"]))
         if m["by_reason"]:

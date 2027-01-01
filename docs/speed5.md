@@ -117,7 +117,8 @@ A seamless speed-5 game, as the grader checks it (`scripts/grade_run.py`, clause
 `#644b`):
 
 - the harness holds the clock (paused or slowed) for at most **5% of the wall time**;
-- **no single hold is longer than 20 s**.
+- **no single hold is longer than 20 s**, counting the time the game stood under it: wall time
+  in which the log's game hour moved on is not counted (the report prints begin to end too).
 
 For the 4.7-hour game of section 1 that is at most 14 minutes of holds. Today it is 85.5% and
 684 s: about a hundred times the budget, and four fifths of a full game's 21 hours.
