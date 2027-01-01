@@ -210,7 +210,8 @@ class _Filter:
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
                 self._filter_installed = self._requests_installed = False
-            raise NotNow(ack.refused)
+            # a save that is still loading is asked again soon, not as a DLL without the filter
+            raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
 
     def _filter_requests(self, channel, route) -> tuple[list[int], str]:

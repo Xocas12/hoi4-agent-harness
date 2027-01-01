@@ -38,6 +38,7 @@ PLUGINS: tuple[str, ...] = (
     "diplomacy_claims",
     "peace",
     "production",
+    "construction_rules",  # the construction screen's checks and their refusals (#1356)
     "mio",
     "designs",
     "template_designer",

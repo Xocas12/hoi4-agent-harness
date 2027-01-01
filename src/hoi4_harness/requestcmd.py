@@ -22,12 +22,20 @@ What becomes of a request:
   is one whose answer could not be given. If the harness dies the DLL's lease ends within
   ``FILTER_LEASE_S`` seconds and the AI answers all of them, as it does without this.
 
+The hold also ends by itself while the harness runs, because a request held back and never told is
+worse than one the AI answers (#1395). It is kept only while the watch comes round
+(:data:`WATCH_S`), and while a save says that nothing was missed: every :data:`COMPARE_DAYS` the
+newest save's own list of waiting requests is compared with what the DLL's lines said, a request no
+line told of is told from the save, and with no save to compare for :data:`UNCHECKED_DAYS` the
+game's AI answers again until there is one.
+
 While the hold is not on (no DLL, a DLL without it, a person not known), ``answer_request`` is
 carried the older way: :class:`deskcmd.RequestRoute`, the matching proposal or the automatic
 response."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +56,19 @@ DAY_S = 12.0
 SETTLE_S = 10.0
 #: How long a DLL that refused the hold is not asked again: it was busy, or it has no such hold.
 BUSY_S, REFUSED_S = 60.0, 600.0
+#: The hold is given up when the watch has not come round for this long (its thread died or hangs).
+WATCH_S = 180.0
+#: Game days between two comparisons with a save, after which one is asked for where none was
+#: written, and after which the hold is given up without one. The engine's 30 days leave the
+#: game's AI a week.
+COMPARE_DAYS, ASK_SAVE_DAYS, UNCHECKED_DAYS = 5, 18, 23
+#: A request this old in a save, which no line told of, is one the hold keeps from the AI: the AI
+#: answers within an hour.
+MISSED_DAYS = 2
+#: How long after a save that could not be had another is asked for.
+SAVE_RETRY_S = 60.0
+#: The save's names that differ from the harness's.
+SAVE_NAMES = {"transfert_spymaster": "transfer_spy_master"}
 
 
 @dataclass
@@ -66,6 +87,8 @@ class Waiting:
     #: the answer posted, and when
     posted: str = ""
     posted_at: float = 0.0
+    #: told from a save, not by the DLL's line (#1395)
+    from_save: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,7 +111,18 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self.waiting: dict[int, Waiting] = {}           # by the request's id
         self.let_go: list[int] = []                     # handles the game's AI may answer
         self._held_until = self._hold_after = float("-inf")
+        self.heard: list[int] = []                      # ids the DLL's lines or a save told of
+        self._forget_checks()
         super().__init__(tag, channel, indexes, run_dir, **kw)
+
+    def _forget_checks(self) -> None:
+        #: when the watch last came round, and when a save last said that nothing was missed
+        self._watched: float | None = None
+        self._checked: tuple[str, float] | None = None
+        self._save_after = float("-inf")
+        self._born = time.time()                        # an older save may be another game's
+        #: why the hold is given up ('' while it is not)
+        self.unsure = ""
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -110,6 +144,10 @@ class HeldRequestRoute(_Filter, RequestRoute):
         order answers, and each request let go."""
         if self._clock() < self._hold_after or not self.usable_hold():
             return []
+        silent = self._watched is not None and self._clock() - self._watched > WATCH_S
+        if silent or self.unsure:       # nobody reads what is held: the AI answers (#1395)
+            self._held_until = float("-inf")
+            return []
         person = self.indexes().get(self.person)
         return [*([cmdchannel.af_sender(person)] if person else []),
                 *(cmdchannel.af_kind(i) for i in person_requests.HELD_KINDS), *self.let_go]
@@ -121,6 +159,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
 
     def held(self, until: float) -> None:
         self._held_until = until
+        if self._watched is None:
+            self._watched = self._clock()
 
     def unheld(self, busy: bool) -> None:
         self._held_until = float("-inf")
@@ -150,7 +190,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
 
     def reset(self) -> None:
         with self._lock:
-            self.intents, self.waiting, self.let_go = {}, {}, []
+            self.intents, self.waiting, self.let_go, self.heard = {}, {}, [], []
+            self._forget_checks()
             super().reset()
 
     # --- the order --------------------------------------------------------------------------------
@@ -236,11 +277,17 @@ class HeldRequestRoute(_Filter, RequestRoute):
         to answer. A request with contents asks the game for one save, because the DLL's report
         has the kind, the sender and the id but not the contents; others ask for none. What other
         countries ask is said together."""
+        news = self._watch(today)
+        self._watched = self._clock()               # only a watch that came to its end counts
+        return news
+
+    def _watch(self, today: str) -> list[News]:
         channel = self.channel()
-        if channel is None or not (self.exact or self.waiting):
+        if channel is None or not (self.exact or self.waiting or self.unsure):
             return []
         with self._lock:
             news, ask = self._collect(channel, today)
+        news += self._compare(channel, today)
         save: list[str] = []                                    # one save for all of them
         others: list[tuple[int, str]] = []
         for one in ask:
@@ -273,6 +320,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
                     and asked.kind not in person_requests.HELD_KINDS:
                 continue
             handle = asked.type | asked.id << 32
+            self._hear(asked.id)
             one = self.waiting.get(asked.id)
             if asked.answer == 0:
                 if one is None and handle not in self.let_go:
@@ -290,6 +338,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
                 # the DLL says at once when a request it watches is answered or gone
                 if self._clock() - one.posted_at > SETTLE_S:
                     self._let_go(one)
+                    if one.from_save:       # no line told of the request, so none tells of its end
+                        continue
                     news.append(News(f"{one.country}'s {self._name(one)} still waits after your answer: "
                                      "the game's AI answers it", wake=True,
                                      key=f"person_request|{one.asked.id}|left"))
@@ -322,6 +372,80 @@ class HeldRequestRoute(_Filter, RequestRoute):
                 news.append(News(f"{one.country}'s {self._name(one)} waited {days} days for you: "
                                  "the game's AI answers it now"))
         return news, ask
+
+    def _hear(self, ident: int) -> None:
+        if ident not in self.heard:
+            self.heard = [*self.heard[-199:], ident]
+
+    def _compare(self, channel, today: str) -> list[News]:
+        """Hold what the lines said against a save's own list (#1395): a request no line told of
+        waits for the LLM from now on, and the hold is given up while there is no save to say."""
+        now, dated = self._clock(), bool(game_calendar.parse(today))
+        since = self._checked
+        if since is None or (dated and game_calendar.parse(since[0]) and since[0][:10] > today[:10]):
+            self._checked = (today, now)            # the hold's first day, or an earlier save loaded
+            return []
+        days = (game_calendar.days_between(since[0], today) if dated and game_calendar.parse(since[0])
+                else int((now - since[1]) / DAY_S))
+        if days < COMPARE_DAYS:
+            return []
+        news: list[News] = []
+        text = self._newer_save(since[0], today)
+        if not text and days >= ASK_SAVE_DAYS and now >= self._save_after:
+            self._save_after = now + SAVE_RETRY_S
+            try:
+                text = self._save(channel)
+            except Exception as exc:  # noqa: BLE001 - without a save the hold ends below
+                self._log(f"requests {self.tag}: no save to compare the held requests with: {exc}")
+        if text:
+            self._checked = (person_requests.save_date(text) or today, now)
+            missed = self._missed(text)
+            if self.unsure:
+                self.unsure = ""
+                news.append(News("requests are held for you again"))
+            if missed:
+                self._log(f"requests {self.tag}: the command DLL's lines did not tell of request(s) "
+                          f"{', '.join(map(str, missed))}: read from a save")
+        elif days >= UNCHECKED_DAYS and not self.unsure:
+            self.unsure = f"no save has shown for {days} days that no request was missed"
+            news.append(News(f"the game's AI answers requests again: {self.unsure}"))
+        return news
+
+    def _newer_save(self, since: str, today: str) -> str:
+        """The text of this game's newest save, when it is later than ``since``; else ''."""
+        from . import fresh_save
+        from .prodcmd import whole
+
+        path = fresh_save.newest_save(self.autosave.parent)
+        try:
+            if path is None or path.stat().st_mtime < self._born:
+                return ""
+            date = fresh_save.file_date(path)
+            if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
+                return ""
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return text if text.startswith("HOI4txt") and whole(text) else ""
+
+    def _missed(self, text: str) -> list[int]:
+        """Put the requests in ``text`` that wait unheard among those the LLM is told of."""
+        out, indexes, date = [], self.indexes(), person_requests.save_date(text)
+        with self._lock:
+            for row in person_requests.incoming(text, self.tag):
+                handle = row.type | row.id << 32
+                if row.id in self.heard or handle in self.let_go or row.sender not in indexes:
+                    continue
+                if not (date and row.date) or game_calendar.days_between(row.date, date) < MISSED_DAYS:
+                    continue
+                name = SAVE_NAMES.get(row.kind, row.kind)
+                self._hear(row.id)
+                self.waiting[row.id] = Waiting(
+                    cmdchannel.HeldRequest(self._index(self.tag), indexes[row.sender],
+                                           person_requests.RESPONSES.get(name, 0), row.type, row.id, 0),
+                    row.date, self._clock(), name, row.sender, from_save=True)
+                out.append(row.id)
+        return out
 
     def _try(self, news: list[News], what: str, do: Callable[[], None]) -> bool:
         try:

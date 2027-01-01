@@ -1451,8 +1451,23 @@ class FakeGame:
     # --- effects --------------------------------------------------------------
 
     def _effects(self, entries: list[Entry], scope: dict) -> None:
+        taken = True      # whether the if / else_if chain before this entry ran a branch
         for entry in entries:
             key = entry.key
+            if key in ("else_if", "else"):
+                if taken:
+                    continue
+                if key == "else":
+                    body = entry.value if isinstance(entry.value, list) else []
+                    self._effects(body, scope)
+                    taken = True
+                else:
+                    taken = self._if(entry, scope)
+                continue
+            if key == "if":
+                taken = self._if(entry, scope)
+                continue
+            taken = True
             if key == "if":
                 self._if(entry, scope)
             elif key == "capital_scope" or key.isdigit():
@@ -1586,12 +1601,13 @@ class FakeGame:
                 return
         # As the game does for a bar the country does not have: nothing happens.
 
-    def _if(self, entry: Entry, scope: dict) -> None:
+    def _if(self, entry: Entry, scope: dict) -> bool:
         body = entry.value if isinstance(entry.value, list) else []
         limit = _get(body, "limit")
         if limit is not None and not self._triggers(limit.value, scope):
-            return
+            return False
         self._effects([e for e in body if e.key != "limit"], scope)
+        return True
 
     def _in_state(self, entry: Entry, scope: dict) -> None:
         if not isinstance(entry.value, list):
@@ -1651,6 +1667,17 @@ class FakeGame:
             if state is None:
                 raise ScriptError("is_coastal needs a state scope")
             return state.coastal == (entry.value == "yes")
+        if key == "is_demilitarized_zone":
+            state = scope.get("state")
+            if state is None:
+                raise ScriptError("is_demilitarized_zone needs a state scope")
+            return getattr(state, "demilitarized", False) == (entry.value == "yes")
+        if re.fullmatch(r"[A-Z][A-Z0-9]{2}", key) and isinstance(entry.value, list) \
+                and key not in ("AND", "NOT", "OR"):
+            # another country's scope: only the played country is modelled
+            if key != self.country:
+                raise ScriptError(f"only {self.country}'s own scope is modelled, not {key}")
+            return self._triggers(entry.value, {"country": True})
         if key == "is_controlled_by":
             state = scope.get("state")
             if state is None:
