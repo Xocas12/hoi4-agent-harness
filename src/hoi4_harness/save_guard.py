@@ -177,8 +177,8 @@ def _read_record(record: Path, sleep: Callable[[float], None]):
 def _unlink(path: Path) -> None:
     """Remove ``path`` if it can be. The lock is tried again for up to a second: on Windows it
     cannot be removed while another saver reads whose it is (``_judge``), and a lock left behind
-    with a live pid keeps every save out for STALE_S (#1455: with nobody playing, four processes
-    now take this lock every few seconds)."""
+    with a live pid keeps every save out for STALE_S (#1463; with nobody playing, four processes
+    take this lock every few seconds, #1455)."""
     for left in range(50 if path.name == LOCK_NAME else 1, 0, -1):
         try:
             path.unlink()

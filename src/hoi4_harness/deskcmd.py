@@ -1444,11 +1444,13 @@ class AirNavyRoute(_Filter, _Route):
         (#1455: two saves an order, each stopping the game while it is written, were three
         quarters of a four-country game's wall time). With a person: a save of its own, as
         before."""
-        self._ask.now = {"need": need, "spaced": True}
+        # (setdefault: a route put together without __init__, as some tests do, has none yet)
+        ask = self.__dict__.setdefault("_ask", threading.local())
+        ask.now = {"need": need, "spaced": True}
         try:
             return self._save(channel)
         finally:
-            self._ask.now = None
+            ask.now = None
 
     def _layout(self, name: str) -> dict:
         lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()

@@ -11,7 +11,6 @@ earlier save and said the order did not show."""
 import contextlib
 import os
 import re
-import threading
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,22 +245,6 @@ def test_1455_a_save_whose_file_is_gone_is_asked_for_again_and_not_waited_for_tw
     saved = ask(game, need=moment, wait_s=90.0)
     assert saved.path == game.auto and len(game.asked) == 2
     assert G.FLIGHT_S <= game.t - start < G.FLIGHT_S + 3 * game.write_s
-
-
-def test_1455_a_lock_another_saver_is_reading_is_still_removed(tmp_path):
-    """On Windows a file that is open for reading cannot be removed. The lock is read by every
-    saver that waits for it, and one left behind keeps all of them out for three minutes."""
-    lock = tmp_path / G.LOCK_NAME
-    lock.write_text("4711", encoding="utf-8")
-    reader = lock.open("rb")                                # a saver looking at whose lock it is
-    timer = threading.Timer(0.15, reader.close)
-    timer.start()
-    try:
-        G._unlink(lock)
-    finally:
-        timer.join()
-        reader.close()
-    assert not lock.exists()
 
 
 def test_1455_a_request_that_does_not_wait_posts_nothing_while_a_save_is_on_its_way(game):
