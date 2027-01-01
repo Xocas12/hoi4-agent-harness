@@ -42,6 +42,7 @@ def _ctx(text: str, tag: str = "USA"):
 def _fresh():
     getattr(R, "_LIVE_SEEN", {}).clear()
     R._RAID_SNAPS.clear()
+    getattr(R, "_PAIRS", {}).clear()
     yield
     getattr(R, "_LIVE_SEEN", {}).clear()
 
