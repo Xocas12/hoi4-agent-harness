@@ -66,12 +66,12 @@ CONFIRMED = {"CStratAirDayNightCommand", "CStratAirChangeAggressivnessCommand",
              "CStratAirSetMissionCommand", "CStratAirTransferCommand",
              "CNavalMissionSetTypeCommand", "CSetNavyEngagementCommand", "CNavyRepairModeCommand"}
 # Confirmed by the P10R3/P10R4 rig runs (#1235, docs/live-check-navy.md), each with the later save's
-# before and after values; the three still pending stay static until their saves are graded.
+# before and after values. The move followed in P11b (#1460).
 P10N = {"CNavalMissionSetRegionsCommand", "CNavalMissionAddRegionCommand",
         "CNavalMissionRemoveRegionCommand", "CSetFleetHomeBaseCommand", "CStratAirSplitCommand",
         "CStratAirEnableMissionCommand", "CDeleteAirWingCommand", "CStratAirCancelTransferCommand"}
-PENDING = {"CNavalMissionMoveCommand"}
-CONFIRMED = CONFIRMED | P10N
+P11B = {"CNavalMissionMoveCommand"}
+CONFIRMED = CONFIRMED | P10N | P11B
 
 
 @pytest.mark.parametrize("name", sorted(ALL))
@@ -164,8 +164,9 @@ def test_1058_p1b_confirms_seven_layouts_and_says_why_two_stay_static():
     for name in P10N:
         evidence = LAY["commands"][name]["evidence"]
         assert "(#1235" in evidence and "->" in evidence, name
-    for name in PENDING:
-        assert LAY["commands"][name]["status"] == "static" and "P10R4" in LAY["commands"][name]["evidence"]
+    for name in P11B:
+        evidence = LAY["commands"][name]["evidence"]
+        assert "P11b (#1460" in evidence and "->" in evidence, name
     enable = LAY["commands"]["CStratAirEnableMissionCommand"]
     assert "mission went from 4 to 0" in enable["evidence"]     # P1b's reset stays on record
     add = LAY["commands"]["CNavalMissionAddRegionCommand"]

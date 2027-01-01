@@ -1,12 +1,13 @@
 # Live check P11: move, split hold, cancel hold (#1235, #1426)
 
-Status: not run. One short launch: about 5 minutes to load, then 5 game days at speed 2
+Status: run. P11 passed both holds, and P11b passed the move (results at the end). One short launch: about 5 minutes to load, then 5 game days at speed 2
 (P10R4 ran at about 1.3 minutes a game day), so about 15 minutes in all. No game is launched by an
 agent; the rig operator runs it.
 
 These are the three air and navy checks that have not been seen live:
 
-- a task force's move (the layout is still `static`, so it is off by default);
+- a task force's move (the layout was still `static` then, so it was off by default; P11b
+  confirmed it);
 - the hold on a split wing's two halves (#1426). In P10R3 and P10R4 the game's AI merged a split
   wing back within a day;
 - the hold on a wing whose rebase was cancelled. In P10R4 the AI sent wing 6 on its own transfer
@@ -93,3 +94,12 @@ About 5 minutes after load: one game day. The three targets are picked at run ti
 | 3 | 321 | its fleet's home port, at load |
 
 The pass: within one game day a save (kept as `MOVE_DAY1.hoi4`) shows TF 585's path ending at the target taken, or TF 585 there.
+
+## P11b result: the move is confirmed
+
+P11b passed (tree 460f51d2, DLL 700880b5; the game closed clean). The first choice was taken: TF 585 to 2107, posted as the navy screen's own command. At the start save (1941.2.9.11) TF 585 was at 2230 with its path ending at 2282. In `MOVE_DAY1.hoi4` (1941.2.9.18, seven game hours later) it is still at 2230, with its path ending at 2107. `CNavalMissionMoveCommand` is now `confirmed`, so `fleet_order` move is offered at the default profile.
+
+Not seen live:
+
+- the arrival at the target;
+- a move in a sea war with the AI filter on. P11b moved TF 585 a short way inside its own region (206), and no run has yet moved a fleet through waters where it is fighting while the AI filter keeps the game's AI off it.
