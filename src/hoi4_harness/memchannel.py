@@ -1037,6 +1037,10 @@ def _pct(values: list[float], q: float) -> float | None:
     return values[min(len(values) - 1, max(0, int(round(q * len(values))) - 1))]
 
 
+#: #1204: why a sight read that went out as op 0 is known not to have run.
+NO_SIGHT_LINE = "the read was dispatched with op 0 and logged no sight line"
+
+
 class MemChannel:
     """One harness country's mailbox in one running game.
 
@@ -1815,7 +1819,7 @@ class MemChannel:
                         and any(x.int("seq") == p.seq for x in since) and self.sight(p.seq) is None):
                     # #1204: the seq went out with the op already zeroed, and the read's own
                     # line never came: nothing ran
-                    why = "the read was dispatched with op 0 and logged no sight line"
+                    why = NO_SIGHT_LINE
                     self._note("timeout", seq=p.seq, op=p.op, retracted=True, why=why)
                     return Timeout(p.seq, p.op, wall, f"{why}; retracted (it did not run)",
                                    retracted=True)
