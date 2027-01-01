@@ -1634,11 +1634,10 @@ def load_pages() -> dict[str, str]:
     return dict(_PAGES_LOADED["errors"])
 
 
-def _stale_by_asof(asof: str, today: str) -> bool:
-    """Whether a page's "as of" alone (its save date aside) makes it STALE."""
+def _age_by_asof(asof: str, today: str) -> int | None:
+    """A page's age by its "as of" alone, its save date aside (the INDEX's cap, #1492)."""
     found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", asof or "")
-    age = days_between(max(iso(d) for d in found), today) if found and today else None
-    return age is not None and age > STALE_DAYS
+    return days_between(max(iso(d) for d in found), today) if found and today else None
 
 
 def _src_save(src) -> str:
@@ -3029,15 +3028,18 @@ class WorldFile:
         seen_hashes = cursor.get("hashes") or {}
         head = lines
 
-        def compose(level: int) -> str:
+        def compose(level: int, bare: bool = False) -> str:
             """The index with the Files rows at compaction ``level``: 0 full; 1 the domain pages'
             descriptions cut short; 2 the domain pages without one; 3 every description cut; 4 the
             domain pages as paths on one line. With every track's pages registered the full table
-            alone ran past INDEX_CHARS and cut the countries and "how to look" off the end."""
+            alone ran past INDEX_CHARS and cut the countries and "how to look" off the end.
+            ``bare``: without the date additions of #1492 (the heading's note, "save of", the
+            age, a STALE mark a page has only by its save's date), the index the cap is
+            measured on: the additions never add a line, so both have the same lines."""
             out = list(head)
             out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
-                    "last looked" + DATES_NOTE + ")", "path | what is in it | source, as of | ~tokens"]
-            dated[0] = len(DATES_NOTE)
+                    "last looked" + ("" if bare else DATES_NOTE) + ")",
+                    "path | what is in it | source, as of | ~tokens"]
             folded: list[str] = []
             for sec in built:
                 if sec.path.startswith("countries/"):
@@ -3052,18 +3054,17 @@ class WorldFile:
                 asof = sec.asof or "not yet"
                 # #1492: a page from an older save than the SAVE sections' (the Freshness line
                 # above) names its save and age; one from the same save needs no words here
-                behind = bool(sec.save_of) and sec.save_of not in (sec.asof, _src_save(src))
+                behind = (not bare and bool(sec.save_of)
+                          and sec.save_of not in (sec.asof, _src_save(src)))
                 if behind:
                     asof += f", save of {sec.save_of}"
-                    dated[0] += len(f", save of {sec.save_of}")
                 age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
+                if bare and sec.save_of:
+                    age = _age_by_asof(sec.asof, src.date)
                 if age is not None and age > STALE_DAYS:
                     asof += f" (STALE: {age} days old)"
-                    if sec.save_of and not _stale_by_asof(sec.asof, src.date):
-                        dated[0] += len(f" (STALE: {age} days old)")    # stale by its save's date
                 elif age is not None and age > OLD_DAYS and behind:
                     asof += f" ({age} days old)"
-                    dated[0] += len(f" ({age} days old)")
                 if level >= 2 and page:
                     out.append(f"{sec.path}{mark} | {sec.source} {asof} | "
                                f"{tokens(len(texts[sec.path])):,}")
@@ -3100,17 +3101,17 @@ class WorldFile:
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
         tail[-1] = playset_text.fit(tail[-1])
-        # #1492: the date additions (the Files heading's note, "save of" and the age) do not
-        # count against INDEX_CHARS, so the index keeps the rows and the cut it had without them
-        dated = [0]
+        # #1492: the date additions do not count against INDEX_CHARS: the level and the cut are
+        # chosen on the index without them, so it keeps the rows and the cut it had
         for level in range(5):
-            text = compose(level)
-            if len(text) - dated[0] <= INDEX_CHARS:
+            bare = compose(level, bare=True)
+            if len(bare) <= INDEX_CHARS:
                 break
-        room = INDEX_CHARS + dated[0]
-        if len(text) > room:
+        text = compose(level)
+        if len(bare) > INDEX_CHARS:
             note = f"\n(index cut at {INDEX_CHARS:,} characters)\n"
-            text = text[:room - len(note)].rsplit("\n", 1)[0] + note
+            kept = bare[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0].count("\n") + 1
+            text = "\n".join(text.split("\n")[:kept]) + note
         return text
 
     # -- reading it back -------------------------------------------------------------------
