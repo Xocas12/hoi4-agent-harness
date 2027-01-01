@@ -707,7 +707,213 @@ def settings_steps(s: Session, pick: dict) -> None:
                              action="disband", wing=small.id))
 
 
-PLANS = {"vanilla": vanilla, "retest": retest}
+# --- P11: the three checks not yet seen live, side by side (#1235, #1426) ---------------------
+
+#: P11 (#1235 move, #1426 split hold, the cancel hold): from a copy of P10R4's END save
+#: (1941.2.8.11), so each unit is where it must be at load and nothing waits for the AI. Expected
+#: values are in docs/live-check-holds.md. Every wait is capped at HOLD_DAYS game days.
+HOLD_DAYS = 5
+SPLIT_WING, CANCEL_WING, CANCEL_TO, MOVE_TF = 40, 6, 199, 585
+
+
+def near_sea(t, where, prov_region, sea, kinds=None, regions=None):
+    """The SEA province (definition.csv) nearest task force ``t`` that is not where it is or on
+    its path: a route that ends there is ours, not the one it already has. ``regions``: only in
+    those strategic regions. #1460 P11: a province of a sea region is not always sea (region 206
+    lists 408, Visby, a Swedish port), and the game refused it."""
+    here = (where or {}).get(t.location)
+    if here is None:
+        return None
+    skip = {t.location, *t.path}
+    spots = [(((x - here[0]) ** 2 + (y - here[1]) ** 2), p) for p, (x, y) in
+             (where or {}).items() if p not in skip and prov_region.get(p) in sea
+             and (kinds is None or kinds.get(p) == "sea")
+             and (regions is None or prov_region.get(p) in regions)]
+    return min(spots)[1] if spots else None
+
+
+def move_choices(w, t, index, where) -> list[tuple[str, int]]:
+    """Three targets for a move, each one the planner takes (its own check), best first: the
+    nearest sea province in the task force's own region; the nearest in a mission region the
+    save shows in reach of its home base; its fleet's home port (a port it may use)."""
+    from hoi4_harness import air_navy as an
+
+    prov_region, _names, sea = an.region_map(index)
+    kinds = an.province_kinds(index)
+    here = prov_region.get(t.location)
+    reach = {r for r in t.regions if r not in t.out_of_reach and r != here}
+    picks = [("own region", near_sea(t, where, prov_region, sea, kinds, {here})),
+             ("mission region in reach", near_sea(t, where, prov_region, sea, kinds, reach)
+              if reach else None),
+             ("home port", t.home if t.home and t.home != t.location else None)]
+    out = []
+    for label, prov in picks:
+        if prov is None or prov in [p for _l, p in out]:
+            continue
+        try:
+            anc.plan_fleet({"action": "move", "task_forces": [t.id], "province": prov}, w, index)
+        except anc.Refused:
+            continue
+        out.append((label, prov))
+    return out
+
+
+def move_in_turn(s: Session, tf_id: int, choices: list[tuple[str, int]]) -> tuple[bool, str, int]:
+    """Post the move to each choice in turn until the game's own check takes one. A refused
+    move posts nothing, so the check is asked with no effect on the game (#1460)."""
+    said = []
+    for label, prov in choices:
+        ok, text = s.order("fleet_order", action="move", task_forces=[tf_id], province=prov)
+        said.append(f"{label} {prov}: {text}")
+        if ok:
+            return True, " / ".join(said), prov
+    return False, " / ".join(said) or "SETUP: no target the planner takes", 0
+
+
+def holds(s: Session, index=None, where=None) -> None:
+    """Day 0: the move, the split and the rebase-then-cancel are posted one after another with
+    the AI filter on, as a commanding LLM plays. Then one save a game day for HOLD_DAYS days,
+    each kept (DAY1..), and the three graded on that timeline:
+
+    - move: a save within 1 day shows a route ending at the target (or the task force there),
+      and it is at the target by day 3 (recorded; the pass is the route);
+    - split_held: the parent and the new wing both there, at the parent's base, every day to
+      day 5, and the new wing on the AI filter's held list;
+    - cancel_held: the wing at its base with no transfer under way every day to day 5."""
+    from hoi4_harness import air_navy as an
+
+    if s.filt is not None:
+        s.filt(True)
+    w = s.world()
+    prov_region, _names, sea = an.region_map(index)
+    route = s._order                                             # noqa: SLF001 - the route
+    t = w.task_forces.get(MOVE_TF)
+    choices = move_choices(w, t, index, where) if t is not None else []
+    target = choices[0][1] if choices else None
+    x, c = w.wings.get(SPLIT_WING), w.wings.get(CANCEL_WING)
+    s.trial("choices", lambda: (True, json.dumps({
+        "move": [MOVE_TF, choices, t and t.location, t and list(t.path), t and t.mission],
+        "split": [SPLIT_WING, x and x.base, x and x.planes],
+        "cancel": [CANCEL_WING, c and c.base, CANCEL_TO, c and c.transferring]})))
+    timeline: list[dict] = []
+
+    def look() -> dict:
+        w = s.world()
+        t, p, c = (w.task_forces.get(MOVE_TF), w.wings.get(SPLIT_WING), w.wings.get(CANCEL_WING))
+        row = {"date": s.date,
+               "move": t and [t.location, list(t.path[-1:]), t.mission],
+               "split_parent": p and [p.base, p.planes],
+               # a wing the day-0 save did not have, at the split wing's base: the split's
+               "new_wings": {i: [y.base, y.planes] for i, y in w.wings.items()
+                             if i not in first and x is not None and y.base == x.base},
+               "cancel": c and [c.base, c.transferring],
+               "held": sorted(f"{k} {i}" for k, i in getattr(route, "held_units", list)())}
+        timeline.append(row)
+        return row
+
+    first = set(w.wings)
+    said: dict[str, str] = {}
+
+    def day0():
+        nonlocal target
+        if t is None or not choices:
+            said["move"] = f"SETUP: task force {MOVE_TF} is gone or no target the planner takes"
+        else:
+            ok, text, target = move_in_turn(s, MOVE_TF, choices)
+            said["move"] = ("" if ok else "NOT POSTED: ") + text
+        if x is None or x.planes < 2:
+            said["split"] = f"SETUP: wing {SPLIT_WING} is gone or has under 2 planes"
+        else:
+            ok, text = s.order("wing_order", action="split", wing=SPLIT_WING,
+                               planes=x.planes // 2)
+            said["split"] = ("" if ok else "NOT POSTED: ") + text
+        if c is None or c.transferring is not None:
+            said["cancel"] = f"SETUP: wing {CANCEL_WING} is gone or already under way"
+        else:
+            ok, text = s.order("wing_order", action="rebase", wing=CANCEL_WING, base=CANCEL_TO)
+            y = s.world().wings.get(CANCEL_WING)
+            if not ok or y is None or y.transferring != CANCEL_TO:
+                said["cancel"] = (f"SETUP: the save after the rebase shows no transfer to "
+                                  f"{CANCEL_TO} under way ({y and y.transferring}): {text}")
+            else:
+                ok2, text2 = s.order("wing_order", action="cancel_rebase", wing=CANCEL_WING)
+                said["cancel"] = ("" if ok2 else "NOT POSTED: ") + f"{text} / {text2}"
+        s.keep("DAY0")
+        look()
+        return True, "; ".join(f"{k}: {v}" for k, v in said.items())
+    s.step("day0_orders", day0)
+    for n in range(1, HOLD_DAYS + 1):
+        s.wait(1)
+        s.keep(f"DAY{n}")
+        look()
+    s.trial("timeline", lambda: (True, json.dumps(timeline)))
+
+    def move_step():
+        if said["move"].startswith(("SETUP", "NOT POSTED")):
+            return False, said["move"]
+        routed = [r["date"] for r in timeline[:2] if r["move"] and (
+            r["move"][0] == target or r["move"][1] == [target])]
+        there = [r["date"] for r in timeline[:4] if r["move"] and r["move"][0] == target]
+        return bool(routed), (f"{said['move']} | route to {target} shown at {routed or 'NO SAVE'}"
+                              f"; at {target} at {there or 'not by day 3'}")
+    s.step("move", move_step)
+
+    def split_step():
+        if said["split"].startswith(("SETUP", "NOT POSTED")):
+            return False, said["split"]
+        new = sorted({i for r in timeline for i in r["new_wings"]})
+        if not new:
+            return False, f"{said['split']} | no new wing in any save to day {HOLD_DAYS}"
+        kept = all(r["split_parent"] and all(i in r["new_wings"] for i in new)
+                   for r in timeline[1:])
+        held = all(f"wing {i}" in timeline[-1]["held"] for i in [SPLIT_WING, *new])
+        days = [(r["date"], r["split_parent"], r["new_wings"]) for r in timeline]
+        return kept and held, (f"{said['split']} | new wing(s) {new}; day by day parent/new: "
+                               f"{days}; both held at the end: {held}")
+    s.step("split_held_5_days", split_step)
+
+    def cancel_step():
+        if said["cancel"].startswith(("SETUP", "NOT POSTED")):
+            return False, said["cancel"]
+        home = c.base
+        kept = all(r["cancel"] and r["cancel"][0] == home and r["cancel"][1] is None
+                   for r in timeline[1:])
+        return kept, (f"{said['cancel']} | day by day base/transfer: "
+                      f"{[(r['date'], r['cancel']) for r in timeline]}")
+    s.step("cancel_held_5_days", cancel_step)
+    if s.filt is not None:
+        s.filt(False)
+
+
+def move_only(s: Session, index=None, where=None) -> None:
+    """P11b (#1460): the move alone, about five minutes on the P11 start save: up to three
+    targets the planner takes, tried in turn until the game's check takes one, then one game
+    day for the save to show the route (or the task force there). Expected values:
+    docs/live-check-holds.md."""
+    w = s.world()
+    t = w.task_forces.get(MOVE_TF)
+    choices = move_choices(w, t, index, where) if t is not None else []
+    s.trial("choices", lambda: (True, json.dumps({"move": [MOVE_TF, choices, t and t.location,
+                                                           t and list(t.path), t and t.home]})))
+    taken: dict = {}
+
+    def run():
+        if t is None or not choices:
+            return False, f"SETUP: task force {MOVE_TF} is gone or no target the planner takes"
+        ok, text, prov = move_in_turn(s, MOVE_TF, choices)
+        if not ok:
+            return False, "NOT POSTED: " + text
+        taken["prov"] = prov
+        shown = s.wait(1, lambda: tf(s, MOVE_TF) is not None and (
+            tf(s, MOVE_TF).location == prov or (tf(s, MOVE_TF).path or (None,))[-1] == prov))
+        s.keep("MOVE_DAY1")
+        x = tf(s, MOVE_TF)
+        return shown, (f"{text} | at {s.date}: location {x and x.location}, path ends "
+                       f"{x and list(x.path[-1:])}" + ("" if shown else " | THE SAVE DOES NOT SHOW IT"))
+    s.step("move", run)
+
+
+PLANS = {"vanilla": vanilla, "retest": retest, "holds": holds, "move": move_only}
 
 
 def run(s: Session, plan) -> int:
@@ -765,6 +971,10 @@ def main(argv: list[str]) -> int:
     tick = filt = None
     if held:
         def tick():
+            # the responder's pass, as in a real game: the standing orders' review (it holds a
+            # split's new wing once a save shows it, #1426), then the AI filter's list
+            for line in route.keep():
+                note(f"standing: {line}")
             said = route.keep_filter()
             if said:
                 note(f"ai filter: {said}")
@@ -778,7 +988,8 @@ def main(argv: list[str]) -> int:
                       tick=tick, filt=filt)
     plan = PLANS[a.plan]
     where = positions(a.game_dir)
-    return run(session, (lambda s: plan(s, index, where)) if a.plan == "retest" else plan)
+    return run(session, (lambda s: plan(s, index, where)) if a.plan in ("retest", "holds", "move")
+               else plan)
 
 
 if __name__ == "__main__":

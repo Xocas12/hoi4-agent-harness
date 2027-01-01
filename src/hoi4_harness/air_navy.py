@@ -550,6 +550,18 @@ def region_map(index) -> tuple[dict[int, int], dict[int, str], set[int]]:
     return _MAPS[key]
 
 
+def province_kinds(index) -> dict[int, str]:
+    """Province -> ``land``, ``sea`` or ``lake`` of the playset; empty without map files."""
+    if index is None or not hasattr(index, "playset"):
+        return {}
+    try:
+        from .regions import province_kinds as kinds
+
+        return kinds(index.playset)
+    except Exception:  # noqa: BLE001 - no map files: kinds unknown
+        return {}
+
+
 # --- what a player sees of enemy fleets ---------------------------------------------------------
 
 #: Spotting progress (0-100) from which a spotted task force shows very coarse / coarse

@@ -20,7 +20,8 @@ LAYOUTS = Path(__file__).resolve().parents[1] / "src" / "hoi4_harness" / "data" 
 COMMANDS = json.loads(LAYOUTS.read_text(encoding="utf-8"))["commands"]
 P10 = sorted(n for n, c in COMMANDS.items()
              if c.get("status") == "confirmed" and re.search(r"P10R[34] \(#1235", c.get("evidence", "")))
-PENDING = ("CNavalMissionMoveCommand",)
+#: Confirmed by P11b (#1460) after P10R3 and P10R4 left it static: its evidence names all three.
+MOVE = "CNavalMissionMoveCommand"
 DATE = r"1941\.\d+\.\d+\.\d+"
 
 
@@ -31,7 +32,9 @@ def test_1235_the_flipped_layouts_are_air_or_navy_and_confirmed():
                         "CDeleteAirWingCommand", "CStratAirCancelTransferCommand",
                         # confirmed in P1b, read back again in P10R4
                         "CSetNavyEngagementCommand", "CNavyRepairModeCommand",
-                        "CStratAirDayNightCommand", "CStratAirChangeAggressivnessCommand"}
+                        "CStratAirDayNightCommand", "CStratAirChangeAggressivnessCommand",
+                        # static after P10R4, confirmed in P11b (#1460)
+                        MOVE}
     for name in P10:
         assert COMMANDS[name]["domain"] in ("air", "navy"), name
 
@@ -44,10 +47,12 @@ def test_1235_each_flip_names_the_save_and_the_values_before_and_after(name):
         f"{name}: the evidence must give the value before, at a date, -> the value after, at a date")
 
 
-@pytest.mark.parametrize("name", PENDING)
-def test_1235_an_action_whose_save_is_not_graded_stays_static(name):
-    assert COMMANDS[name]["status"] == "static", name
-    assert "P10R4" in COMMANDS[name]["evidence"], name
+def test_1460_the_move_is_confirmed_by_p11b_and_says_what_is_not_seen():
+    evidence = COMMANDS[MOVE]["evidence"]
+    assert COMMANDS[MOVE]["status"] == "confirmed"
+    assert "P10R4" in evidence and "P11b (#1460" in evidence
+    assert re.search(rf"path ending \[2282\] at {DATE} -> .*?path ending \[2107\] at {DATE}", evidence)
+    assert "Not seen live: the arrival, and a move in a sea war with the AI filter on" in evidence
 
 
 def test_1235_the_split_is_confirmed_but_its_hold_is_not_yet_proven_live():

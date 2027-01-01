@@ -13,8 +13,11 @@ effect back from a later save. The P1b rig run (2026-12-27, GER run by the game'
 seven: day/night, aggressiveness, SetMission, Transfer, the naval mission type, the engagement rule
 and repair mode. Two stay `static`: EnableMission applied the region but reset the wing's mission
 to 0, and NavalMissionAddRegion was refused by its own check (`guard=1`) for both regions tried.
-The rest are not posted yet. Until then `recipe_for` refuses
-each one unless the caller passes `allow_static`.
+The P10R3 and P10R4 runs (#1235) confirmed the regions, the home base, split, disband, cancel
+rebase and EnableMission. P11b (#1460, docs/live-check-holds.md) confirmed the task force move:
+TF 585's path changed from ending at 2282 to ending at 2107 seven game hours after the post. The
+move's arrival and a move in a sea war with the AI filter on are not seen live. A layout still
+`static` is refused by `recipe_for` unless the caller passes `allow_static`.
 
 Handles are written type first, as the game keeps them in memory: an air wing is type 69, an
 air base 65, a fleet or task force 61 (the save's `id={ id=N type=M }`).
