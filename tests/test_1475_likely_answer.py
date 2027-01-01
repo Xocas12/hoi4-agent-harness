@@ -1,6 +1,7 @@
 """#1475: before it sends a request an LLM country can read whether the other would agree, and why, as the
 diplomacy screen shows a person. Nothing here touches a game."""
 
+import copy
 import os
 import struct
 import subprocess
@@ -75,8 +76,12 @@ def test_1475_another_llms_standing_answer_is_not_shown():
     assert got["yes"] is False and got["total"] == -32 and got["reasons"] == [(-32, False, "Reluctance")]
 
 
-def test_1475_the_query_waits_for_its_live_evidence():
-    assert "static, not confirmed" in route(Channel(), unproven=False).ask("GER", "docking_rights")
+def test_1475_the_query_is_on_by_itself_since_it_answered_live():
+    asked = route(Channel(), unproven=False)
+    assert asked.ask("GER", "docking_rights")["total"] == -32
+    asked.layouts = copy.deepcopy(cmdchannel.load_layouts())
+    asked.layouts["queries"]["likely_answer"]["status"] = "static"
+    assert "static, not confirmed" in asked.ask("GER", "docking_rights")
 
 
 def test_1475_it_is_said_to_be_the_game_ais_answer_not_an_llm_countrys(monkeypatch):

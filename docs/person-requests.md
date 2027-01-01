@@ -21,10 +21,9 @@ game five countries had it for 18 game days and none asked (#1401). `send_reques
 (`send_request.py`) sends military access, docking rights, air base access, and offers of ports or
 air bases, by the command the diplomacy screen posts. It is refused while the same request waits
 for an answer, within a day of the last request to that country, and by the game's own check. Each
-kind is offered without `unproven=diplomacy` only once its own layout is confirmed; none is yet:
-military access and docking rights posted by the rig were seen in a save, an offer of ports sent
-by ITA as its yes to a request was too, air base access was refused by the game, and an offer of
-air bases has not been posted.
+kind is offered without `unproven=diplomacy` only once its own layout is confirmed
+with the rig run that saw it; all of them are, and so are the invitation into a faction and the request
+to join one (rig run G3REQ, 2027-01-01).
 
 ## What the LLM can do: `answer_request`
 
@@ -51,8 +50,8 @@ command DLL builds the request, never posts it, and asks the engine for the sum 
 (`queries.likely_answer`); the same reasons are added to the line that tells of a refusal. Another LLM country's
 standing answer is taken out of the sum, because a person's screen never shows it either. It is
 what the game's AI would answer: a country an LLM plays decides for itself (in the rig run G3REQ it said -229
-for docking in ENG, and ENG's LLM accepted). It answered live there; no yes it gave has been seen to come true
-yet, so it is offered only with `diplomacy-unproven`.
+for docking in ENG, and ENG's LLM accepted). It answered live there; no yes
+it gave has been seen to come true yet.
 
 ### What other countries ask (#1329)
 
@@ -82,8 +81,9 @@ entries stand alone.
 
 The ids are the ones each action's constructor writes at action+8 (1.20.2.1), and every held one says it
 needs an answer (vtable slot +0xd0; for market access, a licence and lend-lease only when it is a request and
-not the end of one). None of the held kinds from another country has been seen answered in a
-running game yet.
+not the end of one). Seen live in the rig run G3REQ (2027-01-01), each held, told
+and answered by the LLM itself: docking rights asked for, air bases asked for, lend-lease they send, and an
+invitation into a faction. Of the other kinds none has been seen answered by an LLM in a running game yet.
 
 **Terms.** The DLL's line does not carry a request's contents. For the kinds whose name says it all no save
 is asked for. For a call to arms, lend-lease either way, a licence, state control and kinds not named here,

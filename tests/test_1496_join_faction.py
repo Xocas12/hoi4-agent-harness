@@ -19,9 +19,9 @@ def test_1496_the_request_is_posted_as_the_screens_command(tmp_path):
         _route(tmp_path, Game(guard=True)), "join_faction").text
 
 
-def test_1496_it_is_offered_only_with_unproven_until_it_was_seen(tmp_path):
-    withheld = _route(tmp_path, Game(), unproven=False).withheld("send_request")["request"]
-    assert "not been sent in a running game" in withheld["join_faction"]
+def test_1496_it_is_offered_without_the_switch_since_it_was_seen_sent(tmp_path):
+    game = Game()
+    assert _ask(_route(tmp_path, game, unproven=False), "join_faction").ok and game.sent
 
 
 def test_1496_the_likely_answer_and_the_outcome_cover_it():

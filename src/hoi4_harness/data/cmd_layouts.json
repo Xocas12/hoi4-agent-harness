@@ -201,17 +201,15 @@
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
           "size": 136,
-          "status": "static",
-          "off": "the two invitations tried in a running game were refused by the game's own check, so none has been seen arriving",
-          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502). In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's invitations to HAI and to SPR were refused by the game's own check (IsSelectable is false), as a person's would be: the check (0x16b7560) asks the joining rules of the inviter's faction, and SWE's takes only countries with a Nordic capital; SPR was in the Axis already."
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#502). In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's invitations to HAI and to SPR were refused by the game's own check (IsSelectable is false), as a person's would be: the check (0x16b7560) asks the joining rules of the inviter's faction, and SWE's takes only countries with a Nordic capital; SPR was in the Axis already. Rig run 2027-01-01 (G3REQ, hoi4.exe 1.20.2.1, tree 41589238, DLL 9ad0b3f4), by operator's order with diplomacy_steer: ENG's invitation to COL (73128) arrived on 1942-09-09 and was held for COL's LLM, which refused it; COL is in no faction in the save of 09-12. Not seen: an invitation sent by command that an LLM country accepted."
         },
         "join_faction": {
           "class": "CJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1290",
           "size": 128,
-          "status": "static",
-          "off": "it has not been sent in a running game yet",
-          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1496). The constructor takes the invitation's arguments (0x16a1620, seen posted): it sets vtable 0x2a68fe0, a byte at +0x78 and the id 0x2fd3. The size is what its deleting destructor (0xb06640) gives back."
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#1496). The constructor takes the invitation's arguments (0x16a1620, seen posted): it sets vtable 0x2a68fe0, a byte at +0x78 and the id 0x2fd3. The size is what its deleting destructor (0xb06640) gives back. Rig run 2027-01-01 (G3REQ, hoi4.exe 1.20.2.1, tree 41589238, DLL 9ad0b3f4), by operator's order with send_request: COL's request to GER was posted on 1942-09-07, and the game recorded it: in the saves of 09-07 and 09-12 COL has proposed_diplo_action={ action=join_faction index=1 date=\"1943.2.7.5\" } (line 1641745 of the first). Index 1 is GER: the index counts the save's countries from 1, and COL's other proposals of that day agree (ENG 2, ARG 32, ECU 42). GER's game AI refused, and COL was told. Not seen: a request that waits with the leader in a save, or one that was accepted."
         },
         "military_access": {
           "class": "CMilitaryAccessAction",
@@ -224,9 +222,8 @@
           "class": "CDockingRightsAction",
           "ctor_rva": "0x1b3b6a0",
           "size": 120,
-          "status": "static",
-          "off": "of an LLM country's requests in a running game one was refused by the game's own check and the next arrived, but no right has been seen granted yet",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country: in the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid): SWE had had military access in ITA since 1941, and the two rights do not go together. In the rig run of 2027-01-01 (GRANT, tree 8243dc17) POR's request to HAI waited with HAI in every save from 1942-09-09 to 09-20, sent by operator's order with send_request; its request to GER was sent on 09-09, and POR joined GER's faction on 09-11 before any answer was seen."
+          "status": "confirmed",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid): SWE had had military access in ITA since 1941, and the two rights do not go together. In the rig run of 2027-01-01 (GRANT, tree 8243dc17) POR's request to HAI waited with HAI in every save from 1942-09-09 to 09-20, sent by operator's order with send_request; its request to GER was sent on 09-09, and POR joined GER's faction on 09-11 before any answer was seen. Rig run 2027-01-01 (G3REQ, hoi4.exe 1.20.2.1, tree 41589238, DLL 9ad0b3f4), by operator's order with send_request: COL's request to ENG (72749) was held for ENG's LLM, which accepted it; the right is in force from 1942-09-07 in the saves of 09-07 and 09-12."
         },
         "air_base_access": {
           "class": "CAirBaseAccessAction",
@@ -3706,9 +3703,9 @@
       "enough_slot": "0x148",
       "action_offset": "0x28",
       "target_offset": "0x1c",
-      "status": "static",
+      "status": "confirmed",
       "effect": "reads whether a country would agree to a diplomatic action, with every reason of the send window's tooltip; the action is built, never posted, and destroyed",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1475). The diplomacy screen's send window (0x1d1e262 to 0x1d1e30d) empties its list with 0xb6e140, asks 0x1f8860(game, action + 0x1c) whether the game's AI runs the other country, calls the sum 0x1197d50(action, list, texts 1, strategy 1), passes the total to the action's slot +0x148 (0x118de90: total >= the global 0x33f2160) for its tick or cross, and has the tooltip 0x11ab740 print every entry of the list (HUMAN_PLAYER_RESPONSE instead when a person plays them). The sum is the action's slot +0x220 plus the strategy entry (DR_STRATEGY_ACCEPTANCE or DR_STRATEGY_RELUCTANCE). The list is {data, capacity, count, allocator}; the window at 0x1d35b5b makes an empty one with the global allocator object 0x310d000 and frees it through the allocator's slot 2. An entry (0xb05a60, 0xb05c00) is 0x28 bytes: an MSVC string, the value at +0x20, positive at +0x24, a factor at +0x25. CDiplomaticActionCommand keeps its action at +0x28. Every action offered needs an answer (slot +0xd0), the gate the window itself has."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1475). Rig run 2027-01-01 (G3REQ, hoi4.exe 1.20.2.1, tree 41589238, DLL 9ad0b3f4): every query was answered, for the operator and for COL's LLM, and the game went on. ECU's pact (-18), ARG's pact (-21) and GER's faction (-381) were foretold as no and refused; for HAI, which a person plays, it gave no guess; for ENG's docking rights it said no (-229) and ENG's LLM accepted, so it is the game AI's answer only. Not seen: a yes that came true. The diplomacy screen's send window (0x1d1e262 to 0x1d1e30d) empties its list with 0xb6e140, asks 0x1f8860(game, action + 0x1c) whether the game's AI runs the other country, calls the sum 0x1197d50(action, list, texts 1, strategy 1), passes the total to the action's slot +0x148 (0x118de90: total >= the global 0x33f2160) for its tick or cross, and has the tooltip 0x11ab740 print every entry of the list (HUMAN_PLAYER_RESPONSE instead when a person plays them). The sum is the action's slot +0x220 plus the strategy entry (DR_STRATEGY_ACCEPTANCE or DR_STRATEGY_RELUCTANCE). The list is {data, capacity, count, allocator}; the window at 0x1d35b5b makes an empty one with the global allocator object 0x310d000 and frees it through the allocator's slot 2. An entry (0xb05a60, 0xb05c00) is 0x28 bytes: an MSVC string, the value at +0x20, positive at +0x24, a factor at +0x25. CDiplomaticActionCommand keeps its action at +0x28. Every action offered needs an answer (slot +0xd0), the gate the window itself has."
     },
     "raid_odds": {
       "israid_rva": "0x580e30",

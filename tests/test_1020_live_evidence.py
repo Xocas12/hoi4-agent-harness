@@ -3,6 +3,7 @@
 its own. A command of these domains is ``confirmed`` with its rig run written in, or ``static`` and
 then no order that needs it is offered."""
 
+import copy
 import json
 from pathlib import Path
 
@@ -77,24 +78,34 @@ def test_1028_only_requests_seen_live_are_sent_without_the_switch(tmp_path):
     route = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict)
     assert route.sendable == tuple(
         a for a, e in actions.items() if "order" not in e and e.get("status", "confirmed") == "confirmed")
-    assert "non_aggression_pact" in route.sendable and "offer_join_faction" not in route.sendable
-    asked = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict, unproven=True)
-    assert "offer_join_faction" in asked.sendable
+    assert {"non_aggression_pact", "offer_join_faction"} <= set(route.sendable)
     sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict)
     withheld = sends.withheld(send_request.ORDER).get("request", {})
     assert set(withheld) == {k for k in send_request.KINDS if actions[k]["status"] != "confirmed"}
 
 
-def test_1028_what_is_not_sent_is_named_with_what_its_live_run_showed(tmp_path):
+def test_1496_every_request_is_offered_by_itself_since_each_was_seen_live(tmp_path):
+    """Rig run G3REQ: what is proven is on, and the evidence says what was not seen."""
     actions = COMMANDS[deskcmd.ACTION]["actions"]
-    for name in ("docking_rights", "offer_join_faction"):
-        assert actions[name]["status"] == "static"
-        assert "refused by the game's own check" in actions[name]["off"]
+    for name in ("docking_rights", "offer_join_faction", "join_faction"):
+        assert actions[name]["status"] == "confirmed" and "G3REQ" in actions[name]["evidence"]
+    for name in ("offer_join_faction", "join_faction"):
+        assert "Not seen: " in actions[name]["evidence"]
     sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict)
+    assert not sends.withheld(send_request.ORDER)
+    query = LAY["queries"]["likely_answer"]
+    assert query["status"] == "confirmed" and _seen({"evidence": query["evidence"].replace("Rig", "rig")})
+
+
+def test_1028_what_is_not_sent_is_named_with_what_its_live_run_showed(tmp_path):
+    lay = copy.deepcopy(LAY)
+    actions = lay["commands"][deskcmd.ACTION]["actions"]
+    for name in ("docking_rights", "offer_join_faction"):
+        actions[name].update(status="static", off=f"{name} was refused by the game's own check")
+    sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict, layouts=lay)
     assert sends.withheld(send_request.ORDER) == {"request": {
-        "docking_rights": actions["docking_rights"]["off"],
-        "join_faction": "it has not been sent in a running game yet"}}
-    desk = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict)
+        "docking_rights": actions["docking_rights"]["off"]}}
+    desk = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict, layouts=lay)
     assert desk.unsendable["offer_join_faction"] == actions["offer_join_faction"]["off"]
     assert not set(desk.unsendable) & set(desk.sendable)
 
