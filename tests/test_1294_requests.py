@@ -134,7 +134,7 @@ def test_1294_the_llm_is_told_and_its_answer_goes_to_that_request_alone(held):
     game, r = held
     r.watch("1942-01-30")                                   # the watch ran when they were sent (#1413)
     game.sends("docking_rights", 7)
-    game.sends("docking_rights", 8, sender=3)               # France's: not the person, not ours
+    game.sends(0x3421, 8, sender=3)                         # France's: not the person, not ours
     news = r.watch("1942-02-01")
     assert len(news) == 1 and news[0].wake and "docking_rights (they want to use your ports)" in news[0].text
     assert "id 7" in news[0].text and "before 1942-02-26" in news[0].text and game.saves == 0

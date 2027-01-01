@@ -279,7 +279,9 @@ class _Filter:
             requests.held(now + self.FILTER_LEASE_S)
         if not changed:
             return why
-        held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        held = ", ".join("its planes and missiles in stock (it deploys none; wing_order deploy does)"
+                         if k == "deploy" else f"{k.replace('_', ' ')} {i}"
+                         for k, i in self.held_units()) or "none"
         away = getattr(self, "away", "")
         return "; ".join(x for x in (
             f"the game's AI may not order: {held}" if units or not asked else "",
@@ -473,11 +475,34 @@ class DiplomacyRoute(_Route):
 
     kind = "diplomacy"
     needed = (ACTION,)
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        #: (country, action) -> the answer last given in this game: accept, refuse, send or stop
+        self.answered: dict[tuple[str, str], str] = {}
+
     #: the :class:`RequestRoute` beside it (#1028): the desk ticks and resets it through this one
     requests = None
     #: ``(target, action) -> why``: a request of that kind still waits for their answer, or one went
     #: to them within the day (send_request.SendRoute.waits); '' or None when it may go
     waits = None
+    #: the :class:`sent_requests.SentRequests` that follows what this route sends (#1475)
+    ledger = None
+    #: ``(target, action) -> answer``: the standing answers the loaded save holds (decisions.Desk.diplo)
+    seeded = None
+
+    def answer_to(self, country: str, action: str) -> str | None:
+        """The LLM's standing answer to ``country``'s request, as last given in this game (#1477)."""
+        key = (country.upper(), action)
+        if key in self.answered:
+            return self.answered[key]
+        return self.seeded(key) if self.seeded is not None else None
+
+    def _note(self, order: dict, got) -> None:
+        args = order.get("arguments") or {}
+        if order.get("name") == STEER_ORDER and getattr(got, "ok", False):
+            self.answered[(str(args.get("target") or "").upper(), str(args.get("action") or ""))] = (
+                str(args.get("answer") or ""))
 
     def carry(self, order: dict, rule: str | None = None):
         """A plan rule's or a chat turn's order (baked.Delivery.command_routes, #1474): a send is
@@ -488,9 +513,12 @@ class DiplomacyRoute(_Route):
         args = order.get("arguments") or {}
         target, action = str(args.get("target") or "").upper(), str(args.get("action") or "")
         if args.get("answer") != "send":
-            return self.mod(order, rule)
+            got = self.mod(order, rule)
+            self._note(order, got)
+            return got
         if action not in self.sendable:
             got = self.mod(order, rule)
+            self._note(order, got)
             if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
                 return got
             return replace(got, text=f"{got.text}; nothing was sent to {target}: your country's AI "
@@ -509,6 +537,7 @@ class DiplomacyRoute(_Route):
         return self.requests.retry() if self.requests is not None else []
 
     def reset(self) -> None:
+        self.answered.clear()
         if self.requests is not None:
             self.requests.reset()
 
@@ -531,6 +560,7 @@ class DiplomacyRoute(_Route):
 
     def __call__(self, order: dict, rule: str | None = None):
         got = self.mod(order) if rule is None else self.mod(order, rule)
+        self._note(order, got)
         args = order.get("arguments") or {}
         if order.get("name") != STEER_ORDER:
             return got
@@ -576,6 +606,8 @@ class DiplomacyRoute(_Route):
                            text=f"{got.text}; sending it now was refused by the game's own check"
                                 f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
+        if self.ledger is not None:
+            self.ledger.note(target, action)
         return replace(got, text=f"{got.text}; sent to {target} now")
 
 
@@ -1463,7 +1495,7 @@ class AirNavyRoute(_Filter, _Route):
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
                  unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0,
-                 filtered=(), **kw):
+                 filtered=(), hold_deploys: bool | None = None, **kw):
         super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
         from .airnavy_cmd import Standing
 
@@ -1473,6 +1505,8 @@ class AirNavyRoute(_Filter, _Route):
         self.keep_every_s, self._kept = keep_every_s, float("-inf")
         #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
         self.filtered = set(filtered) & self.domains
+        #: #1473: with air held, the game's AI deploys nothing from the country's stock
+        self.hold_deploys = ("air" in self.filtered) if hold_deploys is None else bool(hold_deploys)
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
@@ -1748,6 +1782,9 @@ class AirNavyRoute(_Filter, _Route):
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
         out: list[tuple[str, int]] = []
+        if self.hold_deploys and "air" in self.filtered:
+            # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
+            out.append(("deploy", 0))
         for kind, ident in keys:
             if kind == "wing" and "air" in self.filtered:
                 out.append(("wing", ident))
@@ -1766,7 +1803,8 @@ class AirNavyRoute(_Filter, _Route):
         from .airnavy_cmd import TF_TYPE, WING_TYPE
 
         # a fleet's handle has the task force's type (the navy screen's commands, #1058)
-        return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
+        return [cmdchannel.af_own(self._index(self.tag)) if kind == "deploy"
+                else (WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
                 for kind, ident in self.held_units()]
 
     def keep(self) -> list[str]:
