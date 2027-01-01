@@ -48,8 +48,8 @@ def _world(text=WING_521):
 
 @pytest.fixture
 def _province(monkeypatch):
-    monkeypatch.setattr(raid_plan, "base_province", lambda index, state, kind: (state * 10, ""))
-    monkeypatch.setattr(raid_plan, "province_state", lambda index: {})
+    monkeypatch.setattr(raid_plan, "base_province", lambda _index, state, kind: (state * 10, ""))
+    monkeypatch.setattr(raid_plan, "province_state", lambda _index: {})
 
 
 def _plan(args, w):
@@ -86,7 +86,8 @@ def test_1439_plan_raid_through_the_raid_route(tmp_path, index, monkeypatch):  #
     at_base = ("air_base={ id=4 type=65 }\n\t\t\tair_wings={\n\t\t\t\tid={ id=30 type=69 }\n"
                "\t\t\t\tcount=80\n")
     # it leaves state 2 (base 5) for state 1
-    moving = at_base.replace("id=4 type=65", "id=5 type=65") + "\t\t\t\ttransferring_to=1\n\t\t\t\ttransfer_progress=176.58\n"
+    moving = at_base.replace("id=4 type=65", "id=5 type=65") + ("\t\t\t\ttransferring_to=1\n"
+                                                          "\t\t\t\ttransfer_progress=176.58\n")
     plain = fixture.make_save
 
     def save(**kw):
