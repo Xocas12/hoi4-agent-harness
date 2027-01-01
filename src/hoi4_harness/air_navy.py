@@ -529,25 +529,25 @@ def _keep_pictures(texts) -> None:
 
 # --- the map: provinces to strategic regions, names -------------------------------------------
 
-_MAPS: dict[int, tuple[dict[int, int], dict[int, str], set[int]]] = {}
-
-
 def region_map(index) -> tuple[dict[int, int], dict[int, str], set[int]]:
     """(province -> strategic region, region -> name, sea region ids) of the playset."""
     if index is None or not hasattr(index, "playset"):
         return {}, {}, set()
-    key = id(index)
-    if key not in _MAPS:
-        try:
-            from .airsup import region_names
-            from .regions import read_regions
+    from .savescan import cached
 
-            regions = read_regions(index.playset)
-            provinces = {p: rid for rid, r in regions.items() for p in r.provinces}
-            _MAPS[key] = (provinces, region_names(index), {rid for rid, r in regions.items() if r.sea})
-        except Exception:  # noqa: BLE001 - no map files: region numbers only
-            _MAPS[key] = ({}, {}, set())
-    return _MAPS[key]
+    return cached(index, "region_map", _read_map)      # holds the index, not only its id (#1528)
+
+
+def _read_map(index) -> tuple[dict[int, int], dict[int, str], set[int]]:
+    try:
+        from .airsup import region_names
+        from .regions import read_regions
+
+        regions = read_regions(index.playset)
+        provinces = {p: rid for rid, r in regions.items() for p in r.provinces}
+        return provinces, region_names(index), {rid for rid, r in regions.items() if r.sea}
+    except Exception:  # noqa: BLE001 - no map files: region numbers only
+        return {}, {}, set()
 
 
 def province_kinds(index) -> dict[int, str]:

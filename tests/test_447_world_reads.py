@@ -278,6 +278,20 @@ def test_447_weather_by_region_with_mud_snow_and_one_province(index, public):
     assert "error" in X.weather_view(ctx(index, public), "p99")
 
 
+def test_1528_region_names_are_not_another_indexes_at_the_same_address(tmp_path, index, public, monkeypatch):
+    """A collected index's address is given to the next one: every cache here that keys on id()
+    sees the same number for both (forced, as the allocator cannot be)."""
+    from hoi4_harness import air_navy, airsup, savescan
+
+    for module in (airsup, air_navy, savescan):
+        monkeypatch.setattr(module, "id", lambda _: 1528, raising=False)
+    (tmp_path / "bare" / "common").mkdir(parents=True)
+    bare = IdentifierIndex(playset=Playset.from_paths(tmp_path / "bare"))
+    assert airsup.region_names(bare) == {} and air_navy.region_map(bare) == ({}, {}, set())
+    cold = X.weather_view(ctx(index, public), None)["regions_not_clear"][0]
+    assert cold["name"] == "North Cape"
+    assert air_navy.region_map(index)[1][1] == "North Cape"
+
 # --- (3) trains, (5) aces, (6) railway guns: the full reader ------------------------------------------
 
 
