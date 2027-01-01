@@ -113,3 +113,26 @@ def test_1492_the_date_notes_do_not_cut_the_index_short(tmp_path, monkeypatch, s
     def rest(text):
         return re.sub(r"^dlc/mio\.md .*$", "", text.replace(WF.DATES_NOTE, ""), flags=re.M)
     assert rest(dated) == rest(plain)
+
+
+def test_1492_a_date_note_past_the_cut_does_not_move_the_cut(tmp_path, monkeypatch):
+    """U1459 1942-05-29 ENG: a row past the cut grew a STALE mark by its save's date, and the
+    room it was given let one more row in than the index had without the notes."""
+    monkeypatch.setattr(WF, "alerts", lambda src: [])
+    w = WF.WorldFile(tmp_path / "tree", "GER", "HAI")
+    w.refresh()
+    src = SimpleNamespace(name=lambda t: t, save_date="1942-05-20", log_date="1942-05-27",
+                          date="1942-05-27", log_date_any="1942-05-27", state=None, alerts=[], notes=[],
+                          problems=[], watched=lambda: [], other_label=lambda: "", plain=lambda t: t)
+    rows = [WF.Section(f"you/s{i:03d}.md", "S", "w" * 30, "save", "1942-04-27", ["body"]) for i in range(150)]
+    late = [WF.Section(f"dlc/p{i}.md", "P", "p", "page", "1942-05-27", ["body"]) for i in range(5)]
+
+    def lines(secs):
+        texts = {s.path: s.text() for s in secs} | {WF.CHANGES: "x"}
+        return [line.split(" |")[0] for line in w._index(src, secs, texts, {}).splitlines()]
+
+    plain = lines(rows + late)
+    assert "(index cut at 6,000 characters)" in plain and not any(p.startswith("dlc/p") for p in plain)
+    for sec in late:
+        sec.save_of = "1942-04-01"                         # STALE by its save, past the cut
+    assert lines(rows + late) == plain
