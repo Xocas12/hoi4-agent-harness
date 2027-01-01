@@ -1759,9 +1759,12 @@ class AirNavyRoute(_Filter, _Route):
                 out.append(line)
                 self.news.append(line)
             with self.book.lock:
-                # an order dropped in this pass: the view's news has it, the LLM is told as well
-                self.news += [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                              if n.startswith("your order does not hold")]
+                dropped = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
+                           if n.startswith("your order does not hold")]
+            # an order dropped in this pass: the view's news has it, the LLM is told as well
+            self.news += dropped
+            for note in dropped:
+                self._log(f"airnavy {self.tag}: {note}")
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")
         except Exception as exc:  # noqa: BLE001 - a pass must never stop the tick

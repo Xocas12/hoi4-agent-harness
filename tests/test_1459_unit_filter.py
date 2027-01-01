@@ -19,8 +19,11 @@ import pytest
 from hoi4_harness import airnavy_cmd as anc
 from hoi4_harness import cmdchannel, deskcmd, responder
 from hoi4_harness import control_profile as CP
+from hoi4_harness.agent.llm.claude_session import Reply
+from hoi4_harness.responder import Job
 from test_1084_airnavy_route import save
 from test_1275_ai_filter import TF, WING, _claim, _h
+from test_baked_chat import AlwaysLive, World
 
 INTERCEPT = {"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                                  "mission": "interception"}}
@@ -292,11 +295,39 @@ def test_1459_an_order_dropped_after_three_undos_is_told_too():
 def test_1459_the_standing_pass_puts_its_news_into_the_llms_next_prompt(monkeypatch):
     r, _game, _t = ordered([save(mission=1)])
     monkeypatch.setitem(anc.BOOKS, "GER", r)
-    said = []
-    me = SimpleNamespace(tag="GER", _log=said.append, plan_news=[])
+    said, told = [], []
+    me = SimpleNamespace(tag="GER", _log=said.append, plan_news=[], _standing_note=told.append)
     responder.Responder.standing_tick(me).join(10)
-    assert me.plan_news == [f"standing orders: {UNDONE}"]
+    assert me.plan_news == [f"standing orders: {UNDONE}"] and told == [UNDONE]
     assert said == [f"responder GER: standing orders: {UNDONE}"]
+
+
+def test_1459_the_planning_prompt_says_what_the_ai_undid_until_a_turn_has_finished(tmp_path,
+                                                                                    monkeypatch):
+    w = World(tmp_path, monkeypatch)
+    turn = {"n": 0}
+
+    def plan(text, session, **_):
+        turn["n"] += 1
+        return Reply(timed_out=True) if turn["n"] == 1 else {"rules": [], "summary": "x",
+                                                             "messages": []}
+
+    sov = w.responder("SOV", plan=plan, live=AlwaysLive())
+    sov._standing_note(UNDONE)
+    for reason in ("one", "two", "three"):
+        sov.plan_job(Job(reasons=[reason]))
+    first, second, third = sov.plan_session.prompts
+    line = "Your wing and fleet orders since your last planning turn: " + UNDONE
+    assert line in first and line in second and UNDONE not in third
+    # the newest lines only, and the prompt says how many it leaves out
+    for n in range(sov.STANDING_NEWS_MAX + 3):
+        sov._standing_note(f"line {n}")
+    sov.plan_job(Job(reasons=["four"]))
+    fourth = sov.plan_session.prompts[3]
+    assert "(3 earlier ones left out): line 3; line 4;" in fourth and "line 2;" not in fourth
+    sov.plan_job(Job(reasons=["five"]))
+    assert "since your last planning turn" not in sov.plan_session.prompts[4]
+    sov.close()
 
 
 # --- #1459 (e): a repeat of an order in force ----------------------------------------------------

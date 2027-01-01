@@ -156,9 +156,10 @@ Against the game's AI, which runs the country and re-plans:
   planning cycle (96 hours for wings, 120 for task forces), each undo is counted, and after 3
   undos the claim is dropped and the LLM is told, in the view's news, that the order does not
   hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
-  Each undo is told to the LLM in plain words, in its next prompt as well as in the view: who
-  changed it back, that it was posted again and stands (or why it could not be, and to give it
-  again). A repeat of a standing order (the same command and setting for every unit named) is
+  Each undo is told to the LLM in plain words, in its next planning prompt and its next chat
+  prompt as well as in the view: who changed it back, that it was posted again and stands (or why
+  it could not be, and to give it again). The planning prompt carries the newest 12 such lines
+  until a planning turn has finished with them. A repeat of a standing order (the same command and setting for every unit named) is
   answered "already in force" and not sent when the save read for it shows the order in force;
   that save was asked for after the harness's last post, so after any re-post. Otherwise the
   repeat is posted like any order (#1459);
