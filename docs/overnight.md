@@ -162,6 +162,7 @@ running). Evidence: `<rig>/live-check/{see,speed-<n>,stop-*}.{json,md}`.
 The game starts as
 `hoi4.exe -gdpr-compliant -debug_mode -userdir=<rig>/hoi4user ...`, through `native.launch_isolated`.
 The launch goes through WMI, so the game is outside the rig's process tree.
+For the edited-save checks, play-ai starts the game with `-debug_mode` only given both `--rig-debug-mode` and `HOI4_RIG_DEBUG_MODE=1`, under `--hook-docs`, never in a soak (#1402); its launch output then says debug_mode is ON.
 `launch_isolated` refuses:
 - a `-userdir` that is one of the person's user folders, is inside one, or contains one;
 - a relative path;
