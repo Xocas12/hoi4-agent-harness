@@ -59,13 +59,15 @@ entries stand alone.
 | `access_to_licence_production` | 0x4B99 | the LLM, by id, with the terms (held) |
 | the faction's intelligence posts: spy master, head of counter intelligence, cryptology, operations | 0x4AC5, 0x292C, 0x292D, 0x2930 | the LLM, by id (held) |
 | joining or inviting to a faction, pact, call to arms, access, docking, air bases, offered military access | as in `person_requests.py` | the LLM's standing answer where it gave one, else the LLM, by id (held, #1477) |
-| lend-lease they send, licences, state control, garrison manpower, expeditionary forces, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the LLM's standing answer where it gave one |
+| lend-lease they send, a licence, control of a state asked or given, garrison manpower, market access | 0x314A, 0x37BF, 0x35D5, 0x35D6, 0x4ABF, 0x3580 | the same (held, #1487); the terms are told for all but market access |
+| `request_expeditionary_forces` (an overlord asks) | 0x3421 | nobody: the engine accepts it by itself (slot +0xd0 false, +0x118 true), and asks no person either |
 | `join_ally` (they offer to join your war) | 0x355F | the game's AI, alone: a faction rule can accept it by itself (slot +0x118), and an ally should not wait at the border |
 | buying equipment on the market | 0x33E9 | the game's AI, alone |
 | a mod's or the game's scripted diplomatic actions | set by each script, not one id | the game's AI, alone |
 
 The ids are the ones each action's constructor writes at action+8 (1.20.2.1), and every held one says it
-needs an answer (vtable slot +0xd0). None of the held kinds from another country has been seen answered in a
+needs an answer (vtable slot +0xd0; for market access, a licence and lend-lease only when it is a request and
+not the end of one). None of the held kinds from another country has been seen answered in a
 running game yet.
 
 **Terms.** The DLL's line does not carry a request's contents. For the kinds whose name says it all no save

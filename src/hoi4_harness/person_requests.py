@@ -84,6 +84,8 @@ NOT_LISTED = ("join_faction", "offer_join_faction")
 OTHERS: dict[str, tuple[int, str]] = {
     "send_volunteers": (0x3415, "they offer you volunteer divisions for your war"),
     "send_expeditionary_force": (0x33FE, "they offer you divisions to command"),
+    "request_foreign_manpower": (0x4ABF, "they ask for manpower for their garrisons"),
+    "market_access_rights": (0x3580, "they want access to your market"),
     "peace_proposal": (0x30BA, "they propose a peace"),
     "access_to_licence_production": (0x4B99, "they want access to your licences"),
     "transfer_spy_master": (0x4AC5, "they want to be the faction's spy master in your place"),
@@ -100,26 +102,29 @@ MEANS = {**REQUESTS, **{k: v[1] for k, v in OTHERS.items()}}
 #: The kind of a request by the engine's id, as the DLL reports it.
 KINDS = {**{v: k for k, v in RESPONSES.items()}, **{v[0]: k for k, v in OTHERS.items()}}
 #: The kinds ``diplomacy_steer`` answers beforehand that are held all the same (#1477): who is in a
-#: faction, in a war or in the country decides too much for the game's AI to answer one the LLM
-#: said nothing about. A standing answer is given at once (requestcmd.HeldRequestRoute.ahead).
+#: faction, in a war or in the country, and what it gives away or takes on, is the LLM's to decide as
+#: it is a person's (#1487). A standing answer is given at once (requestcmd.HeldRequestRoute.ahead).
+#: Left out: ``request_expeditionary_forces``, which the engine accepts by itself (the action's slots
+#: +0xd0 false, +0x118 true), so a person is not asked either.
 ASKED = ("join_faction", "offer_join_faction", "non_aggression_pact", "call_allies",
-         "military_access", "docking_rights", "air_base_access", "offer_military_access")
+         "military_access", "docking_rights", "air_base_access", "offer_military_access",
+         "lend_lease", "request_licensed_production", "ask_for_state_control", "give_state_control",
+         "request_foreign_manpower", "market_access_rights")
 #: ``diplomacy_steer``'s word for a request kind, where it is another.
 STEER_NAMES = {"join_faction": "alliance"}
 #: :data:`ASKED` in ``diplomacy_steer``'s words.
 ASKED_STEER = frozenset(STEER_NAMES.get(kind, kind) for kind in ASKED)
-#: The kinds held whoever sends them: those, and the ones the LLM has no order for (#1329). Every
-#: other kind an AI or LLM country sends is ``diplomacy_steer``'s, or has no answer.
+#: The kinds held whoever sends them: those, and the ones the LLM has no order for (#1329).
 #: docs/person-requests.md has the whole table.
 HELD_KINDS: tuple[int, ...] = (
-    *(RESPONSES[k] for k in ASKED),
+    *(RESPONSES[k] for k in ASKED if k in RESPONSES),
     *(RESPONSES[k] for k in ("offer_docking_rights", "offer_air_base_access", "incoming_lend_lease")),
     *(v[0] for v in OTHERS.values()))
 #: Kinds whose name does not say what is agreed to (which equipment, which state, which war): the
 #: LLM sees the contents before any yes, and only these need a save read for it.
 TERMS = frozenset({"call_allies", "incoming_lend_lease", "lend_lease", "request_licensed_production",
                    "ask_for_state_control", "give_state_control", "peace_proposal",
-                   "access_to_licence_production"})
+                   "access_to_licence_production", "request_foreign_manpower"})
 
 #: What stays out of the LLM's hands with a person's request, said where a promise is made.
 LIMITS = (
@@ -171,7 +176,8 @@ def problem(args: dict, tag: str) -> str | None:
     "they send you a request you are told what they ask, its id and its terms, and it waits for you: "
     "answer with that id, and that one request is accepted or refused as the popup's button does. "
     "The same for what other countries ask when you gave no standing answer with diplomacy_steer (a "
-    "faction, a pact, a call to arms, access) or cannot give one (they offer ports, "
+    "faction, a pact, a call to arms, access, lend-lease they send, a licence, state control, garrison "
+    "manpower, your market) or cannot give one (they offer ports, "
     "air bases or troops, they ask for lend-lease, access to licences or a faction intelligence post, "
     "they propose a peace): you are told, and answer by the id. "
     "Without an id you answer a kind ahead: refuse is given each time the person sends it, until "

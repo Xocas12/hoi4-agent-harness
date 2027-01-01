@@ -92,7 +92,8 @@ def test_1477_the_question_says_what_becomes_of_one_left_out(held):
     assert ("a request you leave out is judged by the game's AI" in asked[0]) is not held
     if held:
         judged = asked[0].split("but the game's AI judges ")[1].split(")")[0].split(", ")
-        assert "lend_lease" in judged and not {"alliance", *KINDS[1:]} & set(judged)
+        assert "request_expeditionary_forces" in judged
+        assert not {"alliance", *KINDS[1:]} & set(judged)
 
 
 def test_1477_the_answers_the_loaded_save_holds_count(tmp_path, monkeypatch):

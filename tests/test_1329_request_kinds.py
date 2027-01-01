@@ -70,9 +70,7 @@ def test_1329_the_kinds_without_an_order_are_held_and_those_to_ask_about(alone):
     names = {person_requests.KINDS[k] for k in person_requests.HELD_KINDS}
     assert names == {"offer_docking_rights", "offer_air_base_access", "incoming_lend_lease",
                      *person_requests.OTHERS, *person_requests.ASKED}
-    # the rest of what diplomacy_steer answers stays with the game's AI
-    assert not names & {"lend_lease", "request_licensed_production", "ask_for_state_control",
-                        "give_state_control", "market_access_rights"}
+    assert "request_expeditionary_forces" not in names      # the engine accepts it by itself
 
 
 def test_1329_another_countrys_request_is_told_and_answered_by_its_id(alone):
