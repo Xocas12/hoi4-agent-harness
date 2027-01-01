@@ -1,6 +1,7 @@
 """#1474: a request a plan rule or a chat turn sends is posted as the diplomacy screen's command,
 not only leaned towards. Nothing here touches a game."""
 
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ from hoi4_harness import cli, deskcmd
 from hoi4_harness.baked import Delivered, Delivery
 from hoi4_harness.prodcmd import NotNow
 from hoi4_harness.responder import Responder
-from test_502_event_diplomacy_commands import GER, POL, Game, diplomacy, steer
+from test_502_event_diplomacy_commands import GER, LAY, POL, Game, diplomacy, steer
 
 PACT = steer("POL", "non_aggression_pact", "send")
 
@@ -64,7 +65,10 @@ def test_1474_a_repeat_is_not_sent_while_one_waits(sent):
 
 
 def test_1474_what_cannot_be_posted_is_said_to_be_only_a_lean(sent):
-    game, _route, delivery, _leans = sent
+    game, route, delivery, _leans = sent
+    route.layouts = copy.deepcopy(LAY)
+    route.layouts["commands"][deskcmd.ACTION]["actions"]["offer_join_faction"].update(
+        status="static", off="not seen live")
     for action in ("improve_relation", "offer_join_faction"):
         got = delivery.deliver(steer("POL", action, "send"), "r")
         assert got.ok and "nothing was sent to POL" in got.text, action

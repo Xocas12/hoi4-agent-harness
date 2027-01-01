@@ -143,7 +143,7 @@ def test_1227_a_request_the_rig_saw_is_posted_and_opens_no_other(tmp_path, index
     """The shipped layouts: a request with its own status waits for its own live run."""
     got, game = ask(tmp_path, index, unproven=False)
     assert got.ok and "ITA gave you the seat" in got.text and len(game.posted) == 1
-    for action in ("docking_rights", "offer_join_faction", "transfer_cryptology"):
+    for action in ("transfer_cryptology", "transfer_counter_intelligence"):
         with pytest.raises(ValueError, match="static, not confirmed"):
             cmdchannel.recipe_for(ACTION, action=action, actor=5, target=7)
     lay = copy.deepcopy(LAY)
