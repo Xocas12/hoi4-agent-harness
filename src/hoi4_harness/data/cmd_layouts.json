@@ -2455,10 +2455,10 @@
         }
       ],
       "effect": "assigns the listed air wings to a strategic region, keeping their mission, as dropping wings on a region does",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df3d0: air_wings (0x2fb5) handles at +0x28, strategic_region (0x2eee) +0x58, mission (0x2cba) handles at +0x40 (left empty: the AI passes none, 0xc4c5bd), is_ai (0x337b) +0x5c. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): region=8 was applied (region 0 -> 8), but the wing's mission went from 4 to 0, so it stays static until the order of SetMission and EnableMission a player's screen uses is read."
+      "evidence": "Write 0x19df3d0: air_wings (0x2fb5) handles at +0x28, strategic_region (0x2eee) +0x58, mission (0x2cba) handles at +0x40 (left empty: the AI passes none, 0xc4c5bd), is_ai (0x337b) +0x5c. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): region=8 was applied (region 0 -> 8), but the wing's mission went from 4 to 0, so it stays static until the order of SetMission and EnableMission a player's screen uses is read. P10R3 (#1235, save R10_S4c_1941): wing 16 region 0 at 1941.1.18.12 -> 274 at 1941.1.18.22; the route posts SetMission after it (#1058 P1b) and wing 16's mission 0 -> 1 (air superiority) at 1941.1.19.7, region still 274."
     },
     "CStratAirTransferCommand": {
       "class": "CStratAirTransferCommand",
@@ -2562,10 +2562,10 @@
       ],
       "appends": [],
       "effect": "cancels an air wing's transfer to another base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df2c0: air_wings (0x2fb5) handle +0x28, is_ai (0x337b) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19df2c0: air_wings (0x2fb5) handle +0x28, is_ai (0x337b) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): wing 6 transferring to base 199 (state 171) at 1941.1.18.4 -> at base 378, no transfer at 1941.1.18.12 after the cancel: one observation. P10R4 (#1235, save R10_S4c_1941): the second observation. Wing 6, sent by the game's AI to base 229 (state 840) after the first cancel, transferring_to 840 transfer_cancelled=no at 1941.2.6.1 -> transfer_cancelled=yes at 1941.2.6.7, and at base 378 with no transfer at 1941.2.8.11 (END). The first P10R4 cancel (posted at 1941.2.4.9 after a rebase to base 199) has no save between it and the AI's own transfer, so it is not counted."
     },
     "CStratAirDayNightCommand": {
       "class": "CStratAirDayNightCommand",
@@ -2602,7 +2602,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df380: air_wings (0x2fb5) handle +0x28, day (0x7c) +0x30. Ctor 0x19d4a90: the wing object's handle at +0x18 -> +0x28, r8d -> +0x30. The UI posts one per selected wing (0x165cfb0). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): period=0 read back as period 2 -> 0 in the next save."
+      "evidence": "Write 0x19df380: air_wings (0x2fb5) handle +0x28, day (0x7c) +0x30. Ctor 0x19d4a90: the wing object's handle at +0x18 -> +0x28, r8d -> +0x30. The UI posts one per selected wing (0x165cfb0). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): period=0 read back as period 2 -> 0 in the next save. P10R4 (#1235, save R10_S4c_1941): wing 444 period 2 at 1941.2.6.7 -> 0 (day) at 1941.2.8.11 (END)."
     },
     "CStratAirChangeAggressivnessCommand": {
       "class": "CStratAirChangeAggressivnessCommand",
@@ -2639,7 +2639,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df310: air_wings (0x2fb5) handle +0x28, aggressiveness (0x2e92) +0x30. The UI posts one per selected wing (0x165ce20). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): level=0 then 2 read back as aggressiveness 2."
+      "evidence": "Write 0x19df310: air_wings (0x2fb5) handle +0x28, aggressiveness (0x2e92) +0x30. The UI posts one per selected wing (0x165ce20). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): level=0 then 2 read back as aggressiveness 2. P10R4 (#1235, save R10_S4c_1941): wing 444 no aggressiveness key at 1941.2.6.7 -> aggressiveness=2 (low) at 1941.2.8.11 (END)."
     },
     "CStratAirSplitCommand": {
       "class": "CStratAirSplitCommand",
@@ -2673,10 +2673,10 @@
       ],
       "appends": [],
       "effect": "splits planes off an air wing into a new wing at the same base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df600: air_wings (0x2fb5) handle +0x28, split_amount (0x2f8e) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19df600: air_wings (0x2fb5) handle +0x28, split_amount (0x2f8e) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235, save R10_S4c_1941): wing 3 100 planes at base 378 at 1941.1.17.5 -> wing 3 50 and a new wing 469 50 at base 378 at 1941.1.17.15. The game's AI merged them back by 1941.1.18.4 (#1426: the hold for split wings is built, not yet proven live). P10R4 (#1235, save R10_S4c_1941): wing 3 100 -> 50 and a new wing 470 of 50 between 1941.2.3.24 and 1941.2.4.6, read only by the rig's step file: that save was not kept, and the kept save at 1941.2.6.1 shows wing 3 at 100 and no wing 470 (merged back again; the hold for split wings, #1426, was not in this tree)."
     },
     "CDeleteAirWingCommand": {
       "class": "CDeleteAirWingCommand",
@@ -2708,10 +2708,10 @@
         }
       ],
       "effect": "disbands the listed air wings; their planes go back to the stockpile",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19debc0: air_wing (0x3369) handles at +0x28, country (0x289a) from +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19debc0: air_wing (0x3369) handles at +0x28, country (0x289a) from +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Never run live. P10R4 (#1235, save R10_S4c_1941): wing 36 (9 Bf 109 E, base 225) at 1941.2.6.7 -> gone at 1941.2.8.11 (END), and GER's stockpile shows Bf 109 E (equipment 5303) none at 1941.2.6.7 -> 9 at 1941.2.8.11: the planes went back to the pool."
     },
     "CNavalMissionSetTypeCommand": {
       "class": "CNavalMissionSetTypeCommand",
@@ -2777,12 +2777,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         },
         {
           "name": "region",
@@ -2793,10 +2794,10 @@
       ],
       "appends": [],
       "effect": "adds a sea region to a task force's mission area",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found."
+      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found. P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, the fleet's id): fleet 912 [206] at 1941.1.18.18 -> [206, 207] at 1941.1.18.24; fleet 5950 { 206 } at 1941.1.20.4 -> { 174 206 } at 1941.1.21.1."
     },
     "CNavalMissionRemoveRegionCommand": {
       "class": "CNavalMissionRemoveRegionCommand",
@@ -2814,12 +2815,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2832,10 +2834,10 @@
         }
       ],
       "effect": "removes sea regions from a task force's mission area",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, the fleet's id): fleet 912 [206, 207] at 1941.1.18.24 -> [207] at 1941.1.19.4."
     },
     "CNavalMissionSetRegionsCommand": {
       "class": "CNavalMissionSetRegionsCommand",
@@ -2853,12 +2855,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2871,10 +2874,10 @@
         }
       ],
       "effect": "replaces a task force's mission area with the listed sea regions",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, GER run by the game's AI, the fleet's id): fleet 912 (task force 585) strategic_region [] at 1941.1.18.11 -> [206] at 1941.1.18.18; fleet 5950 (task force 590) set to [206], shown { 206 } at 1941.1.20.4 (the step read the task force's accessible_regions and failed; fixed in 051d4670)."
     },
     "CSetNavyEngagementCommand": {
       "class": "CSetNavyEngagementCommand",
@@ -2909,7 +2912,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x140d0f0: navy (0x289e) handles at +0x28, navy_engagement_rule (0x342e) +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): rule 1 -> 0 read back."
+      "evidence": "Write 0x140d0f0: navy (0x289e) handles at +0x28, navy_engagement_rule (0x342e) +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): rule 1 -> 0 read back. P10R4 (#1235, save R10_S4c_1941): task force 585 navy_engagement_rule 0 at 1941.2.6.7 -> 1 at 1941.2.8.11 (END)."
     },
     "CNavyRepairModeCommand": {
       "class": "CNavyRepairModeCommand",
@@ -2968,7 +2971,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fbc80: task_force (0x3b35) handles at +0x28, mode (0x30d8) +0x44 when +0x40, split_unit (0x2a9f) +0x49 when +0x48, cancel_repairs (0x3c98) +0x4a. Ctor 0x13e67f0 sets +0x40=1, +0x44=mode, +0x48/+0x49/+0x4a=0. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): repair mode 5 -> 0 read back."
+      "evidence": "Write 0x13fbc80: task_force (0x3b35) handles at +0x28, mode (0x30d8) +0x44 when +0x40, split_unit (0x2a9f) +0x49 when +0x48, cancel_repairs (0x3c98) +0x4a. Ctor 0x13e67f0 sets +0x40=1, +0x44=mode, +0x48/+0x49/+0x4a=0. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): repair mode 5 -> 0 read back. P10R4 (#1235, save R10_S4c_1941): task force 585 repair_mode 5 at 1941.2.6.7 -> 3 at 1941.2.8.11 (END)."
     },
     "CSetFleetHomeBaseCommand": {
       "class": "CSetFleetHomeBaseCommand",
@@ -3010,10 +3013,10 @@
       ],
       "appends": [],
       "effect": "sets a fleet's home naval base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fc220: fleet (0x3b34) handle +0x28, naval_base (0x31f6) +0x30, move (0x14d) +0x34. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fc220: fleet (0x3b34) handle +0x28, naval_base (0x31f6) +0x30, move (0x14d) +0x34. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235, save R10_S4c_1941): fleet 912 (task forces 585, 599) home_base 241 at 1941.1.14.15 -> 6389 at 1941.1.14.21, still 6389 at 1941.1.19.7. P10R4 (#1235, save R10_S4c_1941): fleet 912 home_base 241 at 1941.1.11.9 (START) -> 6389 at 1941.2.6.1, 1941.2.6.7 and 1941.2.8.11 (END)."
     },
     "CNavalMissionMoveCommand": {
       "class": "CNavalMissionMoveCommand",
@@ -3055,7 +3058,7 @@
       "status": "static",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): refused by the task force's own reach check (\"none of the navies were able to move to the target\"), after the fleet's home had been moved. P10R4 (#1235, save R10_S4c_1941): posted at 1941.2.3.4 for task force 585 to province 2382; no save between 1941.2.3.4 and 1941.2.6.1 was kept, and the task force was patrolling the same regions (at 2431 at 1941.2.3.11, 2382 at 1941.2.6.1 with path [2431]), so the move is not told apart from the patrol. Stays static."
     },
     "CMergeNaviesCommand": {
       "class": "CMergeNaviesCommand",
