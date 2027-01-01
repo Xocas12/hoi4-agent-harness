@@ -3896,6 +3896,14 @@
         "check_sig": "48895c2408574883",
         "units": "array",
         "units_offset": "0x28"
+      },
+      "CDeployAirWingCommand": {
+        "vtable_rva": "0x2a1e1c0",
+        "check_rva": "0x11f5a90",
+        "check_sig": "488bc44889581055",
+        "units": "country",
+        "units_offset": "0x28",
+        "note": "#1473: not a unit but the command's own country (+0x28, a tag index). The game's AI deploys no wing from the stock of a country whose list has cmdchannel.af_own(country). The AI's deploys (0x1143619, 0x1365269, 0x1366936) post through 0x2b6be0; the air screen's (0x204eb9d, 0x20a0700) and ours do not, so they pass. Read from hoi4.exe 1.20.2.1, not run."
       }
     }
   }

@@ -279,7 +279,9 @@ class _Filter:
             requests.held(now + self.FILTER_LEASE_S)
         if not changed:
             return why
-        held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        held = ", ".join("its planes and missiles in stock (it deploys none; wing_order deploy does)"
+                         if k == "deploy" else f"{k.replace('_', ' ')} {i}"
+                         for k, i in self.held_units()) or "none"
         away = getattr(self, "away", "")
         return "; ".join(x for x in (
             f"the game's AI may not order: {held}" if units or not asked else "",
@@ -1434,7 +1436,7 @@ class AirNavyRoute(_Filter, _Route):
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
                  unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0,
-                 filtered=(), **kw):
+                 filtered=(), hold_deploys: bool | None = None, **kw):
         super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
         from .airnavy_cmd import Standing
 
@@ -1444,6 +1446,8 @@ class AirNavyRoute(_Filter, _Route):
         self.keep_every_s, self._kept = keep_every_s, float("-inf")
         #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
         self.filtered = set(filtered) & self.domains
+        #: #1473: with air held, the game's AI deploys nothing from the country's stock
+        self.hold_deploys = ("air" in self.filtered) if hold_deploys is None else bool(hold_deploys)
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
@@ -1701,6 +1705,9 @@ class AirNavyRoute(_Filter, _Route):
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
         out: list[tuple[str, int]] = []
+        if self.hold_deploys and "air" in self.filtered:
+            # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
+            out.append(("deploy", 0))
         for kind, ident in keys:
             if kind == "wing" and "air" in self.filtered:
                 out.append(("wing", ident))
@@ -1719,7 +1726,8 @@ class AirNavyRoute(_Filter, _Route):
         from .airnavy_cmd import TF_TYPE, WING_TYPE
 
         # a fleet's handle has the task force's type (the navy screen's commands, #1058)
-        return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
+        return [cmdchannel.af_own(self._index(self.tag)) if kind == "deploy"
+                else (WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
                 for kind, ident in self.held_units()]
 
     def keep(self) -> list[str]:

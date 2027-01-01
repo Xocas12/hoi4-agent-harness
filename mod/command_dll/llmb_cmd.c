@@ -1520,9 +1520,10 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
 #define AIF_TAGS 2048
 #define AIF_SIG 8
 enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4 };
-enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2 };
+enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2, AIF_COUNTRY = 3 };
 #define AIF_SENDER 0xffffffffu
 #define AIF_KIND 0xfffffffeu       /* | kind << 32: the requests of that kind, whoever sends them (#1329) */
+#define AIF_OWN 0xfffffffdu        /* | tag << 32: every AI command of a class read by country (#1473) */
 typedef uint64_t (*af_check_t)(void *cmd, uint64_t b, uint64_t c, uint64_t d);
 typedef struct { uint64_t handle; int32_t tag; int32_t pad; } af_entry_t;
 typedef struct { LONG n; af_entry_t e[AIF_MAX]; } af_table_t;
@@ -1639,6 +1640,10 @@ static int af_held(const af_class_t *k, const char *cmd) {
         uint64_t h; memcpy(&h, cmd + k->off, 8);
         return af_named(t, h, now);
     }
+    if (k->how == AIF_COUNTRY) {            /* the command's own country: held when its list has AIF_OWN */
+        int32_t tag; memcpy(&tag, cmd + k->off, 4);
+        return tag > 0 && tag < AIF_TAGS && af_named(t, (uint64_t)(uint32_t)tag << 32 | AIF_OWN, now);
+    }
     const garray_t *a = (const garray_t *)(cmd + k->off);
     if (!a->data || a->count <= 0 || a->count > 4096) return 0;
     for (int32_t i = 0; i < a->count; i++)
@@ -1720,7 +1725,8 @@ static const char *af_install(const recipe3_t *r) {
         const uint32_t vtable = (uint32_t)r->arg[i], fn = (uint32_t)(r->arg[i] >> 32);
         const uint32_t off = (uint32_t)r->arg[i + 1] & 0xffff, how = (uint32_t)(r->arg[i + 1] >> 16) & 0xff;
         if ((vtable & 7) || vtable < 0x1000 || in_text(vtable) || (uint64_t)vtable + 80 > g_image_size
-            || !in_text(fn) || fn + AIF_SIG > g_text_hi || how > AIF_ONE || off < 0x28 || off > 0x200)
+            || !in_text(fn) || fn + AIF_SIG > g_text_hi || how == AIF_REQUEST || how > AIF_COUNTRY
+            || off < 0x28 || off > 0x200)
             return "bad ai filter class";
         if (memcmp(RVA(fn), r->blob + 8 + 8 * ((i - 2) / 2), AIF_SIG) != 0)
             return "a command check's first bytes are not the recipe's (another game build?)";
