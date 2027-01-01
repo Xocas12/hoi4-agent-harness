@@ -494,12 +494,11 @@ def picture(text: str) -> dict:
     ``admirals``, ``dominance``, ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads
     one country's air record."""
     key = (id(text), len(text), text[:256], text[-64:])
-    if key in _PICTURE:
-        _PICTURE[key] = _PICTURE.pop(key)       # most recently used last
-    else:
+    got = _PICTURE.pop(key, None)               # taken out and put back: most recently used last
+    if got is None:
         air, bases = read_air(text)
         while len(_PICTURE) >= PICTURES_KEPT:
-            _PICTURE.pop(next(iter(_PICTURE)))
+            hooks.drop_oldest(_PICTURE)
         contacts: dict[str, dict] = {}
 
         def contacts_of(tag: str, _text=text, _cache=contacts) -> dict[int, list[dict]]:
@@ -507,12 +506,25 @@ def picture(text: str) -> dict:
                 _cache[tag] = read_air_contacts(_text, tag)
             return _cache[tag]
 
-        _PICTURE[key] = {"air": air, "bases": bases, "base_info": read_air_bases(text),
-                         "fleets": read_fleets(text), "admirals": read_admirals(text),
-                         "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
-                         "combats": read_naval_combats(text), "date": save_date(text),
-                         "contacts": contacts_of}
-    return _PICTURE[key]
+        contacts_of.save_text = text        # for _keep_pictures
+        got = {"air": air, "bases": bases, "base_info": read_air_bases(text),
+               "fleets": read_fleets(text), "admirals": read_admirals(text),
+               "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
+               "combats": read_naval_combats(text), "date": save_date(text),
+               "contacts": contacts_of}
+    _PICTURE[key] = got
+    return got
+
+
+@hooks.by_text
+def _keep_pictures(texts) -> None:
+    """The pictures of any text but ``texts`` go, with the text each keeps for its contacts
+    (hooks.settle_texts, #1418). The detectors compare the save before with the newest one in
+    the first build from a new save only; its picture stayed until the save after."""
+    for key, got in list(_PICTURE.items()):
+        text = getattr(got.get("contacts"), "save_text", None)
+        if not any(text is kept for kept in texts):
+            _PICTURE.pop(key, None)
 
 
 # --- the map: provinces to strategic regions, names -------------------------------------------

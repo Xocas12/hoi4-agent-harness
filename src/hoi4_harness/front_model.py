@@ -30,6 +30,7 @@ it from small fakes.
 
 from __future__ import annotations
 
+import weakref
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -632,7 +633,26 @@ def _fill_rear(model: FrontModel, own_by_state, inp: FrontInputs) -> None:
 
 # --- from a world-tree page context ---------------------------------------------------------------
 
+#: key -> (the context, its model), the last KEPT built. The context is held weakly (#1418): it
+#: carries its save (the text, the worlds), and held here it kept the saves of the last four
+#: builds alive: up to four saves, when few builds came between them. The world tree holds the
+#: two contexts it still asks with (this build's and the one before), so every model that was
+#: found here is still found.
 _CACHE: dict = {}
+KEPT = 4
+
+
+def _held(ctx):
+    """``ctx`` as the cache keeps it: a weak reference, or the object itself when its type
+    cannot be referred to weakly (a test's stand-in)."""
+    try:
+        return weakref.ref(ctx)
+    except TypeError:
+        return ctx
+
+
+def _is(held, ctx) -> bool:
+    return (held() if isinstance(held, weakref.ref) else held) is ctx
 
 
 def from_context(ctx) -> FrontModel:
@@ -647,12 +667,19 @@ def from_context(ctx) -> FrontModel:
     key = (me, id(world), getattr(live, "seq", None), getattr(live, "date", None),
            id(getattr(ctx, "pic", None)), id(ctx))
     got = _CACHE.get(key)
-    if got is not None and got[0] is ctx:
+    if got is not None and _is(got[0], ctx):
         return got[1]
     model = build(inputs_from_context(ctx))
-    if len(_CACHE) >= 4:
-        _CACHE.pop(next(iter(_CACHE)))
-    _CACHE[key] = (ctx, model)
+    # the models of contexts that are gone first (nobody can ask with them), then the oldest
+    for old in [k for k, (held, _model) in list(_CACHE.items())
+                if isinstance(held, weakref.ref) and held() is None]:
+        _CACHE.pop(old, None)
+    while len(_CACHE) >= KEPT:
+        try:
+            _CACHE.pop(next(iter(_CACHE)), None)
+        except (StopIteration, RuntimeError):     # another thread's build changed it meanwhile
+            break
+    _CACHE[key] = (_held(ctx), model)
     return model
 
 
