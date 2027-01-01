@@ -2348,6 +2348,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print("Cannot start: --hook-docs needs --user-dir (the folder the hooked game uses)",
               file=sys.stderr)
         return 1
+    debug_on, debug_line, debug_refused = play_session.rig_debug_mode(
+        bool(getattr(args, "rig_debug_mode", False)), hook_docs=bool(args.hook_docs),
+        no_launch=bool(args.no_launch))
+    if debug_refused:
+        print(f"Cannot start: {debug_line}", file=sys.stderr)
+        return 1
+    if debug_line:
+        print(debug_line)
     if args.user_dir:
         # The test mode (#339): this folder for everything play-ai and what it starts write and
         # read, the harness's own small files and the session folder included.
@@ -2502,7 +2510,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
-                                   role_models=role_models,
+                                   role_models=role_models, debug_mode=debug_on,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
                                    answer_ticks=args.answer_ticks,
@@ -4535,6 +4543,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
                               "and reads, instead of the one in Documents; needs --hook-docs or "
                               "--no-launch, and a folder outside Documents (docs/play-vs-llm.md)")
+    # rig only, hidden: -debug_mode for the edited-save checks; needs HOI4_RIG_DEBUG_MODE=1 too
+    play_ai.add_argument("--rig-debug-mode", dest="rig_debug_mode", action="store_true",
+                         help=argparse.SUPPRESS)
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")
