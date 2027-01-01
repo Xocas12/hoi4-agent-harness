@@ -40,7 +40,9 @@ def installed(tmp_path_factory):
         steer_patch._BOUND.clear()
         steer_patch._BOUND.update(bound)
     files = {rel: (mod / rel).read_text(encoding="utf-8")
-             for rel in (mb_ops.ops_file("GER"), mb_ops.sub_file("GER"), mb_ops.DISPATCH_TAGS_FILE)}
+             for rel in (mb_ops.ops_file("GER"), mb_ops.sub_file("GER"), mb_ops.DISPATCH_TAGS_FILE,
+                         # #1356: the construction screen's state checks op 24's leaves call
+                         mb_ops.trigger_file("GER"))}
     return SimpleNamespace(mod=mod, channel=channel, files=files)
 
 

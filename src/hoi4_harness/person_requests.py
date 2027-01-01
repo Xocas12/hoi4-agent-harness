@@ -18,6 +18,9 @@ Evidence: docs/person-requests.md.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
+
 from . import hooks
 
 ORDER = "answer_request"
@@ -209,6 +212,47 @@ def terms(text: str, tag: str, ident: int) -> tuple[str, str]:
                           and not (goods and k == "equipment")})
             return str(kind), "; ".join([*goods, *rest])[:800]
     return "", ""
+
+
+@dataclass(frozen=True)
+class Incoming:
+    """A request that waits for a country's answer, as a save holds it."""
+    id: int
+    type: int
+    kind: str
+    sender: str
+    date: str
+
+
+def incoming(text: str, tag: str) -> list[Incoming]:
+    """``tag``'s incoming requests in a text save (#1395)."""
+    from . import dlc_page
+
+    out = []
+    for entry in (dlc_page.own_block(text, tag).get("incoming_diplomatic_action") or {}).values():
+        ident = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(ident, dict):
+            continue
+        for kind, body in entry.items():
+            if kind == "id" or not isinstance(body, dict):
+                continue
+            try:
+                out.append(Incoming(int(ident["id"]), int(ident["type"]), str(kind),
+                                    str(body.get("actor") or ""), _day(str(body.get("date") or ""))))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def save_date(text: str) -> str:
+    """The date in a text save's header, ``YYYY-MM-DD``; '' when it has none."""
+    m = re.search(r'(?m)^date="?([\d.]+)', text[:4096])
+    return _day(m[1]) if m else ""
+
+
+def _day(date: str) -> str:
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", date)
+    return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else ""
 
 
 #: Fields of a request in the save that every kind has and that say nothing about its terms.

@@ -143,7 +143,8 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
        desk="production", route=("production",)),
     _D("construction", "construction", (AI, STEER, DECIDE), {
         AI: "the game's AI builds",
-        STEER: "you set building targets (construction_target, construction_level_target)",
+        STEER: "you set building targets (construction_target; construction_level_target only "
+                 "at the next launch)",
         DECIDE: "you also queue buildings in named states and provinces"},
        {STEER: ("construction_target", "construction_level_target"),
         DECIDE: ("queue_construction", "queue_province_building")}),
