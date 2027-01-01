@@ -2867,11 +2867,13 @@
   {
    "id": "G51",
    "item": "Diplomatic action acceptance: whether they would accept, and the reasons the tooltip lists",
-   "sensed": "none",
-   "reaches": "none",
-   "status": "gap",
-   "where": "no route: the acceptance and the reasons the tooltip lists are the engine's AI evaluation (with each AI's `diplo_action_acceptance` strategies), computed when the screen asks; no trigger or variable gives it (`can_declare_war_on`, `has_opinion`, `threat` are single inputs, not the score), the save does not keep it, and the command DLL reads no diplomacy; rebuilding it from the AI strategy files would show the model the AI's hidden strategies, more than the tooltip; only a new DLL call of the game's own evaluation would match the screen; `diplo_live.py` steers the AI's answer; found by the completeness audit ([perception-completeness.md](perception-completeness.md)) Static reading (1.20.2.1, never called): the sum is `0x1197d50(action, reasons, for_ui, full)`, which the send window calls as (action, list, 1, 1) behind the action's vtable +0xd0 gate; side effects of each action's vtable +0x220 are not cleared. Built since (#1475): `look view=likely_answers` has the DLL make the window's own call with the window's arguments on the game's main thread; static, so off without `diplomacy-unproven` until the rig shows it harmless and right",
-   "tests": []
+   "sensed": "live",
+   "reaches": "pull",
+   "status": "partial",
+   "where": "`likely_answer.py` view `likely_answers` (#1475): the command DLL builds the request, never posts it, and asks the game for the sum and the list the tooltip prints; it is the game AI's answer, and a country an LLM plays decides for itself (rig run G3REQ, 2027-01-01)",
+   "tests": [
+    "tests/test_1475_likely_answer.py::test_1475_the_view_shows_the_answer_with_each_reason_and_its_number"
+   ]
   },
   {
    "id": "G52",
