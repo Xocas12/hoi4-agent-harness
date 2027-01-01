@@ -1140,7 +1140,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
     their decision points and delivered live. None when every kind is game_ai, or without the
     live channel (then the game's AI makes those choices, under the plan's steering)."""
-    from . import decisions
+    from . import decisions, deskcmd
 
     profile = getattr(args, "_profile", None)
     if profile is not None:
@@ -1233,13 +1233,15 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
 
     from .home import home_dir
 
+    routes = _command_routes(args, tag, delivery, index, run_dir, user, say, person=person)
     desk = decisions.Desk(tag, settings, ask=ask, ask_bulk=ask_bulk, deliver=delivery.deliver,
                           history=home_dir() / decisions.HISTORY_FILE,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
-                          routes=_command_routes(args, tag, delivery, index,
-                                                 run_dir, user, say, person=person))
+                          routes=routes)
+    if isinstance(diplomacy := routes.get("diplomacy"), deskcmd.DiplomacyRoute):
+        diplomacy.seeded = desk.diplo.get       # the answers the loaded save holds (#1477)
     numbers = getattr(delivery, "country_numbers", None)
     if numbers is not None:           # one save after a launch, for the country numbers (#1206)
         numbers.fresh = getattr(responder, "fresh_save", None)
@@ -2083,7 +2085,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             + ("" if unproven["events"] else "; its layout is not confirmed, so nothing is posted "
                "until it is, or until --command-route names events-unproven") + ")")
     if "diplomacy" in built:
-        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, delivery.deliver, link.channel, indexes,
+        # the mod's own route, as Delivery.deliver hands a rule's send back to this one (#1474)
+        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, getattr(delivery, "deliver_mod", delivery.deliver),
+                                                     link.channel, indexes,
                                                      unproven=unproven["diplomacy"], log=say)
         say("decisions: diplomacy goes through the command route as well as the mod (a send is "
             "posted as the diplomacy screen's command"
@@ -2091,11 +2095,21 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            from . import live_routes, person_requests, send_request
+            from . import likely_answer, live_routes, person_requests, send_request, sent_requests
             from .requestcmd import HeldRequestRoute
 
             sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
                                            unproven=unproven["diplomacy"], log=say)
+            routes["diplomacy"].waits = sends.waits
+            # what became of each request sent, by either route (#1475)
+            sends.ledger = routes["diplomacy"].ledger = sent_requests.SENT[tag.upper()] = (
+                sent_requests.SentRequests(tag, autosave.parent, run_dir, save=sends.save_now, log=say))
+            # whether they would agree, before it is sent, and why not, after (#1475)
+            likely_answer.ASK[tag.upper()] = likely_answer.AnswerRoute(
+                tag, lambda order, rule=None: None, link.channel, indexes,
+                unproven=unproven["diplomacy"], log=say).ask
+            sends.ledger.why = lambda country, request: likely_answer.why_not(tag, country, request)
+            command_routes[deskcmd.STEER_ORDER] = routes["diplomacy"].carry
             if sends.offers(send_request.ORDER):
                 command_routes[send_request.ORDER] = sends
                 send_request.ROUTED.add(tag.upper())
@@ -2106,6 +2120,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                                         autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
                 routes["diplomacy"].requests = requests
+                requests.ahead = routes["diplomacy"].answer_to      # its standing answers (#1477)
                 command_routes[person_requests.ORDER] = requests
                 person_requests.ROUTED.add(tag.upper())
                 if person:

@@ -197,6 +197,14 @@
           "status": "confirmed",
           "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE's offer waits with HAI as 71660 in W5 (1942-08-31)."
         },
+        "join_faction": {
+          "class": "CJoinFactionAction@NFactions",
+          "ctor_rva": "0x16a1290",
+          "size": 128,
+          "status": "static",
+          "off": "it has not been sent in a running game yet",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1496). The constructor takes the invitation's arguments (0x16a1620, seen posted): it sets vtable 0x2a68fe0, a byte at +0x78 and the id 0x2fd3. The size is what its deleting destructor (0xb06640) gives back."
+        },
         "offer_join_faction": {
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
@@ -3686,6 +3694,22 @@
     }
   },
   "queries": {
+    "likely_answer": {
+      "sum_rva": "0x1197d50",
+      "sum_sig": "48895c2410555657",
+      "clear_rva": "0xb6e140",
+      "clear_sig": "48895c240848896c",
+      "is_ai_rva": "0x1f8860",
+      "is_ai_sig": "48895c2418565741",
+      "list_alloc_rva": "0x310d000",
+      "need_rva": "0x33f2160",
+      "enough_slot": "0x148",
+      "action_offset": "0x28",
+      "target_offset": "0x1c",
+      "status": "static",
+      "effect": "reads whether a country would agree to a diplomatic action, with every reason of the send window's tooltip; the action is built, never posted, and destroyed",
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1475). The diplomacy screen's send window (0x1d1e262 to 0x1d1e30d) empties its list with 0xb6e140, asks 0x1f8860(game, action + 0x1c) whether the game's AI runs the other country, calls the sum 0x1197d50(action, list, texts 1, strategy 1), passes the total to the action's slot +0x148 (0x118de90: total >= the global 0x33f2160) for its tick or cross, and has the tooltip 0x11ab740 print every entry of the list (HUMAN_PLAYER_RESPONSE instead when a person plays them). The sum is the action's slot +0x220 plus the strategy entry (DR_STRATEGY_ACCEPTANCE or DR_STRATEGY_RELUCTANCE). The list is {data, capacity, count, allocator}; the window at 0x1d35b5b makes an empty one with the global allocator object 0x310d000 and frees it through the allocator's slot 2. An entry (0xb05a60, 0xb05c00) is 0x28 bytes: an MSVC string, the value at +0x20, positive at +0x24, a factor at +0x25. CDiplomaticActionCommand keeps its action at +0x28. Every action offered needs an answer (slot +0xd0), the gate the window itself has."
+    },
     "raid_odds": {
       "israid_rva": "0x580e30",
       "israid_sig": "40534883ec30488b",
@@ -3896,6 +3920,14 @@
         "check_sig": "48895c2408574883",
         "units": "array",
         "units_offset": "0x28"
+      },
+      "CDeployAirWingCommand": {
+        "vtable_rva": "0x2a1e1c0",
+        "check_rva": "0x11f5a90",
+        "check_sig": "488bc44889581055",
+        "units": "country",
+        "units_offset": "0x28",
+        "note": "#1473: not a unit but the command's own country (+0x28, a tag index). The game's AI deploys no wing from the stock of a country whose list has cmdchannel.af_own(country). The AI's deploys (0x1143619, 0x1365269, 0x1366936) post through 0x2b6be0; the air screen's (0x204eb9d, 0x20a0700) and ours do not, so they pass. Read from hoi4.exe 1.20.2.1, not run."
       }
     }
   }
