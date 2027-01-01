@@ -95,6 +95,37 @@ READY_LINE = "chat open:"
 PROGRESS_S = 10.0
 #: The game's command line, hooked or not.
 GAME_ARGS = ("-gdpr-compliant",)
+#: The rig's switch for the edited-save checks (E0-E5 ruling): -debug_mode on the game's command
+#: line only when play-ai gets --rig-debug-mode AND this is set to 1 (rig_debug_mode()).
+RIG_DEBUG_ENV = "HOI4_RIG_DEBUG_MODE"
+DEBUG_ARG = "-debug_mode"
+#: Set by soak for its play-ai legs: a soak never runs with -debug_mode.
+SOAK_LEG_ENV = "HOI4_SOAK_LEG"
+
+
+def rig_debug_mode(asked: bool, *, hook_docs: bool, no_launch: bool,
+                   environ=None) -> tuple[bool, str | None, bool]:
+    """``(on, line, refuse)`` for play-ai's --rig-debug-mode: on only with the option, the rig's
+    environment variable, a hooked test folder (never the real Documents folder) and outside a
+    soak. ``line``: what to say; ``refuse``: stop instead of starting."""
+    env = os.environ if environ is None else environ
+    armed = env.get(RIG_DEBUG_ENV, "").strip() == "1"
+    if not asked:
+        if armed:
+            return False, (f"{RIG_DEBUG_ENV}=1 is set but --rig-debug-mode was not given: the game "
+                           "starts without -debug_mode"), False
+        return False, None, False
+    if not armed:
+        return False, (f"--rig-debug-mode is for the test rig only and needs {RIG_DEBUG_ENV}=1 as "
+                       "well"), True
+    if env.get(SOAK_LEG_ENV, "").strip():
+        return False, "--rig-debug-mode is refused in a soak run", True
+    if not hook_docs or no_launch:
+        return False, ("--rig-debug-mode starts the game with -debug_mode only under --hook-docs "
+                       "(a test folder, never the real Documents folder)"), True
+    return True, ("debug_mode is ON for this game: it starts with -debug_mode (rig only: "
+                  f"--rig-debug-mode with {RIG_DEBUG_ENV}=1)"), False
+
 #: The game's own argument for "load the save continue_game.json names, skip the menus". Measured
 #: in the overnight rig on 12-17 (docs/overnight.md): the save was running about 80 s after the
 #: launch, with no input.
@@ -466,8 +497,10 @@ class Session:
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
                  fresh_save: str | None = None, answer_ticks: str = "uncertain",
-                 warmup: bool = False):
+                 warmup: bool = False, debug_mode: bool = False):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: rig only (rig_debug_mode): -debug_mode on the game's command line
+        self.debug_mode = bool(debug_mode)
         #: #1093: read each country's start ahead in its own process while its model plans
         #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
         from . import start_warmup
@@ -1272,7 +1305,8 @@ class Session:
 
     def game_args(self) -> tuple[str, ...]:
         """The game's command line: with --continue-save, the game's own "load the last save"."""
-        return GAME_ARGS + ((CONTINUE_ARG,) if self.continue_save is not None else ())
+        return (GAME_ARGS + ((DEBUG_ARG,) if self.debug_mode else ())
+                + ((CONTINUE_ARG,) if self.continue_save is not None else ()))
 
     def continue_target(self) -> Path | None:
         """The save --continue-save NAME names, or None for the game's own last save (no name)
@@ -1344,6 +1378,8 @@ class Session:
         return "  Only LLM countries play: start or load a game as an observer.\n"
 
     def launch(self) -> None:
+        if self.launch_game and self.debug_mode:
+            self.out("debug_mode is ON: the game starts with -debug_mode (rig only)")
         if self.launch_game:
             self.point_continue()
         if self.launch_game and self.hook_docs:

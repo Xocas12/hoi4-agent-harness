@@ -147,6 +147,8 @@ def play_ai_argv(plan: Plan, save_name: str, rig: BL.RigPaths, runs: Path, *, fi
         argv += ["--game-dir", str(Path(rig.game_dir).resolve())]
     if first:
         argv += ["--new"]           # a first leg plans afresh; later legs keep the session's plans
+    if "--rig-debug-mode" in plan.extra:
+        raise ValueError("--rig-debug-mode is refused in a soak run")
     return argv + list(plan.extra)
 
 
@@ -318,6 +320,7 @@ def detach(argv: list[str], out: Path) -> tuple[subprocess.Popen, bool]:
     forbids leaving may end the run when the caller ends)."""
     out.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["HOI4_SOAK_LEG"] = "1"        # play_session.SOAK_LEG_ENV: a soak leg never takes -debug_mode
     env["PYTHONUTF8"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(
         x for x in (str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH")) if x)
@@ -1073,6 +1076,8 @@ class Soak:
 
 def main(argv=None) -> int:
     """``hoi4-harness soak``: plan (print the first leg's command), run, report."""
+    # every play-ai leg this starts inherits it: a soak never runs with -debug_mode
+    os.environ["HOI4_SOAK_LEG"] = "1"
     ap = argparse.ArgumentParser(prog="hoi4-harness soak", description=__doc__.split("\n\n")[0])
     ap.add_argument("step", choices=("plan", "run", "report", "grade"))
     ap.add_argument("--rig", type=Path, default=Path("C:/dev/hoi4-rehearse"))
