@@ -960,7 +960,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
 # next: "Incoming Raids Detected" (a raid on us whose plans were intercepted: the country and the
 # raid), "Enemy Raids Executed" (a target of ours got hit, and how it ended; the game's own alert
 # names no country, so the raider is named only when the raid was detected) and "Raids Completed"
-# (our raid ended). A cancelled raid ended without being carried out: no alert.
+# (our raid ended). A cancelled raid ended without being carried out: no completion alert, but
+# our own raid cancelled gets the game's "Raid Canceled" message (#1431).
 
 #: Snapshots of the last two saves read (the detector compares the previous one with the newest).
 _RAID_SNAPS: dict[tuple, dict] = {}
@@ -1023,6 +1024,14 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
         elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
             out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
                              f"{me}:raid_ready:{rid}"))
+        elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
+              and was is not None and was["phase"] != "ENDED"):
+            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
+            out.append(Alert("raid_canceled", 2, me,
+                             f"raid canceled: your {row['type']} raid {rid} on {row['target']} was "
+                             "canceled; if you did not cancel it, the game did, because its "
+                             "target, unit or source no longer qualifies (raids view)", date,
+                             f"{me}:raid_canceled:{rid}"))
         elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
