@@ -1568,9 +1568,11 @@ class AirNavyRoute(_Filter, _Route):
         try:
             channel = self._ready()
             # no older than this process's last post: what an order before this one changed shows
-            world = anc.world(self._read(channel, save_guard.since_post()), self.tag)
+            text = self._read(channel, save_guard.since_post())
+            world = anc.world(text, self.tag)
             self._fleets(world)
-            plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
+            plan = (anc.plan_wing(args, world, self.index, text, self.tag) if domain == "air"
+                    else anc.plan_fleet(args, world, self.index))
             if plan.release:
                 self.book.claim(plan, world.hour)
                 return Delivered("live", True, text=f"{name}: {plan.what}")
