@@ -209,9 +209,19 @@ def _scan_of_text(text: str) -> S.SaveScan:
         return got[1]
     scan = S.SaveScan(text)
     if len(_SCAN_CACHE) >= 2:
-        _SCAN_CACHE.pop(next(iter(_SCAN_CACHE)))
+        hooks.drop_oldest(_SCAN_CACHE)
     _SCAN_CACHE[id(text)] = (text, scan)
     return scan
+
+
+@hooks.by_text
+def _keep_scans(texts) -> None:
+    """The scans of any text but ``texts`` go, with the text (hooks.settle_texts, #1418). The
+    detectors need the scan of the save before only in the first build from a new save; it
+    stayed, with that save's two texts, until the save after took its place."""
+    for key, (text, _scan) in list(_SCAN_CACHE.items()):
+        if not any(text is kept for kept in texts):
+            _SCAN_CACHE.pop(key, None)
 
 
 def _empty_of(ctx) -> tuple[set[str], str] | None:
