@@ -65,6 +65,13 @@ ALL = {**AIR, **NAVY}
 CONFIRMED = {"CStratAirDayNightCommand", "CStratAirChangeAggressivnessCommand",
              "CStratAirSetMissionCommand", "CStratAirTransferCommand",
              "CNavalMissionSetTypeCommand", "CSetNavyEngagementCommand", "CNavyRepairModeCommand"}
+# Confirmed by the P10R3/P10R4 rig runs (#1235, docs/live-check-navy.md), each with the later save's
+# before and after values; the three still pending stay static until their saves are graded.
+P10N = {"CNavalMissionSetRegionsCommand", "CNavalMissionAddRegionCommand",
+        "CNavalMissionRemoveRegionCommand", "CSetFleetHomeBaseCommand", "CStratAirSplitCommand",
+        "CStratAirEnableMissionCommand", "CDeleteAirWingCommand", "CStratAirCancelTransferCommand"}
+PENDING = {"CNavalMissionMoveCommand"}
+CONFIRMED = CONFIRMED | P10N
 
 
 @pytest.mark.parametrize("name", sorted(ALL))
@@ -152,9 +159,14 @@ def test_1058_the_doc_names_each_command_and_what_is_unconfirmed():
 
 
 def test_1058_p1b_confirms_seven_layouts_and_says_why_two_stay_static():
-    for name in CONFIRMED:
+    for name in CONFIRMED - P10N:
         assert "P1b" in LAY["commands"][name]["evidence"], name
+    for name in P10N:
+        evidence = LAY["commands"][name]["evidence"]
+        assert "(#1235" in evidence and "->" in evidence, name
+    for name in PENDING:
+        assert LAY["commands"][name]["status"] == "static" and "P10R4" in LAY["commands"][name]["evidence"]
     enable = LAY["commands"]["CStratAirEnableMissionCommand"]
-    assert enable["status"] == "static" and "mission went from 4 to 0" in enable["evidence"]
+    assert "mission went from 4 to 0" in enable["evidence"]     # P1b's reset stays on record
     add = LAY["commands"]["CNavalMissionAddRegionCommand"]
-    assert add["status"] == "static" and "posted=0 guard=1" in add["evidence"]
+    assert "posted=0 guard=1" in add["evidence"]      # P1b's refusal stays on record (#1235)
