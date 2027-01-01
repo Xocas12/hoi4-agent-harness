@@ -243,13 +243,16 @@ first seen already carrying a bomb (planned before this run) is taken off for th
 lower count, one day only. With no nukes block and no `llmb_nukes` the count cannot be read, and
 since the game never checks the stock, that is a refusal, not a guess.
 
-The second (thermonuclear) block has never held a bomb in any save read: floor(amount / 1000)
-there is inferred from the fission block's layout, never observed. The nukes view shows it as
-`inferred_bombs`, but every check treats the thermonuclear count as unconfirmed and refuses a
-thermonuclear strike, because the game itself would not stop one: the raid create command's
-validity (CCreateRaidCommand 0x1bceb30, hoi4.exe 1.20.2.1) checks the type, actor, target,
-source, unit and its requirements, and duplicates, but not the bomb stock, and the launch
-command's (0x1bcf520) checks only that the raid exists. `bomb_ready` fires when the free count
+The second (thermonuclear) block is counted the same way (#1448). The edited-save check EDIT-B2
+(USA, 1945) saw it: planning thermonuclear raid 555 took the second amount from 1013.70 to 30.14
+(exactly 1000 plus the daily gain) with the fission block untouched, and the launch hit SPR's
+state 790 (fallout_thermonuclear, raid ENDED with SUCCESS). So a thermonuclear strike from an air
+base is offered like the fission one. The count must be right, because the game itself would not
+stop a strike planned without a bomb: the raid create command's validity (CCreateRaidCommand
+0x1bceb30, hoi4.exe 1.20.2.1) checks the type, actor, target, source, unit and its requirements,
+and duplicates, but not the bomb stock, and the launch command's (0x1bcf520) checks only that the
+raid exists. A strike from a rocket site or a submarine stays refused: no order deploys a missile
+yet (#1447). `bomb_ready` fires when the free count
 rises; cancelling a nuclear raid that carries a bomb puts it back in the stock.
 
 A bomb the game has put on a raid is written on the raid record, `nukes=1` (#1274): V1-B's USA

@@ -43,8 +43,8 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
   fission then thermonuclear; ``amount`` is 1000 x bombs + production progress toward the next
   bomb (#1332: cancelling a nuclear raid added exactly 1000, planning one took exactly 1000), so
   the fission count is floor(amount / 1000), cross-checked with the game's num_of_nukes
-  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry has never held a bomb in a
-  save read: its count is inferred, never observed, and stays unconfirmed for every check. The
+  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry is counted the same way
+  (#1448: EDIT-B2 raid 555 took exactly 1000 from it at the plan, then hit). The
   entries follow the order of the two production defines (NUCLEAR_BOMB_PRODUCTION_SCALE,
   THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type`` values in
   common/raids/_documentation.md; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
@@ -1187,8 +1187,8 @@ def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
                                    "(cancel_raid) or wait for production")
         if have is None and kind in whole:
             row["inferred_bombs"] = whole[kind]
-            row["inferred_note"] = ("floor(amount / 1000) for this block, inferred from the "
-                                    "fission block's layout and never observed with a bomb")
+            row["inferred_note"] = ("floor(amount / 1000) for this block, not confirmed as a "
+                                    "count in this save")
         out[kind] = row
     return out
 
@@ -1248,13 +1248,13 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                for i, d in sorted(types.items()) if d.get("category") == "nuclear_raids"]
     return {"view": "nukes", "country": me,
             "bombs": held or "the save has no nukes block for your country",
-            "bombs_note": "bombs is your free fission bombs: the save's nukes amount over 1000 "
-                          "(1000 a bomb, the rest is progress toward the next), checked against "
-                          "the game's own num_of_nukes, less the bombs already on your raids. "
-                          "Cancelling a nuclear raid that carries a bomb puts it back in your "
-                          "stock. No thermonuclear bomb has been seen in a save, so a "
-                          "thermonuclear strike is refused (#1332). save_nukes_ready is shown as "
-                          "the save writes it; its meaning is not confirmed",
+            "bombs_note": "bombs is your free bombs of each kind: the save's nukes amount over 1000 "
+                          "(1000 a bomb, the rest is progress toward the next; fission checked "
+                          "against the game's own num_of_nukes), less the bombs already on your "
+                          "raids. A nuclear or thermonuclear strike takes its bomb from stock "
+                          "when it is planned, not when it launches. Cancelling a nuclear raid "
+                          "that carries a bomb puts it back in your stock. save_nukes_ready "
+                          "is shown as the save writes it; its meaning is not confirmed",
             "reactors": _reactors(scan, me, kinds),
             "reactor_effects": buildings,
             "projects": projects,
