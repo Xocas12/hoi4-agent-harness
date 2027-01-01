@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/common/"
                                       "Hearts of Iron IV/hoi4.exe"))
 TF, WING = 61, 69
+_NO_1490 = {"mixed": 0, "split": 0, "direct": 0, "sites": 0}
 
 
 def _h(kind: int, uid: int) -> int:
@@ -66,8 +67,12 @@ def test_1275_the_recipes_carry_five_classes_and_fifteen_units_a_message():
 def test_1275_an_ack_line_reads_back_and_is_not_a_refusal():
     line = ("LLMB|v5|dll|ack|seq=7|ctor=0x0|posted=1|guard=0|filter=2|staged=0|classes=19|armed=1"
             "|held=2|blocked=4|check=wrapper|lax=1|us=0|paused=0|speed=2")
+    # A DLL from before #1490 sends no mixed, split, direct or sites count: they read as 0.
     assert cmdchannel.ai_filter_ack(line) == {"op": 2, "staged": False, "classes": 19, "armed": True,
-                                              "held": 2, "blocked": 4}
+                                              "held": 2, "blocked": 4, **_NO_1490}
+    assert cmdchannel.ai_filter_ack(line + "|mixed=3|split=5|direct=7|sites=4") == {
+        "op": 2, "staged": False, "classes": 19, "armed": True, "held": 2, "blocked": 4,
+        "mixed": 3, "split": 5, "direct": 7, "sites": 4}
     ack = cmdchannel.parse_ack(line)
     assert ack is not None and not ack.refused
     assert cmdchannel.ai_filter_ack("LLMB|v5|dll|ack|seq=4|posted=1") is None
@@ -141,16 +146,21 @@ def test_1275_the_dll_drops_ai_orders_to_held_units_and_passes_everything_else(t
         "a command check's first bytes are not the recipe's (another game build?)",
         "a command class's slot 9 is not that function (another game build?)"]
     got = {n: cmdchannel.ai_filter_ack(acks[n].line) for n in (5, 7, 8, 9, 16, 17)}
-    assert got[5] == {"op": 1, "staged": False, "classes": 3, "armed": False, "held": 0, "blocked": 0}
-    assert got[7] == {"op": 2, "staged": False, "classes": 3, "armed": True, "held": 2, "blocked": 0}
+    assert got[5] == {"op": 1, "staged": False, "classes": 3, "armed": False, "held": 0, "blocked": 0,
+                      **_NO_1490}
+    assert got[7] == {"op": 2, "staged": False, "classes": 3, "armed": True, "held": 2, "blocked": 0,
+                      **_NO_1490}
     assert got[8]["staged"] and got[8]["held"] == 2 and got[8]["blocked"] == 4
     assert not got[9]["staged"] and got[9]["held"] == 20
     assert got[16]["armed"] and got[16]["held"] == 0
     assert not got[17]["armed"]
     assert [acks[n].refused for n in (22, 23, 24, 25)] == [
         "not on the game's main thread", "no game yet", "bad ai filter recipe", "bad ai filter recipe"]
-    notes = [x.rsplit("(", 1)[1] for x in lines if "|note|" in x]
+    notes = [x.rsplit("(", 1)[1] for x in lines if "|note|" in x and "|filter drops|" not in x]
     assert notes == ["released)", "released)", "unloaded)"]
+    # #1490: what was dropped is written once, a class at a time (dropped/mixed/cut).
+    drops = [x.split("|filter drops|", 1)[1] for x in lines if "|filter drops|" in x]
+    assert [[k.split("=")[1] for k in x.split("|")] for x in drops] == [["3/1/0", "1/0/0", "1/0/0"]]
 
 
 def test_1275_the_slot_function_allocates_logs_and_calls_nothing_but_the_original():
