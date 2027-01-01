@@ -139,6 +139,11 @@ def test_1383_what_the_card_would_not_do_is_refused_with_the_reason(game, army, 
     assert not out.ok and why in out.text and game.posted == []
 
 
+def test_1383_a_plan_drawn_for_the_field_marshals_group_is_pointed_at(game):
+    game.armies[11]["plans"], game.armies[90]["plans"] = {}, {60: False}
+    assert "its field marshal's, Army Group 1 (90)" in route(game)(order("11", "start")).text
+
+
 def test_1383_a_name_two_armies_have_is_not_guessed():
     a = plancmd.Army(1, 53, "North", 1, (plancmd.Plan(5, 2, False),))
     b = plancmd.Army(2, 53, "north", 1, ())

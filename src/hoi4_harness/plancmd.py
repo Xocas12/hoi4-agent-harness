@@ -145,8 +145,10 @@ def plan(args: dict, have: list[Army]) -> tuple[str, dict, Army, str]:
     if do in SWITCH:
         drawn = _every(one, have)
         if not drawn:
-            raise Refused(f"{who} has no battle plan drawn: the person draws the lines, you decide when "
-                          "they start")
+            above = next((g for g in have if g.group and one.id in g.armies and g.plans), None)
+            raise Refused(f"{who} has no battle plan drawn" + (
+                f" of its own; the plan is its field marshal's, {above.name} ({above.id})" if above else
+                ": the person draws the lines, you decide when they start"))
         want = do == "start"
         if want and not any(p.divisions for p in drawn):
             raise Refused(f"{who} has a plan with no division assigned to it")
