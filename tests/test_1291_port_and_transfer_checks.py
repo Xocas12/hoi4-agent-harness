@@ -101,3 +101,26 @@ def test_1291_cancel_rebase_posted_while_a_transfer_is_under_way():
     plan = cancel("\t\t\t\ttransferring_to=141\n\t\t\t\ttransfer_progress=0.2\n"
                   "\t\t\t\ttransfer_cancelled=no\n")
     assert plan.command == "CStratAirCancelTransferCommand"
+
+
+def test_1235_transferring_to_is_the_state_of_the_base_not_the_base():
+    """P10R3: wing 6 rebased to base 199 showed transferring_to=171, base 199's state. The world
+    gives the base back (here: base 4 sits in state 1), so a step that compares it with the base
+    it ordered is right; a state with no base we know stays as the state."""
+    def transferring(to):
+        text = SAVE.format(transfer=f"\t\t\t\ttransferring_to={to}\n\t\t\t\ttransfer_progress=3\n")
+        return anc.world(text, "GER").wings[28].transferring
+    assert transferring(1) == 4
+    assert transferring(77) == 77
+
+
+@pytest.mark.parametrize("action,region", [("add_region", 206), ("set_regions", 206),
+                                           ("remove_region", 173)])
+def test_1235_region_orders_name_the_fleet_not_the_task_force(action, region):
+    """P10R3: every region post naming task force 585 was refused with no reason, the control
+    (taking 206 out of task force 590, which held it) too. Their check casts the handle to CFleet
+    (0xc77610), so the order names the task force's fleet."""
+    w = world()
+    w.task_forces[585].regions = [173]
+    plan = anc.plan_fleet({"action": action, "task_force": 585, "region": region}, w, INDEX)
+    assert plan.values["tf_id"] == 5790

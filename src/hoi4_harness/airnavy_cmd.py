@@ -167,6 +167,18 @@ def _root(text: str, key: str) -> str:
     return text[open_at:sg.matching_brace(text, open_at)]
 
 
+def _transfer_base(w: World, x: dict) -> int | None:
+    """The air base a transfer under way goes to. The save's transferring_to is the STATE of that
+    base, not the base (P10R3: wing 6 rebased to base 199 showed transferring_to=171, base 199's
+    state), so it is turned back into the base by the bases read; a state with no base we know
+    stays as the state number."""
+    if "transferring_to" not in x or str(x.get("transfer_cancelled") or "no") == "yes":
+        return None
+    state = an._int(x["transferring_to"])                        # noqa: SLF001
+    by_state = {b.get("state"): base for base, b in w.bases.items() if isinstance(b, dict)}
+    return by_state.get(state, state)
+
+
 def world(text: str, me: str) -> World:
     """``me``'s wings, the air bases it may use, its task forces and fleets, from a save."""
     me = me.upper()
@@ -198,8 +210,7 @@ def world(text: str, me: str) -> World:
                     an._int(x.get("count")), base, an._int(mission.get("type")),  # noqa: SLF001
                     an._int(mission.get("strategic_region")),  # noqa: SLF001
                     an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")),  # noqa: SLF001
-                    an._int(x["transferring_to"]) if "transferring_to" in x  # noqa: SLF001
-                    and str(x.get("transfer_cancelled") or "no") != "yes" else None)
+                    _transfer_base(w, x))
     pos = 0
     for after in an._starts(text, "fleet={"):                   # noqa: SLF001
         if after <= pos:
@@ -487,20 +498,23 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
                                                  "move": 1 if args.get("move") else 0},
                     f"fleet {t.fleet} based at province {prov}")
     rid = _region(args, index, sea, want_sea=True)
+    # #1235 P10R3: the three region commands name the FLEET, not the task force. Their check
+    # (0xc77610) casts the handle to CFleet, so a task force's handle was refused every time, with
+    # no reason; the regions are the fleet's, shared by its task forces (every save read agrees).
     if action == "add_region":
         if rid in t.regions:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
-        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.id, "region": rid},
-                    f"region {rid} added to task force {t.id}'s area", "task_force", (t.id,),
-                    ("has_region", rid))
+        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.fleet, "region": rid},
+                    f"region {rid} added to fleet {t.fleet}'s area (task force {t.id})",
+                    "task_force", (t.id,), ("has_region", rid))
     if action == "remove_region":
         if rid not in t.regions:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
-        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.id, "region": [rid]},
-                    f"region {rid} taken out of task force {t.id}'s area")
-    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.id, "region": [rid]},
-                f"task force {t.id}'s area set to region {rid}", "task_force", (t.id,),
-                ("has_region", rid))
+        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
+                    f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
+    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
+                f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
+                (t.id,), ("has_region", rid))
 
 
 def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | None:

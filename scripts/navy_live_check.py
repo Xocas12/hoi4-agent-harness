@@ -378,8 +378,10 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
     out["split"] = wings[0].id if wings and wings[0].planes >= 2 else None
     rest = [x for x in wings if x.id != out["split"]]
     out["rebase"] = None
-    if rest:
-        x = rest[0]
+    # a wing with no transfer under way: the cancel must find OUR transfer, not the AI's
+    still = [x for x in rest if x.transferring is None]
+    if still:
+        x = still[0]
         bases = [b for b in sorted(w.usable_bases) if b != x.base and b in w.bases]
 
         def spot(base):
@@ -398,7 +400,9 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
                    + (f" ({'; '.join(sorted(set(missed.values())))})" if missed else ""))
     prov_region, _names, _sea = an.region_map(index)
     out["air"] = None
-    for x in rest[1:]:
+    for x in rest:
+        if out["rebase"] and x.id == out["rebase"][0]:
+            continue
         if x.allowed and not x.allowed & 1:
             continue
         prov = base_prov(x.base)
@@ -493,6 +497,39 @@ def retest(s: Session, index=None, where=None) -> None:
         s.step("remove_region", posted(s, "fleet_order", lambda: tf(s, a).regions == [good[1]],
                                        days=1, action="remove_region", task_force=a,
                                        region=good[0]))
+    from hoi4_harness import air_navy as an
+
+    prov_region, _names, sea = an.region_map(index)
+
+    def near_sea(t):
+        here = (where or {}).get(t.location)
+        if here is None:
+            return None
+        skip = {t.location, *t.path}
+        spots = [(((x - here[0]) ** 2 + (y - here[1]) ** 2), p) for p, (x, y) in
+                 (where or {}).items() if p not in skip and prov_region.get(p) in sea]
+        return min(spots)[1] if spots else None
+
+    if pick["move"]:
+        m = pick["move"][0]
+
+        def move():
+            """Before home_base (P10R3: the move came after the fleet's home was moved to 6389
+            and the task force itself said it cannot reach the target). The target is the sea
+            province nearest the task force now that is not on the path it already has, so the
+            order is in reach and a path ending there is ours, not the AI's."""
+            t = tf(s, m)
+            if t is None:
+                return False, f"SETUP: task force {m} is gone"
+            target = near_sea(t)
+            if target is None:
+                return False, (f"SETUP: no sea province near task force {m}'s location "
+                               f"{t.location} off its own path (map positions or regions missing)")
+            # taken: the game planned the route there (the path ends at it) or it has arrived
+            return posted(s, "fleet_order", lambda: tf(s, m) is not None and (
+                tf(s, m).location == target or (tf(s, m).path or (None,))[-1] == target),
+                days=2, action="move", task_forces=[m], province=target)()
+        s.step("move", move)
     if pick["home"] and tf(s, a) is not None:
         fleet = tf(s, a).fleet
         s.step("home_base", posted(s, "fleet_order", lambda: all(
@@ -500,12 +537,6 @@ def retest(s: Session, index=None, where=None) -> None:
             days=1, action="home_base", task_force=a, province=pick["home"]))
     s.step("refuse_home_base", refused(s, "fleet_order", lambda: tf(s, a).home,
                                        action="home_base", task_force=a, province=8504))
-    if pick["move"]:
-        m, target = pick["move"]
-        # taken: the game planned the route there (the path ends at it) or it has arrived
-        s.step("move", posted(s, "fleet_order", lambda: tf(s, m) is not None and (
-            tf(s, m).location == target or (tf(s, m).path or (None,))[-1] == target),
-            days=2, action="move", task_forces=[m], province=target))
     if pick["split"]:
         s.step("split", split_step(s, pick["split"]))
         s.step("refuse_split", refused(s, "wing_order", lambda: None, action="split",
@@ -539,8 +570,10 @@ def retest(s: Session, index=None, where=None) -> None:
                                       days=1, action="mission", wing=wid,
                                       mission="air_superiority"))
     if not good or not pick["air"]:
-        s.step("held_10_days_filter_on", lambda: (False, "SETUP: no region the game takes or no "
-                                                         "wing to order: see choices"))
+        s.step("held_10_days_filter_on", lambda: (False, (
+            f"SETUP: it needs a sea region the game took on task force {a} and a wing to order; "
+            f"the game took {good or 'none'} of {list(SWEEP)} (see the region_sweep notes), "
+            f"wing and region: {pick['air'] or 'none'} ({'; '.join(pick['why']) or 'no reason'})")))
         return
     regions, (wid, rid) = good[:2], pick["air"]
     for phase, on in (("filter_off", False), ("filter_on", True)):

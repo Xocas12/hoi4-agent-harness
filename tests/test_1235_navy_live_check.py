@@ -241,12 +241,21 @@ PICK = {"tf_far": 585, "tf_patrol": 590, "home": 6389, "move": (599, 2764), "spl
         "rebase": (28, 13, 199), "air": (36, 274), "why": []}
 
 
+#: task force 599 lies at 8504; 2764 is the sea province nearest it, off its path (#1235 P10R3:
+#: the move goes to a nearby sea province, not one on the path the AI already set)
+WHERE = {8504: (0.0, 0.0), 2764: (5.0, 0.0), 2519: (50.0, 0.0)}
+
+
 def retest(session, monkeypatch, g, filt=True):
+    from hoi4_harness import air_navy
+
     monkeypatch.setattr(nlc, "choose", lambda s, index, where=None: dict(PICK))
+    monkeypatch.setattr(air_navy, "region_map",
+                        lambda index: ({2764: 206, 2519: 207, 8504: 206}, {}, {206, 207}))
     s = session(g)
     if filt:
         s.filt = lambda on: setattr(g, "filter", on)
-    nlc.run(s, nlc.retest)
+    nlc.run(s, lambda s: nlc.retest(s, None, WHERE))
     return s
 
 
