@@ -129,7 +129,26 @@ def _queue(ctx, industry, buildings) -> list[dict]:
     return out
 
 
-def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int, str, dict]:
+def _queued_slots(ctx, industry, buildings) -> dict[str, int]:
+    """#1427: shared-slot levels queued per state id, as the game's slot test counts them."""
+    out: dict[str, int] = {}
+    lines = save.get(industry.production, "general_lines") or []
+    for key, item in lines:
+        if key != "building":
+            continue
+        what = save.get(item, "building") or []
+        info = buildings.get(str(save.get(what, "template", "")))
+        if info is None or not info.shares_slots:
+            continue
+        where = str(save.get(what, "location", ""))
+        sid = _province_state(ctx.index, where) if info.provincial else where
+        if sid:
+            out[sid] = out.get(sid, 0) + int(save.num(save.get(item, "amount"), 1))
+    return out
+
+
+def _state_line(ident, state, index, buildings, cats, factor, tag,
+                queued: int = 0) -> tuple[int, str, dict]:
     levels = _levels(state)
     category = str(save.get(state, "state_category", "?"))
     extra = int(save.num(save.get(state, "extra_shared_slots")))
@@ -143,9 +162,12 @@ def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int,
              "infrastructure": "infra", "air_base": "air"}
     parts = [f"{short.get(k, k)} {v}" for k, v in sorted(levels.items(), key=lambda kv: kv[0]) if v]
     free = total - used
+    left = free - queued
     line = (f"{_state_name(index, ident)} ({category}{held}): " + (", ".join(parts) or "no buildings")
-            + f"; shared slots {used}/{total}, free {free}")
-    return free, line, {"category": category, "extra": extra, "total": total, "used": used,
+            + f"; shared slots {used}/{total}, free {free}"
+            + (f", queued {queued}, left {left}" if queued else ""))
+    return left, line, {"category": category, "extra": extra, "total": total, "used": used,
+                        "queued": queued, "left": left,
                         "owner": owner, "controller": controller, "levels": levels}
 
 
@@ -169,7 +191,8 @@ def construction_view(ctx, ident):
         if key not in industry.states:
             return {"error": f"state {key} is not owned or controlled by {tag} in the last save"}
         state = industry.states[key]
-        _free, line, facts = _state_line(key, state, index, buildings, cats, factor, tag)
+        _free, line, facts = _state_line(key, state, index, buildings, cats, factor, tag,
+                                         _queued_slots(ctx, industry, buildings).get(key, 0))
         info = (getattr(index, "states", None) or {}).get(key)
         provinces = {}
         for prov in sorted(info.provinces if info else (), key=lambda p: int(p) if p.isdigit() else 0):
@@ -184,6 +207,7 @@ def construction_view(ctx, ident):
                 "category": facts["category"],
                 "shared_slots": {"total": facts["total"], "used": facts["used"],
                                  "free": facts["total"] - facts["used"],
+                                 "queued": facts["queued"], "left": facts["left"],
                                  "from": f"{cats.get(facts['category'], 0)} for a "
                                          f"{facts['category']}, x{1 + factor:g} building-slot "
                                          f"factor, +{facts['extra']} extra"},
@@ -192,9 +216,11 @@ def construction_view(ctx, ident):
                 "resources": industry.state_resources.get(key, {}),
                 "queued_here": here}
     states = []
+    queued_by_state = _queued_slots(ctx, industry, buildings)
     totals = dict.fromkeys(FACTORIES, 0)
     for sid, state in industry.states.items():
-        free, line, facts = _state_line(sid, state, index, buildings, cats, factor, tag)
+        free, line, facts = _state_line(sid, state, index, buildings, cats, factor, tag,
+                                        queued_by_state.get(sid, 0))
         if facts["controller"] == tag:
             for k in FACTORIES:
                 totals[k] += facts["levels"].get(k, 0)
@@ -211,7 +237,10 @@ def construction_view(ctx, ident):
            "states": [s[2] for s in states[:MAX_STATES]],
            "resources": {"produced": industry.produced, "imported": industry.imported,
                          "exported": industry.exported},
-           "notes": ["shared slots are the state category's, times the building-slot factor of "
+           "notes": ["a state's line reads free (slots not built on), queued (levels waiting in the "
+                     "construction queue, which the screen counts too) and left (what a new order "
+                     "can still use)",
+                     "shared slots are the state category's, times the building-slot factor of "
                      f"your technologies and spirits (x{1 + factor:g}), plus the state's extra "
                      "slots; other modifiers (occupation, a decision's) are not counted",
                      "civilian factories on consumer goods and trade are not in the save"]}
