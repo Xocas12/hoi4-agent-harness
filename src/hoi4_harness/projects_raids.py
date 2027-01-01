@@ -1180,6 +1180,9 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
             if _carried_out(row) and (not (was and was["phase"] == "ENDED")
                                       or (me, rid) in _INCOMING_LIVE):
                 _INCOMING_LIVE.discard((me, rid))
+                if (me, rid) in HIT_SAID:          # the DLL's daily read said it on the day
+                    continue
+                HIT_SAID.add((me, rid))
                 who = f"{row['by']}'s " if row["detected"] else "an enemy "
                 out.append(Alert("got_raided", 2, me,
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
@@ -1229,6 +1232,8 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
 TOP_RAID_ID = 0
 #: #1502: (country, raid id) of raids on us already reported detected, by a save or the DLL's read
 DETECT_SAID: set[tuple[str, str]] = set()
+#: #1502 W1b: (country, raid id) of raids on us already reported hit, by a save or the DLL's read
+HIT_SAID: set[tuple[str, str]] = set()
 #: #1502: (country, raid id) of raids on us seen live in a save read before; its hit is still news
 #: when the save that first showed it ended was not compared
 _INCOMING_LIVE: set[tuple[str, str]] = set()
@@ -1244,7 +1249,7 @@ SAVE_FED: set[str] = set()
 
 def forget_raids() -> None:
     """What the raid alerts remember, cleared (a new game; tests)."""
-    for held in (DETECT_SAID, _INCOMING_LIVE, _FED, _BASELINED, _PAIRS, _LIVE_SEEN, _SEEN_PREPARING,
+    for held in (DETECT_SAID, HIT_SAID, _INCOMING_LIVE, _FED, _BASELINED, _PAIRS, _LIVE_SEEN, _SEEN_PREPARING,
                  _WAITING_SAID, _RAID_SNAPS, _STUCK_SAID):
         held.clear()
 

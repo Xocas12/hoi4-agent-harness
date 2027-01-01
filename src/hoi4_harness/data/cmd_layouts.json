@@ -3807,9 +3807,9 @@
       "province_id_offset": "0xa4",
       "state_id_offset": "0x58",
       "window": 256,
-      "status": "static",
+      "status": "confirmed",
       "effect": "reads the raids aimed at the asking country that it has detected, with the game's own functions; names no other raid; posts nothing and writes nothing",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1502). The raid's save writer 0x107b3a6 writes detected=yes from the byte at +0x190 (0x107b8b8), phase from +0x38, prep_time +0x44, nr_days_launchable +0x48, type from [+0x98]+8 (a symbol, named by 0x2549250), the target struct at +0xa0 (building +0, province +8 with its id at +0xa4, state +0x10 with its id at +0x58), and victim_country from +0x1d0, which 0x1078461 fills from 0x10728a0(target): the building's owner, else the province's controller (+0x188), else the state's (+0xcc). 0x107b150 sets the detected byte (and keeps it once set). The owner country at +0x58, its tag at +8, as the reach query reads it."
+      "evidence": "rig W1b 2027-01-01 (livechecks/EDITW1B, tree 60e2645c, DLL 82e9c0f1): SPR and USA asked once per game day they were read; on every day a save was written too (SPR 7.05, 7.09, 7.13, 7.16; USA 14 days) the answer named exactly the raids that save shows aimed at that country, detected and not ended, with the same phase (557 PREPARING, PREPARED, IN_PROGRESS; 558 PREPARING, PREPARED), and none on 7.26 after both hits; USA, never a target, was answered none every day; cost 229 to 721 us. Read from hoi4.exe 1.20.2.1, not run (#1502). The raid's save writer 0x107b3a6 writes detected=yes from the byte at +0x190 (0x107b8b8), phase from +0x38, prep_time +0x44, nr_days_launchable +0x48, type from [+0x98]+8 (a symbol, named by 0x2549250), the target struct at +0xa0 (building +0, province +8 with its id at +0xa4, state +0x10 with its id at +0x58), and victim_country from +0x1d0, which 0x1078461 fills from 0x10728a0(target): the building's owner, else the province's controller (+0x188), else the state's (+0xcc). 0x107b150 sets the detected byte (and keeps it once set). The owner country at +0x58, its tag at +8, as the reach query reads it."
     }
   },
   "ai_filter": {

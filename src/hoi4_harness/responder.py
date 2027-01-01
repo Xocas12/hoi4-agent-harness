@@ -235,6 +235,9 @@ TICK_S = 1.0
 #: keeper posts only when its own interval has passed or its list changed, so this is how late a
 #: renewal or a new claim can be, whatever the tick is doing.
 LEASE_BEAT_S = 10.0
+#: #1502 W1b: how often the raidsweep thread looks at the game's date; it reads the game only when
+#: the day has changed (the fastest speed runs a day in about 2.7 s: cmd_layouts.json, speed)
+RAID_SWEEP_S = 1.0
 #: The longest ``close()`` waits for a list on its way before it gives the units back.
 RELEASE_WAIT_S = 2.0
 #: The tick and the leases' thread both start the renewals: one of them at a time looks and starts.
@@ -2138,9 +2141,10 @@ class Responder:
         return _one_at_a_time(self, "_raid_hold_thread", f"raidhold-{self.tag}", run)
 
     def raid_warn_tick(self) -> threading.Thread | None:
-        """#1502: once a game day, read from the game the raids on this country its intelligence
-        has detected (deskcmd.RaidRoute.warn), on a side thread, and wake the LLM with each new one
-        as the game's "Incoming Raids Detected" alert does a person."""
+        """#1502: on a side thread, the newest save's raids on this country (deskcmd.RAID_WARNS),
+        and wake the LLM with each new one as the game's "Incoming Raids Detected" alert does a
+        person. The game's daily read is the raidsweep thread's (raid_sweep_once); without that
+        thread this side thread does it too."""
         from . import deskcmd
 
         warn = deskcmd.RAID_WARNS.get(self.tag.upper())
@@ -2151,9 +2155,18 @@ class Responder:
             return last
         date = self._now_date()
 
+        sweep = deskcmd.RAID_SWEEPS.get(self.tag.upper())
+        swept = getattr(self, "_raid_sweep_thread", None)
+        if sweep is not None and swept is not None and swept.is_alive():
+            sweep = None                        # the raidsweep thread reads the game (W1b)
+
         def run() -> None:
             try:
                 alerts, note = warn(date)
+                if sweep is not None:           # no raidsweep thread: the tick's read, as before
+                    more, more_note = sweep(date)
+                    alerts = list(alerts) + list(more)
+                    note = "; ".join(n for n in (note, more_note) if n)
                 if note:
                     self._log(f"responder {self.tag}: {note}")
                 if alerts:
@@ -2165,6 +2178,49 @@ class Responder:
         self._raid_warn_thread = thread
         thread.start()
         return thread
+
+    def raid_sweep_once(self) -> list:
+        """#1502 W1b: the game's daily read of the raids on this country (deskcmd.RAID_SWEEPS),
+        with the wake it brings, then the save read on its own side thread (raid_warn_tick).
+        Run by the raidsweep thread, so a plan job or a long tree read in the tick does not hold
+        it: in W1b the tick ran it, and SPR went 7.10 to 7.12 without a read while it planned."""
+        from . import deskcmd
+
+        sweep = deskcmd.RAID_SWEEPS.get(self.tag.upper())
+        if sweep is None:
+            return []
+        # game.log's date only: the tree's stands still while it builds, and before the first
+        # game day is logged there is nothing to read for (W1b read one "1936-01-01")
+        date = (log_date(self._game_log()) if self._game_log() else None) \
+            or getattr(self, "_log_date_seen", None)
+        alerts, note = sweep(date)
+        if note:
+            self._log(f"responder {self.tag}: {note}")
+        woke = self.fast_wake(alerts) if alerts else []
+        self.raid_warn_tick()
+        return woke
+
+    def start_raid_sweep(self) -> Responder:
+        """#1502 W1b: the raidsweep thread (``raidsweep-<TAG>``): every RAID_SWEEP_S, the game's
+        date, and on a new day one read (a post, a wait for the ack, a line to parse), until
+        ``close()``. Started with the leases."""
+        from . import deskcmd
+
+        last = getattr(self, "_raid_sweep_thread", None)
+        if (last is not None and last.is_alive()) or self.tag.upper() not in deskcmd.RAID_SWEEPS:
+            return self
+
+        def run() -> None:
+            while not self._stopping.wait(RAID_SWEEP_S):
+                try:
+                    self.raid_sweep_once()
+                except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
+                    self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
+
+        self._raid_sweep_thread = threading.Thread(target=run, daemon=True,
+                                                   name=f"raidsweep-{self.tag}")
+        self._raid_sweep_thread.start()
+        return self
 
     def ai_filter_tick(self) -> threading.Thread | None:
         """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
@@ -2219,7 +2275,7 @@ class Responder:
 
         self._lease_thread = threading.Thread(target=run, daemon=True, name=f"leases-{self.tag}")
         self._lease_thread.start()
-        return self
+        return self.start_raid_sweep()
 
     def launch_sends(self):
         """The requests of the launch plan's rules (launch_sends.py, #1474), or None when no

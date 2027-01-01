@@ -1241,8 +1241,13 @@ def reach_text(got, args: dict, values: dict) -> str:
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
-#: #1502: tag -> its raid route's daily read of the raids detected against it (RaidRoute.warn)
+#: #1502: tag -> its raid route's read of the newest save for the raids on it (RaidRoute.read_saves);
+#: the responder runs it on its one raidwarn side thread (a save decode takes seconds)
 RAID_WARNS: dict[str, Callable] = {}
+#: #1502 W1b: tag -> its raid route's daily read from the game (RaidRoute.sweep): a post, a wait and
+#: a line to parse, run by the responder's raidsweep thread on its own clock, not by the tick,
+#: which a plan job holds for minutes (W1b: SPR went days 7.10 to 7.12 without a read)
+RAID_SWEEPS: dict[str, Callable] = {}
 #: tag -> the keeper of that country's AI filter list (:class:`_Filter`): the AirNavyRoute whose
 #: claimed fleets and wings it holds (#1275), else the RequestRoute alone (#1294). The responder
 #: renews the list (keep_filter) and releases it at close.
@@ -1482,12 +1487,14 @@ class RaidRoute(_Route):
     #: #1502: the ids read below the highest a save has shown, and the window the DLL reads
     WARN_WINDOW = 256
 
-    def _why_not(self, why: str) -> str:
+    def _why_not(self, why: str, lane: str = "game") -> str:
         """#1502 W1: a reason for not reading, for the log once, and again when it changes
-        ('' when it is the same as the last one)."""
-        if why == getattr(self, "_warn_why", None):
+        ('' when it is the same as the last one). One memory per read (``lane``): the save read
+        and the game's run on different threads."""
+        said = self.__dict__.setdefault("_warn_whys", {})
+        if why == said.get(lane):
             return ""
-        self._warn_why = why
+        said[lane] = why
         return why
 
     def _saved(self) -> tuple[list, str]:
@@ -1509,41 +1516,49 @@ class RaidRoute(_Route):
             # shared: never in the way of the game renaming or removing it (#1467)
             text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
         except OSError as exc:
-            return [], self._why_not(f"incoming raids: the save {path.name} not read: {exc}")
+            return [], self._why_not(f"incoming raids: the save {path.name} not read: {exc}", "save")
         from .prodcmd import whole
 
         if not text.startswith("HOI4txt") or not whole(text):
-            return [], self._why_not(f"incoming raids: the save {path.name} is not a whole text save")
+            return [], self._why_not(f"incoming raids: the save {path.name} is not a whole text save",
+                                    "save")
         self._fed_mark = mark
         out = projects_raids.feed_save(text, self.tag, self.index)
         return out, (f"incoming raids from the save {path.name} ({projects_raids.save_date(text)}): "
                      f"{len(out)} new")
 
+    def read_saves(self, date: str | None = None) -> tuple[list, str]:
+        """#1502: the save half of :meth:`warn`: the newest save on disk, once (``date`` unused:
+        the save has its own). Never raises."""
+        try:
+            return self._saved()
+        except Exception as exc:  # noqa: BLE001 - a bad save must never stop the reads
+            return [], self._why_not(f"incoming raids: the save read failed: "
+                                     f"{type(exc).__name__}: {exc}", "save")
+
     def warn(self, date: str | None) -> tuple[list, str]:
-        """#1502: the game's "Incoming Raids Detected" alert, and the hit that follows. Two reads:
-        each newest save on disk, once (the raids on us detected, and those that hit us), and the
-        game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country that
-        its intelligence has detected, and no other; the window comes from the game, so no save is
-        needed). ``(alerts, note)``: each raid said once by whichever read first shows it
-        (projects_raids.DETECT_SAID); ``note`` for the log: what was read, and every reason for
-        not reading, once and again when it changes (W1: a silent skip hid the whole failure)."""
+        """#1502: both reads, the save's then the game's (:meth:`read_saves`, :meth:`sweep`)."""
+        got, note = self.read_saves()
+        more, more_note = self.sweep(date)
+        return got + more, "; ".join(n for n in (note, more_note) if n)
+
+    def sweep(self, date: str | None) -> tuple[list, str]:
+        """#1502: the game's "Incoming Raids Detected" alert, and the hit that follows, read from
+        the game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country
+        that its intelligence has detected, and no other; the window comes from the game, so no
+        save is needed). ``(alerts, note)``: each raid said once by whichever read first shows it
+        (projects_raids.DETECT_SAID, HIT_SAID); ``note`` for the log: what was read, and every
+        reason for not reading, once and again when it changes (W1: a silent skip hid the whole
+        failure). A post, a wait and one line to parse: the responder's raidsweep thread runs it."""
         from . import projects_raids
 
         out, notes = [], []
-        try:
-            got, note = self._saved()
-        except Exception as exc:  # noqa: BLE001 - the game's read still runs
-            got, note = [], self._why_not(f"incoming raids: the save read failed: "
-                                          f"{type(exc).__name__}: {exc}")
-        out += got
-        notes += [note] if note else []
         day = (date or "")[:10]
         if not day:
             why = self._why_not("incoming raids not read from the game: no game date yet")
             return out, "; ".join(notes + ([why] if why else []))
         if day == getattr(self, "_warned_day", None):
             return out, "; ".join(notes)
-        self._warned_day = day
         try:
             recipe = cmdchannel.raid_sweep(0, self.WARN_WINDOW, self._index(self.tag),
                                            layouts=self.layouts, allow_static=self.unproven)
@@ -1569,9 +1584,11 @@ class RaidRoute(_Route):
             why = self._why_not("incoming raids not read from the game: an answer the harness "
                                 "cannot read")
             return out, "; ".join(notes + ([why] if why else []))
-        self._warn_why = None
+        self.__dict__.setdefault("_warn_whys", {}).pop("game", None)
+        self._warned_day = day               # a failed read is tried again on the next beat
         tags = {v: k for k, v in (self.indexes() or {}).items()}
         saved = len(out)
+        out += self._hits(found, tags, day)
         for r in found:
             key = (self.tag, str(r["raid"]))
             if key in projects_raids.DETECT_SAID:
@@ -1588,6 +1605,31 @@ class RaidRoute(_Route):
                      f"{len(out) - saved} new, answer {answer} "
                      f"({cost} us)")
         return out, "; ".join(notes)
+
+    def _hits(self, found: list[dict], tags: dict, day: str) -> list:
+        """#1502 W1b: the game's "Enemy Raid Executed" on the day: a raid on us that the last read
+        showed launched (IN_PROGRESS) and this one no longer shows has hit (a launched raid cannot
+        be called off; the game drops it from the live ones when it lands). Said once per raid,
+        by this read or a save's (projects_raids.HIT_SAID); the outcome is the raids view's, and
+        the next save's. W1b: from the saves alone it came 6 and 7 days late."""
+        from . import projects_raids
+
+        out, was = [], getattr(self, "_launched_on_us", {})
+        now = {r["raid"] for r in found}
+        for rid, r in sorted(was.items()):
+            key = (self.tag, str(rid))
+            if rid in now or key in projects_raids.HIT_SAID:
+                continue
+            projects_raids.HIT_SAID.add(key)
+            where = (f"province {r['province']}" if r["province"]
+                     else f"state {r['state']}" if r["state"] else "?")
+            out.append(projects_raids.Alert(
+                "got_raided", 2, self.tag,
+                f"enemy raid executed: {tags.get(r['by'], 'an enemy')}'s {r['type']} raid {rid} "
+                f"hit {where} (the outcome is in the raids view)", day,
+                f"{self.tag}:got_raided:{rid}"))
+        self._launched_on_us = {r["raid"]: r for r in found if r["phase"] == "IN_PROGRESS"}
+        return out
 
     def keep_hold(self) -> str:
         """Renew the raid AI hold for this country (cmdchannel.call_hold), at most every

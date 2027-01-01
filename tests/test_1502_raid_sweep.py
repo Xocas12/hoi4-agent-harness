@@ -22,10 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_1502_the_sweep_query_names_the_games_functions_and_is_read_only():
     q = cmdchannel.load_layouts()["queries"]["raid_sweep"]
-    assert q["status"] == "static" and q["detected_offset"] == "0x190"
+    # confirmed by the rig's W1b: each day's answer matched that day's save (P4, P5)
+    assert q["status"] == "confirmed" and q["detected_offset"] == "0x190"
     assert "0x107b8b8" in q["evidence"] and "0x10728a0" in q["evidence"]
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.raid_sweep(300, 256, 5)
+    assert "EDITW1B" in q["evidence"]
+    assert cmdchannel.raid_sweep(300, 256, 5).flags == cmdchannel.FLAG_ODDS | cmdchannel.FLAG_REACH
     r = cmdchannel.raid_sweep(300, 256, 5, allow_static=True)
     assert r.flags == cmdchannel.FLAG_ODDS | cmdchannel.FLAG_REACH and len(r.args) == 7
     for bad in ((-1, 10, 5), (300, 0, 5), (300, 257, 5), (300, 10, 0)):
