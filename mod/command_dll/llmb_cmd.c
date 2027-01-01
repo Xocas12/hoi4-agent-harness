@@ -166,7 +166,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        /* no command: read whether a raid or a plan is in reach, from the game (#1256) */
        FLAG_REACH = 16384,
        /* no command: the game's AI may not order the fleets and wings the LLM holds (#1275) */
-       FLAG_AI_FILTER = 32768 };
+       FLAG_AI_FILTER = 32768,
+       /* only with FLAG_OBJECTS (#1447): the command's own resolve slot fills the pointer its
+        * Read slot leaves to it, as a received command gets it (resolve_slot) */
+       FLAG_RESOLVE = 65536 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -176,7 +179,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0xffffu
+#define KNOWN_FLAGS 0x1ffffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -1070,11 +1073,49 @@ static int find_object(const cmd_t *c, uint32_t names_at, uint64_t a, uint64_t b
     return 1;
 }
 
+/* FLAG_RESOLVE (#1447): three more arguments after the objects.
+ *   a: the slot's RVA (bits 0-31), the pointer field it fills (32-47), the 4-byte symbol field it
+ *      reads (48-63)      b, c: the slot's first 16 bytes
+ * The slot must be the one the command's vtable holds at RESOLVE_SLOT and start with those bytes.
+ * It is called once the fields and objects are in, before the command's own check, as the game
+ * calls it on a received command after its Read slot. What it leaves in the pointer field must be
+ * a unit type (its byte at +0x10 set) whose symbol, at +8, is the one asked for:
+ * CDeployAirWingCommand's slot 8 (0x11f1370 in 1.20.2.1) looks in the country's own list and then
+ * falls back to the game's whole unit table, whose first entry answers a name it does not know. */
+enum { RESOLVE_SLOT = 8, RESOLVE_SYMBOL_AT = 8, RESOLVE_VALID_AT = 0x10 };
+static int resolve_slot(void *obj, uint32_t size, uint64_t a, uint64_t b, uint64_t s,
+                        const char **why) {
+    typedef void (*slot_t)(void *cmd);
+    const uint32_t rva = (uint32_t)a, ptr_at = (a >> 32) & 0xffff, sym_at = (a >> 48) & 0xffff;
+    if (!in_text(rva) || ptr_at < 0x28 || ptr_at + 8 > size || sym_at < 0x28 || sym_at + 4 > size) {
+        *why = "bad resolve"; return 0;
+    }
+    void *const *vt = *(void *const *const *)obj;
+    if (vt[RESOLVE_SLOT] != RVA(rva)) { *why = "the resolve slot is not the command's"; return 0; }
+    uint8_t want[16];
+    memcpy(want, &b, 8); memcpy(want + 8, &s, 8);
+    if (memcmp(RVA(rva), want, sizeof want) != 0) {
+        *why = "the resolve slot's first bytes do not match"; return 0;
+    }
+    ((slot_t)RVA(rva))(obj);
+    const uint8_t *p;
+    memcpy(&p, (const char *)obj + ptr_at, 8);
+    uint32_t got = 0, asked;
+    if (p) memcpy(&got, p + RESOLVE_SYMBOL_AT, 4);
+    memcpy(&asked, (const char *)obj + sym_at, 4);
+    if (!p || got != asked || !p[RESOLVE_VALID_AT]) {
+        *why = "the game finds no such unit type"; return 0;
+    }
+    return 1;
+}
+
 static void *build_objects(const cmd_t *c, const char **why) {
     const recipe3_t *r = &c->r;
     found_t found[3];
-    const uint32_t n = (r->argc - 1) / 3;
-    if (c->wire != 4 || r->argc < 4 || r->argc > 10 || (r->argc - 1) % 3) {
+    const uint32_t resolve = (r->flags & FLAG_RESOLVE) ? 3 : 0;
+    const uint32_t argc = r->argc >= resolve ? r->argc - resolve : 0;
+    const uint32_t n = argc ? (argc - 1) / 3 : 0;
+    if (c->wire != 4 || argc < 4 || argc > 10 || (argc - 1) % 3) {
         *why = "an object recipe has one to three objects"; return NULL;
     }
     for (uint32_t i = 0; i < r->argc; i++)
@@ -1095,6 +1136,10 @@ static void *build_objects(const cmd_t *c, const char **why) {
     }
     for (uint32_t i = 0; i < n; i++)
         memcpy((char *)obj + found[i].offset, &found[i].value, found[i].width);
+    if (resolve && !resolve_slot(obj, r->size, r->arg[argc], r->arg[argc + 1], r->arg[argc + 2], why)) {
+        (*(dtor_t **)obj)[0](obj, 1);
+        return NULL;
+    }
     return obj;
 }
 
@@ -2044,6 +2089,10 @@ static void post_command(cmd_t *c) {
         return;
     }
     void *obj;
+    if ((r->flags & FLAG_RESOLVE) && !(r->flags & FLAG_OBJECTS)) {
+        llmb_log("LLMB|v5|dll|refused|seq=%u|a resolve goes only with objects", r->seq);
+        return;
+    }
     if (r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID | FLAG_OBJECTS)) {
         const uint32_t how = r->flags & (FLAG_EVENT | FLAG_ACTION | FLAG_NAMED | FLAG_RAID
                                          | FLAG_OBJECTS | FLAG_FACTORY);
