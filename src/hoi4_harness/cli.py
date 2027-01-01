@@ -925,8 +925,10 @@ def cmd_baked(args: argparse.Namespace) -> int:
     clock = args._startup = Timeline(tag)
     clock.mark("imports")
     llm_tags = [t.strip().upper() for t in (args.llm_tags or "").split(",") if t.strip()]
-    if args.no_person:
-        person = None
+    from .team import wire as team_wire
+
+    if args.no_person or team_wire.seated(args):
+        person = None                # or the person is this country itself (--delegate)
         others = [t for t in llm_tags if t != tag]
         player = others[0] if others else "NONE"     # the tree's name and the world's "other"
     elif args.player:
@@ -1037,6 +1039,8 @@ def cmd_baked(args: argparse.Namespace) -> int:
         raise SystemExit(f"baked: the saved plan is there but unreadable, so no new plan is "
                          f"written over it: {exc}. Close what holds it and run again (--new "
                          "plans afresh on purpose).") from exc
+    if plan is None and team_wire.seated(args):
+        plan = {"rules": [], "summary": ""}      # the person plans; the models they name add rules
     if args.plan_file:
         plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     if plan is None:
@@ -1152,6 +1156,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
         except decisions.DecisionError as exc:
             say(f"decisions: {exc}; every kind stays with the game's AI")
             settings = decisions.parse("all=game_ai")
+    from .team import wire as team_wire
+
+    settings = team_wire.desk_settings(args, settings)
     decisions.save(run_dir, settings)
     say(f"decisions: {decisions.text(settings)}")
     if not args.live_channel:
@@ -1159,7 +1166,8 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
             say("decisions: the LLM's choices need the live channel (--live-channel); without it "
                 "the game's AI makes them, steered by the plan")
         return None
-    if not decisions.enabled(settings) and not decisions.load_state(run_dir).get("focus_hold_posted"):
+    if not decisions.enabled(settings) and not decisions.load_state(run_dir).get("focus_hold_posted") \
+            and not team_wire.seated(args):       # which needs the command routes made below
         return None                       # every kind is the game's: nothing here runs
     from .responder import _parse_answer, default_session_factory
 
@@ -1303,6 +1311,11 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     for line in CP.describe(profile):
         say(line)
     mods, strong = _ai_mods_report(profile, user, say)
+    from .team import wire as team_wire
+
+    installs = profile          # the copies in the mod serve every country of the session
+    if team_wire.seated(args):
+        profile = team_wire.take_seat(args, profile)
     clock = getattr(args, "_startup", None)
     if clock is None:
         from .startup_clock import Timeline
@@ -1333,7 +1346,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
             # only adds itself to the countries the files name: it never takes one out
             others = {t for t in llm_tags if t and t != tag}
             for path in baked.install_live_for(mod_dir, tag, channel, plan=plan, person=rival,
-                                               first=first, profile=profile, strong=strong,
+                                               first=first, profile=installs, strong=strong,
                                                llm=sorted({*others, tag}) if others else None):
                 say(f"wrote {path}")
             from .multi_llm import op_budget, op_sizes
@@ -1373,6 +1386,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     delivery = baked.Delivery(tag, (lambda: link.session) if link else None,
                               enabled=bool(args.live_channel), run_dir=run_dir, log=say,
                               queue=bool(args.live_channel), index=channel.index)
+    team_wire.no_steering(args, delivery)
     news = baked.GameNews(game_log, tag, person or player)
     news.read()                                   # start from now: old lines are not news
     if sight is not None:
@@ -1401,12 +1415,12 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
-    from .team import wire as team_wire
-
-    team, team_options = team_wire.setup(args, tag, say)
+    has_dll = _command_link(args, run_dir, user, say) is not None
+    team, team_options = team_wire.setup(args, tag, say, has_dll)
     if team is not None:
         say("models: " + team_wire.roles_line(team, args.plan_model, args.chat_model, overrides))
-    responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
+    responder = team_wire.responder_class(args, Responder)(
+                          tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
                           session_factory=default_session_factory(args.chat_model, args.plan_model, say,
@@ -1421,13 +1435,14 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods),
-                          command_dll=_command_link(args, run_dir, user, say) is not None,
+                          command_dll=has_dll,
                           team=team, team_options=team_options)
     responder.clock_sweep = held.sweep
     if user is not None:      # every harness save puts a person's own autosave back (#1090)
         from . import save_guard
 
-        save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None)
+        save_guard.configure(Path(user) / "save games" / "autosave.hoi4",
+                             person=person is not None or team_wire.seated(args))
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
@@ -1464,7 +1479,9 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     say(f"chat open: hoi4-harness chat-overlay, or {to} \"...\" (Ctrl+C to stop)")
     say(clock.line(cache=_cache_stats()))
     clock.save(run_dir, cache=_cache_stats())
-    with RunMark([tag], lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
+    # a country the person plays is not listed among the models' countries
+    marked = [] if team_wire.seated(args) else [tag]
+    with RunMark(marked, lambda t: ("claude-cli", args.chat_model), str(run_dir), status="planned"):
         return _run_responder(responder, Path(run_dir), say, desk=desk, link=link, tick_s=TICK_S)
 
 
@@ -1848,8 +1865,9 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
 
     gate = None
     tag = getattr(args, "tag", None)
-    countries = {t.strip().upper() for t in (getattr(args, "llm_tags", None) or "").split(",")
-                 if t.strip()} | ({str(tag).upper()} if tag else set())
+    from .team.wire import dll_countries
+
+    countries = dll_countries([*(getattr(args, "llm_tags", None) or "").split(","), str(tag or "")])
     if tag and len(countries) > 1:
         from .multi_llm import CommandGate
 
@@ -2234,8 +2252,10 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                 "trade-unproven")
         built = [k for k in built if k != "trade"]         # not a desk kind: no desk route
     if "intelligence" in built:
+        from .team.wire import seated
+
         _intelligence_route(tag, delivery, link, autosave, indexes, index,
-                            unproven["intelligence"], say)
+                            unproven["intelligence"], say, hold=not seated(args))
         built = [k for k in built if k != "intelligence"]  # not a desk kind: no desk route
     domains = [k for k in ("air", "navy") if k in built]
     if domains:
@@ -2292,7 +2312,7 @@ def _offer_only_postable(delivery, say) -> None:
 
 
 def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index, unproven: bool,
-                        say) -> None:
+                        say, hold: bool = True) -> None:
     """The intelligence screens' orders by command (#1075) and the hold on the AI's spies (#1074),
     when their layouts may be posted; otherwise the agency stays with the AI and its steers."""
     from . import espionage, live_routes, prodcmd, spycmd
@@ -2324,6 +2344,9 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
     live_routes.carry_by_command(spycmd.ORDERS)
     live_routes.open_values("run_agency", "action", route.master_orders())
     live_routes.open_values("change_operation", "change", route.change_orders())
+    if not hold:                     # a person's country: the game's AI does not run its spies
+        say(f"decisions: {', '.join(spycmd.ORDERS)} go through the intelligence screen's own commands")
+        return
     route.holder.start()
     say(f"decisions: {', '.join(spycmd.ORDERS)} go through the command route (the intelligence "
         "screen's own commands; no effect does it at a player's cost, so there is no mod route), "
@@ -2490,6 +2513,15 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"Cannot start: --team {exc}", file=sys.stderr)
         return 1
+    try:
+        delegate = team_wire.delegates(getattr(args, "delegate", None), profile, dll_on)
+        if delegate and not me:
+            raise ValueError("there is no country of yours in a game without a person")
+        if delegate and not args.live_channel:
+            raise ValueError("it needs the live channel (--live-channel)")
+    except ValueError as exc:
+        print(f"Cannot start: --delegate: {exc}", file=sys.stderr)
+        return 1
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=runs, model=args.model, instructions=told, briefs=briefs,
                                    new=args.new, spectate=args.spectate,
@@ -2509,6 +2541,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
                                    teams=teams, team_args=team_wire.passed_on(args),
+                                   delegate=delegate,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
                                    answer_ticks=args.answer_ticks,

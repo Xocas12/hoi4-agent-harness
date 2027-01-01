@@ -136,16 +136,17 @@ class Crew:
 
         return go
 
-    def attach_desk(self, desk) -> None:
+    def attach_desk(self, desk, kinds: dict[str, str] | None = None) -> None:
         """The decision desk posts by routes of its own: the gate goes before each, and it asks for
-        no choice of an area the person runs."""
+        no choice of an area the person runs. ``kinds``: who chooses each kind while its area is a
+        model's (default: as the desk is set)."""
         if desk is None:
             return
-        self.desk, self._desk_kinds = desk, dict(desk.settings)
+        self.desk, self._desk_kinds = desk, dict(desk.settings if kinds is None else kinds)
         deliver = self.r.delivery.deliver
         for kind, route in list(desk.routes.items()):
             if route != deliver and not isinstance(route, Through):
-                desk.routes[kind] = Through(self.gate, route)
+                desk.routes[kind] = Through(self.gate, route, direct=self.roster.seat == PERSON)
         self._desk_areas()
 
     def _desk_areas(self) -> None:
@@ -420,6 +421,9 @@ class Crew:
         """What of a turn's staged changes may stand. Rules are noted under their author before
         they are put in force, so a take-back meanwhile finds them."""
         changes, refused = host.changes(), list(host.refused)
+        if changes.get("say") and self.roster.seat == PERSON:
+            changes = {**changes, "say": []}
+            refused.append("say: only the person speaks for this country")
         rules, drops = [], []
         names = {turn.member, *turn.also}
         with self.state.change() as s:

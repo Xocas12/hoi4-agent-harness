@@ -8,6 +8,8 @@ lines file every party reads and writes, ``~/.hoi4-harness/chat.jsonl`` unless `
 * ``from``: ``person`` or a country tag;
 * ``to``: ``global`` (everyone reads it), ``person``, a country tag (a private direct line), or
   ``faction:<id>`` (the members of that faction when it was sent).
+* a model that runs an area of the person's own country is ``staff:<TAG>:<member>``: it writes to
+  the person and the person to it, and no country reads either (docs/team-play.md).
 
 Who reads what follows multiplayer fog (docs/chat.md): a country reads global lines, its own
 direct lines and its factions' lines; the person reads global, what is addressed to the person,
@@ -53,6 +55,8 @@ CONTEXT = 2
 CONTEXT_CHARS = 200
 #: The prefix of a faction channel: ``faction:<id>``.
 FACTION = "faction:"
+#: A person's own delegate (team/staff.py): ``staff:<TAG>:<member>``, to and from the person only.
+STAFF = "staff:"
 #: ``game_date.json`` beside the chat file: the game date the responders last read from the log.
 #: A line posted with no date (the person's, from the chat command, window or overlay) is stamped
 #: with it, so every line carries the game date at sending (#338: the person's lines had none).
@@ -190,7 +194,14 @@ def _norm(party: str) -> str:
     if low.startswith(FACTION):
         ident = party[len(FACTION):].strip()
         return FACTION + ident.lower() if ident else ""
+    if low.startswith(STAFF):
+        return staff_id(*party[len(STAFF):].split(":", 1)) if party.count(":") == 2 else ""
     return party.upper()
+
+
+def staff_id(tag: str, member: str) -> str:
+    """The party of one of the person's own models."""
+    return f"{STAFF}{tag.strip().upper()}:{member.strip().lower()}"
 
 
 def _record(r: dict) -> Message:
@@ -346,6 +357,9 @@ class ChatLog:
                 raise ValueError(f"{to}: no faction by that id in the latest world picture")
             if frm != "person" and frm not in record_members:
                 raise ValueError(f"{frm} is not a member of {to}")
+        elif to.startswith(STAFF) or frm.startswith(STAFF):
+            if not (frm == "person" or (frm.startswith(STAFF) and to == "person")):
+                raise ValueError("a person's staff writes with the person only")
         elif to not in ("global", "person") and not (len(to) == 3 and to.isalnum()):
             raise ValueError(f"{to!r} is not global, person, faction:<id> or a country tag")
         record = {"id": 0, "ts": 0.0, "date": date, "from": frm, "to": to, "text": text}

@@ -196,9 +196,10 @@ class Gate:
         return self.state.owner(areas[0]) if areas else self.state.owner("strategy")
 
     def check(self, order: dict, rule: str | None = None, turn: Turn | None = None,
-              *, dry: bool = False, priced: bool = True) -> Verdict:
+              *, dry: bool = False, priced: bool = True, direct: bool = False) -> Verdict:
         """Whether ``order`` may go out now. ``dry``: asked while a turn drafts (the ledger's
-        repeat check is left out: nothing was sent). ``priced`` False: the money is not looked at."""
+        repeat check is left out: nothing was sent). ``priced`` False: the money is not looked at.
+        ``direct``: the route does the thing itself whatever the order's kind."""
         s = self.state
         name = str(order.get("name") or "")
         args = order.get("arguments") if isinstance(order.get("arguments"), dict) else None
@@ -211,7 +212,7 @@ class Gate:
             def no(code: str, why: str, cost: dict | None = None) -> Verdict:
                 return Verdict(False, why, code, member, areas, cost or {}, objects)
 
-            if self._seat_refusal is not None:
+            if self._seat_refusal is not None and not direct:
                 why = self._seat_refusal(name, args)
                 if why:
                     return no("seat", why)
@@ -295,7 +296,8 @@ class Gate:
 
     # --- sending ---------------------------------------------------------------------------------
 
-    def send(self, order: dict, rule: str | None, go: Callable[[], object], refused: Callable):
+    def send(self, order: dict, rule: str | None, go: Callable[[], object], refused: Callable,
+             direct: bool = False):
         """Check, note, ``go()``, note the result. ``refused(text, again)`` makes the answer of an order
         that does not go out. An order sent from inside another (a route's fallback to the mod, an
         event answer's posts) is part of it."""
@@ -305,7 +307,7 @@ class Gate:
         s = self.state
         try:
             with s.lock:
-                verdict = self.check(order, rule, turn)
+                verdict = self.check(order, rule, turn, direct=direct)
                 row = None
                 if verdict.ok:
                     if verdict.cost:
@@ -531,10 +533,11 @@ def kind_areas(kind: str, args: dict | None) -> tuple[str, ...]:
 
 class Through:
     """A route that posts by itself (the decision desk's, the front desk's), with the gate before
-    it. Everything else about it is the route's own."""
+    it. Everything else about it is the route's own. ``direct``: what it posts is the screen's own
+    command, so it also works in a country the game's AI does not run."""
 
-    def __init__(self, gate: Gate, route: Callable):
-        self._gate, self._route = gate, route
+    def __init__(self, gate: Gate, route: Callable, direct: bool = False):
+        self._gate, self._route, self._direct = gate, route, direct
 
     def __getattr__(self, name: str):
         return getattr(self._route, name)
@@ -544,7 +547,7 @@ class Through:
 
         return self._gate.send(
             order, args[0] if args else kw.get("rule"), lambda: self._route(order, *args, **kw),
-            lambda text, again: Delivered("refused", False, guard=again, text=text))
+            lambda text, again: Delivered("refused", False, guard=again, text=text), self._direct)
 
 
 __all__ = ["ELSE_AREAS", "Gate", "HARNESS", "HEAD", "Through", "Turn", "Verdict", "kind_areas", "objects_of"]
