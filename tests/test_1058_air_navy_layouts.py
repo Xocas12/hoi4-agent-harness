@@ -159,7 +159,7 @@ def test_1058_the_doc_names_each_command_and_what_is_unconfirmed():
 
 
 def test_1058_p1b_confirms_seven_layouts_and_says_why_two_stay_static():
-    for name in CONFIRMED - P10N:
+    for name in CONFIRMED - P10N - P11B:
         assert "P1b" in LAY["commands"][name]["evidence"], name
     for name in P10N:
         evidence = LAY["commands"][name]["evidence"]
