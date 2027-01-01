@@ -262,15 +262,16 @@ def ctx(index, tag="GER", **kw):
 def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units(index):
     out = projects_raids.raids_view(ctx(index), None)
     assert out["command_power"] == 60.5
-    # #1265: the game's count for fission bombs; thermonuclear has none confirmed. #1332: GER's
-    # raid 500 (nuclear_strike, no nukes field yet) claims one of the 2
-    assert out["bombs"] == {"nuclear_bomb": 1, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
+    # #1265: the game's count for fission bombs. #1448: the second nukes block (amount 0) is the
+    # thermonuclear count. #1332: GER's raid 500 (nuclear_strike, no nukes field yet) claims one
+    # of the 2
+    assert out["bombs"] == {"nuclear_bomb": 1, "thermonuclear_bomb": 0}
     rows = {r["id"]: r for r in out["types_with_a_unit_of_yours"]}
     # wing 30 (80 strategic bombers) qualifies for the nuclear strike and the facility strike;
     # division 16 (four paratrooper battalions) for the mine sabotage
     assert {"nuclear_strike", "facility_strike", "mine_sabotage_raid"} <= set(rows)
     assert rows["nuclear_strike"]["bombs"] == 1 and "short_of" not in rows["nuclear_strike"]
-    assert rows["thermonuclear_strike"]["short_of"] == "a confirmed thermonuclear bomb"
+    assert rows["thermonuclear_strike"]["short_of"] == "a thermonuclear bomb"   # #1448
     assert rows["grand_raid"]["short_of"].endswith("command power")
     assert "nuclear_missile_strike" not in rows          # no missile of GER's
     assert [r["id"] for r in out["your_raids"]][:2] == [500, 501]
@@ -468,7 +469,7 @@ def test_1023_a_nuclear_strike_is_planned_launched_and_its_phase_read_back(tmp_p
     ("plan_raid", dict(type="nuclear_strike", target_province=21, air_wing=30, source="rocket_site"),
      "starts only from air_base"),
     ("plan_raid", dict(type="thermonuclear_strike", target_province=21, air_wing=30),
-     "drops a thermonuclear bomb and the harness has no confirmed count"),
+     "drops a thermonuclear bomb and you have 0 in stock"),          # #1448
     ("plan_raid", dict(type="grand_raid", target_province=21, air_wing=30),
      "takes 500 command power and you have 60.5"),
     ("plan_raid", dict(type="nuclear_strike", target_province=21, air_wing=30, division=16),
@@ -534,7 +535,7 @@ def test_1023_a_real_1942_save_reads_ger_raids_screen():
     index = baked.offline_channel(INSTALL, "GER").index
     text = RIG_SAVE.read_text(encoding="utf-8", errors="replace")
     view = projects_raids.raids(projects_raids.S.SaveScan(text), index, "GER", None)
-    assert view["bombs"]["thermonuclear_bomb"] == raid_plan.NO_CONFIRMED_COUNT     # #1265
+    assert isinstance(view["bombs"]["thermonuclear_bomb"], int)         # #1448: a count now
     assert view["command_power"] >= 0 and view["types_with_a_unit_of_yours"]
 
     w = raid_plan.world(text, "GER")
