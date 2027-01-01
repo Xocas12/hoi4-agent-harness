@@ -3535,6 +3535,62 @@
       "effect": "as read from the executable, not posted: makes, changes or ends an import of one resource from one country, as the trade screen's button does",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1244). Vtable 0x2a6c508, factory 0x16e26f0, constructor with arguments 0x16e2000 (object, &buyer, &seller, resource, amount). Validity 0x16e2d40 asks only that both countries exist and the resource is real: every other check of the trade screen (0x1d532f0: war, embargo either way, route, exports, influence, Automatic Importing; 0x1d4eb60: free civilian factories) is the window's, so the harness makes them before it posts. Execute 0x16e29f0 calls 0xd19050(exporter, importer, resource, amount): a running deal with 0 is removed, a running deal with another amount is changed and keeps its date, no deal is made new. The game's AI reviews every running import of a country no human plays (0x139ab50, from the interior minister's 0x139e690) and posts this command to cut or end one."
+    },
+    "CDeployAirWingCommand": {
+      "class": "CDeployAirWingCommand",
+      "mode": "factory",
+      "factory_rva": "0x11df0f0",
+      "ctor_rva": "0x11d46e0",
+      "size": 168,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the owner's tag index (Write 0x289a country; Read turns the tag into the index)"
+        },
+        {
+          "name": "base_type",
+          "offset": "0x30",
+          "width": 4,
+          "default": 65,
+          "note": "the base's handle type: 65 for every air base, rocket site and gun emplacement in the saves read (strategic_air id={ id type })"
+        },
+        {
+          "name": "base_id",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the base (Write 0x2fd9 transferring_to): an air base for planes, a rocket_site for missiles"
+        }
+      ],
+      "appends": [],
+      "objects": [
+        {
+          "name": "sub_unit",
+          "offset": "0xa4",
+          "kind": "symbol",
+          "symbol_rva": "0x246f60",
+          "note": "the unit type's symbol (Write 0x29d2 sub_unit writes [[+0x80]+8]; Read keeps it at +0xa4)"
+        }
+      ],
+      "resolve": {
+        "slot": 8,
+        "rva": "0x11f1370",
+        "sig": "40534883ec20488bd94883c128e80ea6",
+        "pointer_offset": "0x80",
+        "symbol_offset": "0xa4",
+        "note": "slot 8 fills +0x80 from +0xa4: the country (+0x28, 0xc0b990), its list at +0xf70 by symbol (0xd786c0), else the global unit table (0xb1ad00 on 0x33ede58), whose first entry answers an unknown name; the DLL refuses unless the symbol at [+0x80]+8 is the one asked for"
+      },
+      "effect": "deploys one wing of the unit type from the country's stock onto the base: land_air_wing_size of it (1 for nuclear_missile); the game takes AIR_DEPLOYMENT_DAYS = 2",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1447), not posted. vtable 0x2a1e1c0, Write 0x12031e0, Read 0x11fe220, check (slot 9) 0x11f5a90, execute 0x11e6960, slot 8 0x11f1370. Write tokens: country 0x289a (+0x28), transferring_to 0x2fd9 (handle +0x30), air_wings 0x2fb5 (+0x88, if set), target 0x6b (+0x90, if set), equipment 0x2f4e (+0x38, if the byte at +0x78 is set), sub_unit 0x29d2 ([[+0x80]+8], if +0x80 is set), ace 0x31e2 (+0x98, if set), reinforcement_setting 0x4bd7 (byte +0xa0), government_in_exile_tag 0x3aba (+0x2c, if above 0). The factory (0xa8 bytes) leaves +0x78 0, +0x80 null, +0x88/+0x90/+0x98 the null handle and +0xa0 1. The screen's constructor 0x11d4510 sets an equipment id (a struct with heap containers) and +0x78; the second constructor 0x11d46e0 sets no equipment and the sub-unit pointer at +0x80, the way this layout builds it. The generic post (0x2b6aa0) calls only the check (slot 9) and the sink, so +0x80 is filled by calling slot 8 (FLAG_RESOLVE). No amount field: one wing of the unit's land_air_wing_size."
     }
   },
   "ai_modules": {
