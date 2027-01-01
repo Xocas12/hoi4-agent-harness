@@ -908,8 +908,8 @@
     "CIncomingDiplomaticActionActingCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329); unproven=diplomacy. The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "proof": "live",
+   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329). The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
    "where": "person_requests.py, requestcmd.py, deskcmd.py, diplo_live.py",
    "tests": [
     "tests/test_1294_requests.py",
@@ -917,7 +917,7 @@
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request",
-   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; rig run pending"
+   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; seen live: refusing and accepting by id, and ahead; lend-lease asked for, volunteers, expeditionary forces, licence access and a peace proposal were never sent in a live run"
   },
   {
    "id": "D25",
@@ -2100,14 +2100,14 @@
     "CStartProjectCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1020_start_special_project.py"
    ],
    "key": "CStartProjectCommand",
-   "note": "owner priority 1; rig run pending"
+   "note": "owner priority 1"
   },
   {
    "id": "X2",

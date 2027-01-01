@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **159** | **57** | **3** | **36** | **62** | **1** |
 
-Of the exact rows, 41 are proven live, 14 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 43 are proven live, 12 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -160,7 +160,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D21 | Ask for or give control of a state | - | steer | offline | diplomacy_steer ask_for_state_control, give_state_control | - |
 | D22 | Raise our autonomy, reduce a subject's | `CPromoteAutonomyCommand`, `CRemoveAutonomyCommand` | steer | offline | diplomacy_steer increase_autonomy, reduce_autonomy | - |
 | D23 | Transfer spymaster or an agency head to an ally | - | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL |
-| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand` | exact | static | diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329); unproven=diplomacy. The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender | owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; rig run pending |
+| D24 | Answer a request (access, docking, air base, call to arms, faction, lend-lease, licence, peace) | `CIncomingDiplomaticActionActingCommand` | exact | live | diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329). The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender | owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; seen live: refusing and accepting by id, and ahead; lend-lease asked for, volunteers, expeditionary forces, licence access and a peace proposal were never sent in a live run |
 | D25 | Naval blockade (Battle for the Bosporus action) | - | steer | offline | naval_blockade (at launch, not live) | - |
 | D26 | Peace conference bids and turns | `CEndTurnPeaceConferenceCommand`, `CPassPeaceConferenceCommand`, `CDonePeaceConferenceCommand` | steer | live | peace_aims: the AI bids for the LLM's aims at the conference's price | - |
 | D27 | Offer or accept peace (surrender) | - | steer | offline | accept_surrender / refuse_surrender directives | - |
@@ -284,7 +284,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 
 | # | Action | Commands | Grade | Proof | Route today | Notes |
 |---|---|---|---|---|---|---|
-| X1 | Start a special project in a facility | `CStartProjectCommand` | exact | static | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers | owner priority 1; rig run pending |
+| X1 | Start a special project in a facility | `CStartProjectCommand` | exact | live | projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers | owner priority 1 |
 | X2 | Attach or remove a scientist | `CAttachScientistCommand`, `CUnattachScientistCommand` | exact | live | projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (#1292) | the lead scientist; the supporting ones of a faction have no order |
 | X3 | Stop a special project | `CStopProjectCommand` | exact | live | projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (#1292) | 10 days until the facility is free |
 | X4 | Pick a prototype reward option | `CPrototypeRewardOptionCommand` | exact | offline | prefer_prototype_option: the reward can only come with the picked option when the game rolls it | not verified in a game |

@@ -1515,8 +1515,8 @@
       ],
       "needs": "class_tests",
       "effect": "answers one diplomatic request that has arrived, as the popup's accept and decline do",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1294): factory 0x11df530 allocates 0x40; check 0x11f7910 asks for a country, a request that exists and an answer of 1 or 2; Execute 0x11e7a90 passes the request, the answer and the byte to 0x15b7470 for the country at +0x28. The popup builds it at 0x1b43a21 (the recipient from the request's action +0x1c, last byte 0); the game's AI at 0x1387f8b, where r14d is 1 on the way that logs 'Declining: ' (0x1387d92) and 2 on those that log 'IsAutoAccept: ' and 'WillAIAccept: '. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1294): factory 0x11df530 allocates 0x40; check 0x11f7910 asks for a country, a request that exists and an answer of 1 or 2; Execute 0x11e7a90 passes the request, the answer and the byte to 0x15b7470 for the country at +0x28. The popup builds it at 0x1b43a21 (the recipient from the request's action +0x1c, last byte 0); the game's AI at 0x1387f8b, where r14d is 1 on the way that logs 'Declining: ' (0x1387d92) and 2 on those that log 'IsAutoAccept: ' and 'WillAIAccept: '. (requests by id): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): GER refused ITA's request for the spy master seat by its id (65386: waiting in B0, gone in B1, the seat still GER's); SWE's LLM itself accepted HAI's docking rights (67072: in force in TR2); ITA accepted POR's offer of air bases, posted by the rig (67073: waiting in TR3, in force in R11), and HAI's military access and pact (67349, 67582: in force in R6); SWE's LLM also accepted an offer of air bases that the game's AI made for USA (67351: in force in R5); ITA's yes ahead to HAI's air base request and its no ahead to HAI's docking request were carried out the same way (TR2, B1)."
     },
     "CStartProjectCommand": {
       "mode": "factory",
@@ -1553,8 +1553,8 @@
       ],
       "needs": "class_tests",
       "effect": "starts a special project in a facility, as the projects screen's start button does",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): USA ordered sp_naval_fleet_submarine in facility 3957 while another project was still being cancelled there; the facility was free in R4 (08-08), and S4 (08-13) shows the project started there, gaining points."
     },
     "CIntelligenceAgencyCreationCommand": {
       "mode": "factory",
@@ -3619,9 +3619,9 @@
       "target_sig": "48895c2408555657",
       "tag_offset": "0x0",
       "caller": "0x1f73a50, the AI's walk over a country's facilities",
-      "status": "static",
+      "status": "confirmed",
       "effect": "holds the start of special projects by one country's AI; the walk goes on, so prototype rewards are still picked (0x1f73abf)",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched. (projects): rig run 2027-01-01 (PR3B): facility 3957 stood free from 08-08 (R4) to 08-12 (R8a) and the AI started nothing there before the start that USA had ordered."
     }
   },
   "queries": {
@@ -3692,9 +3692,9 @@
       "action_to": "0x1c",
       "action_kind": "0x8",
       "action_answer": "0x68",
-      "status": "static",
+      "status": "confirmed",
       "effect": "the game's AI does not answer a person's requests to a country the LLM plays until the LLM has, or lets the request go",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1294). CAIForeignMinister's hourly update (0x13884b0 -> 0x1387a20) walks the country's requests, takes those that need an answer (action slot +0xd0) and have none (action +0x68 is 0), builds the acting command and posts it through 0x2b6be0 at 0x1387f97; the result is not used, so a request whose answer is refused is walked again the next hour. The request keeps its action at +0x18 (0x1b43a50); the action its kind at +8, the sender's tag index at +0x14 and the recipient's at +0x1c (the popup reads it there, 0x1b43a1a)."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1294). CAIForeignMinister's hourly update (0x13884b0 -> 0x1387a20) walks the country's requests, takes those that need an answer (action slot +0xd0) and have none (action +0x68 is 0), builds the acting command and posts it through 0x2b6be0 at 0x1387f97; the result is not used, so a request whose answer is refused is walked again the next hour. The request keeps its action at +0x18 (0x1b43a50); the action its kind at +8, the sender's tag index at +0x14 and the recipient's at +0x1c (the popup reads it there, 0x1b43a1a). (requests by id): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): with the list in force the requests to ITA, SWE and GER waited for their answer and the game's AI gave none (65386 in B0, 67073 from 1942-08-03 to 08-06, 67349 in R7)."
     },
     "status": "static",
     "post_site_rva": "0x2b6cd1",
