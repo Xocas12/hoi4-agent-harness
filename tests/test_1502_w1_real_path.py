@@ -170,5 +170,5 @@ def test_1502_w1_a_save_older_than_the_last_one_read_says_nothing(spr):
 def test_1502_w1_the_replay_path_is_not_the_trees(spr):
     # the tree's pairs say nothing of raids on a country whose responder reads them itself
     ctx = [SimpleNamespace(tag="SPR", save_text=_save(d, rows), index=INDEX) for _n, d, rows in W1]
-    said = [a.kind for x, y in zip(ctx, ctx[1:]) for a in R.detect_raids(x, y)]
+    said = [a.kind for x, y in zip(ctx, ctx[1:], strict=False) for a in R.detect_raids(x, y)]
     assert "raid_detected" not in said and "got_raided" not in said
