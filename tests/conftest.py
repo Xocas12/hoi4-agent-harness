@@ -107,12 +107,13 @@ GENCACHE = __import__("os").environ["HOI4_GENCACHE_DIR"]
 
 #: What ``cli._command_routes`` registers for the process: module, then its dicts and sets.
 _COMMAND_REGISTRIES = {
-    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS"),
+    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS", "RAID_WARNS", "RAID_SWEEPS"),
     "live_routes": ("_COMMAND", "_REPLACED"),
     "send_request": ("ROUTED",),
     "person_requests": ("ROUTED", "PERSON"),
     "projectcmd": ("ROUTES",),
-    "projects_raids": ("ROUTED", "ODDS", "REACH"),
+    # HELD: a lease test's raid AI hold told test_1023's raids view the AI was held (#1502)
+    "projects_raids": ("ROUTED", "ODDS", "REACH", "HELD", "SAVE_FED"),
     "linecmd": ("ROUTES",),
     "templatecmd": ("ROUTES",),
     "tradecmd": ("ROUTES",),
@@ -190,6 +191,16 @@ def _a_no_thread_left_running(request):
     why = complaint(request.node.nodeid, threads_left(before))
     if why:
         pytest.fail(why, pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _save_guard_late_watchers():
+    """A late harness save is watched on a thread until it is settled (#1467), up to LATE_S: it
+    ends with the test, as it ends with the process (the start after settles what is held)."""
+    yield
+    from hoi4_harness import save_guard
+
+    save_guard.stop_late()
 
 
 @pytest.fixture(autouse=True)

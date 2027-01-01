@@ -6,6 +6,7 @@ game."""
 
 from __future__ import annotations
 
+import copy
 import os
 import struct
 import subprocess
@@ -30,11 +31,15 @@ OUT = ("LLMB|v5|dll|ack|seq=1|ctor=0x0|posted=0|guard=0|reach=1|plan=21|source=0
 IN = OUT.replace("verdict=range", "verdict=in").replace("range=120000000", "range=200000000")
 
 
-def test_1256_the_query_is_static_read_only_and_names_the_games_functions():
+def test_1256_the_query_is_confirmed_read_only_and_names_the_games_functions():
     q = cmdchannel.load_layouts()["queries"]["raid_reach"]
-    assert q["status"] == "static" and q["pathfinder_sources"] == ["naval_base", "building"]
+    # #1469: confirmed from EDIT-B4, whose 24 reach answers were read, none refused
+    assert q["status"] == "confirmed" and q["pathfinder_sources"] == ["naval_base", "building"]
+    assert "EDIT-B4" in q["evidence"]
+    static = copy.deepcopy(cmdchannel.load_layouts())
+    static["queries"]["raid_reach"]["status"] = "static"
     with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.raid_reach(491)
+        cmdchannel.raid_reach(491, layouts=static)
     r = cmdchannel.raid_reach(491, allow_static=True)
     assert r.flags == cmdchannel.FLAG_REACH and r.wire == 4 and r.ctor_rva == 0
     assert r.args == (491, 84, 0x580E30 | 0x228E830 << 32, 0x1635450 | 0x150A2D0 << 32, 0xC0B990,

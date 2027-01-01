@@ -34,6 +34,13 @@ def _save(date: str, raids: dict[str, list[str]]) -> str:
             "countries={\n\tENG={\n\t\tstability=0.5\n\t}\n}\n")
 
 
+@pytest.fixture(autouse=True)
+def _fresh():
+    projects_raids.forget_raids()
+    yield
+    projects_raids.forget_raids()
+
+
 def _ctx(text: str, tag: str = "ENG"):
     return SimpleNamespace(tag=tag, save_text=text)
 
@@ -68,8 +75,10 @@ def test_855_new_raids_against_us_and_ours_ended_wake_with_what_a_player_is_show
                        "province 13070, ending in limited success (raids view)"),
         ("raid_completed", "your facility_strike raid on naval_facility at province 13070 ended in "
                            "failure (raids view)"),
-        ("raid_detected", "incoming raid detected: GER is preparing a facility_strike raid on "
-                          "naval_facility at province 13070 (raids view)"),
+        ("raid_detected", "incoming raid detected: GER's facility_strike raid 2 on naval_facility "
+                          "at province 13070 is being prepared. Anti-air in the target's state and "
+                          "fighters on interception or air superiority over its region raise the "
+                          "chance to repel it (raids view)"),
     ]
     texts = " | ".join(a.text for a in got)
     assert "SOV" not in texts and "ROM" not in texts            # another country's raid

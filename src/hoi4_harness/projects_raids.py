@@ -600,7 +600,27 @@ def _instance(raid: dict) -> dict:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
         out["ended"] = raid.get("end_date")
+    if raid.get("phase") != "ENDED":
+        out["auto_launch"] = auto_launch_text(raid)
     return out
+
+
+def auto_launch(raid: dict) -> tuple[bool, int | None]:
+    """#1469: (on, threshold %) of a raid's auto-launch from its save block. The toggle is the
+    save's ``auto_launch`` (written only when on); ``auto_launch_option`` alone is a threshold
+    with the toggle off, which is how EDIT-B3's 557 and 559 sat prepared for 17 days."""
+    on = str(raid.get("auto_launch") or "").strip('"').lower() in ("yes", "1", "true")
+    return on, raid_plan.auto_threshold(raid.get("auto_launch_option"))
+
+
+def auto_launch_text(raid: dict) -> str:
+    on, pct = auto_launch(raid)
+    if not on:
+        return ("off: it launches only by launch_raid (set_raid_auto_launch turns it on, with the "
+                "success chance to wait for)")
+    return (f"on: the game launches it by itself once prepared, when its success chance is above "
+            f"{pct if pct is not None else '?'}% and the type's launchable holds (most often a war "
+            "with the target's holder)")
 
 
 def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
@@ -733,8 +753,16 @@ def raids(scan: S.SaveScan, index, me: str, ident: str | None) -> dict:
     _add_odds(me, mine)
     _add_reach(me, mine)
     screen = _screen(scan, index, me, types)
+    live_on_us = _live_victims(scan, index, me) if index is not None else {}
+
+    def _on_us(r: dict) -> bool:
+        rid = r.get("id")
+        rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        return str(r.get("victim_country") or live_on_us.get(rid, "")) == me
+
+    # #1502: a live raid names no victim in the save; its target's holder is read instead
     against = [{"by": tag, **_instance(r)} for tag, r in found
-               if tag != me and str(r.get("victim_country")) == me and r.get("detected") == "yes"]
+               if tag != me and _on_us(r) and r.get("detected") == "yes"]
     rows = [_raid_row(index, i, d) for i, d in sorted(types.items()) if _for_me(d, me)]
     names = S.loc(index, {f"raid_type_{r['id']}" for r in rows}) if index else {}
     for row in rows:
@@ -973,29 +1001,97 @@ def _text_key(text: str) -> tuple:
     return (len(text), hash(text[:4096]), hash(text[-4096:]))
 
 
-def raid_snapshot(text: str, me: str) -> dict:
+def raid_snapshot(text: str, me: str, index=None) -> dict:
     """``{raid id: {by, victim, type, phase, outcome, detected, target}}`` for the raids on us and
-    ours, from the save's ``raids`` block."""
-    key = (_text_key(text), me)
+    ours, from the save's ``raids`` block. #1502: the save names a raid's victim only once it has
+    ended; with ``index``, a live raid of another country is ours when its target is ours now
+    (raid_plan.victim_of, the game's own reading: the province's controller, else the state's)."""
+    key = (_text_key(text), me, index is not None)
     if key in _RAID_SNAPS:
         return _RAID_SNAPS[key]
     out = {}
-    for tag, raid in _instances(S.SaveScan(text)):
-        victim = str(raid.get("victim_country") or "")
-        if me not in (tag, victim):
-            continue
+    scan = S.SaveScan(text)
+    live_on_us = _live_victims(scan, index, me) if index is not None else {}
+    global TOP_RAID_ID
+    for tag, raid in _instances(scan):
         rid = raid.get("id")
         rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        if rid.isdigit() and int(rid) > TOP_RAID_ID:
+            TOP_RAID_ID = int(rid)      # #1502: where the DLL's daily read looks (not shown)
+        victim = str(raid.get("victim_country") or "") or (live_on_us.get(rid, "") if tag != me else "")
+        if me not in (tag, victim):
+            continue
         if not rid:
             continue
         row = _instance(raid)
+        on, pct = auto_launch(raid)
         out[rid] = {"by": tag, "victim": victim, "type": str(row.get("type") or "?"),
                     "phase": str(row.get("phase") or ""), "outcome": str(row.get("outcome") or ""),
-                    "detected": raid.get("detected") == "yes", "target": row["target"]}
+                    "detected": raid.get("detected") == "yes", "target": row["target"],
+                    "auto_on": on, "auto_pct": pct,
+                    "days_launchable": int(S.num(raid.get("nr_days_launchable") or 0)),
+                    "bombs": row.get("bombs_on_raid", 0), "ended": str(row.get("ended") or "")}
     if len(_RAID_SNAPS) >= 4:
         _RAID_SNAPS.clear()
     _RAID_SNAPS[key] = out
     return out
+
+
+def _live_victims(scan: S.SaveScan, index, me: str) -> dict[str, str]:
+    """#1502: ``{raid id: victim}`` for the live raids of other countries whose save record names
+    no victim yet, read from who holds each one's target now, as the game's own 0x10728a0 does:
+    the province's controller, else its state's controller or owner. W1: read only for those
+    targets (a whole raids-screen parse of a 1945 save took 16 s a save)."""
+    if "raid_instance" not in scan.text:
+        return {}
+    text, out = scan.text, {}
+    for tag, raid in _instances(scan):
+        if tag == me or raid.get("victim_country") or raid.get("phase") == "ENDED":
+            continue
+        rid = raid.get("id")
+        rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        target = raid.get("target") if isinstance(raid.get("target"), dict) else {}
+        building = target.get("building") if isinstance(target.get("building"), dict) else {}
+        try:
+            v = _holder(text, int(S.num(building.get("location") or target.get("province") or 0)),
+                        int(S.num(target.get("state") or 0)), index)
+        except Exception:  # noqa: BLE001 - an unknown victim is simply not ours
+            v = ""
+        if rid and v:
+            out[rid] = v
+    return out
+
+
+_ENTRY = re.compile(r"\n\t\d+=\{")
+
+
+def _entry_field(text: str, block: str, ident: int, key: str) -> str:
+    """``key`` ("controller", "owner") of entry ``ident`` in the top-level ``block`` of a save."""
+    at = text.find(f"\n{block}={{")
+    if at < 0:
+        return ""
+    nxt = re.compile(r"\n[a-z_]+=").search(text, at + len(block) + 3)
+    end = nxt.start() if nxt else len(text)
+    i = text.find(f"\n\t{ident}={{", at, end)
+    if i < 0:
+        return ""
+    stop = _ENTRY.search(text, i + 2, end)
+    found = re.compile(rf'\n\t\t{key}="(\w+)"').search(text, i, stop.start() if stop else end)
+    return found.group(1) if found else ""
+
+
+def _holder(text: str, province: int, state: int, index) -> str:
+    """Who holds a raid's target: the province's controller where the save names one (an occupied
+    province), else the state's controller, else its owner (raid_plan.victim_of's reading)."""
+    if province:
+        held = _entry_field(text, "provinces", province, "controller")
+        if held:
+            return held
+        state = raid_plan.province_state(index).get(province) or state
+    if not state:
+        return ""
+    return (_entry_field(text, "states", state, "controller")
+            or _entry_field(text, "states", state, "owner"))
 
 
 def _carried_out(row: dict) -> bool:
@@ -1006,39 +1102,167 @@ def _outcome(row: dict) -> str:
     return row["outcome"].lower().replace("_", " ")
 
 
-def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
-    """What changed between two raid snapshots that the alert strip would show."""
+#: #1470: (country, raid id) -> our raid as last seen not ended (its row, and who held its target
+#: then when known). The detector compares only the saves it reads; a save read only to build a
+#: watch is skipped, so the save showing a raid cancelled can be the "before" of the next
+#: comparison. This remembers the raid alive so its cancellation is still said, once.
+_LIVE_SEEN: dict[tuple[str, str], dict] = {}
+#: #1483: (country, raid id) of our raids seen still preparing and not yet reported ready, and of
+#: those reported waiting, so each is said once however the compared saves fall
+_SEEN_PREPARING: set[tuple[str, str]] = set()
+_WAITING_SAID: set[tuple[str, str]] = set()
+
+
+def _remember_live(rows: dict, me: str, holders: dict | None) -> None:
+    for rid, row in rows.items():
+        if row["by"] == me and row["phase"] != "ENDED":
+            if row["phase"] != "PREPARED":
+                _SEEN_PREPARING.add((me, rid))
+            seen = _LIVE_SEEN.get((me, rid), {})
+            holder = (holders or {}).get(rid) or seen.get("holder", "")
+            bombs = row.get("bombs") or seen.get("bombs", 0)
+            _LIVE_SEEN[(me, rid)] = {**row, "holder": holder, "bombs": bombs}
+
+
+def _cancel_text(rid: str, row: dict, seen: dict) -> str:
+    """#1431/#1470: the game's "Raid Canceled" message, with the likely reason and the bomb."""
+    now = row["victim"]
+    then = seen.get("holder", "")
+    if now and then and now != then:
+        why = (f"the game cancelled it because its target passed from {then} to {now} "
+               "(a raid ends when its target changes hands)")
+    elif now:
+        why = (f"if you did not cancel it, the game did: its target is now held by {now}; a raid is "
+               "cancelled when its target changes hands or its unit or source no longer qualifies")
+    else:
+        why = ("if you did not cancel it, the game did, because its target, unit or source no "
+               "longer qualifies")
+    when = f" on {row['ended']}" if row.get("ended") else ""
+    text = f"raid canceled: your {row['type']} raid {rid} on {row['target']} was canceled{when}; {why}"
+    bombs = seen.get("bombs", 0) or 0
+    if bombs and not row.get("bombs"):
+        kind = "thermonuclear" if "thermonuclear" in row["type"] else "nuclear"
+        text += (f". The {bombs} {kind} bomb{'s' if bombs > 1 else ''} it carried "
+                 f"{'are' if bombs > 1 else 'is'} back in your stock")
+    return text + " (raids view)"
+
+
+def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dict | None = None,
+                *, incoming: bool = True, own: bool = True, baseline: bool = True) -> list:
+    """What changed between two raid snapshots that the alert strip would show. ``holders``: who
+    holds the target of each of our live raids in ``after`` (#1470), when known. ``incoming``:
+    the raids on us (raid_detected, got_raided); ``own``: ours. #1502 W1: the raids on us are the
+    responder's own save read's (feed_save), not the tree build's, whose pairs may never move."""
     out = []
+    if own:
+        _remember_live(before, me, None)
+    if incoming:
+        _INCOMING_LIVE.update((me, rid) for rid, row in before.items()
+                              if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
+    if incoming and baseline and me not in _BASELINED:
+        # the tree's first comparison: what the save before already showed detected is old news
+        # (feed_save says it instead: its first save is news to the LLM of this session)
+        _BASELINED.add(me)
+        DETECT_SAID.update((me, rid) for rid, row in before.items()
+                           if row["victim"] == me and row["by"] != me and row["detected"]
+                           and row["phase"] != "ENDED")
     for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
         was = before.get(rid)
-        what = f"a {row['type']} raid on {row['target']}"
         if row["victim"] == me and row["by"] != me:
-            if row["detected"] and row["phase"] != "ENDED" and not (was and was["detected"]):
-                out.append(Alert("raid_detected", 2, me,
-                                 f"incoming raid detected: {row['by']} is preparing {what} "
-                                 "(raids view)", date, f"{me}:raid_detected:{rid}"))
-            if _carried_out(row) and not (was and was["phase"] == "ENDED"):
+            if not incoming:
+                continue
+            # #1502: said once per raid, whichever save (or the DLL's daily read) first shows it
+            # detected, so a skipped save does not lose it and a later one does not repeat it
+            if row["detected"] and row["phase"] != "ENDED" and (me, rid) not in DETECT_SAID:
+                DETECT_SAID.add((me, rid))
+                out.append(incoming_alert(me, rid, row["by"], row["type"], row["target"],
+                                          row["phase"], date))
+            if _carried_out(row) and (not (was and was["phase"] == "ENDED")
+                                      or (me, rid) in _INCOMING_LIVE):
+                _INCOMING_LIVE.discard((me, rid))
                 who = f"{row['by']}'s " if row["detected"] else "an enemy "
                 out.append(Alert("got_raided", 2, me,
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
                                  f"ending in {_outcome(row)} (raids view)", date,
                                  f"{me}:got_raided:{rid}"))
-        elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
-            out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
-                             f"{me}:raid_ready:{rid}"))
+        elif not own:
+            continue
+        elif row["by"] == me and row["phase"] == "PREPARED":
+            # #1483: also when the save that first showed it prepared was not compared: it was seen
+            # preparing in a save read before, and not reported ready since
+            if not (was and was["phase"] == "PREPARED") or (me, rid) in _SEEN_PREPARING:
+                _SEEN_PREPARING.discard((me, rid))
+                out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
+                                 f"{me}:raid_ready:{rid}"))
+            # #1483: not displaced by the ready alert, and not tied to the previous save's count
+            if row.get("days_launchable", 0) >= WAITING_DAYS and (me, rid) not in _WAITING_SAID:
+                _WAITING_SAID.add((me, rid))
+                out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
+                                 f"{me}:raid_waiting:{rid}"))
         elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
-              and was is not None and was["phase"] != "ENDED"):
-            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
-            out.append(Alert("raid_canceled", 2, me,
-                             f"raid canceled: your {row['type']} raid {rid} on {row['target']} was "
-                             "canceled; if you did not cancel it, the game did, because its "
-                             "target, unit or source no longer qualifies (raids view)", date,
+              and ((was is not None and was["phase"] != "ENDED") or (me, rid) in _LIVE_SEEN)):
+            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml); #1470: also
+            # when the save that first showed it ended was one the detector did not compare
+            seen = _LIVE_SEEN.pop((me, rid), None) or (was or {})
+            out.append(Alert("raid_canceled", 2, me, _cancel_text(rid, row, seen), date,
                              f"{me}:raid_canceled:{rid}"))
-        elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
+        elif row["by"] == me and _carried_out(row) and (
+                not (was and was["phase"] == "ENDED") or (me, rid) in _LIVE_SEEN):
+            # #1483: also when the save that first showed it ended was not compared
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
                              "(raids view)", date, f"{me}:raid_completed:{rid}"))
+        if row["by"] == me and row["phase"] == "ENDED":
+            _LIVE_SEEN.pop((me, rid), None)
+            _SEEN_PREPARING.discard((me, rid))
+            _WAITING_SAID.discard((me, rid))
+    if own:
+        _remember_live(after, me, holders)
+    if incoming:
+        _INCOMING_LIVE.update((me, rid) for rid, row in after.items()
+                              if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
     return out
+
+
+#: #1502: the highest raid id in a save read so far: the daily DLL read looks below and just
+#: above it (the game numbers raids in one sequence). The harness's own, never shown to the LLM.
+TOP_RAID_ID = 0
+#: #1502: (country, raid id) of raids on us already reported detected, by a save or the DLL's read
+DETECT_SAID: set[tuple[str, str]] = set()
+#: #1502 W1b: (country, raid id) of launched raids on us the DLL's daily read has said ended (the
+#: result is the save's got_raided, which still follows)
+ENDED_SAID: set[tuple[str, str]] = set()
+#: #1502: (country, raid id) of raids on us seen live in a save read before; its hit is still news
+#: when the save that first showed it ended was not compared
+_INCOMING_LIVE: set[tuple[str, str]] = set()
+#: #1502 W1: per country, the last save the responder's own raid read compared:
+#: (its date and hour, its raid snapshot). Older saves (a reload, the start save) are not compared.
+_FED: dict[str, tuple[tuple, dict]] = {}
+#: #1502: the countries whose first tree comparison has been made (its "before" is the baseline)
+_BASELINED: set[str] = set()
+#: #1502 W1: the countries whose responder reads the raids on them from each save itself
+#: (deskcmd.RaidRoute.warn); for the others the tree's pairs say them, as before
+SAVE_FED: set[str] = set()
+
+
+def forget_raids() -> None:
+    """What the raid alerts remember, cleared (a new game; tests)."""
+    for held in (DETECT_SAID, ENDED_SAID, _INCOMING_LIVE, _FED, _BASELINED, _PAIRS, _LIVE_SEEN,
+                 _SEEN_PREPARING, _WAITING_SAID, _RAID_SNAPS, _STUCK_SAID):
+        held.clear()
+
+
+def incoming_alert(me: str, rid: str, by: str, rtype: str, target: str, phase: str,
+                   date: str) -> Alert:
+    """#1502: the game's "Incoming Raids Detected" alert: who, which raid, on what. A nuclear one is
+    urgent; every one wakes the LLM, which can answer it before the raid is launched."""
+    nuclear = "nuclear" in rtype
+    when = {"PREPARED": "is ready to launch", "IN_PROGRESS": "has been launched"}.get(
+        phase, "is being prepared")
+    text = (f"incoming raid detected: {by}'s {rtype} raid {rid} on {target} {when}. Anti-air in "
+            "the target's state and fighters on interception or air superiority over its region "
+            "raise the chance to repel it (raids view)")
+    return Alert("raid_detected", 3 if nuclear else 2, me, text, date, f"{me}:raid_detected:{rid}")
 
 
 def _days_later(date: str, days: int) -> str:
@@ -1057,12 +1281,32 @@ def _days_later(date: str, days: int) -> str:
     return f"{y}.{m}.{d}"
 
 
+#: #1469: a raid of ours prepared this many days without launching is reported, with the reason
+WAITING_DAYS = 7
+
+
+def _auto_words(row: dict) -> str:
+    if not row.get("auto_on"):
+        return "its auto-launch is off, so it goes only by launch_raid"
+    pct = row.get("auto_pct")
+    return (f"its auto-launch is on and waits for a success chance above "
+            f"{pct if pct is not None else '?'}% (the raids view shows its odds)")
+
+
+def _waiting_text(rid: str, row: dict) -> str:
+    """#1469: a raid of ours prepared for a week or more that has not gone, and why."""
+    return (f"your {row['type']} raid {rid} on {row['target']} has been prepared for "
+            f"{row.get('days_launchable')} days and has not launched: {_auto_words(row)}; "
+            "launching also needs the type's launchable (most often a war with "
+            f"{row['victim'] or 'the target'}). launch_raid raid={rid} launches it now")
+
+
 def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
     """#1120: our raid is prepared. Nothing launches it while the raid AI is held; say until when
-    it waits."""
+    it waits. #1469: and whether its auto-launch will launch it."""
     text = (f"your {row['type']} raid {rid} on {row['target']} is prepared: launch_raid raid={rid} "
             "launches it (launching needs what the type's launchable asks, most often a war with "
-            f"{row['victim'] or 'the target'})")
+            f"{row['victim'] or 'the target'}); {_auto_words(row)}")
     if me in HELD:
         later = _days_later(date, CANCEL_AFTER_DAYS_LAUNCHABLE)
         return (text + ". The game's raid AI is held for you, so no one launches it for you and it "
@@ -1087,8 +1331,73 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
-    out = raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, date)
-    return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    # #1483: the same pair can be compared twice (the watch's build and the next log pass's);
+    # what is said once (waiting, stuck, a missed end) goes to the first, whose alerts may be
+    # dropped. The same pair gives the same alerts. The key keeps no text alive (#1418).
+    pair = (me, save_date(old), len(old), hash(old), date, len(new), hash(new))
+    if pair in _PAIRS:
+        return list(_PAIRS[pair])
+    index = getattr(ctx, "index", None)
+    before = raid_snapshot(old, me, index)  # first: the new one's entry may clear the cache (#1418)
+    after = raid_snapshot(new, me, index)
+    # #1502 W1: with a raid route, the raids on us are the responder's own save read's (feed_save),
+    # so they are told even when the tree's pairs never move; here only our own raids
+    out = raid_alerts(before, after, me, date,
+                      _holders(new, getattr(ctx, "index", None), me, after),
+                      incoming=me not in SAVE_FED)
+    out += stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    if len(_PAIRS) >= 8:
+        _PAIRS.pop(next(iter(_PAIRS)))
+    _PAIRS[pair] = tuple(out)
+    return out
+
+
+#: #1483: the alerts of the last pairs of saves compared, by (country, old save, new save)
+_PAIRS: dict[tuple, tuple] = {}
+
+
+def save_stamp(text: str) -> tuple:
+    """A save's date and hour as numbers, ``()`` when its header has none."""
+    found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
+    try:
+        return tuple(int(x) for x in found.group(1).split(".")) if found else ()
+    except ValueError:
+        return ()
+
+
+def feed_save(text: str, me: str, index=None) -> list:
+    """#1502 W1: the raids on us (raid_detected, got_raided) from a save the responder read itself,
+    compared with the last one it fed, not with the tree's previous build (in W1 SPR's builds read
+    one save for three game weeks, so nothing was said). A save no later than the last fed is not
+    compared. The first one fed says every live raid on us it shows detected: the LLM has not
+    heard of it in this session."""
+    me = me.upper()
+    stamp = save_stamp(text or "")
+    if not stamp:
+        return []
+    last = _FED.get(me)
+    if last is not None and stamp <= last[0]:
+        return []
+    after = raid_snapshot(text, me, index)
+    before = last[1] if last is not None else after
+    _FED[me] = (stamp, after)
+    return raid_alerts(before, after, me, save_date(text), incoming=True, own=False, baseline=False)
+
+
+def _holders(text: str, index, me: str, rows: dict) -> dict:
+    """#1470: who holds the target of each of our live raids (the save names a raid's victim only
+    once it ends), so a cancellation can say the target changed hands. Read only while one is live."""
+    if index is None or not any(r["by"] == me and r["phase"] != "ENDED" for r in rows.values()):
+        return {}
+    try:
+        from .armies_view import _scan_of_text  # the scan the other detectors share (#1418)
+        w = _world(_scan_of_text(text), me)
+        if w is None:
+            return {}
+        return {str(r.id): h for r in w.raids
+                if r.tag == me and str(r.id) in rows and (h := raid_plan.victim_of(r, w, index))}
+    except Exception:  # noqa: BLE001 - the alert stands without the holder
+        return {}
 
 
 #: #1322: raids already reported stuck, so the alert is said once
@@ -1477,10 +1786,15 @@ def set_raid_risk(args: dict, tag: str, index) -> list[str]:
 @hooks.order("set_raid_auto_launch",
              "Turn auto-launch on or off for a raid of yours that is assembling, preparing or "
              "prepared, as the raids screen's toggle does, through its own command (DLL). With it "
-             "on, the game launches the raid by itself once it is prepared.",
+             "on, the game launches the raid by itself once it is prepared and its success chance "
+             "is above min_success (0, 20, 40, 60 or 80; default 40).",
              {"type": "object", "properties": {
                  **_RAID_ARG,
-                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."}},
+                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."},
+                 "min_success": {"type": "integer", "enum": [0, 20, 40, 60, 80],
+                                 "description": "With auto_launch true: the success chance the "
+                                                "game waits for before it launches, as the screen's "
+                                                "list offers (default 40)."}},
               "required": ["raid", "auto_launch"]})
 def set_raid_auto_launch(args: dict, tag: str, index) -> list[str]:
     _routed("set_raid_auto_launch", tag)

@@ -1136,9 +1136,35 @@
           "note": "r8d -> +0x30"
         }
       ],
-      "effect": "sets whether a raid launches by itself when ready",
-      "status": "static",
-      "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022)"
+      "effect": "sets a raid's auto-launch threshold (the save's auto_launch_option: 0 VERY_LOW, 1 LOW, 2 MEDIUM, 3 HIGH, 4 VERY_HIGH; the screen reads it as a success chance of option x 20%, 0x1076bb0 called from 0x1bc7e98). It does not turn auto-launch on: CSetRaidAutoComplete does (#1469)",
+      "status": "confirmed",
+      "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022) Rig run 2027-01-01 (EDIT-B3, tree aa6781a2): posted for 557 and 558, the saves wrote auto_launch_option=\"LOW\". EDIT-B4 (tree d0111a4a, #1469): posted MEDIUM for 557 and VERY_HIGH for 558, as written in the saves; both went by themselves once auto-launch was on (CSetRaidAutoComplete). A raid waiting on its threshold is not seen: the missiles' odds (about 99%) were above every threshold."
+    },
+    "CSetRaidAutoComplete": {
+      "class": "NRaids::NNet::CSetRaidAutoComplete",
+      "ctor_rva": "0x1bccea0",
+      "size": 56,
+      "posted_by": [],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        },
+        {
+          "name": "auto_complete",
+          "kind": "imm",
+          "note": "r8b -> +0x30 (a byte: 1 on, 0 off)"
+        }
+      ],
+      "effect": "turns a raid's auto-launch on or off, the raids screen's auto_complete toggle; the game then launches a prepared raid whose success chance is above the auto_launch_option threshold (#1469)",
+      "status": "confirmed",
+      "evidence": "RTTI NRaids::NNet::CSetRaidAutoComplete, vtable 0x2ac6d40, builders 0x1bccea0 and 0x1bcd7e0 (operator new 0x38). ctor 0x1bccea0: [rdx+8] -> +0x28, movzx r8b -> +0x30. The raids screen shows tooltip_raid_auto_launch_disabled while the raid's byte +0x30 is 0 (0x1bc7c5b). EDIT-B3: raids 557 and 559 had only the option set (auto_launch_option=LOW) and sat prepared 17 days. Not posted yet Rig run 2027-01-01 (EDIT-B4, hoi4.exe 1.20.2.1, tree d0111a4a, #1469): posted with 1 for raids 557 and 558 (the DLL log has three posts at 0x1bccea0, no launch command of ours). The saves show auto_launch=yes on both, and both went by themselves while the raid AI hold was live (no lapse logged before either): 557 ended 1945-07-24, 558 on 07-28. Only \"on\" is proven: \"off\" (posted with 0 for 559) left 559 waiting 29 days, and the game's AI launched it during the hold's one lapse; \"off\" holding a raid needs the hold of #1465 (B5)."
     },
     "CAttachScientistCommand": {
       "mode": "factory",
@@ -3587,10 +3613,13 @@
         "note": "slot 8 fills +0x80 from +0xa4: the country (+0x28, 0xc0b990), its list at +0xf70 by symbol (0xd786c0), else the global unit table (0xb1ad00 on 0x33ede58), whose first entry answers an unknown name; the DLL refuses unless the symbol at [+0x80]+8 is the one asked for"
       },
       "effect": "deploys one wing of the unit type from the country's stock onto the base: land_air_wing_size of it (1 for nuclear_missile); the game takes AIR_DEPLOYMENT_DAYS = 2",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Read from hoi4.exe 1.20.2.1 (#1447), not posted. vtable 0x2a1e1c0, Write 0x12031e0, Read 0x11fe220, check (slot 9) 0x11f5a90, execute 0x11e6960, slot 8 0x11f1370. Write tokens: country 0x289a (+0x28), transferring_to 0x2fd9 (handle +0x30), air_wings 0x2fb5 (+0x88, if set), target 0x6b (+0x90, if set), equipment 0x2f4e (+0x38, if the byte at +0x78 is set), sub_unit 0x29d2 ([[+0x80]+8], if +0x80 is set), ace 0x31e2 (+0x98, if set), reinforcement_setting 0x4bd7 (byte +0xa0), government_in_exile_tag 0x3aba (+0x2c, if above 0). The factory (0xa8 bytes) leaves +0x78 0, +0x80 null, +0x88/+0x90/+0x98 the null handle and +0xa0 1. The screen's constructor 0x11d4510 sets an equipment id (a struct with heap containers) and +0x78; the second constructor 0x11d46e0 sets no equipment and the sub-unit pointer at +0x80, the way this layout builds it. The generic post (0x2b6aa0) calls only the check (slot 9) and the sink, so +0x80 is filled by calling slot 8 (FLAG_RESOLVE). No amount field: one wing of the unit's land_air_wing_size."
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1447), not posted. vtable 0x2a1e1c0, Write 0x12031e0, Read 0x11fe220, check (slot 9) 0x11f5a90, execute 0x11e6960, slot 8 0x11f1370. Write tokens: country 0x289a (+0x28), transferring_to 0x2fd9 (handle +0x30), air_wings 0x2fb5 (+0x88, if set), target 0x6b (+0x90, if set), equipment 0x2f4e (+0x38, if the byte at +0x78 is set), sub_unit 0x29d2 ([[+0x80]+8], if +0x80 is set), ace 0x31e2 (+0x98, if set), reinforcement_setting 0x4bd7 (byte +0xa0), government_in_exile_tag 0x3aba (+0x2c, if above 0). The factory (0xa8 bytes) leaves +0x78 0, +0x80 null, +0x88/+0x90/+0x98 the null handle and +0xa0 1. The screen's constructor 0x11d4510 sets an equipment id (a struct with heap containers) and +0x78; the second constructor 0x11d46e0 sets no equipment and the sub-unit pointer at +0x80, the way this layout builds it. The generic post (0x2b6aa0) calls only the check (slot 9) and the sink, so +0x80 is filled by calling slot 8 (FLAG_RESOLVE). No amount field: one wing of the unit's land_air_wing_size. Rig runs 2027-01-01, nuclear missiles only: EDIT-B3 (tree aa6781a2) b3d1 and b3d2 put wings 1293 and 1295 of 1 missile on rocket site 412; EDIT-B4 (tree d0111a4a) three posts at factory 0x11df0f0 put wings 1292 to 1294 there, and the missile stock fell by 3. Planes are not proven: in both runs the game's AI had deployed the granted airframes first (#1473), so the order was refused by the harness for stock. proven_units says which units the confirmation covers; the rest are posted only with unproven=air.",
+      "proven_units": [
+        "nuclear_missile"
+      ]
     }
   },
   "ai_modules": {
@@ -3721,9 +3750,9 @@
       "risk_offset": "0x40",
       "phase_offset": "0x38",
       "scale": 100000,
-      "status": "static",
+      "status": "confirmed",
       "effect": "reads one raid's odds with the game's own functions; posts nothing and writes nothing",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1247). The outcome roll 0x1076220 (called at 0x26fa58) takes the success factors F = 0x162e670(type + 0x9a8, out, raid), the risk dial's modifier R = 0x1631100(out, [raid + 0x40]) (RAID_LOW/MEDIUM/HIGH_RISK_SETTING_SUCCESS_MODIFIER), the disaster share D = 0x162e1c0 (reads the risk at [raid + 0x40] for RAID_*_RISK_SETTING_DISASTER_MODIFIER) and the critical share C = 0x162ce70; success S = clamp(F + R, 0, 1 - D); a roll under S * C is CRITICAL_SUCCESS (outcome 4), under S SUCCESS (3), under S + D FAILURE (1), else LIMITED_SUCCESS (2). 1.0 is 100000 (0x186a0). The raid's type is at [raid + 0x98] (0xaf2530 reads ai_min_success_chance from it), its phase at +0x38 (0x1079db3). 0x580e30 is the command checks' is-a-raid test (CExecuteRaidCommand 0x1bcf520) and 0x228e830 resolves the handle (Execute 0x1bce04a). The raid AI launches on F alone against ai_min_success_chance (0x1b0f11e-0x1b0f13a); the screen's figure has not been compared with a reading yet."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1247). The outcome roll 0x1076220 (called at 0x26fa58) takes the success factors F = 0x162e670(type + 0x9a8, out, raid), the risk dial's modifier R = 0x1631100(out, [raid + 0x40]) (RAID_LOW/MEDIUM/HIGH_RISK_SETTING_SUCCESS_MODIFIER), the disaster share D = 0x162e1c0 (reads the risk at [raid + 0x40] for RAID_*_RISK_SETTING_DISASTER_MODIFIER) and the critical share C = 0x162ce70; success S = clamp(F + R, 0, 1 - D); a roll under S * C is CRITICAL_SUCCESS (outcome 4), under S SUCCESS (3), under S + D FAILURE (1), else LIMITED_SUCCESS (2). 1.0 is 100000 (0x186a0). The raid's type is at [raid + 0x98] (0xaf2530 reads ai_min_success_chance from it), its phase at +0x38 (0x1079db3). 0x580e30 is the command checks' is-a-raid test (CExecuteRaidCommand 0x1bcf520) and 0x228e830 resolves the handle (Execute 0x1bce04a). The raid AI launches on F alone against ai_min_success_chance (0x1b0f11e-0x1b0f13a); the screen's figure has not been compared with a reading yet. Rig run 2027-01-01 (EDIT-B4, tree d0111a4a): answered 21 times for raids 557 to 559, none refused; the phase it read followed the saves (559: 2 preparing, 3 prepared, 4 in progress after the AI launched it), risk level 0 and 1 as planned, and the success factor about 0.99 for the fission missiles and 0.90 for the thermonuclear one, which all went."
     },
     "raid_reach": {
       "israid_rva": "0x580e30",
@@ -3750,9 +3779,37 @@
         "building"
       ],
       "scale": 100000,
-      "status": "static",
+      "status": "confirmed",
       "effect": "reads whether one raid or one plan is in reach with the game's own functions; posts nothing and writes nothing",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1256). The reach test 0x1635340(source, country, type, unit, target) is: if [type + 0xbc8] (unlimited_ai_range) and 0x749210(country), in reach; else len = 0x1635450(source, out, target), out of reach when not valid; out of reach when [type + 0xbc0] (max_distance set) and len > [type + 0xbb8]; then 0x150a6d0 -> 0x150a2d0(unit, out, country, type): out of reach when its range is valid and below len. The harness applies the last three steps and never the first (an LLM country is an AI one to the engine). Callers: the daily raid update 0x1079606 (cancels with raid_canceled_cannot_reach_source, source = raid + 0xd8, unit = raid + 0xc8, target = raid + 0xa0, type = [raid + 0x98], country = 0xc0b990(&[[raid + 0x58] + 8])), the create eligibility check 0x158c03a and the raid AI 0x1b0ebf0. 0x1635450 switches on the source kind ([source]): 0 air base, 1 rocket site, 3 carrier, 4 submarine take 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres (+0xb0) with the map's horizontal wrap, a pure read; 2 naval base and 5 building call the engine's pathfinder (0xefdb70, 0xefdbb0 on [global + 0x3f0]), which this query does not call. 0x150a2d0 reads the air wing's equipment range (0xfe86a0) or, for an army or fleet, a range from the country's units, times 1 + [type + 0xbb0] (range_factor). Both numbers carry the same scale (x 100000 / 300000)."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1256). The reach test 0x1635340(source, country, type, unit, target) is: if [type + 0xbc8] (unlimited_ai_range) and 0x749210(country), in reach; else len = 0x1635450(source, out, target), out of reach when not valid; out of reach when [type + 0xbc0] (max_distance set) and len > [type + 0xbb8]; then 0x150a6d0 -> 0x150a2d0(unit, out, country, type): out of reach when its range is valid and below len. The harness applies the last three steps and never the first (an LLM country is an AI one to the engine). Callers: the daily raid update 0x1079606 (cancels with raid_canceled_cannot_reach_source, source = raid + 0xd8, unit = raid + 0xc8, target = raid + 0xa0, type = [raid + 0x98], country = 0xc0b990(&[[raid + 0x58] + 8])), the create eligibility check 0x158c03a and the raid AI 0x1b0ebf0. 0x1635450 switches on the source kind ([source]): 0 air base, 1 rocket site, 3 carrier, 4 submarine take 0xef2920 -> 0xab5e20, a straight distance between the two provinces' centres (+0xb0) with the map's horizontal wrap, a pure read; 2 naval base and 5 building call the engine's pathfinder (0xefdb70, 0xefdbb0 on [global + 0x3f0]), which this query does not call. 0x150a2d0 reads the air wing's equipment range (0xfe86a0) or, for an army or fleet, a range from the country's units, times 1 + [type + 0xbb0] (range_factor). Both numbers carry the same scale (x 100000 / 300000). Rig run 2027-01-01 (EDIT-B4, tree d0111a4a): answered 24 times for raids 557 to 559 from rocket site 412, each \"in\" (path and range ok, length 13.6 M of 18.7 M for 559), and all three reached their targets (557 and 558 ended in success; 559 left fallout_thermonuclear on 165)."
+    },
+    "raid_sweep": {
+      "israid_rva": "0x580e30",
+      "israid_sig": "40534883ec30488b",
+      "resolve_rva": "0x228e830",
+      "resolve_sig": "4883ec288b013d68",
+      "victim_rva": "0x10728a0",
+      "victim_sig": "48895c2410574883",
+      "symbol_name_rva": "0x2549250",
+      "symbol_name_sig": "40534883ec304863",
+      "handle_type": 84,
+      "type_symbol_offset": "0x8",
+      "phase_offset": "0x38",
+      "detected_offset": "0x190",
+      "target_offset": "0xa0",
+      "type_offset": "0x98",
+      "owner_offset": "0x58",
+      "owner_tag_offset": "0x8",
+      "prep_offset": "0x44",
+      "days_offset": "0x48",
+      "target_province_offset": "0x8",
+      "target_state_offset": "0x10",
+      "province_id_offset": "0xa4",
+      "state_id_offset": "0x58",
+      "window": 256,
+      "status": "confirmed",
+      "effect": "reads the raids aimed at the asking country that it has detected, with the game's own functions; names no other raid; posts nothing and writes nothing",
+      "evidence": "rig W1b 2027-01-01 (livechecks/EDITW1B, tree 60e2645c, DLL 82e9c0f1): SPR and USA asked once per game day they were read; on every day a save was written too (SPR 7.05, 7.09, 7.13, 7.16; USA 14 days) the answer named exactly the raids that save shows aimed at that country, detected and not ended, with the same phase (557 PREPARING, PREPARED, IN_PROGRESS; 558 PREPARING, PREPARED), and none on 7.26 after both hits; USA, never a target, was answered none every day; cost 229 to 721 us. Read from hoi4.exe 1.20.2.1, not run (#1502). The raid's save writer 0x107b3a6 writes detected=yes from the byte at +0x190 (0x107b8b8), phase from +0x38, prep_time +0x44, nr_days_launchable +0x48, type from [+0x98]+8 (a symbol, named by 0x2549250), the target struct at +0xa0 (building +0, province +8 with its id at +0xa4, state +0x10 with its id at +0x58), and victim_country from +0x1d0, which 0x1078461 fills from 0x10728a0(target): the building's owner, else the province's controller (+0x188), else the state's (+0xcc). 0x107b150 sets the detected byte (and keeps it once set). The owner country at +0x58, its tag at +8, as the reach query reads it."
     }
   },
   "ai_filter": {

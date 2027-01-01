@@ -22,13 +22,17 @@ is their own autosave. Every post of ``CAutosave`` goes through :func:`guarded`
   them: a write that landed within ``LATE_S`` of the post is the first after it, ours by the same
   rule as one in time, so it is copied to ``llmb_fresh.hoi4`` and the person's autosave is put
   back;
+* a save slower than the wait is also watched on a thread of its own (``watch_late``), which
+  settles it as soon as the autosave changes, or once ``LATE_S`` has passed (#1467);
 * after a crash, or a watcher that gave up: the held copy and its record stay. The next guarded
   save, the session's end or the next start settles them: put back when the autosave on disk is
   provably ours (its stamp is the one recorded); still unwritten, kept until ``LATE_S`` has passed;
-  changed by a write later than ``LATE_S`` after the post (or a record without the post's time),
-  so not provably ours, the copy is kept as
-  ``autosave_before_harness_<time>.hoi4`` (loadable, with the autosave's own time) and logged.
-  A held copy of the person's autosave is never deleted while it might be the only one.
+  gone (the game removed it to rename its new save over it and the rename failed, errno 13,
+  #1467), put back; changed by a write later than ``LATE_S`` after the post (or a record without
+  the post's time), so not provably ours, that autosave is moved to
+  ``autosave_after_harness_<time>.hoi4`` (loadable, with its own time) and the person's is put
+  back, and logged. The person's autosave is never lost nor left aside (#1467), and a held copy
+  of it is never deleted while it might be the only one.
 
 Nobody playing (``configure(..., person=False)``: a --no-person run): there is no autosave of a
 person's to keep, and the save is read where the game writes it. The harness's own requests are
@@ -53,12 +57,13 @@ import atexit
 import json
 import logging
 import os
-import shutil
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from .shared_read import copy_shared, open_shared
 
 LOG = logging.getLogger(__name__)
 
@@ -147,9 +152,10 @@ def _write_json(path: Path, info: dict, sleep: Callable[[float], None]) -> None:
 
 
 def _copy(src: Path, dst: Path, sleep: Callable[[float], None]) -> None:
-    """A file copied whole into place (a temporary file, then replaced)."""
+    """A file copied whole into place (a temporary file, then replaced). The source is read
+    through a shared handle, so the game can remove or rename over it meanwhile (#1467)."""
     tmp = dst.with_name(dst.name + ".tmp")
-    shutil.copyfile(src, tmp)
+    copy_shared(src, tmp)
     _replace(tmp, dst, sleep)
 
 
@@ -297,16 +303,18 @@ def _settle(autosave: Path, sleep, *, redo: bool = False) -> str:
     info = _read_record(record, sleep)
     if info is UNREADABLE:
         # held, by an unknown save: the person's copy is never put back blind nor dropped
-        LOG.warning("save guard: the held-copy record %s cannot be read; the copy is kept", record)
+        LOG.warning("save guard: the held-copy record %s cannot be read; the copy goes back", record)
         if copy.exists():
-            return _keep_aside(autosave, copy, record, None)
+            return _put_back(autosave, copy, record, None, sleep)
         return "left: an unreadable record and no copy"
     if info is None:
         if copy.exists():
-            return _keep_aside(autosave, copy, record, None)
+            return _put_back(autosave, copy, record, None, sleep)
         return "nothing held"
     now = _stamp(autosave)
     ours = info.get("ours")
+    if ours is not None and now is None and info.get("had") and copy.exists():
+        return _put_back(autosave, copy, record, info.get("mtime_ns"), sleep)   # gone: #1467
     if ours is not None:
         try:
             if list(now or ()) != list(ours):
@@ -321,6 +329,15 @@ def _settle(autosave: Path, sleep, *, redo: bool = False) -> str:
             _unlink(copy)
             _unlink(record)
     before = info.get("before")
+    if now is None and before is not None and info.get("had"):
+        # the game removed the autosave to rename its new save over it, and the rename failed
+        # (errno 13, #1467), or the file was removed otherwise: nothing is there to keep, so the
+        # person's own goes back. Looked at twice, a second apart: never between the game's
+        # removal and its rename, which a put-back would make fail.
+        sleep(1.0)
+        if _stamp(autosave) is None:
+            return _put_back(autosave, copy, record, info.get("mtime_ns"), sleep)
+        return _settle(autosave, sleep, redo=redo)
     if (now is None and before is None) or (now is not None and before is not None
                                             and list(now) == list(before)):
         # nothing written since the post: the autosave on disk is still the person's own
@@ -339,24 +356,89 @@ def _settle(autosave: Path, sleep, *, redo: bool = False) -> str:
     if not info.get("had"):
         _unlink(record)
         return "left: an autosave was written that is not provably ours (there was none before)"
-    return _keep_aside(autosave, copy, record, info.get("mtime_ns"))
+    return _put_back(autosave, copy, record, info.get("mtime_ns"), sleep)
 
 
-def _keep_aside(autosave: Path, copy: Path, record: Path, mtime_ns) -> str:
-    """Not provably ours: the person's copy is kept, loadable, under a clear name, and logged."""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    aside = autosave.with_name(f"autosave_before_harness_{stamp}.hoi4")
+def _put_back(autosave: Path, copy: Path, record: Path, mtime_ns, sleep) -> str:
+    """The person's copy goes back to ``autosave.hoi4`` (#1467: it is never left aside). An
+    autosave on disk that is not provably ours is not written over either: it is moved first to
+    ``autosave_after_harness_<time>.hoi4``, with its own time, so both stay loadable."""
+    moved = None
+    if autosave.exists() and _same(autosave, copy):
+        _unlink(copy)                                    # the one on disk is the person's own
+        _unlink(record)
+        return "left: the autosave on disk is the person's own"
+    if autosave.exists():
+        moved = autosave.with_name(f"autosave_after_harness_{time.strftime('%Y%m%d-%H%M%S')}.hoi4")
+        try:
+            _replace(autosave, moved, sleep)
+        except OSError as exc:
+            LOG.warning("save guard: the person's autosave copy stays at %s: the autosave on disk "
+                        "could not be moved aside (%s)", copy, exc)
+            return f"kept at {copy}"
     try:
-        os.replace(copy, aside)
+        _replace(copy, autosave, sleep)
         if mtime_ns:
-            os.utime(aside, ns=(mtime_ns, mtime_ns))     # never the newest save on disk
+            os.utime(autosave, ns=(mtime_ns, mtime_ns))  # its own time, as before
     except OSError as exc:
         LOG.warning("save guard: the person's autosave copy stays at %s (%s)", copy, exc)
         return f"kept at {copy}"
     _unlink(record)
-    LOG.warning("save guard: the autosave changed while a harness save was outstanding and is not "
-                "provably the harness's; the person's previous autosave is kept as %s", aside)
-    return f"kept aside as {aside.name}"
+    if moved is not None:
+        LOG.warning("save guard: the autosave changed while a harness save was outstanding and is "
+                    "not provably the harness's; it is kept as %s and the person's autosave is "
+                    "back in place", moved.name)
+        return f"put back; the autosave found is kept as {moved.name}"
+    LOG.warning("save guard: the autosave was gone after a harness save (the game's rename of its "
+                "save failed, #1467); the person's autosave is back in place")
+    return "put back: the autosave was gone"
+
+
+#: Stops the late-save watchers (:func:`stop_late`); set, they end at once.
+_LATE_STOP = threading.Event()
+_LATE_THREADS: list[threading.Thread] = []
+
+
+def _same(a: Path, b: Path) -> bool:
+    """Whether two files hold the same bytes (read shared, a megabyte at a time)."""
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with open_shared(a) as fa, open_shared(b) as fb:
+            while True:
+                x, y = fa.read(1 << 20), fb.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
+def watch_late(autosave: Path, before, posted: float, *, stop: threading.Event | None = None,
+               wall: Callable[[], float] = time.time, every_s: float = 0.5) -> str:
+    """After a save slower than the wait (#1467): settle the held copy as soon as the autosave
+    changes, or once ``LATE_S`` has passed, instead of leaving it to the next save or start."""
+    stop = stop if stop is not None else _LATE_STOP
+    record = _held(autosave)[1]
+    while record.exists() and not stop.is_set():
+        if _stamp(autosave) != before or wall() - posted > LATE_S:
+            said = recover(autosave, wait_s=30.0)
+            if not said.startswith(("pending", "left: another")) or wall() - posted > LATE_S + 60:
+                return said
+        stop.wait(every_s)
+    return "stopped" if stop.is_set() else "settled elsewhere"
+
+
+def stop_late(timeout_s: float = 5.0) -> None:
+    """End every late-save watcher of this process (what is held is settled at exit or start)."""
+    _LATE_STOP.set()
+    try:
+        for thread in list(_LATE_THREADS):
+            thread.join(timeout_s)
+    finally:
+        _LATE_THREADS.clear()
+        _LATE_STOP.clear()
 
 
 def recover(autosave: Path, sleep: Callable[[float], None] = time.sleep,
@@ -727,6 +809,10 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
             _unlink(lock)
             LOG.warning("save guard: the save asked for was not written in %.0f s; the person's "
                         "autosave copy is held at %s until it is settled", wait_s, copy)
+            late = threading.Thread(target=_late, args=(autosave, before, info["posted"]),
+                                    name="save-guard-late", daemon=True)
+            _LATE_THREADS[:] = [t for t in _LATE_THREADS if t.is_alive()] + [late]
+            late.start()
             return None
         try:
             return take_ours()
@@ -737,6 +823,13 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         return Saved(ack, finish())
     threading.Thread(target=finish, name="save-guard", daemon=True).start()
     return Saved(ack, None)
+
+
+def _late(autosave: Path, before, posted: float) -> None:
+    try:
+        watch_late(autosave, before, posted)
+    except Exception as exc:  # noqa: BLE001 - the next save, the session's end or start settles it
+        LOG.warning("save guard: a late save could not be settled now (%s)", exc)
 
 
 def _written(autosave: Path, before, wait_s: float, clock, sleep) -> bool:
