@@ -1546,9 +1546,11 @@ class AirNavyRoute(_Filter, _Route):
                                                  "this game")
         try:
             channel = self._ready()
-            world = anc.world(self._save(channel), self.tag)
+            text = self._save(channel)
+            world = anc.world(text, self.tag)
             self._fleets(world)
-            plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
+            plan = (anc.plan_wing(args, world, self.index, text, self.tag) if domain == "air"
+                    else anc.plan_fleet(args, world, self.index))
             if plan.release:
                 self.book.claim(plan, world.hour)
                 return Delivered("live", True, text=f"{name}: {plan.what}")
