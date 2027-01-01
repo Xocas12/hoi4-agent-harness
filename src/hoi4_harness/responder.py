@@ -2670,7 +2670,7 @@ class Responder:
         out: dict[str, list[str]] = {}
         try:
             slack = campaign.start_slack()
-            for path, _mtime in save_files(Path(save_dir)):
+            for path, _mtime in W.start_first(save_files(Path(save_dir)), campaign):
                 head = W._head(path)
                 m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
                 if not m or not W.started_from(save_date(m.group(1)), day, slack):
