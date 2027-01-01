@@ -1435,7 +1435,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods),
-                          command_dll=has_dll,
+                          command_dll=_command_link(args, run_dir, user, say) is not None,
                           team=team, team_options=team_options)
     responder.clock_sweep = held.sweep
     if user is not None:      # every harness save puts a person's own autosave back (#1090)
