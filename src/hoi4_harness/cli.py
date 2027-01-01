@@ -2083,7 +2083,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             + ("" if unproven["events"] else "; its layout is not confirmed, so nothing is posted "
                "until it is, or until --command-route names events-unproven") + ")")
     if "diplomacy" in built:
-        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, delivery.deliver, link.channel, indexes,
+        # the mod's own route, as Delivery.deliver hands a rule's send back to this one (#1474)
+        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, getattr(delivery, "deliver_mod", delivery.deliver),
+                                                     link.channel, indexes,
                                                      unproven=unproven["diplomacy"], log=say)
         say("decisions: diplomacy goes through the command route as well as the mod (a send is "
             "posted as the diplomacy screen's command"
@@ -2096,6 +2098,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
             sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
                                            unproven=unproven["diplomacy"], log=say)
+            routes["diplomacy"].waits = sends.waits
+            command_routes[deskcmd.STEER_ORDER] = routes["diplomacy"].carry
             if sends.offers(send_request.ORDER):
                 command_routes[send_request.ORDER] = sends
                 send_request.ROUTED.add(tag.upper())
