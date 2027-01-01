@@ -1140,7 +1140,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
     their decision points and delivered live. None when every kind is game_ai, or without the
     live channel (then the game's AI makes those choices, under the plan's steering)."""
-    from . import decisions
+    from . import decisions, deskcmd
 
     profile = getattr(args, "_profile", None)
     if profile is not None:
@@ -1233,16 +1233,15 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
 
     from .home import home_dir
 
+    routes = _command_routes(args, tag, delivery, index, run_dir, user, say, person=person)
     desk = decisions.Desk(tag, settings, ask=ask, ask_bulk=ask_bulk, deliver=delivery.deliver,
                           history=home_dir() / decisions.HISTORY_FILE,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
-                          routes=_command_routes(args, tag, delivery, index,
-                                                 run_dir, user, say, person=person))
-    diplomacy = desk.routes.get("diplomacy")
-    if hasattr(diplomacy, "seeded"):
-        diplomacy.seeded = desk.diplo.get
+                          routes=routes)
+    if isinstance(diplomacy := routes.get("diplomacy"), deskcmd.DiplomacyRoute):
+        diplomacy.seeded = desk.diplo.get       # the answers the loaded save holds (#1477)
     numbers = getattr(delivery, "country_numbers", None)
     if numbers is not None:           # one save after a launch, for the country numbers (#1206)
         numbers.fresh = getattr(responder, "fresh_save", None)

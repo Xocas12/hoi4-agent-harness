@@ -93,3 +93,29 @@ def test_1477_the_question_says_what_becomes_of_one_left_out(held):
     if held:
         judged = asked[0].split("but the game's AI judges ")[1].split(")")[0].split(", ")
         assert "lend_lease" in judged and not {"alliance", *KINDS[1:]} & set(judged)
+
+
+def test_1477_the_answers_the_loaded_save_holds_count(tmp_path, monkeypatch):
+    import hoi4_harness.responder as responder
+
+    class Desk:
+        def __init__(self, *_a, **_kw):
+            self.diplo = {("FRA", "call_allies"): "refuse"}
+
+        def start(self, _tail):
+            return self
+
+    route = deskcmd.DiplomacyRoute("SOV", lambda order: None, lambda: None, dict)
+    monkeypatch.setattr(decisions, "Desk", Desk)
+    monkeypatch.setattr(decisions, "LogTail", lambda path: None)
+    monkeypatch.setattr(cli, "_command_routes", lambda *_a, **_kw: {"diplomacy": route})
+    monkeypatch.setattr(responder, "default_session_factory", lambda *a, **k: lambda *a2, **k2: None)
+    monkeypatch.delenv("HOI4_DECIDE", raising=False)
+    cli._start_decisions(
+        SimpleNamespace(decide="all=llm", live_channel=True, chat_model="m", plan_model="m",
+                        command_dll=None, command_route=None), "SOV",
+        SimpleNamespace(_write_system=lambda kind: "", _world_text=lambda: ""),
+        SimpleNamespace(deliver=lambda o: None), SimpleNamespace(index=None),
+        SimpleNamespace(watch=SimpleNamespace(focus_state=lambda: None), lookup=None),
+        tmp_path, tmp_path, tmp_path / "game.log", [], None, lambda s: None, user=tmp_path)
+    assert route.answer_to("FRA", "call_allies") == "refuse"
