@@ -1490,6 +1490,7 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     quit_file = Path(run_dir) / QUIT_FILE
     quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
     try:
+        responder.start_leases()                  # #1458: the DLL's leases do not wait for a tick
         while True:
             try:
                 responder.tick()
