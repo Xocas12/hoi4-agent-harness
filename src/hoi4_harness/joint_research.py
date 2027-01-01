@@ -7,7 +7,12 @@ own conditions out of them, so each order is checked against a fresh save first:
   shared yet and the faction shares fewer than MAX_PROJECT_COUNT (3);
 * a scientist of yours who is free goes to an ally's shared facility for 25 political power, never
   to your own, one per country and facility, at most AMOUNT_OF_SUPPORTIVE_SCIENTISTS (3) in one;
-* they come home 10 days after they are called back, or when the facility leaves the faction.
+* they come home when the facility leaves the faction. Called back, the game counts 10 days and
+  then looks the scientist up through a pointer in the facility's list that is right only for the
+  last entry: joining copies the earlier entries and leaves their pointers behind (1.20.2.1, append
+  0x14e5700, daily count 0x14e80a0), and leaving moves the last entry the same way (0x14e7640). So
+  only the newest supporter goes home, and only if nobody joins or leaves in those days; any other is kept and the political power is gone, for a person's click too
+  (#1403).
 
 The save keeps the shared facilities in ``faction.faction_programs``, the initiative of each member
 in ``faction_system`` and the scientists lent in the facility's ``supportive_scientist``.
@@ -169,6 +174,11 @@ def plan(name: str, args: dict, state, tag: str, country: int) -> list[tuple[str
                 raise Refused(f"scientist {ident} is not one of yours")
             if ident in s.program.supporting_leaving:
                 raise Refused(f"scientist {ident} is on the way home already")
+            if pick != s.program.supporting[-1]:
+                raise Refused(f"the game would take the political power and keep scientist {ident}: it "
+                              "only lets the last one that joined a facility go, and others joined "
+                              f"after them. Only {s.owner}, the owner, can send them home "
+                              f"({OWNER_STOPS}): ask them for it")
             return [(RECALL, {**_who(pick), **_at(s.program)})]
         raise Refused(f"scientist {ident} supports no facility of your faction")
     province = _int(args.get("facility"))
@@ -202,8 +212,9 @@ def said(name: str, args: dict) -> str:
     if name == "lend_scientist":
         return (f"lent for {_define(POWER):g} political power, and works there until the facility's owner "
                 f"stops sharing it ({OWNER_STOPS})")
-    return ("called back: the game counts 10 days, but may keep them after that; if so, only the "
-            f"facility's owner can send them home ({OWNER_STOPS})")
+    return ("called back: the game counts 10 days and then lets them go if no other scientist joined "
+            "or left the facility meanwhile; if one did, it may keep them, and then only the facility's "
+            f"owner can send them home ({OWNER_STOPS})")
 
 
 def view(state, tag: str, places: dict, names) -> dict:
@@ -220,6 +231,11 @@ def view(state, tag: str, places: dict, names) -> dict:
                "supporting_scientists": [h.id for h in p.supporting]}
         if places.get(str(p.province)):
             row["state"] = places[str(p.province)]
+        stuck = [h.id for h in p.supporting if h.id in p.supporting_kept and h in state.scientists]
+        if stuck:
+            row["your_scientist_called_home_but_kept"] = (
+                f"{stuck[0]}: the 10 days are over and the game kept them; only {s.owner} can send them "
+                f"home ({OWNER_STOPS})")
         if s.owner != tag:
             why = lend_blockers(state, s, tag)
             row["you_can_lend_a_scientist"] = "; ".join(why) or "yes"

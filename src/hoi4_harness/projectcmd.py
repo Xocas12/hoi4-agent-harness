@@ -109,6 +109,8 @@ class Program:
     dismantling: int | None = None
     #: ids of the supporting scientists that were called home and leave in some days
     supporting_leaving: frozenset[int] = frozenset()
+    #: ids of those that were called home, whose days are over and who are still here (#1403)
+    supporting_kept: frozenset[int] = frozenset()
 
     @property
     def specialization(self) -> str:
@@ -177,13 +179,16 @@ def _program(body) -> Program | None:
         return None
     sci = save.get(body, "scientist")
     lead = _handle(save.get(sci, "scientist"))
-    supporting, leaving = [], set()
+    supporting, leaving, kept = [], set(), set()
     for _k, entry in save.get(body, "supportive_scientist") or []:
         s = _handle(save.get(entry, "scientist"))
         if s is not None:
             supporting.append(s)
-            if save.get(save.get(entry, "delayed_unassigned_scientist"), "timed") == "yes":
+            timer = save.get(entry, "delayed_unassigned_scientist")
+            if save.get(timer, "timed") == "yes":
                 leaving.add(s.id)
+            elif _int(save.get(timer, "current") or 0) >= _int(save.get(timer, "target") or 0) > 0:
+                kept.add(s.id)
     project = save.get(body, "project")
     gone = save.get(body, "delayed_dismantle_facility")
     left = (max(0, _int(save.get(gone, "target")) - _int(save.get(gone, "current")))
@@ -192,7 +197,7 @@ def _program(body) -> Program | None:
                    str(project) if isinstance(project, str) and project else None, lead,
                    tuple(supporting),
                    save.get(save.get(sci, "delayed_unassigned_scientist"), "timed") == "yes", left,
-                   frozenset(leaving))
+                   frozenset(leaving), frozenset(kept))
 
 
 def _lent(text: str, own: tuple[int, int]) -> frozenset[int]:
