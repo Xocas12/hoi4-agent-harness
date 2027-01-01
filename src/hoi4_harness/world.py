@@ -2306,9 +2306,10 @@ def fits(saved: str | None, mtime: float | None, game_date: str | None,
 
 
 def _head(path: Path) -> str | None:
+    from .shared_read import read_shared
+
     try:
-        with path.open("rb") as handle:
-            return handle.read(4096).decode("utf-8", errors="replace")
+        return read_shared(path, 4096).decode("utf-8", errors="replace")   # #1467
     except OSError:
         return None
 

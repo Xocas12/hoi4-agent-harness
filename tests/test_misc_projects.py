@@ -644,7 +644,11 @@ def test_special_projects_own_only_with_progress_and_waiting_reward(index):
 def test_raids_own_detected_against_and_types_for_this_country(index):
     out = projects_raids.raids_view(ctx(index), None)
     assert out["your_raids"] == [{"type": "facility_strike", "phase": "PREPARING",
-                                  "target": "naval_facility at province 6", "victim": "ENG"}]
+                                  "target": "naval_facility at province 6", "victim": "ENG",
+                                  # #1469: every live raid says whether it goes by itself
+                                  "auto_launch": "off: it launches only by launch_raid "
+                                                 "(set_raid_auto_launch turns it on, with the "
+                                                 "success chance to wait for)"}]
     against = out["detected_raids_against_you"]
     assert len(against) == 1 and against[0]["by"] == "ENG" and against[0]["outcome"] == "CANCELED"
     ids = [r["id"] for r in out["raid_types"]]

@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,11 +24,13 @@ def _recipe(**values):
     return cmdchannel.recipe_for(DEPLOY, allow_static=True, class_tests=True, **{**base, **values})
 
 
-def test_1447_the_deploy_layout_is_static_and_withheld():
+def test_1447_the_deploy_layout_is_confirmed_for_missiles_only():
     lay = LAY["commands"][DEPLOY]
-    assert lay["status"] == "static" and lay["needs"] == "class_tests"
+    # EDIT-B3 and EDIT-B4 deployed nuclear missiles live; planes wait for EDIT-B5 (#1469)
+    assert lay["status"] == "confirmed" and lay["needs"] == "class_tests"
+    assert lay["proven_units"] == ["nuclear_missile"] and "EDIT-B4" in lay["evidence"]
     with pytest.raises(ValueError):
-        cmdchannel.recipe_for(DEPLOY, class_tests=True, country=5, base_id=412,
+        cmdchannel.recipe_for(DEPLOY, class_tests=False, country=5, base_id=412,
                               sub_unit="nuclear_missile")
 
 
@@ -158,3 +161,34 @@ def test_1447_planes_go_to_an_air_base_not_a_rocket_site(index):
     with pytest.raises(anc.Refused, match="fighter deploys onto an air base; base 412 is a rocket site"):
         _deploy(index, text, unit="fighter")
     assert _deploy(index, text, unit="fighter", base=93).values == {"base_id": 93, "sub_unit": "fighter"}
+
+
+class _Chan:
+    def __init__(self):
+        self.recipes = []
+
+    def class_tests_on(self):
+        return True
+
+    def post_wait(self, recipe, s):
+        self.recipes.append(recipe)
+        return SimpleNamespace(posted=True, refused=None)
+
+
+@pytest.mark.parametrize("unproven,posted", [((), ["nuclear_missile"]),
+                                              (("air",), ["nuclear_missile", "fighter"])])
+def test_1447_planes_are_not_deployed_until_proven_live(unproven, posted):
+    # #1469: one layout serves missiles (proven in EDIT-B3/B4) and planes (EDIT-B5); its
+    # proven_units keeps planes back unless the game opted air in as unproven
+    from hoi4_harness import deskcmd
+    ch = _Chan()
+    r = deskcmd.AirNavyRoute("USA", lambda o, rule=None: None, lambda: ch, Path("x"),
+                             lambda: {"USA": 5}, None, unproven=unproven)
+    for unit, base in (("nuclear_missile", 412), ("fighter", 93)):
+        plan = SimpleNamespace(command=DEPLOY, values={"base_id": base, "sub_unit": unit})
+        if unit in posted:
+            r._send(ch, plan)                     # noqa: SLF001
+        else:
+            with pytest.raises(deskcmd.NotNow, match="deploying fighter is not proven live yet"):
+                r._send(ch, plan)                 # noqa: SLF001
+    assert [rc.blob[8 * rc.args[0]:].split(b"\0")[0].decode() for rc in ch.recipes] == posted

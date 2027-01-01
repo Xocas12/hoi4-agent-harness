@@ -600,7 +600,27 @@ def _instance(raid: dict) -> dict:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
         out["ended"] = raid.get("end_date")
+    if raid.get("phase") != "ENDED":
+        out["auto_launch"] = auto_launch_text(raid)
     return out
+
+
+def auto_launch(raid: dict) -> tuple[bool, int | None]:
+    """#1469: (on, threshold %) of a raid's auto-launch from its save block. The toggle is the
+    save's ``auto_launch`` (written only when on); ``auto_launch_option`` alone is a threshold
+    with the toggle off, which is how EDIT-B3's 557 and 559 sat prepared for 17 days."""
+    on = str(raid.get("auto_launch") or "").strip('"').lower() in ("yes", "1", "true")
+    return on, raid_plan.auto_threshold(raid.get("auto_launch_option"))
+
+
+def auto_launch_text(raid: dict) -> str:
+    on, pct = auto_launch(raid)
+    if not on:
+        return ("off: it launches only by launch_raid (set_raid_auto_launch turns it on, with the "
+                "success chance to wait for)")
+    return (f"on: the game launches it by itself once prepared, when its success chance is above "
+            f"{pct if pct is not None else '?'}% and the type's launchable holds (most often a war "
+            "with the target's holder)")
 
 
 def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
@@ -989,9 +1009,13 @@ def raid_snapshot(text: str, me: str) -> dict:
         if not rid:
             continue
         row = _instance(raid)
+        on, pct = auto_launch(raid)
         out[rid] = {"by": tag, "victim": victim, "type": str(row.get("type") or "?"),
                     "phase": str(row.get("phase") or ""), "outcome": str(row.get("outcome") or ""),
-                    "detected": raid.get("detected") == "yes", "target": row["target"]}
+                    "detected": raid.get("detected") == "yes", "target": row["target"],
+                    "auto_on": on, "auto_pct": pct,
+                    "days_launchable": int(S.num(raid.get("nr_days_launchable") or 0)),
+                    "bombs": row.get("bombs_on_raid", 0), "ended": str(row.get("ended") or "")}
     if len(_RAID_SNAPS) >= 4:
         _RAID_SNAPS.clear()
     _RAID_SNAPS[key] = out
@@ -1006,9 +1030,50 @@ def _outcome(row: dict) -> str:
     return row["outcome"].lower().replace("_", " ")
 
 
-def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
-    """What changed between two raid snapshots that the alert strip would show."""
+#: #1470: (country, raid id) -> our raid as last seen not ended (its row, and who held its target
+#: then when known). The detector compares only the saves it reads; a save read only to build a
+#: watch is skipped, so the save showing a raid cancelled can be the "before" of the next
+#: comparison. This remembers the raid alive so its cancellation is still said, once.
+_LIVE_SEEN: dict[tuple[str, str], dict] = {}
+
+
+def _remember_live(rows: dict, me: str, holders: dict | None) -> None:
+    for rid, row in rows.items():
+        if row["by"] == me and row["phase"] != "ENDED":
+            seen = _LIVE_SEEN.get((me, rid), {})
+            holder = (holders or {}).get(rid) or seen.get("holder", "")
+            bombs = row.get("bombs") or seen.get("bombs", 0)
+            _LIVE_SEEN[(me, rid)] = {**row, "holder": holder, "bombs": bombs}
+
+
+def _cancel_text(rid: str, row: dict, seen: dict) -> str:
+    """#1431/#1470: the game's "Raid Canceled" message, with the likely reason and the bomb."""
+    now = row["victim"]
+    then = seen.get("holder", "")
+    if now and then and now != then:
+        why = (f"the game cancelled it because its target passed from {then} to {now} "
+               "(a raid ends when its target changes hands)")
+    elif now:
+        why = (f"if you did not cancel it, the game did: its target is now held by {now}; a raid is "
+               "cancelled when its target changes hands or its unit or source no longer qualifies")
+    else:
+        why = ("if you did not cancel it, the game did, because its target, unit or source no "
+               "longer qualifies")
+    when = f" on {row['ended']}" if row.get("ended") else ""
+    text = f"raid canceled: your {row['type']} raid {rid} on {row['target']} was canceled{when}; {why}"
+    bombs = seen.get("bombs", 0) or 0
+    if bombs and not row.get("bombs"):
+        kind = "thermonuclear" if "thermonuclear" in row["type"] else "nuclear"
+        text += (f". The {bombs} {kind} bomb{'s' if bombs > 1 else ''} it carried "
+                 f"{'are' if bombs > 1 else 'is'} back in your stock")
+    return text + " (raids view)"
+
+
+def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dict | None = None) -> list:
+    """What changed between two raid snapshots that the alert strip would show. ``holders``: who
+    holds the target of each of our live raids in ``after`` (#1470), when known."""
     out = []
+    _remember_live(before, me, None)
     for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
         was = before.get(rid)
         what = f"a {row['type']} raid on {row['target']}"
@@ -1026,18 +1091,25 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
         elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
             out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
                              f"{me}:raid_ready:{rid}"))
+        elif (row["by"] == me and row["phase"] == "PREPARED"
+              and row.get("days_launchable", 0) >= WAITING_DAYS
+              and not (was and was.get("days_launchable", 0) >= WAITING_DAYS)):
+            out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
+                             f"{me}:raid_waiting:{rid}"))
         elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
-              and was is not None and was["phase"] != "ENDED"):
-            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
-            out.append(Alert("raid_canceled", 2, me,
-                             f"raid canceled: your {row['type']} raid {rid} on {row['target']} was "
-                             "canceled; if you did not cancel it, the game did, because its "
-                             "target, unit or source no longer qualifies (raids view)", date,
+              and ((was is not None and was["phase"] != "ENDED") or (me, rid) in _LIVE_SEEN)):
+            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml); #1470: also
+            # when the save that first showed it ended was one the detector did not compare
+            seen = _LIVE_SEEN.pop((me, rid), None) or (was or {})
+            out.append(Alert("raid_canceled", 2, me, _cancel_text(rid, row, seen), date,
                              f"{me}:raid_canceled:{rid}"))
         elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
                              "(raids view)", date, f"{me}:raid_completed:{rid}"))
+        if row["by"] == me and row["phase"] == "ENDED":
+            _LIVE_SEEN.pop((me, rid), None)
+    _remember_live(after, me, holders)
     return out
 
 
@@ -1057,12 +1129,32 @@ def _days_later(date: str, days: int) -> str:
     return f"{y}.{m}.{d}"
 
 
+#: #1469: a raid of ours prepared this many days without launching is reported, with the reason
+WAITING_DAYS = 7
+
+
+def _auto_words(row: dict) -> str:
+    if not row.get("auto_on"):
+        return "its auto-launch is off, so it goes only by launch_raid"
+    pct = row.get("auto_pct")
+    return (f"its auto-launch is on and waits for a success chance above "
+            f"{pct if pct is not None else '?'}% (the raids view shows its odds)")
+
+
+def _waiting_text(rid: str, row: dict) -> str:
+    """#1469: a raid of ours prepared for a week or more that has not gone, and why."""
+    return (f"your {row['type']} raid {rid} on {row['target']} has been prepared for "
+            f"{row.get('days_launchable')} days and has not launched: {_auto_words(row)}; "
+            "launching also needs the type's launchable (most often a war with "
+            f"{row['victim'] or 'the target'}). launch_raid raid={rid} launches it now")
+
+
 def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
     """#1120: our raid is prepared. Nothing launches it while the raid AI is held; say until when
-    it waits."""
+    it waits. #1469: and whether its auto-launch will launch it."""
     text = (f"your {row['type']} raid {rid} on {row['target']} is prepared: launch_raid raid={rid} "
             "launches it (launching needs what the type's launchable asks, most often a war with "
-            f"{row['victim'] or 'the target'})")
+            f"{row['victim'] or 'the target'}); {_auto_words(row)}")
     if me in HELD:
         later = _days_later(date, CANCEL_AFTER_DAYS_LAUNCHABLE)
         return (text + ". The game's raid AI is held for you, so no one launches it for you and it "
@@ -1087,8 +1179,27 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
-    out = raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, date)
+    before = raid_snapshot(old, me)     # first: the new one's entry may clear the cache (#1418)
+    after = raid_snapshot(new, me)
+    out = raid_alerts(before, after, me, date,
+                      _holders(new, getattr(ctx, "index", None), me, after))
     return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+
+
+def _holders(text: str, index, me: str, rows: dict) -> dict:
+    """#1470: who holds the target of each of our live raids (the save names a raid's victim only
+    once it ends), so a cancellation can say the target changed hands. Read only while one is live."""
+    if index is None or not any(r["by"] == me and r["phase"] != "ENDED" for r in rows.values()):
+        return {}
+    try:
+        from .armies_view import _scan_of_text  # the scan the other detectors share (#1418)
+        w = _world(_scan_of_text(text), me)
+        if w is None:
+            return {}
+        return {str(r.id): h for r in w.raids
+                if r.tag == me and str(r.id) in rows and (h := raid_plan.victim_of(r, w, index))}
+    except Exception:  # noqa: BLE001 - the alert stands without the holder
+        return {}
 
 
 #: #1322: raids already reported stuck, so the alert is said once
@@ -1477,10 +1588,15 @@ def set_raid_risk(args: dict, tag: str, index) -> list[str]:
 @hooks.order("set_raid_auto_launch",
              "Turn auto-launch on or off for a raid of yours that is assembling, preparing or "
              "prepared, as the raids screen's toggle does, through its own command (DLL). With it "
-             "on, the game launches the raid by itself once it is prepared.",
+             "on, the game launches the raid by itself once it is prepared and its success chance "
+             "is above min_success (0, 20, 40, 60 or 80; default 40).",
              {"type": "object", "properties": {
                  **_RAID_ARG,
-                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."}},
+                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."},
+                 "min_success": {"type": "integer", "enum": [0, 20, 40, 60, 80],
+                                 "description": "With auto_launch true: the success chance the "
+                                                "game waits for before it launches, as the screen's "
+                                                "list offers (default 40)."}},
               "required": ["raid", "auto_launch"]})
 def set_raid_auto_launch(args: dict, tag: str, index) -> list[str]:
     _routed("set_raid_auto_launch", tag)

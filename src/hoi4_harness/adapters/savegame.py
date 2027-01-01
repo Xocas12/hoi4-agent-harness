@@ -24,6 +24,7 @@ import threading
 from pathlib import Path
 
 from ..paths import find_in_game_dir
+from ..shared_read import open_shared, read_shared
 from ..types import (
     ActionCall,
     ActionResult,
@@ -85,7 +86,7 @@ def _save_key(path: Path) -> tuple:
     the same size inside one mtime tick still differs in its header date)."""
     path = Path(path)
     stat = path.stat()
-    with path.open("rb") as handle:
+    with open_shared(path) as handle:                    # never in the game's way (#1467)
         head = handle.read(4096)
         if stat.st_size > 8192:
             handle.seek(-4096, 2)
@@ -161,7 +162,7 @@ def save_bytes(path: Path) -> bytes:
         if held is not None and held[0] == key:
             data = held[1]
         else:
-            data = Path(path).read_bytes()
+            data = read_shared(Path(path))       # never in the game's way (#1467)
             DISK_READS += 1
             if len(data) == key[2]:          # a file still being written is not kept
                 _SAVE_BYTES = (key, data)
@@ -981,8 +982,7 @@ def read_save(path: Path) -> dict:
     save (the game's default) is refused with the setting that fixes it.
     """
     path = Path(path)
-    with path.open("rb") as handle:
-        magic = handle.read(8)
+    magic = read_shared(path, 8)
     if magic.startswith(b"HOI4bin") or bytes(1) in magic:
         raise ValueError(
             f"{path.name} is a binary save (starts {magic[:7]!r}). Set save_as_binary=no in "

@@ -43,6 +43,7 @@ from pathlib import Path
 
 from . import cmdchannel, home, playset_names, prodcmd, save_guard
 from .prodcmd import NotNow
+from .shared_read import read_shared
 
 SWITCH = "country_index.json"
 #: Seconds between two looks at whether the first save is still missing, and the longest wait for it.
@@ -223,7 +224,7 @@ class CountryIndexes:
         with self._lock:
             if newest != self._read:
                 try:
-                    data = newest[2].read_bytes()
+                    data = read_shared(newest[2])           # never in the game's way (#1467)
                 except OSError as exc:
                     raise NotNow(f"the save could not be read ({exc})", later=True) from exc
                 order = save_order(data)
