@@ -78,6 +78,10 @@ FLAG_REACH = 16384
 #: no command: the game's AI may not order the fleets and wings the LLM holds (#1275). See
 #: ``ai_filter_install`` and ``ai_filter_list``.
 FLAG_AI_FILTER = 32768
+#: With FLAG_OBJECTS only (#1447): after the fields and objects the DLL calls the command's own
+#: resolve slot (vtable slot 8), which fills a pointer its Read slot leaves to it, and refuses
+#: unless it found the unit type asked for. A layout opts in with ``resolve``; no other does.
+FLAG_RESOLVE = 65536
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -791,6 +795,8 @@ def _factory_recipe(name: str, cmd: dict, values: dict, flags: int = 0) -> Recip
                                 (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
     recipe = Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
                                  appends=tuple(appends))
+    if cmd.get("resolve_slot") and not cmd.get("objects"):
+        raise ValueError(f"{name}: a resolve goes only with objects (FLAG_RESOLVE)")
     return _with_objects(name, cmd, values, recipe) if cmd.get("objects") else recipe
 
 
@@ -851,7 +857,28 @@ def _with_objects(name: str, cmd: dict, values: dict, recipe: Recipe) -> Recipe:
         raise ValueError(f"{name}: a recipe carries at most {OBJECTS_MAX} objects")
     if len(blob) > BLOB3_BYTES:
         raise ValueError(f"{name}: the fields and names take {len(blob)} bytes, more than {BLOB3_BYTES}")
-    return replace(recipe, args=(entries, *args), blob=blob, flags=recipe.flags | FLAG_OBJECTS)
+    flags = recipe.flags | FLAG_OBJECTS
+    if cmd.get("resolve_slot"):
+        args += _resolve_args(name, cmd["resolve_slot"])
+        flags |= FLAG_RESOLVE
+    return replace(recipe, args=(entries, *args), blob=blob, flags=flags)
+
+
+def _resolve_args(name: str, res: dict) -> list[int]:
+    """#1447: the three arguments of FLAG_RESOLVE (llmb_cmd.c resolve_slot): the slot's RVA with
+    the pointer field it fills and the symbol field it reads, then its first 16 bytes."""
+    if int(res.get("slot", -1)) != RESOLVE_SLOT:
+        raise ValueError(f"{name}: the DLL calls only vtable slot {RESOLVE_SLOT} to resolve")
+    sig = bytes.fromhex(res["sig"])
+    if len(sig) != 16:
+        raise ValueError(f"{name}: the resolve slot's signature is its first 16 bytes")
+    head = (int(res["rva"], 16) | int(res["pointer_offset"], 16) << 32
+            | int(res["symbol_offset"], 16) << 48)
+    return [head, int.from_bytes(sig[:8], "little"), int.from_bytes(sig[8:], "little")]
+
+
+#: The vtable slot FLAG_RESOLVE calls (llmb_cmd.c RESOLVE_SLOT).
+RESOLVE_SLOT = 8
 
 
 def hold(what: str, country: int, seconds: int, *, layouts: dict | None = None,

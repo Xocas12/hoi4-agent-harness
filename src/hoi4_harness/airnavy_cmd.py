@@ -57,7 +57,7 @@ PERIODS = {"day": 0, "night": 1, "both": 2, "day_and_night": 2}
 AGGRESSION = {"no_retreat": 0, "high": 0, "normal": 1, "low": 2, "low_intensity": 2}
 
 WING_ACTIONS = ("mission", "region", "rebase", "cancel_rebase", "period", "aggressiveness",
-                "split", "disband", "release")
+                "split", "disband", "release", "deploy")
 FLEET_ACTIONS = ("mission", "add_region", "remove_region", "set_regions", "engagement", "repair",
                  "home_base", "move", "release")
 ORDERS = ("wing_order", "fleet_order")
@@ -73,6 +73,7 @@ ACTION_COMMANDS: dict[tuple[str, str], str] = {
     ("wing_order", "split"): "CStratAirSplitCommand",
     ("wing_order", "disband"): "CDeleteAirWingCommand",
     ("wing_order", "release"): "",
+    ("wing_order", "deploy"): "CDeployAirWingCommand",
     ("fleet_order", "mission"): "CNavalMissionSetTypeCommand",
     ("fleet_order", "add_region"): "CNavalMissionAddRegionCommand",
     ("fleet_order", "remove_region"): "CNavalMissionRemoveRegionCommand",
@@ -98,6 +99,8 @@ INSTEAD: dict[tuple[str, str], str] = {
     ("wing_order", "split"): "give the wing a mission as it is (wing_order mission)",
     ("wing_order", "disband"): ("release the wing to the game's AI (wing_order release), "
                                 "or leave it without a mission"),
+    ("wing_order", "deploy"): ("leave the planes in stock for the game's AI to deploy (it did not "
+                               "deploy nuclear missiles in a month of testing, #1447)"),
     ("fleet_order", "mission"): _NAVY,
     ("fleet_order", "add_region"): _NAVY,
     ("fleet_order", "remove_region"): _NAVY,
@@ -393,11 +396,179 @@ def _mission_bit(args: dict) -> int:
     return AIR_BITS[name]
 
 
-def plan_wing(args: dict, w: World, index=None) -> Plan:
+# --- deploying from stock (#1447) -----------------------------------------------------------------
+
+#: The unit types (common/units/air.txt ``type``) a rocket site or a gun emplacement takes; every
+#: other one goes to an air base. sam_missile is not deployed here: which base takes it is not read.
+ROCKET_TYPES = {"missile", "ballistic_missile", "nuclear_missile"}
+EMPLACEMENT_TYPES = {"emplacement_gun_ammo"}
+NOT_DEPLOYED = {"sam_missile"}
+#: strategic_air's base blocks, by the kind of base
+BASE_KINDS = ("air_base", "rocket_site", "gun_emplacement")
+_STOCK = re.compile(r"equipment=\{\s*id=\{\s*id=(\d+)\s+type=(\d+)\s*\}\s*amount=(-?[\d.]+)", re.S)
+
+
+@dataclass
+class AirUnit:
+    """One air unit type of common/units (``sub_units`` with a wing size)."""
+    id: str
+    type: str
+    need: dict[str, int]
+    size: int
+
+
+@dataclass
+class Base:
+    """One base of strategic_air: its kind, state, capacity, the countries that may use it, and
+    the planes of every country's wings there."""
+    id: int
+    kind: str
+    state: int | None
+    capacity: int
+    countries: set[str]
+    planes: int = 0
+    carrier: bool = False
+
+
+_AIR_UNITS: dict[int, dict[str, AirUnit]] = {}
+
+
+def air_units(index) -> dict[str, AirUnit]:
+    """The playset's air unit types: those of ``common/units`` with a ``land_air_wing_size``."""
+    if index is None:
+        return {}
+    key = id(index)
+    if key in _AIR_UNITS:
+        return _AIR_UNITS[key]
+    if not hasattr(index, "playset"):
+        return {}
+    found: dict[str, AirUnit] = {}
+    for path in index.playset.layered("common/units"):
+        if "/equipment/" in path.as_posix():
+            continue
+        parsed = sg.parse_clausewitz(path.read_text(encoding="utf-8-sig", errors="replace"))
+        for block in sg._as_list(parsed.get("sub_units")):     # noqa: SLF001
+            for uid, body in (block.items() if isinstance(block, dict) else []):
+                if not isinstance(body, dict) or "land_air_wing_size" not in body:
+                    continue
+                need = body.get("need") if isinstance(body.get("need"), dict) else {}
+                found[uid] = AirUnit(uid, str(body.get("type") or ""),
+                                     {k: an._int(v) for k, v in need.items()},  # noqa: SLF001
+                                     an._int(body.get("land_air_wing_size")))   # noqa: SLF001
+    _AIR_UNITS[key] = found
+    return found
+
+
+def read_bases(text: str) -> dict[int, Base]:
+    """Every base of strategic_air (air bases, carriers, rocket sites, gun emplacements) with the
+    planes of all countries' wings on it."""
+    body = _root(text, "strategic_air")
+    out: dict[int, Base] = {}
+    for match in re.finditer(r"(?m)^\t(" + "|".join(BASE_KINDS) + r")=\{", body):
+        open_at = match.end() - 1
+        chunk = body[open_at:sg.matching_brace(body, open_at)]
+        ident = re.search(r"\bid=\{ id=(\d+)", chunk)
+        if not ident:
+            continue
+        state = re.search(r"(?m)^\t\tstate=(\d+)", chunk)
+        cap = re.search(r"(?m)^\t\tcapacity=(\d+)", chunk)
+        out[int(ident.group(1))] = Base(
+            int(ident.group(1)), match.group(1), int(state.group(1)) if state else None,
+            int(cap.group(1)) if cap else 0, set(re.findall(r'country="([A-Z0-9]{3})"', chunk)),
+            carrier=bool(re.search(r"(?m)^\t\tcarrier=", chunk)))
+    for _owner, block in an._country_blocks(body):              # noqa: SLF001
+        for m in re.finditer(r"\n\t\tair_wing_pool=\{", block):
+            open_at = block.index("{", m.start())
+            pool = sg.parse_clausewitz(block[open_at + 1:sg.matching_brace(block, open_at) - 1])
+            base = an._ref(pool.get("air_base"))                # noqa: SLF001
+            if base in out:
+                out[base].planes += sum(an._int(x.get("count"))    # noqa: SLF001
+                                        for x in sg._as_list(pool.get("air_wings"))  # noqa: SLF001
+                                        if isinstance(x, dict))
+    return out
+
+
+def stock(text: str, me: str) -> dict[str, int]:
+    """Equipment name -> amount in ``me``'s stockpile (production.equipments), above zero only."""
+    from . import industry_save as save
+    from .air_idle_alert import equipment_names
+
+    countries = save.find(text, "countries", 0)
+    mine = save.find(text, me.upper(), 1, countries[0], countries[1]) if countries else None
+    prod = save.find(text, "production", 2, mine[0], mine[1]) if mine else None
+    eqs = save.find(text, "equipments", 3, prod[0], prod[1]) if prod else None
+    if eqs is None:
+        return {}
+    names = equipment_names(text)
+    out: dict[str, int] = {}
+    for m in _STOCK.finditer(text, eqs[0], eqs[1] + 1):
+        name, amount = names.get((m.group(1), m.group(2))), int(float(m.group(3)))
+        if name and amount > 0:
+            out[name] = out.get(name, 0) + amount
+    return out
+
+
+def _archetype(index, equipment: str) -> str:
+    """The equipment's archetype from the playset, else its name without a trailing _<n>."""
+    found = index.equipment_archetype(equipment) if hasattr(index, "equipment_archetype") else None
+    return found or re.sub(r"_\d+$", "", equipment)
+
+
+def _a(kind: str) -> str:
+    words = kind.replace("_", " ")
+    return ("an " if words[0] in "aeiou" else "a ") + words
+
+
+def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
+    """#1447: ``wing_order`` action ``deploy``: one wing of an air unit type from ``me``'s stock
+    onto a base, as the air screen deploys one. Refused with the reason for an unknown unit type,
+    no stock, no such base, a base of the wrong kind, one the country may not use and a full one.
+    The game's own check decides the rest; the deploy takes AIR_DEPLOYMENT_DAYS (2)."""
+    units = air_units(index)
+    name = str(args.get("unit") or "").strip()
+    unit = units.get(name)
+    if unit is None:
+        raise Refused(f"unit {name!r} is not an air unit type (common/units: "
+                      f"{', '.join(sorted(units)[:30]) or 'none read'})")
+    if unit.type in NOT_DEPLOYED:
+        raise Refused(f"{name} is not deployed by this order yet (which base takes it is not read)")
+    if unit.size <= 0:
+        raise Refused(f"{name} has no land wing size: it flies from carriers only")
+    have = stock(text, me)
+    for archetype, per in unit.need.items():
+        got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
+        if got < per * unit.size:
+            raise Refused(f"deploying {name} takes {per * unit.size} {archetype} and you have {got} "
+                          "in stock")
+    base = args.get("base")
+    if not re.fullmatch(r"[0-9]+", str(base or "")):
+        raise Refused("deploy needs base, a base id (the air_navy_command view lists yours)")
+    bases = read_bases(text)
+    b = bases.get(int(base))
+    if b is None:
+        raise Refused(f"there is no base {base} in the last save")
+    want = ("rocket_site" if unit.type in ROCKET_TYPES else
+            "gun_emplacement" if unit.type in EMPLACEMENT_TYPES else "air_base")
+    if b.kind != want or b.carrier:
+        raise Refused(f"{name} deploys onto {_a(want)}; base {b.id} is "
+                      f"{'a carrier' if b.carrier else _a(b.kind)}")
+    if me.upper() not in b.countries and int(base) not in w.usable_bases:
+        raise Refused(f"base {b.id} is not one you may use (yours or granted to you)")
+    if b.capacity and b.planes + unit.size > b.capacity:
+        raise Refused(f"base {b.id} is full: {b.planes} of {b.capacity} in use, and a {name} wing "
+                      f"is {unit.size}")
+    return Plan("CDeployAirWingCommand", {"base_id": b.id, "sub_unit": name},
+                f"a {name} wing of {unit.size} deployed onto {b.kind.replace('_', ' ')} {b.id} "
+                f"(state {b.state}); it takes 2 days to arrive")
+
+
+def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") -> Plan:
     """The command for one ``wing_order`` (Refused when the air screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in WING_ACTIONS:
         raise Refused(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
+    if action == "deploy":
+        return plan_deploy(args, text, me, w, index)
     ids = _ids(args, "wings", "wing")
     wings = []
     for i in ids:
@@ -846,7 +1017,10 @@ def _carried(name: str, args: dict) -> list[str]:
              "region, keeping their mission), rebase (wing, base: an air base you may use; the "
              "transfer takes days), cancel_rebase (wing), period (wing, period: day, night or "
              "both), aggressiveness (wing, level: no_retreat, normal or low), split (wing, planes), "
-             "disband (wing), release (wings: hand them back to the game's AI). After a split the "
+             "disband (wing), release (wings: hand them back to the game's AI), deploy (unit: an "
+             "air unit type such as nuclear_missile or fighter, base: a base you may use; one wing "
+             "of that type from your stock, missiles onto a rocket site, planes onto an air base, "
+             "arriving in 2 days). After a split the "
              "game's AI may merge the new wing back into the old one (in a test it did within a "
              "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
@@ -860,7 +1034,8 @@ def _carried(name: str, args: dict) -> list[str]:
                  "mission": {"type": "string"}, "region": {"type": ["integer", "string"]},
                  "base": {"type": "integer"}, "period": {"type": "string", "enum": list(PERIODS)},
                  "level": {"type": "string", "enum": list(AGGRESSION)},
-                 "planes": {"type": "integer", "minimum": 1}},
+                 "planes": {"type": "integer", "minimum": 1},
+                 "unit": {"type": "string"}},
               "required": ["action"]})
 def wing_order(args: dict, tag: str, index) -> list[str]:
     _routed("wing_order", tag)
@@ -926,6 +1101,10 @@ def command_view(ctx, ident: str | None) -> dict:
                     for x in w.wings.values()][:80]
     out["ports_you_may_use"] = [f"province {p} (naval base {w.naval_bases.get(p)})"
                                 for p in ports_you_may_use(w, ctx.index)][:60]
+    bases = read_bases(ctx.text())
+    out["deploy_onto"] = [f"{b.kind.replace('_', ' ')} {b.id} state {b.state}: {b.planes} of "
+                          f"{b.capacity} in use" for b in bases.values()
+                          if me in b.countries and not b.carrier][:60]
     out["air_bases_you_may_use"] = [
         f"base {b} state {w.bases.get(b, {}).get('state')} capacity "
         f"{w.bases.get(b, {}).get('capacity')} wings here "
