@@ -197,14 +197,6 @@
           "status": "confirmed",
           "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE's offer waits with HAI as 71660 in W5 (1942-08-31)."
         },
-        "join_faction": {
-          "class": "CJoinFactionAction@NFactions",
-          "ctor_rva": "0x16a1290",
-          "size": 128,
-          "status": "static",
-          "off": "it has not been sent in a running game yet",
-          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1496). The constructor takes the invitation's arguments (0x16a1620, seen posted): it sets vtable 0x2a68fe0, a byte at +0x78 and the id 0x2fd3. The size is what its deleting destructor (0xb06640) gives back."
-        },
         "offer_join_faction": {
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
@@ -212,6 +204,14 @@
           "status": "static",
           "off": "the two invitations tried in a running game were refused by the game's own check, so none has been seen arriving",
           "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502). In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's invitations to HAI and to SPR were refused by the game's own check (IsSelectable is false), as a person's would be: the check (0x16b7560) asks the joining rules of the inviter's faction, and SWE's takes only countries with a Nordic capital; SPR was in the Axis already."
+        },
+        "join_faction": {
+          "class": "CJoinFactionAction@NFactions",
+          "ctor_rva": "0x16a1290",
+          "size": 128,
+          "status": "static",
+          "off": "it has not been sent in a running game yet",
+          "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1496). The constructor takes the invitation's arguments (0x16a1620, seen posted): it sets vtable 0x2a68fe0, a byte at +0x78 and the id 0x2fd3. The size is what its deleting destructor (0xb06640) gives back."
         },
         "military_access": {
           "class": "CMilitaryAccessAction",
