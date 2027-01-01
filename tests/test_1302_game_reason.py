@@ -45,7 +45,7 @@ def _host(cc: str, folder: Path, signatures: str, expected: int):
 def test_1302_the_ack_carries_the_game_s_reason_and_the_string_is_freed_as_the_game_frees_it(
         tmp_path):
     run, acks = _host(require_cc(), tmp_path / "r", _SIGNATURES + _WRAPPER + _REASON, 1)
-    assert run.returncode == 0 and run.stdout.startswith("ok 5 allocs 4"), run.stdout + run.stderr
+    assert run.returncode == 0 and run.stdout.startswith("ok 5 allocs 5"), run.stdout + run.stderr
     got = {a.seq: (a.posted, a.guard, a.reason) for a in acks}
     assert got[1] == (False, True, "#~ too far")
     assert got[2] == (False, True, "#~ none of the navies were able to move to the target")
@@ -53,6 +53,8 @@ def test_1302_the_ack_carries_the_game_s_reason_and_the_string_is_freed_as_the_g
     assert got[4][2].startswith("#~ long:xxx") and len(got[4][2]) == 240   # bounded
     assert got[5][2] == "#~ bad split line end"           # colour codes, pipe, CR LF and tab
     assert got[6] == (True, False, "")                    # posted: no reason in the ack
+    # a control byte marks a colour code: dropped with its letter; a newline is still a space
+    assert got[7][2] == "#~ -1 Argentinean opinion of Colombia next"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the DLL is a Windows build")
@@ -61,8 +63,8 @@ def test_1302_without_the_operator_delete_no_string_is_passed(tmp_path):
     reason is empty."""
     run, acks = _host(require_cc(), tmp_path / "n", _SIGNATURES + _WRAPPER, 0)
     assert run.returncode == 0 and run.stdout.startswith("ok 5 allocs 0"), run.stdout + run.stderr
-    assert [a.reason for a in acks] == [""] * 6
-    assert [a.guard for a in acks] == [True] * 5 + [False]
+    assert [a.reason for a in acks] == [""] * 7
+    assert [a.guard for a in acks] == [True] * 5 + [False, True]
 
 
 def test_1302_old_and_new_acks_parse_both_ways():

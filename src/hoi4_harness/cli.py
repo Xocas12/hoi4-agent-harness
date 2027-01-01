@@ -2175,6 +2175,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             # #1120, #1218: the LLM runs this country's raids, so the game's raid AI is held for
             # it (the hold's layout is confirmed; a lease the DLL lets lapse by itself)
             deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
+            deskcmd.RAID_WARNS[tag.upper()] = route.warn           # #1502
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
             say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
                 "set_raid_auto_launch go through the command route "

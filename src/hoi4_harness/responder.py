@@ -2078,6 +2078,35 @@ class Responder:
         thread.start()
         return thread
 
+    def raid_warn_tick(self) -> threading.Thread | None:
+        """#1502: once a game day, read from the game the raids on this country its intelligence
+        has detected (deskcmd.RaidRoute.warn), on a side thread, and wake the LLM with each new one
+        as the game's "Incoming Raids Detected" alert does a person."""
+        from . import deskcmd
+
+        warn = deskcmd.RAID_WARNS.get(self.tag.upper())
+        if warn is None:
+            return None
+        last = getattr(self, "_raid_warn_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        date = self._now_date()
+
+        def run() -> None:
+            try:
+                alerts, note = warn(date)
+                if note:
+                    self._log(f"responder {self.tag}: {note}")
+                if alerts:
+                    self.fast_wake(alerts)
+            except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
+                self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"raidwarn-{self.tag}")
+        self._raid_warn_thread = thread
+        thread.start()
+        return thread
+
     def ai_filter_tick(self) -> threading.Thread | None:
         """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
         holds), on a side thread (the post waits for its ack). The DLL gives the units back to the
@@ -5322,6 +5351,10 @@ class Responder:
             self.raid_hold_tick()
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
+        try:
+            self.raid_warn_tick()
+        except Exception as exc:  # noqa: BLE001 - the raid warning must never stop the tick
+            self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
         try:
             self.ai_filter_tick()
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick

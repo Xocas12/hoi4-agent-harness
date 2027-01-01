@@ -1138,6 +1138,8 @@ def reach_text(got, args: dict, values: dict) -> str:
 #: tag -> RaidRoute.keep_hold, for the countries whose raid AI the DLL holds (#1120); the
 #: responder calls it on every tick (cli._command_routes registers it).
 RAID_HOLDS: dict[str, Callable[[], str]] = {}
+#: #1502: tag -> its raid route's daily read of the raids detected against it (RaidRoute.warn)
+RAID_WARNS: dict[str, Callable] = {}
 #: tag -> the keeper of that country's AI filter list (:class:`_Filter`): the AirNavyRoute whose
 #: claimed fleets and wings it holds (#1275), else the RequestRoute alone (#1294). The responder
 #: renews the list (keep_filter) and releases it at close.
@@ -1373,6 +1375,56 @@ class RaidRoute(_Route):
     #: The raid AI hold's lease (#1120): the DLL lets the country go by itself this long after the
     #: last renewal, and the responder renews it every HOLD_RENEW_S.
     HOLD_LEASE_S, HOLD_RENEW_S = 180, 60
+
+    #: #1502: the ids read below the highest a save has shown, and the window the DLL reads
+    WARN_BACK, WARN_WINDOW = 192, 256
+
+    def warn(self, date: str | None) -> tuple[list, str]:
+        """#1502: the game's "Incoming Raids Detected" alert, read from the game once a game day:
+        the raids aimed at this country that its intelligence has detected (cmdchannel.raid_sweep,
+        which names no other raid). ``(alerts, note)``: an alert for each raid not said before by
+        this read or by a save (projects_raids.DETECT_SAID); ``note`` says what was read, for the
+        log, '' when nothing was due."""
+        from . import projects_raids
+
+        day = (date or "")[:10]
+        top = projects_raids.TOP_RAID_ID
+        if not day or day == getattr(self, "_warned_day", None) or top <= 0:
+            return [], ""
+        self._warned_day = day
+        first = max(1, top - self.WARN_BACK)
+        try:
+            recipe = cmdchannel.raid_sweep(first, self.WARN_WINDOW, self._index(self.tag),
+                                           layouts=self.layouts, allow_static=self.unproven)
+        except (ValueError, KeyError) as exc:
+            return [], f"incoming raids not read: {exc}"
+        channel = self.channel()
+        if channel is None:
+            return [], "incoming raids not read: the command DLL is not in the game"
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return [], f"incoming raids not read: {exc}"
+        if ack is None or isinstance(ack, cmdchannel.Pending) or getattr(ack, "refused", None):
+            why = getattr(ack, "refused", None) or "no answer"
+            return [], f"incoming raids not read: {why}"
+        found = cmdchannel.raid_sweep_ack(ack.line)
+        if found is None:
+            return [], "incoming raids not read: an answer the harness cannot read"
+        tags = {v: k for k, v in (self.indexes() or {}).items()}
+        out = []
+        for r in found:
+            key = (self.tag, str(r["raid"]))
+            if key in projects_raids.DETECT_SAID:
+                continue
+            projects_raids.DETECT_SAID.add(key)
+            where = (f"province {r['province']}" if r["province"]
+                     else f"state {r['state']}" if r["state"] else "?")
+            out.append(projects_raids.incoming_alert(
+                self.tag, str(r["raid"]), tags.get(r["by"], "an enemy"), r["type"], where,
+                r["phase"], day))
+        cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
+        return out, f"incoming raids read for {day}: {len(out)} new ({cost} us)"
 
     def keep_hold(self) -> str:
         """Renew the raid AI hold for this country (cmdchannel.call_hold), at most every

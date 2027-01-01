@@ -1124,6 +1124,67 @@ def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
             "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
 
 
+#: #1502: the raids' phases as the game numbers them (the odds query reads the same field)
+RAID_PHASES = {1: "ASSEMBLING", 2: "PREPARING", 3: "PREPARED", 4: "IN_PROGRESS", 5: "ENDED"}
+_SWEEP_FNS = ("israid", "resolve", "victim", "symbol_name")
+
+
+def raid_sweep(first: int, count: int, country: int, *, layouts: dict | None = None,
+               allow_static: bool = False) -> Recipe:
+    """#1502: the read-only query for the raids aimed at ``country`` (its index) that it has
+    detected, among raid ids ``first`` .. ``first + count - 1``: the DLL resolves each with the
+    game's own functions and names only those (``sweep=1|found=N|raids=...``); nothing else, not
+    even a count of the others. Nothing is posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_sweep")
+    if q is None:
+        raise ValueError("no raid sweep query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid sweep query is {q['status']}, not confirmed in the rig")
+    first, count, country = int(first), int(count), int(country)
+    if first < 1 or not 0 < count <= int(q.get("window", 256)) or first + count > 0xFFFFFFFF:
+        raise ValueError(f"raid ids {first} to {first + count - 1} are not a window")
+    if not 0 < country <= 0xFFFF:
+        raise ValueError(f"country {country} is not a country index")
+    rva = [_hex(q, f"{n}_rva") for n in _SWEEP_FNS]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _SWEEP_FNS)
+    if len(sig) != 8 * len(_SWEEP_FNS):
+        raise ValueError("every raid sweep signature is 8 bytes")
+    args = (first | count << 32,
+            int(q["handle_type"]) | _hex(q, "type_symbol_offset") << 16 | country << 32,
+            rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            _hex(q, "phase_offset") | _hex(q, "detected_offset") << 16
+            | _hex(q, "target_offset") << 32 | _hex(q, "type_offset") << 48,
+            _hex(q, "owner_offset") | _hex(q, "owner_tag_offset") << 16
+            | _hex(q, "prep_offset") << 32 | _hex(q, "days_offset") << 48,
+            _hex(q, "target_province_offset") | _hex(q, "target_state_offset") << 16
+            | _hex(q, "province_id_offset") << 32 | _hex(q, "state_id_offset") << 48)
+    return Recipe(0, 0x28, args, sig, FLAG_ODDS | FLAG_REACH, name="raid sweep")
+
+
+def raid_sweep_ack(line: str) -> list[dict] | None:
+    """#1502: the detected raids on the asker from a sweep answer, each ``{raid, phase, type, by,
+    province, state, prep_hours, days_launchable}`` (``by`` a country index); None for any
+    other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("sweep") != "1":
+        return None
+    out = []
+    for entry in filter(None, kv.get("raids", "").split(";")):
+        parts = entry.split(":")
+        if len(parts) != 8:
+            return None
+        try:
+            rid, phase = int(parts[0]), int(parts[1])
+            by, prov, state, prep, days = (int(x) for x in parts[3:])
+        except ValueError:
+            return None
+        out.append({"raid": rid, "phase": RAID_PHASES.get(phase, str(phase)), "type": parts[2],
+                    "by": by, "province": prov or None, "state": state or None,
+                    "prep_hours": prep, "days_launchable": days})
+    return out
+
+
 #: #1256: where a reach plan's tail starts in the blob (the names must end before it), as in
 #: llmb_cmd.c REACH_TAIL; and the reach verdicts the DLL gives, with the words for each
 REACH_TAIL = 72

@@ -1012,9 +1012,12 @@ def raid_snapshot(text: str, me: str, index=None) -> dict:
     out = {}
     scan = S.SaveScan(text)
     live_on_us = _live_victims(scan, index, me) if index is not None else {}
+    global TOP_RAID_ID
     for tag, raid in _instances(scan):
         rid = raid.get("id")
         rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        if rid.isdigit() and int(rid) > TOP_RAID_ID:
+            TOP_RAID_ID = int(rid)      # #1502: where the DLL's daily read looks (not shown)
         victim = str(raid.get("victim_country") or "") or (live_on_us.get(rid, "") if tag != me else "")
         if me not in (tag, victim):
             continue
@@ -1172,6 +1175,9 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
     return out
 
 
+#: #1502: the highest raid id in a save read so far: the daily DLL read looks below and just
+#: above it (the game numbers raids in one sequence). The harness's own, never shown to the LLM.
+TOP_RAID_ID = 0
 #: #1502: (country, raid id) of raids on us already reported detected, by a save or the DLL's read
 DETECT_SAID: set[tuple[str, str]] = set()
 #: #1502: (country, raid id) of raids on us seen live in a save read before; its hit is still news
