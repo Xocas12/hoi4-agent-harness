@@ -445,6 +445,9 @@ static void reason_field(const game_string_t *s, char *out, size_t outsz) {
         unsigned char c = t[i];
         if (c == 0xc2 && i + 1 < n && t[i + 1] == 0xa7) { i += 2; continue; }   /* the same in UTF-8 */
         if (c == 0xa7) { i++; continue; }
+        /* the game's colour codes also come as a control byte and a letter (G3REQ: "-1 YArgentinean
+         * ! opinion"); both go, as for 0xa7. Tab, CR and LF stay spaces. */
+        if (c < 0x20 && c != '\t' && c != '\r' && c != '\n') { i++; continue; }
         if (c < 0x20 || c == 0x7f || c == '|') c = ' ';
         if (c == ' ' && (k == 0 || out[k - 1] == ' ')) continue;
         out[k++] = (char)c;
@@ -2210,6 +2213,145 @@ static void raid_reach(const cmd_t *c, int paused, int speed) {
                  raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
 }
 
+/* FLAG_ODDS|FLAG_REACH together (#1502): the raids aimed at one country that its intelligence has
+ * detected, read on the game's thread for the game's "Incoming Raids Detected" alert. Each raid
+ * id of a bounded window is resolved through the game's own functions (the commands' raid test
+ * and resolve, as the odds query does); its victim comes from the game's own reading of the
+ * target (0x10728a0 in 1.20.2.1: the building's owner, else the province's controller, else the
+ * state's), and its detected byte is the one the save writes as detected=yes. Only raids whose
+ * victim is the asking country, with that byte set and not ended, are named in the answer:
+ * nothing about any other raid is written, not even a count. Nothing is posted or written.
+ * args: first id|count<<32 (count 1..256), handle type|type symbol off<<16|country<<32,
+ * israid|resolve<<32, victim|symbol name<<32, phase|detected<<16|target<<32|type<<48,
+ * owner|owner tag<<16|prep<<32|days<<48, target province|target state<<16|province id<<32|state
+ * id<<48; blob: the four functions' first 8 bytes in that order. */
+#define SWEEP_FNS 4
+#define SWEEP_MAX 256
+/* first = 0: the window comes from the game, not from a save (#1502, W1: no save the harness
+ * compared had given it, and nothing was read). It starts SWEEP_BACK ids below the highest raid id
+ * a sweep of this game has seen (g_sweep_hi; 1 before the first), and every sweep goes on past its
+ * window while raids keep turning up: up to SWEEP_GAP ids beyond the last one, SWEEP_WALK ids at
+ * most. The game numbers raids (and each country's dummy entry) in one sequence. Only the DLL
+ * keeps g_sweep_hi; no answer carries it. */
+#define SWEEP_BACK 192
+#define SWEEP_GAP 64
+#define SWEEP_WALK 4096
+static volatile LONG g_sweep_hi;
+#define SWEEP_FOUND_MAX 16
+typedef int32_t *(*sweep_victim_t)(void *target, int32_t *out);
+typedef const char *(*sweep_symname_t)(int32_t sym);
+
+static int readable(const void *p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!p || (uintptr_t)p < 0x10000) return 0;
+    if (!VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return 0;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
+    if (!(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ
+                         | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    return (uintptr_t)p + n <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+}
+
+/* an MSVC std::string (32 bytes: buffer or pointer, size at +0x10, capacity at +0x18) */
+static void sweep_name(const char *entry, char *out, size_t cap) {
+    out[0] = 0;
+    if (!readable(entry, 32)) return;
+    uint64_t size, room;
+    memcpy(&size, entry + 0x10, 8); memcpy(&room, entry + 0x18, 8);
+    if (size > room) return;
+    const char *s = room > 15 ? *(const char *const *)entry : entry;
+    if (size == 0 || size >= cap || !readable(s, (size_t)size)) return;
+    size_t j = 0;
+    for (size_t i = 0; i < size; i++) {
+        char ch = s[i];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_')
+            out[j++] = ch;
+    }
+    out[j] = 0;
+}
+
+static void raid_sweep(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    uint32_t fn[SWEEP_FNS] = {0};
+    LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    /* the four signatures are the blob's first 32 bytes: a v4 message always carries MAX_BLOB */
+    _Static_assert(SWEEP_FNS * CALL_SIG <= MAX_BLOB, "the sweep's signatures fit the blob");
+    if (c->wire != 4 || r->argc != 7 || c->blob_len < SWEEP_FNS * CALL_SIG) why = "bad sweep recipe";
+    for (uint32_t i = 0; !why && i < r->argc; i++)
+        if (r->kind[i] != ARG_IMM) why = "bad sweep recipe";
+    const uint32_t first = (uint32_t)r->arg[0], count = (uint32_t)(r->arg[0] >> 32);
+    const uint32_t htype = (uint32_t)(r->arg[1] & 0xffff), sym_off = (uint32_t)((r->arg[1] >> 16) & 0xffff);
+    const int32_t me = (int32_t)(uint32_t)(r->arg[1] >> 32);
+    if (!why && (!count || count > SWEEP_MAX || (uint64_t)first + count > 0xffffffffull || me <= 0))
+        why = "bad sweep window";
+    for (int i = 0; !why && i < SWEEP_FNS; i++) {
+        fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi)
+            why = "a sweep function is not in the game's code";
+    }
+    const uint64_t o4 = r->arg[4], o5 = r->arg[5], o6 = r->arg[6];
+    const uint32_t phase_off = (uint32_t)(o4 & 0xffff), det_off = (uint32_t)((o4 >> 16) & 0xffff),
+                   tgt_off = (uint32_t)((o4 >> 32) & 0xffff), type_off = (uint32_t)(o4 >> 48),
+                   own_off = (uint32_t)(o5 & 0xffff), own_tag_off = (uint32_t)((o5 >> 16) & 0xffff),
+                   prep_off = (uint32_t)((o5 >> 32) & 0xffff), days_off = (uint32_t)(o5 >> 48),
+                   tprov_off = (uint32_t)(o6 & 0xffff), tstate_off = (uint32_t)((o6 >> 16) & 0xffff),
+                   prov_id_off = (uint32_t)((o6 >> 32) & 0xffff), state_id_off = (uint32_t)(o6 >> 48);
+    if (!why && !*(void **)RVA(LLMB_GAME_GLOBAL_RVA)) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = 0; !why && i < SWEEP_FNS; i++)
+        if (memcmp(RVA(fn[i]), r->blob + i * CALL_SIG, CALL_SIG) != 0)
+            why = "a sweep function's first bytes are not the recipe's (another game build?)";
+    if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    char list[SWEEP_FOUND_MAX * 96 + 1] = "";
+    size_t used = 0;
+    int found = 0;
+    const uint32_t seen = (uint32_t)g_sweep_hi;
+    const uint32_t lo = first ? first : (seen > SWEEP_BACK ? seen - SWEEP_BACK : 1);
+    uint32_t hi = seen;                          /* the highest raid id seen, this sweep included */
+    for (uint32_t k = 0; k < SWEEP_WALK && (k < count || lo + k <= hi + SWEEP_GAP)
+                         && lo + k < 0xffffff00u && found < SWEEP_FOUND_MAX; k++) {
+        const uint32_t handle[2] = {htype, lo + k};
+        if (!((odds_israid_t)RVA(fn[0]))(handle)) continue;
+        if (lo + k > hi) hi = lo + k;
+        char *raid = (char *)((odds_resolve_t)RVA(fn[1]))(handle);
+        if (!readable(raid, 0x200)) continue;
+        int32_t phase; memcpy(&phase, raid + phase_off, 4);
+        if (phase >= 5 || !raid[det_off]) continue;               /* ended, or not detected */
+        char *target = raid + tgt_off;
+        void *bld = *(void **)target, *prov = *(void **)(target + tprov_off),
+             *state = *(void **)(target + tstate_off);
+        if (!bld && !prov && !state) continue;                    /* a leader target: not read */
+        if ((bld && !readable(bld, 0x100)) || (prov && !readable(prov, 0x200))
+            || (state && !readable(state, 0x100))) continue;
+        int32_t victim = 0;
+        ((sweep_victim_t)RVA(fn[2]))(target, &victim);
+        if (victim != me) continue;
+        /* from here on, a raid aimed at the asker that the asker has detected */
+        char *owner = *(char **)(raid + own_off), *type = *(char **)(raid + type_off);
+        int32_t by = 0, pid = 0, sid = 0, prep = 0, days = 0, sym = 0;
+        if (readable(owner, own_tag_off + 4)) memcpy(&by, owner + own_tag_off, 4);
+        if (prov) memcpy(&pid, (char *)prov + prov_id_off, 4);
+        if (state) memcpy(&sid, (char *)state + state_id_off, 4);
+        memcpy(&prep, raid + prep_off, 4); memcpy(&days, raid + days_off, 4);
+        char name[64] = "";
+        if (readable(type, sym_off + 4)) {
+            memcpy(&sym, type + sym_off, 4);
+            sweep_name(((sweep_symname_t)RVA(fn[3]))(sym), name, sizeof name);
+        }
+        int n = snprintf(list + used, sizeof list - used, "%s%u:%d:%s:%d:%d:%d:%d:%d",
+                         found ? ";" : "", lo + k, phase, name[0] ? name : "?", by, pid, sid, prep, days);
+        if (n < 0 || (size_t)n >= sizeof list - used) break;
+        used += (size_t)n;
+        found++;
+    }
+    if (hi > seen) InterlockedExchange(&g_sweep_hi, (LONG)hi);
+    QueryPerformanceCounter(&t1);
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|sweep=1|found=%d|raids=%s|check=%s"
+             "|lax=%d|us=%lld|paused=%d|speed=%d", r->seq, found, list, CHECK_NAME[check_path()],
+             class_byte(), (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), paused,
+             speed);
+}
+
 /* FLAG_ANSWER (#1475): would the other country agree to a request, and why: what the diplomacy
  * screen's send window shows before the button is pressed (0x1d1e297 in 1.20.2.1). The request is
  * built as FLAG_ACTION builds it, is never posted, and is destroyed here. The engine's own sum
@@ -2318,6 +2460,10 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_AI_FILTER) && !(r->flags & ~KNOWN_FLAGS)) {
         ai_filter(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && r->flags == (FLAG_ODDS | FLAG_REACH)) {
+        raid_sweep(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & FLAG_ODDS) && !(r->flags & ~KNOWN_FLAGS)) {

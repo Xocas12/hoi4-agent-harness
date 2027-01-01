@@ -107,12 +107,13 @@ GENCACHE = __import__("os").environ["HOI4_GENCACHE_DIR"]
 
 #: What ``cli._command_routes`` registers for the process: module, then its dicts and sets.
 _COMMAND_REGISTRIES = {
-    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS"),
+    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS", "RAID_WARNS", "RAID_SWEEPS"),
     "live_routes": ("_COMMAND", "_REPLACED"),
     "send_request": ("ROUTED",),
     "person_requests": ("ROUTED", "PERSON"),
     "projectcmd": ("ROUTES",),
-    "projects_raids": ("ROUTED", "ODDS", "REACH"),
+    # HELD: a lease test's raid AI hold told test_1023's raids view the AI was held (#1502)
+    "projects_raids": ("ROUTED", "ODDS", "REACH", "HELD", "SAVE_FED"),
     "linecmd": ("ROUTES",),
     "templatecmd": ("ROUTES",),
     "tradecmd": ("ROUTES",),
