@@ -101,3 +101,14 @@ def test_1291_cancel_rebase_posted_while_a_transfer_is_under_way():
     plan = cancel("\t\t\t\ttransferring_to=141\n\t\t\t\ttransfer_progress=0.2\n"
                   "\t\t\t\ttransfer_cancelled=no\n")
     assert plan.command == "CStratAirCancelTransferCommand"
+
+
+def test_1235_transferring_to_is_the_state_of_the_base_not_the_base():
+    """P10R3: wing 6 rebased to base 199 showed transferring_to=171, base 199's state. The world
+    gives the base back (here: base 4 sits in state 1), so a step that compares it with the base
+    it ordered is right; a state with no base we know stays as the state."""
+    def transferring(to):
+        text = SAVE.format(transfer=f"\t\t\t\ttransferring_to={to}\n\t\t\t\ttransfer_progress=3\n")
+        return anc.world(text, "GER").wings[28].transferring
+    assert transferring(1) == 4
+    assert transferring(77) == 77

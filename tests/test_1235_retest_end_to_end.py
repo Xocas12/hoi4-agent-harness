@@ -104,7 +104,9 @@ def game_world() -> anc.World:
 INDEX = SimpleNamespace(states={"1": SimpleNamespace(provinces=["241", "242"]),
                                 "2": SimpleNamespace(provinces=["6389"]),
                                 "3": SimpleNamespace(provinces=["3552"])})
-WHERE = {241: (10.0, 10.0), 6389: (400.0, 30.0), 3552: (200.0, 200.0)}
+#: 2900: the sea province nearest task force 585 (at 241) that is off its path, where move goes
+WHERE = {241: (10.0, 10.0), 6389: (400.0, 30.0), 3552: (200.0, 200.0), 2900: (14.0, 10.0),
+         2908: (12.0, 10.0)}
 
 
 @pytest.fixture
@@ -117,7 +119,8 @@ def plan(tmp_path, monkeypatch):
         monkeypatch.setattr(raid_plan, "base_positions",
                             lambda index: {"air_base": {1: [241], 2: [6389], 3: [3552]}})
         monkeypatch.setattr(air_navy, "region_map",
-                            lambda index: ({241: 274, 242: 274, 6389: 275, 3552: 276}, {}, set()))
+                            lambda index: ({241: 274, 242: 274, 6389: 275, 3552: 276,
+                                            2900: 206, 2908: 206}, {}, set(nlc.SWEEP)))
         monkeypatch.setattr(nlc, "positions", lambda game_dir: WHERE)
         text = 'HOI4txt\ndate="1941.1.10.22"\n'
         standin, notes, lines = dry.StandIn(), [], []

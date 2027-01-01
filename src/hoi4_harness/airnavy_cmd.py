@@ -167,6 +167,18 @@ def _root(text: str, key: str) -> str:
     return text[open_at:sg.matching_brace(text, open_at)]
 
 
+def _transfer_base(w: World, x: dict) -> int | None:
+    """The air base a transfer under way goes to. The save's transferring_to is the STATE of that
+    base, not the base (P10R3: wing 6 rebased to base 199 showed transferring_to=171, base 199's
+    state), so it is turned back into the base by the bases read; a state with no base we know
+    stays as the state number."""
+    if "transferring_to" not in x or str(x.get("transfer_cancelled") or "no") == "yes":
+        return None
+    state = an._int(x["transferring_to"])                        # noqa: SLF001
+    by_state = {b.get("state"): base for base, b in w.bases.items() if isinstance(b, dict)}
+    return by_state.get(state, state)
+
+
 def world(text: str, me: str) -> World:
     """``me``'s wings, the air bases it may use, its task forces and fleets, from a save."""
     me = me.upper()
@@ -198,8 +210,7 @@ def world(text: str, me: str) -> World:
                     an._int(x.get("count")), base, an._int(mission.get("type")),  # noqa: SLF001
                     an._int(mission.get("strategic_region")),  # noqa: SLF001
                     an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")),  # noqa: SLF001
-                    an._int(x["transferring_to"]) if "transferring_to" in x  # noqa: SLF001
-                    and str(x.get("transfer_cancelled") or "no") != "yes" else None)
+                    _transfer_base(w, x))
     pos = 0
     for after in an._starts(text, "fleet={"):                   # noqa: SLF001
         if after <= pos:
