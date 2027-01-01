@@ -1554,7 +1554,7 @@ class AirNavyRoute(_Filter, _Route):
                             f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
             except Exception as exc:  # noqa: BLE001 - the order stands without it
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
-        self.book.claim(plan, world.hour)
+        self.book.claim(plan, world.hour, world)
         after = self._after(channel, plan)
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
@@ -1570,6 +1570,14 @@ class AirNavyRoute(_Filter, _Route):
             world = anc.world(self._save(channel), self.tag)
         except Exception as exc:  # noqa: BLE001 - posted all the same
             return f"the save after it could not be read ({exc})"
+        if plan.check[0] == "split":
+            held = self.book.follow_splits(world)
+            notes = self.book.take_notes()
+            if held:
+                return (f"the next save shows wing(s) {', '.join(map(str, held))} split off; "
+                        "both wings are held from the game's AI while its filter is on")
+            return "; ".join(notes) or ("the next save does not show the new wing yet (it is "
+                                        "held once a save shows it)")
         got = [anc.shows(world, plan.kind, i, plan.check) for i in plan.ids]
         if all(got):
             return "the next save shows it"

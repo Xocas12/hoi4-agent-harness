@@ -427,7 +427,8 @@ def plan_wing(args: dict, w: World, index=None) -> Plan:
             raise Refused(f"split needs planes, between 1 and {x.planes - 1} (wing {x.id} has "
                           f"{x.planes})")
         return Plan("CStratAirSplitCommand", {**single, "split_amount": int(n)},
-                    f"{n} planes split off wing {x.id}")
+                    f"{n} planes split off wing {x.id}", "wing", (x.id,),
+                    ("split", (int(n), x.base)))
     # disband
     return Plan("CDeleteAirWingCommand", {"wing_type": [WING_TYPE], "wing_id": [x.id]},
                 f"wing {x.id} disbanded")
@@ -524,6 +525,8 @@ def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | 
         x = w.wings.get(ident)
         if x is None:
             return None
+        if key in ("held", "split"):
+            return True                 # a hold only: the wing is there, nothing to post again
         if key == "mission":
             return bool(x.mission & int(want))
         return {"region": x.region, "base": x.base, "period": x.period}.get(key) == want
@@ -576,12 +579,33 @@ class Standing:
         self.claims: dict[tuple[str, int, str], Claim] = {}
         self.notes: list[str] = []
         self.lock = threading.Lock()
+        #: splits posted whose new wing no save has shown yet: parent, planes, base, the wings
+        #: there were before, the hour (#1235 P10R3: the AI merged a split wing back within a day)
+        self.splits: list[dict] = []
 
-    def claim(self, plan: Plan, hour: int | None) -> None:
+    def _hold(self, ident: int, what: str, hour: int | None) -> None:
+        """A wing kept as it is: the AI filter holds it (held_units), nothing is posted again."""
+        self.claims[("wing", ident, "held")] = Claim("wing", ident, "", {}, ("held", None), what,
+                                                     hour, held=True)
+
+    def claim(self, plan: Plan, hour: int | None, world: World | None = None) -> None:
         with self.lock:
-            if plan.release:
-                for key in [k for k in self.claims if k[0] == plan.kind and k[1] in plan.ids]:
+            if plan.release or plan.command == "CDeleteAirWingCommand":
+                # a release, or a wing the LLM disbands: its claims end (a split's hold too)
+                ids = plan.ids or tuple(plan.values.get("wing_id") or ())
+                kind = plan.kind or "wing"
+                for key in [k for k in self.claims if k[0] == kind and k[1] in ids]:
                     del self.claims[key]
+                self.splits = [p for p in self.splits if p["parent"] not in ids]
+                return
+            if plan.check is not None and plan.check[0] == "split":
+                planes, base = plan.check[1]
+                parent = plan.ids[0]
+                self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
+                           hour)
+                self.splits.append({"parent": parent, "planes": planes, "base": base,
+                                    "before": set(world.wings) if world is not None else None,
+                                    "hour": hour})
                 return
             if plan.check is None or not plan.kind or plan.check[0] == "base":
                 return                          # a rebase is a transfer under way, not a standing state
@@ -597,10 +621,61 @@ class Standing:
                                          plan.what, hour, undone=old.undone if old and
                                          old.check == plan.check else 0)
 
+    #: hours after which a split whose new wing no save shows is given up
+    SPLIT_WAIT_HOURS = 48
+
+    def _resolve_splits(self, w: World) -> None:
+        """Hold the wing each pending split made, once a save shows it for certain: a wing that
+        was not there before, at the parent's base, with the planes split off. Two splits that
+        could each be the other's (the same base and planes, before one save) or a split with
+        two such wings hold neither new wing, and the LLM is told. Called with the lock held."""
+        if not self.splits:
+            return
+        new = {i: x for i, x in w.wings.items()}
+        cands = {}
+        for n, p in enumerate(self.splits):
+            before = p["before"]
+            cands[n] = [i for i, x in new.items() if before is not None and i not in before
+                        and x.base == p["base"] and x.planes == p["planes"]]
+        keep = []
+        for n, p in enumerate(self.splits):
+            if p["parent"] not in w.wings:
+                self.notes.append(f"wing {p['parent']} is gone: its split is not followed")
+                continue
+            mine = cands[n]
+            shared = [i for i in mine if any(i in c for m, c in cands.items() if m != n)]
+            if len(mine) == 1 and not shared:
+                ident = mine[0]
+                self._hold(ident, f"wing {ident}, split off wing {p['parent']}, kept as split "
+                                  "(the AI may not merge it back)", w.hour)
+                continue
+            if mine:
+                self.notes.append(
+                    f"the save shows {len(mine)} new wing(s) ({', '.join(map(str, mine))}) that "
+                    f"could be the {p['planes']} planes split off wing {p['parent']}, and cannot "
+                    "tell which: neither is held, so the game's AI may merge them back; order "
+                    "the wing you mean by its id to keep it yours")
+                continue
+            if p["before"] is None or (p["hour"] is not None and w.hour is not None
+                                       and w.hour - p["hour"] > self.SPLIT_WAIT_HOURS):
+                self.notes.append(f"no save shows the wing split off wing {p['parent']}: it is "
+                                  "not held")
+                continue
+            keep.append(p)
+        self.splits = keep
+
+    def follow_splits(self, w: World) -> list[int]:
+        """Resolve the pending splits against a save; the new wings now held."""
+        with self.lock:
+            had = {k[1] for k in self.claims if k[2] == "held"}
+            self._resolve_splits(w)
+            return sorted(k[1] for k in self.claims if k[2] == "held" and k[1] not in had)
+
     def review(self, w: World) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold."""
         due: list[Claim] = []
         with self.lock:
+            self._resolve_splits(w)
             moved: dict[tuple[str, int], int] = {}
             for c in self.claims.values():
                 if shows(w, c.kind, c.id, c.check) is False:
@@ -677,7 +752,9 @@ def _carried(name: str, args: dict) -> list[str]:
              "region, keeping their mission), rebase (wing, base: an air base you may use; the "
              "transfer takes days), cancel_rebase (wing), period (wing, period: day, night or "
              "both), aggressiveness (wing, level: no_retreat, normal or low), split (wing, planes), "
-             "disband (wing), release (wings: hand them back to the game's AI). Ids are in the "
+             "disband (wing), release (wings: hand them back to the game's AI). After a split the "
+             "game's AI may merge the new wing back into the old one (in a test it did within a "
+             "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
              "wing back it is given again, at most once per AI planning cycle, and after "
              f"{MAX_UNDONE} undos you are told it does not hold. Refused with the reason when the "
@@ -795,7 +872,8 @@ def filter_text(route) -> list[str]:
                    "repair, engagement or home base, and no longer merges or splits them: send "
                    "them to repair (repair) and rebase them (home_base) yourself")
     if any(k == "wing" for k, _ in units):
-        out.append("for these wings the AI no longer sets missions or regions, rebases, splits "
-                   "or disbands them: rebase them yourself when their base is lost or out of range")
+        out.append("for these wings the AI no longer sets missions or regions, rebases, splits, "
+                   "merges or disbands them: rebase them yourself when their base is lost or out "
+                   "of range")
     out.append("release (fleet_order or wing_order, action release) gives a unit back to the AI")
     return out
