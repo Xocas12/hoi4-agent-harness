@@ -579,7 +579,7 @@ class GameFocus:
             slack = W.RELOAD_SLACK_DAYS
         else:
             slack = 0 if self._reloaded else self.slack()
-        for path, _mtime in files:
+        for path, _mtime in W.start_first(files):
             head = W._head(path)
             m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
             saved = save_date(m.group(1)) if m else None
