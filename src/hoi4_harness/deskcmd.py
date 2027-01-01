@@ -1547,7 +1547,7 @@ class RaidRoute(_Route):
         the game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country
         that its intelligence has detected, and no other; the window comes from the game, so no
         save is needed). ``(alerts, note)``: each raid said once by whichever read first shows it
-        (projects_raids.DETECT_SAID, HIT_SAID); ``note`` for the log: what was read, and every
+        (projects_raids.DETECT_SAID, ENDED_SAID); ``note`` for the log: what was read, and every
         reason for not reading, once and again when it changes (W1: a silent skip hid the whole
         failure). A post, a wait and one line to parse: the responder's raidsweep thread runs it."""
         from . import projects_raids
@@ -1607,27 +1607,28 @@ class RaidRoute(_Route):
         return out, "; ".join(notes)
 
     def _hits(self, found: list[dict], tags: dict, day: str) -> list:
-        """#1502 W1b: the game's "Enemy Raid Executed" on the day: a raid on us that the last read
-        showed launched (IN_PROGRESS) and this one no longer shows has hit (a launched raid cannot
-        be called off; the game drops it from the live ones when it lands). Said once per raid,
-        by this read or a save's (projects_raids.HIT_SAID); the outcome is the raids view's, and
-        the next save's. W1b: from the saves alone it came 6 and 7 days late."""
+        """#1502 W1b: a launched raid on us has ended, told on the day: one the last read showed
+        under way (IN_PROGRESS) that this one no longer shows. The game drops a raid from the
+        live ones when it ends; whether it hit, failed or was stopped is not in the answer, so
+        the alert says only that it ended and that the result follows (the save's got_raided, or
+        the bombing itself). Said once per raid (projects_raids.ENDED_SAID). W1b: from the saves
+        alone the end came 6 and 7 days late."""
         from . import projects_raids
 
         out, was = [], getattr(self, "_launched_on_us", {})
         now = {r["raid"] for r in found}
         for rid, r in sorted(was.items()):
             key = (self.tag, str(rid))
-            if rid in now or key in projects_raids.HIT_SAID:
+            if rid in now or key in projects_raids.ENDED_SAID:
                 continue
-            projects_raids.HIT_SAID.add(key)
+            projects_raids.ENDED_SAID.add(key)
             where = (f"province {r['province']}" if r["province"]
                      else f"state {r['state']}" if r["state"] else "?")
             out.append(projects_raids.Alert(
-                "got_raided", 2, self.tag,
-                f"enemy raid executed: {tags.get(r['by'], 'an enemy')}'s {r['type']} raid {rid} "
-                f"hit {where} (the outcome is in the raids view)", day,
-                f"{self.tag}:got_raided:{rid}"))
+                "raid_ended", 2, self.tag,
+                f"enemy raid ended: {tags.get(r['by'], 'an enemy')}'s {r['type']} raid {rid} on "
+                f"{where} is no longer under way; whether it hit is not known yet, the result "
+                "follows (raids view)", day, f"{self.tag}:raid_ended:{rid}"))
         self._launched_on_us = {r["raid"]: r for r in found if r["phase"] == "IN_PROGRESS"}
         return out
 

@@ -4,7 +4,8 @@ In W1b (livechecks/EDITW1B) the read ran once per tick, and SPR's tick was held 
 no read on 7.10 to 7.12, 7.14 to 7.15 and 7.17 to 7.25, so 558 (detected by 7.11) was first said
 on 7.13, and both hits came from the save of 7.24, 6 and 7 days late. Here a plan job stays open
 while the game's days go by: every day must still be read, each new raid must still wake the
-LLM, and a launched raid that the game no longer shows must be told as a hit on that day."""
+LLM, and a launched raid that the game no longer shows must be told as ended on that day, never
+as a hit: it may have failed or been stopped, and the result is the save's to say."""
 
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ DAYS = [
     ("1945-07-11", [_557.format(3), _558.format(2)]),      # 558 detected: said this day
     ("1945-07-12", [_557.format(4), _558.format(2)]),      # 557 launched
     ("1945-07-13", [_557.format(4), _558.format(3)]),
-    ("1945-07-14", [_558.format(3)]),                      # 557 landed: the hit, this day
+    ("1945-07-14", [_558.format(3)]),                      # 557 ended: said this day
 ]
 
 
@@ -118,27 +119,26 @@ def test_1502_w1b_every_day_is_read_and_woken_while_a_plan_job_runs(spr):
     idents = [a.ident for a in spr.woke]
     assert idents.count("SPR:raid_detected:558") == 1
     assert [x for x in spr.logged if "read for 1945-07-11" in x][0].count("1 new") == 1
-    assert idents == ["SPR:raid_detected:557", "SPR:raid_detected:558", "SPR:got_raided:557"]
-    hit = [a for a in spr.woke if a.kind == "got_raided"][0]
-    assert hit.game_date == "1945-07-14"
-    assert "enemy raid executed: USA's nuclear_missile_strike raid 557 hit province 3938" in hit.text
+    assert idents == ["SPR:raid_detected:557", "SPR:raid_detected:558", "SPR:raid_ended:557"]
+    ended = [a for a in spr.woke if a.kind == "raid_ended"][0]
+    assert ended.game_date == "1945-07-14"
+    assert "USA's nuclear_missile_strike raid 557 on province 3938" in ended.text
+    assert "ended" in ended.text and "result follows" in ended.text
+    assert " hit province" not in ended.text and "executed" not in ended.text
     spr.release.set()
     job.join(30)
     spr.r.run_pending_job()                     # the next turn: what came in meanwhile
     told = "\n".join(spr.prompts[1:])
-    assert "raid 558" in told and "enemy raid executed" in told
+    assert "raid 558" in told and "enemy raid ended" in told
 
 
-def test_1502_w1b_a_hit_said_by_the_daily_read_is_not_said_again_by_the_save(spr):
-    R.HIT_SAID.add(("SPR", "557"))
+def test_1502_w1b_the_result_still_comes_from_the_save_after_the_end_was_said(spr):
+    R.ENDED_SAID.add(("SPR", "557"))           # the daily read said 557 ended
     before = {"557": {"victim": "SPR", "by": "USA", "phase": "IN_PROGRESS", "detected": True,
                       "type": "nuclear_missile_strike", "target": "province 3938",
                       "outcome": ""}}
-    after = {"557": dict(before["557"], phase="ENDED", outcome="SUCCESS")}
-    alerts = R.raid_alerts(before, after, "SPR", "1945-07-24", incoming=True, own=False,
-                           baseline=False)
-    assert not [a for a in alerts if a.kind == "got_raided"]
-    R.HIT_SAID.clear()
+    after = {"557": dict(before["557"], phase="ENDED", outcome="FAILURE")}
     alerts = R.raid_alerts(before, after, "SPR", "1945-07-24", incoming=True, own=False,
                            baseline=False)
     assert [a.kind for a in alerts] == ["got_raided"]
+    assert "FAILURE" in alerts[0].text.upper()
