@@ -535,7 +535,10 @@ class HeldRequestRoute(_Filter, RequestRoute):
             date = fresh_save.file_date(path)
             if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
                 return ""
-            text = path.read_text(encoding="utf-8", errors="replace")
+            from .shared_read import read_shared
+
+            # shared: never in the way of the game removing or renaming it (#1467)
+            text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
         except OSError:
             return ""
         return text if text.startswith("HOI4txt") and whole(text) else ""
