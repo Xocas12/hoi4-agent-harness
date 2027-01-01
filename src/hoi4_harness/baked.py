@@ -514,8 +514,9 @@ class Delivery:
 
     def deliver_mod(self, order: dict, rule: str | None = None) -> Delivered:
         """The mod's route: the live channel, or the plan."""
-        from . import live_routes
+        from . import live_routes, save_guard
 
+        save_guard.posted()        # #1455: no read before an order takes a save older than this
         name = str((order or {}).get("name") or "?")
         if not self.enabled:
             why = "the live channel is off (no --live-channel)"

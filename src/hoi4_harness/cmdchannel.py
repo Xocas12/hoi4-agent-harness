@@ -1228,6 +1228,17 @@ def exempt(recipe: Recipe) -> bool:
     return bool(recipe.flags & FLAG_STATE) or recipe.name in UNGATED
 
 
+#: The flags of the recipes that post no command into the game: the state read, the holds and the
+#: filter of the game's AI, the raid reads.
+NO_COMMAND = FLAG_STATE | FLAG_HOLD | FLAG_CALL_HOLD | FLAG_ODDS | FLAG_REACH | FLAG_AI_FILTER
+
+
+def changes(recipe: Recipe) -> bool:
+    """Whether a post of ``recipe`` can change what a save shows of a country's own (#1455): any
+    command but the clock's and the save itself, and none of the recipes that post no command."""
+    return not recipe.flags & NO_COMMAND and recipe.name not in UNGATED and recipe.name != "CAutosave"
+
+
 class NotReady(RuntimeError):
     """The channel cannot post yet (not injected, signatures unmatched, or the DLL not ready)."""
 
@@ -1307,6 +1318,12 @@ class CommandChannel:
         with self._lock:
             seq = self._seq = ((self._seq + 1) & 0xFFFFFFFF) or 1      # a uint32 in the recipe
             self.transport.send(recipe.pack(seq))
+        if changes(recipe):
+            # #1455: the read before an order never takes a save asked for before this post. The
+            # DLL takes its messages in order, so a save sent after this one is written after it
+            from . import save_guard
+
+            save_guard.posted()
         if gate is not None:
             try:
                 gate.record(seq, recipe.name)
