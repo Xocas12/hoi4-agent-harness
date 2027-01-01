@@ -99,10 +99,20 @@ MEANS = {**REQUESTS, **{k: v[1] for k, v in OTHERS.items()}}
 
 #: The kind of a request by the engine's id, as the DLL reports it.
 KINDS = {**{v: k for k, v in RESPONSES.items()}, **{v[0]: k for k, v in OTHERS.items()}}
-#: The kinds held whoever sends them (#1329): the LLM has no order for its answer to another
-#: country's, so the game's AI would decide alone. Every other kind an AI or LLM country sends is
-#: ``diplomacy_steer``'s, or has no answer. docs/person-requests.md has the whole table.
+#: The kinds ``diplomacy_steer`` answers beforehand that are held all the same (#1477): who is in a
+#: faction, in a war or in the country decides too much for the game's AI to answer one the LLM
+#: said nothing about. A standing answer is given at once (requestcmd.HeldRequestRoute.ahead).
+ASKED = ("join_faction", "offer_join_faction", "non_aggression_pact", "call_allies",
+         "military_access", "docking_rights", "air_base_access", "offer_military_access")
+#: ``diplomacy_steer``'s word for a request kind, where it is another.
+STEER_NAMES = {"join_faction": "alliance"}
+#: :data:`ASKED` in ``diplomacy_steer``'s words.
+ASKED_STEER = frozenset(STEER_NAMES.get(kind, kind) for kind in ASKED)
+#: The kinds held whoever sends them: those, and the ones the LLM has no order for (#1329). Every
+#: other kind an AI or LLM country sends is ``diplomacy_steer``'s, or has no answer.
+#: docs/person-requests.md has the whole table.
 HELD_KINDS: tuple[int, ...] = (
+    *(RESPONSES[k] for k in ASKED),
     *(RESPONSES[k] for k in ("offer_docking_rights", "offer_air_base_access", "incoming_lend_lease")),
     *(v[0] for v in OTHERS.values()))
 #: Kinds whose name does not say what is agreed to (which equipment, which state, which war): the
@@ -160,7 +170,8 @@ def problem(args: dict, tag: str) -> str | None:
     "Your answer to the person on the diplomacy screen, through the game's own commands (DLL). When "
     "they send you a request you are told what they ask, its id and its terms, and it waits for you: "
     "answer with that id, and that one request is accepted or refused as the popup's button does. "
-    "The same for what other countries ask that diplomacy_steer cannot answer (they offer ports, "
+    "The same for what other countries ask when you gave no standing answer with diplomacy_steer (a "
+    "faction, a pact, a call to arms, access) or cannot give one (they offer ports, "
     "air bases or troops, they ask for lend-lease, access to licences or a faction intelligence post, "
     "they propose a peace): you are told, and answer by the id. "
     "Without an id you answer a kind ahead: refuse is given each time the person sends it, until "

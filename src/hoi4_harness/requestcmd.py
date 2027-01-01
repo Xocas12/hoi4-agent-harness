@@ -7,9 +7,10 @@ request's class and the person as the sender), and logs each request it held bac
 answers with the command the popup's own buttons post (``CIncomingDiplomaticActionActingCommand``:
 accept or decline that request), so the person gets the game's ordinary answer and nothing else.
 
-Other countries' requests stay with the game's AI, whose answer ``diplomacy_steer`` can say
-beforehand, except the kinds it has no word for (:data:`person_requests.HELD_KINDS`): those are
-held whoever sends them. One list and one answer cover a person's request that is of such a kind.
+Other countries' requests are held by kind (:data:`person_requests.HELD_KINDS`), whoever sends them:
+the kinds ``diplomacy_steer`` has no word for, and those that decide about factions, wars, pacts and
+access (#1477), where the LLM's standing answer is given at once and the LLM is asked when it gave
+none. The rest stay with the game's AI. One list and one answer cover a person's request of a held kind.
 
 What becomes of a request:
 
@@ -120,6 +121,9 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self.let_go: list[int] = []                     # handles the game's AI may answer
         self._held_until = self._hold_after = float("-inf")
         self.heard: list[int] = []                      # ids the DLL's lines or a save told of
+        #: ``(country, diplomacy_steer's word) -> "accept" | "refuse" | other``: the standing answers
+        #: (deskcmd.DiplomacyRoute.answer_to)
+        self.ahead: Callable[[str, str], str | None] = lambda country, action: None
         self._dating: threading.Thread | None = None
         self._forget_checks()
         super().__init__(tag, channel, indexes, run_dir, **kw)
@@ -405,15 +409,18 @@ class HeldRequestRoute(_Filter, RequestRoute):
                                      "the game's AI answers it", wake=True,
                                      key=f"person_request|{one.asked.id}|left"))
                 continue
-            intent = (self.intents.get(one.name, {}).get("answer")
-                      if one.country == self.person else None)
-            if intent == "refuse" or (intent == "accept" and one.name not in person_requests.TERMS):
+            mine = one.country == self.person
+            intent = (self.intents.get(one.name, {}).get("answer") if mine else
+                      self.ahead(one.country, person_requests.STEER_NAMES.get(one.name, one.name)))
+            # a standing answer is for the kind, contents or not, as the game's AI would give it
+            unseen = mine and one.name in person_requests.TERMS
+            if intent == "refuse" or (intent == "accept" and not unseen):
                 if self._try(news, f"the answer to {self._name(one)}",
                              lambda one=one, intent=intent: self._post_answer(channel, one, intent)):
-                    if intent == "accept":
+                    if intent == "accept" and mine:
                         del self.intents[one.name]
                         self._write()
-                    news.append(News(f"{self.person}'s {self._name(one)} was {_DONE[intent]}, as you "
+                    news.append(News(f"{one.country}'s {self._name(one)} was {_DONE[intent]}, as you "
                                      "said ahead"))
                     continue
             days = self._days(one, today)

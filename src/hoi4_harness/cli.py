@@ -1240,6 +1240,9 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
                           routes=_command_routes(args, tag, delivery, index,
                                                  run_dir, user, say, person=person))
+    diplomacy = desk.routes.get("diplomacy")
+    if hasattr(diplomacy, "seeded"):
+        diplomacy.seeded = desk.diplo.get
     numbers = getattr(delivery, "country_numbers", None)
     if numbers is not None:           # one save after a launch, for the country numbers (#1206)
         numbers.fresh = getattr(responder, "fresh_save", None)
@@ -2109,6 +2112,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                                         autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
                 routes["diplomacy"].requests = requests
+                requests.ahead = routes["diplomacy"].answer_to      # its standing answers (#1477)
                 command_routes[person_requests.ORDER] = requests
                 person_requests.ROUTED.add(tag.upper())
                 if person:

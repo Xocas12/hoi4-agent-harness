@@ -460,11 +460,32 @@ class DiplomacyRoute(_Route):
 
     kind = "diplomacy"
     needed = (ACTION,)
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        #: (country, action) -> the answer last given in this game: accept, refuse, send or stop
+        self.answered: dict[tuple[str, str], str] = {}
+
     #: the :class:`RequestRoute` beside it (#1028): the desk ticks and resets it through this one
     requests = None
     #: ``(target, action) -> why``: a request of that kind still waits for their answer, or one went
     #: to them within the day (send_request.SendRoute.waits); '' or None when it may go
     waits = None
+    #: ``(target, action) -> answer``: the standing answers the loaded save holds (decisions.Desk.diplo)
+    seeded = None
+
+    def answer_to(self, country: str, action: str) -> str | None:
+        """The LLM's standing answer to ``country``'s request, as last given in this game (#1477)."""
+        key = (country.upper(), action)
+        if key in self.answered:
+            return self.answered[key]
+        return self.seeded(key) if self.seeded is not None else None
+
+    def _note(self, order: dict, got) -> None:
+        args = order.get("arguments") or {}
+        if order.get("name") == STEER_ORDER and getattr(got, "ok", False):
+            self.answered[(str(args.get("target") or "").upper(), str(args.get("action") or ""))] = (
+                str(args.get("answer") or ""))
 
     def carry(self, order: dict, rule: str | None = None):
         """A plan rule's or a chat turn's order (baked.Delivery.command_routes, #1474): a send is
@@ -475,9 +496,12 @@ class DiplomacyRoute(_Route):
         args = order.get("arguments") or {}
         target, action = str(args.get("target") or "").upper(), str(args.get("action") or "")
         if args.get("answer") != "send":
-            return self.mod(order, rule)
+            got = self.mod(order, rule)
+            self._note(order, got)
+            return got
         if action not in self.sendable:
             got = self.mod(order, rule)
+            self._note(order, got)
             if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
                 return got
             return replace(got, text=f"{got.text}; nothing was sent to {target}: your country's AI "
@@ -496,6 +520,7 @@ class DiplomacyRoute(_Route):
         return self.requests.retry() if self.requests is not None else []
 
     def reset(self) -> None:
+        self.answered.clear()
         if self.requests is not None:
             self.requests.reset()
 
@@ -518,6 +543,7 @@ class DiplomacyRoute(_Route):
 
     def __call__(self, order: dict, rule: str | None = None):
         got = self.mod(order) if rule is None else self.mod(order, rule)
+        self._note(order, got)
         args = order.get("arguments") or {}
         if order.get("name") != STEER_ORDER:
             return got
