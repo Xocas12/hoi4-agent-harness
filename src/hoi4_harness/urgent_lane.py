@@ -168,6 +168,8 @@ class Lane:
         result = TurnResult()
         self.turns += 1
         began = time.monotonic()
+        crew = getattr(r, "crew", None)          # with a team it acts for the alerts' owners
+        turn = crew.begin_urgent(job.alerts) if crew is not None else None
         hour, date = r._hold_hour(), r._now_date()
         r.mark("plan_start", lane=ROLE, urgent=True, reasons=[x[:160] for x in job.reasons[:4]],
                alerts=[getattr(a, "ident", "") for a in job.alerts[:12]], hour=hour)
@@ -222,7 +224,8 @@ class Lane:
         try:
             # its orders go ahead of the live queue's backlog (#764)
             scope = getattr(getattr(r, "delivery", None), "urgent_scope", None)
-            with scope() if callable(scope) else contextlib.nullcontext():
+            with (scope() if callable(scope) else contextlib.nullcontext()), (
+                    crew.gate.acting(turn) if crew is not None else contextlib.nullcontext()):
                 result.applied = r.apply(staged, "urgent turn")
         finally:
             host.reset()

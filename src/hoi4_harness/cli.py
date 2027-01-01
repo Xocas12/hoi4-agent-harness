@@ -1401,6 +1401,11 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     held = _clock_setup(args, tag, person, run_dir, user, say)
     front_command, front_pair, front_no_route = _front_setup(args, tag, run_dir, user, say)
     overrides, usage, split = _role_setup(args, tag, run_dir, say)
+    from .team import wire as team_wire
+
+    team, team_options = team_wire.setup(args, tag, say)
+    if team is not None:
+        say("models: " + team_wire.roles_line(team, args.plan_model, args.chat_model, overrides))
     responder = Responder(tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,
                           plan=plan, channel=channel, mod_dir=mod_dir, person=person,
                           llm_tags=llm_tags, sight=sight, news=news, delivery=delivery,
@@ -1416,7 +1421,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           front_no_route=front_no_route, slots=_session_slots(args, run_dir, llm_tags,
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods),
-                          command_dll=_command_link(args, run_dir, user, say) is not None)
+                          command_dll=_command_link(args, run_dir, user, say) is not None,
+                          team=team, team_options=team_options)
     responder.clock_sweep = held.sweep
     if user is not None:      # every harness save puts a person's own autosave back (#1090)
         from . import save_guard
@@ -1447,6 +1453,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     if desk is not None:
         desk.clock_hold = held.desk(responder.mark)
         responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
+    team_wire.attach(responder, desk, channel.index)
     clock.mark("decision desk")
     responder.start_perception()
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
@@ -2476,6 +2483,13 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     except (RM.RoleModelError, OSError, ValueError) as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return 1
+    from .team import wire as team_wire
+
+    try:
+        teams = team_wire.teams(getattr(args, "team", None), ais)
+    except ValueError as exc:
+        print(f"Cannot start: --team {exc}", file=sys.stderr)
+        return 1
     session = play_session.Session(me, ais, game_dir=game_dir, user_dir=user_dir,
                                    run_root=runs, model=args.model, instructions=told, briefs=briefs,
                                    new=args.new, spectate=args.spectate,
@@ -2494,6 +2508,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models,
+                                   teams=teams, team_args=team_wire.passed_on(args),
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
                                    answer_ticks=args.answer_ticks,
@@ -4083,8 +4098,8 @@ def _role_model_args(parser) -> None:
     parser.add_argument("--role-model", dest="role_model", action="append", default=None,
                         metavar="ROLE=MODEL",
                         help="the model of one role: planner, goal_review, chat, quick, speak, "
-                             "decide, fact_guard, urgent, judge, debrief = haiku, sonnet, opus or a "
-                             "claude-... id; repeat it or separate with commas (default: "
+                             "decide, fact_guard, urgent, judge, debrief, team, team_<member> = haiku, "
+                             "sonnet, opus or a claude-... id; repeat it or separate with commas (default: "
                              "--plan-model / --chat-model as before; HOI4_ROLE_MODELS)")
     parser.add_argument("--models-config", dest="models_config", metavar="FILE",
                         help="a JSON file of role: model ({\"role_models\": {...}}); --role-model wins")
@@ -4425,6 +4440,9 @@ def build_parser() -> argparse.ArgumentParser:
     play_ai.add_argument("--spectate", action="store_true",
                          help="also see what the LLM countries say to each other (Overheard)")
     _role_model_args(play_ai)
+    from .team import wire as team_wire
+
+    team_wire.add_args(play_ai, session=True)
     play_ai.add_argument("--chat-model", dest="chat_model", default="haiku",
                          help="the chat sessions' model (haiku)")
     play_ai.add_argument("--talk", choices=("quiet", "normal", "chatty"), default="normal",
@@ -4646,6 +4664,7 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--plan-model", dest="plan_model", default="sonnet",
                        help="the background plan job's model (sonnet)")
     _role_model_args(baked)
+    team_wire.add_args(baked, session=False)
     baked.add_argument("--restarted", action="store_true",
                        help="set by play-ai's watchdog when it starts a responder again while the "
                             "game runs: the queued live orders and the live-held rules are kept "

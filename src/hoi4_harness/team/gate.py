@@ -96,13 +96,15 @@ def objects_of(order: dict) -> tuple[str, ...]:
     if name in ("set_template", "edit_template", "design_division_template"):
         return tuple(f"template:{i}" for i in ids("template", "name"))
     if name == "change_law":
-        return tuple(f"law:{i}" for i in ids("law_type", "group", "category"))
+        return tuple(f"law:{i}" for i in ids("law_type", "law"))
     if name in ("hire_advisor", "fire_advisor"):
         return tuple(f"advisor:{i}" for i in ids("advisor", "advisor_id", "character"))
     if name in ("take_decision", "press"):
         return tuple(f"decision:{i}" for i in ids("decision_id", "decision", "item"))
     if name in ("set_front_order", "front_intent"):
         return tuple(f"state:{i}" for i in ids("state"))
+    if name == "unit_order":
+        return tuple(f"division:{i}" for i in ids("division"))
     if name in ("set_army_plan", "army_order"):
         return tuple(f"army:{i}" for i in ids("army"))
     return ()
@@ -194,13 +196,13 @@ class Gate:
         return self.state.owner(areas[0]) if areas else self.state.owner("strategy")
 
     def check(self, order: dict, rule: str | None = None, turn: Turn | None = None,
-              *, dry: bool = False) -> Verdict:
+              *, dry: bool = False, priced: bool = True) -> Verdict:
         """Whether ``order`` may go out now. ``dry``: asked while a turn drafts (the ledger's
-        repeat check is left out: nothing was sent)."""
+        repeat check is left out: nothing was sent). ``priced`` False: the money is not looked at."""
         s = self.state
         name = str(order.get("name") or "")
         args = order.get("arguments") if isinstance(order.get("arguments"), dict) else None
-        cost = self._cost(order)             # compiles the order: not under the lock
+        cost = self._cost(order) if priced else {}      # compiles the order: not under the lock
         with s.lock:
             member = self.author(order, rule, turn)
             areas = tuple(self._areas_of(name, args)) or ("strategy",)
@@ -516,11 +518,33 @@ STATE_WORDS = {
 }
 
 
+#: Orders that are no kind of tools.py: the decision desk's focus pick, the front desk's units.
+ELSE_AREAS = {"pick_focus": ("focus",), "unit_order": ("fronts",)}
+
+
 def kind_areas(kind: str, args: dict | None) -> tuple[str, ...]:
     """The control-profile domains of an order."""
     from ..control_profile import Profile
 
-    return tuple(Profile.kind_domains(kind, args))
+    return tuple(Profile.kind_domains(kind, args)) or ELSE_AREAS.get(kind, ())
 
 
-__all__ = ["Gate", "HARNESS", "HEAD", "Turn", "Verdict", "kind_areas", "objects_of"]
+class Through:
+    """A route that posts by itself (the decision desk's, the front desk's), with the gate before
+    it. Everything else about it is the route's own."""
+
+    def __init__(self, gate: Gate, route: Callable):
+        self._gate, self._route = gate, route
+
+    def __getattr__(self, name: str):
+        return getattr(self._route, name)
+
+    def __call__(self, order: dict, *args, **kw):
+        from ..baked import Delivered
+
+        return self._gate.send(
+            order, args[0] if args else kw.get("rule"), lambda: self._route(order, *args, **kw),
+            lambda text, again: Delivered("refused", False, guard=again, text=text))
+
+
+__all__ = ["ELSE_AREAS", "Gate", "HARNESS", "HEAD", "Through", "Turn", "Verdict", "kind_areas", "objects_of"]

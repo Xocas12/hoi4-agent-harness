@@ -550,6 +550,8 @@ class SetupWindow:                                              # pragma: no cov
 # --- the Play tab ------------------------------------------------------------------------------
 
 SAME = "Default"
+#: what the window offers for --team-turns
+TEAM_TURNS = ("3", "6", "12", "30")
 
 
 class PlayPane:                                                 # pragma: no cover - needs a display
@@ -748,6 +750,11 @@ class PlayPane:                                                 # pragma: no cov
         self.v_roles = {role: combo(f"Model: {label.lower()}", (SAME, *play_model.MODELS),
                                     c.role_models.get(role, SAME))
                         for role, label in play_model.ROLE_JOBS}
+        self.team_words = dict(play_model.TEAM)
+        self.v_team = combo("Who plays an AI country", list(self.team_words.values()),
+                            self.team_words[c.team])
+        self.v_turns = combo("Team: specialists' turns a month", TEAM_TURNS,
+                             str(c.team_turns or base["team_turns"]))
         self.talk_words = dict(play_model.TALK)
         self.v_talk = combo("How much it talks", list(self.talk_words.values()),
                             self.talk_words.get(c.talk or base["talk"], "Normal"))
@@ -1058,8 +1065,11 @@ class PlayPane:                                                 # pragma: no cov
         def changed(value, key):
             return "" if value == self.base[key] else value
 
+        turns = int(self.v_turns.get())
         return replace(
-            self.choices, start=start, new=bool(self.v_new.get()), vanilla=bool(self.v_vanilla.get()),
+            self.choices, team=self.v_team.get() == self.team_words[True],
+            team_turns=0 if turns == self.base["team_turns"] else turns,
+            start=start, new=bool(self.v_new.get()), vanilla=bool(self.v_vanilla.get()),
             model=changed(self.v_model.get(), "model"),
             chat_model=changed(self.v_chat.get(), "chat_model"),
             role_models={r: v.get() for r, v in self.v_roles.items() if v.get() != SAME},
