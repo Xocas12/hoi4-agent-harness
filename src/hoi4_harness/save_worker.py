@@ -227,6 +227,20 @@ def _forget() -> None:
     gc.collect()
 
 
+def _holds_another(path) -> bool:
+    """Whether the child holds a save that is not the version of ``path`` on disk now (#1456).
+    False when the file cannot be looked at: the read that follows says why."""
+    from .adapters import savegame as sg
+
+    held = sg.held_bytes() or sg.held_text()
+    if held is None or path is None:
+        return False
+    try:
+        return held[0] != sg._save_key(Path(path))
+    except OSError:
+        return False
+
+
 def _serve(inp, out) -> None:
     """Answer the questions on ``inp`` until it ends. One thread, and it reads only while it
     has nothing else to do: on Windows a thread blocked reading the standard input stalls the
@@ -243,6 +257,16 @@ def _serve(inp, out) -> None:
             return                      # the parent closed the pipe, or is gone
         kind, meta, blobs = ask
         began, cpu = time.perf_counter(), time.process_time()
+        if kind in _PAIR and _holds_another(meta.get("path")):
+            # #1456: the file was rewritten since the read the child holds. With a save every few
+            # seconds a save's two reads are seldom of one version, the rule below never fired,
+            # and the child kept up to three saves (0.9 to 1.0 GB where one is 0.33). What it
+            # holds is of no use to a read of another version, so it goes before that read.
+            answered.clear()
+            try:
+                _forget()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             reply, parts = _OPS[kind](state, meta, blobs)
             said = "ok"
