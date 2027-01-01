@@ -942,9 +942,21 @@ def call_hold_ack(line: str) -> dict | None:
 
 
 #: The AI filter's operations (#1275) and how many handles one list message carries.
-AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS = 1, 2, 3, 4
+AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS, AF_DIRECT = 1, 2, 3, 4, 5
 AF_PER_CHUNK, AF_MAX = 15, 512
 _AF_UNITS = {"array": 0, "one": 1, "country": 3}
+#: A class's flag (#1490): its command is one plain list of units and a setting for all of them,
+#: so the DLL takes the held units out of the list and the others get the order. Without it a
+#: command that names a held unit is dropped whole.
+AF_SPLIT = 1
+
+
+def _af_units(name: str, k: dict) -> int:
+    """A class's second argument: where its command keeps its units, how, and the flags."""
+    if k.get("split") and k["units"] != "array":
+        raise ValueError(f"{name} is split but its units are not a list")
+    return (int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16
+            | (AF_SPLIT << 24 if k.get("split") else 0))
 
 
 def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
@@ -973,10 +985,38 @@ def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False
             sig = bytes.fromhex(k["check_sig"])
             if len(sig) != 8:
                 raise ValueError(f"{name}'s check_sig is not 8 bytes")
-            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32,
-                     int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16]
+            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32, _af_units(name, k)]
             blob += sig
         out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
+    return out
+
+
+def ai_filter_direct(*, layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that give the DLL the checks the engine calls by address, past the class's slot
+    (#1490): the daily theatre update's wing orders, five a message. A site is read as its
+    command's class is. The DLL takes one only when it starts with the layout's bytes, calls the
+    class's check and the check starts with its own; it is the DLL's while a list is held and the
+    game's own call again when every country let go. No recipe when the layout has no such site."""
+    f = _ai_filter_layout(layouts, allow_static)
+    d = f.get("direct")
+    if d is None:
+        return []
+    if d["status"] != "confirmed" and not (allow_static and d["status"] == "static"):
+        raise ValueError(f"the AI filter's direct checks are {d['status']}, not confirmed in the rig")
+    sites = list(d["sites"].items())
+    out = []
+    for at in range(0, len(sites), 5):
+        args, blob = [AF_DIRECT], b""
+        for site, s in sites[at:at + 5]:
+            k = f["classes"].get(s["command"])
+            if k is None or k["units"] not in ("array", "one"):
+                raise ValueError(f"the direct check {site} names no class read by its units")
+            sig, check = bytes.fromhex(s["site_sig"]), bytes.fromhex(k["check_sig"])
+            if len(sig) != 8 or len(check) != 8:
+                raise ValueError(f"the direct check {site}'s site_sig or check_sig is not 8 bytes")
+            args += [int(site, 16) | int(k["check_rva"], 16) << 32, _af_units(s["command"], k)]
+            blob += sig + check
+        out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter direct"))
     return out
 
 
@@ -1071,14 +1111,20 @@ def ai_filter_release(country: int = 0, *, layouts: dict | None = None,
 
 
 def ai_filter_ack(line: str) -> dict | None:
-    """``{"op", "staged", "classes", "armed", "held", "blocked"}`` from an AI filter ack, else None."""
+    """``{"op", "staged", "classes", "armed", "held", "blocked", "mixed", "split", "direct",
+    "sites"}`` from an AI filter ack, else None. ``blocked``: the AI's posted orders dropped;
+    ``mixed``: those of them that named a unit the LLM does not hold too; ``split``: the orders a
+    held unit was taken out of, which went on for the others; ``direct``: the orders dropped at
+    the ``sites`` direct checks (#1490). A DLL from before has none of the last four: 0."""
     kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
     if "filter" not in kv:
         return None
     try:
         return {"op": int(kv["filter"]), "staged": kv.get("staged") == "1",
                 "classes": int(kv.get("classes", "0")), "armed": kv.get("armed") == "1",
-                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0"))}
+                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0")),
+                "mixed": int(kv.get("mixed", "0")), "split": int(kv.get("split", "0")),
+                "direct": int(kv.get("direct", "0")), "sites": int(kv.get("sites", "0"))}
     except ValueError:
         return None
 
