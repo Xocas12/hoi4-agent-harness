@@ -49,8 +49,10 @@ Before sending, `look view=likely_answers id=TAG` shows what the diplomacy scree
 send button: would they agree, the total and each reason with its number (#1475, `likely_answer.py`). The
 command DLL builds the request, never posts it, and asks the engine for the sum the tooltip prints
 (`queries.likely_answer`); the same reasons are added to the line that tells of a refusal. Another LLM country's
-standing answer is taken out of the sum, because a person's screen never shows it either. Read from the
-executable and not yet seen live, so it is offered only with `diplomacy-unproven`.
+standing answer is taken out of the sum, because a person's screen never shows it either. It is
+what the game's AI would answer: a country an LLM plays decides for itself (in the rig run G3REQ it said -229
+for docking in ENG, and ENG's LLM accepted). It answered live there; no yes it gave has been seen to come true
+yet, so it is offered only with `diplomacy-unproven`.
 
 ### What other countries ask (#1329)
 

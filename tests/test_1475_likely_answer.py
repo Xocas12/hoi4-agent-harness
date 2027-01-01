@@ -79,13 +79,20 @@ def test_1475_the_query_waits_for_its_live_evidence():
     assert "static, not confirmed" in route(Channel(), unproven=False).ask("GER", "docking_rights")
 
 
+def test_1475_it_is_said_to_be_the_game_ais_answer_not_an_llm_countrys(monkeypatch):
+    """G3REQ: the query gave -229 for docking in ENG, and ENG's LLM accepted it."""
+    note = look(monkeypatch, Channel(), "GER:docking_rights")["note"]
+    assert "the game's AI would answer" in note and "an LLM plays decides for itself" in note
+
+
 def test_1475_a_refusal_is_told_with_the_games_reasons(monkeypatch, tmp_path):
     from test_1475_sent_requests import _save
 
     monkeypatch.setitem(likely_answer.ASK, "POR", route(Channel()).ask)
     saves = tmp_path / "save games"
     saves.mkdir()
-    for last, save in (("; the game's reasons now (-32, 1 needed): +18 Opinion; -50 Reluctance", {}),
+    weighs = "; what the game's AI would weigh now (-32, 1 needed): +18 Opinion; -50 Reluctance"
+    for last, save in ((weighs, {}),
                        ("one faction now", {"factions": [("GER", "POR")]})):
         sent = sent_requests.SentRequests("POR", saves, tmp_path, clock=lambda: 0.0)
         sent.why = lambda country, request: likely_answer.why_not("POR", country, request)
