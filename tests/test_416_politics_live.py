@@ -14,7 +14,8 @@ from hoi4_harness import politics_live as P
 INSTALL = Path("C:/Program Files (x86)/Steam/steamapps/common/Hearts of Iron IV")
 MOD = Path(__file__).resolve().parents[1] / "mod" / "llm_bridge"
 needs_game = pytest.mark.skipif(not INSTALL.exists(), reason="needs the HOI4 install (read only)")
-KINDS = ("hire_advisor", "fire_advisor", "set_occupation_law", "set_doctrine")
+KINDS = ("hire_advisor", "fire_advisor", "set_occupation_law", "set_doctrine",
+         "take_spirit")  # #1551
 
 
 def test_416_the_four_kinds_are_live_from_their_own_module():

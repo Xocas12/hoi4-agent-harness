@@ -125,11 +125,11 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         AI: "the game's AI picks grand doctrines and subdoctrines",
         STEER: "you weigh doctrines for the AI (steer_doctrine: more, only, forbid); it takes "
                "them when it spends the experience",
-        DECIDE: "you also take a grand doctrine or a subdoctrine at once (set_doctrine), paying "
-                "its experience",
+        DECIDE: "you also take a grand doctrine or a subdoctrine at once (set_doctrine) and an "
+                "officer corps spirit (take_spirit), paying their experience",
         COMMAND: "as decide, and set_doctrine is posted as the officer corps screen's own command "
                  "(DLL), at the experience the screen asks"},
-       {STEER: ("steer_doctrine",), DECIDE: ("set_doctrine",)}, patch=("doctrine",),
+       {STEER: ("steer_doctrine",), DECIDE: ("set_doctrine", "take_spirit")}, patch=("doctrine",),
        route=("doctrines",)),
     _D("production", "production", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs production lines and the market",

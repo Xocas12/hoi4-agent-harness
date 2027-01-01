@@ -23,6 +23,8 @@ script, with the costs and conditions the game's screens enforce:
   override for one occupied country or one state is a leaf per law and country (state): about
   0.5 MB for GER, over the per-country op budget, so naming ``occupied`` or ``state`` fails the
   encode and the order goes into the plan;
+* ``take_spirit``: the officer corps spirit's conditions and the experience the screen asks
+  (cost modifiers included), replacing the one held in its category;
 * ``set_doctrine``: the experience it costs (charged), its ``visible``/``available`` blocks, the
   folder's ``allowed``, and for a subdoctrine a grand doctrine that opens its track and none of
   its ``xor`` set held (baked_effects.compile_order).
@@ -143,6 +145,19 @@ def doctrine_ids() -> tuple[str, ...]:
     return _memo("doctrines", build)
 
 
+def spirit_ids() -> tuple[str, ...]:
+    def build(index):
+        if index is None:
+            return (NONE,)
+        from .baked_effects import spirit_list
+
+        try:
+            return tuple(sorted(spirit_list(index))) or (NONE,)
+        except Exception:  # noqa: BLE001
+            return (NONE,)
+    return _memo("spirits", build)
+
+
 def own_advisors(tag: str) -> frozenset[str]:
     """The character ids and tokens ``tag``'s politics screen can show (ModContext.advisors):
     the leaves of the other countries' advisors are not even compiled."""
@@ -176,6 +191,9 @@ def _schema(name: str) -> dict:
     if name == "set_doctrine":
         return {"type": "object", "required": ["doctrine"], "properties": {
             "doctrine": _enum(doctrine_ids(), "A grand doctrine or subdoctrine id.")}}
+    if name == "take_spirit":
+        return {"type": "object", "required": ["spirit"], "properties": {
+            "spirit": _enum(spirit_ids(), "An officer corps spirit id (view=picks).")}}
     raise KeyError(name)
 
 
@@ -277,6 +295,10 @@ def doctrine_effect(ident: str) -> str:
     return f"llm_bridge_pl_doctrine_{ident}"
 
 
+def spirit_effect(ident: str) -> str:
+    return f"llm_bridge_pl_spirit_{ident}"
+
+
 def slot_trigger(slot: str) -> str:
     return f"llm_bridge_pl_slot_free_{slot}"
 
@@ -373,6 +395,11 @@ class PoliticsOp:
             if ident == NONE or not _WORD.match(ident):
                 raise ValueError("placeholder row")
             return _call(doctrine_effect(ident))
+        if self.name == "take_spirit":
+            ident = str(args.get("spirit") or "")
+            if ident == NONE or not _WORD.match(ident):
+                raise ValueError("placeholder row")
+            return _call(spirit_effect(ident))
         result = compiled(self.name, tag, args)
         if not result.get("accepted"):
             raise ValueError(str(result.get("reason") or "refused"))
@@ -480,6 +507,7 @@ LIVE_OPS = [
     PoliticsOp("set_occupation_law", "set the default occupation law, or the override for one "
                                      "occupied country"),
     PoliticsOp("set_doctrine", "take a grand doctrine or subdoctrine, its experience charged"),
+    PoliticsOp("take_spirit", "take an officer corps spirit, its experience charged"),
 ]
 
 
@@ -541,7 +569,13 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
     from . import mod_docs, policy_effects
     from .adapters.console import default_advisor_cost
     from .baked_effects import doctrine_effect as take_doctrine
-    from .baked_effects import doctrine_folders, doctrine_guard, doctrines
+    from .baked_effects import (
+        doctrine_folders,
+        doctrine_guard,
+        doctrines,
+        spirit_list,
+        spirit_parts,
+    )
 
     index = index if index is not None else _install_index(game_dir)
     roles, _tokens = _advisor_map(index)
@@ -661,6 +695,21 @@ def mod_texts(game_dir: Path, index=None) -> dict[str, str]:
                             "documentation does not list")
             continue
         eff += _answering(doctrine_effect(ident), guard, body)
+    spirits = spirit_list(index)
+    for ident in sorted(spirits):
+        if not _WORD.match(ident):
+            continue
+        try:
+            before, guard, body = spirit_parts(ident, spirits)
+        except ValueError as exc:
+            left_out.append(str(exc))
+            continue
+        words = unknown(f"{before} if = {{ limit = {{ {guard} }} {body} }}")
+        if words:
+            left_out.append(f"{ident}: its conditions use {', '.join(words)}, which the game's "
+                            "documentation does not list")
+            continue
+        eff += _answering(spirit_effect(ident), guard, body, before)
     # The price of a hire in each slot: base cost times one plus the slot's cost factor (#487).
     for name, body in policy_effects.advisor_price_effects(priced).items():
         eff += [f"{name} = {{", f"\t{body}", "}", ""]

@@ -71,6 +71,7 @@ HIDDEN: dict[str, Hidden] = {
     "dismantle_faction": Hidden(_PER_TAG),
     "grant_license": Hidden(_PER_TAG),
     "set_doctrine": Hidden(_PER_TAG),
+    "take_spirit": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
     # #1020: carried only by the command DLL's project route (live_routes.carry_by_command)
     **{k: Hidden("it goes only through the projects screen's own command (the command DLL, "

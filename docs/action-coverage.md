@@ -31,7 +31,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Construction | 7 | 3 | 0 | 0 | 4 | 0 |
 | Research and doctrines | 5 | 3 | 0 | 1 | 1 | 0 |
 | Focus, decisions and events | 9 | 5 | 0 | 2 | 2 | 0 |
-| Politics | 11 | 5 | 0 | 2 | 4 | 0 |
+| Politics | 11 | 6 | 0 | 1 | 4 | 0 |
 | Diplomacy and factions | 36 | 14 | 0 | 15 | 7 | 0 |
 | Trade and the market | 3 | 0 | 0 | 1 | 2 | 0 |
 | Army organisation | 18 | 2 | 1 | 2 | 13 | 0 |
@@ -44,9 +44,9 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Special projects and MIOs | 9 | 5 | 0 | 1 | 3 | 0 |
 | Clock | 2 | 2 | 0 | 0 | 0 | 0 |
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
-| **All** | **159** | **58** | **3** | **35** | **62** | **1** |
+| **All** | **159** | **59** | **3** | **34** | **62** | **1** |
 
-Of the exact rows, 47 are proven live, 9 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 47 are proven live, 9 are static (posted only as unproven) and 3 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -124,7 +124,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | G1 | Change a law (economy, trade, conscription) | `CAddIdeaCommand`, `CReplaceIdeaCommand`, `CRemoveIdeaCommand` | exact | live | change_law: allowed and available checked, the law's political power charged | - |
 | G2 | Hire an advisor, minister, designer or chief | `CAddAdvisorCommand`, `CReplaceAdvisorCommand` | exact | live | hire_advisor: political power charged | - |
 | G3 | Dismiss an advisor | `CRemoveAdvisorCommand` | exact | live | fire_advisor | - |
-| G4 | Take an army, navy or air spirit for experience | - | steer | offline | steer_spending land_xp army_spirit (and navy, air) | the same CAddIdeaCommand as G1 |
+| G4 | Take an army, navy or air spirit for experience | - | exact | offline | take_spirit: the spirit's own conditions, the experience the screen asks; steer_spending army_spirit (and navy, air) leans the AI | the same CAddIdeaCommand as G1 |
 | G5 | Set occupation law (default, per country, per state) | `CSetDefaultCountryOccupationPolicyCommand`, `CSetOccupationPolicyCommand`, `CSetStateOverrideOccupationPolicyCommand` | exact | live | set_occupation_law | - |
 | G6 | Set garrison templates and priority | `CSetCountryGarrisonTemplateCommand`, `CSetStateGarrisonTemplateCommand`, `CSetMainGarrisonTemplateCommand`, `CSetCountryGarrisonPriorityCommand` | none | none | - | NOT_FAITHFUL 'Garrison templates' |
 | G7 | Release a country as a puppet or free nation | `CReleaseCountryCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CReleaseCountryCommand |
