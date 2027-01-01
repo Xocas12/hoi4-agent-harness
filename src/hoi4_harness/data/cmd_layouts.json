@@ -217,8 +217,8 @@
           "ctor_rva": "0x1b3b6a0",
           "size": 120,
           "status": "static",
-          "off": "the one request an LLM country tried in a running game was refused by the game's own check, so none has been seen arriving",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country: in the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid): SWE had had military access in ITA since 1941, and the two rights do not go together."
+          "off": "of an LLM country's requests in a running game one was refused by the game's own check and the next arrived, but no right has been seen granted yet",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country: in the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid): SWE had had military access in ITA since 1941, and the two rights do not go together. In the rig run of 2027-01-01 (GRANT, tree 8243dc17) POR's request to HAI waited with HAI in every save from 1942-09-09 to 09-20, sent by operator's order with send_request; its request to GER was sent on 09-09, and POR joined GER's faction on 09-11 before any answer was seen."
         },
         "air_base_access": {
           "class": "CAirBaseAccessAction",
@@ -1389,8 +1389,8 @@
       ],
       "needs": "class_tests",
       "effect": "calls a supporting scientist home from a facility the faction shares",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f9d0 allocates 0x38, vtable 0x2acf878; validity 0x1c42cf0 (the two handles only); Execute 0x1c40530 calls 0x14e7dd0(program, scientist). The screen's unassign posts it at 0x1f98308 and its picker at 0x1cc039f. No country field: joint_research checks that the scientist is the posting country's. FAILED in the rig run of 2027-01-01 (PR3): the recalled scientist 12575 was still at facility 911 on 1942-08-24, after the 10 days (#1403). Cause, read in the code: the daily count 0x14e80a0 finds the scientist through a pointer (+0x20 of the entry) that append 0x14e5700 leaves stale in every earlier entry, so only the last supporter that joined goes home."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f9d0 allocates 0x38, vtable 0x2acf878; validity 0x1c42cf0 (the two handles only); Execute 0x1c40530 calls 0x14e7dd0(program, scientist). The screen's unassign posts it at 0x1f98308 and its picker at 0x1cc039f. No country field: joint_research checks that the scientist is the posting country's. In the rig run of 2027-01-01 (PR3) the recalled scientist 12575 was still at facility 911 on 1942-08-24, after the 10 days (#1403). Cause, read in the code: the daily count 0x14e80a0 finds the scientist through a pointer (+0x20 of the entry) that append 0x14e5700 leaves stale in every earlier entry, so only the last supporter that joined goes home. Rig run 2027-01-01 (GRANT, hoi4.exe 1.20.2.1, tree 8243dc17), in saves: of the scientists on their ten days at the start, the last supporters of their facilities were released (SIA 12517 gone by 1942-09-09; MEN 12476 gone by 09-09, and lent anew by MEN's own AI by 09-12, which paid the 25 political power again) and one that was not the last (TAN 12548) stayed with its days over; GER, run by the harness, recalled its last-joined 1926 with recall_scientist on 1942-09-07: counting 2, 5 and 7 days on 09-09, 09-12 and 09-14, gone by 09-20."
     },
     "CStopProjectCommand": {
       "mode": "factory",
