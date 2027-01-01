@@ -7,7 +7,10 @@ use test_baked_chat's World (fake model sessions, no game).
 from __future__ import annotations
 
 import json
+import threading
 import time
+
+import pytest
 
 from hoi4_harness import alerts, speed5
 from hoi4_harness import rehearsal_grade as RG
@@ -164,7 +167,7 @@ def test_759_a_turn_that_waits_before_its_model_call_says_where(tmp_path, monkey
     tree_text = sov._tree_text
 
     def slow_tree_text(role):
-        time.sleep(0.4)
+        time.sleep(2.0)          # the timer thread has almost 2 s to be scheduled (#1181)
         return tree_text(role)
 
     monkeypatch.setattr(sov, "_tree_text", slow_tree_text)
@@ -175,4 +178,41 @@ def test_759_a_turn_that_waits_before_its_model_call_says_where(tmp_path, monkey
     assert next(r for r in rows if r["kind"] == "decided")["wait_s"] >= 0.3
     m = speed5.measure(rows)
     assert m["plan_stalls"] == 1 and m["plan_wait_s"]["max"] >= 0.3
+    sov.close()
+
+
+@pytest.mark.parametrize("wakes", ["never", "after the cancel"])
+def test_1181_a_turn_that_waited_writes_one_stall_row_when_the_timer_is_late(tmp_path, monkeypatch, wakes):
+    from hoi4_harness import responder as R
+    from test_baked_chat import World
+
+    w = World(tmp_path, monkeypatch)
+    sov = w.responder("SOV")
+    monkeypatch.setattr(R, "PLAN_STALL_S", 0.05)
+    tree_text = sov._tree_text
+    armed = []
+
+    class LateTimer(threading.Timer):
+        """The stall timer's thread is not scheduled before the turn cancels it."""
+
+        def __init__(self, interval, function):
+            self.stall = interval == R.PLAN_STALL_S
+            super().__init__(3600 if self.stall else interval, function)
+            if self.stall:
+                armed.append(self)
+
+        def cancel(self):
+            super().cancel()
+            if self.stall and wakes == "after the cancel":
+                self.function()
+
+    def slow_tree_text(role):
+        time.sleep(0.2)
+        return tree_text(role)
+
+    monkeypatch.setattr(R.threading, "Timer", LateTimer)
+    monkeypatch.setattr(sov, "_tree_text", slow_tree_text)
+    sov.plan_job(R.Job(reasons=["something happened in the game: news"]))
+    stalls = [r for r in _timeline(sov) if r["kind"] == "plan_stall"]
+    assert armed and len(stalls) == 1 and stalls[0]["where"] == ["the stall timer woke late"]
     sov.close()

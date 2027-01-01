@@ -326,6 +326,31 @@ def _where(thread_id: int | None, depth: int = 8) -> list[str]:
     return [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack(frame)[-depth:]]
 
 
+class _StallWatch:
+    """One call of ``late`` once ``seconds`` have passed without a ``cancel``. ``threading.Timer``
+    drops a callback whose thread wakes after the cancel, so a cancel that comes after the
+    ``seconds`` calls ``missed`` itself (#1181). Never both."""
+
+    def __init__(self, seconds: float, late, missed, name: str) -> None:
+        self._lock, self._done = threading.Lock(), False
+        self._seconds, self._late, self._missed = seconds, late, missed
+        self._began = time.monotonic()
+        self._timer = threading.Timer(seconds, lambda: self._once(self._late))
+        self._timer.daemon = True
+        self._timer.name = name
+        self._timer.start()
+
+    def _once(self, say) -> None:
+        with self._lock:
+            done, self._done = self._done, True
+            if not done and say is not None:
+                say()
+
+    def cancel(self) -> None:
+        self._once(self._missed if time.monotonic() - self._began >= self._seconds else None)
+        self._timer.cancel()
+
+
 def _can_wait(job) -> bool:
     """Is a queued plan job only news that can wait (#652): game news, none of it urgent, nobody
     to answer, no goal review due."""
@@ -4598,20 +4623,17 @@ class Responder:
         self._report(job, facts)
         return result
 
-    def _stall_watch(self, thread_id: int) -> threading.Timer:
-        """A timer that writes one ``plan_stall`` row if the planning turn of ``thread_id`` has
+    def _stall_watch(self, thread_id: int) -> _StallWatch:
+        """A watch that writes one ``plan_stall`` row if the planning turn of ``thread_id`` has
         not reached its model call after PLAN_STALL_S (#759): where the thread stands, so a
         turn that waits (283 s in the first live soak) says on what. Cancel it at the call."""
-        def late() -> None:
-            self.mark("plan_stall", seconds=PLAN_STALL_S, where=_where(thread_id))
+        def stalled(where: list[str]) -> None:
+            self.mark("plan_stall", seconds=PLAN_STALL_S, where=where)
             self._log(f"responder {self.tag}: the planning turn has not reached its model call "
-                      f"after {PLAN_STALL_S:g} s: " + " < ".join(reversed(_where(thread_id, 4))))
+                      f"after {PLAN_STALL_S:g} s: " + " < ".join(reversed(where[-4:])))
 
-        timer = threading.Timer(PLAN_STALL_S, late)
-        timer.daemon = True
-        timer.name = f"plan-stall-{self.tag}"
-        timer.start()
-        return timer
+        return _StallWatch(PLAN_STALL_S, lambda: stalled(_where(thread_id)),
+                           lambda: stalled(["the stall timer woke late"]), f"plan-stall-{self.tag}")
 
     def _reflex_text(self) -> str:
         """The reflexes section of a planning prompt under a paced hold (#760); '' otherwise."""
