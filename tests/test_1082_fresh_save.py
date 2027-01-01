@@ -72,9 +72,9 @@ def test_1082_with_a_person_their_autosave_is_put_back_and_the_harness_keeps_its
     assert b"fresh 1" in kept.read_bytes()
     assert (auto.read_bytes(), auto.stat().st_mtime_ns) == before
     assert kept.stat().st_mtime_ns > auto.stat().st_mtime_ns            # the newest save on disk
-    assert sorted(p.name for p in auto.parent.iterdir()) == ["autosave.hoi4", F.KEEP_NAME]
+    assert sorted(p.name for p in auto.parent.iterdir()) == [".llmb_save.lock", "autosave.hoi4", F.KEEP_NAME]
     asker.request()                                                    # one file, reused
-    assert b"fresh 2" in kept.read_bytes() and len(list(auto.parent.iterdir())) == 2
+    assert b"fresh 2" in kept.read_bytes() and len(list(auto.parent.iterdir())) == 3
 
 
 def test_1082_nobody_playing_uses_the_autosave_and_keeps_no_copy(tmp_path):

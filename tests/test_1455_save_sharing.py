@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import baked, cmdchannel, deskcmd
+from hoi4_harness import baked, cmdchannel, deskcmd, lockfile
 from hoi4_harness import clock as game_clock
 from hoi4_harness import save_guard as G
 from test_1084_airnavy_route import save
@@ -137,7 +137,7 @@ def test_1455_a_request_takes_a_save_another_process_asked_for_after_the_moment_
     saved = ask(game, need=moment)
     assert isinstance(saved.ack, G.Shared) and saved.ack.posted and not saved.ack.refused
     assert len(game.asked) == 1 and asked_of(saved) > moment.wall
-    assert not (game.folder / G.LOCK_NAME).exists()
+    assert not lockfile.held(game.folder / G.LOCK_NAME)
 
 
 def test_1455_another_process_save_is_told_by_both_clocks_and_never_at_the_same_reading(game):
@@ -266,7 +266,7 @@ def test_1455_a_request_the_game_did_not_take_is_not_written_down(game):
 
     with pytest.raises(RuntimeError):
         ask(game, post=not_sent)
-    assert sorted(p.name for p in game.folder.iterdir()) == []
+    assert sorted(p.name for p in game.folder.iterdir()) == [G.LOCK_NAME]
     # an ack that did not come in time: the save may be on its way, and the next request waits
     # for that one instead of asking for a second
 
@@ -279,7 +279,7 @@ def test_1455_a_request_the_game_did_not_take_is_not_written_down(game):
         ask(game, post=late)
     saved = ask(game, need=moment)
     assert isinstance(saved.ack, G.Shared) and len(game.asked) == 1
-    assert not (game.folder / G.LOCK_NAME).exists()
+    assert not lockfile.held(game.folder / G.LOCK_NAME)
 
 
 # --- the spacing ---------------------------------------------------------------------------------

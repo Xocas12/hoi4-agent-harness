@@ -31,10 +31,10 @@ import contextlib
 import json
 import os
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import lockfile
 from .loctext import strip_codes
 
 KINDS = ("country_event", "news_event")
@@ -456,35 +456,19 @@ class BookError(Exception):
 
 
 @contextlib.contextmanager
-def _locked(mod_dir: Path, wait: float = 120.0, stale: float = 300.0):
+def _locked(mod_dir: Path, wait: float = 120.0):
     """An inter-process lock on the mod's event files: every AI helper is its own process
-    (play_session.start_helpers), so a thread lock is not enough (review 12-16). A lock file
-    older than ``stale`` seconds is a crashed holder's and is broken."""
-    mod_dir.mkdir(parents=True, exist_ok=True)
+    (play_session.start_helpers), so a thread lock is not enough (review 12-16). The operating
+    system holds it (#1193): a holder keeps it however long it takes and loses it when its
+    process ends, so nothing is ever broken for its age. The file stays."""
     lock = mod_dir / ".llmb_events.lock"
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > stale:
-                    lock.unlink()
-                    continue
-            except OSError:
-                continue
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{lock} is held by another process") from None
-            time.sleep(0.2)
+    got = lockfile.acquire(lock, wait)
+    if got is None:
+        raise TimeoutError(f"{lock} is held by another process")
     try:
         yield
     finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
+        got.release()
 
 
 def _write(path: Path, data: bytes) -> None:

@@ -225,16 +225,14 @@ def test_an_answer_a_plan_drops_stops_even_when_another_country_keeps_its_own(tm
     assert "tag = GER has_country_flag = llmb_ev_soviet_1_o2" in text
 
 
-def test_the_lock_holds_across_processes_and_a_stale_one_is_broken(tmp_path):
+def test_the_lock_is_held_against_a_second_taker_and_an_old_file_does_not_block(tmp_path):
     lock = tmp_path / ".llmb_events.lock"
-    lock.write_text("", encoding="utf-8")
-    try:
-        with E._locked(tmp_path, wait=0.3):
-            raise AssertionError("a held lock was taken")
-    except TimeoutError:
-        pass
-    import os
-    os.utime(lock, (0, 0))                     # a crashed holder's lock
+    lock.write_text("", encoding="utf-8")        # a file left behind: nobody holds it (#1193)
     with E._locked(tmp_path, wait=0.3):
-        assert lock.exists()
-    assert not lock.exists()
+        try:
+            with E._locked(tmp_path, wait=0.3):
+                raise AssertionError("a held lock was taken")
+        except TimeoutError:
+            pass
+    with E._locked(tmp_path, wait=0.3):
+        pass

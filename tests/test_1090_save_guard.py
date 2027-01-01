@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from hoi4_harness import lockfile
 from hoi4_harness import save_guard as G
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "hoi4_harness"
@@ -49,7 +50,7 @@ def test_1090_with_a_person_the_autosave_is_put_back_byte_for_byte_with_its_time
     assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
     assert auto.stat().st_mtime_ns == OLD_NS
     # nothing else left behind, and nothing new in the load list but the one harness file
-    assert sorted(p.name for p in auto.parent.iterdir()) == ["autosave.hoi4", G.KEEP_NAME]
+    assert sorted(p.name for p in auto.parent.iterdir()) == [G.LOCK_NAME, "autosave.hoi4", G.KEEP_NAME]
 
 
 def test_1090_a_genuine_autosave_written_meanwhile_is_never_replaced_by_the_older_copy(
@@ -67,7 +68,7 @@ def test_1090_a_genuine_autosave_written_meanwhile_is_never_replaced_by_the_olde
     saved = G.guarded(_game(auto), autosave=auto, person=True, **_fast())
     assert saved.path.read_bytes() == b"HOI4txt\nthe harness's save\n"
     assert auto.read_bytes() == b"HOI4txt\nthe game's own newer autosave, longer\n"
-    assert sorted(p.name for p in auto.parent.iterdir()) == ["autosave.hoi4", G.KEEP_NAME]
+    assert sorted(p.name for p in auto.parent.iterdir()) == [G.LOCK_NAME, "autosave.hoi4", G.KEEP_NAME]
 
 
 def test_1090_no_previous_autosave_leaves_none_behind(tmp_path):
@@ -82,17 +83,24 @@ def test_1090_no_previous_autosave_leaves_none_behind(tmp_path):
 def test_1090_two_posting_at_once_are_one_at_a_time_and_both_put_back(tmp_path, monkeypatch):
     auto = _person_save(tmp_path)
     inside, worst, gate = [0], [0], threading.Lock()
-    real_unlink = G._unlink
+    real_take = G._take
 
-    def unlink(path):
+    def take(*a):
         # a save is "inside" from its post to the release of the lock (#1158): counted down
         # before the lock goes, so the next saver's post can never overlap the count by accident
-        if Path(path).name == G.LOCK_NAME:
-            with gate:
-                inside[0] -= 1
-        real_unlink(path)
+        lock = real_take(*a)
+        if lock is not None:
+            release = lock.release
 
-    monkeypatch.setattr(G, "_unlink", unlink)
+            def counted():
+                with gate:
+                    inside[0] -= 1
+                release()
+
+            lock.release = counted
+        return lock
+
+    monkeypatch.setattr(G, "_take", take)
 
     def post_of(n):
         def post():
@@ -169,7 +177,7 @@ def test_1090_a_save_slower_than_the_wait_still_gives_the_person_their_autosave_
     assert saved.path is None                                 # the caller hears "not written"
     copy, record = G._held(auto)
     assert copy.exists() and record.exists()                  # kept, not dropped
-    assert not (auto.parent / G.LOCK_NAME).exists()           # other saves need not wait
+    assert not lockfile.held(auto.parent / G.LOCK_NAME)       # other saves need not wait
     auto.write_bytes(b"HOI4txt\nthe harness's late save\n")    # the late write lands
     if settled_by == "the next guarded save":
         again = G.guarded(_game(auto, b"HOI4txt\nthe next harness save\n"), autosave=auto,
@@ -210,12 +218,11 @@ def test_1090_a_process_that_never_configured_the_guard_still_puts_the_autosave_
     assert auto.stat().st_mtime_ns == OLD_NS
 
 
-def test_1090_a_lock_left_by_a_dead_process_is_taken_over(tmp_path, monkeypatch):
+def test_1090_a_lock_file_left_by_a_dead_process_does_not_block(tmp_path):
     auto = _person_save(tmp_path)
     (auto.parent / G.LOCK_NAME).write_text("999999", encoding="utf-8")
-    monkeypatch.setattr(G, "_pid_alive", lambda pid: False)
     saved = G.guarded(_game(auto), autosave=auto, person=True, **_fast())
-    assert saved.path is not None and not (auto.parent / G.LOCK_NAME).exists()
+    assert saved.path is not None and not lockfile.held(auto.parent / G.LOCK_NAME)
 
 
 def test_1090_no_saves_folder_yet_posts_straight_through(tmp_path):

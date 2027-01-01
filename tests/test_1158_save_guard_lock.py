@@ -1,13 +1,14 @@
 """#1158: the save guard's lock between savers. macOS CI (run 52162932476) caught two saves holding
 it at once: the lock was made empty and its pid written after, and a second saver reading it in
-that gap parsed pid 0, judged it dead and took it over. Each test here forces one interleaving."""
+between took it for stale. Since #1193 the operating system holds the lock, so its content says
+nothing; and the held-copy record is written whole."""
 
 from __future__ import annotations
 
 import os
-import threading
 from pathlib import Path
 
+from hoi4_harness import lockfile
 from hoi4_harness import save_guard as G
 
 
@@ -24,103 +25,22 @@ def _no_sleep(_s):
     pass
 
 
-def test_1158_an_empty_lock_is_being_written_and_is_waited_for_not_taken(tmp_path):
-    lock = tmp_path / G.LOCK_NAME
-    lock.write_text("", encoding="utf-8")
-    assert G._take(tmp_path, 0, _clock(), _no_sleep) is None
-    assert lock.exists() and lock.read_text(encoding="utf-8") == ""
+def test_1158_a_lock_file_left_with_any_content_does_not_block_a_saver(tmp_path):
+    """Before #1193 the file's pid and age said whether to wait; now only the system's lock does."""
+    for left in ("", "999999", str(os.getpid())):
+        (tmp_path / G.LOCK_NAME).write_text(left, encoding="utf-8")
+        lock = G._take(tmp_path, 0, _clock(), _no_sleep)
+        assert lock is not None, left
+        lock.release()
 
 
-def test_1158_a_lock_that_vanishes_while_read_never_removes_the_one_made_meanwhile(
-        tmp_path, monkeypatch):
-    lock = tmp_path / G.LOCK_NAME
-    lock.write_text(str(os.getpid()), encoding="utf-8")
-    real_read = Path.read_text
-    swapped = []
-
-    def read_text(self, *a, **k):
-        if self.name == G.LOCK_NAME and not swapped:
-            # the holder lets go and another live saver takes it, between the miss and the read
-            swapped.append(True)
-            os.remove(self)
-            Path(self).write_bytes(str(os.getpid()).encode() + b" ")
-            raise FileNotFoundError(str(self))
-        return real_read(self, *a, **k)
-
-    monkeypatch.setattr(Path, "read_text", read_text)
-    assert G._take(tmp_path, 0, _clock(), _no_sleep) is None
-    assert swapped and lock.exists()                     # the new holder's lock is still there
-
-
-def test_1158_a_stale_lock_replaced_before_the_takeover_is_put_back(tmp_path, monkeypatch):
-    lock = tmp_path / G.LOCK_NAME
-    lock.write_text("999999", encoding="utf-8")
-    monkeypatch.setattr(G, "_pid_alive", lambda pid: pid != 999999)
-    real_judge = G._judge
-
-    def judge(path):
-        judged = real_judge(path)
-        if judged is not None:
-            # the dead holder's lock is taken over by a live saver before ours moves it
-            os.remove(path)
-            Path(path).write_text(str(os.getpid()), encoding="utf-8")
-        return judged
-
-    monkeypatch.setattr(G, "_judge", judge)
-    assert G._take(tmp_path, 0, _clock(), _no_sleep) is None
-    assert lock.read_text(encoding="utf-8") == str(os.getpid())
-    assert sorted(p.name for p in tmp_path.iterdir()) == [G.LOCK_NAME]
-
-
-def test_1158_a_dead_holders_lock_is_still_taken_over(tmp_path, monkeypatch):
-    lock = tmp_path / G.LOCK_NAME
-    lock.write_text("999999", encoding="utf-8")
-    monkeypatch.setattr(G, "_pid_alive", lambda pid: pid != 999999)
-    assert G._take(tmp_path, 0, _clock(), _no_sleep) == lock
-    assert lock.read_text(encoding="utf-8") == str(os.getpid())
-    assert sorted(p.name for p in tmp_path.iterdir()) == [G.LOCK_NAME]
-
-
-def test_1158_the_lock_is_never_seen_without_its_pid_and_a_saver_in_the_gap_waits(
-        tmp_path, monkeypatch):
-    # where links work the lock appears whole; where they do not, the create-then-write gap is
-    # forced open here, and a second saver arriving in it must wait, not take it over
-    created = threading.Event()
-    go_on = threading.Event()
-    real_write = os.write
-
-    def no_links(*_a):
-        raise OSError("no hard links on this volume")
-
-    def slow_write(fd, data):
-        created.set()
-        go_on.wait(10)
-        return real_write(fd, data)
-
-    monkeypatch.setattr(G.os, "link", no_links)
-    monkeypatch.setattr(G.os, "write", slow_write)
-    got = []
-    first = threading.Thread(target=lambda: got.append(G._take(tmp_path, 0, _clock(), _no_sleep)))
-    first.start()
-    assert created.wait(10)
-    second = G._take(tmp_path, 0, _clock(), _no_sleep)         # in the gap: the lock is empty
-    go_on.set()
-    first.join(10)
-    assert second is None and got == [tmp_path / G.LOCK_NAME]
-    assert (tmp_path / G.LOCK_NAME).read_text(encoding="utf-8") == str(os.getpid())
-
-
-def test_1158_with_links_the_lock_appears_with_its_pid(tmp_path, monkeypatch):
-    seen = []
-    real_link = os.link
-
-    def link(src, dst):
-        seen.append(Path(src).read_text(encoding="utf-8"))
-        return real_link(src, dst)
-
-    monkeypatch.setattr(G.os, "link", link)
-    assert G._take(tmp_path, 0, _clock(), _no_sleep) == tmp_path / G.LOCK_NAME
-    assert seen == [str(os.getpid())]
+def test_1158_a_second_saver_waits_for_the_first(tmp_path):
+    first = G._take(tmp_path, 0, _clock(), _no_sleep)
+    assert first is not None and G._take(tmp_path, 0, _clock(), _no_sleep) is None
+    first.release()
+    second = G._take(tmp_path, 0, _clock(), _no_sleep)
+    assert second is not None
+    second.release()
     assert sorted(p.name for p in tmp_path.iterdir()) == [G.LOCK_NAME]
 
 
@@ -183,4 +103,4 @@ def test_1158_a_copy_that_cannot_be_settled_is_never_written_over(tmp_path, monk
                       sleep=lambda s: None)
     assert posted == [] and saved.path is None and "could not be settled" in saved.why
     assert copy.read_bytes() == b"HOI4txt\nthe person's older autosave\n"
-    assert not (auto.parent / G.LOCK_NAME).exists()
+    assert not lockfile.held(auto.parent / G.LOCK_NAME)
