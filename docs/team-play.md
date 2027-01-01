@@ -1,0 +1,369 @@
+# Team play: a country run by several models, or by you with models under you
+
+Status: built after v1, not proven in a live game. Everything below is an option; one model per
+country stays the default, and a session without `--team` or `--delegate` runs the code it ran
+before. What was checked offline and what still needs a live game is at the end.
+
+Two ways to use it:
+
+- **A model's country as a team.** `play-ai --me ENG --ai GER --team GER=full`: a head sets the
+  country's goals; an army, air, navy, intelligence, politics and economy model each run their area.
+- **Your country with delegates.** `play-ai --me ENG --ai GER --delegate air,navy`: models run your
+  air force and navy, you play the rest, and you can take either back at any moment.
+
+Both run on the same parts, in `src/hoi4_harness/team/`.
+
+## Roles
+
+The [control profile](control-levels.md) already cuts a country into areas, and the harness already
+knows for each order which area it belongs to. Team play uses those areas as they are. A member owns
+whole areas, and an area has exactly one owner at a time.
+
+| Member | Areas | Why there |
+|---|---|---|
+| head | `strategy`, `timing`, and any area nobody was given | the country's course and the clock are not a specialist's |
+| army | `fronts`, `micro`, `templates`, `doctrines` | one writer for the divisions and what they are |
+| air | `air`, `raids` | raids fly |
+| navy | `navy` | |
+| intelligence | `intelligence` | |
+| politics | `politics`, `diplomacy`, `events`, `focus` | all four spend political power on the country's direction |
+| economy | `production`, `construction`, `research`, `trade`, `projects` | factories, slots and resources are one budget; splitting them needs an arbiter for every line |
+
+`--team GER=air,navy` makes only those two; the head keeps the rest, exactly as the single model
+does today. `--team GER=war=fronts+micro+air+navy` makes one member of your own. The head **is**
+today's planner session with one more tool, so a team with no members is today's game.
+
+`doctrines` is one area though three services want it. It sits with the army; the air and naval
+chiefs ask for what they want (see "How they talk"), or it can be given to someone else.
+
+## How the head's goals reach the others
+
+The head writes goals with the `team` tool, one per member: a text, an optional date, an optional
+priority. They are the head's own words. The harness does not write goals and does not suggest any.
+
+- A goal is stored with a number and the game date, and wakes that member (not the others).
+- Each member's prompt starts with its goal as it stands now, then what it may spend, then requests
+  waiting for it, then its alerts, then the shared picture of the world.
+- A member may object once per goal (`object`, with its reason). The head answers or the goal stands
+  at the deadline.
+- Without a goal a member runs its area as it sees fit. No goal is not a reason to wait.
+
+The head overrules a member in one of three ways, all enforced in code:
+
+1. `overrule` with a new goal: the member's turn in progress loses its right to order (its orders are
+   refused as "overruled") and it is woken with the new goal.
+2. `cancel` of one order or rule: a queued order is taken out of the queue, a standing rule dropped.
+3. `take` an area until a date: the head becomes its owner, the member is told, and `give` or the
+   date returns it. There is still one writer.
+
+## How they talk
+
+Members do not chat. They send **requests**: from, to, what, why, wanted by which date. A request is
+answered `yes`, `no` (with a reason) or with a counter-offer, once. If the asker does not accept a
+`no` it may appeal to the head, once. The head's ruling is final and the same request cannot be made
+again for 30 game days.
+
+Bounds, all in code (`talk.py`): 3 new requests a turn, 6 open per member, one answer, one appeal,
+400 characters each. Every request has a deadline in game days (default 14) **and** in wall time
+(10 minutes), so a paused game does not keep one open. At the deadline the default applies and both
+sides are told: an unanswered request is `no`; an unanswered appeal leaves the `no`; an unanswered
+objection leaves the goal; an unanswered dispute over a reserved resource leaves it with whoever
+reserved it first. Nobody ever waits inside a turn for somebody else, so there is nothing to deadlock.
+
+A request to do something in the other's area is carried out by the owner. A `yes` does not order
+anything by itself; the asker sees what the owner then ordered and what became of it.
+
+## Shared resources
+
+| Resource | Who spends it | Enforced how |
+|---|---|---|
+| political power | politics, head, sometimes economy and intelligence | priced orders are checked against stock less what is reserved or already on its way |
+| command power | army, air, raids, decisions | same |
+| army, navy, air experience | army (doctrines, templates), economy (designs), navy, air | same |
+| civilian factories | economy (construction, trade), intelligence (agency) | same for priced orders; the split inside the economy is its owner's |
+| fuel | navy, air, army | the head can set a floor: below it, only the members the head names may start missions that burn fuel |
+| manpower, equipment | army, air, navy | no order spends them directly, so they are the head's word (a floor works for template changes, which draw both) |
+| operatives | intelligence only | one owner |
+| wings, fleets, divisions, factories lines | their area's owner | one writer per object: an order on an object someone else changed since the turn's picture is refused |
+
+Rules (`budget.py`):
+
+- **Free pool, first come first served** by default. An order is admitted when stock, less open
+  reservations of *others*, less orders already on their way, covers its price.
+- A member may **reserve** an amount for a purpose until a date (at most half the stock per member
+  unless the head allows more). A reservation that does not fit is a dispute: the head decides, and
+  by default the earlier reservation stands.
+- The head may set **shares** (percent per member) and **floors** (nobody goes below).
+- The check and the note "this order is taking 150" happen under one lock, before the order leaves.
+  Two members asking in the same millisecond are served one after the other; the second is told what
+  is left and who holds the rest.
+- Where the harness does not know a price it says so in the journal and lets the game's own price
+  check decide. It never invents one.
+
+The stock is the game's own number: the daily political power line, and the newest save for the
+rest. The game still charges the real price at the button; the budget only decides who may press.
+
+## The gate
+
+Every order goes through `baked.Delivery.deliver` or a command route. With a team, both pass
+`gate.Gate`, whoever sends it: a model's turn, a standing rule that fires, the decision desk, the
+front desk, a re-post. In this order it checks:
+
+1. **Ownership.** The author owns the order's area now. A rule's author is the member who wrote it.
+2. **Right to order.** The turn was not overruled, its area not taken back or moved, its member not
+   replaced after hanging (each of these raises the area's *epoch*; a turn carries the epochs it began
+   with).
+3. **Timeline.** No save was loaded since the turn began.
+4. **Staleness.** The turn's picture is not older than the area's limit (30 game days for units,
+   wings and fleets, 60 for spies, raids and diplomacy, 90 for the rest), and the object was not
+   changed by someone else since.
+5. **Repeat.** The same order by the same member is not already on its way.
+6. **The person.** In a person's country: the object was not just changed by hand.
+7. **Budget.**
+
+A refusal never reaches the game; the member reads why, and it is in the journal. An admitted order is
+written to the ledger **before** it is sent.
+
+### An order's life
+
+`accepted -> queued -> posting -> posted -> shown`, or `refused`, `failed`, `cancelled`, `superseded`,
+`unknown`. `posted` means the game acknowledged it; only a later save makes it `shown`, and members
+are told the difference. For kinds without a save check the member is told exactly that.
+
+`posting` is on disk before the write to the game. If the harness dies between the two, the next start
+finds `posting`, marks the order `unknown` and does **not** send it again: the member is told it may or
+may not have arrived and to look at the next save. Orders still `queued` are sent as usual after a
+restart, once, if they still pass the gate.
+
+## Who is woken
+
+An alert goes to the owner of its area at once (`routing.py`, a table from alert kind to area). The
+head gets only what is the head's (wars, peace, factions, nukes, anything unknown). Severity 3 also
+reaches the owners of the other areas involved: a landing wakes the army and the navy.
+
+- **Urgent**: with the clock held for urgent alerts (`--pause urgent`), the existing urgent lane makes
+  the short turn *as the owner* of the alert, and the owner gets the follow-up. Without a hold (a
+  person plays), the owner's own turn starts at once, or directly after the one it is in.
+- **Ordinary**: a member's news gathers until its last ordinary turn is 14 game days old in war, 30 in
+  peace.
+- **Asked for** (new goal, request, answer, the person's line): the next turn starts at once.
+- A member with nothing does not run. After 90 quiet game days (180 in peace) it gets one look at its
+  area.
+- A country has a ceiling of ordinary turns per game month (`--team-turns`, default 6). Past it,
+  ordinary news waits for the next month; urgent alerts and the person's lines do not count.
+
+All members read the same world folder, prepared once.
+
+## Your country: delegating and taking back
+
+What works for a model's country does not all work for yours. Most `steer` orders change what the
+*game's AI* wants, and the game's AI does not run your country, so they would do nothing. A delegate
+in your country gets only orders that press the button itself: script effects at the screen's price,
+and the command DLL's screen commands. `seat.py` lists every order kind as one or the other, and a test
+fails when a new kind is in neither list.
+
+| Area | Can it be delegated? |
+|---|---|
+| air, navy, intelligence, raids | yes through the command DLL, **once its layouts are proven live**; until then only with `unproven=` |
+| production, construction | yes (line factories need the DLL; queueing buildings does not) |
+| research, templates, doctrines, trade, projects | through the DLL, once proven; doctrines can also be bought by script |
+| politics | yes: laws, advisors, decisions |
+| diplomacy | partly: guarantees, leaving a faction, embargoes, recalls by script; the rest needs the DLL's diplomacy commands |
+| focus, events | only through the DLL's commands, once proven |
+| army (`fronts`, `micro`) | partly: moving divisions and pulling them back, by unit orders through the DLL (both commands are confirmed). Holding, attacking and your battle plans: not yet, see [the army](#the-army) |
+| strategy, timing | no: the first is AI steering, and the clock is yours |
+
+The harness works this out at start from the same gates everything else uses (`postable.py`), so when an
+area is proven live it becomes available without a change here.
+
+**An area that is not available is shown as not available, with the reason.** The setup window lists every
+area; one that cannot run has its box greyed out and says why beside it, for example "Air force: not
+available yet. Its commands have not been proven in a live game." or "The clock: always yours." It is never
+hidden and never ticked by itself. The same words come from `hoi4-harness team --areas`, from `give air` in
+the chat, and from `--delegate air`, which refuses to start and names the area. If a release ships with an
+area's gate still closed, that is what everybody sees until the gate opens. `unproven=air` in the control
+profile opens it for a test, and the window then says "being tested" instead of offering it as finished.
+
+**To delegate:** the setup window ("Let a model run part of my country"), `--delegate air,navy`, or in
+the chat to your staff: `give navy`.
+**To take back:** in the chat to anyone in your staff: `take back air` (or `take air`), or
+`hoi4-harness team --take air`. No model reads this line; the harness acts on it within a second:
+
+1. the area's epoch goes up, so every order of a turn in progress is refused from then on;
+2. queued orders of that area leave the queue; standing rules, claims that are re-posted and front
+   intents are dropped; clock holds end; desk questions of that area are forgotten;
+3. an order already written to the game cannot be recalled. You are told which one it was.
+
+### The army
+
+The game's AI does not run your armies, but your own battle plans do run by themselves: an army with a
+front line holds it, and an executed plan advances without anybody's AI. So an army delegate does not need
+to imitate the AI. It needs what you do with the plan buttons. What there is, read from the code and
+`cmd_layouts.json`:
+
+| What an army chief does | Command | Today |
+|---|---|---|
+| send divisions to another state by rail | `CStrategicRedeploymentCommand` | works: posted and seen in a save |
+| march divisions to the next state | `CMoveCommand` | works: same |
+| pull divisions back from a salient | the same two, `front_intent pull_back` | works |
+| buy doctrines | script, at the price | works by script, not seen live for a person's country |
+| change templates | `set_template` (DLL) | built, unproven |
+| start or stop a drawn plan | `COrderExecuteCommand` | layout read, never posted; which flag means stop, and whether it wants the army's or the plan's id, are open |
+| careful, balanced, rush | `CSetOrderGroupExecutionTypeCommand` | layout read, never posted |
+| put divisions into an army | `COrderAssignCommand` | layout read, guarded builder exists (`orderassign.py`), never posted |
+| make a new army | `COrderGroupCommand` | layout read, guarded builder exists (`ordergroup.py`); an earlier wrong layout crashed the game, the corrected one is not confirmed |
+| take divisions off a plan, stop a march, support an attack | `COrderUnassignCommand`, `CCancelMovementCommand`, `CSupportAttackCommand` | layouts read, never posted |
+| draw a front line, a fallback line, an offensive arrow, delete a plan | `COrderNewFrontCommand`, `COrderNewFallbackCommand`, `COrderSetPathCommand`, `COrderDeleteCommand` | constructors located, no layouts |
+| appoint a general or field marshal | `CSetArmyLeaderCommand` | no layout |
+| train and deploy divisions, naval invasions, paradrops | their own families | not read |
+
+`adapters/armies.py` and `adapters/battle_plans.py` do draw plans and assign armies, but by mouse and
+keyboard. The harness must never send those, so they cannot be used here.
+
+**An army delegate today** can shift N divisions from one state to another and pull divisions out, and choose
+doctrines. That is a reserve manager, not an army commander, and the setup window says so in those words. Two
+things differ from a model's country. The steering that normally goes out beside each unit order is left out,
+because there is no AI to steer (`FrontDesk(pair=False)`). And a division that is on one of your plans
+goes back to it when its march ends, as it does when you move it by hand, so the delegate is told to use
+divisions that are on no plan, or that you gave it. Neither has been seen live on a person's country.
+
+**What is missing, in order of worth.** Sizes are compared with work already in the repo.
+
+1. *Run your plans* (execute, stop, pace). You draw, the delegate decides when and how hard to push. Two
+   commands with layouts. Needs an order kind, a route, a check in the next save (`armies.py` already reads
+   `execution_type` and the plans) and one rig session to settle the two open points. About half of the
+   intelligence route (`spycmd.py`, 420 lines). No DLL change expected: both fit the present recipes.
+2. *Own its divisions* (assign, unassign, new army, cancel a march). Four commands, two with guarded builders.
+   About the size of the intelligence route and one rig session. The crash history makes the rig session the
+   risk, not the code. No DLL change expected.
+3. *Draw its own plans* (front, fallback, offensive, delete). Four commands whose constructors take live objects
+   and province lists. First an offline reading of each, then layouts. The present recipe carries fifteen
+   entries, so a long line may need a larger one, which **would** be a DLL change. About the size of the raid
+   route with its planning (`raid_plan.py`, 1164 lines) and two rig sessions.
+4. *Generals.* One command, small, one rig check.
+5. *Training, invasions, paradrops.* Not read; each is a piece of its own.
+
+With 1 and 2 a delegate can run a front you drew. With 3 it can run an army alone. None of 1 to 5 is started
+here: this is the design, and DLL work waits for a decision.
+
+### Talking to them, and acting yourself
+
+**To talk to them:** each delegate has a line in the chat panel ("Air force"), and so has the chief of
+staff. Only you see these lines. The chief of staff passes on wishes that touch several areas and
+settles disputes; you outrank it.
+
+**When you act in a delegated area yourself**, you win. The harness compares each save with the last:
+a wing, fleet, production line, research slot, template or law that changed without an order of the
+delegate is *yours* for 60 game days. The delegate is told what changed, and its orders on that object
+are refused until then, or until you say `leave it to air`. The harness cannot tell your click from
+something the game did, so the note says "changed, not by you", never that you did it. This is noticed
+at the next save, not in the same second; until then an order on the same object can still cross yours.
+
+## When a part fails
+
+| What | How it is noticed | What happens | What you read |
+|---|---|---|---|
+| a member hangs | its turn passes its deadline (90 s) plus 30 s | the turn's right to order is withdrawn, its process ended, a new one started | "The air force stopped answering and was started again." |
+| a member crashes or errors | the call returns an error or raises | same; retried after 30 s, 60 s, ... up to 15 min, for as long as the game runs | same, once per spell |
+| a member answers rubbish | the answer does not parse or every order in it is refused as malformed | asked once more; then counted as a failure | "... gave no usable answer" |
+| two failures in a row | counted per member | the head covers the area: it becomes the acting owner; standing rules keep running; given back after the first good turn | "The head is covering the air force." |
+| the head hangs, errors or answers rubbish | the same counters | goals, shares and rules stand; requests end by their defaults; members go on; the deputy (army first) also gets the head's urgent alerts | "The head is not answering. The others go on with the last goals." |
+| head and a member are both down | both counters | the area's rules keep running, nobody writes new ones | both lines |
+| usage limit, login, outage | `llm_status.Health`, as today | every turn waits; rules, the desk's rules and the live queue go on | today's line |
+| the harness stops | next start | team state, ledger and queue are read back; turns in progress are void; `posting` orders become `unknown` | "Back after a restart. One order may or may not have gone out: ..." |
+| an earlier save is loaded | the log's date goes back | orders, reservations and requests from after that date are void; the goals and shares in force on that date return; every running turn is void | "An earlier save was loaded (...). The team goes on from its goals of ..." |
+| the state file is damaged | it does not parse or its shape is wrong | it is set aside, the last good copy is used; without one the team starts with its first setup | "The team's notes were damaged; ..." |
+| another game or country's state | campaign and tag are in the file | not read, set aside | nothing: it is a new game |
+| the disk refuses a write | the write raises | the order is **not** sent: an order that cannot be noted could be sent twice | "Cannot write the team's notes: orders wait." |
+
+## What is on disk
+
+In the country's run folder: `team_state.json` (areas and their owners, epochs, goals and their history,
+shares, floors, reservations, requests; written to a temporary file and renamed, the previous one kept),
+`team_orders.jsonl` (the ledger, one line per change of an order), `team.jsonl` (the journal: who did
+what, on which goal, what was refused and why). `hoi4-harness team --tag GER` prints the team, and
+`--trace <order>` one order's whole story.
+
+## Attacking the design
+
+What I tried to break, and what changed because of it.
+
+1. *Two members order at the same moment with power for one.* Check and note are one locked step.
+2. *Both want one object* (army asks for wings the air chief is moving). One owner per area, plus the
+   changed-since check for the member's own urgent turn running beside its ordinary one.
+3. *A member finishes a 60 s turn during which the game ran three weeks.* The picture's age is checked;
+   limits are per area, because at speed 5 a strict limit would refuse everything.
+4. *A member hangs, is replaced, and then answers.* Turns carry an id and epochs; the old turn's orders
+   are refused, whatever they say.
+5. *Take-back between "admitted" and "posted".* The gate is asked a second time by the queue right before
+   the write. What is already in the game's mailbox is named to the person.
+6. *Take-back while a conditional rule waits.* Rules carry their author and epoch; they are dropped, and
+   one that fires in the same moment meets the gate.
+7. *Crash between the write to the game and the note that it was written.* The note comes first, and an
+   unsettled one is never repeated. The old queue would have sent it again.
+8. *Crash in the middle of writing the state.* Temporary file and rename; the previous file is kept.
+9. *An earlier save is loaded while turns run.* The timeline number is in every turn; everything later than
+   the loaded date is void. Who owns what is **not** rolled back: it was decided by a person at a desk,
+   not by the game.
+10. *An earlier save is loaded and the same order is wanted again.* The repeat check looks only at orders of
+    this timeline.
+11. *The head is dead and two members argue.* Defaults at the deadline, in game time and wall time.
+12. *The game is paused for an hour.* Wall-time deadlines.
+13. *The head gives an area to a member that is down.* It stays covered until the member has a good turn.
+14. *The head overrules and the member overrules back by asking again.* One appeal, then 30 days' silence.
+15. *A member floods the others.* Bounds per turn and open at once; surplus is refused, not queued.
+16. *A specialist writes a rule that contains another area's order, or drops another's rule.* Every order
+    of a rule is checked against its author; only the owner and the head may drop a rule.
+17. *A rule outlives its author's ownership.* It moves with the area: the new owner sees it as its own. When
+    the person takes the area it is dropped.
+18. *Every specialist decides to use its reserve on the same day.* Reservations are counted against the
+    stock when made, not when used.
+19. *A reservation nobody uses.* It ends at its date, at most 120 game days on.
+20. *The person takes the area back twice, or takes back one that is not delegated.* Says so, changes nothing.
+21. *The person changes a wing while the delegate's order for it is in the queue.* If the save shows the change
+    first, the queue's second check refuses the order. If not, the later one stands in the game, as with two
+    people at one keyboard; the next save makes it the person's.
+22. *The team's own restart loop burns the shared limit.* Growing pauses, one retry a turn, and a usage
+    limit stops all members through the same switch as today.
+23. *Members' orders pile up in the live queue.* The per-country rate limit and queue are the ones in use now.
+24. *Two harness processes for one country.* The state file names its process; a second one while the first
+    lives refuses to start its team and says so.
+
+## What it costs
+
+Measured on the 1936 to 1943 part of the V1-B game (four single-model countries, 96 game months each, from
+`usage.jsonl` and `timeline.jsonl`; dollars are what the CLI reports as list price, nothing is billed):
+
+| | GER | SOV | ENG | FRA |
+|---|---|---|---|---|
+| planning turns per game month | 3.0 | 2.5 | 3.0 | 2.6 |
+| tokens per planning turn: cache read / written / out | 398k / 52k / 3.8k | 298k / 41k / 3.1k | 319k / 44k / 3.1k | 289k / 34k / 2.9k |
+| all roles, per game month | $0.91 | $0.63 | $0.78 | $0.57 |
+
+Replaying the same games' alerts through the routing table with the pacing above (measured count, on
+alerts a single model caused):
+
+| | GER | SOV | ENG | FRA |
+|---|---|---|---|---|
+| full team, turns per game month | 4.5 | 2.5 | 3.9 | 2.7 |
+| against the single model | x1.5 | x1.0 | x1.3 | x1.0 |
+
+Estimated on top, not measured: goals, requests and quiet looks add 0.5 to 1.5 turns a month. A
+specialist's prompt should be smaller (its own tools and rules only); 60 to 80 % of a planner turn is a
+guess until real turns are counted. Together that makes a full team roughly **1.2 to 2 times** today's
+tokens per game month with every member on Sonnet, and about today's with the four quieter members on
+Haiku. `--team-turns` is the hard ceiling. A delegate in your own country costs what its area causes:
+0.1 to 0.9 turns a month each in the replay.
+
+The model per role is configurable: `--role-model team=haiku`, `--role-model team_air=sonnet`; the head is
+the `planner` role.
+
+## Not known without a live game
+
+- Whether six models that see the same world play better than one. Nothing here measures strength.
+- Whether unit orders hold for a division of a person's country, on and off a plan.
+- Whether direct air, naval, intelligence, raid and research commands work for a country a person plays. The
+  commands are the screens' own, so they should; their layouts are unproven for any country today.
+- How often "changed, not by you" is wrong.
+- Real tokens per specialist turn.
+- Whether an urgent alert reaches its owner as fast as the single urgent lane when three arrive together.

@@ -454,6 +454,9 @@ class Delivery:
         #: ``doctrines=command``, deskcmd.DoctrineRoute). The route gets the order and the rule and
         #: falls back to :meth:`deliver_mod` itself; empty: every order takes the mod's route.
         self.command_routes: dict = {}
+        #: team.gate.Gate, when the country is run by a team or by a person's delegates: every
+        #: order passes it, whoever sends it. None (the default): orders go as they always did.
+        self.gate = None
         #: Per thread: set inside :meth:`urgent_scope` (an urgent turn's apply, #764).
         self._scope = threading.local()
         self.queue = None
@@ -507,6 +510,14 @@ class Delivery:
         return self.why_not_live() is None
 
     def deliver(self, order: dict, rule: str | None = None) -> Delivered:
+        gate = getattr(self, "gate", None)
+        if gate is not None:
+            return gate.send(order, rule, lambda: self._deliver(order, rule),
+                             lambda text, again=False: self._done(
+                                 order, Delivered("refused", False, text=text, guard=again), text))
+        return self._deliver(order, rule)
+
+    def _deliver(self, order: dict, rule: str | None = None) -> Delivered:
         route = self.command_routes.get(str((order or {}).get("name") or ""))
         if route is not None:
             return route(order, rule)
@@ -765,6 +776,13 @@ class Delivery:
                 except Exception:  # noqa: BLE001
                     pass
 
+    def use_gate(self, gate) -> None:
+        """Every order from now on passes ``gate``, the ones waiting in the queue too."""
+        self.gate = gate
+        self.listeners.insert(0, gate.settled)
+        if self.queue is not None:
+            self.queue.gate = gate
+
     def probe(self, op: str, args: dict, key: str, rule: str | None = None):
         """Queue a condition probe (lowest priority). None without a queue."""
         if self.queue is None:
@@ -937,7 +955,8 @@ def live_eligible(rule: dict) -> bool:
 def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Delivered]]:
     """Each order of an always-rule through ``delivery``. Returns the rule left for the plan (its
     orders that fell back, and those queued, marked ``"queued": <item id>``; the rule is marked
-    ``"delivered": "live"`` when every order went live) and the results."""
+    ``"delivered": "live"`` when every order went live) and the results. None for the rule when a
+    team's gate refused every order (team/gate.py)."""
     orders = rule.get("do") or []
     results = [delivery.deliver(o, rule.get("id")) for o in orders]
     left = []
@@ -946,6 +965,8 @@ def deliver_rule(delivery: Delivery, rule: dict) -> tuple[dict | None, list[Deli
             left.append(order)
         elif result.channel == "queued":
             left.append({**order, "queued": result.item})
+    if results and all(r.channel == "refused" for r in results):
+        return None, results            # a team's gate let none of it go: no rule stands for it
     if not left:
         return {**rule, "delivered": "live"}, results
     out = {**rule, "do": left}
