@@ -325,9 +325,12 @@ class EventRoute(_Route):
         growing, whole)."""
         from . import save_guard
 
+        # #1455: what a wing or fleet read asks for (AirNavyRoute._read); nothing for the others
+        ask = getattr(getattr(self, "_ask", None), "now", None) or {}
         # one path for every harness save: a person's own autosave is put back (#1090)
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
-                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
+                                   **ask)
         ack = saved.ack
         if ack is None:
             raise self._later(saved.why)
@@ -1428,9 +1431,26 @@ class AirNavyRoute(_Filter, _Route):
         #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
         self.filtered = set(filtered) & self.domains
         self._fleet_of: dict[int, int] = {}
+        #: #1455: per thread (an order and the standing pass run side by side), what the read
+        #: under way asks the save guard for
+        self._ask = threading.local()
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
+
+    def _read(self, channel, need) -> str:
+        """The text of a save asked for after ``need`` (save_guard.Need). With nobody playing, a
+        save another request asked for since then serves, and these reads wait their turn
+        (#1455: two saves an order, each stopping the game while it is written, were three
+        quarters of a four-country game's wall time). With a person: a save of its own, as
+        before."""
+        # (setdefault: a route put together without __init__, as some tests do, has none yet)
+        ask = self.__dict__.setdefault("_ask", threading.local())
+        ask.now = {"need": need, "spaced": True}
+        try:
+            return self._save(channel)
+        finally:
+            ask.now = None
 
     def _layout(self, name: str) -> dict:
         lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
@@ -1534,6 +1554,7 @@ class AirNavyRoute(_Filter, _Route):
 
     def __call__(self, order: dict, rule: str | None = None):
         from . import airnavy_cmd as anc
+        from . import save_guard
         from .baked import Delivered
 
         name = str(order.get("name") or "")
@@ -1546,7 +1567,8 @@ class AirNavyRoute(_Filter, _Route):
                                                  "this game")
         try:
             channel = self._ready()
-            text = self._save(channel)
+            # no older than this process's last post: what an order before this one changed shows
+            text = self._read(channel, save_guard.since_post())
             world = anc.world(text, self.tag)
             self._fleets(world)
             plan = (anc.plan_wing(args, world, self.index, text, self.tag) if domain == "air"
@@ -1599,11 +1621,13 @@ class AirNavyRoute(_Filter, _Route):
     def _after(self, channel, plan) -> str:
         """What the next save shows of the claimed field."""
         from . import airnavy_cmd as anc
+        from . import save_guard
 
         if plan.check is None or not plan.ids:
             return "the next save is not read for this one"
         try:
-            world = anc.world(self._save(channel), self.tag)
+            # asked for after the order's ack (and what followed it): never a save from before
+            world = anc.world(self._read(channel, save_guard.now()), self.tag)
         except Exception as exc:  # noqa: BLE001 - posted all the same
             return f"the save after it could not be read ({exc})"
         if plan.check[0] == "split":
@@ -1675,6 +1699,7 @@ class AirNavyRoute(_Filter, _Route):
         seconds and only with claims, ask a save, post again what the AI undid (once per AI
         cycle each, airnavy_cmd.Standing.review), and say what was done."""
         from . import airnavy_cmd as anc
+        from . import save_guard
 
         if not self.book.claims or self._clock() - self._kept < self.keep_every_s:
             return []
@@ -1682,7 +1707,7 @@ class AirNavyRoute(_Filter, _Route):
         out: list[str] = []
         try:
             channel = self._ready()
-            world = anc.world(self._save(channel), self.tag)
+            world = anc.world(self._read(channel, save_guard.since_post()), self.tag)
             self._fleets(world)
             for claim in self.book.review(world):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
