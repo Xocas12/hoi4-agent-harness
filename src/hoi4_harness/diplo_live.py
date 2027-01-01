@@ -704,8 +704,9 @@ STEER_SCHEMA = _schema({"action": {"type": "string", "enum": list(ANSWERABLE)}, 
 
 hooks.order(
     "diplomacy_steer",
-    "Diplomacy towards one country. answer=send (steered): your AI sends the action to the target "
-    "when its own rules allow; cost, timing and their answer are the game's. answer=accept or "
+    "Diplomacy towards one country. answer=send: where the reply says it was sent, the request went out "
+    "now, as the diplomacy screen's button sends it; otherwise (steered) your AI is only leaned towards it "
+    "and decides. Cost and their answer are the game's. answer=accept or "
     "refuse (a standing answer, exact): set ahead, it covers every request of that kind the "
     "target sends you from now on, and the game gives your answer when the request arrives. It "
     "holds until you change it or say stop, except that an acceptance is spent once what they "

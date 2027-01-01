@@ -2104,6 +2104,42 @@ class Responder:
         thread.start()
         return thread
 
+    def launch_sends(self):
+        """The requests of the launch plan's rules (launch_sends.py, #1474), or None when no
+        command route of this game sends requests."""
+        from . import deskcmd
+        from .launch_sends import LaunchSends
+
+        routes = getattr(getattr(self, "delivery", None), "command_routes", None) or {}
+        if deskcmd.STEER_ORDER not in routes:
+            return None
+        sends = self.__dict__.get("_launch_sends")
+        if sends is None:
+            sends = self._launch_sends = LaunchSends(
+                self.tag, self.delivery.deliver, lambda: list(self.plan.get("rules") or []))
+        return sends
+
+    def launch_sends_tick(self) -> threading.Thread | None:
+        """Send what is due, on a side thread: each waits for an ack, and some for a save."""
+        sends, last = self.launch_sends(), self.__dict__.get("_launch_sends_thread")
+        if last is not None and last.is_alive():
+            return last
+        if sends is None or not sends.due():
+            return None
+
+        def run() -> None:
+            try:
+                for said in sends.tick():
+                    self._log(f"responder {self.tag}: {said}")
+                    self._late_news.append(said)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"launch-sends-{self.tag}")
+        self._launch_sends_thread = thread
+        thread.start()
+        return thread
+
     def request_tick(self) -> threading.Thread | None:
         """#1294, #1329: take in the requests held for this country, on a side thread (an answer
         waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
@@ -4758,6 +4794,8 @@ class Responder:
         out = []
         date = self._date() or ""
         try:
+            if (sends := self.launch_sends()) is not None:
+                sends.see(lines)                # a launch rule that fired sends its requests (#1474)
             from . import air_page, dlc_page, navy_page, spy_page, topbar_alerts
 
             # small hourly plane losses are summed, not a wake each (rehearsal 10)
@@ -5326,6 +5364,10 @@ class Responder:
             self.ai_filter_tick()
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
             self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
+            self.launch_sends_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
+            self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
         try:
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests
