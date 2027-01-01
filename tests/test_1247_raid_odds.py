@@ -3,6 +3,7 @@ outcome roll combines them, and shown as the game's figures. Nothing here touche
 
 from __future__ import annotations
 
+import copy
 import os
 import struct
 import subprocess
@@ -22,11 +23,14 @@ LINE = ("LLMB|v5|dll|ack|seq=1|ctor=0x0|posted=0|guard=0|odds=1|raid=491|phase=3
         "|paused=1|speed=2")
 
 
-def test_1247_the_query_is_static_read_only_and_names_the_games_functions():
+def test_1247_the_query_is_confirmed_read_only_and_names_the_games_functions():
     q = cmdchannel.load_layouts()["queries"]["raid_odds"]
-    assert q["status"] == "static" and q["scale"] == 100000
+    # #1469: confirmed from EDIT-B4, whose 21 odds answers matched the raids' phases
+    assert q["status"] == "confirmed" and q["scale"] == 100000 and "EDIT-B4" in q["evidence"]
+    static = copy.deepcopy(cmdchannel.load_layouts())
+    static["queries"]["raid_odds"]["status"] = "static"
     with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.raid_odds(491)
+        cmdchannel.raid_odds(491, layouts=static)
     r = cmdchannel.raid_odds(491, allow_static=True)
     assert r.flags == cmdchannel.FLAG_ODDS and r.wire == 4 and r.ctor_rva == 0
     assert r.args == (491, 84, 0x580E30 | 0x228E830 << 32, 0x162E670 | 0x162E1C0 << 32,
@@ -147,7 +151,13 @@ def test_1247_the_route_reads_the_odds_and_says_why_when_it_cannot():
     assert got["success_or_better"] == 0.87 and chan.sent[0].flags == cmdchannel.FLAG_ODDS
     assert _route(_Chan(refused="raid 491 is not a raid in this game")).odds(491) == (
         "not available: raid 491 is not a raid in this game")
-    assert "static, not confirmed" in _route(_Chan(LINE), unproven=False).odds(491)
+    # #1469: confirmed, so a game without unproven=raids reads the odds too; a static layout
+    # would still say why it does not
+    assert _route(_Chan(LINE), unproven=False).odds(491)["success_or_better"] == 0.87
+    static = _route(_Chan(LINE), unproven=False)
+    static.layouts = copy.deepcopy(cmdchannel.load_layouts())
+    static.layouts["queries"]["raid_odds"]["status"] = "static"
+    assert "static, not confirmed" in static.odds(491)
     from hoi4_harness import deskcmd
     r = deskcmd.RaidRoute("GER", lambda o, r=None: None, lambda: None, Path("x"),
                           lambda: {"GER": 5}, None, unproven=True)

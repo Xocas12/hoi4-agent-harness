@@ -600,7 +600,27 @@ def _instance(raid: dict) -> dict:
         out["from"] = f"{source.get('type')} at province {source.get('province')}"
     if raid.get("end_date"):
         out["ended"] = raid.get("end_date")
+    if raid.get("phase") != "ENDED":
+        out["auto_launch"] = auto_launch_text(raid)
     return out
+
+
+def auto_launch(raid: dict) -> tuple[bool, int | None]:
+    """#1469: (on, threshold %) of a raid's auto-launch from its save block. The toggle is the
+    save's ``auto_launch`` (written only when on); ``auto_launch_option`` alone is a threshold
+    with the toggle off, which is how EDIT-B3's 557 and 559 sat prepared for 17 days."""
+    on = str(raid.get("auto_launch") or "").strip('"').lower() in ("yes", "1", "true")
+    return on, raid_plan.auto_threshold(raid.get("auto_launch_option"))
+
+
+def auto_launch_text(raid: dict) -> str:
+    on, pct = auto_launch(raid)
+    if not on:
+        return ("off: it launches only by launch_raid (set_raid_auto_launch turns it on, with the "
+                "success chance to wait for)")
+    return (f"on: the game launches it by itself once prepared, when its success chance is above "
+            f"{pct if pct is not None else '?'}% and the type's launchable holds (most often a war "
+            "with the target's holder)")
 
 
 def _fill_holders(scan: S.SaveScan, index, me: str, mine: list[dict]) -> None:
@@ -989,9 +1009,12 @@ def raid_snapshot(text: str, me: str) -> dict:
         if not rid:
             continue
         row = _instance(raid)
+        on, pct = auto_launch(raid)
         out[rid] = {"by": tag, "victim": victim, "type": str(row.get("type") or "?"),
                     "phase": str(row.get("phase") or ""), "outcome": str(row.get("outcome") or ""),
-                    "detected": raid.get("detected") == "yes", "target": row["target"]}
+                    "detected": raid.get("detected") == "yes", "target": row["target"],
+                    "auto_on": on, "auto_pct": pct,
+                    "days_launchable": int(S.num(raid.get("nr_days_launchable") or 0))}
     if len(_RAID_SNAPS) >= 4:
         _RAID_SNAPS.clear()
     _RAID_SNAPS[key] = out
@@ -1026,6 +1049,11 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
         elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
             out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
                              f"{me}:raid_ready:{rid}"))
+        elif (row["by"] == me and row["phase"] == "PREPARED"
+              and row.get("days_launchable", 0) >= WAITING_DAYS
+              and not (was and was.get("days_launchable", 0) >= WAITING_DAYS)):
+            out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
+                             f"{me}:raid_waiting:{rid}"))
         elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
               and was is not None and was["phase"] != "ENDED"):
             # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
@@ -1057,12 +1085,32 @@ def _days_later(date: str, days: int) -> str:
     return f"{y}.{m}.{d}"
 
 
+#: #1469: a raid of ours prepared this many days without launching is reported, with the reason
+WAITING_DAYS = 7
+
+
+def _auto_words(row: dict) -> str:
+    if not row.get("auto_on"):
+        return "its auto-launch is off, so it goes only by launch_raid"
+    pct = row.get("auto_pct")
+    return (f"its auto-launch is on and waits for a success chance above "
+            f"{pct if pct is not None else '?'}% (the raids view shows its odds)")
+
+
+def _waiting_text(rid: str, row: dict) -> str:
+    """#1469: a raid of ours prepared for a week or more that has not gone, and why."""
+    return (f"your {row['type']} raid {rid} on {row['target']} has been prepared for "
+            f"{row.get('days_launchable')} days and has not launched: {_auto_words(row)}; "
+            "launching also needs the type's launchable (most often a war with "
+            f"{row['victim'] or 'the target'}). launch_raid raid={rid} launches it now")
+
+
 def _ready_text(rid: str, row: dict, me: str, date: str) -> str:
     """#1120: our raid is prepared. Nothing launches it while the raid AI is held; say until when
-    it waits."""
+    it waits. #1469: and whether its auto-launch will launch it."""
     text = (f"your {row['type']} raid {rid} on {row['target']} is prepared: launch_raid raid={rid} "
             "launches it (launching needs what the type's launchable asks, most often a war with "
-            f"{row['victim'] or 'the target'})")
+            f"{row['victim'] or 'the target'}); {_auto_words(row)}")
     if me in HELD:
         later = _days_later(date, CANCEL_AFTER_DAYS_LAUNCHABLE)
         return (text + ". The game's raid AI is held for you, so no one launches it for you and it "
@@ -1477,10 +1525,15 @@ def set_raid_risk(args: dict, tag: str, index) -> list[str]:
 @hooks.order("set_raid_auto_launch",
              "Turn auto-launch on or off for a raid of yours that is assembling, preparing or "
              "prepared, as the raids screen's toggle does, through its own command (DLL). With it "
-             "on, the game launches the raid by itself once it is prepared.",
+             "on, the game launches the raid by itself once it is prepared and its success chance "
+             "is above min_success (0, 20, 40, 60 or 80; default 40).",
              {"type": "object", "properties": {
                  **_RAID_ARG,
-                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."}},
+                 "auto_launch": {"type": "boolean", "description": "true: launch by itself."},
+                 "min_success": {"type": "integer", "enum": [0, 20, 40, 60, 80],
+                                 "description": "With auto_launch true: the success chance the "
+                                                "game waits for before it launches, as the screen's "
+                                                "list offers (default 40)."}},
               "required": ["raid", "auto_launch"]})
 def set_raid_auto_launch(args: dict, tag: str, index) -> list[str]:
     _routed("set_raid_auto_launch", tag)
