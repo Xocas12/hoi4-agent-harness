@@ -128,7 +128,8 @@ def test_641b_standard_is_what_play_ai_did_before():
                     "set_raid_auto_launch", *CP.DOMAINS["projects"].kinds["command"],
                     "answer_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"],
                     "wing_order", "fleet_order", "set_template", "trade_resource",
-                    *CP.DOMAINS["production"].kinds["command"]}
+                    *CP.DOMAINS["production"].kinds["command"],
+                    *CP.DOMAINS["micro"].kinds["command"]}      # #1383: army_plan
     assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}
 
 

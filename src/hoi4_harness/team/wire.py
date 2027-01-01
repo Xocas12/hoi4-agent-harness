@@ -205,6 +205,25 @@ def no_steering(args, delivery) -> None:
     delivery.deliver_mod = deliver_mod
 
 
+def plan_route(args, tag: str, delivery, link, autosave, indexes, say) -> None:
+    """``army_plan`` (#1383) for a person's armies: the army card's own buttons. In a country the
+    game's AI runs, that AI starts its own plans and nothing is added."""
+    routes = getattr(delivery, "command_routes", None)
+    if not seated(args) or not isinstance(routes, dict):
+        return
+    from .. import live_routes, plancmd
+
+    named = "fronts" in getattr(args._profile, "unproven", ())
+    route = plancmd.PlanRoute(tag, link.channel, autosave, indexes, unproven=named, log=say)
+    if not route.usable():
+        say("team: starting, stopping and pacing your battle plans has not been proven in a live game: "
+            "not offered (unproven=fronts opens it for a test)")
+        return
+    routes[plancmd.ORDER] = plancmd.ROUTES[tag.upper()] = route
+    live_routes.carry_by_command([plancmd.ORDER])
+    say("team: army_plan goes through the army card's own commands (start, stop, careful, balanced, rush)")
+
+
 def _seat_desk(desk) -> dict[str, str]:
     """Who makes each of the desk's choices while its area is a model's: the model where the screen's
     own command carries it, nobody (the person) where only the game's AI could be steered."""

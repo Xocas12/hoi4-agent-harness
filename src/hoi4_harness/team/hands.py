@@ -27,7 +27,7 @@ SOON_HOURS = 2
 _DATE = re.compile(r'(?m)^date="?([\d.]+)')
 #: Which objects each area has in a picture.
 AREAS = {"air": ("wing",), "navy": ("fleet",), "production": ("line",), "research": ("tech",),
-         "politics": ("law",), "templates": ("template",)}
+         "politics": ("law",), "templates": ("template",), "fronts": ("army",)}
 
 
 @dataclass
@@ -40,6 +40,14 @@ class Picture:
     #: airnavy_cmd.World, for the exact check of wing and fleet orders.
     world: object = None
     read: set[str] = field(default_factory=set)
+    #: another name an order may use for a thing (a line by its equipment, an army by its name) ->
+    #: the things it means.
+    same: dict[str, set[str]] = field(default_factory=dict)
+    #: plancmd.Army of each, for the exact check of army plan orders.
+    armies: list = field(default_factory=list)
+
+    def real(self, thing: str) -> set[str]:
+        return self.same.get(thing) or {thing}
 
 
 def _air_navy(text: str, tag: str, out: Picture, areas: set[str]) -> None:
@@ -63,9 +71,27 @@ def _lines(text: str, tag: str, out: Picture) -> None:
     if industry.production is None:
         return
     for row in linecmd.lines(industry):
-        key = f"line:{row.equipment.lower()}"
-        out.things[key] = int(out.things.get(key, 0)) + row.asked
+        out.things[f"line:{row.id}"] = row.asked
+        out.same.setdefault(f"line:{row.equipment.lower()}", set()).add(f"line:{row.id}")
     out.read.add("line")
+
+
+def _armies(text: str, tag: str, out: Picture) -> None:
+    from ..plancmd import armies
+
+    out.armies = armies(text, tag)
+    for a in out.armies:
+        out.things[f"army:{a.id}"] = (a.pace, {p.id: p.on for p in a.plans})
+        out.same.setdefault(f"army:{a.name.lower()}", set()).add(f"army:{a.id}")
+    out.read.add("army")
+
+
+def _alike(kind: str, before, now) -> bool:
+    """Nobody touched it. An army's plan that is finished or newly drawn says nothing of its card:
+    only its pace, and the switch of a plan both saves have, do."""
+    if kind != "army" or None in (before, now):
+        return before == now
+    return before[0] == now[0] and all(now[1][i] == on for i, on in before[1].items() if i in now[1])
 
 
 def _country(text: str, tag: str, areas: set[str], out: Picture) -> None:
@@ -104,7 +130,8 @@ def picture(text: str, tag: str, areas: set[str], log: Callable[[str], None] | N
     steps = [({"air", "navy"}, lambda: _air_navy(text, tag, out, areas)),
              ({"production"}, lambda: _lines(text, tag, out)),
              ({"research", "politics"}, lambda: _country(text, tag, areas, out)),
-             ({"templates"}, lambda: _templates(text, tag, out))]
+             ({"templates"}, lambda: _templates(text, tag, out)),
+             ({"fronts"}, lambda: _armies(text, tag, out))]
     for wanted, step in steps:
         if wanted & areas:
             try:
@@ -135,11 +162,15 @@ def stands(order: dict, pic: Picture) -> bool | None:
     if name == "set_research" and "tech" in pic.read:
         # in a slot, or already researched: only the first is in the picture
         return True if f"tech:{str(args.get('technology') or '').lower()}" in pic.things else None
-    if name == "set_line_factories" and "line" in pic.read and args.get("factories") is not None:
-        have = pic.things.get(f"line:{str(args.get('equipment') or '').lower()}")
-        return None if have is None else have == args["factories"]
-    if name == "close_line" and "line" in pic.read:
-        return f"line:{str(args.get('equipment') or args.get('line') or '').lower()}" not in pic.things
+    if name in ("set_line_factories", "close_line") and "line" in pic.read:
+        mine = pic.real(f"line:{str(args.get('line') or '').lower()}") & set(pic.things)
+        if name == "close_line":
+            return not mine
+        return pic.things[next(iter(mine))] == args.get("factories") if len(mine) == 1 else None
+    if name == "army_plan" and "army" in pic.read:
+        from ..plancmd import shown
+
+        return shown(args, pic.armies)
     return None
 
 
@@ -223,7 +254,7 @@ class Hands:
             if kind not in was.read or kind not in pic.read or thing in ours:
                 continue
             before, now = was.things.get(thing), pic.things.get(thing)
-            if before == now or (kind in ("wing", "fleet") and None in (before, now)):
+            if _alike(kind, before, now) or (kind in ("wing", "fleet", "army") and None in (before, now)):
                 continue                       # a unit that came or went is not an order of anyone
             if kind == "law" and (now is None or not self._group(thing)):
                 continue                       # the law that took its place says it; or no law
@@ -238,7 +269,8 @@ class Hands:
         until = pic.hour + self.days * 24
         with crew.state.change() as s:
             for owner, things in found.items():
-                every = dict.fromkeys(t for thing in things for t in self._with_group(thing))
+                every = dict.fromkeys(t for thing in things for t in (*self._with_group(thing), *(
+                    name for name, real in pic.same.items() if thing in real)))
                 for thing in every:
                     s.data["held"][thing] = {"hour": pic.hour, "until": until}
                 names = ", ".join(t.replace(":", " ") for t in things[:12])
@@ -274,6 +306,8 @@ class Hands:
         for thing in list(out):
             if thing.startswith("law:"):
                 out |= set(self._with_group(thing))
+            elif self.last is not None:
+                out |= self.last.real(thing)
         return out
 
 

@@ -44,7 +44,7 @@ DIRECT = frozenset({
     "launch_operation", "cancel_operation", "change_operation", "fleet_order", "wing_order",
     "plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch",
     # not order kinds of tools.py: the desk's pick and the front desk's unit orders
-    "pick_focus", "front_intent", "unit_order",
+    "pick_focus", "front_intent", "unit_order", "army_plan",
 })
 #: Kinds that would take something off the person's own screen.
 THEIRS = {"answer_request": "a request from another country opens on the person's own screen and is "
@@ -117,6 +117,18 @@ def _fronts(lay: dict) -> bool:
     return any(layout_ok(c, False, lay) for c in ("CMoveCommand", "CStrategicRedeploymentCommand"))
 
 
+#: The army area with the plans' own commands (#1383).
+PLANS = "it can start, stop and pace the battle plans you draw, and move divisions; the drawing stays yours"
+
+
+def plans_post(unproven: bool) -> bool:
+    """Whether the army card's plan buttons may be posted in this game (plancmd.PlanRoute)."""
+    from .. import postable
+    from ..plancmd import PlanRoute
+
+    return bool(PlanRoute.usable(postable._Probe(PlanRoute, unproven, postable.layouts())))
+
+
 def posts(domain: str, unproven: bool) -> bool | None:
     """Whether ``domain``'s commands go through the DLL in this game (None: it has none)."""
     from .. import postable
@@ -151,6 +163,9 @@ def area(domain: str, profile=None, dll: bool = True) -> Area:
     if not dll:
         return Area(domain, title, False, NEEDS_DLL)
     if proven:
+        if domain == "fronts" and plans_post(named):
+            why = PLANS if plans_post(False) else f"{PLANS} (the plans are being tested)"
+            return Area(domain, title, True, why)
         return Area(domain, title, True, PARTLY.get(domain, ""))
     if named and posts(domain, True):
         return Area(domain, title, True, PARTLY.get(domain, ""), testing=True)

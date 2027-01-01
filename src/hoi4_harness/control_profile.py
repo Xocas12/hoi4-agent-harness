@@ -238,7 +238,7 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         AI: "no unit order is given: the AI moves every division",
         COMMAND: "a front intent that moves or pulls back divisions also orders them, one by one, "
                  "through the command DLL, with the front steering beside it"},
-       route=("fronts",)),
+       {COMMAND: ("army_plan",)}, route=("fronts",)),
     _D("timing", "game speed and pauses", (AI, STEER, COMMAND), {
         AI: "you have no clock tool; the harness holds the clock while you decide, or the person "
             "owns it",
@@ -314,6 +314,9 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("production", "events", "diplomacy", "focus", "doctrines", "projects", "research",
             "air", "navy", "templates", "trade")
+#: Domains where one order of several waits for its live check: ``unproven=fronts`` posts a person's
+#: army plans by layouts only read from the executable (#1383); the rest of the domain needs no word.
+PART_UNPROVEN = ("fronts",)
 #: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
 #: changes nothing their confirmed layouts need). raids: launch and the raid AI hold passed live
 #: (#1218).
@@ -600,9 +603,10 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             levels[domain] = _level(domain, value)
     _check(levels)
     unproven_set -= set(CONFIRMED)
-    bad = unproven_set - set(UNPROVEN) - set(PROVEN)
+    bad = unproven_set - set(UNPROVEN) - set(PROVEN) - set(PART_UNPROVEN)
     if bad:
-        raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
+        raise ControlError(f"unproven= takes {', '.join((*UNPROVEN, *PART_UNPROVEN))}, not "
+                           f"{', '.join(sorted(bad))}")
     try:
         pause = pausing.word(pause)
     except ValueError as exc:

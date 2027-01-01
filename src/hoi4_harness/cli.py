@@ -2290,6 +2290,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                    "until they are, or until --command-route names air-unproven / navy-unproven"
                    if closed else "") + ")")
         built = [k for k in built if k not in ("air", "navy")]   # not desk kinds
+    from .team import wire
+
+    wire.plan_route(args, tag, delivery, link, autosave, indexes, say)
     _offer_only_postable(delivery, say)
     return decisions.routes_for(delivery.deliver, routes, built)
 

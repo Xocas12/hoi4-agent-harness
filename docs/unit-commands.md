@@ -99,7 +99,15 @@ The plan commands need the plan's handle, which is the open point above. The arm
 not: an army's `{type, id}` is in the save. Reading the checks for #537 suggests the plan commands
 may not need one either: `COrderAssignCommand`, `COrderUnassignCommand` and `COrderExecuteCommand`
 each cast their handle to `COrdersGroup`, the army, and find the plan inside it by an int (0xc44050),
-which would be the save's `instance_id`. That is read, not posted; their layouts are unchanged.
+which would be the save's `instance_id`. That is read, not posted.
+
+**`COrderExecuteCommand`, read further (#1383), not posted.** +0x28 is the army's handle (check
+0x18e72a0: cast to `COrdersGroup`, and the army has an order). The execute (0x18de790) finds one
+plan by the int at +0x30 or, with 0, goes over every order of the army (0x18ee040), and writes the
+byte at +0x34 to the plan's +0x248 and to its children's (0x10d3300, 0x10d35a0): 1 starts, 0 stops.
+The save writer puts that byte out as `can_execute=1` and leaves it out while it is 0 (0x10d77f1,
+token 0x30b2), so a save shows whether a plan runs. +0x35 repeats it for the armies under a field
+marshal (+0x39 of the army, the array at +0x230). `plancmd.py` builds both commands from a save.
 
 Drawing a front or a fallback line (`COrderNewFrontCommand`, `COrderNewFallbackCommand`,
 `COrderSetPathCommand`) takes province arrays and live objects in the constructor. Their fields
