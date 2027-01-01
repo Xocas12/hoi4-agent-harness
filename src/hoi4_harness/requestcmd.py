@@ -97,6 +97,9 @@ class Waiting:
     undated: bool = False
     #: the LLM was told that the day is being checked, and hears it when it is known
     checking: bool = False
+    #: its terms are still to be read (#1421); then what the save said of them, until it is told
+    reading: bool = False
+    terms: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self.let_go: list[int] = []                     # handles the game's AI may answer
         self._held_until = self._hold_after = float("-inf")
         self.heard: list[int] = []                      # ids the DLL's lines or a save told of
-        self._dating: threading.Thread | None = None
+        self._reading: threading.Thread | None = None
         self._forget_checks()
         super().__init__(tag, channel, indexes, run_dir, **kw)
 
@@ -128,7 +131,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         #: when the watch last came round, and when a save last said that nothing was missed
         self._watched: float | None = None
         self._checked: tuple[str, float] | None = None
-        self._save_after = self._date_after = float("-inf")
+        self._save_after = self._read_after = float("-inf")
         #: the game day the watch began, or last saw the date jump; and the day it last saw
         self._steady = self._last_day = ""
         self._born = time.time()                        # an older save may be another game's
@@ -286,8 +289,9 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def watch(self, today: str = "") -> list[News]:
         """Take in what the DLL reported, answer what was answered ahead, and say what the LLM has
         to answer. A request with contents asks the game for one save, because the DLL's report
-        has the kind, the sender and the id but not the contents; others ask for none. What other
-        countries ask is said together."""
+        has the kind, the sender and the id but not the contents; others ask for none. The save may
+        take a minute and a half, so nothing waits for it: the contents are said when they are
+        read (#1421). What other countries ask is said together."""
         news = self._watch(today)
         self._watched = self._clock()               # only a watch that came to its end counts
         return news
@@ -300,25 +304,22 @@ class HeldRequestRoute(_Filter, RequestRoute):
             self._see_day(today)
             news, ask = self._collect(channel, today)
         news += self._compare(channel, today)
-        save: list[str] = []                                    # one save for all of them
         others: list[tuple[int, str]] = []
         for one in ask:
-            terms = self._terms(channel, one, save)
-            if save and one.undated:
-                self._redate(save[0])
             with self._lock:
                 if self.waiting.get(one.asked.id) is not one or one.posted:
-                    continue                                    # answered while the save was read
+                    continue
                 days = self._days(one, today)
                 if days >= LATEST_DAYS:
                     continue                                    # too late to ask: let go next time
                 one.checking = one.undated
+                one.reading = not one.name or one.name in person_requests.TERMS
                 until = "" if one.undated else _until(one.since, days)
                 mine = one.country == self.person
                 promised = mine and self.intents.get(one.name, {}).get("answer") == "accept"
-                said = person_requests.asked_text(one.country, one.asked.id, one.name, terms,
+                said = person_requests.asked_text(one.country, one.asked.id, one.name, "",
                                                   until, promised, person=mine,
-                                                  checking=one.undated)
+                                                  checking=one.undated, reading=one.reading)
                 if mine:
                     news.append(News(said, wake=True, key=f"person_request|{one.asked.id}"))
                 else:
@@ -326,7 +327,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         if others:
             news.append(News(" ".join(said for _i, said in others), wake=True, urgent=False,
                              key="request|" + ",".join(str(i) for i, _said in others)))
-        self._date_waiting(channel)
+        self._read_waiting(channel)
         return news
 
     def _see_day(self, today: str) -> None:
@@ -336,36 +337,52 @@ class HeldRequestRoute(_Filter, RequestRoute):
             self._steady = today
         self._last_day = today
 
-    def _date_waiting(self, channel) -> None:
-        """Date the requests that may be older than the day they were heard of, from a save asked
-        for now (#1413): after a load the game's 30 days go on, and so must the LLM's. On a thread
-        of its own, as a save may take a minute and a half and the LLM was told already."""
-        if self._clock() < self._date_after or not any(
-                w.undated and not w.posted for w in self.waiting.values()):
+    def _read_waiting(self, channel) -> None:
+        """Read from a save asked for now what the DLL's lines do not say: the day a request was
+        sent, where it may be older than the day it was heard of (#1413: after a load the game's 30
+        days go on, and so must the LLM's), and the terms (#1421). On a thread of its own, as a save
+        may take a minute and a half and the LLM was told of the request already."""
+        if self._clock() < self._read_after or (self._reading is not None and self._reading.is_alive()):
             return
-        self._date_after = self._clock() + SAVE_RETRY_S
-        if self._dating is not None and self._dating.is_alive():
+        ids = [w.asked.id for w in self.waiting.values() if (w.undated or w.reading) and not w.posted]
+        if not ids:
             return
         born = self._born
 
         def run() -> None:
             try:
                 text = self._save(channel)
-            except Exception as exc:  # noqa: BLE001 - asked again; until then no day is told
-                self._log(f"requests {self.tag}: no save to read when the waiting requests were "
-                          f"sent: {exc}")
+            except Exception as exc:  # noqa: BLE001 - asked again for the day; the terms are given up
+                self._read_after = self._clock() + SAVE_RETRY_S
+                self._log(f"requests {self.tag}: no save to read the waiting requests in: {exc}")
+                text = ""
+            if self._born != born:                          # another save was loaded meanwhile
                 return
-            if self._born == born:                          # no other save was loaded meanwhile
-                self._redate(text)
+            if text:
+                self._redate(text, ids)
+            self._read_terms(text, ids)
 
-        self._dating = threading.Thread(target=run, daemon=True, name=f"request-days-{self.tag}")
-        self._dating.start()
+        self._reading = threading.Thread(target=run, daemon=True, name=f"request-reads-{self.tag}")
+        self._reading.start()
 
-    def _redate(self, text: str) -> None:
-        """Take the day each waiting request was sent from a save's text."""
+    def _read_terms(self, text: str, ids: list[int]) -> None:
+        """Keep the terms of ``ids`` from a save's text for the next look ('' : no save came)."""
+        for one in [w for i in ids if (w := self.waiting.get(i)) is not None and w.reading]:
+            try:
+                name, terms = person_requests.terms(text, self.tag, one.asked.id) if text else ("", "")
+                terms = terms or ("the save shows no terms" if text else "")
+            except Exception as exc:  # noqa: BLE001 - asked without them, and said
+                self._log(f"requests {self.tag}: the terms of request {one.asked.id} were not read: {exc}")
+                name, terms = "", ""
+            with self._lock:
+                one.name, one.reading = one.name or name, False
+                one.terms = terms or "the terms could not be read"
+
+    def _redate(self, text: str, ids: list[int] | None = None) -> None:
+        """Take the day each waiting request (of ``ids``, when given) was sent from a save's text."""
         sent = {row.id: row.date for row in person_requests.incoming(text, self.tag) if row.date}
         with self._lock:
-            for one in self.waiting.values():
+            for one in [w for w in self.waiting.values() if ids is None or w.asked.id in ids]:
                 one.since, one.undated = sent.get(one.asked.id, one.since), False
 
     def _collect(self, channel, today: str) -> tuple[list[News], list[Waiting]]:
@@ -422,6 +439,12 @@ class HeldRequestRoute(_Filter, RequestRoute):
                 if days < LAST_CALL_DAYS and game_calendar.parse(one.since):    # else the lines below say it
                     news.append(News(f"{one.country}'s {self._name(one)} (request {one.asked.id}) was sent "
                                      f"on {one.since}: it waits for you until {_until(one.since, days)}"))
+            if one.terms is not None:
+                mine, terms, one.terms = one.country == self.person, one.terms, None
+                who, ident = one.country, one.asked.id
+                news.append(News(f"{who}'s {self._name(one)} (request {ident}): terms: {terms}. Answer it if "
+                                 f"you have not: answer_request country {who} id {ident}, accept or refuse",
+                                 wake=True, urgent=mine, key=f"person_request|{ident}|terms"))
             if not one.told:
                 one.told = True
                 ask.append(one)
@@ -534,21 +557,6 @@ class HeldRequestRoute(_Filter, RequestRoute):
         if game_calendar.parse(one.since) and game_calendar.parse(today):
             return game_calendar.days_between(one.since, today)
         return int((self._clock() - one.at) / DAY_S)
-
-    def _terms(self, channel, one: Waiting, save: list[str]) -> str:
-        """What the request holds, from a save asked for now (kept in ``save`` for the next one);
-        '' where its kind says it all."""
-        if one.name and one.name not in person_requests.TERMS:
-            return ""
-        try:
-            if not save:
-                save.append(self._save(channel))
-            name, terms = person_requests.terms(save[0], self.tag, one.asked.id)
-        except Exception as exc:  # noqa: BLE001 - asked without them, and said
-            self._log(f"requests {self.tag}: the terms of request {one.asked.id} were not read: {exc}")
-            return "the terms could not be read"
-        one.name = one.name or name
-        return terms or "the save shows no terms"
 
 
 _DONE = {"accept": "accepted", "refuse": "refused"}
