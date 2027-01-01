@@ -795,7 +795,7 @@ def _factory_recipe(name: str, cmd: dict, values: dict, flags: int = 0) -> Recip
                                 (int(row[0]) & 0xFFFFFFFF) | (int(row[1]) & 0xFFFFFFFF) << 32))
     recipe = Recipe.from_factory(int(cmd["factory_rva"], 16), int(cmd["size"]), fields, flags,
                                  appends=tuple(appends))
-    if cmd.get("resolve") and not cmd.get("objects"):
+    if cmd.get("resolve_slot") and not cmd.get("objects"):
         raise ValueError(f"{name}: a resolve goes only with objects (FLAG_RESOLVE)")
     return _with_objects(name, cmd, values, recipe) if cmd.get("objects") else recipe
 
@@ -858,8 +858,8 @@ def _with_objects(name: str, cmd: dict, values: dict, recipe: Recipe) -> Recipe:
     if len(blob) > BLOB3_BYTES:
         raise ValueError(f"{name}: the fields and names take {len(blob)} bytes, more than {BLOB3_BYTES}")
     flags = recipe.flags | FLAG_OBJECTS
-    if cmd.get("resolve"):
-        args += _resolve_args(name, cmd["resolve"])
+    if cmd.get("resolve_slot"):
+        args += _resolve_args(name, cmd["resolve_slot"])
         flags |= FLAG_RESOLVE
     return replace(recipe, args=(entries, *args), blob=blob, flags=flags)
 

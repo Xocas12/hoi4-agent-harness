@@ -47,16 +47,16 @@ def test_1447_the_recipe_writes_the_base_the_symbol_and_the_resolve_slot():
 
 
 def test_1447_no_other_layout_carries_a_resolve():
-    assert [n for n, c in LAY["commands"].items() if c.get("resolve")] == [DEPLOY]
+    assert [n for n, c in LAY["commands"].items() if c.get("resolve_slot")] == [DEPLOY]
     # the same objects layout without it builds no resolve: the flag is opt-in per layout
     plain = copy.deepcopy(LAY)
-    del plain["commands"][DEPLOY]["resolve"]
+    del plain["commands"][DEPLOY]["resolve_slot"]
     r = cmdchannel.recipe_for(DEPLOY, layouts=plain, allow_static=True, class_tests=True, country=5,
                               base_id=412, sub_unit="nuclear_missile")
     assert not r.flags & cmdchannel.FLAG_RESOLVE and len(r.args) == 4
     for name, cmd in LAY["commands"].items():
         if name != DEPLOY and cmd.get("mode") == "factory" and cmd.get("objects"):
-            assert "resolve" not in cmd, name
+            assert "resolve_slot" not in cmd, name
 
 
 def test_1447_a_resolve_goes_only_with_objects_and_slot_8():
@@ -66,7 +66,7 @@ def test_1447_a_resolve_goes_only_with_objects_and_slot_8():
         cmdchannel.recipe_for(DEPLOY, layouts=bad, allow_static=True, class_tests=True, country=5,
                               base_id=412)
     bad = copy.deepcopy(LAY)
-    bad["commands"][DEPLOY]["resolve"]["slot"] = 9
+    bad["commands"][DEPLOY]["resolve_slot"]["slot"] = 9
     with pytest.raises(ValueError, match="only vtable slot 8"):
         cmdchannel.recipe_for(DEPLOY, layouts=bad, allow_static=True, class_tests=True, country=5,
                               base_id=412, sub_unit="nuclear_missile")
@@ -80,9 +80,9 @@ def test_1447_the_layout_check_reads_the_resolve_slot_off_the_executable():
     data = EXE.read_bytes()
     assert [g for g in cmdmap.check_layouts(data, LAY) if DEPLOY in g] == []
     bad = copy.deepcopy(LAY)
-    bad["commands"][DEPLOY]["resolve"].update(sig="40534883ec20488bd94883c128e80ea7")
+    bad["commands"][DEPLOY]["resolve_slot"].update(sig="40534883ec20488bd94883c128e80ea7")
     assert any("does not start with" in g for g in cmdmap.check_layouts(data, bad))
-    bad["commands"][DEPLOY]["resolve"].update(sig=LAY["commands"][DEPLOY]["resolve"]["sig"],
+    bad["commands"][DEPLOY]["resolve_slot"].update(sig=LAY["commands"][DEPLOY]["resolve_slot"]["sig"],
                                               symbol_offset="0xa8")
     assert any("does not read the symbol at 0xa8" in g for g in cmdmap.check_layouts(data, bad))
 

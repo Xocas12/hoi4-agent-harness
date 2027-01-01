@@ -870,8 +870,8 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
             out += _check_template(img, name, lay, cls, text, tva)
         for obj in lay.get("objects") or () if lay.get("mode") == "factory" else ():
             out += _check_object(img, name, obj, cls, text, tva)
-        if lay.get("resolve"):
-            out += _check_resolve(img, name, lay["resolve"], cls)
+        if lay.get("resolve_slot"):        # #1447; CCreateRaidCommand's "resolve" is another thing
+            out += _check_resolve(img, name, lay["resolve_slot"], cls)
     for what, mod in sorted((layouts.get("ai_modules") or {}).items()):
         out += _check_modules(img, data, what, mod)
     if layouts.get("ai_filter"):

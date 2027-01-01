@@ -3578,7 +3578,7 @@
           "note": "the unit type's symbol (Write 0x29d2 sub_unit writes [[+0x80]+8]; Read keeps it at +0xa4)"
         }
       ],
-      "resolve": {
+      "resolve_slot": {
         "slot": 8,
         "rva": "0x11f1370",
         "sig": "40534883ec20488bd94883c128e80ea6",

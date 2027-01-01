@@ -411,25 +411,28 @@ _AIR_UNITS: dict[int, dict[str, AirUnit]] = {}
 
 def air_units(index) -> dict[str, AirUnit]:
     """The playset's air unit types: those of ``common/units`` with a ``land_air_wing_size``."""
-    if index is None or not hasattr(index, "playset"):
+    if index is None:
         return {}
     key = id(index)
-    if key not in _AIR_UNITS:
-        found: dict[str, AirUnit] = {}
-        for path in index.playset.layered("common/units"):
-            if "/equipment/" in path.as_posix():
-                continue
-            parsed = sg.parse_clausewitz(path.read_text(encoding="utf-8-sig", errors="replace"))
-            for block in sg._as_list(parsed.get("sub_units")):     # noqa: SLF001
-                for uid, body in (block.items() if isinstance(block, dict) else []):
-                    if not isinstance(body, dict) or "land_air_wing_size" not in body:
-                        continue
-                    need = body.get("need") if isinstance(body.get("need"), dict) else {}
-                    found[uid] = AirUnit(uid, str(body.get("type") or ""),
-                                         {k: an._int(v) for k, v in need.items()},  # noqa: SLF001
-                                         an._int(body.get("land_air_wing_size")))   # noqa: SLF001
-        _AIR_UNITS[key] = found
-    return _AIR_UNITS[key]
+    if key in _AIR_UNITS:
+        return _AIR_UNITS[key]
+    if not hasattr(index, "playset"):
+        return {}
+    found: dict[str, AirUnit] = {}
+    for path in index.playset.layered("common/units"):
+        if "/equipment/" in path.as_posix():
+            continue
+        parsed = sg.parse_clausewitz(path.read_text(encoding="utf-8-sig", errors="replace"))
+        for block in sg._as_list(parsed.get("sub_units")):     # noqa: SLF001
+            for uid, body in (block.items() if isinstance(block, dict) else []):
+                if not isinstance(body, dict) or "land_air_wing_size" not in body:
+                    continue
+                need = body.get("need") if isinstance(body.get("need"), dict) else {}
+                found[uid] = AirUnit(uid, str(body.get("type") or ""),
+                                     {k: an._int(v) for k, v in need.items()},  # noqa: SLF001
+                                     an._int(body.get("land_air_wing_size")))   # noqa: SLF001
+    _AIR_UNITS[key] = found
+    return found
 
 
 def read_bases(text: str) -> dict[int, Base]:
