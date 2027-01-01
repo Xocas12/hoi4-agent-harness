@@ -20,8 +20,9 @@ game five countries had it for 18 game days and none asked (#1401). `send_reques
 air bases, by the command the diplomacy screen posts. It is refused while the same request waits
 for an answer, within a day of the last request to that country, and by the game's own check. Each
 kind is offered without `unproven=diplomacy` only once its own layout is confirmed; none is yet:
-military access and docking rights posted by the rig were seen in a save, air base access was
-refused by the game, the two offers have not been posted.
+military access and docking rights posted by the rig were seen in a save, an offer of ports sent
+by ITA as its yes to a request was too, air base access was refused by the game, and an offer of
+air bases has not been posted.
 
 ## What the LLM can do: `answer_request`
 
