@@ -325,6 +325,18 @@ PROVEN = ("raids", "air", "navy", "diplomacy", "projects", "research")
 CONFIRMED = ("intelligence",)
 #: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
 AI_FILTER_DOMAINS = ("air", "navy")
+#: ``aifilter=off`` (#1459): the words that turn the filter off where it is on by itself
+AI_FILTER_OFF = ("off", "none", "no", "false", "0")
+
+
+def default_filter(preset: str, levels: Mapping[str, str]) -> frozenset:
+    """The domains the filter holds when ``aifilter=`` names nothing (#1459): in the commander
+    preset, each of air and navy that is at command. There the LLM gives the wings and fleets
+    their orders, and in the full game of 2027-01-01 the game's AI, left free, undid 796 of
+    them. Every other preset: none, as before."""
+    if preset != "commander":
+        return frozenset()
+    return frozenset(d for d in AI_FILTER_DOMAINS if levels.get(d) == COMMAND)
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -375,7 +387,8 @@ class Profile:
     #: provinces), not on the state itself (#923: the benchmark's micro_conc arm)
     conc: bool = False
     #: #1275: the domains (air, navy) whose fleets and wings the LLM ordered are kept from the
-    #: game's AI by the command DLL's filter; off unless named (aifilter=navy)
+    #: game's AI by the command DLL's filter. #1459: unless aifilter= names some, or says off,
+    #: they are :func:`default_filter`'s (air and navy at command in the commander preset)
     aifilter: frozenset = frozenset()
 
     def level(self, domain: str) -> str:
@@ -477,7 +490,9 @@ class Profile:
             parts.append("conc=micro")
         if self.pause != "auto":
             parts.append(f"pause={self.pause}")
-        parts += [f"aifilter={d}" for d in sorted(self.aifilter)]
+        if self.aifilter != default_filter(self.preset, self.levels):
+            # only what differs from the preset's own is written, so parse() reads it back
+            parts += [f"aifilter={d}" for d in sorted(self.aifilter)] or ["aifilter=off"]
         return ",".join(parts)
 
     def table(self) -> list[tuple[str, str, str]]:
@@ -571,7 +586,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           conc: bool = False, aifilter: Iterable[str] = ()) -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
     ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>`` and
-    ``aifilter=<air|navy>`` are the options)."""
+    ``aifilter=<air|navy|off>`` are the options). With no ``aifilter`` named the filter is
+    :func:`default_filter`'s; a domain named holds that one only; ``off`` holds none."""
     from . import pausing
 
     name = (preset or DEFAULT_PRESET).lower()
@@ -579,13 +595,13 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         raise ControlError(f"unknown preset {preset!r}; the presets are {', '.join(PRESETS)}")
     levels = dict(PRESETS[name])
     unproven_set = {_domain(u) for u in unproven}
-    filter_set = {_domain(u) for u in aifilter}
+    filter_words = [str(u).strip().lower() for u in aifilter]
     for key, value in pairs:
         k = str(key).strip().lower()
         if k == "unproven":
             unproven_set.add(_domain(value))
         elif k == "aifilter":
-            filter_set.add(_domain(value))
+            filter_words.append(str(value).strip().lower())
         elif k == "unpaired":
             unpaired = True
         elif k == "nohold":
@@ -609,9 +625,15 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         pause = pausing.word(pause)
     except ValueError as exc:
         raise ControlError(str(exc)) from None
+    off = [w for w in filter_words if w in AI_FILTER_OFF]
+    if off and len(off) != len(filter_words):
+        raise ControlError("aifilter=off goes alone: it holds no domain, so none is named with it")
+    filter_set = set() if off else {_domain(w) for w in filter_words}
     if filter_set - set(AI_FILTER_DOMAINS):
-        raise ControlError(f"aifilter= takes {', '.join(AI_FILTER_DOMAINS)}, not "
+        raise ControlError(f"aifilter= takes {', '.join(AI_FILTER_DOMAINS)} or off, not "
                            f"{', '.join(sorted(filter_set - set(AI_FILTER_DOMAINS)))}")
+    if not filter_words:
+        filter_set = set(default_filter(name, levels))
     if nohold and conc:
         raise ControlError("nohold=micro and conc=micro both change the hold pass: name one")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
@@ -646,11 +668,22 @@ def from_mapping(data: Mapping) -> Profile:
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
                  nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto",
-                 conc=bool(data.get("conc")), aifilter=_words(data.get("aifilter")))
+                 conc=bool(data.get("conc")), aifilter=_filter_words(data))
 
 
 def _words(value) -> list[str]:
     return [value] if isinstance(value, str) else list(value or [])
+
+
+def _filter_words(data: Mapping) -> list[str]:
+    """``aifilter`` of a control file: a domain or a list of them, ``"off"``, or ``false`` or an
+    empty list for off. A file that does not name it (or has null) leaves the preset's own."""
+    value = data.get("aifilter")
+    if value is None:
+        return []
+    if value is False or (not isinstance(value, str) and not list(value)):
+        return ["off"]
+    return _words(value)
 
 
 def load_file(path: str | Path) -> Profile:
@@ -703,7 +736,8 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
             preset, pairs = base.preset, [*base.levels.items(), *pairs]
         profile = build(preset, pairs, base.unproven if base else (),
                         base.unpaired if base else False, nohold=base.nohold if base else False,
-                        pause=base.pause if base else "auto", conc=base.conc if base else False)
+                        pause=base.pause if base else "auto", conc=base.conc if base else False,
+                        aifilter=_carried_filter(base, pairs))
     elif base is not None:
         profile = base
     elif decide or command_route or environ.get(decisions.ENV):
@@ -750,8 +784,22 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         elif option == "conc":
             conc = True
     _check(levels)
+    # #1466: the filter's domains were left out here, so aifilter= never reached a session. What
+    # was named stands; what was not follows the levels as they are now (#1459)
+    named = profile.aifilter != default_filter(profile.preset, profile.levels)
+    aifilter = profile.aifilter if named else default_filter(profile.preset, levels)
     return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold,
-                   profile.pause, conc)
+                   profile.pause, conc, frozenset(aifilter))
+
+
+def _carried_filter(base: Profile | None, pairs) -> list[str]:
+    """The control file's own filter words under a spec laid over it: none when the spec names
+    ``aifilter`` itself, or when the file left the preset's own."""
+    if base is None or any(str(k).strip().lower() == "aifilter" for k, _v in pairs):
+        return []
+    if base.aifilter == default_filter(base.preset, base.levels):
+        return []
+    return sorted(base.aifilter) or ["off"]
 
 
 def save(run_dir: Path, profile: Profile) -> Path:
@@ -761,7 +809,9 @@ def save(run_dir: Path, profile: Profile) -> Path:
     path.write_text(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                                 "unproven": sorted(profile.unproven),
                                 "unpaired": profile.unpaired, "nohold": profile.nohold,
-                                "conc": profile.conc, "pause": profile.pause}, indent=1),
+                                "conc": profile.conc, "pause": profile.pause,
+                                # #1466: an empty list reads back as off, not as the preset's own
+                                "aifilter": sorted(profile.aifilter)}, indent=1),
                     encoding="utf-8")
     return path
 
