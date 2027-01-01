@@ -1167,8 +1167,24 @@ def set_risk(args: dict, w: World) -> tuple[Raid, int]:
     return own_raid(args, w, CANCELLABLE, "set_raid_risk"), level
 
 
-def set_auto_launch(args: dict, w: World) -> tuple[Raid, int]:
-    """#1290: whether a raid of yours launches by itself once prepared, as the screen's toggle."""
+#: #1469: the auto-launch thresholds the raids screen offers: the save's auto_launch_option (0
+#: VERY_LOW to 4 VERY_HIGH) is read as "launch when the success chance is above option x 20%"
+#: (0x1076bb0 from 0x1bc7e98).
+AUTO_OPTIONS = ("VERY_LOW", "LOW", "MEDIUM", "HIGH", "VERY_HIGH")
+AUTO_STEP = 20
+DEFAULT_MIN_SUCCESS = 40
+
+
+def auto_threshold(option: str | None) -> int | None:
+    """The success chance (percent) a raid's auto_launch_option waits for; None when unknown."""
+    name = str(option or "").strip('"').upper()
+    return AUTO_OPTIONS.index(name) * AUTO_STEP if name in AUTO_OPTIONS else None
+
+
+def set_auto_launch(args: dict, w: World) -> tuple[Raid, int, int | None]:
+    """#1290, #1469: whether a raid of yours launches by itself once prepared, as the screen's
+    toggle (CSetRaidAutoComplete), and, when on, above which success chance (the screen's
+    threshold, CSetRaidAutoLaunchOption). Returns (raid, on, option or None when off)."""
     raw = args.get("auto_launch")
     if raw in (True, 1, "1", "yes", "true", "on"):
         value = 1
@@ -1176,7 +1192,18 @@ def set_auto_launch(args: dict, w: World) -> tuple[Raid, int]:
         value = 0
     else:
         raise Refused("set_raid_auto_launch needs auto_launch: true or false")
-    return own_raid(args, w, CANCELLABLE, "set_raid_auto_launch"), value
+    option = None
+    if value:
+        want = args.get("min_success", DEFAULT_MIN_SUCCESS)
+        try:
+            pct = int(float(want))
+        except (TypeError, ValueError):
+            pct = -1
+        if pct not in range(0, AUTO_STEP * len(AUTO_OPTIONS), AUTO_STEP):
+            raise Refused(f"min_success is one of 0, 20, 40, 60 or 80 (the screen's thresholds), "
+                          f"not {want!r}")
+        option = pct // AUTO_STEP
+    return own_raid(args, w, CANCELLABLE, "set_raid_auto_launch"), value, option
 
 
 def _isnum(value) -> bool:

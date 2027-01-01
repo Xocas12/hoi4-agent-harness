@@ -9,7 +9,7 @@ import pytest
 from hoi4_harness import cmdchannel, deskcmd, hooks, live_routes, projects_raids, raid_plan
 from test_1023_raid_orders import Game, index, order, route  # noqa: F401 - the fixture
 
-RISK, AUTO = 0x1bcd080, 0x1bccf90
+RISK, AUTO, TOGGLE = 0x1bcd080, 0x1bccf90, 0x1bccea0      # #1469: the toggle too
 
 
 class SetGame(Game):
@@ -20,8 +20,8 @@ class SetGame(Game):
         self.set: list[tuple[str, int, int]] = []
 
     def post_wait(self, recipe, timeout=5.0, **kw):
-        if recipe.ctor_rva in (RISK, AUTO):
-            name = "risk" if recipe.ctor_rva == RISK else "auto"
+        if recipe.ctor_rva in (RISK, AUTO, TOGGLE):
+            name = {RISK: "risk", AUTO: "auto", TOGGLE: "toggle"}[recipe.ctor_rva]
             self.posted.append((name, recipe))
             self.set.append((name, int.from_bytes(recipe.blob[12:16], "little"), recipe.args[1]))
             return cmdchannel.Ack(1, posted=True, check="wrapper")
@@ -36,7 +36,8 @@ def test_1290_risk_and_auto_launch_post_the_screens_commands(tmp_path, index):  
     assert "raid 501 (facility_strike on province 22) to risk high" in got.text
     got = r(order("set_raid_auto_launch", raid=500, auto_launch=True))
     assert got.ok and "to auto-launch on" in got.text, got.text
-    assert game.set == [("risk", 501, 2), ("auto", 500, 1)]
+    # #1469: the threshold (default 40%: option 2), then the toggle on
+    assert game.set == [("risk", 501, 2), ("auto", 500, 2), ("toggle", 500, 1)]
     _name, recipe = game.posted[-1]
     assert recipe.size == 56 and recipe.blob[8:12] == (raid_plan.RAID_TYPE).to_bytes(4, "little")
 

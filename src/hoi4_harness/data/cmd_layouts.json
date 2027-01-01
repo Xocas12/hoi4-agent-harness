@@ -1136,9 +1136,35 @@
           "note": "r8d -> +0x30"
         }
       ],
-      "effect": "sets whether a raid launches by itself when ready",
+      "effect": "sets a raid's auto-launch threshold (the save's auto_launch_option: 0 VERY_LOW, 1 LOW, 2 MEDIUM, 3 HIGH, 4 VERY_HIGH; the screen reads it as a success chance of option x 20%, 0x1076bb0 called from 0x1bc7e98). It does not turn auto-launch on: CSetRaidAutoComplete does (#1469)",
       "status": "static",
       "evidence": "ctor 0x1bccf90: [rdx+8] -> +0x28, r8d -> +0x30. Posted by the interface at 0x1bcb3fc. Not posted (#1022)"
+    },
+    "CSetRaidAutoComplete": {
+      "class": "NRaids::NNet::CSetRaidAutoComplete",
+      "ctor_rva": "0x1bccea0",
+      "size": 56,
+      "posted_by": [],
+      "args": [
+        {
+          "name": "raid",
+          "kind": "blob",
+          "struct": "<8xII",
+          "fields": [
+            "raid_type",
+            "raid_id"
+          ],
+          "note": "a raid instance: the constructor reads only its handle at +8 ([rdx+8] -> +0x28), the save's raid_instance id={ id type } (type 84 in every 1.20 save read)"
+        },
+        {
+          "name": "auto_complete",
+          "kind": "imm",
+          "note": "r8b -> +0x30 (a byte: 1 on, 0 off)"
+        }
+      ],
+      "effect": "turns a raid's auto-launch on or off, the raids screen's auto_complete toggle; the game then launches a prepared raid whose success chance is above the auto_launch_option threshold (#1469)",
+      "status": "static",
+      "evidence": "RTTI NRaids::NNet::CSetRaidAutoComplete, vtable 0x2ac6d40, builders 0x1bccea0 and 0x1bcd7e0 (operator new 0x38). ctor 0x1bccea0: [rdx+8] -> +0x28, movzx r8b -> +0x30. The raids screen shows tooltip_raid_auto_launch_disabled while the raid's byte +0x30 is 0 (0x1bc7c5b). EDIT-B3: raids 557 and 559 had only the option set (auto_launch_option=LOW) and sat prepared 17 days. Not posted yet"
     },
     "CAttachScientistCommand": {
       "mode": "factory",
