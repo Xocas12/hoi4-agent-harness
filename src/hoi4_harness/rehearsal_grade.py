@@ -723,9 +723,10 @@ def _speed5_longest(r: Run, ident: str, title: str) -> Result:
         return Result(ident, title, NOT_EXERCISED, ["no timeline.jsonl"])
     if not any(m["holds"] for _t, m in runs):
         return Result(ident, title, PASS, ["no clock hold in timeline.jsonl"])
-    ev = [f"{t}: longest {m['longest_s']:.0f} s, {m['over_target']} of {m['merged']['n']} over "
-          f"{speed5.TARGET_HOLD_MAX_S:.0f} s (median {m['merged']['median']:g} s, "
-          f"p90 {m['merged']['p90']:g} s)" for t, m in runs]
+    ev = [f"{t}: longest {m['longest_s']:.0f} s with the game standing, {m['over_target']} over "
+          f"{speed5.TARGET_HOLD_MAX_S:.0f} s; begin to end, {m['merged']['n']} holds: median "
+          f"{m['merged']['median']:g} s, p90 {m['merged']['p90']:g} s, longest {m['merged']['max']:g} s"
+          for t, m in runs]
     bad = any(m["longest_s"] > speed5.TARGET_HOLD_MAX_S for _t, m in runs)
     return Result(ident, title, FAIL if bad else PASS, ev)
 
