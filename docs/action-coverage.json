@@ -1093,14 +1093,14 @@
     "NFactions::CFactionUnattachScientistCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (unproven=projects, #1328)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (#1328)",
    "where": "joint_research.py, projectcmd.py",
    "tests": [
     "tests/test_1328_joint_research.py"
    ],
    "key": "lend_scientist",
-   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home; lending is seen live; the recall is not offered: a recalled scientist stayed past the 10 days (#1403)"
+   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home, for the last one that joined the facility only: the game loses the others (#1403)"
   },
   {
    "id": "T1",

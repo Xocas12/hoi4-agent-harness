@@ -64,17 +64,13 @@ def order(r, country, answer, ident):
     return r({"name": "answer_request", "arguments": {"country": country, "answer": answer, "id": ident}})
 
 
-def test_1329_only_the_kinds_without_an_order_are_held(alone):
+def test_1329_the_kinds_without_an_order_are_held_and_those_to_ask_about(alone):
     game, r = alone
     assert r.exact and r._filter_sent == T.KINDS            # no sender: nobody plays
     names = {person_requests.KINDS[k] for k in person_requests.HELD_KINDS}
     assert names == {"offer_docking_rights", "offer_air_base_access", "incoming_lend_lease",
-                     *person_requests.OTHERS}
-    # what diplomacy_steer answers stays with the game's AI
-    assert not names & {"military_access", "docking_rights", "air_base_access", "offer_military_access",
-                        "non_aggression_pact", "join_faction", "offer_join_faction", "call_allies",
-                        "lend_lease", "request_licensed_production", "ask_for_state_control",
-                        "give_state_control", "market_access_rights"}
+                     *person_requests.OTHERS, *person_requests.ASKED}
+    assert "request_expeditionary_forces" not in names      # the engine accepts it by itself
 
 
 def test_1329_another_countrys_request_is_told_and_answered_by_its_id(alone):
@@ -82,9 +78,12 @@ def test_1329_another_countrys_request_is_told_and_answered_by_its_id(alone):
     game.sends("offer_docking_rights", 7, sender=FRA)
     game.sends("incoming_lend_lease", 9, sender=GER)
     news, = r.watch("1942-02-01")                           # said together, and not as urgent
-    assert news.wake and not news.urgent and game.saves == 1
+    assert news.wake and not news.urgent
     assert "FRA sent you a request" in news.text and "country FRA id 7" in news.text
-    assert "country GER id 9" in news.text and "Terms: state 207" in news.text
+    assert "country GER id 9" in news.text
+    r._reading.join(10)
+    terms = r.watch("1942-02-01")[-1]
+    assert "terms: state 207" in terms.text and not terms.urgent and game.saves == 1
     assert "the person" not in news.text
     assert not order(r, "GER", "accept", 7).ok              # not Germany's
     assert order(r, "FRA", "accept", 7).ok and order(r, "GER", "refuse", 9).ok

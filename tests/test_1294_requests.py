@@ -134,7 +134,7 @@ def test_1294_the_llm_is_told_and_its_answer_goes_to_that_request_alone(held):
     game, r = held
     r.watch("1942-01-30")                                   # the watch ran when they were sent (#1413)
     game.sends("docking_rights", 7)
-    game.sends("docking_rights", 8, sender=3)               # France's: not the person, not ours
+    game.sends(0x3421, 8, sender=3)                         # France's: not the person, not ours
     news = r.watch("1942-02-01")
     assert len(news) == 1 and news[0].wake and "docking_rights (they want to use your ports)" in news[0].text
     assert "id 7" in news[0].text and "before 1942-02-26" in news[0].text and game.saves == 0
@@ -165,13 +165,17 @@ def test_1294_a_request_with_contents_is_never_accepted_unseen(held):
     game, r = held
     assert "shown the terms" in order(r, "accept", request="ask_for_state_control").text
     game.sends("ask_for_state_control", 9)
+    first = r.watch("1942-02-21")[0]                        # at once, and the terms when read (#1421)
+    assert first.wake and "You said yes to this ahead" in first.text and "being read" in first.text
+    r._reading.join(10)
     news = r.watch("1942-02-21")
-    assert game.answers == [] and game.saves == 1
-    assert "Terms: state 207." in news[0].text and "You said yes to this ahead" in news[0].text
+    assert game.answers == [] and game.saves == 1 and news[-1].wake and "terms: state 207." in news[-1].text
     assert order(r, "accept", id=9).ok and game.answers == [(2, 4713, 9, 2)] and r.intents == {}
     game.sends(0x7777, 9)                                   # a kind with no name here: the save has it
     r.waiting.clear()
-    assert "ask_for_state_control" in r.watch("1942-02-21")[0].text
+    r.watch("1942-02-21")
+    r._reading.join(10)
+    assert "ask_for_state_control" in r.watch("1942-02-21")[-1].text
 
 
 def test_1294_the_person_is_never_left_without_an_answer(held):
