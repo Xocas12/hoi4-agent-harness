@@ -9,10 +9,10 @@ own conditions out of them, so each order is checked against a fresh save first:
   to your own, one per country and facility, at most AMOUNT_OF_SUPPORTIVE_SCIENTISTS (3) in one;
 * they come home when the facility leaves the faction. Called back, the game counts 10 days and
   then looks the scientist up through a pointer in the facility's list that is right only for the
-  last entry: joining copies the earlier entries and leaves their pointers behind (1.20.2.1, append
-  0x14e5700, daily count 0x14e80a0), and leaving moves the last entry the same way (0x14e7640). So
-  only the newest supporter goes home, and only if nobody joins or leaves in those days; any other is kept and the political power is gone, for a person's click too
-  (#1403).
+  last entry: joining copies the earlier entries and leaves their pointers behind (1.20.2.1,
+  append 0x14e5700, daily count 0x14e80a0), and leaving moves the last entry the same way
+  (0x14e7640). So only the newest supporter goes home, and only if nobody joins or leaves in those
+  days; any other is kept and the political power is gone, for a person's click too (#1403).
 
 The save keeps the shared facilities in ``faction.faction_programs``, the initiative of each member
 in ``faction_system`` and the scientists lent in the facility's ``supportive_scientist``.
