@@ -373,13 +373,15 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
 
 def event_counts(decisions: list[dict]) -> dict:
     """The country's events that fired, from decisions.jsonl (#667): ``llm`` fired with the LLM's
-    answer standing, ``ai`` taken by the game's AI with none; ``repeat_llm`` / ``repeat_ai`` the
-    same for firings of an id that had fired before (the after-the-fact answer covers those).
+    answer standing, ``followed`` those of them where the game took that option (``followed`` false:
+    it did not, as when the option was greyed out; #1545), ``ai`` taken by the game's AI with none;
+    ``repeat_llm`` / ``repeat_ai`` the same for firings of an id that had fired before (the
+    after-the-fact answer covers those).
     An event with one option (``choice`` false) has nothing to answer and is left out, and the
     several option lines one firing can log count once (#827)."""
     seen: set[str] = set()
     firings: set[tuple[str, str]] = set()
-    out = {"fired": 0, "llm": 0, "ai": 0, "repeat": 0, "repeat_llm": 0, "repeat_ai": 0}
+    out = {"fired": 0, "llm": 0, "followed": 0, "ai": 0, "repeat": 0, "repeat_llm": 0, "repeat_ai": 0}
     for d in decisions:
         if d.get("kind") != "events" or not d.get("event") or "taken" not in str(d.get("what", "")):
             continue
@@ -392,6 +394,7 @@ def event_counts(decisions: list[dict]) -> dict:
         firings.add(firing)
         out["fired"] += 1
         out["llm" if mine else "ai"] += 1
+        out["followed"] += mine and d.get("followed") is not False
         if ident in seen:
             out["repeat"] += 1
             out["repeat_llm" if mine else "repeat_ai"] += 1
@@ -505,9 +508,10 @@ def text(rep: dict[str, dict]) -> str:
                          f"{y['desk_answers']:g} desk answers")
         ev = m.get("events") or {}
         if ev.get("fired"):
-            lines.append(f"  events fired: {ev['fired']}, the LLM's answer {ev['llm']}, the game's AI "
-                         f"{ev['ai']} ({100 * ev['llm'] / ev['fired']:.0f}% the LLM's); ids firing "
-                         f"again: {ev['repeat']}, of those the LLM's {ev['repeat_llm']}")
+            lines.append(f"  events fired: {ev['fired']}, answered by the LLM {ev['llm']}, its answer "
+                         f"followed {ev['followed']} ({100 * ev['followed'] / ev['fired']:.0f}%), the game's "
+                         f"AI with no answer {ev['ai']}; ids firing again: {ev['repeat']}, of those "
+                         f"answered {ev['repeat_llm']}")
         missed = verdict(m)
         lines.append("  target: " + ("met" if not missed else "missed: " + "; ".join(missed)))
         lines.append("")

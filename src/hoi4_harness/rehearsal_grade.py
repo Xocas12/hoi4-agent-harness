@@ -1192,7 +1192,7 @@ def _events(r: Run, ident: str, title: str) -> Result:
 EVENT_SHARE = 0.5
 
 
-@clause("#915", "events: the LLM's answer stood for at least half the events that fired")
+@clause("#915", "events: the LLM's answer was followed for at least half the events that fired")
 def _event_share(r: Run, ident: str, title: str) -> Result:
     from .speed5 import event_counts
 
@@ -1208,15 +1208,15 @@ def _event_share(r: Run, ident: str, title: str) -> Result:
         asked = sum(1 for d in rows if d.get("lane") == "preanswer"
                     and d.get("what") in ("answered", "no answer", "answer refused"))
         ahead += asked
-        fired, mine = fired + got["fired"], mine + got["llm"]
+        fired, mine = fired + got["fired"], mine + got["followed"]
         if got["fired"] or asked:
-            lines.append(f"{t}: {got['llm']} of {got['fired']} fired events with the LLM's answer "
-                         f"standing ({got['ai']} the game's AI, {queued} of them with the answer still "
-                         f"queued), {asked} questions asked ahead")
+            lines.append(f"{t}: {got['llm']} of {got['fired']} fired events answered by the LLM, "
+                         f"{got['followed']} followed ({got['ai']} the game's AI, {queued} of them with "
+                         f"the answer still queued), {asked} questions asked ahead")
     if not fired:
         return Result(ident, title, NOT_EXERCISED, lines + ["no event with a choice fired"])
     share = mine / fired
-    ev = [f"LLM share {share:.0%} ({mine} of {fired}); needed {EVENT_SHARE:.0%}; "
+    ev = [f"LLM share {share:.0%} ({mine} of {fired} followed); needed {EVENT_SHARE:.0%}; "
           f"{ahead} questions asked ahead; {late} fired with the answer still queued"] + lines
     return Result(ident, title, PASS if share >= EVENT_SHARE else FAIL, ev)
 
