@@ -115,7 +115,7 @@ def test_install_and_uninstall(tmp_path, no_plugin_files):
     assert {p.relative_to(tmp_path).as_posix() for p in written} == {
         baked.effects_file('SOV'), baked.on_actions_file('SOV'), modgen.HOURLY_PLAN_PATH}
     hourly = (tmp_path / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8")
-    assert "if = { limit = { tag = SOV } llm_bridge_plan_rules_SOV = yes }" in hourly
+    assert "if = { limit = { is_ai = yes tag = SOV } llm_bridge_plan_rules_SOV = yes }" in hourly
     assert len(baked.uninstall(tmp_path)) == 2 and not (tmp_path / baked.effects_file('SOV')).exists()
     assert (tmp_path / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8") == modgen.hourly_plan_stub()
 
