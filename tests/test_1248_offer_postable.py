@@ -60,12 +60,17 @@ def test_1248_every_action_names_its_command_and_each_command_has_a_layout():
             assert lay[command]["domain"] == ("air" if kind == "wing_order" else "navy")
 
 
-def test_1248_at_the_default_profile_no_wing_or_fleet_order_posts_or_is_offered():
-    # air and navy are in control_profile.UNPROVEN until their gate PR (#1239) lifts them
+def test_1248_at_the_default_profile_a_fleet_order_posts_by_its_own_layouts_status():
+    # #1235: the gate PR (#1239) took air and navy out of control_profile.UNPROVEN, so each
+    # action posts when its own layout is confirmed and is withheld, with the reason, when not
     r = airnavy(navy())
-    assert not r._allowed("CNavalMissionSetTypeCommand")
-    assert not r._allowed("CStratAirSetMissionCommand")
-    assert not r.offers("fleet_order") and not r.offers("wing_order")
+    assert r._allowed("CNavalMissionSetTypeCommand")
+    assert not r._allowed("CNavalMissionAddRegionCommand")
+    assert r.offers("fleet_order")
+    why = r.withheld("fleet_order")["action"]["move"]
+    assert why.startswith("not proven live in this game build yet (its command, "
+                          "CNavalMissionMoveCommand, is not confirmed), so it is not posted")
+    assert "instead: give the task force a mission and sea regions" in why
 
 
 @pytest.fixture
@@ -138,7 +143,9 @@ def test_1248_withheld_actions_leave_the_schema_the_check_and_the_description(cl
     assert "mission" in enum and "release" in enum and "add_region" not in enum
     errors = tools.validate("fleet_order", {"action": "add_region", "task_force": 1, "region": 8})
     assert errors and "not confirmed" in errors[0]
-    assert "Not in this game (action): add_region" in tools._description("fleet_order")
+    text = tools._description("fleet_order")
+    assert "Not in this game (action add_region): not proven live in this game build yet" in text
+    assert "instead: tell the game's AI where the navy fights" in text
 
 
 def test_1248_the_role_table_gap_follows_the_layouts(monkeypatch):
@@ -150,10 +157,9 @@ def test_1248_the_role_table_gap_follows_the_layouts(monkeypatch):
                         lambda path=None: layouts(**{n: "confirmed" for n in names}))
     assert prof.route_gap("raids", True) == ""
     monkeypatch.setattr(postable, "layouts", lambda path=None: navy())
-    assert prof.route_gap("navy", True) == postable.GAP      # navy is in UNPROVEN
-    monkeypatch.setattr(control_profile, "UNPROVEN", tuple(
-        d for d in control_profile.UNPROVEN if d != "navy"))
-    assert prof.route_gap("navy", True) == ""
+    assert prof.route_gap("navy", True) == ""      # #1235: navy left UNPROVEN (#1239)
+    monkeypatch.setattr(control_profile, "UNPROVEN", (*control_profile.UNPROVEN, "navy"))
+    assert prof.route_gap("navy", True) == postable.GAP
     monkeypatch.setattr(postable, "layouts", lambda path=None: navy(
         CNavalMissionSetTypeCommand="static", CSetNavyEngagementCommand="static",
         CNavyRepairModeCommand="static"))

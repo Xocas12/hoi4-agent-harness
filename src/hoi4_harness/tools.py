@@ -295,8 +295,8 @@ def _description(kind: str, live: bool = False) -> str:
     from . import live_routes
 
     for arg, values in live_routes.withheld_values(kind).items():
-        description += (f" Not in this game ({arg}): {', '.join(values)}, whose command layouts "
-                        "are not confirmed for this game build yet.")
+        description += "".join(f" Not in this game ({arg} {value}): {why}."
+                               for value, why in values.items())
     return playset_text.fit(description)
 
 
