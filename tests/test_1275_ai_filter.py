@@ -166,7 +166,7 @@ def test_1275_the_slot_function_allocates_logs_and_calls_nothing_but_the_origina
 
 def test_1275_a_dll_from_before_refuses_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_AI_FILTER = 32768" in src and "#define KNOWN_FLAGS 0x1ffffu" in src
+    assert "FLAG_AI_FILTER = 32768" in src and "#define KNOWN_FLAGS 0x3ffffu" in src
     assert 'llmb_log("llmb_cmd ai filter (pid %lu)"' in src
     assert cmdchannel.FLAG_AI_FILTER == 32768
 

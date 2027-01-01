@@ -169,7 +169,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        FLAG_AI_FILTER = 32768,
        /* only with FLAG_OBJECTS (#1447): the command's own resolve slot fills the pointer its
         * Read slot leaves to it, as a received command gets it (resolve_slot) */
-       FLAG_RESOLVE = 65536 };
+       FLAG_RESOLVE = 65536,
+       /* only with FLAG_ACTION, and no command: what the other country would answer to that
+        * request, with the reasons, as the diplomacy screen's tooltip shows it (#1475) */
+       FLAG_ANSWER = 131072 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -179,7 +182,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x1ffffu
+#define KNOWN_FLAGS 0x3ffffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -440,6 +443,7 @@ static void reason_field(const game_string_t *s, char *out, size_t outsz) {
     size_t k = 0;
     for (uint64_t i = 0; i < n && k + 1 < outsz && k < REASON_MAX; i++) {
         unsigned char c = t[i];
+        if (c == 0xc2 && i + 1 < n && t[i + 1] == 0xa7) { i += 2; continue; }   /* the same in UTF-8 */
         if (c == 0xa7) { i++; continue; }
         if (c < 0x20 || c == 0x7f || c == '|') c = ' ';
         if (c == ' ' && (k == 0 || out[k - 1] == ' ')) continue;
@@ -1553,7 +1557,7 @@ static int af_named(const af_table_t *t, uint64_t h, LONG64 now) {
 /* The requests whose answer was held back (#1294), for the harness to answer: written by the AI's
  * thread, logged once each by request_watch from the game's main thread, which also says when one
  * is over. The AI's thread never waits for the lock: it asks again an hour later. */
-#define RQ_MAX 64
+#define RQ_MAX 256
 typedef void *(*rq_find_t)(const uint64_t *handle);
 typedef struct { uint64_t h; int32_t to, from; uint32_t kind; LONG64 seen; int said; } rq_t;
 static struct {
@@ -2037,6 +2041,92 @@ static void raid_reach(const cmd_t *c, int paused, int speed) {
                  raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
 }
 
+/* FLAG_ANSWER (#1475): would the other country agree to a request, and why: what the diplomacy
+ * screen's send window shows before the button is pressed (0x1d1e297 in 1.20.2.1). The request is
+ * built as FLAG_ACTION builds it, is never posted, and is destroyed here. The engine's own sum
+ * (action, list, with texts, with the strategy entry) fills a list of entries and returns their
+ * total, the action's own slot says whether that is enough, and the tooltip (0x11ab740) prints
+ * every entry of the list. Like the tooltip, a country a person plays gets no guess. A request the
+ * game would not let go is not summed: its reason is the answer.
+ * args: FLAG_ACTION's. blob: answer_msg_t. */
+#define ANSWER_ENTRIES 32
+typedef struct {
+    uint32_t sum, clear, is_ai, list_alloc, need;   /* three functions, two globals */
+    uint16_t enough_slot, action_off, target_off, pad;
+    uint8_t sig[3][CALL_SIG];
+} answer_msg_t;
+_Static_assert(sizeof(answer_msg_t) == 52, "answer_msg_t must match cmdchannel.likely_answer");
+typedef struct { game_string_t text; int32_t value; uint8_t plus, factor, pad[2]; } answer_entry_t;
+_Static_assert(sizeof(answer_entry_t) == 0x28, "the engine's entry is 0x28 bytes");
+typedef struct { answer_entry_t *data; int32_t cap, count; void *alloc; } answer_list_t;
+typedef int32_t (*answer_sum_t)(void *action, answer_list_t *list, uint8_t texts, uint8_t strategy);
+typedef void (*answer_clear_t)(answer_list_t *list);
+typedef uint8_t (*answer_is_ai_t)(void *game, void *tag);
+typedef uint8_t (*answer_enough_t)(void *action, int32_t total);
+typedef void (*answer_free_t)(void *alloc, void *block);
+
+static void likely_answer(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    answer_msg_t m;
+    memcpy(&m, r->blob, sizeof m);
+    const uint32_t fn[3] = {m.sum, m.clear, m.is_ai};
+    if (r->flags != (FLAG_ANSWER | FLAG_ACTION) || c->wire != 4 || r->size < 0x28 || r->size > 0x1000
+        || !in_text(r->ctor_rva) || m.enough_slot % 8 || m.enough_slot > 0x400 || m.action_off + 8u > r->size
+        || m.target_off + 8u > 0x40 || !m.list_alloc || m.list_alloc + 8u > g_image_size || !m.need
+        || m.need + 4u > g_image_size)
+        why = "bad answer recipe";
+    for (int i = 0; !why && i < 3; i++)
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi) why = "an answer function is not in the game's code";
+    void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!why && !command_sink()) why = "no game yet";
+    else if (!why && !game) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = 0; !why && i < 3; i++)
+        if (memcmp(RVA(fn[i]), m.sig[i], CALL_SIG) != 0)
+            why = "an answer function's first bytes are not the recipe's (another game build?)";
+    void *obj = why ? NULL : build_action(c, &why);
+    if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    char *action = *(char **)((char *)obj + m.action_off);
+    int path;
+    char said[REASON_MAX + 1], out[4096];
+    game_string_t reason;
+    reason_make(&reason);
+#ifdef LLMB_HAVE_REASON
+    const uint8_t valid = command_valid(obj, &path, &reason);
+#else
+    const uint8_t valid = command_valid(obj, &path, NULL);
+#endif
+    reason_field(&reason, said, sizeof said);
+    reason_free(&reason);
+    out[0] = 0;
+    if (!valid) {
+        snprintf(out, sizeof out, "|can=0|reason=%s", said);
+    } else if (!((answer_is_ai_t)RVA(m.is_ai))(game, action + m.target_off)) {
+        snprintf(out, sizeof out, "|can=1|human=1");
+    } else {
+        answer_list_t list = {NULL, 0, 0, RVA(m.list_alloc)};
+        const int32_t total = ((answer_sum_t)RVA(m.sum))(action, &list, 1, 1);
+        const uint8_t yes = (*(answer_enough_t **)action)[m.enough_slot / 8](action, total);
+        int32_t need; memcpy(&need, RVA(m.need), 4);
+        int at = snprintf(out, sizeof out, "|can=1|human=0|yes=%d|total=%d|need=%d|n=%d", yes != 0, total,
+                          need, list.count);
+        for (int32_t i = 0; list.data && i < list.count && i < ANSWER_ENTRIES; i++) {
+            const answer_entry_t *e = &list.data[i];
+            reason_field(&e->text, said, sizeof said);
+            if (at + (int)strlen(said) + 32 >= (int)sizeof out) break;
+            at += snprintf(out + at, sizeof out - at, "|r%d=%+d%s %s", i, e->value, e->factor ? "%" : "", said);
+        }
+        if (list.data) {                /* as the window does: empty it, then give the block back */
+            ((answer_clear_t)RVA(m.clear))(&list);
+            (*(answer_free_t **)list.alloc)[2](list.alloc, list.data);
+        }
+    }
+    (*(dtor_t **)obj)[0](obj, 1);
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|answer=1|check=%s|lax=%d|us=0|paused=%d"
+             "|speed=%d%s", r->seq, CHECK_NAME[path], class_byte(), paused, speed, out);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -2067,6 +2157,10 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_REACH) && !(r->flags & ~KNOWN_FLAGS)) {
         raid_reach(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_ANSWER) && !(r->flags & ~KNOWN_FLAGS)) {
+        likely_answer(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))
