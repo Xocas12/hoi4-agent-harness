@@ -10,6 +10,7 @@ mission the game itself runs there must pass the harness's reading of the screen
 
 from __future__ import annotations
 
+import copy
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -113,6 +114,10 @@ def op(ident, name, state="on_mission", mission=None):
     return {"id": ident, "name": name, "state": state, "mission": mission}
 
 
+#: a country with no agency asks 12000 for its cipher; using the bonus halves it (#1334)
+AMOUNTS = {"working": 8450, "broken": 12000, "used": 6000}
+
+
 def agency(**kw) -> dict:
     return {"created": True, "creating": False, "slots": (4, 4),
             "ops": [op(100, "Anna", mission=("build_intel_network", "ENG", 2)), op(101, "Bruno"),
@@ -166,7 +171,7 @@ def _agency_text(a: dict) -> str:
         out += (f"\t\t\t\t\t{{\n\t\t\t\t\t\ttarget=\"{tag}\"\n"
                 + ("\t\t\t\t\t\tdecryption=yes\n" if how == "working" else "")
                 + ("\t\t\t\t\t\tactive=yes\n" if how == "used" else "")
-                + "\t\t\t\t\t\tamount=8450\n"
+                + f"\t\t\t\t\t\tamount={a.get('amounts', {}).get(tag) or AMOUNTS.get(how, 8450)}\n"
                 + ('\t\t\t\t\t\tdate="1941.1.1.1"\n' if how in ("broken", "used") else "")
                 + "\t\t\t\t\t}\n")
     out += "\t\t\t\t}\n\t\t\t}\n\t\t\trecruitment={\n\t\t\t\trecruitable_operatives={\n"
@@ -343,7 +348,7 @@ def ctx(index, **kw):
      "CSetOperativeMissionCommand", dict(mission=3, target=1, operative_type=[4713],
                                          operative_id=[101]), "Bruno: counter_intelligence (GER)"),
     ("set_operative_mission", dict(operatives=[101], mission="root_out_resistance", state=6),
-     "CSetOperativeMissionCommand", dict(mission=4, target=0, state=6, operative_type=[4713],
+     "CSetOperativeMissionCommand", dict(mission=4, target=1, state=6, operative_type=[4713],
                                          operative_id=[101]), "Bruno: root_out_resistance in state 6"),
     ("set_operative_mission", dict(operatives=[101], mission="boost_ideology", state=2),
      "CSetOperativeMissionCommand", dict(mission=5, target=2, state=2, ideology="fascism",
@@ -495,12 +500,26 @@ def test_1075_the_save_after_an_order_is_the_next_ones_fresh_save(tmp_path, inde
 
 def test_1075_static_layouts_post_and_hold_nothing_without_unproven(tmp_path, index):
     game = Game(tmp_path)
-    r = route(game, index, unproven=False)
+    static = copy.deepcopy(LAY)
+    for entry in (*(static["commands"][n] for n in spycmd.COMMANDS), static["ai_modules"]["intelligence"]):
+        entry["status"] = "static"
+    r = route(game, index, unproven=False, layouts=static)
     assert not r.usable() and route(game, index).usable()
     got = r(order("hire_operative", operative=200))
-    assert not got.ok and "layout is not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
     assert not r.holder.beat() and "not confirmed" in r.holder.error
     assert not game.posted and not game.holds
+
+
+def test_1075_the_agency_is_the_models_by_default_and_an_old_profile_still_reads(tmp_path, index):
+    """The rig run confirmed the layouts: no ``unproven`` is needed, and one written before is no error."""
+    game = Game(tmp_path)
+    r = route(game, index, unproven=False)
+    assert r.usable() and r(order("hire_operative", operative=200)).ok and r.holder.beat()
+    assert r._usable("CBecomeSpyMasterCommand")                        # P8b (#1237)
+    assert not r._usable("CIntelligenceAgencyUpgradeCommand")
+    assert CP.parse("commander,unproven=intelligence") == CP.parse("commander")
+    assert CP.parse("commander").route_gap("intelligence", True) == ""
 
 
 # --- the AI held off the spies (#1074) -----------------------------------------------------------------
@@ -545,8 +564,8 @@ def test_1075_the_orders_are_offered_only_at_intelligence_command():
     command = CP.resolve("commander,unproven=intelligence", environ={})
     assert not set(spycmd.ORDERS) & steer.offered_kinds()
     assert set(spycmd.ORDERS) <= command.offered_kinds()
-    assert "intelligence-unproven" in command.route_words()
-    assert "intelligence-unproven" not in steer.route_words()
+    assert "intelligence" in command.route_words()
+    assert not {"intelligence", "intelligence-unproven"} & set(steer.route_words())
 
 
 def test_1075_the_orders_need_the_route(index):
@@ -560,7 +579,7 @@ def test_1075_the_orders_need_the_route(index):
     assert live_routes.is_live("hire_operative") and set(spycmd.ORDERS) <= set(tools.kinds())
 
 
-@pytest.mark.parametrize("word,built", [("intelligence-unproven", True), ("intelligence", False)])
+@pytest.mark.parametrize("word,built", [("intelligence-unproven", True), ("intelligence", True), ("", False)])
 def test_1075_the_cli_wires_the_route_only_when_it_may_post(tmp_path, monkeypatch, word, built):
     from hoi4_harness import cli
 
@@ -574,7 +593,7 @@ def test_1075_the_cli_wires_the_route_only_when_it_may_post(tmp_path, monkeypatc
     assert set(delivery.command_routes) == (set(spycmd.ORDERS) if built else set())
     assert started == (["GER"] if built else []) and espionage.ROUTED == ({"GER"} if built else set())
     assert live_routes.is_live("run_agency") is built
-    assert built or any("the steering orders stand" in s for s in said)
+    assert built is any("run_agency" in s for s in said)
 
 
 def test_1219_a_mod_whose_country_numbers_are_not_confirmed_keeps_the_steers(tmp_path, monkeypatch):

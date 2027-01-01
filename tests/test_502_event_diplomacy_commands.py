@@ -273,7 +273,7 @@ def test_502_the_event_route_posts_nothing_while_its_layout_is_only_read(tmp_pat
     r = events(game, unproven=False)
     assert r(answer(ace_promoted__1=2)) == Delivered("live", True, text="steered")
     assert game.posted == [] and game.saves == 0                           # not even the save
-    assert any("CSelectEventOptionCommand's layout is not confirmed" in line for line in r.said)
+    assert any("switched off in this setup: CSelectEventOptionCommand" in line for line in r.said)
     # negative: the same order with the layout confirmed is posted
     lay = copy.deepcopy(LAY)
     lay["commands"]["CSelectEventOptionCommand"]["status"] = "confirmed"
@@ -368,7 +368,7 @@ def test_502_the_diplomacy_route_falls_back_with_a_reason(tmp_path):
     r = diplomacy(game, unproven=False, layouts=_static())     # another build: only read
     assert r.sendable == ()
     assert r(steer("POL", "non_aggression_pact", "send")).text == "steered" and game.posted == []
-    assert any("CDiplomaticActionCommand's layout is not confirmed" in line for line in r.said)
+    assert any("switched off in this setup: CDiplomaticActionCommand" in line for line in r.said)
     r = diplomacy(game)
     # a send that could be asked for and was not made is not ok, and says why (review of #603)
     got = r(steer("POL", "request_licensed_production", "send"))
@@ -583,7 +583,7 @@ def test_502_command_route_words_wire_the_two_routes(tmp_path, monkeypatch):
 _SIGNATURES = (
     "#define LLMB_PE_TIMESTAMP 1u\nextern char __ImageBase;\n"
     "#define T_RVA(s) ((uintptr_t)&(s) - (uintptr_t)&__ImageBase)\n"
-    "unsigned char t_wrapper(void *, unsigned long long);\nunsigned char t_is_main(void);\n"
+    "unsigned char t_wrapper(void *, void *);\nunsigned char t_is_main(void);\n"
     "unsigned char t_post(void *, void *, unsigned char);\nextern unsigned char t_class_byte;\n"
     "void *t_opnew(unsigned long long);\nextern void *t_game, *t_idler;\n"
     "extern void *t_idler_vtable[];\n"

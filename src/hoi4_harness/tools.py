@@ -265,6 +265,18 @@ SPY_MASTER_NOTES = {
     "ask_for_spy_master": " ask_for_spy_master asks the ally who holds that seat for it (the same, "
                           "180 days after the seat last changed; the ally answers yes or no, and you "
                           "pay on a yes).",
+    "take_faction_post": " take_faction_post takes one of your faction's other intelligence posts "
+                         "while nobody holds it (post; 3 different upgrades and 1 faction "
+                         "initiative, 180 days after it last changed).",
+    "ask_for_faction_post": " ask_for_faction_post asks the ally who holds the post for it (the "
+                            "same conditions; the ally answers yes or no).",
+    "operations_priority": " operations_priority sets how your operations rank for equipment "
+                           "(priority).",
+    "appoint_post_advisor": " appoint_post_advisor puts one of your advisors who are not hired in a "
+                            "faction intelligence post you hold, spy_master included, in place of "
+                            "the one there (post, advisor; intelligence_agency lists who may; free).",
+    "leave_faction_post": " leave_faction_post gives up a post you hold (post), with the advisor in it "
+                          "and the operative slot it gives; anyone in the faction may then take it.",
 }
 
 

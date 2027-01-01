@@ -3,9 +3,15 @@
 What a player does on the intelligence agency and operations screens (La Resistance), as commands
 inside hoi4.exe 1.20.2.1 (PE timestamp 1797266916), read from the executable as a file.
 
-**Everything here is `static`**: read from the disassembly, checked against the image by
-`cmdmap.check_layouts`, and not posted. A layout becomes `confirmed` in `cmd_layouts.json` only
-when a rig run has posted it and a later save shows the effect.
+Read from the disassembly and checked against the image by `cmdmap.check_layouts`. A layout is
+`confirmed` in `cmd_layouts.json` when a rig run (`scripts/spy_live_check.py`) posted it and a later
+save shows the effect; its `evidence` names the run, the save's date and the field. The runs: P8b
+(2026-12-30, become spy master), P8, P8R, P8R2, P8ADV and P8ADV2 (2026-12-31, the rest).
+
+Still `static`, and so not posted: the immediate upgrade, and the requests for the
+cryptology and counter-intelligence posts. Seen only in part: an operation that asks for a token was
+prepared and cancelled, never launched; the rescue of a captive started by itself, and how it ends
+was not seen; an advisor put in a post was still there a day later, and nobody looked further.
 
 | Command | What it does | Factory | Size |
 | --- | --- | --- | --- |
@@ -38,8 +44,8 @@ An operative, a recruit on offer and a running operation are handles `{type, id}
 
 ## The orders (#1075, #1076)
 
-At `intelligence=command`, with the command DLL and `--command-route intelligence-unproven` until
-the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
+At `intelligence=command` (the commander profile's default) with the command DLL (`spycmd.py`,
+`spy_plan.py`):
 
 | Order | Command |
 | --- | --- |
@@ -50,6 +56,10 @@ the layouts are confirmed (`spycmd.py`, `spy_plan.py`):
 | `prepare_operation` | `CCreateOperationCommand`, then one `CReserveOperativeForOperationCommand` per operative |
 | `crew_operation` | `CReserveOperativeForOperationCommand` |
 | `launch_operation`, `cancel_operation` | `CLaunchOperationCommand`, `CDeleteOperationCommand` |
+| `change_operation` move, auto_launch, repeat | `CSetOperationTargetCommand`, `CSetOperationAutoCommenceCommand`, `CSetOperationAutoRepeatCommand` |
+| `run_agency` operations_priority | `CSetCountryOperationsPriorityCommand` |
+| `run_agency` take_faction_post, ask_for_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `CDiplomaticActionCommand` |
+| `run_agency` appoint_post_advisor, leave_faction_post | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` |
 
 Each order asks the game for a save, refuses what the screen would not offer, posts, asks for
 another save and answers with what that one shows. An order the next save does not show is reported
@@ -70,12 +80,25 @@ follows those:
 | diplomatic pressure | the same, and not a member of a faction we fight | 0x19edd80 |
 | root out resistance | we control the state and resistance is active there | 0x19f0510 |
 
+The mission command itself (0x1ac6920) asks one thing more of every mission in a state: `target`
+must be the country that controls it (0x19e2260), our own for root out resistance. Without it the
+game answers "Invalid state target" (rig check P8R).
+
 Checked against real saves: of the 153 missions the game's own AI had running in three rig saves
 (1941, 1942, 1944), the reading allows 152. The other is a network in a state with no large city
 that is not a capital in that save; why it stands is not known. Not checked before posting, because the save does not write it: the 1%
 coverage. Two rules are the harness's own, not read from the
 screen's code: the quiet network needs a network of ours in the state, and an operative who is
 captured, in hiding, on an operation or being dismissed takes no new mission.
+
+**A quiet network sends the others home (#1378).** After a mission set in a state the game goes over
+our operatives on that network (0x1287c00): a quiet network takes off the active ones (0x104b6b0),
+any other mission the quiet ones (0x104b680), and each gets its default mission, counter-intelligence
+at home (0xc80800). The screen's own order goes through the same code. Both ways were
+seen in the rig run P8QUIET (2026-12-31), where propaganda beside three who were building moved
+nobody. So such an order is refused
+with the names until it says `others_go_home`, and the answer names whoever is at home in the save
+after it. The harness moves nobody by itself.
 
 **Operations (#1076, `spy_ops.py`).** The order of things is the screen's: preparing starts the
 civilian factory work and collects the equipment; operatives can be assigned from then on; launch
@@ -87,15 +110,31 @@ reported as not assigned, and `crew_operation` tries again.
 | Checked in the save before posting | The game asks it too, at |
 | --- | --- |
 | the operation is one of the country's and may aim at the target (`allowed`, `visible`) | 0x1231870, 0xad39f0 |
-| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength` | 0xad3820 |
+| the strongest connected part of the network on the target (`sub_intel_networks` `strength`) reaches the operation's `network_strength`; a network with no operative of ours on it counts as 0 | 0xad3820, 0x1268c40 |
 | enough operatives: at most one more than the country employs | 0xad3820 |
 | the tokens (`required_tokens`), and a target state with active resistance where the operation asks for one | the operation's file |
 | for a launch: the factory work done, every slot filled, the operatives free, the network still strong enough | 0x1ac4be0 |
 
 An operation's script conditions (`available`, `requirements`) and its equipment at launch are left
-to the game's own check, whose no is passed on. Not covered: moving an operation to another target
-(`CSetOperationTargetCommand`), the equipment priority, and switching auto launch or repeat after
-the start. Against real saves: both operations GER had in the 1941 rig save pass these checks.
+to the game's own check, whose no is passed on. Against real saves: both operations GER had in the
+1941 rig save pass these checks.
+
+**Changing an operation (#1288).** `change_operation` posts one of three commands, each left out of
+the tool until its own layout is confirmed. `move` aims an operation at another state of the same
+country: the command takes a plain province id and refuses only an operation that is not ours or has
+started, so the state is checked here as for a new operation (its controller, active resistance
+where the operation asks for it). `auto_launch` is refused once it has started, `repeat` is not. The
+save has them as the operation's `target_provinces`, `auto_commence` and `repeat`.
+
+The operation keeps the province it is given and reads only its state from it (0x14a5aa0, 0x14a87f0,
+0x14a894d), so any province of the state aims it. The harness names the state's most valuable one the
+target holds, as the game's AI does: 19 of its 22 picks in the rig's saves are that one (#1326).
+
+A cipher is fully decrypted when its `amount` reaches 12000 plus 4250 for every point of
+`crypto_strength` its country's agency upgrades give (0x149ce10). Its `date` stays after the bonus is
+used, which halves the amount (#1334). An operative without a mission is put on counter-intelligence
+at home by the agency's update (0x10688c0), so that is what a save shows after `none` (#1339).
+`run_agency operations_priority` sets the save's `operations` `priority` (0 low, 1 normal, 2 high).
 
 **The view (#1077, `spy_view.py`).** A country with this route sees more in `intelligence_agency`:
 its operations with their crew, id and what they still lack; the upgrades it can queue now; and with
@@ -143,10 +182,10 @@ operatives, not on score); and recruiting asks no strategy at all.
 
 ## Becoming spy master (#1237)
 
-Both spy master orders are left out of the tool the LLM sees, and refused if it names one, until
-their own layouts are confirmed: `CBecomeSpyMasterCommand` for `become_spy_master`, and the status of
-`actions.transfert_spymaster` for `ask_for_spy_master`. A confirmed `CDiplomaticActionCommand` does
-not turn the request on. `--command-route intelligence-unproven` offers both.
+Each spy master order goes by its own layout: `CBecomeSpyMasterCommand` for `become_spy_master`
+(P8b), and the status of `actions.transfert_spymaster` for `ask_for_spy_master` (P8R). An order whose
+layout is not confirmed is left out of the tool the LLM sees, and refused if it names one. A
+confirmed `CDiplomaticActionCommand` does not turn a request on.
 
 `run_agency become_spy_master` posts the command the button posts while the faction's seat is empty
 (0x1ab3b80). The game's check (0x1ac4050, 0x1063fb0) wants an agency with three different upgrades, a
@@ -158,11 +197,49 @@ the request `transfert_spymaster`, and `run_agency ask_for_spy_master` sends tha
 It is `CTransferSpyMasterAction` (constructor 0x1189670), carried by `CDiplomaticActionCommand` like
 the desk's own sends. Its constructor takes a fifth argument, the action's id, so its recipe has
 eight arguments; every other action keeps seven. It has its own `status` in `cmd_layouts.json`:
-the command being confirmed with another action does not confirm this one. The sender needs what the
+the command being confirmed with another action does not confirm this one, and this one confirmed is
+posted while the command itself is `static`, which then stands for the other actions only. The sender needs what the
 empty seat needs, and 180 days since the seat last changed; the faction initiative is paid when the
 ally accepts (0x1197090). The answer says what the save shows: the seat is ours, or the request is
 listed as made, or neither ("sent, not confirmed"). How a refusal looks in a save is not known yet;
 `scripts/spy_live_check.py --plan handover` keeps both sides' diplomacy to find out.
+
+## The faction's other intelligence posts (#1287)
+
+A faction has four posts, in the order of the save's `upgrades.slots`: 0 spy master, 1 cryptology,
+2 counter-intelligence, 3 operations. `take_faction_post` takes one of the last three while nobody
+holds it, with the command the faction screen's button posts (0x1ca2d10): no advisor, so the pointer
+stays null. The game's check (0x1c44130) refuses a post another country holds and one it cannot pay
+for (one faction initiative). It allows a post we already hold, and would then take its advisor
+out, so the harness refuses that. The screen asks for more (0x1063fb0): three different upgrades, 180
+days since the post last changed, and, for a subject, an autonomy level without
+`can_be_spymaster = no`; those are checked here too.
+
+`ask_for_faction_post` asks the ally who holds it, with the requests `transfer_cryptology`,
+`transfer_counter_intelligence` and `transfer_operations` (constructors 0x11894d0, 0x1189400,
+0x11895a0, the usual seven arguments: each sets its own id). Each has its own status.
+
+An AI ally always says yes: `0x11a4bb0`, the answer to all four requests, is a flat 100 when the
+country asked is not run by a person.
+
+### Its advisor (#1300)
+
+`appoint_post_advisor` puts one of our advisors in a post we hold (the spy master's included), in
+place of the one there, and costs nothing. `leave_faction_post` posts the "remove advisor" command,
+which gives up the post itself (P8ADV: no owner, no advisor and no date afterwards, one operative slot
+less, no initiative back); the game has shown no way to empty a post and keep it. It does not ask
+whose post it is, so the harness does, and it is not offered for the spy master's seat, where no run
+has shown it. The first command does not ask who the advisor is, so the harness asks what the pick list does (0x1cc0bf0, 0x1cc3550): a political advisor of ours, with a trait of
+`NFactions.FACTION_INTELLIGENCE_ALLOWED_ADVISOR_TRAIT`, not hired and in no post. The save lists the
+hired in `characters.appointed_advisors` and those in a post in the faction's `upgrades.slots`; one
+in a post takes no hire slot, as `politics_live` counts them (#1238).
+
+The advisor goes as a pointer, which the DLL finds (`OBJ_ADVISOR`, 6): the acting country's own list
+(country +0xff0, +0x40, at most 1024), the idea's symbol and the slot `political_advisor`. None or
+two that match is a refusal. It then asks the game's own question, 0x1178040(politics, advisor, 0,
+1, 0), so an advisor whose `visible` or `available` does not hold, or who repeats a hired one's
+trait, is refused too. Nothing is written before that. The field has its own status, apart from the
+command's: a post seen taken without an advisor does not prove it. P8ADV2 does (ENG, cryptology).
 
 ## The hold
 
@@ -189,5 +266,5 @@ While it stands, `steer_intelligence`, `spy_mission`, `spy_operation`, `agency_u
 `decrypt_cipher` and `recruit_operative` are not offered, since the AI they steer does not run;
 when it is lost they come back, and an order's answer says that the AI may change what it did.
 
-Not shown from the file, and so what a rig run settles: that no other code moves a held country's
-operatives, and that skipping the two update slots leaves the modules fit to resume.
+A rig run settled what the file does not show: held for a month, GER's missions, ciphers, queue and
+operations stood (144 calls held back), and the AI gave a free operative work after the release (P8).

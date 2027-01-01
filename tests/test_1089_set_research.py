@@ -211,7 +211,7 @@ def test_1089_the_engines_own_refusal_and_an_unproven_layout_are_said(tmp_path):
     r.layouts = {**LAY, "commands": {**LAY["commands"], researchcmd.RESEARCH: {
         **LAY["commands"][researchcmd.RESEARCH], "status": "static"}}}  # another build: only read
     got = r(order(technology="tanks"))
-    assert not got.ok and "not confirmed" in got.text and quiet.posted == []
+    assert not got.ok and "switched off in this setup" in got.text and quiet.posted == []
 
 
 # --- the wiring ------------------------------------------------------------------------------

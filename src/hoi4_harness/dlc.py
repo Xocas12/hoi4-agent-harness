@@ -46,6 +46,7 @@ class Installed:
     folder: str            # "dlc028_la_resistance"
     file: str              # "dlc028.dlc"
     pops_id: str = ""      # "hoi4_dlc028_la_resistance"
+    integrated: bool = False    # under integrated_dlc: part of the base game for everyone
 
     def keys(self) -> set[str]:
         """Every spelling a ``disabled_dlcs`` entry may use for this DLC."""
@@ -110,7 +111,8 @@ def read_installed(game_dir: Path) -> list[Installed] | None:
                 continue
             pops = _POPS.search(text)
             found.append(Installed(name.group(1), folder.name, descriptor.name,
-                                   pops.group(1) if pops else ""))
+                                   pops.group(1) if pops else "",
+                                   folder.parent.name == "integrated_dlc"))
     return found
 
 
@@ -208,8 +210,12 @@ def detect(game_dir: Path | None, user_dir: Path | None = None,
                  "launcher change since takes effect at the next start"]
         if note:
             notes.append(note)
+        # The game lists what it loaded from dlc/ and never the integrated ones, which are on for
+        # everyone: without them Man the Guns' ships, and what tests for them, count as absent.
+        off = {_norm(e) for e in entries} | {_norm(e).rsplit("/", 1)[-1] for e in entries}
+        own = [d.name for d in installed or () if d.integrated and not d.keys() & off]
         return DlcSet(installed=tuple(d.name for d in installed) if installed else tuple(names),
-                      disabled=tuple(entries), active=frozenset(names), source="game log",
+                      disabled=tuple(entries), active=frozenset([*names, *own]), source="game log",
                       notes=tuple(notes))
     if game_dir is None:
         return DlcSet()

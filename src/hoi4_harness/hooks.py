@@ -38,6 +38,7 @@ PLUGINS: tuple[str, ...] = (
     "diplomacy_claims",
     "peace",
     "production",
+    "construction_rules",  # the construction screen's checks and their refusals (#1356)
     "mio",
     "designs",
     "template_designer",
@@ -61,8 +62,11 @@ PLUGINS: tuple[str, ...] = (
     "training_view",
     "officer_view",
     "tech_view",
+    "linecmd",             # set_line_factories, move_line, close_line, by the DLL (#1348)
+    "doctrine_view",       # the doctrine screen: costs, effects, rewards (#1318)
     "researchcmd",         # set_research: a technology in a research slot, by the DLL (#1089)
     "templatecmd",         # set_template: a division template made or changed, by the DLL (#1233)
+    "tradecmd",            # trade_resource: a deal made, changed or ended, by the DLL (#1244)
     "coast_reserve",       # coasts with no division, divisions off the line, thin fronts (#577)
     "country_screens",     # modifier totals, research days left, officer corps, attaches (#847)
     "picks",               # laws, advisors, officer-corps spirits the country can take (#851)

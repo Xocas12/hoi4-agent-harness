@@ -183,7 +183,7 @@ def test_1028_static_layouts_post_nothing_without_unproven(tmp_path):
     r.layouts = {**LAY, "commands": {**LAY["commands"], RESPONSE: {
         **LAY["commands"][RESPONSE], "status": "static"}}}      # another build: only read
     got = ask(r, "military_access", "accept")
-    assert not got.ok and "layout is not confirmed" in got.text and "own reasons" in got.text
+    assert not got.ok and "switched off in this setup" in got.text and "own reasons" in got.text
     r.retry()
     assert game.sent == [] and game.auto == {"military_access": True}
 
@@ -233,7 +233,7 @@ def test_1028_the_cli_wires_the_route_only_where_it_can_post(tmp_path, monkeypat
 
 def test_1028_the_chat_knows_which_promises_it_can_keep(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, person="POL", llm=("SOV",))
-    can = "A yes you can keep: military access, docking rights"
+    can = "A yes or a no you can keep ahead of time, for the person alone: military access"
     cannot = "never promise that a request of theirs will be accepted or refused"
     allowed = w.responder("GER", profile=CP.parse("commander"), command_dll=True)
     for session in (allowed.chat_session, allowed.quick_session, allowed.plan_session):

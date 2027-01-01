@@ -73,19 +73,28 @@ HIDDEN: dict[str, Hidden] = {
     "set_doctrine": Hidden(_PER_TAG),
     "add_faction_goal": Hidden(_PER_TAG),
     # #1020: carried only by the command DLL's project route (live_routes.carry_by_command)
-    "start_special_project": Hidden("it goes only through the projects screen's own command (the "
-                                    "command DLL, projects=command), and this game has no project "
-                                    "route"),
+    **{k: Hidden("it goes only through the projects screen's own command (the command DLL, "
+                 "projects=command), and this game has no project route")
+       for k in ("start_special_project", "assign_scientist", "remove_scientist",
+                 "cancel_special_project", "recruit_scientist", "dismantle_facility",
+                 "share_facility", "lend_scientist", "recall_scientist")},
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
+    **{k: Hidden("only the command DLL carries it (the production screen's own command: "
+                 "production=command with --command-dll, and unproven=production until seen live)")
+       for k in ("set_line_factories", "move_line", "close_line")},
     "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "
                            "templates=command with --command-dll)"),
+    "trade_resource": Hidden("only the command DLL carries it (the trade screen's own command: "
+                             "trade=command with --command-dll); the game's AI buys what the country "
+                             "lacks"),
     **{k: Hidden("only the command DLL carries it (the raids screen's own command: raids=command "
                  "with --command-dll), and this game has no raid route")
-       for k in ("plan_raid", "launch_raid", "cancel_raid")},
+       for k in ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk",
+                 "set_raid_auto_launch")},
     # #1084: the air and navy screens' own commands; only the command DLL carries them
     **{k: Hidden("only the command DLL carries it (the air and navy screens' own commands: "
                  "air=command or navy=command with --command-dll), and this game has no air and "
@@ -96,7 +105,7 @@ HIDDEN: dict[str, Hidden] = {
                  "intelligence=command with --command-dll), and this game has no such route")
        for k in ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                  "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                 "cancel_operation")},
+                 "cancel_operation", "change_operation")},
 }
 
 #: The op name of a kind a command route carries in this process (:func:`carry_by_command`).
@@ -133,7 +142,15 @@ def replace_by_command(kinds, reason: str | None) -> None:
 _CLOSED: dict[str, dict[str, dict[str, str]]] = {
     "run_agency": {"action": {
         "become_spy_master": "its command is not confirmed for this game build",
-        "ask_for_spy_master": "this request is not confirmed for this game build"}}}
+        "ask_for_spy_master": "this request is not confirmed for this game build",
+        "take_faction_post": "its command is not confirmed for this game build",
+        "ask_for_faction_post": "these requests are not confirmed for this game build",
+        "operations_priority": "its command is not confirmed for this game build",
+        "appoint_post_advisor": "its command is not confirmed for this game build",
+        "leave_faction_post": "its command is not confirmed for this game build"}},
+    "change_operation": {"change": {
+        change: "its command is not confirmed for this game build"
+        for change in ("move", "auto_launch", "repeat")}}}
 _OPENED: set[tuple[str, str, str]] = set()
 
 

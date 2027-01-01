@@ -124,6 +124,12 @@ class Upgrade:
     available: str
     visible: str
     effects: str
+    #: what each level adds to the country's crypto_strength
+    crypto: tuple[float, ...] = ()
+
+
+#: NOperatives CRYPTO_BASE_CRYPTO_LEVEL and CRYPTO_CRYPTO_LEVEL_PER_CRYPTO_UPGRADE (00_defines.lua)
+CRYPTO_BASE, CRYPTO_STEP = 12000.0, 4250.0
 
 
 @dataclass
@@ -193,6 +199,36 @@ def strategy_missions(index) -> tuple[str, ...]:
     return found or STRATEGY_MISSIONS
 
 
+def _crypto(doc, a: int, b: int) -> float:
+    """The crypto_strength one upgrade level gives."""
+    return sum(_f(doc.value(x + 1, y, "crypto_strength")) for x, y in doc.blocks(a + 1, b, "modifier"))
+
+
+def cipher_need(index, upgrades: dict | None) -> float | None:
+    """The decryption a cipher takes, from its country's agency upgrades: the game's own sum
+    (0x149ce10), CRYPTO_BASE_CRYPTO_LEVEL and one step per point of crypto_strength. A level that is
+    done adds to those before it. None without the game's files."""
+    if index is None:
+        return None
+    known, strength = catalog(index).upgrades, 0.0
+    for ident, level in (upgrades or {}).items():
+        if ident in known:
+            strength += sum(known[ident].crypto[:int(_f(level))])
+    return CRYPTO_BASE + CRYPTO_STEP * round(strength)
+
+
+def cipher_needs(text: str, index):
+    """``tag -> cipher_need`` of the countries in a text save."""
+    from .savescan import SaveScan
+
+    scan = SaveScan(text)
+
+    def need(tag: str) -> float | None:
+        ups = (scan.country(tag, "intelligence_agency") or {}).get("upgrades")
+        return cipher_need(index, ups if isinstance(ups, dict) else None)
+    return need
+
+
 def catalog(index) -> Catalog:
     """Operations, agency upgrades and the AI's mission scorers of the playset (cached on the index)."""
     cached = getattr(index, "_espionage_catalog", None)
@@ -217,7 +253,8 @@ def catalog(index) -> Catalog:
                 effects = " | ".join(_inner(doc, x, y, "modifier", 200) for x, y in levels)
                 out.upgrades[ident] = Upgrade(ident, branch, len(levels), factories,
                                               _inner(doc, ua, ub, "available", 300),
-                                              _inner(doc, ua, ub, "visible", 300), effects)
+                                              _inner(doc, ua, ub, "visible", 300), effects,
+                                              tuple(_crypto(doc, x, y) for x, y in levels))
     for text, doc in _docs(index, "common/scorers/country"):
         for ident, a, b in _children(doc, -1, len(text)):
             m = re.fullmatch(r"operative_mission_(\w+)_scorer", ident)
@@ -1008,8 +1045,9 @@ ROUTED: set[str] = set()
 #: What the view tells such a country.
 COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (found it, queue "
              "upgrades), hire_operative (from recruitable, by id, into free_slots), "
-             "set_operative_mission (by id; an operative with no mission is idle), run_decryption "
-             "(choose the cipher, use a decrypted one), prepare_operation (then launch_operation "
+             "set_operative_mission (by id; one with no mission goes on "
+             "counter-intelligence at home), run_decryption (choose the cipher, use a "
+             "decrypted one), prepare_operation (then launch_operation "
              "when it is ready)")
 
 
@@ -1017,14 +1055,15 @@ COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (f
 MISSION_RULES = {
     "build_intel_network": "a state of a country that is no ally, with a city worth 15 or more or a "
                            "capital in it; the network spreads from there",
-    "quiet_network": "a state your network reaches: keeps the network, less risk for the operative",
+    "quiet_network": "a state your network reaches: keeps the network at less risk, but puts all of it "
+                     "to sleep: no effects, no operation from it, and your others on it are sent home",
     "boost_ideology": "a state your network reaches; your own ideology, unless a rule opens others",
     "propaganda": "a state your network reaches: lowers its stability and war support",
     "root_out_resistance": "a state you control where resistance is active",
     "counter_intelligence": "your own country or an ally's",
     "control_trade": "any country but yours and your enemies",
     "diplomatic_pressure": "the same, and not a member of a faction you fight",
-    "none": "the operative stands idle",
+    "none": "stops the mission; the game then puts the operative on counter-intelligence at home",
 }
 
 
@@ -1053,7 +1092,19 @@ _OPERATIVE = {"operative": {"type": "integer", "minimum": 1,
              {"type": "object", "properties": {
                  "action": {"type": "string", "enum": ["found", "cancel_founding", "queue_upgrade",
                                                        "unqueue_upgrade", "cancel_upgrade",
-                                                       "become_spy_master", "ask_for_spy_master"]},
+                                                       "become_spy_master", "ask_for_spy_master",
+                                                       "take_faction_post", "ask_for_faction_post",
+                                                       "operations_priority",
+                                                       "appoint_post_advisor",
+                                                       "leave_faction_post"]},
+                 "post": {"type": "string",
+                          "enum": ["cryptology", "counter_intelligence", "operations",
+                                   "spy_master"],
+                          "description": "For the faction post actions; spy_master only for "
+                                         "appoint_post_advisor."},
+                 "advisor": {"type": "string", "description": "For appoint_post_advisor: the id."},
+                 "priority": {"type": "string", "enum": ["low", "normal", "high"],
+                              "description": "For operations_priority."},
                  "upgrade": {"type": "string",
                              "description": "The upgrade id (intelligence_agency, id=upgrades)."}},
               "required": ["action"]})
@@ -1089,13 +1140,16 @@ def dismiss_operative(args: dict, tag: str, index) -> list[str]:
 @hooks.order("set_operative_mission",
              "Give operatives of yours a mission, by the intelligence screen's own command (DLL). "
              "Each keeps it until you change it. build_intel_network, quiet_network (keeps the "
-             "network, less risk), boost_ideology and propaganda take a state: the first in a state "
+             "network at less risk but asleep: no effects, no operation, and your other operatives on "
+             "it are sent home; an active mission there later sends the quiet ones "
+             "home), boost_ideology and propaganda take a state: the first in a state "
              "with a large city (victory points 15 or more) or a capital of a country that is not "
              "your ally, the others where your network reaches. root_out_resistance takes a state "
              "you control with active resistance. counter_intelligence takes a country, yours or an "
              "ally's (yours when left out); control_trade and diplomatic_pressure take a country "
-             "that is no enemy. none leaves them idle. Refused with the screen's reason when it "
-             "would not offer it; you are told what the next save shows.",
+             "that is no enemy. none stops the mission: the game puts a free operative on "
+             "counter_intelligence at home. Refused with the screen's reason when it would "
+             "not offer it; you are told what the next save shows.",
              {"type": "object", "properties": {
                  "operatives": {"type": "array", "items": {"type": "integer"}, "minItems": 1,
                                 "maxItems": 10,
@@ -1109,7 +1163,10 @@ def dismiss_operative(args: dict, tag: str, index) -> list[str]:
                  "target": {"type": "string", "description": "A country tag, e.g. GER."},
                  "ideology": {"type": "string",
                               "description": "For boost_ideology: an ideology group; your own when "
-                                             "left out (another needs a rule that allows it)."}},
+                                             "left out (another needs a rule that allows it)."},
+                 "others_go_home": {"type": "boolean",
+                                    "description": "true to go on when the order is refused because "
+                                                   "it sends other operatives of yours home."}},
               "required": ["operatives", "mission"]})
 def set_operative_mission(args: dict, tag: str, index) -> list[str]:
     from .spy_plan import MISSIONS
@@ -1204,6 +1261,22 @@ def launch_operation(args: dict, tag: str, index) -> list[str]:
              {"type": "object", "properties": _OPERATION, "required": ["operation"]})
 def cancel_operation(args: dict, tag: str, index) -> list[str]:
     return _carried("cancel_operation", tag, args)
+
+
+@hooks.order("change_operation",
+             "Change an operation of yours, by the operations screen's own command (DLL). change: "
+             "move (state: another state of the same country to aim at, only for an operation that "
+             "aims at a place), auto_launch (on: it starts by itself when ready), repeat (on: it is "
+             "prepared again when done). move and auto_launch only before it has started. Refused "
+             "with the screen's reason; you are told what the next save shows.",
+             {"type": "object", "properties": {
+                 **_OPERATION,
+                 "change": {"type": "string", "enum": ["move", "auto_launch", "repeat"]},
+                 "state": {"type": "integer", "description": "For move: the state to aim at."},
+                 "on": {"type": "boolean", "description": "For auto_launch and repeat."}},
+              "required": ["operation", "change"]})
+def change_operation(args: dict, tag: str, index) -> list[str]:
+    return _carried("change_operation", tag, args)
 
 
 # --- the save ------------------------------------------------------------------------------------
@@ -1318,20 +1391,26 @@ def read_ledger(block: dict, order: list[str], me: str) -> dict[str, dict[str, f
     return out
 
 
-def read_agency(block: dict) -> dict:
+def read_agency(block: dict, need=lambda tag: None) -> dict:
     agency = block.get("intelligence_agency")
     if not isinstance(agency, dict):
         return {"founded": False}
     upgrades = {k: int(_f(v)) for k, v in (agency.get("upgrades") or {}).items() if _f(v)}
     crypto = agency.get("cryptology") if isinstance(agency.get("cryptology"), dict) else {}
-    # A target gets a ``date`` when its cipher is fully decrypted; ``decryption=yes`` marks the one
-    # the department works on (one per country in the 1.20 save, plus a decrypted one in use).
+    # A target gets a ``date`` when its cipher is fully decrypted and keeps it for good: using the
+    # bonus halves ``amount`` and the work starts again from there (#1334), so only the amount says
+    # whether it is decrypted now. ``decryption=yes`` marks what the department works on.
     ciphers = []
     for t in _items(crypto.get("targets")):
         if not isinstance(t, dict):
             continue
-        one = {"target": t.get("target"), "progress": int(_f(t.get("amount"))),
-               "decrypted": bool(t.get("date"))}
+        amount, full = _f(t.get("amount")), need(str(t.get("target")))
+        one = {"target": t.get("target"), "progress": int(amount),
+               "decrypted": bool(t.get("date")) if full is None else amount >= full}
+        if full is not None:
+            one["needed"] = int(full)
+        if t.get("active") == "yes":
+            one |= {"decrypted": False, "bonus_days_left": int(_f(t.get("days")))}
         if t.get("date"):
             one["decrypted_on"] = ".".join(str(t["date"]).split(".")[:3])
         if t.get("decryption") == "yes":
@@ -1400,7 +1479,8 @@ def picture(ctx) -> Picture | None:
     running, finished = read_operations(block)
     found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
     date = ".".join(found.group(1).split(".")[:3]) if found else ""
-    pic = Picture(read_agency(block), running, finished, networks,
+    agency = read_agency(block, cipher_needs(text, getattr(ctx, "index", None)))
+    pic = Picture(agency, running, finished, networks,
                   read_ledger(block, order, ctx.tag), date)
     if key not in _CACHE:
         hooks.make_room(_CACHE, key)

@@ -379,8 +379,7 @@ def test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced(l
     found = world_file.alerts(_source(live.index))
     opened = [a for a in found if a.startswith("event window open")]
     assert opened == ["event window open since 1939-01-05: 'Crisis' (t.1): options 1 'Back down', "
-                      "2 'Stand firm', 3 'Stall'; the game's AI leans to option 1 (base weights "
-                      "50/30/20; its conditions can change that); answer it with answer_events"]
+                      "2 'Stand firm', 3 'Stall'; answer it with answer_events"]
     E.record_answer("GER", order({"t.1": 2}), live.index)
     w.feed(["[1][1939.01.06.01]: LLMB|v5|event|id=t.1|opt=2|tag=GER"], live.index)
     assert w.open == {"t.4": "1939-01-05"} and w.answered == {}
@@ -389,8 +388,7 @@ def test_437_the_alerts_show_an_open_window_and_the_event_its_option_announced(l
     assert not any("t.4" in a for a in found)                     # hidden: no window
     due = [a for a in found if a.startswith("event expected")]
     assert due == ["event expected 1939-01-11 to 1939-01-14 (announced by t.1 option 2): 'Ultimatum' "
-                   "(t.2): options 1 'Fight', 2 'Yield'; the game's AI leans to option 2 (base weights "
-                   "1/5); you can answer it ahead with answer_events"]
+                   "(t.2): options 1 'Fight', 2 'Yield'; you can answer it ahead with answer_events"]
     # t.3 is fired from a hidden_effect: no tooltip, so never announced
     assert not any("t.3" in a for a in found)
     w.feed(["[1][1939.01.11.01]: LLMB|v5|evopen|id=t.2|tag=GER"], live.index)
@@ -439,3 +437,15 @@ def test_437_world_file_feeds_the_window_from_the_log_lines(live):
                          refresh=lambda: None)
     world_file.WorldFile.on_log_lines(me, ["[1][1939.02.01.01]: LLMB|v5|evopen|id=t.2|tag=GER"])
     assert E.windows("GER").open == {"t.2": "1939-02-01"}
+
+
+def test_1357_the_desks_event_lines_carry_no_ai_weight(live):
+    w = _bind(live.index)
+    w.feed(["[1][1939.01.05.01]: LLMB|v5|evopen|id=t.1|tag=GER"], live.index)
+    E.record_answer("GER", order({"t.1": 2}), live.index)
+    w.feed(["[1][1939.01.06.01]: LLMB|v5|event|id=t.1|opt=2|tag=GER"], live.index)
+    lines = [a for a in world_file.alerts(_source(live.index)) if a.startswith("event ")]
+    assert lines, "an open or an expected event is listed"
+    for line in lines:
+        assert "leans" not in line and "weight" not in line and "game's AI" not in line
+    assert not hasattr(E, "ai_default")

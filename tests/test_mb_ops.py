@@ -178,13 +178,14 @@ def test_dispatch_text_is_documented_script():
     assert mod_docs.check(MOD, extra=extra).missing == []
 
 
-def test_oversized_ops_are_refused_not_written():
+def test_oversized_ops_stop_the_install_instead_of_being_left_out():
+    # #1356: an op over the leaf budget used to be left out with a comment in the file (SOV's op
+    # 24 vanished that way); the install now stops and names it
     t = tables()
     t.states = tuple(range(1, 5001))
     ops = mb_ops.core_ops(fake_body)
-    text = mb_ops.dispatch_text("SOV", ops, t)
-    assert "# op 13 front_order not generated" in text
-    assert "llmb_mb_op" in text
+    with pytest.raises(mb_ops.LeafBudgetError, match="front_order"):
+        mb_ops.dispatch_text("SOV", ops, t)
 
 
 def test_domain_ops_are_collected_tolerantly(monkeypatch):

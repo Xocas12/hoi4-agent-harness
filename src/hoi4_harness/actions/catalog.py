@@ -67,9 +67,22 @@ BUILDINGS = [
     # Energy (1.17+, #246 item 1): state buildings, one per state, 12,000 each.
     "energy_infrastructure",
     "industrial_infrastructure",
+    # #1356: the rest of 1.20.2's construction screen, by their common/buildings ids. Each is
+    # checked against the screen's own conditions (construction_rules.py): the technology or
+    # special project that unlocks it, the state's slots and one-per-state caps, ownership.
+    "stronghold_network",
+    "fuel_silo",
+    "mega_gun_emplacement",
+    "rocket_site",
+    "nuclear_reactor",
+    "nuclear_reactor_heavy_water",
+    "commercial_nuclear_reactor",
 ]
 
-PROVINCE_BUILDINGS = ["fortification", "coastal_fortification", "naval_base", "supply_hub"]
+PROVINCE_BUILDINGS = ["fortification", "coastal_fortification", "naval_base", "supply_hub",
+                      # #1356, by their common/buildings ids
+                      "naval_supply_hub", "naval_headquarters", "naval_facility",
+                      "nuclear_facility", "air_facility", "land_facility"]
 ARMY_ORDERS = ["hold", "front_line", "offensive", "garrison", "naval_invasion", "fall_back"]
 AIR_MISSIONS = ["air_superiority", "close_air_support", "strategic_bombing", "port_strike",
                 "naval_bombing", "logistical_strike", "interception"]
@@ -113,7 +126,14 @@ ACTIONS: list[ActionSpec] = [
     ActionSpec(
         name="queue_construction",
         category="economy",
-        description="Add buildings to the construction queue in a named state.",
+        description=(
+            "Add buildings to the construction queue in a named state, as the construction screen "
+            "does: your civilian factories build them at the screen's cost and speed. The screen's "
+            "checks apply and a refusal names the one that failed: you own and control the state, "
+            "the technology or special project that unlocks the building (a nuclear reactor needs "
+            "the sp_nuclear_reactor project, a rocket site experimental_rockets), a free slot "
+            "counting what is queued (the level cap, shared slots, one reactor per state). Works "
+            "while the game runs."),
         parameters=_schema(
             {
                 "building": {"type": "string", "enum": BUILDINGS},
@@ -377,7 +397,7 @@ ACTIONS += [
         category="query",
         description=(
             "Read-only: the buttons in custom windows your country can press, by window, with a "
-            "label, when each can be pressed, what the game's own AI weighs it at, and why the "
+            "label, when each can be pressed and why the "
             "harness cannot press the others. Window-switching buttons are left out unless you "
             "name a window. The result comes back on your next call, so do not send "
             "advance_time with it."

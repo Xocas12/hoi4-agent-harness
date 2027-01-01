@@ -47,7 +47,8 @@ def test_an_option_reads_its_effects_and_the_events_it_fires(cat):
     first = cat.get("germany.75").options[0].describe()
     assert first["effects"] == ("add_political_power 50, add_stability 0.05, "
                                 "country_event{id germany.76, days 3}")
-    assert first["fires_events"] == ["germany.76"] and first["ai_chance"] == "base 70"
+    # #1314: the AI's weight is on no window
+    assert first["fires_events"] == ["germany.76"] and "ai_chance" not in first
     # name, trigger and ai_chance are not effects
     assert "name" not in first["effects"] and "trigger" not in first["effects"]
 

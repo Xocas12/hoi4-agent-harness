@@ -218,11 +218,11 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     off._save = lambda channel: save()            # noqa: SLF001
     got = off({"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
                                                      "region": 8}})
-    assert not got.ok and "not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
     # A confirmed layout still waits while its domain is in control_profile.UNPROVEN.
     got = off({"name": "fleet_order", "arguments": {"action": "mission", "task_force": 7156,
                                                      "mission": "patrol"}})
-    assert not got.ok and "not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
 
 
 def test_1084_a_standing_order_is_posted_again_once_per_cycle_and_dropped_after_three_undos():

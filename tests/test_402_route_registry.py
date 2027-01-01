@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import live_routes, mb_ops, spycmd, tools
+from hoi4_harness import live_routes, mb_ops, projectcmd, spycmd, tools
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "live_routes_6f63bb5.json"
 
@@ -57,19 +57,24 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request",
-                               "set_research")})
+                               "set_research", "set_raid_risk", "set_raid_auto_launch")})
     # #1020: carried only by the command DLL's project route, never by a mailbox op
-    expected["start_special_project"] = ["Hidden", live_routes.HIDDEN["start_special_project"].reason]
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in projectcmd.ORDERS})
     # #1084: so do the air and navy orders (the command DLL's air and navy route)
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("wing_order", "fleet_order")})
     # #1233: a list order for the command DLL's template route
     expected["set_template"] = ["Hidden", live_routes.HIDDEN["set_template"].reason]
+    # #1244: a deal by hand, carried only by the command DLL's trade route
+    expected["trade_resource"] = ["Hidden", live_routes.HIDDEN["trade_resource"].reason]
     # #1075: carried only by the command DLL's intelligence route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in spycmd.ORDERS})
     # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
     expected.update({k: ["Hidden", "no live route yet"]
                      for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
+    # #1348: the production screen's line commands, only the command DLL's line route
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
+                     for k in ("set_line_factories", "move_line", "close_line")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

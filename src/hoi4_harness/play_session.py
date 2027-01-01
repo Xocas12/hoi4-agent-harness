@@ -46,9 +46,10 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from pathlib import Path
 
-from . import bundle
+from . import bundle, mod_coverage
 from .responder_watch import MAX_RESTARTS
 
 REPO = bundle.root()
@@ -89,6 +90,9 @@ def ready_cap(countries: int) -> float:
     return READY_CAP_S + READY_PER_EXTRA_COUNTRY_S * max(0, countries - 1)
 #: What ``baked --chat`` prints once its plan is installed and its chat is open (cli._baked_chat).
 READY_LINE = "chat open:"
+#: Seconds between two progress lines while the countries plan and while their helpers start
+#: (#1093): a start that takes minutes says what it is doing, so it does not look hung.
+PROGRESS_S = 10.0
 #: The game's command line, hooked or not.
 GAME_ARGS = ("-gdpr-compliant",)
 #: The game's own argument for "load the save continue_game.json names, skip the menus". Measured
@@ -177,6 +181,32 @@ def use_runs_root(runs: Path, environ=None) -> None:
     environ = os.environ if environ is None else environ
     environ["HOI4_TREE_ROOT"] = str(Path(runs) / "world")
     environ["HOI4_RUN_DIR"] = str(runs)
+
+
+def _span(seconds: float) -> str:
+    """``45 s``, ``2 min 05 s``."""
+    seconds = max(0, int(seconds))
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60:02d} s"
+
+
+def _tell_calls(client, tell) -> None:
+    """Have ``client`` say when a call to the model starts and ends (the progress line of the
+    planning wait). A client that takes no attribute is left as it is."""
+    inner = getattr(client, "complete", None)
+    if inner is None:
+        return
+
+    def complete(*args, **kwargs):
+        tell("waiting for its model")
+        try:
+            return inner(*args, **kwargs)
+        finally:
+            tell("reading its model's answer")
+
+    try:
+        client.complete = complete
+    except (AttributeError, TypeError):
+        pass
 
 
 class LaunchRefused(RuntimeError):
@@ -435,8 +465,19 @@ class Session:
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
-                 fresh_save: str | None = None, answer_ticks: str = "uncertain"):
+                 fresh_save: str | None = None, answer_ticks: str = "uncertain",
+                 warmup: bool = False):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
+        #: #1093: read each country's start ahead in its own process while its model plans
+        #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
+        from . import start_warmup
+
+        self.warmup = bool(warmup) and os.environ.get(start_warmup.ENV, "1") != "0"
+        #: tag (or start_warmup.SHARED) -> the warm-up's handle, while this session has one.
+        self.warm: dict = {}
+        #: tag -> (what its planning thread is doing, or a function that says it; since when).
+        self._doing: dict[str, tuple] = {}
+        self.progress_s = PROGRESS_S
         #: play-ai --role-model / --models-config (role_models.py): passed to every responder.
         self.role_models = dict(role_models or {})
         #: play-ai --continue-save: the game loads a save from its command line, so nobody walks
@@ -779,9 +820,12 @@ class Session:
                              "session that is still running) and the new game will see them: "
                              + ", ".join(aside.failed))
 
+        from . import start_warmup
+
         def one(tag: str) -> str:
             other = self.me or next((t for t in self.ais if t != tag), "NONE")
             run_dir = self.dir / tag.lower()
+            self._tell(tag, "reading the playset")
             # The merged playset's index (wave 3d): the person's mods in load order. Passed only
             # when there are mods, so a vanilla session builds exactly what it always did.
             channel = (baked.offline_channel(self.game_dir, tag, self.mod_folders) if self.mod_folders
@@ -832,14 +876,28 @@ class Session:
                 from .usage_ledger import Recorder, client_hook
 
                 client.on_usage = client_hook(Recorder(run_dir, tag), "planner", writer)
+                _tell_calls(client, functools.partial(self._tell, tag))
+                # what the model is shown is read by the country's warm-up, in its own process
+                self._warm_wait(tag, tag, start_warmup.TEXTS)
+                self._tell(tag, "reading its focus tree and situation")
+
+                def before_compile() -> None:
+                    self._warm_wait(tag, tag, start_warmup.COMPILE)
+                    self._tell(tag, "compiling its plan")
+
                 plan, compiled = baked.make_plan(client, channel, tag, other, request="",
                                                  instructions=told, world=world, lookup=lookup,
                                                  person=self.me is not None, start=self.start,
-                                                 brief=brief)
+                                                 brief=brief, before_compile=before_compile)
                 verb = "wrote its plan"
             else:
+                self._warm_wait(tag, tag, start_warmup.COMPILE)
+                self._tell(tag, "compiling its plan")
                 compiled = baked.compile_plan(plan, tag, channel, watch)
                 verb = "kept its plan from last time"
+            # the event files no plan answers are composed once for every country, ahead
+            self._warm_wait(tag, start_warmup.SHARED, start_warmup.EVENTS)
+            self._tell(tag, "installing its plan")
             baked.install(compiled, self.mod_dir, tag)
             saved = run_dir / baked.PLAN_FILE
             replaced = aside.folder / tag.lower() / baked.PLAN_FILE if aside is not None else saved
@@ -851,13 +909,118 @@ class Session:
                 shutil.copy2(replaced, bak)
                 self.out(f"{tag}'s previous plan (for the {was_by[tag]} start) is kept in {bak}.")
             baked.save(run_dir, plan, compiled, self.start)
+            self._tell(tag, None)
             return f"{tag} {verb}: {len(compiled.rules)} rules. {plan.get('summary', '')}"
 
         self.out("The AI countries are planning (a few minutes the first time)...")
+        began = self.clock()
+        self._doing = {tag: ("waiting for a model slot", began) for tag in self.ais}
+        # a country that keeps its plan asks no model, so nothing is read ahead for one
+        self.start_warmups(texts={tag for tag in self.ais
+                                  if self.new or tag in moved or was_by.get(tag) is None})
         # the session's model slots (#576): with several countries the first plans queue for them
         with ThreadPoolExecutor(max_workers=max(1, min(len(self.ais), self.slots))) as pool:
-            for line in pool.map(one, self.ais):
-                self.out(line)
+            futures = [pool.submit(one, tag) for tag in self.ais]
+            for future in futures:              # in the countries' order, as before
+                while not future.done():
+                    wait_futures([future], timeout=self.progress_s)
+                    if not future.done():
+                        self.out(self.planning_line(began))
+                self.out(future.result())
+
+    # --- #1093: the read-ahead and the progress lines ---------------------------------------
+
+    def _tell(self, tag: str, doing) -> None:
+        """What ``tag``'s planning thread does from now (None: it is done)."""
+        self._doing[tag] = (doing, self.clock())
+
+    def planning_line(self, began: float | None = None) -> str:
+        """One line for the wait: what each country still planning is doing, and for how long."""
+        now = self.clock()
+        parts = []
+        for tag in self.ais:
+            doing, since = self._doing.get(tag, (None, now))
+            if doing is None:
+                continue
+            if callable(doing):
+                parts.append(f"{tag} is {doing()}")
+            else:
+                parts.append(f"{tag} is {doing} ({_span(now - since)})")
+        took = f" ({_span(now - began)})" if began is not None else ""
+        return f"Still planning{took}: " + ("; ".join(parts) or "finishing") + "."
+
+    def start_warmups(self, texts=()) -> None:
+        """Start the read-ahead (start_warmup.py): one process per AI country and one for what
+        the countries share, unless an earlier start of this playset and code already read it
+        all, and no more of them than this PC has memory and cores for
+        (start_warmup.process_limit): what they share first, then the countries in their
+        order. ``texts``: the countries that will ask their model (the others keep their plan
+        and need no focus tree or situation text). Never raises: without it the start reads
+        everything itself, as it did."""
+        if not self.warmup or self.arm != "llm":
+            return
+        from . import gencache, start_warmup
+        from .plat import process
+
+        try:
+            if not gencache.enabled():
+                return
+            ps = getattr(self, "playset_hash", None)
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+                [str(bundle.SRC), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep))
+            # the session's user folder, as for the responders (#335): the playset's DLC set is
+            # read from it, and every cache key holds that set
+            env["HOI4_USER_DIR"] = str(self.user_dir)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.dir.mkdir(parents=True, exist_ok=True)
+            wanted = []
+            for tag in [start_warmup.SHARED, *self.ais]:
+                stages = start_warmup.stages_for(tag, texts=tag in set(texts),
+                                                 live=bool(self.live_channel))
+                if not start_warmup.done_before(ps, tag, self.start, stages):
+                    wanted.append((tag, stages))
+            limit = start_warmup.process_limit(len(wanted))
+            left = [tag for tag, _stages in wanted[limit:] if tag != start_warmup.SHARED]
+            if limit < len(wanted):
+                self.out("(This PC has memory and cores free to read the game files ahead for "
+                         f"{limit} of {len(wanted)}"
+                         + (f": {', '.join(left)} read theirs as they start.)" if limit
+                            else ": every country reads its own as it starts.)"))
+            for tag, stages in wanted[:limit]:
+                folder = self.dir if tag == start_warmup.SHARED else self.dir / tag.lower()
+                folder.mkdir(parents=True, exist_ok=True)
+                stage_file = folder / start_warmup.STAGE_FILE
+                stage_file.unlink(missing_ok=True)
+                argv = start_warmup.command(
+                    sys.executable, tag, game_dir=self.game_dir,
+                    mod_folders=getattr(self, "mod_folders", ()), start=self.start,
+                    stage_file=stage_file, stages=stages, player=self.me, llm_tags=self.ais,
+                    control=self.control, decide=decisions_text(self.decide),
+                    command_route=self.command_route, playset_hash=ps)
+                with (folder / "warmup.out").open("a", encoding="utf-8") as log:
+                    child = self.spawn(argv, stdout=log, stderr=subprocess.STDOUT, env=env,
+                                       creationflags=flags, **process.helper_popen_kwargs())
+                self.children.append(child)
+                if self.job is None:
+                    self.job = HelperJob()
+                self.job.add(child)
+                self.warm[tag] = start_warmup.Handle(tag, child, stage_file, stages)
+        except Exception as exc:  # noqa: BLE001 - a start without the read-ahead is only slower
+            self.out(f"(The game files are not read ahead this time: {type(exc).__name__}: {exc})")
+
+    def _warm_wait(self, tag: str, name: str, stage: str) -> bool:
+        """Wait for ``stage`` of the warm-up ``name`` (a country's, or the shared one), on behalf
+        of ``tag``'s planning thread: what the thread would read next is being read there, and
+        two readers of the same files in turn are slower than one. True when the stage is done.
+        Returns at once when there is no such warm-up or it has ended."""
+        handle = self.warm.get(name)
+        if handle is None:
+            return False
+        self._doing[tag] = (lambda: handle.doing() or "reading the playset", self.clock())
+        try:
+            return handle.wait(stage, sleep=self.sleep)
+        except Exception:  # noqa: BLE001 - the thread reads for itself
+            return False
 
     def arm_plans(self) -> None:
         """--arm plain or reflex: no model is asked. plain takes every plan file of these countries
@@ -951,11 +1114,17 @@ class Session:
                     + (["--fresh-save", self.fresh_save] if self.fresh_save else [])
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else []))
-            child = self._spawn_responder(tag, argv, env, flags)
+            # #1093: the responder writes the start stage it has reached here (startup_clock), for
+            # the progress line of wait_ready
+            from .startup_clock import STAGE_ENV, STAGE_FILE
+
+            (run_dir / STAGE_FILE).unlink(missing_ok=True)
+            own = dict(env, **{STAGE_ENV: str(run_dir / STAGE_FILE)})
+            child = self._spawn_responder(tag, argv, own, flags)
             # A restart runs while the game does: the responder keeps its queued live orders and
             # live-held rules rather than clearing them as at a launch (#676).
             self.watch.add(tag, child, functools.partial(self._spawn_responder, tag,
-                                                         argv + ["--restarted"], env, flags),
+                                                         argv + ["--restarted"], own, flags),
                            run_dir / STOP_FILE, tail=functools.partial(self._tail, tag),
                            where=str(run_dir / "chat.out"))
         overlay = windowless if windowless.exists() else Path(python)
@@ -1032,13 +1201,16 @@ class Session:
         ready, in order."""
         if cap is None:
             cap = ready_cap(len(self.responders))
-        started = clock()
+        started = told = clock()
         while True:
             ready = {t for t in self.responders if READY_LINE in self._written(t)}
             gone = {t for t, (child, _, _) in self.responders.items()
                     if t not in ready and child.poll() is not None}
             if len(ready) + len(gone) == len(self.responders) or clock() - started >= cap:
                 break
+            if clock() - told >= self.progress_s:
+                told = clock()
+                self.out(self.helpers_line(ready, gone, told - started))
             sleep(2.0)
         late = [t for t in self.responders if t not in ready]
         for tag in late:
@@ -1051,6 +1223,17 @@ class Session:
             self.out(f"{tag}'s chat {why}: {after}. "
                      f"Its last lines ({self.responders[tag][1]}):\n{tail}")
         return late
+
+    def record_mod(self) -> None:
+        """#1283: what the installed mod allows each LLM country, kept in the session folder for
+        ``soak grade`` and said before the game starts."""
+        if not self.launch_game:
+            return
+        try:
+            for line in mod_coverage.record(self.mod_dir, list(self.ais), self.dir):
+                self.out("WARNING: " + line)
+        except Exception as exc:  # noqa: BLE001 - a record; the launch goes on
+            self.out(f"mod record not written ({type(exc).__name__}: {exc})")
 
     def compile_start_answers(self) -> None:
         """#915: the start answers the desks have by now into the files the game reads at launch,
@@ -1070,6 +1253,22 @@ class Session:
                 self.out(line)
         except Exception as exc:  # noqa: BLE001 - the launch goes ahead with the plan as it was
             self.out(f"start answers: not written ({type(exc).__name__}: {exc}); they go live")
+
+    def helpers_line(self, ready, gone, waited: float) -> str:
+        """One line for the wait: which helpers are ready and what the others are at (#1093)."""
+        from . import startup_clock
+
+        parts = []
+        for tag, (child, out, _offset) in self.responders.items():
+            if tag in ready:
+                parts.append(f"{tag} is ready")
+            elif tag in gone:
+                parts.append(f"{tag} has stopped")
+            else:
+                at = startup_clock.stage_now(out.parent / startup_clock.STAGE_FILE,
+                                             getattr(child, "pid", None))
+                parts.append(f"{tag} is {at or 'starting'}")
+        return f"Waiting for the countries' helpers ({_span(waited)}): " + "; ".join(parts) + "."
 
     def game_args(self) -> tuple[str, ...]:
         """The game's command line: with --continue-save, the game's own "load the last save"."""
@@ -1477,6 +1676,7 @@ class Session:
             self.start_helpers()
             late = self.wait_ready()
             self.check_tables(late or ())
+            self.record_mod()
             self.compile_start_answers()
             self.launch()
             self.played = self.launch_game

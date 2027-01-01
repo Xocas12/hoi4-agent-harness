@@ -24,7 +24,7 @@ static uint8_t g_state[0x600];
 void *t_game = g_state;
 void *t_opnew(uint64_t size) { g_new_n++; return malloc(size); }
 static void t_dtor(void *cmd, uint32_t free_it) { (void)free_it; g_dtors++; free(cmd); }
-static uint8_t t_slot(void *cmd, uint8_t unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
+static uint8_t t_slot(void *cmd, void *unused) { (void)cmd; (void)unused; return (uint8_t)g_valid; }
 static void *t_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, 0, (void *)t_slot};
 
 /* 246f60(&out, name, fallback) */
@@ -82,9 +82,9 @@ void *t_ctor(void *obj, int32_t *tag, void *type, raid_target_t *target, raid_so
     g_ct.source = *source; g_ct.unit = *unit; g_ct.risk = risk; g_ct.autol = autol;
     return obj;
 }
-uint8_t t_wrapper(void *cmd, uint64_t unused) {
+uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
-    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, (uint8_t)unused);
+    uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
     t_class_byte = saved;
     return ok;
 }
@@ -103,8 +103,8 @@ void *t_idler = &t_idler_object;
 static uint8_t g_raid[0x120], g_owner[0x10];
 static int g_country5, g_wrong, g_path_calls;
 static int64_t g_len = 150000000, g_range = 120000000;
-__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 491 && h[1] == 84; }
-__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[0] == 491 ? g_raid : NULL; }
+__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 84 && h[1] == 491; }  /* { type, id } (#1360) */
+__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return h[1] == 491 ? g_raid : NULL; }
 /* 0x1635450(source, out{len, valid}, target): the raid's, or a plan's built from the recipe */
 __attribute__((noinline)) void *t_path(void *source, int64_t *out, void *target) {
     g_path_calls++;

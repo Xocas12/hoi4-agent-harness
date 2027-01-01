@@ -666,12 +666,23 @@ def _playset_loc(playset) -> tuple[dict[str, str], dict[int, str]]:
     # A tag a mod points at another country than the base game's keeps none of the base game's
     # names: KaiserreduX's RUS is Russia, the base game's RUS "Reichskommissariat Nordamerika"
     # (live 12-27, the chat panel). Its own names (RUS_totalist ...) stay; with none, the tag.
-    for tag in redefined_tags(playset):
-        for name_key in [k for k in names if (k == tag or k.startswith(tag + "_"))
-                         and k not in from_mods]:
-            del names[name_key]
+    _drop_base_names(names, from_mods, redefined_tags(playset))
     _PLAYSET_LOC[key] = names, states
     return names, states
+
+
+def _drop_base_names(names: dict[str, str], from_mods: set[str], redefined) -> None:
+    """Take out of ``names`` every key of a tag in ``redefined`` (the tag itself, or the tag
+    and ``_`` and more) that no mod file gave. One pass over the names (#1093): asking each tag
+    for its keys in turn was 255 tags times 180,000 names on KaiserreduX, about 10 s of every
+    process that reads the names (play-ai and each country's helper)."""
+    tags = set(redefined)
+    if not tags:
+        return
+    sizes = {len(tag) for tag in tags}
+    for name_key in [k for k in names if k not in from_mods and any(
+            k[:n] in tags and (len(k) == n or k[n] == "_") for n in sizes)]:
+        del names[name_key]
 
 
 _TAG_FILE = re.compile(r'^\s*([A-Z][A-Z0-9]{2})\s*=\s*"?([^"#\n]+?)"?\s*(?:#.*)?$', re.M)
@@ -1216,7 +1227,8 @@ def government(world: PublicWorld, names: dict[str, str], me: str, politics: dic
                      + (f", led by {leader}" if leader else ""))
     if spirits is not None and (country.ideas or country.dynamic):
         lines.append("- national spirits, advisors and designers (name (id, days left if timed): "
-                     "what each does now):")
+                     "what each does now; ... = more on the spirits look by id; numbers as the "
+                     "game stores them, 0.1 for +10%):")
         lines += spirits.lines(holding(country))
     elif politics.get("spirits"):
         lines.append("- national spirits: " + ", ".join(politics["spirits"]))

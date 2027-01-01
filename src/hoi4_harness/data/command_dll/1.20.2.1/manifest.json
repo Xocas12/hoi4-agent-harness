@@ -5,12 +5,12 @@
     "size": 56600184,
     "pe_timestamp": 1797266916
   },
-  "dll_sha256": "99f9af9c51c49e9a6142c8a7df56b368ab5a28400b16877583fe11e2ec4b0320",
+  "dll_sha256": "97638397fe6d62eb87194d842f3b3a1ab62cbd9c73b2b0519b3d9dbeaf8a9b66",
   "sources": {
-    "llmb_cmd.c": "d8034c8ecd43ff4cdd2daa8a206197dddf2cebe49e1cd69e9cbcebe93d92197a",
-    "gen_signatures.py": "15e53e8ef4604ada1637303844e10bb75eddbdc2d5c80e27f4602c4ef0c8c603",
+    "llmb_cmd.c": "685441c761c1c92b99fcfccd6a9947ca00734fa3ca589e427dd8e19fac8526ee",
+    "gen_signatures.py": "894389f185b4a4e9f34056939af46cbf7b4ee024ec77b509e6b6a4740871f6f1",
     "build.py": "3017869546ad23a04385a7d2b9a8f5991cf01a84671c847468a1b29d172b9eb0",
-    "cmdmap.py": "08874e276ff239df3863aa8bcbc177f678ae093868c0da7e3a5497c143eadaab"
+    "cmdmap.py": "57ad53a55803588f712c73cdc20e02cc35d90349242c478100451c96c19bf82f"
   },
   "compiler": "clang version 23.1.8 (https://github.com/llvm/llvm-project.git 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)",
   "built_with": "python scripts/ship_command_dll.py"

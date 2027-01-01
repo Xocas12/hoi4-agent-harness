@@ -27,6 +27,11 @@ NAMES = ("CIntelligenceAgencyCreationCommand", "CIntelligenceAgencyCancelCreatio
          "CReserveOperativeForOperationCommand", "CLaunchOperationCommand", "CDeleteOperationCommand",
          "CSetOperationAutoCommenceCommand", "CSetOperationAutoRepeatCommand",
          "CSetCountryOperationsPriorityCommand")
+#: the later ones, each with its issue
+POST = "NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+LATER = {"CSetOperationTargetCommand": "#1288",
+         "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": "#1300",
+         "NFactions::CUpdateIntelligenceAdvisorSlotCommand": "#1287"}
 NETWORK = dict(country=5, mission=1, target=9, state=282, operative_type=[4713, 4713],
                operative_id=[7372, 7373])
 
@@ -45,14 +50,35 @@ def _image():
     return cmdmap, data
 
 
-def test_1073_the_layouts_are_static_need_the_class_tests_and_say_where_they_were_read():
-    for name in NAMES:
+#: Laid out, and not run in a game.
+STATIC = {"CIntelligenceAgencyUpgradeCommand"}
+
+
+SPY_MASTER = "CBecomeSpyMasterCommand"
+
+
+def test_1237_the_spy_master_seat_is_decided_by_p8b():
+    """Its status follows what P8b showed, and the evidence says which."""
+    cmd = LAY["commands"][SPY_MASTER]
+    assert "TO FILL" not in cmd["evidence"], "P8b has not decided become_spy_master yet"
+    passed = "P8b passed" in cmd["evidence"]
+    assert passed or "P8b did not pass" in cmd["evidence"]
+    assert cmd["status"] == ("confirmed" if passed else "static")
+
+
+def test_1073_the_layouts_need_the_class_tests_and_say_what_proved_them():
+    for name in (*NAMES, *LATER):
         cmd = LAY["commands"][name]
-        assert (cmd["status"], cmd["mode"], cmd["needs"]) == ("static", "factory", "class_tests"), name
-        assert "not posted (#1073)" in cmd["evidence"] and "not posted" in cmd["effect"], name
-        with pytest.raises(ValueError, match="static, not confirmed"):
-            cmdchannel.recipe_for(name, class_tests=True)
-    assert LAY["ai_modules"]["intelligence"]["status"] == "static"
+        assert (cmd["mode"], cmd["needs"]) == ("factory", "class_tests"), name
+        assert cmd["status"] == ("static" if name in STATIC else "confirmed"), name
+        if name != SPY_MASTER:
+            assert "TO FILL" not in cmd["evidence"], f"{name}: no rig run is named as its proof yet"
+        assert ("rig run" in cmd["evidence"].lower()) is (name not in STATIC), name
+        assert ("not posted" in cmd["effect"]) is (name in STATIC), name
+        if name in STATIC:
+            with pytest.raises(ValueError, match="static, not confirmed"):
+                cmdchannel.recipe_for(name, class_tests=True)
+    assert LAY["ai_modules"]["intelligence"]["status"] == "confirmed"
 
 
 def test_1073_the_layout_check_reads_objects_and_modules_off_the_executable():
@@ -66,11 +92,13 @@ def test_1073_the_layout_check_reads_objects_and_modules_off_the_executable():
     cmds[MISSION]["objects"][1]["table_rva"] = "0x33edd00"
     cmds[MISSION]["factory_rva"] = "0x1ac1260"
     cmds[CREATE_OP]["objects"][1]["slot"] = 1
+    cmds[POST]["objects"][0].update(politics_offset="0xff8", idea_offset="0x18", check_rva="0x1178710")
     bad["ai_modules"]["intelligence"]["slots"][0]["calls"] = "0x1164750"
     bad["ai_modules"]["intelligence"]["slots"][2]["vtable_rva"] = "0x2a33900"
     got = cmdmap.check_layouts(data, bad)
     for word in ("getter_rva 0x3b7180", "find_rva 0x66c6b0", "game+0x2d8", "[0x33edd00]",
                  "does not build the class", "slot 1 is not the province getter",
+                 "does not read +0xff8", "does not read +0x18", "does not ask 0x1178710 that way",
                  "COperativesAi slot 14: does not hold",
                  "CCryptologyAI slot 14: vtable"):
         assert any(word in g for g in got), (word, got)
@@ -98,10 +126,8 @@ def test_1073_an_object_recipe_refuses_what_the_dll_could_not_build(name, values
         recipe(name, **values)
 
 
-def test_1074_a_hold_names_the_modules_and_is_static_until_confirmed():
-    with pytest.raises(ValueError, match="static, not confirmed"):
-        cmdchannel.hold("intelligence", 5, 900)
-    r = cmdchannel.hold("intelligence", 5, 900, allow_static=True)
+def test_1074_a_hold_names_the_modules_and_is_confirmed():
+    r = cmdchannel.hold("intelligence", 5, 900)
     assert r.flags == cmdchannel.FLAG_HOLD and r.wire == 4 and len(r.args) == 3 + 8
     assert {a >> 32 for a in r.args[3:]} == {14, 15}
     for bad in ((0, 900), (5000, 900), (5, -1), (5, 10 ** 6)):
@@ -129,6 +155,9 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "operation.bin": recipe(CREATE_OP, country=5, target=9, operation="operation_steal_tech",
                                 province=9904),
         "hold.bin": cmdchannel.hold("intelligence", 5, 900, allow_static=True),
+        "advisor.bin": recipe(POST, country=5, post=3, advisor="GER_wilhelm_canaris"),
+        "foreign.bin": recipe(POST, country=5, post=3, advisor="eng_alan_turing"),
+        "seat.bin": recipe(POST, country=5, post=3),
         "release.bin": cmdchannel.hold("intelligence", 5, 0, allow_static=True),
     }
     for name, r in msgs.items():
@@ -157,6 +186,16 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "an object recipe has one to three objects",
         "one of event, action, named or raid, and not a factory",
         "bad object"]
+    assert acks[30].posted and [acks[n].refused for n in range(31, 40)] == [     # #1300
+        "the country has no such advisor",
+        "two of the country's advisors have that name",
+        "the country has no such advisor",
+        "the game does not offer that advisor now",
+        "the country's advisors could not be read",
+        "the country's advisors could not be read",
+        "the country finds nothing in the game",
+        "an object's name is not in the recipe",
+        "bad object"]
     assert [(acks[n].posted, acks[n].held, acks[n].skipped) for n in (20, 21, 22, 23)] == [
         (True, 2, 0), (True, 2, 2), (True, 0, 2), (True, 2, 2)]
     assert [acks[n].refused for n in range(24, 30)] == [
@@ -168,7 +207,7 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
 def test_1073_a_dll_from_before_refuses_the_new_flags():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
     assert "FLAG_OBJECTS = 1024" in src and "FLAG_HOLD = 2048" in src
-    assert "#define KNOWN_FLAGS 0x7fffu" in src     # 4096 hold, 8192 odds, 16384 reach
+    assert "#define KNOWN_FLAGS 0xffffu" in src     # 4096 hold, 8192 odds, 16384 reach, 32768 ai filter
     assert 'llmb_log("llmb_cmd object fields (pid %lu)"' in src
     assert 'llmb_log("llmb_cmd ai holds (pid %lu)"' in src
     assert (cmdchannel.FLAG_OBJECTS, cmdchannel.FLAG_HOLD) == (1024, 2048)

@@ -157,5 +157,9 @@ Against the game's AI, which runs the country and re-plans:
   undos the claim is dropped and the LLM is told, in the view's news, that the order does not
   hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
 
+- the AI filter (`aifilter=navy`, `aifilter=air`; off by default, static): the command DLL drops
+  the game's AI orders to the claimed wings and task forces and their fleets, and passes every
+  other call through. See [ai-filter.md](ai-filter.md) (#1275).
+
 The player seat for the country (no game AI at all) is not built: it would take the AI away
 from every domain, and that is the owner's decision (#880).

@@ -112,12 +112,43 @@ FILES = {
 }
 
 
+#: #1322: where the map puts each state's air base and rocket site. State 1's air base stands on
+#: province 12, not its lowest (11), as Sicily's stands on 1156, not 1009.
+BASES = {(1, "air_base"): 12, (2, "air_base"): 21, (1, "rocket_site_spawn"): 11}
+
+
+def write_raid_map(root, bases=None):
+    """#1322: a one-row map, a 4x4 pixel block per province of STATES, and a buildings.txt that
+    places ``bases`` ({(state, buildings.txt kind): province}) in the middle of the province's block."""
+    import struct
+    provinces = sorted(p for _o, provs in STATES.values() for p in provs)
+    col = {p: i for i, p in enumerate(provinces)}
+    width, height = 4 * len(provinces), 4
+    stride = (width * 3 + 3) & ~3
+    def colour(p):
+        return (p * 3 % 256, p * 7 % 256, 100 + p % 100)
+    row = b"".join(bytes(colour(provinces[x // 4])[::-1]) for x in range(width))
+    body = (row + b"\0" * (stride - len(row))) * height
+    head = struct.pack("<2sIHHI", b"BM", 54 + len(body), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, len(body), 0, 0, 0, 0)
+    (root / "map").mkdir(parents=True, exist_ok=True)
+    (root / "map" / "provinces.bmp").write_bytes(head + info + body)
+    (root / "map" / "definition.csv").write_text(
+        "0;0;0;0;land;false;unknown;0\n" + "".join(
+            f"{p};{';'.join(map(str, colour(p)))};land;false;plains;1\n" for p in provinces),
+        encoding="utf-8")
+    (root / "map" / "buildings.txt").write_text("".join(
+        f"{sid};{kind};{4 * col[p] + 2}.00;10.00;1.00;0.00;0\n"
+        for (sid, kind), p in (BASES if bases is None else bases).items()), encoding="utf-8")
+
+
 @pytest.fixture
 def index(tmp_path):
     for rel, text in FILES.items():
         path = tmp_path / "game" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    write_raid_map(tmp_path / "game")
     return IdentifierIndex.build(Playset.from_paths(tmp_path / "game"))
 
 
@@ -156,9 +187,9 @@ def make_save(rows=None, command_power=60.5, bombs=(2, 0)) -> str:
         "countries={\n"
         "\tGER={\n"
         f"\t\tcommand_power={command_power}\n"
-        # #1265: amount is production progress, never bombs; the game's count is llmb_nukes
+        # #1332: amount is 1000 x bombs + progress; llmb_nukes is the game's count, the cross-check
         "\t\tnukes={\n"
-        "\t\t\t{\n\t\t\t\tamount=812.5\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
+        f"\t\t\t{{\n\t\t\t\tamount={1000 * (bombs[0] or 0) + 812.5}\n\t\t\t\tnukes_ready=0\n\t\t\t}}\n"
         "\t\t\t{\n\t\t\t\tamount=0\n\t\t\t\tnukes_ready=0\n\t\t\t}\n"
         "\t\t}\n"
         + (f"\t\tvariables={{\n\t\t\tllmb_nukes={bombs[0]}\n\t\t}}\n" if bombs[0] is not None else "")
@@ -231,13 +262,14 @@ def ctx(index, tag="GER", **kw):
 def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units(index):
     out = projects_raids.raids_view(ctx(index), None)
     assert out["command_power"] == 60.5
-    # #1265: the game's count for fission bombs; thermonuclear has none confirmed
-    assert out["bombs"] == {"nuclear_bomb": 2, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
+    # #1265: the game's count for fission bombs; thermonuclear has none confirmed. #1332: GER's
+    # raid 500 (nuclear_strike, no nukes field yet) claims one of the 2
+    assert out["bombs"] == {"nuclear_bomb": 1, "thermonuclear_bomb": raid_plan.NO_CONFIRMED_COUNT}
     rows = {r["id"]: r for r in out["types_with_a_unit_of_yours"]}
     # wing 30 (80 strategic bombers) qualifies for the nuclear strike and the facility strike;
     # division 16 (four paratrooper battalions) for the mine sabotage
     assert {"nuclear_strike", "facility_strike", "mine_sabotage_raid"} <= set(rows)
-    assert rows["nuclear_strike"]["bombs"] == 2 and "short_of" not in rows["nuclear_strike"]
+    assert rows["nuclear_strike"]["bombs"] == 1 and "short_of" not in rows["nuclear_strike"]
     assert rows["thermonuclear_strike"]["short_of"] == "a confirmed thermonuclear bomb"
     assert rows["grand_raid"]["short_of"].endswith("command power")
     assert "nuclear_missile_strike" not in rows          # no missile of GER's
@@ -248,7 +280,7 @@ def test_1023_the_raids_view_lists_what_the_country_can_run_with_costs_and_units
 def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(index):
     one = projects_raids.raids_view(ctx(index), "nuclear_strike")
     assert one["target_kinds"] == {"province": "any"} and one["starts_from"] == ["air_base"]
-    assert one["bombs_needed"] == 1 and one["bombs_in_stock"] == 2
+    assert one["bombs_needed"] == 1 and one["bombs_in_stock"] == 1
     units = one["your_units_that_qualify"]
     assert [w["id"] for w in units["air_wings"]] == [30]       # not 31 (5 planes), not ENG's 50
     assert units["air_wings"][0] == {"id": 30, "definition": "strat_bomber", "planes": 80, "state": 1}
@@ -275,11 +307,11 @@ def test_1023_the_raid_orders_are_offered_only_at_raids_command():
     assert why.startswith("plan_raid needs raids=command and this game's control profile has raids=steer")
     off = CP.parse("advisor")
     assert "game's AI's" in off.refusal("launch_raid") and "game's AI's" in off.refusal("raid_priority")
-    # posted only with unproven while the layouts are static
-    assert "raids" in CP.UNPROVEN
+    # #1218: confirmed, so posted by default; an older unproven=raids is still taken
+    assert "raids" not in CP.UNPROVEN
     assert commander.route_words().count("raids") == 1
     assert "raids-unproven" in CP.parse("commander,unproven=raids").route_words()
-    assert "its command layout is not confirmed" in commander.route_gap("raids", dll=True)
+    assert commander.route_gap("raids", dll=True) == ""
     assert commander.route_gap("raids", dll=False) == "no command DLL is loaded in this game"
 
 
@@ -325,7 +357,8 @@ def test_1023_the_cli_wires_the_raid_route_for_the_three_orders(tmp_path, monkey
     assert isinstance(routes[0], deskcmd.RaidRoute) and routes[0] is routes[1] is routes[2]
     assert routes[0].unproven is True and "raids" not in got
     assert projects_raids.ROUTED == {"GER"} and live_routes.is_live("cancel_raid")
-    assert any("plan_raid, launch_raid and cancel_raid go through the command route" in s for s in said)
+    assert any("plan_raid, launch_raid, cancel_raid, set_raid_risk and set_raid_auto_launch go "
+               "through the command route" in s for s in said)
     # without the DLL: no route, and the orders stay refused
     monkeypatch.setattr(projects_raids, "ROUTED", set())
     monkeypatch.setattr(live_routes, "_COMMAND", set())
@@ -399,7 +432,7 @@ def test_1023_a_nuclear_strike_is_planned_launched_and_its_phase_read_back(tmp_p
     assert recipe.args[0] == INDEXES["GER"]
     target, source = recipe.args[1] & 0xFF, (recipe.args[1] >> 8) & 0xFF
     assert (target, source) == (0, 0)                     # a province target from an air base
-    assert recipe.args[2] == 21 and recipe.args[3] == 11  # state 1's air base, by its province
+    assert recipe.args[2] == 21 and recipe.args[3] == 12  # #1322: the province under state 1's base
     assert recipe.args[6] == 69 | 30 << 32                # air wing 30, handle type 69
     assert (recipe.args[1] >> 16) & 0xFF == 1 and (recipe.args[1] >> 32) == INDEXES["GER"]
     assert recipe.blob == b"nuclear_strike\0\0\0"
@@ -464,9 +497,18 @@ def test_1023_a_nuclear_strike_needs_a_bomb_for_the_launch_too(tmp_path, index):
 
 
 def test_1023_static_layouts_post_nothing_without_unproven(tmp_path, index):
+    from hoi4_harness import cmdchannel
+
+    lay = cmdchannel.load_layouts()
+    static = {**lay, "commands": {**lay["commands"], "CExecuteRaidCommand": {
+        **lay["commands"]["CExecuteRaidCommand"], "status": "static"}}}
     game = Game(tmp_path)
-    got = route(game, index, unproven=False)(order("launch_raid", raid=500))
-    assert not got.ok and "layout is not confirmed" in got.text and "no other route" in got.text
+    r = route(game, index, unproven=False)
+    r.layouts = static
+    got = r(order("launch_raid", raid=500))
+    # #1359: what is true: the raid orders are switched off in this setup, and how to switch them on
+    assert not got.ok and "raids orders are switched off in this setup" in got.text
+    assert "--command-route raids-unproven" in got.text and "no other route" in got.text
     assert not game.posted
 
 

@@ -201,7 +201,7 @@ def test_1020_a_static_layout_posts_nothing_without_unproven(tmp_path):
     route.layouts = {**LAY, "commands": {**LAY["commands"], projectcmd.START: {
         **LAY["commands"][projectcmd.START], "status": "static"}}}
     got = route(_order(project="sp_land_flamethrower_tank", scientist=1922))
-    assert not got.ok and "not confirmed" in got.text
+    assert not got.ok and "switched off in this setup" in got.text
     assert game.posted == []
 
 

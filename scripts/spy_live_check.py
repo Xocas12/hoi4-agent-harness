@@ -4,7 +4,7 @@ by what a later save shows, never by the DLL's ack alone.
 
     python scripts/spy_live_check.py --pid N --pids <run>/pids.json --dll <dir>/llmb_cmd.dll ^
         --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P8 ^
-        [--plan kx|spymaster|handover] [--skip step,step]
+        [--plan kx|spymaster|handover|rest|advisor|again|load] [--skip step,step]
 
 Start it with the game loaded and still paused: its first act is the hold, before the game's AI has
 had a day. It then says when to let the clock run. Everything it finds goes to ``--out``:
@@ -15,7 +15,12 @@ passed step. Exit 0: all passed; 1: some failed; 2: it could not run.
 
 Plans: ``vanilla`` (R10_S4d_1941.hoi4: GER, SPR), ``kx`` (KX_1936_GER.hoi4: GER),
 ``spymaster`` (V1B_1941-05-16.hoi4 or V1B_1941-07-03.hoi4: USA),
-``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused). Rig only.
+``handover`` (V1B_1942-01-12.hoi4: ITA asks GER; USA is refused), ``rest`` (the same save: ENG gives
+every order no other plan has given, then handover's steps, then ITA asks for a second post),
+``advisor`` (the same save: an advisor out of a post and back in; needs the DLL of #1300),
+``again`` (the same save, started afresh: what ``rest`` could not show in P8R),
+``load`` (the same save, started afresh, with no hold and no order: what a load alone does).
+Rig only.
 """
 
 from __future__ import annotations
@@ -180,9 +185,10 @@ class Session:
 # --- the proofs -------------------------------------------------------------------------------
 
 
-def doing(s: Session, tag: str, ident: int, mission: str, state: int = 0) -> bool:
+def doing(s: Session, tag: str, ident: int, mission: str, state: int = 0, target: str = "") -> bool:
     one = s.side(tag).w.operatives.get(ident)
-    return one is not None and one.mission == mission and (not state or one.state == state)
+    return (one is not None and one.mission == mission and (not state or one.state == state)
+            and (not target or one.target == target))
 
 
 def simple(s: Session, tag: str, order: str, proof, **args):
@@ -191,6 +197,14 @@ def simple(s: Session, tag: str, order: str, proof, **args):
         ok, text = s.order(tag, order, **args)
         shown = bool(proof(s.side(tag)))
         return ok and shown, text + ("" if shown else " | THE SAVE DOES NOT SHOW IT")
+    return run
+
+
+def refused(s: Session, tag: str, why: str, order: str, **args):
+    """An order the harness must refuse by itself, with this reason."""
+    def run():
+        ok, text = s.order(tag, order, **args)
+        return not ok and why in text, text
     return run
 
 
@@ -208,8 +222,37 @@ def prepare(s: Session, tag: str, note: str, **args):
         ok, text = s.order(tag, "prepare_operation", **args)
         new = [o for i, o in s.side(tag).b.ops.items() if i not in had]
         s.report[note] = new[0].id if new else None
-        crewed = bool(new) and set(args["operatives"]) <= set(new[0].slots)
+        crewed = bool(new) and set(args.get("operatives", ())) <= set(new[0].slots)
         return ok and crewed, text
+    return run
+
+
+def moved(s: Session, tag: str, ident: int, state: int):
+    """An operation aimed at another state: the save's target province is one of that state's."""
+    def run():
+        was = s.side(tag).b.ops[ident].provinces
+        ok, text = s.order(tag, "change_operation", operation=ident, change="move", state=state)
+        now = s.side(tag).b.ops[ident].provinces
+        return ok and bool(now) and now != was, f"{text} | target_provinces {was} -> {now}"
+    return run
+
+
+def runs(s: Session, tag: str, ident: int | None, days: int):
+    """An operation aimed at a state starts within ``days`` and is still under way a week later,
+    aimed where our order aimed it: the game took the province (#1326)."""
+    def run():
+        first = s.side(tag).b.ops.get(ident)
+        if first is None:
+            return False, f"operation {ident} is not in the save"
+        started = s.wait(days, lambda: ident not in s.side(tag).b.ops or s.side(tag).b.ops[ident].started)
+        begun = s.date
+        if not started or ident not in s.side(tag).b.ops:
+            return False, f"{first.id} {first.text}: not started by {begun}"
+        s.wait(7)
+        now = s.side(tag).b.ops.get(ident)
+        return now is not None and now.started and now.provinces == first.provinces, (
+            f"started by {begun}; on {s.date}: {now.text if now else 'gone'}, target_provinces "
+            f"{first.provinces} -> {now.provinces if now else ()}")
     return run
 
 
@@ -239,33 +282,46 @@ def undisturbed(s: Session, tag: str, days: int):
 
 
 def handed_back(s: Session, tag: str, idle: int, days: int):
-    """The hold is what stops the AI: an idle operative stays idle under it for ``days`` and is
-    given work by the AI soon after the hold is let go."""
+    """The hold is what stops the AI: a free operative stays free under it for ``days`` (on the
+    counter-intelligence at home the game gives it, #1339) and is given work by the AI soon after
+    the hold is let go."""
+    def free() -> bool:
+        one = s.side(tag).w.operatives.get(idle)
+        return one is not None and spy_plan.at_home(one, tag)
+
+    def at_work() -> bool:
+        one = s.side(tag).w.operatives.get(idle)
+        return one is not None and (one.status == "on_operation" or (
+            one.status not in spy_plan.BUSY and not spy_plan.at_home(one, tag)))
+
     def run():
         roster = s.side(tag).w.operatives
         if idle not in roster:
             return False, f"operative {idle} was not hired, so there is no idle one to watch"
-        if roster[idle].mission != "none":
+        if not free():
             ok, text = s.order(tag, "set_operative_mission", operatives=[idle], mission="none")
         else:
             ok, text = True, ""
         if not ok:
             return False, text
         s.wait(days)
-        if not doing(s, tag, idle, "none"):
-            return False, "the idle operative was given work under the hold"
+        if not free():
+            one = s.side(tag).w.operatives.get(idle)
+            return False, f"no longer free under the hold: {one.doing if one else 'gone'}"
         before, tags = s.date, set(s.tags)
         s.hold(0)
         s.tags = set()
-        worked = s.wait(20, lambda: not doing(s, tag, idle, "none"))
+        worked = s.wait(20, at_work)
         s.tags = tags
-        return worked, (f"idle under the hold until {before}; released, then "
-                        + (f"the AI gave it work by {s.date}" if worked else "still idle after 20 days"))
+        one = s.side(tag).w.operatives.get(idle)
+        return worked, (f"free under the hold until {before}; released, then "
+                        + (f"the AI gave it work by {s.date}" if worked else "no work after 20 days")
+                        + f": {one.doing if one else 'gone'}")
     return run
 
 
 def vanilla(s: Session) -> None:
-    """R10_S4d_1941.hoi4 (1941.9.14). GER: 7 of 7 operatives, ENG's cipher decrypted, operation
+    """R10_S4d_1941.hoi4 (1941.9.14). GER: 7 of 7 operatives, ENG's cipher used in July, operation
     43243 one factory day short of ready. SPR: no agency."""
     g, sp = "GER", "SPR"
     s.tags = {g, sp}
@@ -274,8 +330,9 @@ def vanilla(s: Session) -> None:
         state=361))
     s.step("mission_counter", g, simple(s, g, "set_operative_mission", lambda x: doing(
         s, g, 17769, "counter_intelligence"), operatives=[17769], mission="counter_intelligence"))
-    s.step("cipher_use", g, simple(s, g, "run_decryption", lambda x: x.w.ciphers["ENG"].in_use,
-                                   target="ENG", action="use"))
+    # GER used ENG's cipher in July and is half way again: refused before the game is asked (#1334)
+    s.step("cipher_used_up", g, refused(s, g, "is not fully decrypted yet: 12375 of 24750",
+                                        "run_decryption", target="ENG", action="use"))
     s.step("cipher_stop", g, simple(s, g, "run_decryption", lambda x: not x.w.ciphers["SOV"].working,
                                     target="SOV", action="stop"))
     s.step("cipher_start", g, simple(s, g, "run_decryption", lambda x: x.w.ciphers["SOV"].working,
@@ -407,14 +464,14 @@ def ask_for_seat(s: Session, tag: str, days: int):
         now = s.side(tag).w
         return now.spy_master == tag and was.initiative - now.initiative > 0.5, (
             f"{text} | seat: {now.spy_master}, initiative {was.initiative:g} -> {now.initiative:g}, "
-            f"request listed in the save: {now.seat_asked}")
+            f"request listed in the save: {spy_plan.HANDOVER in now.asked}")
     return run
 
 
 def handover(s: Session) -> None:
     """V1B_1942-01-12.hoi4: GER has held the Axis seat since 1941.2.27 and ITA can pay for it (9
     different upgrades, 4.5 initiative). USA, in ENG's faction, has 0.05 initiative."""
-    s.tags = {"ITA"}
+    s.tags = s.tags | {"ITA"}
 
     def refused():
         was = s.side("USA").w.spy_master
@@ -425,16 +482,242 @@ def handover(s: Session) -> None:
     s.step("handover_answered", "ITA", ask_for_seat(s, "ITA", 30))
 
 
-PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover}
+#: The missions no other plan gives, each possible for ENG in V1B_1942-01-12.hoi4.
+MISSIONS = (("quiet_network", {"state": 6, "others_go_home": True}), ("propaganda", {"state": 6}),
+            ("boost_ideology", {"state": 6}), ("root_out_resistance", {"state": 116}),
+            ("control_trade", {"target": "SWE"}), ("diplomatic_pressure", {"target": "SWE"}))
+
+
+def takes_post(s: Session, tag: str, post: str, order: str = "take_faction_post", days: int = 0):
+    """A faction post taken, or asked of the ally who holds it: ours in the save, and paid for."""
+    def run():
+        s.save()
+        number, was = spy_plan.POSTS[post], s.side(tag).w
+        ok, text = s.order(tag, "run_agency", action=order, post=post)
+        if not ok and "sent, not confirmed" not in text:
+            return False, text
+        if days:
+            s.wait(days, lambda: s.side(tag).w.posts[number].owner == tag)
+        now = s.side(tag).w
+        paid = was.initiative - now.initiative
+        return now.posts[number].owner == tag and paid > 0.5, (
+            f"{text} | {post}: {was.posts[number].owner or 'empty'} -> "
+            f"{now.posts[number].owner or 'empty'}, initiative {was.initiative:g} -> "
+            f"{now.initiative:g}, operative slots {was.slots_max} -> {now.slots_max}")
+    return run
+
+
+def rescue(s: Session, e: str) -> None:
+    """ENG's 10257 goes for the captive in GER; the game is to start it with no order to launch."""
+    def mine(x):
+        return x.b.ops.get(s.report.get("rescue"))
+    s.step("rescue_prepare", e, prepare(s, e, "rescue", operation="operation_rescue_operative",
+                                        target="GER", operatives=[10257]))
+    s.step("rescue_auto_launch", e, simple(
+        s, e, "change_operation", lambda x: mine(x) is not None and (mine(x).auto or mine(x).started),
+        operation=s.report.get("rescue"), change="auto_launch", on=True))
+    s.step("rescue_starts_by_itself", e, later(
+        s, 15, lambda: mine(s.side(e)) is not None and mine(s.side(e)).started,
+        "the game launched the rescue with no order to launch"))
+
+
+def rest(s: Session) -> None:
+    """V1B_1942-01-12.hoi4 (1942.1.17). ENG: operation 49552 (resistance, against GER) is in
+    preparation, 18704 is GER's captive, networks of 100 in GER and 90 in ITA. GER is not held: its
+    AI must answer ITA. No two steps use the same operative or operation, but for the missions,
+    which 10572 does in turn."""
+    e, it = "ENG", "ITA"
+    s.tags = {e, it}
+    for mission, where in MISSIONS:
+        s.step(f"mission_{mission}", e, simple(
+            s, e, "set_operative_mission", lambda x, m=mission, w=where: doing(s, e, 10572, m, **w),
+            operatives=[10572], mission=mission, **where))
+    boost = 49552
+    # ROM's cipher stands at 12000 of 12000 in the save; using it halves that (#1334)
+    s.step("cipher_use", e, simple(
+        s, e, "run_decryption", lambda x: x.w.ciphers["ROM"].in_use
+        and x.w.ciphers["ROM"].amount < 7000, target="ROM", action="use"))
+    s.step("operation_move", e, moved(s, e, boost, 6))
+    for on in (True, False):
+        s.step(f"operation_repeat_{'on' if on else 'off'}", e, simple(
+            s, e, "change_operation", lambda x, on=on: x.b.ops[boost].repeat == on,
+            operation=boost, change="repeat", on=on))
+    for word in ("normal", "high"):
+        s.step(f"operations_priority_{word}", e, simple(
+            s, e, "run_agency", lambda x, w=word: x.w.priority == spy_plan.PRIORITIES[w],
+            action="operations_priority", priority=word))
+    s.step("faction_post", e, takes_post(s, e, "operations"))
+    # one that needs a token: prepared, seen, taken back. One aimed at a state: left to start (#1326)
+    s.step("operation_token", e, prepare(s, e, "token", operation="operation_steal_tech_army",
+                                         target="GER"))
+    s.step("operation_token_cancel", e, simple(
+        s, e, "cancel_operation", lambda x: s.report.get("token") not in x.b.ops,
+        operation=s.report.get("token")))
+    s.step("operation_state", e, prepare(
+        s, e, "state", operation="operation_make_resistance_contacts", target=it, state=1,
+        operatives=[20570, 35683], auto_launch=True))
+    s.step("operation_moved_auto_launch", e, simple(
+        s, e, "change_operation", lambda x: boost in x.b.ops
+        and (x.b.ops[boost].auto or x.b.ops[boost].started),
+        operation=boost, change="auto_launch", on=True))
+    rescue(s, e)
+    handover(s)
+    s.step("post_answered", it, takes_post(s, it, "operations", "ask_for_faction_post", 30))
+    s.step("operation_moved_runs", e, runs(s, e, boost, 45))
+    s.step("operation_state_runs", e, runs(s, e, s.report.get("state"), 75))
+    # 35 days and a chance of failing: what became of the captive is a note
+    s.trial("rescue_ended", e, later(
+        s, 45, lambda: s.side(e).w.operatives.get(18704) is not None
+        and s.side(e).w.operatives[18704].status != "on_capture", "operative 18704 is free"))
+
+
+def advisor(s: Session) -> None:
+    """V1B_1942-01-12.hoi4, alone or after ``again`` in the same game: ENG's cryptology post (#1300)."""
+    e = "ENG"
+    # P8ADV: leaving gives up the post, so it is taken again (1 initiative) before Turing goes in
+    s.step("post_left", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner != e,
+        action="leave_faction_post", post="cryptology"))
+    s.step("post_taken_again", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].owner == e,
+        action="take_faction_post", post="cryptology"))
+    s.step("post_advisor_in", e, simple(
+        s, e, "run_agency", lambda x: x.w.posts[1].advisor == "ENG_alan_turing",
+        action="appoint_post_advisor", post="cryptology", advisor="eng_alan_turing"))
+    s.wait(3)           # P8ADV2 judged the next step on the save he was put in with
+    s.step("post_advisor_stays", e, later(
+        s, 0, lambda: s.side(e).w.posts[1].advisor == "ENG_alan_turing", "he is still there"))
+
+
+def first_hour(s: Session, tag: str):
+    """Who still has the mission the save was loaded with, once the game has run an hour with no
+    order of ours. In P8R four of ENG's were home by then (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ran = s.wait(1, lambda: s.date != since)
+        now = s.side(tag).w.operatives
+        s.keep("HOUR1")
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i not in now or now[i].doing != o.doing]
+        return ran and not lost, f"{since} to {s.date}: " + ("; ".join(lost) or "every mission stands")
+    return run
+
+
+def moved_alone(s: Session, tag: str, ident: int, name: str, mission: str, state: int):
+    """One operative gets another mission; the others must keep theirs. In P8R three of ENG's in
+    the same country were home an hour after such an order (#1367)."""
+    def run():
+        was, since = s.side(tag).w.operatives, s.date
+        ok, text = s.order(tag, "set_operative_mission", operatives=[ident], mission=mission,
+                           state=state, others_go_home=True)
+        s.keep(name)
+        shown = doing(s, tag, ident, mission, state=state)
+        now = s.side(tag).w.operatives
+        lost = [f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                if i != ident and (i not in now or now[i].doing != o.doing)]
+        return ok and shown and not lost, (f"{since} to {s.date}: "
+                                           + ("; ".join(lost) or "the others keep theirs") + " | " + text)
+    return run
+
+
+def one_moves(s: Session) -> None:
+    """V1B_1942-01-12.hoi4: at load, before the clock runs (P8R's first order again). The
+    save's record of ENG's network in GER names other states than its operatives do; GER's in ENG
+    agrees, so GER's 33710 is the control."""
+    s.step("eng_one_moves", "ENG", moved_alone(s, "ENG", 10572, "ENG_MOVED", "quiet_network", 6))
+    s.step("ger_one_moves", "GER", moved_alone(s, "GER", 33710, "GER_MOVED", "quiet_network", 126))
+
+
+def with_others(s: Session, name: str, ident: int, mission: str, home: set[int], **args):
+    """An order to one of ENG's: exactly ``home`` of the others are home after it, the rest keep
+    theirs, and the answer names those (#1378)."""
+    def run():
+        was, since = s.side("ENG").w.operatives, s.date
+        ok, text = s.order("ENG", "set_operative_mission", operatives=[ident], mission=mission,
+                           state=6, **args)
+        s.keep(name)
+        now = s.side("ENG").w.operatives
+        moved = {i: f"{i} {o.doing} -> {now[i].doing if i in now else 'gone'}" for i, o in was.items()
+                 if i != ident and (i not in now or now[i].doing != o.doing)}
+        right = (set(moved) == home and all(spy_plan.at_home(now[i], "ENG") for i in home)
+                 and all(str(i) in text for i in home))
+        return ok and right and doing(s, "ENG", ident, mission, state=6), (
+            f"{since} to {s.date}: " + ("; ".join(moved.values()) or "the others keep theirs")
+            + " | " + text)
+    return run
+
+
+def quiet(s: Session) -> None:
+    """V1B_1942-01-12.hoi4 (#1378). ENG's 8846, 9932, 10257 and 10572 are on one network in GER."""
+    e, three = "ENG", {8846, 9932, 10257}
+    s.step("active_leaves_others", e, with_others(s, "ACTIVE", 10572, "propaganda", set()))
+    s.step("quiet_refused", e, refused(
+        s, e, "sends home your others on it", "set_operative_mission", operatives=[10572],
+        mission="quiet_network", state=6))
+    s.step("quiet_accepted", e, with_others(s, "QUIET", 10572, "quiet_network", three,
+                                            others_go_home=True))
+    s.step("active_on_quiet_refused", e, refused(
+        s, e, "with an active mission the game sends home your others on it", "set_operative_mission",
+        operatives=[10257], mission="build_intel_network", state=6))
+    s.step("active_on_quiet_accepted", e, with_others(
+        s, "WOKEN", 10257, "build_intel_network", {10572}, others_go_home=True))
+
+
+def one_moves_later(s: Session) -> None:
+    """``one_moves`` on a fresh copy of the same save, once the clock has run some hours."""
+    s.trial("first_hour", "ENG", first_hour(s, "ENG"))
+    one_moves(s)
+
+
+def load(s: Session) -> None:
+    """The control for ``again``: nothing held, nothing ordered."""
+    s.trial("first_hour", "ENG", first_hour(s, "ENG"))
+    s.wait(1)
+
+
+def again(s: Session) -> None:
+    """V1B_1942-01-12.hoi4, ENG: what P8R could not show. There the four operatives on the network
+    in GER were home within the first hour, and an operation cannot use a network nobody is on: so
+    one goes back first. No operative here is one of operation 49552's."""
+    e = "ENG"
+    s.trial("first_hour", e, first_hour(s, e))
+    s.step("network_manned", e, simple(
+        s, e, "set_operative_mission", lambda x: doing(s, e, 10572, "build_intel_network", state=6),
+        operatives=[10572], mission="build_intel_network", state=6))
+    s.step("network_counts", e, later(
+        s, 5, lambda: s.side(e).w.strength.get("GER", 0) >= 50, "the network in GER is at 50 or more"))
+    s.step("mission_root_out_resistance", e, simple(
+        s, e, "set_operative_mission",
+        lambda x: doing(s, e, 20570, "root_out_resistance", state=116),
+        operatives=[20570], mission="root_out_resistance", state=116))
+    s.step("operation_token", e, prepare(s, e, "token", operation="operation_steal_tech_army",
+                                         target="GER"))
+    s.step("operation_token_cancel", e, simple(
+        s, e, "cancel_operation", lambda x: s.report.get("token") not in x.b.ops,
+        operation=s.report.get("token")))
+    rescue(s, e)
+
+
+PLANS = {"vanilla": vanilla, "kx": kx, "spymaster": spymaster, "handover": handover, "rest": rest,
+         "advisor": advisor, "again": again, "load": load,
+         "one_moves": one_moves, "one_moves_later": one_moves_later,
+         "quiet": quiet}
 
 
 def run(s: Session, plan) -> int:
     try:
         plan_tags = {"vanilla": {"GER", "SPR"}, "kx": {"GER"}, "spymaster": {"USA"},
-                     "handover": {"ITA"}}[plan.__name__]
+                     "handover": {"ITA"}, "rest": {"ENG", "ITA"},
+                     "advisor": {"ENG"}, "again": {"ENG"}, "load": set(),
+                     "one_moves": {"ENG", "GER"},
+                     "one_moves_later": {"ENG", "GER"},
+                     "quiet": {"ENG"}}[plan.__name__]
         s.tags = plan_tags
         if plan is kx:
             s.save()                    # a mod's country numbers are read from this game's save
+        if plan in (again, load, one_moves, one_moves_later, quiet) and not s.report["steps"]:
+            s.save()
+            s.keep("LOADED")            # before the hold: what the save itself says
         s.report["hold"] = s.hold()
         s.say(f"held: {s.report['hold']}. Let the clock run now.")
         s.save()
@@ -491,7 +774,8 @@ def main(argv: list[str]) -> int:
         with log.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     routes = {t: spycmd.SpyRoute(t, lambda order, rule=None: None, lambda: channel, autosave, indexes,
-                                 index, unproven=True, log=note) for t in ("GER", "SPR", "SWE", "USA", "ITA")}
+                                 index, unproven=True, log=note) 
+              for t in ("GER", "SPR", "SWE", "USA", "ITA", "ENG")}
 
     def hold(tag: str, seconds: int):
         return channel.post_wait(cmdchannel.hold(spycmd.WHAT, indexes()[tag], seconds,

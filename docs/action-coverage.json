@@ -33,7 +33,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "route": "production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -64,7 +64,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "route": "production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -81,7 +81,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "route": "production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_479_cmdchannel.py"
@@ -268,9 +268,15 @@
     "CDismantleFacilityCommand",
     "CAbortDismantleFacilityCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CDismantleFacilityCommand"
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "dismantle_facility",
+   "note": "100 days; abort stops it; rig run pending"
   },
   {
    "id": "R1",
@@ -604,9 +610,15 @@
    "classes": [
     "CRecruitScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "ai_strategy recruit_scientist exists but no harness order uses it"
+   "grade": "exact",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (#1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "recruit_scientist",
+   "note": "at the screen's price; refused when the country cannot pay"
   },
   {
    "id": "G11",
@@ -896,14 +908,16 @@
     "CIncomingDiplomaticActionActingCommand"
    ],
    "grade": "exact",
-   "proof": "live",
-   "route": "diplomacy=command: answer_request answers a person's requests (RequestRoute: the matching proposal, or the automatic response of D34, #1028); a country the AI runs is answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
-   "where": "person_requests.py, deskcmd.py, diplo_live.py",
+   "proof": "static",
+   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329); unproven=diplomacy. The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "where": "person_requests.py, requestcmd.py, deskcmd.py, diplo_live.py",
    "tests": [
+    "tests/test_1294_requests.py",
+    "tests/test_1329_request_kinds.py",
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request",
-   "note": "owner priority 2. An automatic response covers a kind, not a sender. Peace, foreign manpower, expeditionary forces, volunteers and market access are not covered for a person's request. The AI's own answering is hourly (CAIForeignMinister +0x68), so answering after arrival with the acting command would race it (docs/person-requests.md). Live 2026-12-30: a pact and military access refused and accepted, docking rights refused to a person; a person's request accepted ends as our own offer they still accept"
+   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; rig run pending"
   },
   {
    "id": "D25",
@@ -991,13 +1005,9 @@
   },
   {
    "id": "D31",
-   "action": "Faction programs, upgrades and research",
+   "action": "Faction upgrades",
    "classes": [
-    "NFactions::CAddFactionProgramCommand",
-    "NFactions::CRemoveFactionProgramCommand",
-    "NFactions::CSetFactionUpgradeCommand",
-    "NFactions::CFactionAttachScientistCommand",
-    "NFactions::CFactionUnattachScientistCommand"
+    "NFactions::CSetFactionUpgradeCommand"
    ],
    "grade": "steer",
    "proof": "offline",
@@ -1028,9 +1038,16 @@
     "NFactions::CUpdateIntelligenceAdvisorSlotCommand",
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting NFactions::CUpdateIntelligenceAdvisorSlotCommand"
+   "grade": "exact",
+   "proof": "live",
+   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, leave_faction_post (intelligence=command)",
+   "where": "spycmd.py",
+   "tests": [
+    "tests/test_1287_faction_posts.py",
+    "tests/test_1300_post_advisors.py"
+   ],
+   "key": "take_faction_post",
+   "note": "taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV) and putting an advisor in one (P8ADV2); the requests for the other two posts wait for their own layouts (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1047,6 +1064,40 @@
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request"
+  },
+  {
+   "id": "D35",
+   "action": "Share a special project facility with the faction, or take it back",
+   "classes": [
+    "NFactions::CAddFactionProgramCommand",
+    "NFactions::CRemoveFactionProgramCommand"
+   ],
+   "grade": "exact",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (#1328)",
+   "where": "joint_research.py, projectcmd.py",
+   "tests": [
+    "tests/test_1328_joint_research.py"
+   ],
+   "key": "share_facility",
+   "note": "1 faction initiative, 3 facilities at most"
+  },
+  {
+   "id": "D36",
+   "action": "Lend a scientist to an ally's shared facility, or call them home",
+   "classes": [
+    "NFactions::CFactionAttachScientistCommand",
+    "NFactions::CFactionUnattachScientistCommand"
+   ],
+   "grade": "exact",
+   "proof": "static",
+   "route": "projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (unproven=projects, #1328)",
+   "where": "joint_research.py, projectcmd.py",
+   "tests": [
+    "tests/test_1328_joint_research.py"
+   ],
+   "key": "lend_scientist",
+   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home; lending is seen live; the recall is not offered: a recalled scientist stayed past the 10 days (#1403)"
   },
   {
    "id": "T1",
@@ -1862,7 +1913,7 @@
     "CIntelligenceAgencyCancelCreationCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "without the command route the AI founds it; steer_intelligence factories weighs its spending",
    "route": "run_agency found, cancel_founding (intelligence=command)",
    "where": "spycmd.py",
@@ -1880,7 +1931,7 @@
     "CIntelligenceAgencyCancelUpgradeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1912,7 +1963,7 @@
     "CSetOperativeMissionCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "set_operative_mission (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1935,14 +1986,15 @@
     "CSetCountryOperationsPriorityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation (intelligence=command)",
+   "proof": "live",
+   "route": "prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
-    "tests/test_1076_operations.py"
+    "tests/test_1076_operations.py",
+    "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "retargeting and the equipment priority are not built; without the command route: spy_operation (steer, live)"
+   "note": "an operation that needs a token was prepared, not launched, and the end of a rescue was not seen; without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",
@@ -1952,7 +2004,7 @@
     "CActivateActiveDecryptionBonuses"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_decryption (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1968,7 +2020,7 @@
     "CDismissOperativeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "by the command only: no script effect does it",
    "route": "dismiss_operative (intelligence=command)",
    "where": "spycmd.py",
@@ -1984,7 +2036,7 @@
     "CBecomeSpyMasterCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency become_spy_master, ask_for_spy_master (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -2049,13 +2101,13 @@
    ],
    "grade": "exact",
    "proof": "static",
-   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1020_start_special_project.py"
    ],
    "key": "CStartProjectCommand",
-   "note": "owner priority 1"
+   "note": "owner priority 1; rig run pending"
   },
   {
    "id": "X2",
@@ -2064,9 +2116,15 @@
     "CAttachScientistCommand",
     "CUnattachScientistCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CAttachScientistCommand"
+   "grade": "exact",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (#1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "assign_scientist",
+   "note": "the lead scientist; the supporting ones of a faction have no order"
   },
   {
    "id": "X3",
@@ -2074,9 +2132,15 @@
    "classes": [
     "CStopProjectCommand"
    ],
-   "grade": "none",
-   "proof": "none",
-   "note": "no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CStopProjectCommand"
+   "grade": "exact",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (#1292)",
+   "where": "projectcmd.py, projects_raids.py",
+   "tests": [
+    "tests/test_1292_projects_screen.py"
+   ],
+   "key": "cancel_special_project",
+   "note": "10 days until the facility is free"
   },
   {
    "id": "X4",
@@ -4508,7 +4572,7 @@
    "posted_by": []
   },
   "NFactions::CAddFactionProgramCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D35",
    "posted_by": []
   },
   "NFactions::CClearFactionTheater": {
@@ -4526,7 +4590,7 @@
    "posted_by": []
   },
   "NFactions::CFactionAttachScientistCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D36",
    "posted_by": []
   },
   "NFactions::CFactionSetCommanderCommand": {
@@ -4537,7 +4601,7 @@
    ]
   },
   "NFactions::CFactionUnattachScientistCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D36",
    "posted_by": [
     "session"
    ]
@@ -4549,7 +4613,7 @@
    ]
   },
   "NFactions::CRemoveFactionProgramCommand": {
-   "row_or_kind": "D31",
+   "row_or_kind": "D35",
    "posted_by": []
   },
   "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand": {

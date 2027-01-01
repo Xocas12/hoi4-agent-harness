@@ -117,6 +117,30 @@ BUILDING_IDS = {
     "industrial_infrastructure": "industrial_infrastructure",
 }
 
+def construction_names(index) -> list[str]:
+    """The names queue_construction takes: the harness's own, then every other state building of
+    the playset's construction screen by its common/buildings id (#1356)."""
+    from .. import construction_rules
+
+    names = list(BUILDING_IDS)
+    taken = set(BUILDING_IDS.values())
+    if index is not None:
+        names += [b for b in construction_rules.state_buildings(index) if b not in taken]
+    return names
+
+
+def province_names(index) -> list[str]:
+    """The names queue_province_building takes: the harness's own, then every other province
+    building of the playset's construction screen by its id, railways left out (#1356)."""
+    from .. import construction_rules
+
+    names = list(PROVINCE_BUILDING_IDS)
+    taken = set(PROVINCE_BUILDING_IDS.values()) | {"rail_way"}
+    if index is not None:
+        names += [b for b in construction_rules.province_buildings(index) if b not in taken]
+    return names
+
+
 #: The province buildings ``queue_province_building`` queues, by the game's building id
 #: (``common/buildings``: the ones with a ``province_max`` that the construction screen builds in a
 #: chosen province). ``rail_way`` is left out on purpose: a railway runs between two provinces and
@@ -430,11 +454,26 @@ class ConsoleChannel:
         return line
 
     def _plan_construction(self, call, args, country) -> Planned:
-        building = BUILDING_IDS.get(str(args["building"]))
-        if building is None:
-            raise Refused(f"{args['building']} cannot be queued with queue_construction: it is a "
-                          "province building. Use queue_province_building (building and province)")
+        from .. import construction_rules as rules_mod
+
+        asked = str(args["building"])
         index = self._need_index("resolving a state")
+        rules_mod.bind(index)
+        known = rules_mod.rules(index)
+        building = BUILDING_IDS.get(asked) or (asked if asked in known else None)
+        rule = known.get(building or asked)
+        if building is None or (rule is not None and rule.provincial):
+            if asked in PROVINCE_BUILDING_IDS or (rule is not None and rule.provincial):
+                raise Refused(f"{asked} cannot be queued with queue_construction: it is a "
+                              "province building. Use queue_province_building (building and "
+                              "province)")
+            raise Refused(f"there is no state building {asked!r} on this playset's construction "
+                          f"screen; it has: {', '.join(construction_names(index))}")
+        if rule is not None and not rule.buildable:
+            raise Refused(f"{building} is never queued by hand (is_buildable = no in "
+                          "common/buildings)")
+        if rule is None:
+            rule = rules_mod.Rule(building, False, True)
         where = str(args["state"]).strip()
         if where.lower() == "capital":
             scope = "capital_scope"
@@ -448,11 +487,13 @@ class ConsoleChannel:
         # one level per click, and the queue verification counts items.
         blocks = []
         for _ in range(count):
-            build = (f"add_building_construction = {{ type = {building} level = 1 "
-                     "instant_build = no }")
             if self.config.guards:
-                build = (f"if = {{ limit = {{ is_owned_by = {country} free_building_slots = "
-                         f"{{ building = {building} size > 0 }} }} {build} }}")
+                # the screen's own checks, each its own clause, the first failing one logged
+                # (construction_rules, #1356)
+                build = rules_mod.guarded_build(rule, country)
+            else:
+                build = (f"add_building_construction = {{ type = {building} level = 1 "
+                         "instant_build = no }")
             blocks.append(build)
         line = self._inline(country, f"{scope} = {{ {' '.join(blocks)} }}")
         # The reader does not report who owns a state or its free slots, so the
@@ -616,14 +657,23 @@ class ConsoleChannel:
         """Queue a province building (a bunker, a naval base, a supply hub) in a province of a
         state the country owns, under the game's own slot rule: ``free_building_slots`` with the
         province, counting what is already queued. The civilian factories then build it."""
+        from .. import construction_rules as rules_mod
+
         kind = str(args["building"])
+        index = self._need_index("finding the province's state")
+        rules_mod.bind(index)
+        known = rules_mod.rules(index)
         building = PROVINCE_BUILDING_IDS.get(kind)
+        if building is None and kind in known and known[kind].provincial and known[kind].buildable \
+                and kind != "rail_way":
+            building = kind
         if building is None:
             raise Refused(f"{kind!r} is not a province building the harness queues "
-                          f"({', '.join(PROVINCE_BUILDING_IDS)}); railways run between two "
+                          f"({', '.join(province_names(index))}); railways run between two "
                           "provinces on a path the screen picks and the effect that builds one "
                           "does it at once, so they are not offered")
-        index = self._need_index("finding the province's state")
+        rule = known.get(building) or rules_mod.Rule(
+            building, True, True, coastal=building in COASTAL_PROVINCE_BUILDINGS)
         province = str(args["province"]).strip()
         if not province.isdigit():
             raise Refused(f"{province!r} is not a province id")
@@ -633,16 +683,18 @@ class ConsoleChannel:
         count = int(args.get("count", 1))
         if not 1 <= count <= 10:
             raise Refused("count is the levels to queue: 1 to 10 (a province holds at most 10)")
-        test = (f"is_owned_by = {country} "
-                + ("is_coastal = yes " if building in COASTAL_PROVINCE_BUILDINGS else "")
-                + f"free_building_slots = {{ building = {building} province = {province} "
-                  "size > 0 include_constructions = yes }")
+        coastal = rules_mod.coastal_provinces(index) if rule.coastal else None
+        if coastal is not None and int(province) not in coastal:
+            raise Refused(f"{kind} needs a coastal province, and province {province} has no coast "
+                          "(the construction screen does not offer it there)")
         nonce = "q" + secrets.token_hex(5)
-        build = (f"add_building_construction = {{ type = {building} level = 1 province = {province} "
-                 f'instant_build = no }} log = "LLMB|v5|click|{nonce}"')
         # One level per block, each tested against the queue the one before it filled; a marker
-        # is logged inside each, so the log says how many levels the game let through.
-        body = " ".join(f"if = {{ limit = {{ {test} }} {build} }}" for _ in range(count))
+        # is logged inside each, so the log says how many levels the game let through. The
+        # screen's checks are construction_rules' clauses (#1356), the first failing one logged.
+        build = rules_mod.guarded_build(rule, country, int(province),
+                                        f' log = "LLMB|v5|click|{nonce}"',
+                                        coast_known=coastal is not None)
+        body = " ".join(build for _ in range(count))
         line = self._inline(country, f"{holder.id} = {{ {body} }}")
         self.click_markers[id(call)] = nonce
         self.click_done[id(call)] = (f"{kind} queued in province {province} (state {holder.name}): "

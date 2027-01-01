@@ -315,7 +315,10 @@ def ger_real():
     ops = mb_ops.all_ops(mb_ops.baked_body_fn(channel))
     subs: dict[str, str] = {}
     grids: dict | None = {}
-    kwargs = {"domains": {"province": domains["province"]}, "subs": subs}
+    # #1356: the per-state form for every state and every building of the screen is over
+    # MAX_LEAVES (the scope form, the default, is one leaf per building); walked for part of them
+    kwargs = {"domains": {"province": domains["province"]}, "subs": subs,
+              "states": tuple(range(1, 401))}
     try:
         text = mb_ops.dispatch_text("GER", ops, mb_ops.with_op_tables(tables, ops), grids=grids, **kwargs)
     except TypeError:                # before #438 (the negative control)

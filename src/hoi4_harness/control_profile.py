@@ -138,11 +138,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                 "the lines and may not hold a minimum",
         COMMAND: "as decide, and the lines themselves are edited by the game's own command (DLL)"},
        {STEER: ("production_target", "steer_production", "steer_market"),
-        DECIDE: ("add_production_line",)},
+        DECIDE: ("add_production_line",),
+        COMMAND: ("set_line_factories", "move_line", "close_line")},
        desk="production", route=("production",)),
     _D("construction", "construction", (AI, STEER, DECIDE), {
         AI: "the game's AI builds",
-        STEER: "you set building targets (construction_target, construction_level_target)",
+        STEER: "you set building targets (construction_target; construction_level_target only "
+                 "at the next launch)",
         DECIDE: "you also queue buildings in named states and provinces"},
        {STEER: ("construction_target", "construction_level_target"),
         DECIDE: ("queue_construction", "queue_province_building")}),
@@ -158,16 +160,25 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
        {STEER: ("steer_army",), DECIDE: ("design_division_template", "edit_template"),
         COMMAND: ("set_template",)},
        route=("templates",)),
+    _D("trade", "trade", (AI, COMMAND), {
+        AI: "the game's AI buys the resources the country lacks",
+        COMMAND: "you also buy a resource from the country you pick, change a deal or end it "
+                 "(trade_resource, the trade screen's own command through the DLL, for the civilian "
+                 "factories it asks; view trade shows who sells what); the game's AI still trades "
+                 "beside you, and trims an import above the need it computes"},
+       {COMMAND: ("trade_resource",)}, route=("trade",)),
     _D("projects", "special projects, prototypes, designs and MIOs", (AI, STEER, DECIDE, COMMAND), {
         AI: "the game's AI runs special projects, designs and MIOs",
         STEER: "you weigh which project starts next and where MIO points go",
         DECIDE: "you also pick prototype options, design equipment and take MIO traits",
-        COMMAND: "as decide, and you start a special project yourself, in the facility and with "
-                 "the scientist you pick (start_special_project, the projects screen's own "
-                 "command through the DLL)"},
+        COMMAND: "as decide, and you work the projects screen yourself: recruit, assign and remove "
+                 "scientists, start and cancel projects, dismantle a facility, share one with your "
+                 "faction and lend scientists to allies (the screens' own commands through the DLL)"},
        {STEER: ("prefer_special_project", "prefer_mio_trait", "attach_mio_policy"),
         DECIDE: ("prefer_prototype_option", "design_equipment", "unlock_mio_trait"),
-        COMMAND: ("start_special_project",)},
+        COMMAND: ("start_special_project", "assign_scientist", "remove_scientist",
+                  "cancel_special_project", "recruit_scientist", "dismantle_facility",
+                  "share_facility", "lend_scientist", "recall_scientist")},
        desk="prototypes", route=("projects",)),
     _D("intelligence", "intelligence", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the agency and operatives",
@@ -175,14 +186,15 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         COMMAND: "you run the agency yourself: you found it, queue its upgrades, hire operatives, "
                  "give each one its mission, choose the ciphers and run the operations (run_agency, "
                  "hire_operative, dismiss_operative, set_operative_mission, run_decryption, "
-                 "prepare_operation, crew_operation, launch_operation, cancel_operation), posted as the "
-                 "intelligence screen's own commands (DLL) at the screen's costs; the game's AI is "
+                 "prepare_operation, crew_operation, launch_operation, cancel_operation, "
+                 "change_operation), posted as the intelligence screen's own commands (DLL) at the "
+                 "screen's costs; the game's AI is "
                  "held off your spies meanwhile, so what you leave undone stays undone"},
        {STEER: ("steer_intelligence", "spy_mission", "spy_operation", "agency_upgrade",
                 "decrypt_cipher", "recruit_operative"),
         COMMAND: ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
                   "run_decryption", "prepare_operation", "crew_operation", "launch_operation",
-                  "cancel_operation")},
+                  "cancel_operation", "change_operation")},
        route=("intelligence",)),
     _D("navy", "navy", (AI, STEER, COMMAND), {
         AI: "the game's AI runs the fleets",
@@ -210,10 +222,12 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you weigh the AI's raids by target country (raid_priority); it plans and "
                "launches them",
         COMMAND: "as steer, and you plan, launch and cancel raids and nuclear strikes yourself "
-                 "(plan_raid, launch_raid, cancel_raid), posted as the raids screen's own "
+                 "(plan_raid, launch_raid, cancel_raid; set_raid_risk and "
+                 "set_raid_auto_launch on a planned raid), posted as the raids screen's own "
                  "commands (DLL) at the screen's costs; the AI's raid planner still runs beside "
                  "you"},
-       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid")},
+       {STEER: ("raid_priority",), COMMAND: ("plan_raid", "launch_raid", "cancel_raid",
+                                             "set_raid_risk", "set_raid_auto_launch")},
        route=("raids",)),
     _D("fronts", "battle plans and front allocation", (AI, STEER), {
         AI: "the game's AI draws the plans and moves the armies",
@@ -278,6 +292,7 @@ DECIDE_KINDS = {"focus": "focus", "events": "events", "diplomacy": "diplomacy",
 #: --command-route words -> (domain, option): "unproven", "unpaired" or None
 ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "production": ("production", None),
+    "production-unproven": ("production", "unproven"),
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
@@ -289,20 +304,25 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
     "research": ("research", None), "research-unproven": ("research", "unproven"),
     "intelligence": ("intelligence", None),
-    "intelligence-unproven": ("intelligence", "unproven"),
+    "intelligence-unproven": ("intelligence", None),
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
     "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
+    "trade": ("trade", None), "trade-unproven": ("trade", "unproven"),
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-#: diplomacy, projects and research are not in it; tests/test_1020_live_evidence.py fails until
-#: the live run that allows this is written down.
-UNPROVEN = ("events", "focus", "doctrines", "raids", "intelligence", "air", "navy",
-            "templates")
-#: What ``unproven=`` still reads: a profile saved before a domain was confirmed names it, and
-#: must load (there it changes nothing).
-_UNPROVEN_WORDS = tuple(d for d, option in ROUTE_WORDS.values() if option == "unproven")
+UNPROVEN = ("production", "events", "focus", "doctrines", "air", "navy", "templates", "trade")
+#: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
+#: changes nothing their confirmed layouts need; a layout still ``static`` is posted only with
+#: it). raids: launch and the raid AI hold passed live (#1218). diplomacy, projects, research:
+#: what passed live is confirmed, each order on its own (tests/test_1020_live_evidence.py).
+PROVEN = ("raids", "diplomacy", "projects", "research")
+#: Domains that were UNPROVEN until a rig run confirmed them: ``unproven=<domain>`` in a profile
+#: written before that is read and changes nothing.
+CONFIRMED = ("intelligence",)
+#: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
+AI_FILTER_DOMAINS = ("air", "navy")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -313,7 +333,8 @@ _DOMAIN_WORDS = {"grand_strategy": "strategy", "goals": "strategy", "focuses": "
                  "prototypes": "projects", "special_projects": "projects",
                  "spies": "intelligence", "battle_plans": "fronts", "front": "fronts",
                  "units": "micro", "unit_micro": "micro", "clock": "timing", "speed": "timing",
-                 "raid": "raids", "nukes": "raids", "nuclear": "raids"}
+                 "raid": "raids", "nukes": "raids", "nuclear": "raids", "resources": "trade",
+                 "trades": "trade"}
 
 
 def _domain(word) -> str:
@@ -351,6 +372,9 @@ class Profile:
     #: the hold pass keeps force in the destination's sector (within tactical.SECTOR_STEPS
     #: provinces), not on the state itself (#923: the benchmark's micro_conc arm)
     conc: bool = False
+    #: #1275: the domains (air, navy) whose fleets and wings the LLM ordered are kept from the
+    #: game's AI by the command DLL's filter; off unless named (aifilter=navy)
+    aifilter: frozenset = frozenset()
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -451,6 +475,7 @@ class Profile:
             parts.append("conc=micro")
         if self.pause != "auto":
             parts.append(f"pause={self.pause}")
+        parts += [f"aifilter={d}" for d in sorted(self.aifilter)]
         return ",".join(parts)
 
     def table(self) -> list[tuple[str, str, str]]:
@@ -541,9 +566,10 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
           unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto",
-          conc: bool = False) -> Profile:
+          conc: bool = False, aifilter: Iterable[str] = ()) -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
-    ``unpaired=micro``, ``nohold=micro``, ``conc=micro`` and ``pause=<mode>`` are the options)."""
+    ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>`` and
+    ``aifilter=<air|navy>`` are the options)."""
     from . import pausing
 
     name = (preset or DEFAULT_PRESET).lower()
@@ -551,10 +577,13 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
         raise ControlError(f"unknown preset {preset!r}; the presets are {', '.join(PRESETS)}")
     levels = dict(PRESETS[name])
     unproven_set = {_domain(u) for u in unproven}
+    filter_set = {_domain(u) for u in aifilter}
     for key, value in pairs:
         k = str(key).strip().lower()
         if k == "unproven":
             unproven_set.add(_domain(value))
+        elif k == "aifilter":
+            filter_set.add(_domain(value))
         elif k == "unpaired":
             unpaired = True
         elif k == "nohold":
@@ -570,17 +599,21 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
-    bad = unproven_set - set(_UNPROVEN_WORDS)
+    unproven_set -= set(CONFIRMED)
+    bad = unproven_set - set(UNPROVEN) - set(PROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     try:
         pause = pausing.word(pause)
     except ValueError as exc:
         raise ControlError(str(exc)) from None
+    if filter_set - set(AI_FILTER_DOMAINS):
+        raise ControlError(f"aifilter= takes {', '.join(AI_FILTER_DOMAINS)}, not "
+                           f"{', '.join(sorted(filter_set - set(AI_FILTER_DOMAINS)))}")
     if nohold and conc:
         raise ControlError("nohold=micro and conc=micro both change the hold pass: name one")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
-                   bool(nohold), pause, bool(conc))
+                   bool(nohold), pause, bool(conc), frozenset(filter_set))
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -605,13 +638,17 @@ def from_mapping(data: Mapping) -> Profile:
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
               if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "conc", "comment",
-                           "pause")]
+                           "pause", "aifilter")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
                  nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto",
-                 conc=bool(data.get("conc")))
+                 conc=bool(data.get("conc")), aifilter=_words(data.get("aifilter")))
+
+
+def _words(value) -> list[str]:
+    return [value] if isinstance(value, str) else list(value or [])
 
 
 def load_file(path: str | Path) -> Profile:
