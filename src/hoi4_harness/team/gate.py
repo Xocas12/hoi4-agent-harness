@@ -223,8 +223,8 @@ class Gate:
                 # a standing rule runs on while somebody stands in for its author
                 area = next((a for a in areas if s.base_owner(a) == member
                              and s.owner(a) != PERSON), None)
-            if area is None:
-                owner = s.owner(areas[0])
+            if area is None or s.owner(area) == PERSON:     # an order with no author is the area's
+                owner = s.owner(area or areas[0])
                 if owner == PERSON:
                     return no("owner", f"{areas[0]} is the person's own: they run it themselves")
                 return no("owner", f"{areas[0]} is run by {owner}, not by {member}; ask them "
@@ -482,7 +482,9 @@ class Gate:
         """Take back every order ``pick`` chooses that has not reached the game. ``cancel(ids,
         why)`` takes items out of the live queue and returns those it got. ``{"cancelled": [...],
         "gone": [...]}``: gone are the ones that already went or are going now."""
-        rows = [r for r in self.ledger.rows(*L.OPEN) if pick(r)]
+        now = self.state.hour
+        rows = [r for r in self.ledger.rows(*L.OPEN, L.UNKNOWN) if pick(r) and (
+            r["state"] != L.UNKNOWN or now is None or now - (r.get("hour") or now) < UNKNOWN_DAYS * 24)]
         items = {i for r in rows if r["state"] == L.QUEUED for i in r.get("items") or []}
         got = set(cancel(items, why)) if cancel is not None and items else set()
         out: dict[str, list] = {"cancelled": [], "gone": []}

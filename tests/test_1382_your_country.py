@@ -27,7 +27,7 @@ def answer(*rules, **more):
 class SeatWorld(TeamWorld):
     """The same world with GER played by a person who delegated ``spec``."""
 
-    def __init__(self, tmp_path, monkeypatch, scripts=None, spec="air,navy,politics", **kw):
+    def __init__(self, tmp_path, monkeypatch, scripts=None, spec="air=air,navy,politics", **kw):
         monkeypatch.setattr("test_baked_chat.Responder", SeatResponder)
         options = {"seat_refusal": seat.kind_refusal, **(kw.pop("options", None) or {})}
         super().__init__(tmp_path, monkeypatch, scripts, spec=spec, seat=PERSON, options=options, **kw)
@@ -60,7 +60,11 @@ def make(tmp_path, monkeypatch):
 
 
 def greeted(t):
+    """Past everyone's first look at their areas (unscripted), and the days between turns."""
+    scripts, t.scripts = t.scripts, {}
     t.tick()
+    t.scripts = scripts
+    t.tick(days=15)
     t.asked.clear()
     t.r.turns.clear()
     return t
@@ -233,7 +237,7 @@ def test_1382_no_country_reads_what_the_person_writes_to_their_own(make):
     ("what do you think?", None), ("leave it to air", ("leave", ["air"], "")),
 ])
 def test_1382_taking_back_is_read_by_code_and_plain_talk_is_not(text, want):
-    assert read(text, parse("air,navy", PERSON)) == want
+    assert read(text, parse("air=air,navy", PERSON)) == want
 
 
 def test_1382_take_back_works_while_every_model_is_out_of_reach(make):
@@ -257,7 +261,7 @@ def test_1382_take_back_in_the_middle_of_a_turn_lets_nothing_out(make):
 
 
 def test_1382_take_back_ends_standing_rules_and_pending_work(make):
-    t = greeted(make({"air": lambda text, s: answer(rule("cover", wing(7), when={"date": "> 1941.1.1"}))}))
+    t = greeted(make({"air": lambda text, s: answer(rule("cover", wing(7), when={"at_war_with": "USA"}))}))
     t.r.fast_wake([BOMBED])
     assert [r["id"] for r in t.r.plan["rules"]] == ["cover"]
     t.crew.lanes["air"].offer("more news")
@@ -270,9 +274,11 @@ def test_1382_take_back_ends_standing_rules_and_pending_work(make):
     assert "air" not in t.asked
 
 
-def test_1382_a_queued_order_is_dropped_and_a_sent_one_is_named(make):
+def test_1382_a_queued_order_is_dropped_and_a_sent_one_is_named(make, monkeypatch):
     t = greeted(make())
     crew, go = t.crew, baked.Delivered
+    monkeypatch.setattr(t.r.delivery, "queue", SimpleNamespace(cancel=lambda ids, why: list(ids)),
+                        raising=False)
     with crew.gate.acting(crew.gate.begin("air")):
         t.r.delivery.command_routes["wing_order"] = lambda o, r=None: go("queued", True, item="i1")
         t.r.delivery.deliver(wing(7))
@@ -352,7 +358,7 @@ def pictures(t, *things, days=60):
 
 
 def test_1382_what_the_person_changed_in_a_models_area_stays_as_they_set_it(make):
-    t = greeted(make({"air": lambda text, s: answer(rule(f"c{len(t.asked)}", wing(7), ), rule("o", wing(8)))}))
+    t = greeted(make({"air": lambda text, s: answer(rule("c", wing(7)), rule("o", wing(8)))}))
     look = pictures(t, {"wing:7": "cas", "wing:8": "cas"}, {"wing:7": "off", "wing:8": "cas"})
     look("")
     look("")
@@ -456,4 +462,7 @@ def test_1382_ack_is_not_done(make):
     t = greeted(make({"air": lambda text, s: answer(rule("cover", wing(7)))}))
     t.game.answer = lambda order: memchannel.Ack(1, 101, (), 1, 0.3, 1)
     t.r.fast_wake([BOMBED])
-    assert "not seen in a save yet" in " ".join(t.crew.outcomes("air"))
+    row = t.crew.ledger.rows()[-1]
+    assert row["order"] == wing(7) and row["state"] == L.POSTED != L.SHOWN
+    from hoi4_harness.team.gate import STATE_WORDS
+    assert "not seen in a save yet" in STATE_WORDS[row["state"]]
