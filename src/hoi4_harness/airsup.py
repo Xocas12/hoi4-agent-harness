@@ -15,24 +15,27 @@ SUPERIORITY = frozenset({"air_superiority", "interception"})
 #: The air map's colours: under 40% the enemy's, 40-60% contested, over 60% yours.
 LOW, HIGH = 0.4, 0.6
 
-_NAMES: dict[int, dict[int, str]] = {}
-
 
 def region_names(index) -> dict[int, str]:
+    """The playset's strategic region names, read once per index. The cache holds the index: an
+    ``id()`` alone can be a collected index's address again (#1528)."""
     if index is None:
         return {}
-    key = id(index)
-    if key not in _NAMES:
-        try:
-            from .pathchoice import _clean, _localisation
-            from .regions import name_regions, read_regions
+    from .savescan import cached
 
-            regions = read_regions(index.playset)
-            name_regions(regions, lambda keys: _localisation(index, keys))
-            _NAMES[key] = {rid: _clean(r.name) for rid, r in regions.items() if r.name}
-        except Exception:  # noqa: BLE001 - no map files: region numbers
-            _NAMES[key] = {}
-    return _NAMES[key]
+    return cached(index, "region_names", _read_names)
+
+
+def _read_names(index) -> dict[int, str]:
+    try:
+        from .pathchoice import _clean, _localisation
+        from .regions import name_regions, read_regions
+
+        regions = read_regions(index.playset)
+        name_regions(regions, lambda keys: _localisation(index, keys))
+        return {rid: _clean(r.name) for rid, r in regions.items() if r.name}
+    except Exception:  # noqa: BLE001 - no map files: region numbers
+        return {}
 
 
 def _fighters_by_region(rows: list[dict]) -> dict[int, int]:
