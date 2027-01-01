@@ -83,6 +83,6 @@ def test_667_the_speed5_report_counts_events_by_who_answered():
             {"kind": "events", "event": "x.1", "what": "x.1: option 2 taken", "llm": 2, "followed": True},
             {"kind": "events", "event": "x.2", "what": f"x.2: {ai}", "llm": None}]
     got = speed5.event_counts(rows)
-    assert got == {"fired": 3, "llm": 1, "ai": 2, "repeat": 1, "repeat_llm": 1, "repeat_ai": 0}
+    assert got == {"fired": 3, "llm": 1, "followed": 1, "ai": 2, "repeat": 1, "repeat_llm": 1, "repeat_ai": 0}
     m = speed5.measure([], decisions=rows)
     assert m["events"]["fired"] == 3
