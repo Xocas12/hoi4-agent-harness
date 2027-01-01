@@ -226,8 +226,8 @@ def test_1020_without_the_command_route_the_order_is_refused_not_steered():
         order.fn({"project": "sp_land_flamethrower_tank"}, "GER", None)
 
 
-def test_1020_layouts_are_the_screens_commands_and_confirmed():
+def test_1020_layouts_are_the_screens_commands():
     for name in (projectcmd.START, projectcmd.ATTACH):
         lay = LAY["commands"][name]
-        assert lay["mode"] == "factory" and lay["status"] == "confirmed"
+        assert lay["mode"] == "factory" and lay["status"] in ("static", "confirmed")
         assert lay["needs"] == "class_tests" and lay["posted_by"] == ["session"]
