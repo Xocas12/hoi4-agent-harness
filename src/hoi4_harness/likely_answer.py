@@ -26,8 +26,8 @@ KINDS = (*send_request.KINDS, "offer_military_access", "non_aggression_pact", "o
 ASK: dict[str, Callable] = {}
 NONE = ("not available: the command DLL is not in this game, and the answer is read from the game, "
         "never guessed here")
-GUESS = ("the game's own guess, as the diplomacy screen shows it before sending; the country decides "
-         "when it gets the request")
+GUESS = ("what the game's AI would answer for them, as the diplomacy screen shows it before "
+         "sending; a country that a person or an LLM plays decides for itself and may answer otherwise")
 
 
 class AnswerRoute(deskcmd._Route):
@@ -85,12 +85,13 @@ def why_not(tag: str, country: str, request: str) -> str:
     got = ask(country, request) if ask is not None and request in KINDS else ""
     if not isinstance(got, dict) or not got["can"] or got["human"] or got["yes"]:
         return ""
-    return f"the game's reasons now ({got['total']}, {got['need']} needed): " + "; ".join(reasons(got))
+    return (f"what the game's AI would weigh now ({got['total']}, {got['need']} needed): "
+            + "; ".join(reasons(got)))
 
 
-@hooks.view(VIEW, "before you send a request: whether a country would agree, with each reason and its "
-                  "number, as the diplomacy screen shows it; id=TAG for every kind of request, "
-                  "id=TAG:request for one")
+@hooks.view(VIEW, "before you send a request: whether the game's AI would agree for a country, with each "
+                  "reason and its number, as the diplomacy screen shows it; id=TAG for every kind of "
+                  "request, id=TAG:request for one")
 def likely_answers(ctx: hooks.ViewContext, ident: str | None) -> dict:
     country, _, request = str(ident or "").strip().partition(":")
     country, request = country.strip().upper(), request.strip().lower()
