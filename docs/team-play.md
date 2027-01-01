@@ -376,12 +376,30 @@ run on the plan model (Sonnet), the other five on the chat model (Haiku).
 
 ## Checked offline
 
-@@REHEARSAL@@
+`scripts/team_rehearsal.py` runs the whole responder, as `play-ai` starts it, over a copy of a real save.
+Scripted answers stand in for the models and a stand-in takes the orders in place of the game; a real
+model call or an attempt to open a running game raises. **It has not run to its end yet.** Two runs on a
+1941 save of JAP were cut short. Seen in them: the responder starts with its team of six and a head, the head's
+goals wake the two members they are for, and the team takes its stock of political power from the save.
+Not seen yet: everything after that, which is the arbitration, the restart, the later save and the
+person's country. Those are covered by the tests below only.
 
 Besides: `tests/test_1381_team_*.py`, `tests/test_1382_*.py` and `tests/test_1383_army_plans.py`. Two of them
 (`test_1381_team_random.py`, `test_1382_person_random.py`) mix orders, take-backs, overruling, dead and
 hanging members, restarts and earlier saves over many turns with fixed seeds, and check after each step: no
 point spent twice, one owner per area, no order after a take-back, no stuck team.
+
+### Left to do offline
+
+Only while no game runs on the PC: a rehearsal needs about 1 GB, and some minutes of CPU for each start.
+
+1. `python scripts/team_rehearsal.py team --save <1941 save> --out <new folder> --game-dir <game>`, then the same
+   with `delegate`. Mend what they find, in the script or in the code, and put the result above.
+2. Negative controls: switch one protection off, and the tests have to fail. Done: who owns the area (5 tests
+   fail), the budget (4), the age of the picture (1), the head's overruling (2), and the person's area for
+   orders without an author (10). Left, all in `gate.py`: an area that changed hands during a turn, an earlier
+   save loaded during a turn, the repeat of an order, an order in flight at a restart; and for `plancmd.py`
+   the refusal of an army without a plan and the check in the next save.
 
 ## Live checks
 
