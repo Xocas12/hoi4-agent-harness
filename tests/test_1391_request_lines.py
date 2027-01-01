@@ -45,6 +45,7 @@ def test_1391_the_llm_hears_of_it_and_answers_it_by_its_id(tmp_path, monkeypatch
     monkeypatch.setattr(r, "indexes", lambda: {**T.INDEXES, "ITA": 16})
     monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {"SOV": r})
     r.keep_filter()
+    r.watch("1942-07-20")                                   # the watch ran when it was sent (#1413)
     with log.open("a", encoding="utf-8") as f:
         f.write(LINE)
     (news,) = r.watch("1942-07-23")
