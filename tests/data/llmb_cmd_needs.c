@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
     t_send_as(RECIPE3_MAGIC, 6, need, 1);
     CHECK(g_made == 3 && g_posts == 2);
     /* 7: a flag bit this build does not know is malformed too, under v4's magic: never ignored */
-    t_send_as(RECIPE4_MAGIC, 7, FLAG_FACTORY | 0x20000, 1);   /* 0x10000 is FLAG_RESOLVE (#1447) */
+    t_send_as(RECIPE4_MAGIC, 7, FLAG_FACTORY | 0x40000, 1);   /* 0x20000 is FLAG_ANSWER (#1475) */
     CHECK(g_made == 3 && g_posts == 2);
     fclose(g_log);
     printf("ok %d\n", g_checks);

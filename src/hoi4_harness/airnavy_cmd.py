@@ -1189,11 +1189,16 @@ def filter_text(route) -> list[str]:
     if not getattr(route, "filtered", None):
         return []
     units = route.held_units()
+    # #1473: with air held, the game's AI deploys nothing from the stock
+    deploy = ("your planes and missiles in stock are yours to deploy: the game's AI deploys none "
+              "of them, so new planes stay in stock until you send wing_order action deploy")
+    out = [deploy] if ("deploy", 0) in units else []
+    units = [u for u in units if u[0] != "deploy"]
     if not units:
-        return [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit you "
-                "order: none yet"]
+        return out + [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit "
+                      "you order: none yet"]
     names = ", ".join(f"{kind.replace('_', ' ')} {ident}" for kind, ident in units)
-    out = [f"the game's AI no longer orders these, you do: {names}"]
+    out.append(f"the game's AI no longer orders these, you do: {names}")
     if any(k != "wing" for k, _ in units):
         out.append("for these task forces and fleets the AI no longer sets missions, regions, "
                    "repair, engagement or home base, and no longer merges or splits them: send "

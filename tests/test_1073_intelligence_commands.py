@@ -220,7 +220,7 @@ def test_1073_a_dll_from_before_refuses_the_new_flags():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
     assert "FLAG_OBJECTS = 1024" in src and "FLAG_HOLD = 2048" in src
     # 4096 hold, 8192 odds, 16384 reach, 32768 ai filter, 65536 resolve (#1447)
-    assert "#define KNOWN_FLAGS 0x1ffffu" in src
+    assert "#define KNOWN_FLAGS 0x3ffffu" in src
     assert 'llmb_log("llmb_cmd object fields (pid %lu)"' in src
     assert 'llmb_log("llmb_cmd ai holds (pid %lu)"' in src
     assert (cmdchannel.FLAG_OBJECTS, cmdchannel.FLAG_HOLD) == (1024, 2048)

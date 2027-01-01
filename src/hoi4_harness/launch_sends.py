@@ -3,7 +3,9 @@
 A rule the game read at launch runs inside the mod. The mod cannot press the diplomacy screen's
 button: a ``diplomacy_steer answer=send`` there leans the country's own AI, and a ``send_request``
 only writes its line. Each such rule says in game.log that it fired; its requests are then sent
-from here through the same routes a rule of the running game uses (baked.Delivery). One that
+from here through the same routes a rule of the running game uses (baked.Delivery). Its standing
+answers go the same way: the mod set them already, and the route that answers a held request has to
+know them (#1477). One that
 cannot go yet (the command DLL is still loading in the launch's first hours) is tried again.
 """
 
@@ -19,12 +21,7 @@ TRIES, RETRY_S = 10, 30.0
 
 
 def is_request(order) -> bool:
-    if not isinstance(order, dict):
-        return False
-    args = order.get("arguments")
-    return order.get("name") == send_request.ORDER or (
-        order.get("name") == deskcmd.STEER_ORDER and isinstance(args, dict)
-        and args.get("answer") == "send")
+    return isinstance(order, dict) and order.get("name") in (send_request.ORDER, deskcmd.STEER_ORDER)
 
 
 class LaunchSends:
