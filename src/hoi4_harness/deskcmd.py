@@ -479,6 +479,14 @@ class DiplomacyRoute(_Route):
                      if self.unproven or cmdchannel.action_status(
                          a, ACTION, layouts=self.layouts) == "confirmed")
 
+    @property
+    def unsendable(self) -> dict[str, str]:
+        """``{action: why}`` for the actions this route could post and does not offer (#1028)."""
+        if not self._usable(ACTION):
+            return {}
+        return {a: cmdchannel.action_off(a, ACTION, layouts=self.layouts)
+                for a in cmdchannel.actions(ACTION, layouts=self.layouts) if a not in self.sendable}
+
     def __call__(self, order: dict):
         got = self.mod(order)
         args = order.get("arguments") or {}

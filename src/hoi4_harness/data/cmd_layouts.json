@@ -194,50 +194,52 @@
           "class": "COfferMilitaryAccessAction",
           "ctor_rva": "0x1188290",
           "size": 120,
-          "status": "static",
-          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502)."
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE's offer waits with HAI as 71660 in W5 (1942-08-31)."
         },
         "offer_join_faction": {
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
           "size": 136,
           "status": "static",
-          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502)."
+          "off": "the two invitations tried in a running game were refused by the game's own check, so none has been seen arriving",
+          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502). In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's invitations to HAI and to SPR were refused by the game's own check (IsSelectable is false)."
         },
         "military_access": {
           "class": "CMilitaryAccessAction",
           "ctor_rva": "0x1187f90",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Posted by the rig for HUN to SWE on 2026-12-30: the request was in the save. Not yet sent by an LLM country."
+          "status": "confirmed",
+          "evidence": "#1401: Posted by the rig for HUN to SWE on 2026-12-30: the request was in the save. Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: ITA asked SWE, whose game AI had been steered to accept; not in force in W8 (1942-09-07), in force in WX1 from 1942-09-07. An earlier try on 08-27 brought no right."
         },
         "docking_rights": {
           "class": "CDockingRightsAction",
           "ctor_rva": "0x1b3b6a0",
           "size": 120,
           "status": "static",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country."
+          "off": "the one request an LLM country tried in a running game was refused by the game's own check, so none has been seen arriving",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country: in the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid)."
         },
         "air_base_access": {
           "class": "CAirBaseAccessAction",
           "ctor_rva": "0x1b38750",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01: refused by the game's own check (guard=1), so never seen arriving."
+          "status": "confirmed",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01: refused by the game's own check (guard=1). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE asked ITA, whose game AI had been steered to accept; not in force in W8 (1942-09-07), in force in WX1 from 1942-09-07. An earlier try on 08-29 brought no right."
         },
         "offer_docking_rights": {
           "class": "COfferDockingRightsAction",
           "ctor_rva": "0x1b3b7d0",
           "size": 120,
           "status": "confirmed",
-          "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Not yet sent by send_request."
+          "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order with send_request: SWE's offer waits with ITA as 71311 in W2 (1942-08-28); accepted by id, in force in W3."
         },
         "offer_air_base_access": {
           "class": "COfferAirBaseAccessAction",
           "ctor_rva": "0x1b38880",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Not posted in the rig yet."
+          "status": "confirmed",
+          "evidence": "#1401: Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: ITA's offer waits with SWE as 71455 in W4 (1942-08-29); refused by id, gone in W4b."
         },
         "transfer_cryptology": {
           "class": "CTransferHeadOfCryptologyAction",

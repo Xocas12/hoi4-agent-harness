@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **159** | **57** | **3** | **36** | **62** | **1** |
 
-Of the exact rows, 44 are proven live, 11 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 45 are proven live, 10 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -140,9 +140,9 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D1 | Improve relations | - | steer | offline | diplomacy_steer improve_relation | every send is CDiplomaticActionCommand (D-rows list it once, D3) |
 | D2 | Guarantee independence; revoke a guarantee | - | exact | live | diplomacy_act guarantee; revoke_guarantee (15 political power) | - |
 | D3 | Offer a non-aggression pact | `CDiplomaticActionCommand` | exact | live | diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact | - |
-| D4 | Offer military access | - | exact | static | as D3, COfferMilitaryAccessAction (offer_military_access) | - |
-| D5 | Request military access, docking rights or air base access | - | exact | static | diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI | - |
-| D6 | Invite into our faction | - | exact | static | as D3, COfferJoinFactionAction (offer_join_faction) | - |
+| D4 | Offer military access | - | exact | live | as D3, COfferMilitaryAccessAction (offer_military_access) | SWE's offer seen waiting with HAI (PSEND, 2027-01-01) |
+| D5 | Request military access, docking rights or air base access | - | exact | static | diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI | military access and air bases seen in force after an LLM country's request (PSEND, 2027-01-01); docking rights refused by the game's own check, so not offered |
+| D6 | Invite into our faction | - | exact | static | as D3, COfferJoinFactionAction (offer_join_faction) | SWE's two invitations were refused by the game's own check (PSEND, 2027-01-01); not offered |
 | D7 | Ask to join a faction | - | steer | offline | set_ai_directive ally | - |
 | D8 | Leave a faction | - | exact | live | diplomacy_act leave_faction | - |
 | D9 | Remove a member; dismantle the faction | - | exact | live | kick_from_faction, dismantle_faction | - |

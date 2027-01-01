@@ -489,6 +489,16 @@ def _desk(tmp_path, route, answers):
     return desk, asked
 
 
+def test_1028_the_desk_says_why_a_request_cannot_be_sent(tmp_path):
+    reply = {"answers": {}, "send": {"POL": ["offer_join_faction"]}, "why": "x"}
+    game = Game(tmp_path)
+    desk, asked = _desk(tmp_path, diplomacy(game, unproven=False), reply)
+    _orders(desk, asked, reply)
+    assert ("offer_join_faction cannot be sent: the two invitations tried in a running game were "
+            "refused by the game's own check") in asked[0]
+    assert game.posted == []
+
+
 def test_502_the_desk_offers_a_send_only_on_the_command_route(tmp_path):
     game = Game(tmp_path)
     reply = {"answers": {"POL": {"offer_military_access": "refuse"}},

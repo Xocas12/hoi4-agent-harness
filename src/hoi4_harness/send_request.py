@@ -115,8 +115,8 @@ class SendRoute(deskcmd._Route):
         return self.usable() and any(self._action_ok(k) for k in KINDS)
 
     def withheld(self, kind: str) -> dict[str, dict[str, str]]:
-        out = {k: "an LLM country sending this request has not been seen in a running game yet, "
-                  "so it is not sent" for k in KINDS if not self._action_ok(k)}
+        out = {k: cmdchannel.action_off(k, deskcmd.ACTION, layouts=self.layouts)
+               for k in KINDS if not self._action_ok(k)}
         return {"request": out} if out else {}
 
     def __call__(self, order: dict, rule: str | None = None):

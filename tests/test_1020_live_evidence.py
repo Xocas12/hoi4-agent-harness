@@ -81,6 +81,26 @@ def test_1028_only_requests_seen_live_are_sent_without_the_switch(tmp_path):
     assert set(withheld) == {k for k in send_request.KINDS if actions[k]["status"] != "confirmed"}
 
 
+def test_1028_what_is_not_sent_is_named_with_what_its_live_run_showed(tmp_path):
+    actions = COMMANDS[deskcmd.ACTION]["actions"]
+    for name in ("docking_rights", "offer_join_faction"):
+        assert actions[name]["status"] == "static"
+        assert "refused by the game's own check" in actions[name]["off"]
+    sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict)
+    assert sends.withheld(send_request.ORDER) == {"request": {
+        "docking_rights": actions["docking_rights"]["off"]}}
+    desk = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict)
+    assert desk.unsendable["offer_join_faction"] == actions["offer_join_faction"]["off"]
+    assert not set(desk.unsendable) & set(desk.sendable)
+
+
+def test_1028_an_action_of_its_own_status_is_confirmed_only_with_its_live_run_written_down():
+    for name, entry in COMMANDS[deskcmd.ACTION]["actions"].items():
+        if "order" not in entry and entry.get("status") == "confirmed":
+            assert "rig" in entry["evidence"].lower() and "Not yet" not in entry["evidence"], name
+            assert "off" not in entry, name
+
+
 def test_1020_the_domains_need_no_switch_and_old_words_still_parse():
     for domain in ("projects", "diplomacy", "research"):
         assert domain not in control_profile.UNPROVEN
