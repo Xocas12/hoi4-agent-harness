@@ -48,6 +48,26 @@ def show(text: str, tag: str, seat: str) -> dict:
             "automatic_responses": kept.group(0).split() if kept else None}
 
 
+def gate_save(user_dir: Path, pids: Path, given: Path | None = None) -> Path:
+    """The save the ironman gate reads (#1467): ``--gate-save`` when given, else the save the
+    launch started the game on (``continue_save`` in session.json beside the pid file), else
+    the autosave. Never the autosave first: after a late harness save it can be missing a
+    while, and the gate then refused every probe although the game runs on a text save."""
+    if given is not None:
+        return Path(given)
+    folder = Path(user_dir) / "save games"
+    try:
+        name = json.loads((Path(pids).parent / "session.json").read_text(encoding="utf-8")).get(
+            "continue_save")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    if isinstance(name, str) and name.strip():
+        start = folder / (name if name.lower().endswith(".hoi4") else name + ".hoi4")
+        if start.is_file():
+            return start
+    return folder / "autosave.hoi4"
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--pid", type=int, required=True)
@@ -59,6 +79,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--tag", required=True, help="the LLM's country")
     ap.add_argument("--seat", required=True, help="the person's country")
     ap.add_argument("--game-dir", type=Path, default=INSTALL)
+    ap.add_argument("--gate-save", type=Path, help="the save the game was started on (default: "
+                                                   "the launch's, from session.json)")
     ap.add_argument("what", choices=("show", "answer", "send", "likely"))
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args(argv)
@@ -66,7 +88,8 @@ def main(argv: list[str]) -> int:
     from hoi4_harness import deskcmd, prodcmd
 
     autosave = a.user_dir / "save games" / "autosave.hoi4"
-    channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=autosave, dll=a.dll.resolve())
+    channel = cmdchannel.connect(a.pid, pid_files=[a.pids], save=gate_save(a.user_dir, a.pids, a.gate_save),
+                                 dll=a.dll.resolve())
     tags = prodcmd.tag_indexes(a.game_dir, [])
     if a.what == "show":
         reader = deskcmd.EventRoute(a.tag, None, lambda: channel, autosave, lambda: tags)
