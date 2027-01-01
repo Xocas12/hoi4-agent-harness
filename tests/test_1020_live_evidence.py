@@ -92,7 +92,8 @@ def test_1028_what_is_not_sent_is_named_with_what_its_live_run_showed(tmp_path):
         assert "refused by the game's own check" in actions[name]["off"]
     sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict)
     assert sends.withheld(send_request.ORDER) == {"request": {
-        "docking_rights": actions["docking_rights"]["off"]}}
+        "docking_rights": actions["docking_rights"]["off"],
+        "join_faction": "it has not been sent in a running game yet"}}
     desk = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict)
     assert desk.unsendable["offer_join_faction"] == actions["offer_join_faction"]["off"]
     assert not set(desk.unsendable) & set(desk.sendable)

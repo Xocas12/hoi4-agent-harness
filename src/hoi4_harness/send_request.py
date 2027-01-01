@@ -29,6 +29,7 @@ KINDS: dict[str, str] = {
     "air_base_access": "you ask to base planes in their air bases",
     "offer_docking_rights": "you offer them your ports",
     "offer_air_base_access": "you offer them your air bases",
+    "join_faction": "you ask to join their faction, and its wars with it",
 }
 #: Countries whose route is in this process (cli._command_routes).
 ROUTED: set[str] = set()

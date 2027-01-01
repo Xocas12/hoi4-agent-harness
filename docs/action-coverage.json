@@ -719,14 +719,15 @@
   {
    "id": "D7",
    "action": "Ask to join a faction",
-   "grade": "steer",
-   "proof": "offline",
-   "route": "set_ai_directive ally",
-   "where": "modgen.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "as D5, CJoinFactionAction (send_request join_faction, #1496); set_ai_directive ally leans the AI",
+   "where": "send_request.py",
    "tests": [
-    "tests/test_349_routes.py"
+    "tests/test_1496_join_faction.py"
    ],
-   "key": "set_ai_directive"
+   "key": "send_request",
+   "note": "not sent in a running game yet"
   },
   {
    "id": "D8",
