@@ -941,7 +941,7 @@ def call_hold_ack(line: str) -> dict | None:
 #: The AI filter's operations (#1275) and how many handles one list message carries.
 AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS = 1, 2, 3, 4
 AF_PER_CHUNK, AF_MAX = 15, 512
-_AF_UNITS = {"array": 0, "one": 1}
+_AF_UNITS = {"array": 0, "one": 1, "country": 3}
 
 
 def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
@@ -1000,6 +1000,13 @@ def af_sender(country: int) -> int:
     """The list entry that holds the AI's answers to every request of the country with this tag
     index; a request's own handle in the same list lets that one through (#1294)."""
     return 0xFFFFFFFF | country << 32
+
+
+def af_own(country: int) -> int:
+    """The list entry that holds every AI command of a class the layout reads by country
+    (``units: country``) for the country with this tag index: the AI's deploys from its stock
+    (#1473). The country's own posts and the screen's pass."""
+    return 0xFFFFFFFD | country << 32
 
 
 def af_kind(kind: int) -> int:
