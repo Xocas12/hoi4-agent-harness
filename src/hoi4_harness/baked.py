@@ -2323,7 +2323,11 @@ def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player
     try:
         if save != kept:            # the kept copy could not be written: read a fresh one there
             _copy_atomic(save, kept)
-        os.utime(kept)              # this session's file for world.fits' session filter
+        # This session's file for world.fits' session filter. The time is given: the one the
+        # system stamps on its own is a coarse clock's, on Linux milliseconds behind
+        # time.time(), so older than a session begun just before (#1408).
+        now = time.time()
+        os.utime(kept, (now, now))
         root = kept.parent.parent
         try:
             from . import world_file_view as V
