@@ -145,7 +145,12 @@ class ModelSlots:
     ``folder``: the session's ``model-slots`` folder; ``slots``: how many turns may run at once.
     ``hold(role)`` is a context manager: a gated role takes a free slot (``slot-<i>.lock``, made
     with O_EXCL and naming its pid), waiting up to ``wait_s``; any other role runs at once. A slot
-    whose process is gone, or older than ``stale_s``, is taken over."""
+    whose process is gone, or older than ``stale_s``, is taken over.
+
+    The take-over reads, compares and unlinks, so two waiters can rarely both get in on one slot.
+    That is left as it is (#1193): a slot is a soft limit on how many model turns run at once, and
+    a second holder costs some speed, never a wrong or lost write. A turn that finds every slot
+    busy runs anyway after ``wait_s``."""
 
     def __init__(self, folder: Path, slots: int, *, wait_s: float = SLOT_WAIT_S,
                  stale_s: float = SLOT_STALE_S, log=None, alive=_pid_alive,

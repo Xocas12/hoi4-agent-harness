@@ -6,9 +6,8 @@ save of #1082. The game writes it as ``save games/autosave.hoi4``. When a person
 is their own autosave. Every post of ``CAutosave`` goes through :func:`guarded`
 (tests/test_1090_save_guard.py fails on one that does not), which with a person playing:
 
-* serialises the saves of every harness process of the game (a lock file in the saves folder,
-  never seen without its owner's pid: #1158; one left by a dead process, or older than
-  ``STALE_S``, is taken over, and only that one);
+* serialises the saves of every harness process of the game (a lock the operating system holds
+  on a file in the saves folder, which stays there: lockfile, #1193);
 * before the post, writes down the person's autosave (a copy, ``autosave.hoi4.llmb-held``, and a
   record, ``autosave.hoi4.llmb-held.json``, with its time and, once written, the stamp of ours);
   neither name ends in ``.hoi4``, so neither shows in the game's load list;
@@ -63,6 +62,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import lockfile
 from .shared_read import copy_shared, open_shared
 
 LOG = logging.getLogger(__name__)
@@ -71,7 +71,6 @@ KEEP_NAME = "llmb_fresh.hoi4"
 HELD_SUFFIX = ".llmb-held"
 LOCK_NAME = ".llmb_save.lock"
 WAIT_S = 90.0
-STALE_S = 180.0
 #: How long a watcher waits for a save slower than the caller (wall seconds).
 LATE_S = 900.0
 #: How long a caller that does not wait waits for another harness save's lock.
@@ -181,117 +180,20 @@ def _read_record(record: Path, sleep: Callable[[float], None]):
 
 
 def _unlink(path: Path) -> None:
-    """Remove ``path`` if it can be. The lock is tried again for up to a second: on Windows it
-    cannot be removed while another saver reads whose it is (``_judge``), and a lock left behind
-    with a live pid keeps every save out for STALE_S (#1463; with nobody playing, four processes
-    take this lock every few seconds, #1455)."""
-    for left in range(50 if path.name == LOCK_NAME else 1, 0, -1):
-        try:
-            path.unlink()
-            return
-        except FileNotFoundError:
-            return
-        except OSError:
-            if left > 1:
-                time.sleep(0.02)
+    """Remove ``path`` if it can be."""
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 # --- the lock between processes -------------------------------------------------------------------
 
-def _pid_alive(pid: int) -> bool:
-    from .clock import _pid_alive as alive
-
-    return alive(pid)
-
-
-def _create(lock: Path) -> bool:
-    """Make the lock with our pid already in it: written to a file of our own, then linked into
-    place, so no other saver can ever read it empty (#1158). False when a lock is there. Where
-    links are not supported, O_EXCL and a write; a reader then waits out an empty lock."""
-    mine = lock.with_name(f"{lock.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        mine.write_text(str(os.getpid()), encoding="utf-8")
-        try:
-            os.link(mine, lock)
-            return True
-        except FileExistsError:
-            return False
-        except OSError:
-            pass                                    # no hard links here (FAT, some shares)
-    finally:
-        _unlink(mine)
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        return False
-    try:
-        os.write(fd, str(os.getpid()).encode())
-    finally:
-        os.close(fd)
-    return True
-
-
-def _judge(lock: Path) -> tuple[int, int] | None:
-    """(pid, mtime_ns) of a lock left by a dead process or older than STALE_S; None for a lock to
-    wait for: a live owner, one being written (empty), or one that is gone (try again)."""
-    try:
-        st = lock.stat()
-        text = lock.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None                                 # gone meanwhile: the next try creates it
-    old = time.time() - st.st_mtime > STALE_S
-    try:
-        pid = int(text)
-    except ValueError:
-        pid = 0
-    if old or (pid > 0 and not _pid_alive(pid)):
-        return pid, st.st_mtime_ns
-    return None                                     # alive, or empty and young: being written
-
-
-def _take_over(lock: Path, judged: tuple[int, int]) -> None:
-    """Remove the stale lock that was judged, and only that one: moved aside under a name of our
-    own, then checked; a lock made meanwhile by a live saver is put back where it was."""
-    aside = lock.with_name(f"{lock.name}.{os.getpid()}.{threading.get_ident()}.stale")
-    try:
-        os.rename(lock, aside)
-    except OSError:
-        return                                      # gone or taken: the next try sees
-    try:
-        st = aside.stat()
-        text = aside.read_text(encoding="utf-8").strip()
-    except OSError:
-        return
-    try:
-        pid = int(text)
-    except ValueError:
-        pid = 0
-    if (pid, st.st_mtime_ns) != judged:
-        try:
-            os.link(aside, lock)                    # a live saver's lock: back where it was
-        except OSError:
-            # a third saver made a lock meanwhile; the one moved aside belongs to a live saver
-            # that will release by name: leave its file aside rather than delete a live lock
-            LOG.warning("save guard: a live lock was moved aside during a stale-lock takeover "
-                        "and another was made meanwhile (%s)", aside)
-            return
-    _unlink(aside)
-
-
-def _take(folder: Path, wait_s: float, clock, sleep) -> Path | None:
-    lock = folder / LOCK_NAME
-    end = clock() + wait_s
-    while True:
-        if _create(lock):
-            return lock
-        judged = _judge(lock)
-        if judged is not None:
-            _take_over(lock, judged)                # left by a dead process, or overdue
-            if _create(lock):
-                return lock
-        if clock() >= end:
-            return None
-        sleep(0.25)
+def _take(folder: Path, wait_s: float, clock, sleep) -> lockfile.Held | None:
+    """Hold the saves folder's lock; None when another saver kept it for ``wait_s``. The operating
+    system holds it (#1193): one holder however long its save takes, and let go when its process
+    ends however it ends, so nothing is judged stale or taken over. The file stays."""
+    return lockfile.acquire(folder / LOCK_NAME, wait_s, sleep=sleep, clock=clock)
 
 
 # --- the put-back ---------------------------------------------------------------------------------
@@ -454,7 +356,7 @@ def recover(autosave: Path, sleep: Callable[[float], None] = time.sleep,
     try:
         return _settle(autosave, sleep)
     finally:
-        _unlink(lock)
+        lock.release()
 
 
 # --- nobody playing: one save for every request it can serve (#1455) -------------------------------
@@ -724,7 +626,7 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
                 return Saved(ack, None, "the game did not take the save request")
             _note(record, mark, before, info, gap, sleep)
         finally:
-            _unlink(lock)
+            lock.release()
         if not wait:
             return Saved(ack, None)
         written = _lands(autosave, before, mark.wall, end - clock(), clock, sleep, mine=True)
@@ -768,7 +670,7 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
             _settle(autosave, sleep, redo=True)           # what an earlier save left first
         if copy.exists() or record.exists():
             # a copy that could not be settled is never written over by the next one
-            _unlink(lock)
+            lock.release()
             return Saved(None, None, f"a held copy of the person's autosave could not be settled "
                                      f"({copy}); no save was made")
         before = _stamp(autosave)
@@ -781,12 +683,12 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
     except BaseException:
         _unlink(copy)
         _unlink(record)
-        _unlink(lock)
+        lock.release()
         raise
     if not _ok(ack):
         _unlink(copy)
         _unlink(record)
-        _unlink(lock)
+        lock.release()
         return Saved(ack, None, "the game did not take the save request")
 
     def take_ours() -> Path:
@@ -801,12 +703,12 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         try:
             written = _written(autosave, before, wait_s, clock, sleep)
         except BaseException:
-            _unlink(lock)
+            lock.release()
             raise
         if not written:
             # slower than the wait: the lock is let go, the held copy and its record stay for the
             # next guarded save, the session's end or the next start to settle
-            _unlink(lock)
+            lock.release()
             LOG.warning("save guard: the save asked for was not written in %.0f s; the person's "
                         "autosave copy is held at %s until it is settled", wait_s, copy)
             late = threading.Thread(target=_late, args=(autosave, before, info["posted"]),
@@ -817,7 +719,7 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         try:
             return take_ours()
         finally:
-            _unlink(lock)
+            lock.release()
 
     if wait:
         return Saved(ack, finish())
