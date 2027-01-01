@@ -1011,7 +1011,7 @@ def cmd_baked(args: argparse.Namespace) -> int:
         # another campaign in the folder is never the AI's picture of the world (rehearsal 12-18).
         from . import world as W
 
-        W.begin_campaign(game_log)
+        W.begin_campaign(game_log, start_save=os.environ.get(W.START_SAVE_ENV))
     # The live lines, the own country and the save's world, built once: the plan's read of the
     # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
     from .world_file import TREE_ROOT, begin_tree

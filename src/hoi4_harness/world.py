@@ -2176,7 +2176,10 @@ class Campaign:
     before this game ran. ``log_path``: game.log, the truth for the date: ``loaded()`` is the game
     date the current game was loaded at (the first LLMB line of the last load in the log)."""
 
-    def __init__(self, log_path: Path | None, started: float | None = None):
+    def __init__(self, log_path: Path | None, started: float | None = None,
+                 start_save: str | None = None):
+        #: the save play-ai had the game load (#558), None when the person loads it by hand
+        self.start_save = Path(start_save).name if start_save else None
         self.log_path = Path(log_path) if log_path else None
         self.started = time.time() if started is None else float(started)
         self._offset = 0
@@ -2264,10 +2267,15 @@ RELOAD_SLACK_DAYS = 2
 CAMPAIGN: Campaign | None = None
 
 
-def begin_campaign(log_path: Path | None, started: float | None = None) -> Campaign:
+#: The environment variable play-ai names that save to its responders in (#558).
+START_SAVE_ENV = "HOI4_START_SAVE"
+
+
+def begin_campaign(log_path: Path | None, started: float | None = None,
+                   start_save: str | None = None) -> Campaign:
     """Mark the start of a play session: from now on a save must belong to it (save_fits)."""
     global CAMPAIGN
-    CAMPAIGN = Campaign(log_path, started)
+    CAMPAIGN = Campaign(log_path, started, start_save)
     return CAMPAIGN
 
 
@@ -2314,21 +2322,54 @@ def _head(path: Path) -> str | None:
         return None
 
 
+#: How many of the newest files are looked at whatever they are; older ones only as the save the
+#: game was loaded from.
+NEWEST_LOOKED_AT = 6
+#: (path, mtime) -> head: a folder holds many old saves, and they do not change.
+_OLD_HEADS: dict[tuple[str, float], str] = {}
+
+
+def _old_head(path: Path, mtime: float) -> str | None:
+    key = (str(path), mtime)
+    head = _OLD_HEADS.get(key)
+    if head is None:
+        head = _head(path)
+        if head is not None:
+            _OLD_HEADS[key] = head
+    return head
+
+
+def start_first(files: list, campaign: Campaign | None = None) -> list:
+    """``files`` (save_files) with the save play-ai loaded ahead of the others of its day (#558:
+    another campaign's save of the same date may be newer)."""
+    campaign = campaign if campaign is not None else CAMPAIGN
+    if campaign is None or not campaign.start_save or not campaign.start_slack():
+        return files
+    return sorted(files, key=lambda pm: pm[0].name != campaign.start_save)
+
+
 def newest_save(save_dir: Path, game_date: str | None, player: str | None = None,
                 campaign: Campaign | None = None) -> Path | None:
     """The newest text save that belongs to this moment of this campaign: written last, and
     fits() the game's date and the running session (``campaign``, by default CAMPAIGN), and
     (when known) the same player. A save written during the session always comes first; of the
     saves written before it that may be the one the game was loaded from, the one dated nearest
-    the load day (an exact-day save over one two days older, whatever was written last)."""
+    the load day (an exact-day save over one two days older, whatever was written last). The
+    save play-ai had the game load comes before them, and that save is looked for among every
+    file, not only the newest: live 01-01 it was the 48th newest of 71 (#558)."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
 
     campaign = campaign if campaign is not None else CAMPAIGN
-    start: tuple[int, Path] | None = None
-    for path, mtime in save_files(Path(save_dir))[:6]:
-        head = _head(path)
+    start: tuple[tuple[bool, int], Path] | None = None
+    looking = campaign is not None and campaign.loaded() is not None
+    named = campaign.start_save if looking and campaign.start_slack() else None
+    for number, (path, mtime) in enumerate(save_files(Path(save_dir))):
+        old = campaign is not None and mtime < campaign.started
+        if number >= NEWEST_LOOKED_AT and not (looking and old):
+            continue
+        head = _old_head(path, mtime) if old else _head(path)
         if head is None or not head.startswith("HOI4txt"):
             continue
         match = re.search(r'\bdate="?([\d.]+)', head)
@@ -2342,8 +2383,9 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
         if campaign is None or (mtime is not None and mtime >= campaign.started):
             return path
         gap = _days(saved, campaign.loaded()) or 0          # fits(): 0..RELOAD_SLACK_DAYS
-        if start is None or gap < start[0]:
-            start = (gap, path)
+        rank = (path.name != named, gap)
+        if start is None or rank < start[0]:
+            start = (rank, path)
     return start[1] if start is not None else None
 
 

@@ -1109,6 +1109,14 @@ class Session:
 
         (self.dir / LIVE_NAME).unlink(missing_ok=True)
         env["HOI4_CHAT"] = str(self.chat)
+        # #558: the responders are told which save the game loads, before the game rewrites
+        # its Continue
+        from .world import START_SAVE_ENV
+
+        env.pop(START_SAVE_ENV, None)
+        started_from = self.start_save_name()
+        if started_from:
+            env[START_SAVE_ENV] = started_from
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
         env["HOI4_USER_DIR"] = str(self.user_dir)
@@ -1331,6 +1339,20 @@ class Session:
                 f"--continue-save: no save {self.continue_save!r} in {self.user_dir / 'save games'}"
                 f" (newest there: {', '.join(p.stem for p in found[:8]) or 'none'})")
         return save
+
+    def start_save_name(self) -> str | None:
+        """The file --continue-save has the game load; None without the flag or when unknown."""
+        if self.continue_save is None:
+            return None
+        try:
+            if self.continue_save:
+                save = self.continue_target()
+                return save.name if save else None
+            data = json.loads((self.user_dir / CONTINUE_FILE).read_text(encoding="utf-8-sig"))
+            name = str(data["filename"])
+        except (OSError, ValueError, KeyError, TypeError, LaunchRefused):
+            return None
+        return name if name.endswith(".hoi4") else name + ".hoi4"
 
     def point_continue(self) -> None:
         """--continue-save NAME: the game's Continue is pointed at that save before the launch.
