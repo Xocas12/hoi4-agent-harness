@@ -244,7 +244,7 @@ def test_1275_the_route_holds_its_claimed_units_and_their_fleet_and_renews_the_l
                                                                          _h(TF, 599)]
 
 
-def test_1275_only_the_filtered_domains_are_held_and_off_by_default():
+def test_1275_only_the_filtered_domains_are_held_and_off_outside_the_commander_preset():
     chan = _Chan()
     r, _t = _route(chan, filtered=("navy",))
     _claim(r, "wing", 28)
@@ -256,7 +256,8 @@ def test_1275_only_the_filtered_domains_are_held_and_off_by_default():
     _claim(r, "task_force", 585)
     assert r.keep_filter() == "" and chan.sent == []
     from hoi4_harness import control_profile as CP
-    assert CP.parse(None).aifilter == frozenset()
+    # #1459: the commander preset holds both by itself (tests/test_1459_unit_filter.py)
+    assert CP.parse("standard").aifilter == frozenset()
     assert CP.parse("commander,aifilter=navy").aifilter == {"navy"}
     with pytest.raises(CP.ControlError, match="aifilter= takes air, navy"):
         CP.parse("commander,aifilter=focus")

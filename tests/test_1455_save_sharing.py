@@ -577,4 +577,7 @@ def test_1455_the_answer_an_order_gives_is_the_same_word_for_word_with_the_setti
     before, saves_before = answers(tmp_path / "before", "0")
     now, saves_now = answers(tmp_path / "now", None)
     assert now == before and len(now) == 5 and "already at air base 4" in now[1]
-    assert (saves_before, saves_now) == (9, 5)
+    # #1459: the fifth repeats the first, which the save read for it shows in force (the region
+    # order set the mission again): it is answered from that save, with no post and no read after
+    assert "already in force" in now[4]
+    assert (saves_before, saves_now) == (8, 4)

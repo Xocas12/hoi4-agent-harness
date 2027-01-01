@@ -597,6 +597,27 @@ def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | 
     return {"mission": t.mission, "engagement": t.engagement}.get(key) == want
 
 
+#: The claimed fields a save shows whole, so an order that repeats one can be answered from a
+#: save (#1459). A rebase is a transfer under way and a split or a hold has no value to compare.
+STANDS = ("mission", "region", "period", "has_region", "engagement")
+#: The unit lists a claim narrows to its own unit: left out when two orders are compared.
+_UNIT_LISTS = ("wing_type", "wing_id", "tf_type", "tf_id")
+
+
+def _setting(values: dict) -> dict:
+    return {k: v for k, v in values.items() if not (k in _UNIT_LISTS and isinstance(v, list))}
+
+
+def in_force(w: World, plan: Plan, ident: int) -> bool:
+    """Whether the save shows all of ``plan``'s setting on unit ``ident``, not only the field its
+    claim watches: a fleet's area set to one region is in force when that is its whole area."""
+    if shows(w, plan.kind, ident, plan.check) is not True:
+        return False
+    if plan.command == "CNavalMissionSetRegionsCommand":
+        return list(w.task_forces[ident].regions) == list(plan.values.get("region") or [])
+    return True
+
+
 # --- standing orders ----------------------------------------------------------------------------
 
 @dataclass
@@ -735,8 +756,23 @@ class Standing:
             self._resolve_splits(w)
             return sorted(k[1] for k in self.claims if k[2] == "held" and k[1] not in had)
 
-    def review(self, w: World) -> list[Claim]:
-        """The claims to post again now (their undo counted); drops the ones that do not hold."""
+    def repeats(self, plan: Plan) -> bool:
+        """Whether ``plan`` is, for every unit it names, the standing order that unit already
+        has: the same command, the same watched field and value, the same setting."""
+        if plan.check is None or not plan.kind or not plan.ids or plan.check[0] not in STANDS:
+            return False
+        with self.lock:
+            for ident in plan.ids:
+                c = self.claims.get((plan.kind, ident, plan.check[0]))
+                if c is None or c.command != plan.command or c.check != plan.check \
+                        or _setting(c.values) != _setting(plan.values):
+                    return False
+        return True
+
+    def review(self, w: World, forgive: bool = False) -> list[Claim]:
+        """The claims to post again now (their undo counted); drops the ones that do not hold.
+        ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
+        AI's meanwhile, so what the AI changed is given again at once and not counted."""
         due: list[Claim] = []
         with self.lock:
             self._resolve_splits(w)
@@ -757,6 +793,11 @@ class Standing:
                 if c.held is None and c.posted_hour is not None and w.hour is not None \
                         and w.hour - c.posted_hour < 24:
                     continue                    # not shown yet: the command may still be in flight
+                if forgive:
+                    c.held, c.posted_hour = False, w.hour
+                    c.by = "the game's AI while you were offline"
+                    due.append(c)
+                    continue
                 cycle = CYCLE_HOURS[c.kind]
                 if c.posted_hour is not None and w.hour is not None \
                         and w.hour - c.posted_hour < cycle:
@@ -778,9 +819,12 @@ class Standing:
 
     def text(self) -> list[str]:
         with self.lock:
-            return [f"{c.what}: " + ("holding" if c.held else "not shown yet" if c.held is None
-                                     else f"undone by {c.by or 'the game'} {c.undone} time(s), "
-                                     "posted again")
+            # #1459: an undo is said with what it means for the LLM: the order was posted again
+            # and stands, and a third of the orders of one full game repeated such an order
+            return [f"{c.what}: " + (
+                "holding" if c.held else "not shown yet" if c.held is None
+                else f"undone by {c.by or 'the game'}" + (f" {c.undone} time(s)" if c.undone else "")
+                + ", posted again; it stands, so giving it again yourself changes nothing")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:
@@ -821,8 +865,10 @@ def _carried(name: str, args: dict) -> list[str]:
              "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
              "wing back it is given again, at most once per AI planning cycle, and after "
-             f"{MAX_UNDONE} undos you are told it does not hold. Refused with the reason when the "
-             "screen would not offer it.",
+             f"{MAX_UNDONE} undos you are told it does not hold. You are told each time the AI "
+             "changes one back. An order that stands need not be given again: a repeat of one "
+             "that a save shows in force is answered and not sent. Refused with the reason when "
+             "the screen would not offer it.",
              {"type": "object", "properties": {
                  "action": {"type": "string", "enum": list(WING_ACTIONS)},
                  "wings": {"type": "array", "items": {"type": "integer"}},

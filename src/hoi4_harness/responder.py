@@ -1119,6 +1119,7 @@ class Responder:
         """Hold the game while offline, when the harness may pause it (its own hold, kept as
         long as the outage should last: the plan hold's watchdog would let it go in 15 min);
         let it go when the LLM answers again. A person can unpause it all the same."""
+        self._units_to_ai(state, row)
         base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
         if state == "offline" and base is not None and self._llm_hold is None \
                 and not llm_status.unpaused(self.llm_health.folder):
@@ -1138,6 +1139,23 @@ class Responder:
                 hold.end()
             except Exception as exc:  # noqa: BLE001
                 self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    def _units_to_ai(self, state: str, row: dict) -> None:
+        """#1459: while the LLM is offline nobody orders its wings and fleets, so the filter
+        gives them back to the game's AI (the next list holds none, sent now); they are its own
+        again when it answers. Whether the game is held meanwhile changes nothing here."""
+        from . import airnavy_cmd
+
+        tell = getattr(airnavy_cmd.BOOKS.get(self.tag.upper()), "llm", None)
+        if tell is None:
+            return
+        try:
+            said = tell(str(row.get("kind") or "offline") if state == "offline" else "")
+            if said:
+                self._log(f"responder {self.tag}: {said}")
+                self.ai_filter_tick()
+        except Exception as exc:  # noqa: BLE001 - the lease gives them back within 180 s anyway
+            self._log(f"responder {self.tag}: units to the game's AI: {type(exc).__name__}: {exc}")
 
     #: Seconds between two looks at the clock while this country's offline hold stands.
     LLM_HOLD_LOOK_S = 15.0
@@ -2053,6 +2071,10 @@ class Responder:
             try:
                 for line in airnavy_cmd.keep(self.tag):
                     self._log(f"responder {self.tag}: standing orders: {line}")
+                # #1459: what the game's AI undid, and what was done, goes to the LLM in plain
+                # words (its next prompt), not only into the view it may not open
+                for line in getattr(route, "take_news", list)():
+                    self.plan_news.append(f"standing orders: {line}")
             except Exception as exc:  # noqa: BLE001 - the pass must never kill its thread
                 self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
 

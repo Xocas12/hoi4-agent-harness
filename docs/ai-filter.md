@@ -6,7 +6,20 @@ on its own clock, and in the P1b rig run (#1235) it overwrote an LLM order to ta
 a module: it runs inside the minister's hourly and daily update, beside the land AI. So the command
 DLL filters per unit instead.
 
-Off by default. It is static (read from hoi4.exe 1.20.2.1, not run) until the rig run below passes.
+On in the `commander` preset (the default) for air and navy, each while its level is `command`
+(#1459); `aifilter=off` turns it off, and every other preset leaves it off unless it is named. In
+the full game of 2027-01-01 (four LLM countries, filter off) the standing pass found 796 of the
+LLMs' wing and fleet settings undone by the game's AI, and a third of their orders repeated one
+they had already given.
+
+Seen live once, in rig run P10R4 (2027-01-01, one LLM country, orders from
+`scripts/navy_live_check.py`, not from a playing LLM): with the filter on, all four ordered values
+held for 10 game days; after the release the AI's own orders to those units showed in later saves;
+the DLL's last list ack said `held=6|blocked=41` and error.log had 44 of the AI's "invalid
+command" lines; the harness stopping gave the checks back (`released`). The arm with the filter
+off could not be held as a control: three of its four day-0 values no longer showed at the first
+read. A play-ai game with several LLM countries at war has not been seen with it on; that is
+#1459's live clause. `ai_filter` in `cmd_layouts.json` still says `static`.
 
 ## How it works
 
@@ -44,24 +57,44 @@ last message arrives, renewed every 60 s, with a 180 s lease. So:
 - `release` (fleet_order, wing_order) drops the unit at the next tick;
 - a unit gone from the country (sunk, captured, transferred) leaves the claims at the next standing
   pass (`Standing.review`), and the list with it;
+- while the LLM is offline (its backend does not answer: usage limit, network, a stopped
+  session) no unit is held: the list is sent empty at once and the standing pass stands down, so
+  the game's AI runs the fleets and wings. When the LLM answers again the list holds them again,
+  and the next pass gives again what the AI changed meanwhile, without counting it an undo (#1459);
 - the harness stopping (the responder's close) releases every unit at once; a harness that dies, or
   a person who stops it, leaves no unit held for more than 180 s;
+- the DLL takes 512 handles a country. A longer list holds the first 512 and the log says how many
+  units stay with the game's AI (before #1459 the whole list was refused and nothing was held);
 - a game restarted under the harness has a new DLL, which refuses the list until it has the classes
   again; the route sends them again by itself.
 
 The LLM sees `held_from_ai` in the `air_navy_command` view: the units it holds, and that the AI no
 longer sets their missions, regions, repair, engagement or home base, rebases, merges or splits
-them.
+them. Holding a unit is therefore taking over its repair and its base as well: the AI will not
+send a held task force to repair or a held wing to a better field.
 
-## Turning it on
+Only what the LLM ordered is held. A wing or task force it never named, and every unit of the
+domains it does not command, stays with the game's AI.
 
-`--control commander,navy=command,aifilter=navy` (or `aifilter=air`, both by naming each), or
-`"aifilter": ["navy"]` in the control file. It does nothing for a domain whose orders do not post
-(#1239's gate): with nothing claimed, nothing is held.
+## Turning it on and off
+
+The `commander` preset holds air and navy by itself, each while its level is `command`
+(`commander,navy=steer` holds the wings only). To turn it off: `--control commander,aifilter=off`
+(`none`, `no`, `false` and `0` say the same), or `"aifilter": false` (or `"off"`, or `[]`) in the
+control file. To hold one domain only: `aifilter=navy`. In another preset it is off until named:
+`--control standard,navy=command,aifilter=navy`. A control file without the key, or with `null`,
+leaves the preset's own; a spec laid over a control file keeps the file's choice unless the spec
+names `aifilter` itself. The session's `control.json` carries the list, so a resumed session keeps
+it (#1466: before that fix the resolver dropped it, and no play-ai session could turn the filter
+on at all).
+
+It does nothing for a domain whose orders do not post (#1239's gate): with nothing claimed,
+nothing is held.
 
 ## Rig run (the operator)
 
-After the template launch, on the rig only, single-player, the harness as for P10N (#1235):
+These steps were run once as P10R4 (above). They stay as the way to see it again on a new game
+build. After the template launch, on the rig only, single-player, the harness as for P10N (#1235):
 
 1. Start GER with `--control commander,navy=command,air=command,aifilter=navy,aifilter=air`
    and the command DLL. In the start log, find `the game's AI may not order the air and navy units`.
