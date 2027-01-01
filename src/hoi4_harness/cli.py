@@ -1490,6 +1490,7 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     quit_file = Path(run_dir) / QUIT_FILE
     quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
     try:
+        responder.start_leases()                  # #1458: the DLL's leases do not wait for a tick
         while True:
             try:
                 responder.tick()
@@ -1836,8 +1837,9 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
             return Path(live_save)
         if user is None:
             return None
-        saves = sorted((Path(user) / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
-        return saves[-1] if saves else None
+        from .fresh_save import newest_save
+
+        return newest_save(Path(user) / "save games")   # never the file being written (#1467)
 
     gate = None
     tag = getattr(args, "tag", None)
@@ -2082,7 +2084,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             + ("" if unproven["events"] else "; its layout is not confirmed, so nothing is posted "
                "until it is, or until --command-route names events-unproven") + ")")
     if "diplomacy" in built:
-        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, delivery.deliver, link.channel, indexes,
+        # the mod's own route, as Delivery.deliver hands a rule's send back to this one (#1474)
+        routes["diplomacy"] = deskcmd.DiplomacyRoute(tag, getattr(delivery, "deliver_mod", delivery.deliver),
+                                                     link.channel, indexes,
                                                      unproven=unproven["diplomacy"], log=say)
         say("decisions: diplomacy goes through the command route as well as the mod (a send is "
             "posted as the diplomacy screen's command"
@@ -2095,6 +2099,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
 
             sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
                                            unproven=unproven["diplomacy"], log=say)
+            routes["diplomacy"].waits = sends.waits
+            command_routes[deskcmd.STEER_ORDER] = routes["diplomacy"].carry
             if sends.offers(send_request.ORDER):
                 command_routes[send_request.ORDER] = sends
                 send_request.ROUTED.add(tag.upper())
@@ -2257,12 +2263,13 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             airnavy_cmd.BOOKS[tag.upper()] = route
             live_routes.carry_by_command(deskcmd.AIRNAVY_ORDERS)
             if filtered:
-                # #1275: the DLL keeps the game's AI off the fleets and wings the LLM ordered
-                # (aifilter=<domain>; static until the rig run of docs/ai-filter.md)
+                # #1275: the DLL keeps the game's AI off the fleets and wings the LLM ordered.
+                # #1459: on by itself in the commander preset; aifilter=off turns it off
                 deskcmd.AI_FILTERS[tag.upper()] = route
                 say(f"decisions: the game's AI may not order the {' and '.join(filtered)} units the "
-                    "LLM ordered (the command DLL's AI filter, aifilter=); they go back to it on "
-                    "release, when the harness stops, and by themselves within "
+                    "LLM ordered (the command DLL's AI filter; aifilter=off turns it off); they "
+                    "go back to it on release, while the LLM is offline, when the harness stops, "
+                    "and by themselves within "
                     f"{route.FILTER_LEASE_S} s if it dies")
             closed = [k for k in domains if not unproven[k]]
             say(f"decisions: {' and '.join(domains)} orders (wing_order, fleet_order) go through the "

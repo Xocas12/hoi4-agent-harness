@@ -89,11 +89,14 @@ The old flags still work and are folded in:
 `tests/test_641_control_profile.py` pins that the desk settings and route words a profile gives
 are what the old flags gave.
 
-## The AI filter (#1275)
+## The AI filter (#1275, #1459)
 
 `aifilter=navy` and `aifilter=air` (`"aifilter": ["navy"]` in the control file) keep the game's AI
-off the fleets and wings the LLM ordered, through the command DLL. Off by default; see
-[ai-filter.md](ai-filter.md).
+off the fleets and wings the LLM ordered, through the command DLL. The `commander` preset has it
+on for both, each while its level is `command`; `aifilter=off` (`"aifilter": false` in the control
+file) turns it off, and the other presets leave it off unless it is named. Units the LLM has not
+ordered stay with the game's AI, and the ordered ones go back to it on `release`, while the LLM is
+offline and when the harness stops. See [ai-filter.md](ai-filter.md).
 
 ## Pausing: one setting (#854)
 

@@ -296,6 +296,12 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def _name(one: Waiting) -> str:
         return one.name or f"a request of kind {one.asked.kind:#x}"
 
+    def unanswered(self) -> str:
+        """The requests the LLM was told of and has not answered, in a few words each."""
+        with self._lock:
+            return "; ".join(f"{w.country}'s {self._name(w)}, id {w.asked.id}"
+                             for w in self.waiting.values() if w.told and not w.posted)
+
     # --- the watch (the responder's tick) ---------------------------------------------------------
 
     def watch(self, today: str = "") -> list[News]:
@@ -535,7 +541,10 @@ class HeldRequestRoute(_Filter, RequestRoute):
             date = fresh_save.file_date(path)
             if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
                 return ""
-            text = path.read_text(encoding="utf-8", errors="replace")
+            from .shared_read import read_shared
+
+            # shared: never in the way of the game removing or renaming it (#1467)
+            text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
         except OSError:
             return ""
         return text if text.startswith("HOI4txt") and whole(text) else ""

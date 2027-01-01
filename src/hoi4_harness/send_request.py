@@ -107,6 +107,11 @@ class SendRoute(deskcmd._Route):
         super().__init__(tag, lambda order, rule=None: None, channel, indexes, **kw)
         self.autosave, self.save_wait_s = Path(autosave), save_wait_s
 
+    def waits(self, country: str, request: str) -> str | None:
+        """Why ``request`` cannot go to ``country`` yet, from a save asked for now; NotNow without
+        one. For deskcmd.DiplomacyRoute's sends as well (#1474)."""
+        return blocked(self._save(self._ready()), self.tag, country, request)
+
     def _action_ok(self, request: str) -> bool:
         status = cmdchannel.action_status(request, deskcmd.ACTION, layouts=self.layouts)
         return status == "confirmed" or (self.unproven and status == "static")
@@ -137,7 +142,7 @@ class SendRoute(deskcmd._Route):
         try:
             channel = self._ready()
             me, them = self._index(self.tag), self._index(country)
-            why = blocked(self._save(channel), self.tag, country, request)
+            why = self.waits(country, request)
             if why:
                 return done(False, f"not sent: {why}", guard=True)
             ack = self._post(channel, deskcmd.ACTION, action=request, actor=me, target=them)

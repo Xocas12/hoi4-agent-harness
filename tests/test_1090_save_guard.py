@@ -55,7 +55,7 @@ def test_1090_with_a_person_the_autosave_is_put_back_byte_for_byte_with_its_time
 def test_1090_a_genuine_autosave_written_meanwhile_is_never_replaced_by_the_older_copy(
         tmp_path, monkeypatch):
     auto = _person_save(tmp_path)
-    real_copy = G.shutil.copyfile
+    real_copy = G.copy_shared
 
     def copy_then_the_game_autosaves(src, dst):
         real_copy(src, dst)
@@ -63,7 +63,7 @@ def test_1090_a_genuine_autosave_written_meanwhile_is_never_replaced_by_the_olde
             # between taking our copy and putting the person's back, the game writes its own
             Path(src).write_bytes(b"HOI4txt\nthe game's own newer autosave, longer\n")
 
-    monkeypatch.setattr(G.shutil, "copyfile", copy_then_the_game_autosaves)
+    monkeypatch.setattr(G, "copy_shared", copy_then_the_game_autosaves)
     saved = G.guarded(_game(auto), autosave=auto, person=True, **_fast())
     assert saved.path.read_bytes() == b"HOI4txt\nthe harness's save\n"
     assert auto.read_bytes() == b"HOI4txt\nthe game's own newer autosave, longer\n"
@@ -135,16 +135,18 @@ def test_1090_a_crash_between_post_and_put_back_is_recovered_only_when_provably_
     assert not copy.exists() and not record.exists()
 
     # ours not yet recorded (crashed before the save was seen whole), and the autosave has changed:
-    # not provably ours, so the file is left alone and the person's copy is kept, loadable
+    # not provably ours, so it is not written over but moved aside, and the person's autosave is
+    # back in place (#1467: never left aside)
     person = b"HOI4txt\nthe person's own autosave\n"
     copy.write_bytes(person)
     record.write_text(json.dumps({"had": True, "mtime_ns": OLD_NS, "before": [OLD_NS, len(person)],
                                   "posted": 0, "ours": None}), encoding="utf-8")
     auto.write_bytes(b"HOI4txt\nperhaps the game's own\n")
     G.configure(auto, person=True)
-    assert auto.read_bytes() == b"HOI4txt\nperhaps the game's own\n"
-    (aside,) = auto.parent.glob("autosave_before_harness_*.hoi4")
-    assert aside.read_bytes() == person and aside.stat().st_mtime_ns == OLD_NS
+    assert auto.read_bytes() == person and auto.stat().st_mtime_ns == OLD_NS
+    (aside,) = auto.parent.glob("autosave_after_harness_*.hoi4")
+    assert aside.read_bytes() == b"HOI4txt\nperhaps the game's own\n"
+    assert not list(auto.parent.glob("autosave_before_harness_*"))
     assert not copy.exists() and not record.exists()
 
 

@@ -3081,10 +3081,10 @@
         }
       ],
       "effect": "moves the listed task forces to a province",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): refused by the task force's own reach check (\"none of the navies were able to move to the target\"), after the fleet's home had been moved. P10R4 (#1235, save R10_S4c_1941): posted at 1941.2.3.4 for task force 585 to province 2382; no save between 1941.2.3.4 and 1941.2.6.1 was kept, and the task force was patrolling the same regions (at 2431 at 1941.2.3.11, 2382 at 1941.2.6.1 with path [2431]), so the move is not told apart from the patrol. Stays static."
+      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): refused by the task force's own reach check (\"none of the navies were able to move to the target\"), after the fleet's home had been moved. P10R4 (#1235, save R10_S4c_1941): posted at 1941.2.3.4 for task force 585 to province 2382; no save between 1941.2.3.4 and 1941.2.6.1 was kept, and the task force was patrolling the same regions (at 2431 at 1941.2.3.11, 2382 at 1941.2.6.1 with path [2431]), so the move is not told apart from the patrol. P11 (#1460): the target the check chose, 408, is land (Visby, a Swedish port) and was refused. P11b (#1460, save P11_HOLDS_1941 from R10_S4c_1941, tree 460f51d2): posted at 1941.2.9.11 for task force 585 to sea province 2107 (own region 206), taken by the game; TF 585 at 2230 with path ending [2282] at 1941.2.9.11 -> at 2230 with path ending [2107] at 1941.2.9.18 (MOVE_DAY1). Not seen live: the arrival, and a move in a sea war with the AI filter on."
     },
     "CMergeNaviesCommand": {
       "class": "CMergeNaviesCommand",

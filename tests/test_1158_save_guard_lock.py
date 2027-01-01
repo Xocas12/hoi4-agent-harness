@@ -157,7 +157,7 @@ def test_1158_the_record_is_never_written_in_place(tmp_path, monkeypatch):
     assert record + ".tmp" in targets and record not in targets   # whole, by replace
 
 
-def test_1158_a_half_written_record_is_held_unknown_and_the_copy_is_kept(tmp_path):
+def test_1158_a_half_written_record_is_held_unknown_and_the_copy_goes_back(tmp_path):
     auto = _person(tmp_path)
     copy, record = G._held(auto)
     copy.write_bytes(auto.read_bytes())
@@ -165,10 +165,11 @@ def test_1158_a_half_written_record_is_held_unknown_and_the_copy_is_kept(tmp_pat
     record.write_text('{"had": tr', encoding="utf-8")                  # cut off mid-write
     assert G._read_record(record, lambda s: None) is G.UNREADABLE
     out = G._settle(auto, lambda s: None)
-    assert out.startswith("kept aside as autosave_before_harness_")
-    kept = [p for p in auto.parent.iterdir() if p.name.startswith("autosave_before_harness_")]
-    assert [p.read_bytes() for p in kept] == [b"HOI4txt\nthe person's own autosave\n"]
-    assert auto.read_bytes() == b"HOI4txt\nsomeone's save\n"          # never put back blind
+    # #1467: the person's copy goes back; the unknown save is not written over but moved aside
+    assert out.startswith("put back; the autosave found is kept as autosave_after_harness_")
+    kept = [p for p in auto.parent.iterdir() if p.name.startswith("autosave_after_harness_")]
+    assert [p.read_bytes() for p in kept] == [b"HOI4txt\nsomeone's save\n"]
+    assert auto.read_bytes() == b"HOI4txt\nthe person's own autosave\n"
 
 
 def test_1158_a_copy_that_cannot_be_settled_is_never_written_over(tmp_path, monkeypatch):
@@ -176,7 +177,7 @@ def test_1158_a_copy_that_cannot_be_settled_is_never_written_over(tmp_path, monk
     copy, record = G._held(auto)
     copy.write_bytes(b"HOI4txt\nthe person's older autosave\n")
     record.write_text("not json", encoding="utf-8")
-    monkeypatch.setattr(G, "_keep_aside", lambda *a: "kept at the copy")     # cannot move it
+    monkeypatch.setattr(G, "_put_back", lambda *a: "kept at the copy")     # cannot move it
     posted = []
     saved = G.guarded(lambda: posted.append(1) or True, autosave=auto, person=True, wait_s=5,
                       sleep=lambda s: None)
