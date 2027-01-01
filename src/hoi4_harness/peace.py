@@ -980,7 +980,7 @@ def overview(index, facts: SaveFacts, me: str, own: bool, viewer: str = "",
     if foes:
         out["your_side"] = {
             "countries": sorted(side),
-            "war_score_vs_your_enemies": dict(sorted(totals.items(), key=lambda kv: -kv[1])),
+            "war_score_vs_your_enemies": dict(sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))),
             "your_share": round(totals.get(me, 0) / whole, 3) if whole else None,
             "note": ("the save's war score tallies (equipment, provinces, casualties, ...) against "
                      "your enemies; a conference hands out score by war participation, which "
