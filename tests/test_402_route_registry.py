@@ -56,7 +56,7 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     expected["steer_doctrine"] = ["Live", "steer_patch.want"]
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
-                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request",
+                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request", "send_request",
                                "set_research", "set_raid_risk", "set_raid_auto_launch")})
     # #1020: carried only by the command DLL's project route, never by a mailbox op
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in projectcmd.ORDERS})

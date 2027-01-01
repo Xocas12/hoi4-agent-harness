@@ -12,6 +12,18 @@ popup's command (#1294), is read from hoi4.exe 1.20.2.1 and tested offline: noth
 into a game. Both post only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without
 them the chat is told not to promise anything about a person's request.
 
+## Requests the LLM's country sends
+
+`set_ai_directive ask_military_access` and its like lean the game's AI towards asking; in a live
+game five countries had it for 18 game days and none asked (#1401). `send_request`
+(`send_request.py`) sends military access, docking rights, air base access, and offers of ports or
+air bases, by the command the diplomacy screen posts. It is refused while the same request waits
+for an answer, within a day of the last request to that country, and by the game's own check. Each
+kind is offered without `unproven=diplomacy` only once its own layout is confirmed; none is yet:
+military access and docking rights posted by the rig were seen in a save, an offer of ports sent
+by ITA as its yes to a request was too, air base access was refused by the game, and an offer of
+air bases has not been posted.
+
 ## What the LLM can do: `answer_request`
 
 1. The person sends a request. The game's AI walks the country's requests once a game hour; the DLL

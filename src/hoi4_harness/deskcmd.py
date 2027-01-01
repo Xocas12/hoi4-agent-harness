@@ -644,6 +644,9 @@ class RequestRoute(_Route):
             self._clear(channel, request)
             return "your country's automatic answer is off; the game's AI answers"
         offer = person_requests.COUNTER.get(request) if answer == "accept" else None
+        if offer and not self.unproven and cmdchannel.action_status(
+                offer, ACTION, layouts=self.layouts) != "confirmed":
+            offer = None                            # its layout may not be posted: the automatic yes
         if offer:
             self._clear(channel, request)           # a standing no would contradict the yes
             self._carry(channel, ACTION, action=offer, actor=self._index(self.tag), target=them)

@@ -52,6 +52,7 @@ PLUGINS: tuple[str, ...] = (
     "projects_raids",
     "diplo_live",
     "person_requests",     # answer_request: a person's requests, by the DLL (#1028, #1042)
+    "send_request",        # a request sent by the diplomacy screen's command (#1401)
     "world_file_view",
     "surface_probe",
     "surface_page",
