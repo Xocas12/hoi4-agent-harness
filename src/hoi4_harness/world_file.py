@@ -2233,6 +2233,12 @@ class WorldFile:
         self._page_job = None
         self._page_wake = threading.Event()
         self._page_thread: threading.Thread | None = None
+        #: (the save a round renders from, the pages it rendered): a newer job of the same save
+        #: goes on with the pages not rendered yet, so log passes never starve the last pages
+        self._page_round: tuple = (None, set())
+        #: (save date, wall seconds, pages, slowest page, its seconds) of the last full round:
+        #: the responder logs it (the run's pass line on page age, #1492)
+        self.last_pages: tuple | None = None
         #: (page, seconds) of the page worker's renders, newest last (what a run reports)
         self.page_times: list[tuple[str, float]] = []
         self.me, self.player = me.upper(), player.upper()
@@ -2778,7 +2784,11 @@ class WorldFile:
         rendered while the observer moved to another save is dropped, never published: no page
         mixes two saves."""
         ctx, base, pictured = job
-        done: set[str] = set()
+        with self._lock:
+            if self._page_round[0] != pictured or not self._page_order(self._page_round[1]):
+                self._page_round = (pictured, set())
+            done = self._page_round[1]
+        began, times = time.time(), []
         while not self._stop.is_set():
             order = self._page_order(done)
             if not order:
@@ -2801,10 +2811,14 @@ class WorldFile:
                 if path in self._page_want:
                     self._page_want.remove(path)
             done.add(path)
+            times.append((path, round(took, 2)))
             self.page_times = (self.page_times + [(path, round(took, 2))])[-400:]
         with self._lock:
             if self._page_job is job and self._last is not None:
                 self._write_index()
+        if times:
+            slow = max(times, key=lambda t: t[1])
+            self.last_pages = (ctx.save_date, round(time.time() - began, 1), len(times), *slow)
         return True
 
     def _publish_page(self, path: str, secs: list[Section]) -> None:

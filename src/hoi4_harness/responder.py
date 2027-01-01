@@ -4999,6 +4999,12 @@ class Responder:
                       + (f"(save of {save}) " if save else "") +
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)"
                       + _build_parts(last, getattr(self, "_tree_count", None)))
+        pages = getattr(tree, "last_pages", None)
+        if pages is not None and pages != getattr(self, "_tree_pages_said", None):
+            self._tree_pages_said = pages
+            self._log(f"responder {self.tag}: world tree: pages from the save of {pages[0] or '?'} "
+                      f"rendered in {pages[1]:.1f} s ({pages[2]} pages; slowest {pages[3]} "
+                      f"{pages[4]:.1f} s)")
         watch = getattr(self.sight, "watch", None) if self.sight is not None else None
         done = getattr(watch, "last_pass", None)
         if done is not None and done != getattr(self, "_watch_pass_said", None):
