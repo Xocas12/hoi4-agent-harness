@@ -57,7 +57,7 @@ from __future__ import annotations
 
 import re
 
-from . import hooks, raid_plan
+from . import hooks, nuclear, raid_plan
 from . import savescan as S
 from .baked_effects import _marker
 from .domain_glue import Alert, detector, save_date, save_text_of
@@ -1330,6 +1330,23 @@ def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
                                     "count in this save")
         out[kind] = row
     return out
+
+
+@detector
+def note_bombs(prev_ctx, ctx) -> list:
+    """#1449: file the newest save's thermonuclear stock for the drop line (nuclear.text): the
+    game's line counts fission bombs only. Raises no alert."""
+    new = save_text_of(ctx) if ctx is not None else ""
+    if not new or (prev_ctx is not None and save_text_of(prev_ctx) == new):
+        return []
+    me = str(ctx.tag).upper()
+    scan = S.SaveScan(new)
+    count = raid_plan.bomb_counts(scan, me).get("thermonuclear_bomb")
+    pending = any(r.tag == me and r.phase != "ENDED" and "thermonuclear" in r.type
+                  for r in raid_plan.raids_of(scan))
+    nuclear.note_stock(me, None if count is None
+                       else nuclear.Stock(save_date(new), count, pending))
+    return []
 
 
 @detector
