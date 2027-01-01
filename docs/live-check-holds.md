@@ -64,3 +64,32 @@ It ran to its end on the P10R4 END save, with a peak of 380 MB.
   campaign, a war at sea and a unit the AI badly wants back are not covered.
 - The new wing is held only once a save shows it, so a merge in the first game hour after the
   split would escape the hold. The check records it if that happens.
+
+## P11 result and P11b: the move again
+
+P11 passed both holds. The move failed:
+
+- The check picked province 408 because region 206 (Lower Baltic Sea) lists it. But 408 is land: it is Visby, Sweden's port on Gotland (definition.csv: `408;...;land;true;plains`; `history/states/124-Gotland.txt`: owner SWE, naval_base 1). The game refused it ("none of the navies were able to move to the target").
+- The cause is the target, not range. TF 585 was at 2230, a sea province in the same region, a few map pixels away.
+- The planner now refuses a move to land without a naval base, to a foreign port or to a lake, before posting anything.
+- The rig picks only provinces whose definition.csv kind is `sea`.
+
+P10R3's refusal (target 2789, Cape Approach, with the fleet's home at 6389 some 1,190 map pixels away) is not explained by the saves:
+
+- The game's check (vtable slot 0x88 of the task force, 0xdd2c50 -> 0xdd80d0) refuses a retreating fleet. It then runs a route search (0x13f86f0) from where the fleet is. I did not read whether that search limits range.
+- A straight-line range model fitted to 321 region reach flags in one save agrees on only 77% of them, so the harness does not guess region reach for regions outside a fleet's mission area.
+
+P11b runs on the same start save (`P11_HOLDS_1941.hoi4`) or in any rig launch where GER is run by the game's AI with the command DLL and no LLM commands GER's navy:
+
+    python scripts/navy_live_check.py --plan move --pid <pid> --pids <run>/pids.json ^
+        --dll <dll> --user-dir C:/dev/hoi4-rehearse/user --out C:/dev/hoi4-rehearse/livechecks/P11b
+
+About 5 minutes after load: one game day. The three targets are picked at run time from the save in front of it. The planner must take each one. They are tried in turn until the game's check takes one, and a refused move posts nothing. On the P11 start save (1941.2.9.11) the dry run picked:
+
+| Choice | Province | Why |
+| --- | --- | --- |
+| 1 | 2107 (sea, region 206) | the nearest sea province in TF 585's own region, off its path |
+| 2 | 2382 (sea, region 207) | the nearest in a mission region in reach of its home base (the target P10R4's move took) |
+| 3 | 321 | its fleet's home port, at load |
+
+The pass: within one game day a save (kept as `MOVE_DAY1.hoi4`) shows TF 585's path ending at the target taken, or TF 585 there.

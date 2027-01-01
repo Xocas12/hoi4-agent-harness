@@ -304,6 +304,30 @@ def _ports(text: str, w: World, me: str) -> None:
         w.friends |= set(found.members) if found else set()
 
 
+def _move_target(w: World, prov: int, index) -> None:
+    """A fleet is moved to a sea province or to a port it may use, as the map lets a player
+    (#1460 P11: 408, picked as "sea" because region 206 lists it, is the Swedish port of Visby
+    on Gotland, and the game refused it). Unknown kinds (no map files) are left to the game."""
+    kind = an.province_kinds(index).get(prov)
+    if kind in (None, "sea"):
+        return
+    if kind != "land":
+        raise Refused(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
+    held = port_holder(w, prov, index) if w.naval_bases else "?"
+    if not held:
+        raise Refused(f"province {prov} is land with no naval base: a fleet moves to a sea "
+                      "province or a port you may use")
+    if held != "?" and w.friends and held not in w.friends:
+        raise Refused(f"the naval base at province {prov} is held by {held}, not by you or your "
+                      "faction: a fleet moves to a sea province or a port you may use")
+
+
+def ports_you_may_use(w: World, index) -> list[int]:
+    """The naval base provinces held by you or your faction in the last save, as the map shows
+    a player the ports a fleet can sail into."""
+    return sorted(p for p in w.naval_bases if port_holder(w, p, index) in w.friends)
+
+
 def port_holder(w: World, province: int, index) -> str:
     """Who holds the naval base at ``province``: '' when there is none there."""
     from . import raid_plan
@@ -521,6 +545,7 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
             raise Refused("move needs province, a sea or port province id")
+        _move_target(w, int(prov), index)
         # #1235: the next save is read for it (a route that ends there, or there already); a
         # move is a voyage, not a standing state, so it is not posted again (Standing.claim)
         return Plan("CNavalMissionMoveCommand",
@@ -891,12 +916,16 @@ def command_view(ctx, ident: str | None) -> dict:
     out["choose"] = ("wing_order: a wing id, then a mission its planes can fly (can_fly), a region "
                      "(land missions over land, naval ones over sea; a wing flies only within its "
                      "base's range, which the game checks), or a base you may use. fleet_order: a "
-                     "task force id, then a mission and its sea regions, or a province")
+                     "task force id, then a mission and its sea regions, or a province to move "
+                     "to: a sea province or a port you may use (ports_you_may_use), reachable by "
+                     "sea; the game refuses a move it finds no route for and does not say why")
     out["wings"] = [f"wing {x.id} {x.name!r}: {x.planes} {an.PLANES.get(x.kind, x.kind)}, base "
                     f"{x.base} (state {w.bases.get(x.base, {}).get('state')}), "
                     f"{_missions(x.mission)} over {region(x.region)}, can_fly "
                     f"{an.air_mission(x.allowed) if x.allowed else '?'}"
                     for x in w.wings.values()][:80]
+    out["ports_you_may_use"] = [f"province {p} (naval base {w.naval_bases.get(p)})"
+                                for p in ports_you_may_use(w, ctx.index)][:60]
     out["air_bases_you_may_use"] = [
         f"base {b} state {w.bases.get(b, {}).get('state')} capacity "
         f"{w.bases.get(b, {}).get('capacity')} wings here "

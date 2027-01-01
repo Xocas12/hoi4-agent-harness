@@ -1596,15 +1596,18 @@ class AirNavyRoute(_Filter, _Route):
 
     @staticmethod
     def _why_refused(plan, world) -> str:
-        """What the game's refusal of a move most likely means (#1235 P10R3: after its fleet's
-        home base moved, the task force's own check said none of the navies could reach the
-        target): a task force sails only within its range of its fleet's home base."""
+        """What the game's refusal of a move can mean. Its check (the task force's own move
+        test, a route search from where it is) gives one message for every cause, so the LLM is
+        told the causes, not one guessed: #1460 P11 was a foreign port, P10R3 a province some
+        8,000 km from the fleet's home base, which is not proven to be the cause."""
         if plan.command != "CNavalMissionMoveCommand" or not plan.ids:
             return ""
         t = world.task_forces.get(plan.ids[0])
         home = f" (province {t.home})" if t is not None and t.home else ""
-        return ("; a task force sails only within its range of its fleet's home base"
-                f"{home}: pick a province nearer it, or base the fleet nearer the target first")
+        return ("; the game found no route for it there: a fleet moves to a sea province or a "
+                "port you may use (ports_you_may_use in the view), by sea from where it is, and "
+                f"may be kept within its range of its fleet's home base{home}; the game does not "
+                "say which. Try a nearer sea province")
 
     def _after(self, channel, plan) -> str:
         """What the next save shows of the claimed field."""

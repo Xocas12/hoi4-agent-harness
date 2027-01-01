@@ -102,7 +102,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--game-dir", type=Path, default=nlc.INSTALL)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--takes", action="store_true", help="every wait met: build the later steps")
-    ap.add_argument("--plan", choices=("retest", "holds"), default="retest")
+    ap.add_argument("--plan", choices=("retest", "holds", "move"), default="retest")
     a = ap.parse_args(argv)
     out = a.out or Path(tempfile.mkdtemp(prefix="p10r-dry-"))
     return run(a.save, a.game_dir, out, takes=a.takes, plan=a.plan)

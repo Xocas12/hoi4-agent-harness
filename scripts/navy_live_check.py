@@ -716,16 +716,58 @@ HOLD_DAYS = 5
 SPLIT_WING, CANCEL_WING, CANCEL_TO, MOVE_TF = 40, 6, 199, 585
 
 
-def near_sea(t, where, prov_region, sea):
-    """The sea province nearest task force ``t`` that is not where it is or on its path: a route
-    that ends there is ours, not the one it already has."""
+def near_sea(t, where, prov_region, sea, kinds=None, regions=None):
+    """The SEA province (definition.csv) nearest task force ``t`` that is not where it is or on
+    its path: a route that ends there is ours, not the one it already has. ``regions``: only in
+    those strategic regions. #1460 P11: a province of a sea region is not always sea (region 206
+    lists 408, Visby, a Swedish port), and the game refused it."""
     here = (where or {}).get(t.location)
     if here is None:
         return None
     skip = {t.location, *t.path}
     spots = [(((x - here[0]) ** 2 + (y - here[1]) ** 2), p) for p, (x, y) in
-             (where or {}).items() if p not in skip and prov_region.get(p) in sea]
+             (where or {}).items() if p not in skip and prov_region.get(p) in sea
+             and (kinds is None or kinds.get(p) == "sea")
+             and (regions is None or prov_region.get(p) in regions)]
     return min(spots)[1] if spots else None
+
+
+def move_choices(w, t, index, where) -> list[tuple[str, int]]:
+    """Three targets for a move, each one the planner takes (its own check), best first: the
+    nearest sea province in the task force's own region; the nearest in a mission region the
+    save shows in reach of its home base; its fleet's home port (a port it may use)."""
+    from hoi4_harness import air_navy as an
+
+    prov_region, _names, sea = an.region_map(index)
+    kinds = an.province_kinds(index)
+    here = prov_region.get(t.location)
+    reach = {r for r in t.regions if r not in t.out_of_reach and r != here}
+    picks = [("own region", near_sea(t, where, prov_region, sea, kinds, {here})),
+             ("mission region in reach", near_sea(t, where, prov_region, sea, kinds, reach)
+              if reach else None),
+             ("home port", t.home if t.home and t.home != t.location else None)]
+    out = []
+    for label, prov in picks:
+        if prov is None or prov in [p for _l, p in out]:
+            continue
+        try:
+            anc.plan_fleet({"action": "move", "task_forces": [t.id], "province": prov}, w, index)
+        except anc.Refused:
+            continue
+        out.append((label, prov))
+    return out
+
+
+def move_in_turn(s: Session, tf_id: int, choices: list[tuple[str, int]]) -> tuple[bool, str, int]:
+    """Post the move to each choice in turn until the game's own check takes one. A refused
+    move posts nothing, so the check is asked with no effect on the game (#1460)."""
+    said = []
+    for label, prov in choices:
+        ok, text = s.order("fleet_order", action="move", task_forces=[tf_id], province=prov)
+        said.append(f"{label} {prov}: {text}")
+        if ok:
+            return True, " / ".join(said), prov
+    return False, " / ".join(said) or "SETUP: no target the planner takes", 0
 
 
 def holds(s: Session, index=None, where=None) -> None:
@@ -746,10 +788,11 @@ def holds(s: Session, index=None, where=None) -> None:
     prov_region, _names, sea = an.region_map(index)
     route = s._order                                             # noqa: SLF001 - the route
     t = w.task_forces.get(MOVE_TF)
-    target = near_sea(t, where, prov_region, sea) if t is not None else None
+    choices = move_choices(w, t, index, where) if t is not None else []
+    target = choices[0][1] if choices else None
     x, c = w.wings.get(SPLIT_WING), w.wings.get(CANCEL_WING)
     s.trial("choices", lambda: (True, json.dumps({
-        "move": [MOVE_TF, target, t and t.location, t and list(t.path), t and t.mission],
+        "move": [MOVE_TF, choices, t and t.location, t and list(t.path), t and t.mission],
         "split": [SPLIT_WING, x and x.base, x and x.planes],
         "cancel": [CANCEL_WING, c and c.base, CANCEL_TO, c and c.transferring]})))
     timeline: list[dict] = []
@@ -772,11 +815,11 @@ def holds(s: Session, index=None, where=None) -> None:
     said: dict[str, str] = {}
 
     def day0():
-        if t is None or target is None:
-            said["move"] = f"SETUP: task force {MOVE_TF} is gone or no sea province is near it"
+        nonlocal target
+        if t is None or not choices:
+            said["move"] = f"SETUP: task force {MOVE_TF} is gone or no target the planner takes"
         else:
-            ok, text = s.order("fleet_order", action="move", task_forces=[MOVE_TF],
-                               province=target)
+            ok, text, target = move_in_turn(s, MOVE_TF, choices)
             said["move"] = ("" if ok else "NOT POSTED: ") + text
         if x is None or x.planes < 2:
             said["split"] = f"SETUP: wing {SPLIT_WING} is gone or has under 2 planes"
@@ -842,7 +885,35 @@ def holds(s: Session, index=None, where=None) -> None:
         s.filt(False)
 
 
-PLANS = {"vanilla": vanilla, "retest": retest, "holds": holds}
+def move_only(s: Session, index=None, where=None) -> None:
+    """P11b (#1460): the move alone, about five minutes on the P11 start save: up to three
+    targets the planner takes, tried in turn until the game's check takes one, then one game
+    day for the save to show the route (or the task force there). Expected values:
+    docs/live-check-holds.md."""
+    w = s.world()
+    t = w.task_forces.get(MOVE_TF)
+    choices = move_choices(w, t, index, where) if t is not None else []
+    s.trial("choices", lambda: (True, json.dumps({"move": [MOVE_TF, choices, t and t.location,
+                                                           t and list(t.path), t and t.home]})))
+    taken: dict = {}
+
+    def run():
+        if t is None or not choices:
+            return False, f"SETUP: task force {MOVE_TF} is gone or no target the planner takes"
+        ok, text, prov = move_in_turn(s, MOVE_TF, choices)
+        if not ok:
+            return False, "NOT POSTED: " + text
+        taken["prov"] = prov
+        shown = s.wait(1, lambda: tf(s, MOVE_TF) is not None and (
+            tf(s, MOVE_TF).location == prov or (tf(s, MOVE_TF).path or (None,))[-1] == prov))
+        s.keep("MOVE_DAY1")
+        x = tf(s, MOVE_TF)
+        return shown, (f"{text} | at {s.date}: location {x and x.location}, path ends "
+                       f"{x and list(x.path[-1:])}" + ("" if shown else " | THE SAVE DOES NOT SHOW IT"))
+    s.step("move", run)
+
+
+PLANS = {"vanilla": vanilla, "retest": retest, "holds": holds, "move": move_only}
 
 
 def run(s: Session, plan) -> int:
@@ -917,7 +988,7 @@ def main(argv: list[str]) -> int:
                       tick=tick, filt=filt)
     plan = PLANS[a.plan]
     where = positions(a.game_dir)
-    return run(session, (lambda s: plan(s, index, where)) if a.plan in ("retest", "holds")
+    return run(session, (lambda s: plan(s, index, where)) if a.plan in ("retest", "holds", "move")
                else plan)
 
 

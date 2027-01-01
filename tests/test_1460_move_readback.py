@@ -63,9 +63,10 @@ def test_1460_after_a_move_the_route_says_what_the_next_save_shows(monkeypatch):
     assert said == "the next save shows no route to province 2382 yet for 1 of 1"
 
 
-def test_1460_a_refused_move_names_the_home_base_range():
+def test_1460_a_refused_move_lists_the_causes_and_does_not_guess_one():
     said = deskcmd.AirNavyRoute._why_refused(plan(), world())               # noqa: SLF001
-    assert "within its range of its fleet's home base (province 6389)" in said
+    assert "a sea province or a port you may use" in said and "does not say which" in said
+    assert "its range of its fleet's home base (province 6389)" in said
     other = anc.Plan("CNavalMissionSetTypeCommand", {}, "x", "task_force", (585,))
     assert deskcmd.AirNavyRoute._why_refused(other, world()) == ""           # noqa: SLF001
 
@@ -77,3 +78,61 @@ def test_1460_the_rig_has_the_holds_plan_with_capped_waits():
     import navy_live_check as nlc
 
     assert nlc.PLANS["holds"] is nlc.holds and nlc.HOLD_DAYS == 5
+
+
+KINDS = {2282: "sea", 2230: "sea", 408: "land", 241: "land", 2500: "land", 9000: "lake"}
+
+
+def ports_world() -> anc.World:
+    w = world()
+    w.naval_bases = {408: 1, 241: 10}
+    w.states = {124: ("SWE", ""), 1: ("GER", "")}
+    w.friends = {"GER"}
+    return w
+
+
+def _map(monkeypatch):
+    from hoi4_harness import air_navy as an
+    from hoi4_harness import raid_plan
+
+    monkeypatch.setattr(an, "province_kinds", lambda index: KINDS)
+    monkeypatch.setattr(raid_plan, "province_state", lambda index: {408: 124, 241: 1})
+
+
+def move_to(prov, w):
+    return anc.plan_fleet({"action": "move", "task_forces": [585], "province": prov}, w, INDEX)
+
+
+def test_1460_a_move_to_a_foreign_port_is_refused_before_posting(monkeypatch):
+    """P11: 408 is Visby, the Swedish port on Gotland, listed in sea region 206."""
+    _map(monkeypatch)
+    import pytest
+
+    with pytest.raises(anc.Refused, match="held by SWE"):
+        move_to(408, ports_world())
+    with pytest.raises(anc.Refused, match="land with no naval base"):
+        move_to(2500, ports_world())
+    with pytest.raises(anc.Refused, match="is a lake"):
+        move_to(9000, ports_world())
+    assert move_to(2282, ports_world()).values["province"] == 2282
+    assert move_to(241, ports_world()).values["province"] == 241          # its own port
+
+
+def test_1460_the_view_lists_the_ports_you_may_use(monkeypatch):
+    _map(monkeypatch)
+    assert anc.ports_you_may_use(ports_world(), INDEX) == [241]
+
+
+def test_1460_the_rig_picks_sea_provinces_not_land_listed_in_a_sea_region():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import navy_live_check as nlc
+
+    t = world(path=(2282,), location=2230).task_forces[585]
+    where = {2230: (3086.0, 1693.0), 408: (3099.0, 1685.0), 2282: (3071.0, 1649.0),
+             2256: (3060.0, 1700.0)}
+    region = {2230: 206, 408: 206, 2282: 206, 2256: 206}
+    assert nlc.near_sea(t, where, region, {206}) == 408                  # P11's pick
+    kinds = {2230: "sea", 408: "land", 2282: "sea", 2256: "sea"}
+    assert nlc.near_sea(t, where, region, {206}, kinds) == 2256
