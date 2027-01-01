@@ -175,9 +175,11 @@ def test_the_first_build_is_the_baseline_and_an_idle_refresh_writes_nothing(game
     world, first = build(game)
     assert first.changes == 0
     assert "first look: nothing to compare with yet" in read(game, "INDEX.md")
+    settled = world.refresh()          # the first look's front alerts leave INDEX once (#1429)
+    assert settled.changes == 0
     stamp = (game["out"] / "you/now.md").stat().st_mtime_ns
     again = world.refresh()
-    assert (again.written, again.generation, again.changes) == (0, first.generation, 0)
+    assert (again.written, again.generation, again.changes) == (0, settled.generation, 0)
     assert (game["out"] / "you/now.md").stat().st_mtime_ns == stamp
 
 
