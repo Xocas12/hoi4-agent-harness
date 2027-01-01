@@ -19,9 +19,9 @@ and the country's own bombs.
 
     LLMB|v5|evt|tag=<dropper>|other=<controller>|owner=<owner>|kind=36|state=<id>|detail=<name>|left=<n>
 
-(#1449 appends ``|nk=<1|2>``.) ``nk`` (#1449) is 2 for a thermonuclear bomb (the state has fallout_thermonuclear and no
-fallout_atomic, which a thermonuclear raid removes), 1 otherwise; a line without it is read as
-before. ``left`` is num_of_nukes, which counts fission bombs only, after either kind; no trigger
+#1449 appends ``|nk=<1|2>``: 2 for a thermonuclear bomb (the state has fallout_thermonuclear
+and no fallout_atomic, which a thermonuclear raid removes), 1 otherwise; a line without it is
+read as before. ``left`` is num_of_nukes, which counts fission bombs only, after either kind; no trigger
 counts thermonuclear bombs, so their stock is the save's (view=nukes).
 
 It extends the older ``evt|tag=<dropper>|kind=36|detail=nuke`` line (still read: a drop with
