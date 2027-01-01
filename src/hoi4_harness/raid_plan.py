@@ -228,6 +228,10 @@ BOMB_UNIT = 1000.0
 #: If that check passes, the PR that lifts the thermonuclear refusal deletes this switch too, so
 #: no release carries it.
 INFERRED_THERMO_ENV = "HOI4_RIG_INFERRED_THERMO"
+#: #1402: rig-only. Set to 1 to let plan_raid offer a nuclear strike from a rocket site (RIG_QUEUE
+#: E5), which has not been seen in a running game. Never set in a player's game. The PR that
+#: lifts that refusal after the check deletes this switch too.
+MISSILE_STRIKE_ENV = "HOI4_RIG_MISSILE_STRIKE"
 log = logging.getLogger(__name__)
 
 
@@ -874,7 +878,9 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
     cost = float(d["command_power"]) if _isnum(d.get("command_power")) else 0.0
     if cost and w.command_power + 1e-6 < cost:
         raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
-    if d.get("nukes") and "air_base" not in (d.get("starts") or ()):
+    rig_missile = (os.environ.get(MISSILE_STRIKE_ENV) == "1"
+                   and "rocket_site" in (d.get("starts") or ()))
+    if d.get("nukes") and "air_base" not in (d.get("starts") or ()) and not rig_missile:
         # #1332: only the bomber's strike from an air base has been seen live (NB2, raid 550);
         # a missile from a rocket site or a submarine has not (RIG_QUEUE E5), so it stays off
         raise Refused(f"{rtype} is not offered yet: a nuclear strike from "
