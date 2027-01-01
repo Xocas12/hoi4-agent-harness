@@ -2343,9 +2343,10 @@ def start_first(files: list, campaign: Campaign | None = None) -> list:
     """``files`` (save_files) with the save play-ai loaded ahead of the others of its day (#558:
     another campaign's save of the same date may be newer)."""
     campaign = campaign if campaign is not None else CAMPAIGN
-    if campaign is None or not campaign.start_save or not campaign.start_slack():
+    named = getattr(campaign, "start_save", None)
+    if not named or not campaign.start_slack():
         return files
-    return sorted(files, key=lambda pm: pm[0].name != campaign.start_save)
+    return sorted(files, key=lambda pm: pm[0].name != named)
 
 
 def newest_save(save_dir: Path, game_date: str | None, player: str | None = None,
@@ -2364,7 +2365,7 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
     campaign = campaign if campaign is not None else CAMPAIGN
     start: tuple[tuple[bool, int], Path] | None = None
     looking = campaign is not None and campaign.loaded() is not None
-    named = campaign.start_save if looking and campaign.start_slack() else None
+    named = getattr(campaign, "start_save", None) if looking and campaign.start_slack() else None
     for number, (path, mtime) in enumerate(save_files(Path(save_dir))):
         old = campaign is not None and mtime < campaign.started
         if number >= NEWEST_LOOKED_AT and not (looking and old):
