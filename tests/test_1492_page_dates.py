@@ -7,7 +7,6 @@ A page built on a log pass 35 game days after its save said "as of" today with t
 from __future__ import annotations
 
 import re
-
 from types import SimpleNamespace
 
 from hoi4_harness import world_file as WF
