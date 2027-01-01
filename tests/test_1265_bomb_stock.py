@@ -34,7 +34,8 @@ def _ctx(text):
 
 def test_1265_the_amount_holds_whole_bombs_and_progress():
     scan = S.SaveScan(BEFORE)
-    assert raid_plan.bomb_counts(scan, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": None}
+    # #1448: the second block (amount 0) is the thermonuclear count
+    assert raid_plan.bomb_counts(scan, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": 0}
     assert raid_plan.bomb_progress(scan, "USA")["nuclear_bomb"] == pytest.approx(18.78664)
     assert projects_raids.bomb_stock(BEFORE, "USA")["nuclear_bomb"] == 1
 
