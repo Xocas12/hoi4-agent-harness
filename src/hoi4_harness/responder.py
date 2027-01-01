@@ -298,6 +298,8 @@ _RELATION_KINDS = frozenset({"1", "2", "21", "23", "24", "25"})
 
 #: How a plan job's reason starts when it is news from the game (fast_wake, tick).
 GAME_NEWS = "something happened in the game: "
+#: What a planning turn is told of its line to the person that was held back (#1479).
+HELD_LINE = "the person did not get what you wrote to them: "
 #: The environment variable play-ai's ``--plan-gather`` sets for its responders.
 GATHER_ENV = "HOI4_PLAN_GATHER_S"
 #: The gather under a paced hold (``--clock-hold urgent``) when nothing sets one (#647 d).
@@ -2188,6 +2190,45 @@ class Responder:
         self._lease_thread = threading.Thread(target=run, daemon=True, name=f"leases-{self.tag}")
         self._lease_thread.start()
         return self
+
+    def launch_sends(self):
+        """The requests of the launch plan's rules (launch_sends.py, #1474), or None when no
+        command route of this game sends requests."""
+        from . import deskcmd
+        from .launch_sends import LaunchSends
+
+        routes = getattr(getattr(self, "delivery", None), "command_routes", None) or {}
+        if deskcmd.STEER_ORDER not in routes:
+            return None
+        sends = self.__dict__.get("_launch_sends")
+        if sends is None:
+            sends = self._launch_sends = LaunchSends(
+                self.tag, self.delivery.deliver, lambda: list(self.plan.get("rules") or []))
+        return sends
+
+    def launch_sends_tick(self, lines=()) -> threading.Thread | None:
+        """Take the launch rules that ``lines`` say have fired, and send what is due, on a side
+        thread: each waits for an ack, and some for a save."""
+        sends, last = self.launch_sends(), self.__dict__.get("_launch_sends_thread")
+        if sends is not None:
+            sends.see(lines)
+        if last is not None and last.is_alive():
+            return last
+        if sends is None or not sends.due():
+            return None
+
+        def run() -> None:
+            try:
+                for said in sends.tick():
+                    self._log(f"responder {self.tag}: {said}")
+                    self._late_news.append(said)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"launch-sends-{self.tag}")
+        self._launch_sends_thread = thread
+        thread.start()
+        return thread
 
     def request_tick(self) -> threading.Thread | None:
         """#1294, #1329: take in the requests held for this country, on a side thread (an answer
@@ -4280,10 +4321,29 @@ class Responder:
 
     # --- the plan job --------------------------------------------------------------------------
 
+    def _tell_held(self, texts: list[str], job: Job) -> None:
+        """Tell the LLM at once that its lines to the person were held back, and what still waits for
+        its answer (#1479): it may have asked them something, and nobody will answer. When the turn
+        was itself about a held line, the next turn that comes is told instead: no chain of turns."""
+        from . import deskcmd
+
+        quoted = "; ".join(f'"{" ".join(t.split())[:300]}"' for t in texts)
+        reason = (f"{HELD_LINE}{quoted}. No answer will come: do not wait for one. If you asked them "
+                  "something, decide it yourself now, within what you were told before")
+        route = deskcmd.REQUEST_HOLDS.get(self.tag.upper())
+        if waits := (route.unanswered() if route is not None else ""):
+            reason += f". Requests that wait for your answer (answer_request): {waits}"
+        if any(str(r).startswith(HELD_LINE) for r in job.reasons):
+            self._held_lines = reason
+        else:
+            self.queue_plan(reason)
+
     def queue_plan(self, reason: str, reply_to=(), alerts=(), reviews=()) -> None:
         with self._job_lock:
             if self._job is None:
                 self._job = Job()
+            if held := self.__dict__.pop("_held_lines", ""):
+                self._job.reasons.insert(0, held)
             known = {r.get("id") for r in self._job.reviews}
             self._job.reviews += [r for r in reviews if r.get("id") not in known]
             if reason not in self._job.reasons:
@@ -4603,7 +4663,7 @@ class Responder:
         llms = getattr(self.policy, "llm_tags", None)
         since = [m for m in self.chat.log.messages()
                  if m.id > shown_id and asked_by_person(m, self.tag, llms)] if asked else []
-        kept = []
+        kept, held = [], []
         for item in messages:
             if isinstance(item, dict) and _norm(str(item.get("to") or "")) == "person" and (
                     not asked or since):
@@ -4611,8 +4671,12 @@ class Responder:
                        else "the person did not ask for this planning turn")
                 self._log(f"responder {self.tag}: plan job line to the person held back ({why}): "
                           f"{str(item.get('text') or '')[:160]}")
+                if not asked:       # else their new line starts a turn of its own
+                    held.append(str(item.get("text") or ""))
                 continue
             kept.append(item)
+        if held:
+            self._tell_held(held, job)
         return kept
 
     def _apply_partial(self, job: Job, staged: _Staged, result: TurnResult) -> None:
@@ -5412,6 +5476,10 @@ class Responder:
             self.ai_filter_tick()
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
             self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
+        try:
+            self.launch_sends_tick(lines)
+        except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
+            self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
         try:
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests

@@ -475,6 +475,35 @@ class DiplomacyRoute(_Route):
     needed = (ACTION,)
     #: the :class:`RequestRoute` beside it (#1028): the desk ticks and resets it through this one
     requests = None
+    #: ``(target, action) -> why``: a request of that kind still waits for their answer, or one went
+    #: to them within the day (send_request.SendRoute.waits); '' or None when it may go
+    waits = None
+
+    def carry(self, order: dict, rule: str | None = None):
+        """A plan rule's or a chat turn's order (baked.Delivery.command_routes, #1474): a send is
+        posted as the desk's is, after the look at what still waits, because a rule repeats. One
+        that cannot be posted only leans the country's AI, and the reply says so."""
+        from .baked import Delivered
+
+        args = order.get("arguments") or {}
+        target, action = str(args.get("target") or "").upper(), str(args.get("action") or "")
+        if args.get("answer") != "send":
+            return self.mod(order, rule)
+        if action not in self.sendable:
+            got = self.mod(order, rule)
+            if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
+                return got
+            return replace(got, text=f"{got.text}; nothing was sent to {target}: your country's AI "
+                                     "is leaned towards it and decides whether and when")
+        try:
+            why = self.waits(target, action) if self.waits is not None else None
+        except NotNow:
+            why = None                      # no save to look at: the game's own check still stands
+        if why:
+            self._log(f"diplomacy {self.tag}: {action} to {target} not sent: {why}")
+            return Delivered("live", False, guard=True,
+                             text=f"{STEER_ORDER} {action} to {target}: not sent: {why}")
+        return self(order, rule)
 
     def retry(self) -> list[str]:
         return self.requests.retry() if self.requests is not None else []
@@ -500,8 +529,8 @@ class DiplomacyRoute(_Route):
         return {a: cmdchannel.action_off(a, ACTION, layouts=self.layouts)
                 for a in cmdchannel.actions(ACTION, layouts=self.layouts) if a not in self.sendable}
 
-    def __call__(self, order: dict):
-        got = self.mod(order)
+    def __call__(self, order: dict, rule: str | None = None):
+        got = self.mod(order) if rule is None else self.mod(order, rule)
         args = order.get("arguments") or {}
         if order.get("name") != STEER_ORDER:
             return got
@@ -1626,7 +1655,7 @@ class AirNavyRoute(_Filter, _Route):
         if not ack.posted:
             return Delivered("live", False, guard=True,
                              text=f"{name} {plan.what} refused by the game's own check"
-                                  f"{cmdchannel.said(ack)}")
+                                  f"{cmdchannel.said(ack)}{self._why_refused(plan, world)}")
         steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:
@@ -1643,6 +1672,21 @@ class AirNavyRoute(_Filter, _Route):
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
                                             f"own command{steered}; {after}")
+
+    @staticmethod
+    def _why_refused(plan, world) -> str:
+        """What the game's refusal of a move can mean. Its check (the task force's own move
+        test, a route search from where it is) gives one message for every cause, so the LLM is
+        told the causes, not one guessed: #1460 P11 was a foreign port, P10R3 a province some
+        8,000 km from the fleet's home base, which is not proven to be the cause."""
+        if plan.command != "CNavalMissionMoveCommand" or not plan.ids:
+            return ""
+        t = world.task_forces.get(plan.ids[0])
+        home = f" (province {t.home})" if t is not None and t.home else ""
+        return ("; the game found no route for it there: a fleet moves to a sea province or a "
+                "port you may use (ports_you_may_use in the view), by sea from where it is, and "
+                f"may be kept within its range of its fleet's home base{home}; the game does not "
+                "say which. Try a nearer sea province")
 
     def _after(self, channel, plan) -> str:
         """What the next save shows of the claimed field."""
@@ -1683,6 +1727,9 @@ class AirNavyRoute(_Filter, _Route):
             return "the next save shows it" + far
         if plan.check[0] == "base":
             return "the next save shows the transfer under way, not arrived yet"
+        if plan.check[0] == "moving_to":
+            return (f"the next save shows no route to province {plan.check[1]} yet for "
+                    f"{sum(1 for g in got if not g)} of {len(got)}")
         return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
                 f"{len(got)} (it may take effect within the hour)")
 

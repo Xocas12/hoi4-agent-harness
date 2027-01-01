@@ -90,6 +90,18 @@ def read_regions(playset) -> dict[int, Region]:
     return out
 
 
+def province_kinds(playset) -> dict[int, str]:
+    """Province -> ``land``, ``sea`` or ``lake`` (definition.csv); empty when it cannot be read.
+    A sea region's province list can hold land: region 206 (Lower Baltic Sea) lists 408, the
+    Swedish port of Visby on Gotland (#1460)."""
+    from .mapdata import resolve_file
+
+    definitions = resolve_file(playset, "map/definition.csv")
+    if definitions is None:
+        return {}
+    return gencache.of_file("province_kinds", definitions, lambda: _kinds(definitions))
+
+
 def name_regions(regions: dict[int, Region], names) -> None:
     found = names({r.name_key for r in regions.values() if r.name_key})
     for r in regions.values():
