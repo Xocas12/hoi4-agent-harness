@@ -533,19 +533,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
     def _newer_save(self, since: str, today: str) -> str:
         """The text of this game's newest save, when it is later than ``since``; else ''."""
         from . import fresh_save
-        from .prodcmd import whole
 
-        path = fresh_save.newest_save(self.autosave.parent)
-        try:
-            if path is None or path.stat().st_mtime < self._born:
-                return ""
-            date = fresh_save.file_date(path)
-            if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
-                return ""
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
-        return text if text.startswith("HOI4txt") and whole(text) else ""
+        return fresh_save.read_newer(self.autosave.parent, since, today, self._born)
 
     def _missed(self, text: str) -> list[int]:
         """Put the requests in ``text`` that wait unheard among those the LLM is told of."""
