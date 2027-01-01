@@ -46,8 +46,8 @@ def sent(date="1942.8.2.1", on="1942.7.23.12"):
 def look(r, day):
     """One look, and the save it may ask for read to its end."""
     news = r.watch(day)
-    if r._dating is not None:
-        r._dating.join(10)
+    if r._reading is not None:
+        r._reading.join(10)
     return news
 
 
@@ -101,13 +101,13 @@ def test_1413_a_save_that_never_comes_holds_nothing_up(game, monkeypatch):
         assert told.wake and "is being checked" in told.text and begun.wait(5)
         line(LINE.replace("65386", "65400"))
         (second,) = r.watch("1942-08-02")
-        assert "id 65400" in second.text and r._dating.is_alive()
+        assert "id 65400" in second.text and r._reading.is_alive()
         got = r({"name": "answer_request",
                  "arguments": {"country": "ITA", "id": 65386, "answer": "refuse"}})
         assert got.ok and [a[2] for a in r.game.answers] == [65386]
     finally:
         never.set()
-        r._dating.join(10)
+        r._reading.join(10)
 
 
 def test_1413_without_a_save_it_is_tried_again(game):
