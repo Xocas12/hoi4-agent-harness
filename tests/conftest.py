@@ -193,6 +193,16 @@ def _a_no_thread_left_running(request):
 
 
 @pytest.fixture(autouse=True)
+def _save_guard_late_watchers():
+    """A late harness save is watched on a thread until it is settled (#1467), up to LATE_S: it
+    ends with the test, as it ends with the process (the start after settles what is held)."""
+    yield
+    from hoi4_harness import save_guard
+
+    save_guard.stop_late()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_input(monkeypatch):
     for module in input_ban.INPUT_MODULES:
         monkeypatch.setitem(sys.modules, module, None)        # `import pyautogui` -> ImportError

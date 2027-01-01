@@ -53,6 +53,16 @@ def test_one_new_save_is_read_whole_from_disk_once_by_every_reader(tmp_path, mon
 
     monkeypatch.setattr(pathlib.Path, "read_bytes", read_bytes)
     monkeypatch.setattr(pathlib.Path, "read_text", read_text)
+    # the whole-save read goes through a shared handle since #1467: counted as the one read
+    from hoi4_harness.adapters import savegame as sg
+    real_shared = sg.read_shared
+
+    def read_shared(path, limit=None):
+        if limit is None and pathlib.Path(path).name == save.name:
+            reads.append("read_bytes")
+        return real_shared(path, limit)
+
+    monkeypatch.setattr(sg, "read_shared", read_shared)
     observer = W.WorldObserver("SWE", saves, layer=layer, others=("GER",))
     state = GameState(country="SWE", date="1936-03-05")
     watch = WP.WorldWatch(saves, root, "GER", me="SWE",

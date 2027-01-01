@@ -41,7 +41,6 @@ territory are always on the map. The enemy counts across the line are not read.
 from __future__ import annotations
 
 import os
-import sys
 import threading
 import time
 from collections import deque
@@ -160,24 +159,11 @@ def _fields(raw: bytes, start: int) -> dict[str, str]:
 def open_shared(path: Path):
     """``path`` opened for reading in binary, unbuffered, never in the writer's way: on Windows
     with FILE_SHARE_READ | WRITE | DELETE, so the game can still truncate, replace or delete its
-    log while the handle is held (Python's own open() does not share delete)."""
-    if sys.platform != "win32":
-        return open(path, "rb", buffering=0)  # noqa: SIM115 - held by LogTail, closed there
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
+    log while the handle is held (Python's own open() does not share delete). The one opener of
+    every read the game may remove a file under (shared_read, #1467)."""
+    from .shared_read import open_shared as opener
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                       wintypes.DWORD, wintypes.HANDLE]
-    create.restype = wintypes.HANDLE
-    generic_read, share_all, open_existing, normal = 0x80000000, 0x7, 3, 0x80
-    handle = create(str(path), generic_read, share_all, None, open_existing, normal, None)
-    if handle in (None, wintypes.HANDLE(-1).value):
-        raise OSError(ctypes.get_last_error(), "CreateFileW failed", str(path))
-    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    return os.fdopen(fd, "rb", buffering=0)
+    return opener(path)
 
 
 class LogTail:

@@ -5899,8 +5899,9 @@ class LiveLink:
     def _save(self) -> Path | None:
         if self.save is not None:
             return self.save
-        saves = sorted(self.save_dir.glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
-        return saves[-1] if saves else None
+        from .fresh_save import newest_save
+
+        return newest_save(self.save_dir)        # never the file being written (#1467)
 
     def _say_status(self) -> None:
         """One output line per state change (locating, ending discovery, ready, backing off...)."""
