@@ -64,8 +64,12 @@ def test_1020_an_order_is_offered_by_itself_when_every_command_it_needs_is_confi
     for order, needs in projectcmd.ORDERS.items():
         assert route.offers(order) is all(COMMANDS[c]["status"] == "confirmed" for c in needs), order
         assert asked.offers(order), order
-    # failed live (#1403): offered only on request
-    assert not route.offers("recall_scientist")
+
+
+def test_1403_the_recall_is_offered_since_a_recalled_scientist_was_seen_gone(tmp_path):
+    assert _project_route(tmp_path).offers("recall_scientist")
+    evidence = COMMANDS["CFactionUnattachScientistCommand"]["evidence"]
+    assert "gone by 09-20" in evidence and "rig run" in evidence.lower()
 
 
 def test_1028_only_requests_seen_live_are_sent_without_the_switch(tmp_path):
