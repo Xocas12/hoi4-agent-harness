@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 from hoi4_harness import picks
 from hoi4_harness import politics_live as P
@@ -61,7 +62,8 @@ def test_1238_the_save_appoints_two_political_advisors_and_seats_two_in_the_fact
     text, appointed = _save()
     political = sorted(c for c, slot in appointed.items() if slot == "political_advisor")
     assert political == ["GER_franz_seldte", "GER_hanns_kerrl"]
-    assert _check_script().intel_slots(text)["GER"] == ["GER_wilhelm_canaris", "GER_reinhard_heydrich"]
+    assert picks.faction_posts(S.SaveScan(text), "GER") == {"GER_wilhelm_canaris",
+                                                           "GER_reinhard_heydrich"}
 
 
 def test_1238_the_political_count_is_the_saves_two_and_the_slot_is_free():
@@ -113,17 +115,35 @@ def _run_check(tmp_path, held: list[str]):
     return _check_script().main(["--logs", str(logs), "--save", str(save), "GER"])
 
 
-def test_1238_the_live_check_prints_known_mismatch_for_the_four_names_only(tmp_path, capsys):
+def test_1238_the_live_check_passes_a_probe_that_reads_the_post_holders_as_held(tmp_path, capsys):
+    """The full game's probe said s=2 for a post holder: the game counts him hired."""
     hired = ["GER_franz_seldte", "GER_hanns_kerrl"]
-    assert _run_check(tmp_path / "a", hired) == 0                   # the fixed probe: a match
-    assert "PASS" in [line for line in capsys.readouterr().out.splitlines() if line.startswith("2 ")][0]
-    assert _run_check(tmp_path / "b", list(FOUR)) == 0              # a probe from before the fix
-    line = [line for line in capsys.readouterr().out.splitlines() if line.startswith("2 ")][0]
-    assert line.endswith("KNOWN MISMATCH") and "PASS" not in line
-    assert "GER_wilhelm_canaris" in line and "the save's faction slots" in line
+    for run, held in (("a", hired), ("b", list(FOUR))):
+        assert _run_check(tmp_path / run, held) == 0
+        line = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("2 ")][0]
+        assert line.endswith("PASS"), line
     assert _run_check(tmp_path / "c", ["GER_franz_seldte"]) == 1    # Kerrl missing: a real miss
-    line = [line for line in capsys.readouterr().out.splitlines() if line.startswith("2 ")][0]
+    line = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("2 ")][0]
     assert line.endswith("FAIL") and "GER_hanns_kerrl" in line
+
+
+def test_1238_the_responders_reader_takes_the_posts_from_each_save():
+    """A probe that said all four are held: once the save's posts are read (the per-save detector),
+    the picture the view, the seat count and the wakes read holds the two appointed ones only."""
+    text, _appointed = _save()
+    picks.reset()
+    probe = picks.probe_for("GER")
+    for c in FOUR:
+        probe.feed({"tag": "GER", "_line": "pick", "k": "a", "id": c, "s": "2"})
+    probe.feed({"tag": "GER", "_line": "pickend", "n": "4", "full": "1"})
+    assert sum(s == 2 for s in probe.state.values()) == 4
+    picks.detect_posts(None, SimpleNamespace(tag="GER", save_text=text))
+    assert {key[1] for key, s in probe.state.items() if s == 2} == {"GER_franz_seldte",
+                                                                   "GER_hanns_kerrl"}
+    # a later save without the posts: the picture is what the lines said again
+    picks.read_posts("GER", "HOI4txt\n")
+    assert sum(s == 2 for s in probe.state.values()) == 4
+    picks.reset()
 
 
 def test_1238_a_character_scope_passes_only_in_the_generated_files_for_tested_tokens():

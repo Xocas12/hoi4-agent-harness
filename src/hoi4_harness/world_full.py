@@ -160,6 +160,14 @@ class Characters:
         self._cache[key] = block if isinstance(block, dict) else {}
         return self._cache[key]
 
+    def by_name(self, name: str) -> tuple[int | None, dict]:
+        """``(id, block)`` of the character whose ``token`` is ``name``; ``(None, {})`` if none."""
+        at = self.text.find(f'token="{name}"', self._start, self._end) if self._offsets else -1
+        slot = bisect.bisect_right(self._offsets, at) - 1 if at >= 0 else -1
+        if slot < 0:
+            return None, {}
+        return self._ids[slot], self.get(self._ids[slot])
+
     def advisor_by_token(self, token: str) -> dict | None:
         """The character whose ``advisor.idea_token`` is ``token``, if any."""
         if not self._offsets:

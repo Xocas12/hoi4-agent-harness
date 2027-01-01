@@ -37,6 +37,7 @@ from types import SimpleNamespace
 
 from . import hooks
 from . import savescan as SC
+from .domain_glue import detector, save_text_of
 
 SPIRIT_TYPES = ("army_spirit", "navy_spirit", "air_spirit")
 _WORD = re.compile(r"^[A-Za-z0-9_]+$")
@@ -448,8 +449,11 @@ class Probe:
     def __init__(self, tag: str):
         self.tag = tag.upper()
         self._rows: list[dict] = []
-        #: (kind, id) -> 2 held, 1 can be taken, 0 greyed out
-        self.state: dict[tuple[str, str], int] = {}
+        #: (kind, id) -> 2 held, 1 can be taken, 0 greyed out, as the lines say
+        self._said: dict[tuple[str, str], int] = {}
+        #: #1238: advisor ids (idea tokens) the newest save shows in a faction intelligence post
+        #: and not appointed (:func:`faction_posts`). The probe's triggers read them as hired.
+        self.posts: frozenset[str] = frozenset()
         self.funds: dict[str, float] = {}
         self.date: str | None = None
         self.runs = 0
@@ -457,6 +461,15 @@ class Probe:
         self.full_runs = 0
         #: Runs rejected for a lost line (the responder then asks for a full set).
         self.gaps = 0
+
+    @property
+    def state(self) -> dict[tuple[str, str], int]:
+        """The picture: (kind, id) -> 2 held, 1 can be taken, 0 greyed out. An advisor in a
+        faction intelligence post holds no seat in its slot, so it is never held (#1238)."""
+        if not self.posts:
+            return self._said
+        return {key: 0 if s == 2 and key[0] == "a" and key[1] in self.posts else s
+                for key, s in self._said.items()}
 
     def feed(self, row: dict) -> bool:
         if row.get("tag", "").upper() != self.tag:
@@ -479,7 +492,7 @@ class Probe:
         full = row.get("full", "1") in ("1", "1.0")
         if not full and not self.full_runs:
             return False
-        state = {} if full else dict(self.state)
+        state = {} if full else dict(self._said)
         for r in rows:
             try:
                 key, s = (r.get("k", "?"), r.get("id", "?")), int(float(r.get("s", "0")))
@@ -489,7 +502,7 @@ class Probe:
                 state.pop(key, None)
             else:
                 state[key] = s
-        self.state = state
+        self._said = state
         self.full_runs += full
         self.funds = {k: v for k in ("pp", "army", "navy", "air") if (v := _float(row.get(k))) is not None}
         self.date = row.get("_date") or self.date
@@ -511,6 +524,46 @@ class Probe:
 _STATES: dict[str, Probe] = {}
 _LOCK = threading.RLock()
 _CATALOG: dict[int, tuple[object, dict]] = {}
+
+
+#: A faction's intelligence post as the save writes it: ``upgrades.slots``, ``owner="ENG"
+#: advisor=ENG_alan_turing``.
+_POST = re.compile(r'owner="([A-Z0-9]{3})"\s+advisor=(\w+)')
+
+
+def faction_posts(scan, tag: str) -> frozenset[str]:
+    """#1238: the advisor ids (idea tokens) of ``tag``'s characters that sit in a faction
+    intelligence post and are not among its ``appointed_advisors``. Seen in a full game: ENG's
+    Turing read as held from 1941.04.02, two days after taking a post (1941.3.30)."""
+    tag = tag.upper()
+    names = {name for owner, name in _POST.findall(scan.text) if owner == tag}
+    if not names:
+        return frozenset()
+    appointed = {SC.ident(e.get("character")) for e in
+                 SC.items((scan.country(tag, "characters") or {}).get("appointed_advisors"))
+                 if isinstance(e, dict)}
+    chars, out = scan.characters(), set()
+    for name in names:
+        ident, block = chars.by_name(name)
+        if ident is None or ident in appointed:
+            continue
+        out |= {str(r["idea_token"]) for r in SC.items((block.get("advisors") or {}).get("advisor"))
+                if isinstance(r, dict) and r.get("idea_token")}
+    return frozenset(out)
+
+
+def read_posts(tag: str, text: str) -> None:
+    """Take the faction posts of the newest save's ``text`` into the probe ('' changes nothing)."""
+    if text:
+        probe_for(tag).posts = faction_posts(SC.SaveScan(text), tag)
+
+
+@detector
+def detect_posts(prev_ctx, ctx) -> list:
+    """#1238: each save says who sits in a faction post; no alert of its own."""
+    if ctx is not None:
+        read_posts(str(ctx.tag).upper(), save_text_of(ctx))
+    return []
 
 
 def probe_for(tag: str) -> Probe:
@@ -931,4 +984,5 @@ def picks_view(ctx: hooks.ViewContext, ident: str | None) -> dict:
     me = str(ctx.tag).upper()
     if ident and len(ident.strip()) == 3 and ident.strip().isupper() and ident.strip() != me:
         return {"error": "another country's politics screen is not yours to read"}
+    read_posts(me, ctx.text())
     return view(ctx.index, me, ident)
