@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import pytest
 
 import test_1294_requests as T
-from hoi4_harness import cli, decisions, deskcmd, person_requests, requestcmd
+from hoi4_harness import cli, decisions, deskcmd, requestcmd
 from hoi4_harness.baked import Delivered, Delivery
 from test_502_event_diplomacy_commands import steer
 
 FRA = T.INDEXES["FRA"]
+KINDS = ("join_faction", "offer_join_faction", "non_aggression_pact", "call_allies", "military_access",
+         "docking_rights", "air_base_access", "offer_military_access")
 
 
 @pytest.fixture
@@ -25,12 +27,12 @@ def game_and_routes(tmp_path, monkeypatch):
     r.keep_filter()
     desk = deskcmd.DiplomacyRoute("SOV", lambda order, rule=None: Delivered("live", True, text="set"),
                                   lambda: None, dict)
-    desk.requests, r.ahead = r, desk.answer_to
+    desk.requests, r.ahead = r, getattr(desk, "answer_to", None)
     r.watch("1942-01-30")                                   # the watch ran when they were sent (#1413)
     return game, r, desk
 
 
-@pytest.mark.parametrize("kind", person_requests.ASKED)
+@pytest.mark.parametrize("kind", KINDS)
 def test_1477_one_without_a_standing_answer_waits_for_the_llm(game_and_routes, kind):
     game, r, _desk = game_and_routes
     game.sends(kind, 7, sender=FRA)
@@ -44,7 +46,7 @@ def test_1477_one_without_a_standing_answer_waits_for_the_llm(game_and_routes, k
     ("call_allies", "accept", requestcmd.ACCEPT), ("non_aggression_pact", "accept", requestcmd.ACCEPT)])
 def test_1477_a_standing_answer_is_given_at_once_each_time(game_and_routes, kind, said, posted):
     game, r, desk = game_and_routes
-    desk.carry(steer("FRA", person_requests.STEER_NAMES.get(kind, kind), said), "a_rule")
+    desk.carry(steer("FRA", "alliance" if kind == "join_faction" else kind, said), "a_rule")
     for ident in (7, 8):
         game.sends(kind, ident, sender=FRA)
         news, = r.watch("1942-02-01")
@@ -89,4 +91,4 @@ def test_1477_the_question_says_what_becomes_of_one_left_out(held):
     assert ("a request you leave out is judged by the game's AI" in asked[0]) is not held
     if held:
         judged = asked[0].split("but the game's AI judges ")[1].split(")")[0].split(", ")
-        assert "lend_lease" in judged and not set(judged) & person_requests.ASKED_STEER
+        assert "lend_lease" in judged and not {"alliance", *KINDS[1:]} & set(judged)
