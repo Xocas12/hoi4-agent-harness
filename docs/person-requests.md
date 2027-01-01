@@ -39,11 +39,19 @@ air bases has not been posted.
 Given ahead, without an id: a refusal is posted each time the person sends that kind; an acceptance is used
 once, within about three months. Neither touches anybody else's requests.
 
+What became of each request sent, also one of `diplomacy_steer` `send`, is told once (#1475,
+`sent_requests.py`): accepted when the right, pact or faction place is in force in a save; void when the two
+are at war, in one faction now, or the other country fell; else refused, or after 30 days refused or lapsed,
+because the save does not say which. The save keeps no reason for a refusal. The game's own saves are read;
+one is asked for when none came for 7 game days.
+
 ### What other countries ask (#1329)
 
 The game's AI answers another country's request, and `diplomacy_steer` can say its answer beforehand. For
-some kinds there is no such order, so the AI would decide alone. Those are held whoever sends them, for the
-LLM's own country only: a list entry is a receiver and a kind, so a request to a country the harness does not
+some kinds there is no such order, and for others the LLM often gave no answer, so the AI would decide
+alone. Those that matter are held whoever sends them, for the LLM's own country only. Where
+`diplomacy_steer` gave a standing answer for that country and kind, the harness gives it at once (#1477).
+A list entry is a receiver and a kind, so a request to a country the harness does not
 run is never touched. The LLM is told who asks, the terms and the id, and answers with `answer_request` and
 that id. A person's request of such a kind is one request with one answer. With nobody in the game these
 entries stand alone.
@@ -56,7 +64,8 @@ entries stand alone.
 | `peace_proposal` | 0x30BA | the LLM, by id, with the terms (held); `accept_surrender` weighs only what the AI answers |
 | `access_to_licence_production` | 0x4B99 | the LLM, by id, with the terms (held) |
 | the faction's intelligence posts: spy master, head of counter intelligence, cryptology, operations | 0x4AC5, 0x292C, 0x292D, 0x2930 | the LLM, by id (held) |
-| access, docking, air bases, offered military access, pact, joining or inviting to a faction, call to arms, lend-lease they send, licences, state control, garrison manpower, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the answer `diplomacy_steer` set for that sender |
+| joining or inviting to a faction, pact, call to arms, access, docking, air bases, offered military access | as in `person_requests.py` | the LLM's standing answer where it gave one, else the LLM, by id (held, #1477) |
+| lend-lease they send, licences, state control, garrison manpower, expeditionary forces, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the LLM's standing answer where it gave one |
 | `join_ally` (they offer to join your war) | 0x355F | the game's AI, alone: a faction rule can accept it by itself (slot +0x118), and an ally should not wait at the border |
 | buying equipment on the market | 0x33E9 | the game's AI, alone |
 | a mod's or the game's scripted diplomatic actions | set by each script, not one id | the game's AI, alone |
