@@ -109,6 +109,23 @@ def stale_note(text: str, today: str) -> str:
             "and hedge what you take from it.")
 
 
+#: #1517: a page more than this many game days older than the game says its age above its text
+#: (picture_note), and the responder logs a build whose save is that old (baked.picture_age_line).
+PICTURE_OLD_DAYS = 10
+
+
+def picture_note(text: str, today: str) -> str:
+    """The line that tells the model a page is more than PICTURE_OLD_DAYS old and not yet STALE
+    ('' otherwise): W1's SPR planned for three weeks from pages "as of 1945-07-07" with nothing
+    above them saying how old that was."""
+    asof = page_asof(text)
+    age = days_between(asof, today) if asof and today else None
+    if age is None or age <= PICTURE_OLD_DAYS or age > STALE_DAYS:
+        return ""
+    return (f"AS OF {asof}: this page is {age} game days older than the game ({today}). The live "
+            "blocks of your prompt are newer: trust them where the two differ.")
+
+
 #: The longest a build waits for its own parse of the save (#482); past it the build goes on
 #: with the last save's public half and the parse finishes in the background.
 SAVE_READ_TIMEOUT_S = 10.0
@@ -3053,7 +3070,8 @@ class WorldFile:
         except ValueError:
             number = 1
         out = {"view": "file", "id": path, "text": pages[number - 1]}
-        note = stale_note(text, self.game_today())
+        today = self.game_today()
+        note = stale_note(text, today) or picture_note(text, today)
         if note:
             out["stale"] = note
             out["text"] = note + "\n\n" + out["text"]
