@@ -37,7 +37,8 @@ def test_1477_one_without_a_standing_answer_waits_for_the_llm(game_and_routes, k
     game, r, _desk = game_and_routes
     game.sends(kind, 7, sender=FRA)
     news, = r.watch("1942-02-01")
-    assert news.wake and not news.urgent and f"FRA sent you a request on the diplomacy screen: {kind}" in news.text
+    assert news.wake and not news.urgent
+    assert f"FRA sent you a request on the diplomacy screen: {kind}" in news.text
     assert "country FRA id 7" in news.text and game.answers == [] and 7 in r.waiting
 
 
