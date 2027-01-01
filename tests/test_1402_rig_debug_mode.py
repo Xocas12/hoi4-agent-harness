@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from hoi4_harness import cli, play_session, soak
+from hoi4_harness import cli, play_session, raid_plan, soak
 
 ENV = play_session.RIG_DEBUG_ENV
 
@@ -99,3 +99,22 @@ def test_1402_a_soak_plan_with_the_option_is_refused(tmp_path):
         soak.play_ai_argv(plan, "S", rig, tmp_path, first=True)
     src = Path(soak.__file__).read_text(encoding="utf-8")
     assert 'os.environ["HOI4_SOAK_LEG"] = "1"' in src
+
+
+def test_1402_the_rig_missile_switch_lifts_only_the_rocket_site_refusal(monkeypatch):
+    # E5 of the edited-save check needs nuclear_missile_strike; off unless HOI4_RIG_MISSILE_STRIKE=1,
+    # and the submarine strike stays off either way
+    w = raid_plan.World("USA", command_power=99.0, nukes={"nuclear_bomb": 3})
+    types = {"nuclear_missile_strike": {"command_power": 5, "nukes": 1, "starts": ["rocket_site"]},
+             "nuclear_missile_strike_submarine": {"nukes": 1, "starts": ["submarine"]}}
+    seen = "has not been seen in a running game"
+    monkeypatch.delenv(raid_plan.MISSILE_STRIKE_ENV, raising=False)
+    for rtype in types:
+        with pytest.raises(raid_plan.Refused, match=seen):
+            raid_plan.plan({"type": rtype}, w, types, None, {}, lambda t: 1)
+    monkeypatch.setenv(raid_plan.MISSILE_STRIKE_ENV, "1")
+    with pytest.raises(raid_plan.Refused) as got:   # passes the gate, stops at the next check
+        raid_plan.plan({"type": "nuclear_missile_strike"}, w, types, None, {}, lambda t: 1)
+    assert seen not in str(got.value)
+    with pytest.raises(raid_plan.Refused, match=seen):
+        raid_plan.plan({"type": "nuclear_missile_strike_submarine"}, w, types, None, {}, lambda t: 1)
