@@ -19,6 +19,11 @@ and the country's own bombs.
 
     LLMB|v5|evt|tag=<dropper>|other=<controller>|owner=<owner>|kind=36|state=<id>|detail=<name>|left=<n>
 
+(#1449 appends ``|nk=<1|2>``.) ``nk`` (#1449) is 2 for a thermonuclear bomb (the state has fallout_thermonuclear and no
+fallout_atomic, which a thermonuclear raid removes), 1 otherwise; a line without it is read as
+before. ``left`` is num_of_nukes, which counts fission bombs only, after either kind; no trigger
+counts thermonuclear bombs, so their stock is the save's (view=nukes).
+
 It extends the older ``evt|tag=<dropper>|kind=36|detail=nuke`` line (still read: a drop with
 no target). ``left`` is the dropper's bombs after this one: shown to the dropper only (no screen
 shows another country's stock). The telemetry state line carries the country's own ``nukes``.
@@ -43,6 +48,13 @@ EFFECT = ("units in the province lose 10-90% of strength and organisation (therm
           "(army defence -25%, speed -30%, dig-in -50%, repairs, resources and building -40%)")
 #: The same, short, for a line every country gets.
 EFFECT_SHORT = "units there lose 10-90% strength and organisation; the country hit loses war support"
+#: The thermonuclear bomb's (defines NUCLEAR_BOMB_*: 60-90%, #1449), with 730 days of fallout.
+EFFECT_THERMO = ("units in the province lose 60-90% of strength and organisation, the country hit "
+                 "loses up to 20% war support (more for a province with high infrastructure and "
+                 "victory points), and the state takes thermonuclear fallout for 730 days (army "
+                 "defence -50%, speed -65%, dig-in -90%, repairs, resources and building -75%)")
+EFFECT_THERMO_SHORT = ("units there lose 60-90% strength and organisation; the country hit loses "
+                       "war support")
 
 _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 
@@ -54,8 +66,10 @@ class Drop:
     name: str = ""
     owner: str = ""
     controller: str = ""
-    #: The dropper's bombs after this one, as the mod read them; None when not read.
+    #: The dropper's fission bombs after this one, as the mod read them; None when not read.
     left: int | None = None
+    #: True for a thermonuclear bomb (the line's nk=2, #1449).
+    thermo: bool = False
 
     def hits(self, tag: str) -> bool:
         """The bomb fell on a state ``tag`` owns or holds."""
@@ -97,7 +111,7 @@ def from_fields(f: dict[str, str]) -> Drop | None:
     if name in ("nuke", "0") or name.startswith("["):
         name = ""
     return Drop(dropper, _int(f.get("state")), name, _tag(f.get("owner")), _tag(f.get("other")),
-                _int(f.get("left")))
+                _int(f.get("left")), _int(f.get("nk")) == 2)
 
 
 def _whose(d: Drop, me: str) -> str:
@@ -115,15 +129,24 @@ def text(d: Drop, me: str, *, short: bool = False) -> str:
     """The line a country reads about a drop: who, on which state, whose it is, what it does."""
     me = (me or "").upper()
     who = "you" if d.dropper == me else d.dropper
+    bomb = "a thermonuclear bomb" if d.thermo else "a nuclear bomb"
     if not d.targeted():
-        out = f"{who} dropped a nuclear bomb (the line names no target: an older mod)"
+        out = f"{who} dropped {bomb} (the line names no target: an older mod)"
     else:
         whose = _whose(d, me)
-        out = f"{who} dropped a nuclear bomb on {d.where()}" + (f", {whose}" if whose else "")
+        out = f"{who} dropped {bomb} on {d.where()}" + (f", {whose}" if whose else "")
     if d.dropper == me and d.left is not None:
-        out += f"; you have {d.left} bomb{'s' if d.left != 1 else ''} left"
+        if d.thermo:
+            out += (f"; you have {d.left} atomic (fission) bomb{'s' if d.left != 1 else ''} left, "
+                    "and your thermonuclear bombs are counted in view=nukes (from the save: the "
+                    "game gives no count of them at the drop)")
+        else:
+            out += f"; you have {d.left} bomb{'s' if d.left != 1 else ''} left"
     if d.targeted():
-        out += f" ({EFFECT_SHORT if short else EFFECT})"
+        if d.thermo:
+            out += f" ({EFFECT_THERMO_SHORT if short else EFFECT_THERMO})"
+        else:
+            out += f" ({EFFECT_SHORT if short else EFFECT})"
     return out
 
 
