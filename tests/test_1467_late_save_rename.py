@@ -62,8 +62,13 @@ def test_1467_the_gate_save_pickers_skip_the_file_being_written():
 
 
 def test_1467_the_request_watcher_reads_through_a_shared_handle():
+    # the watcher's read moved into fresh_save.read_newer; the shared opener goes with it
     text = (SRC / "requestcmd.py").read_text(encoding="utf-8")
     body = text[text.index("def _newer_save"):text.index("def _missed")]
+    assert "read_text(" not in body
+    if "fresh_save.read_newer(" in body:
+        text = (SRC / "fresh_save.py").read_text(encoding="utf-8")
+        body = text[text.index("def read_newer"):text.index("class FreshSave")]
     assert "read_text(" not in body and "read_shared(path)" in body
 
 
