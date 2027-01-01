@@ -268,6 +268,16 @@ def _mapped(path: Path) -> mmap.mmap:
         return mmap.mmap(handle.fileno(), STAMPS.size)
 
 
+def _gone(name: str) -> bool:
+    """Whether the process that wrote the rate file ``name`` has ended."""
+    from .clock import _pid_alive
+
+    try:
+        return not _pid_alive(int(name.split("-")[3]))
+    except (IndexError, ValueError):
+        return False
+
+
 class CommandGate:
     """``take(name)`` before a post, ``record(seq, name)`` after it: the session's rate limit and
     journal for command posts, across every responder process, in ``folder`` (the folder of the
@@ -306,27 +316,44 @@ class CommandGate:
         self._lanes: tuple[deque, deque] = (deque(), deque())       # orders, upkeep
         self._last = 1                                  # the lane served last: an order goes first
         self._stamps: list[float] = []
+        self._stopped = False
+
+    def stop(self) -> None:
+        """The responder is closing: every post that waits is refused now, and so is any later one.
+        What gives the game back does not come here (cmdchannel.unqueued)."""
+        self._stopped = True
 
     def close(self) -> None:
-        """Let go of the mapped files (they cannot be deleted on Windows while they are mapped)."""
-        for m in (self._own, *self._maps.values()):
-            if isinstance(m, mmap.mmap):
-                m.close()
-        self._own, self._maps = bytearray(STAMPS.size), {}
+        """Stop, let go of the mapped files and delete this process's own."""
+        self.stop()
+        with self._turn:
+            for m in (self._own, *self._maps.values()):
+                if isinstance(m, mmap.mmap):
+                    m.close()
+            self._own, self._maps = bytearray(STAMPS.size), {}
+        with contextlib.suppress(OSError):
+            self.path.unlink(missing_ok=True)
 
     def _recent(self, stamps, now: float) -> list[float]:
         return [s for s in stamps if abs(now - s) < self.window_s]
 
     def _others(self, now: float) -> tuple[int, int]:
         """The posts of the window in the other processes' files: this country's, and all. The
-        folder is looked through for new ones every LOOK_S. A file that cannot be mapped counts
-        nothing: a limit on the pace holds no order back for it."""
+        folder is looked through every LOOK_S: new files are mapped, and the file of a process that
+        is gone is let go and deleted, so restarts leave nothing behind. A file that cannot be
+        mapped counts nothing: a limit on the pace holds no order back for it."""
         if not 0 <= now - self._looked < LOOK_S:
             self._looked = now
-            for path in self.folder.glob(f"{RATE_STEM}*.bin"):
-                if path != self.path and path.name not in self._maps:
+            paths = {p.name: p for p in self.folder.glob(f"{RATE_STEM}*.bin") if p != self.path}
+            for name in {*paths, *self._maps}:
+                if name not in paths or _gone(name):
+                    if name in self._maps:
+                        self._maps.pop(name).close()
+                    with contextlib.suppress(OSError):      # still mapped elsewhere: the last one does it
+                        (self.folder / name).unlink(missing_ok=True)
+                elif name not in self._maps:
                     with contextlib.suppress(OSError, ValueError):
-                        self._maps[path.name] = _mapped(path)
+                        self._maps[name] = _mapped(paths[name])
         mine = total = 0
         for name, m in self._maps.items():
             n = len(self._recent(STAMPS.unpack_from(m), now))
@@ -370,6 +397,9 @@ class CommandGate:
             self._lanes[lane].append(ticket)
         try:
             while True:
+                if self._stopped:
+                    raise RateLimited(f"{self.tag}'s responder is closing; {name or 'the command'} "
+                                      "was not sent")
                 waited = self._clock() - start
                 with self._turn:
                     if self._next() is ticket:

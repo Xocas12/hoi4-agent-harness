@@ -1359,6 +1359,23 @@ def exempt(recipe: Recipe) -> bool:
     return bool(recipe.flags & FLAG_STATE) or recipe.name in UNGATED
 
 
+def lets_go(recipe: Recipe) -> bool:
+    """Whether ``recipe`` gives something back to the game's AI: a hold for 0 seconds, or the AI
+    filter's release."""
+    if recipe.flags & (FLAG_HOLD | FLAG_CALL_HOLD):
+        return len(recipe.args) > 1 and recipe.args[1] == 0
+    return bool(recipe.flags & FLAG_AI_FILTER and recipe.args and recipe.args[0] & 0xFFFF == AF_RELEASE)
+
+
+def unqueued(recipe: Recipe) -> bool:
+    """The posts that never wait for the rate limit (#1521), besides the ``exempt`` ones: the
+    reads, which a chat turn may be waiting for and which post no command; what gives a hold back,
+    at a stop above all; and the save request, which is sent with the session's save lock held
+    (save_guard, which also spaces them)."""
+    return (exempt(recipe) or bool(recipe.flags & (FLAG_ODDS | FLAG_REACH | FLAG_ANSWER))
+            or recipe.name == "CAutosave" or lets_go(recipe))
+
+
 #: The flags of the recipes that post no command into the game: the state read, the holds and the
 #: filter of the game's AI, the raid reads.
 NO_COMMAND = FLAG_STATE | FLAG_HOLD | FLAG_CALL_HOLD | FLAG_ODDS | FLAG_REACH | FLAG_AI_FILTER
@@ -1444,7 +1461,7 @@ class CommandChannel:
             raise NotReady(f"the injected DLL takes recipe v{recipe_version(self.transport)}, "
                            f"this command needs v{recipe.wire} (rebuild and relaunch)")
         gate = self.gate if not exempt(recipe) else None
-        if gate is not None:
+        if gate is not None and not unqueued(recipe):
             from .multi_llm import RateLimited
 
             try:

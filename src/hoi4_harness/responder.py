@@ -2038,12 +2038,12 @@ class Responder:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
         time, and only while an intent has unit orders owed or is in its hold."""
         fronts = getattr(self, "fronts", None)
+        last = getattr(self, "_fronts_thread", None)
+        if last is not None and last.is_alive():
+            return last         # asked first: the pass has the desk's lock while it posts (#1521)
         if fronts is None or not fronts.controller.available() \
                 or not (fronts.owed() or fronts.holding()):
             return None
-        last = getattr(self, "_fronts_thread", None)
-        if last is not None and last.is_alive():
-            return last
 
         def run() -> None:
             try:
@@ -5399,11 +5399,8 @@ class Responder:
                     self._log(f"responder {self.tag}: lifted a clock hold its process left behind")
             except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
                 self._log(f"responder {self.tag}: clock sweep: {type(exc).__name__}: {exc}")
-        if getattr(self, "live_rules", None) is not None:
-            try:
-                self.live_rules.tick()
-            except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
-                self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
+        # on the judge thread: a fired rule's orders may wait for the post limit (#1521)
+        self._judge_soon()
         self.apply_live_updates()
         try:
             self._reviews_tick()
@@ -5749,8 +5746,13 @@ class Responder:
         if said:
             self._log(f"responder {self.tag}: {said}")
 
+    #: multi_llm.CommandGate of this process, when several LLM countries share the game.
+    command_gate = None
+
     def close(self) -> None:
         self._stopping.set()
+        if self.command_gate is not None:
+            self.command_gate.stop()        # no order waits on, nor follows what is given back here
         self._chat_kick.set()
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
@@ -5792,6 +5794,8 @@ class Responder:
             self.typing.clear(self.tag)
         except (OSError, TimeoutError):
             pass
+        if self.command_gate is not None:
+            self.command_gate.close()
 
 
 def _one_at_a_time(owner, attr: str, name: str, run: Callable[[], None]) -> threading.Thread:

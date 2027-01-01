@@ -9,6 +9,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from hoi4_harness import cmdchannel, multi_llm
 from test_576_several_llm_countries import _channel, _recipe
 from test_1459_unit_filter import INTERCEPT, make
@@ -152,10 +154,10 @@ def test_1521_the_channel_says_which_posts_are_upkeep(tmp_path, monkeypatch):
     monkeypatch.setattr(cmdchannel, "recipe_version", lambda transport: 99)
     channel, asked = _channel(tmp_path, "GER"), []
     channel.gate.take = lambda name, upkeep=False: asked.append((name, upkeep))
-    for name, flags in (("CAutosave", 0), ("list", cmdchannel.FLAG_AI_FILTER),
+    for name, flags in (("an order", 0), ("list", cmdchannel.FLAG_AI_FILTER),
                         ("hold", cmdchannel.FLAG_HOLD), ("calls", cmdchannel.FLAG_CALL_HOLD)):
         channel.post(_recipe(name, flags))
-    assert asked == [("CAutosave", False), ("list", True), ("hold", True), ("calls", True)]
+    assert asked == [("an order", False), ("list", True), ("hold", True), ("calls", True)]
 
 
 def test_1521_an_order_held_back_to_the_end_is_named_with_the_reason(tmp_path):
@@ -166,8 +168,163 @@ def test_1521_an_order_held_back_to_the_end_is_named_with_the_reason(tmp_path):
     channel.gate = gate
     route, _game, _t = make()
     route.channel = lambda: channel
-    route._save = lambda ch: route._post(ch, "CAutosave", flag=1)
+
+    def post(ch):                                       # as _Route._post does
+        try:
+            ch.post(_recipe("an order"))
+        except cmdchannel.NotReady as exc:
+            raise route._later(str(exc)) from exc
+    route._save = post
     got = route(INTERCEPT)
     assert clock.now - 100 >= multi_llm.POST_WAIT_S and not got.ok and got.guard
-    assert got.text.startswith("wing_order not posted: CAutosave: NotReady: rate limit: ")
-    assert got.text.endswith("CAutosave is held back") and not channel.transport.sent
+    assert "rate limit: " in got.text
+    assert got.text.endswith("an order is held back") and not channel.transport.sent
+
+
+# --- who never waits in the queue --------------------------------------------------------------
+
+def test_1521_reads_saves_clock_and_what_gives_back_never_wait(tmp_path, monkeypatch):
+    """A chat turn waits for the reads, the save request goes out with the session's save lock held,
+    and a stop gives the holds back: none of them stands behind the orders."""
+    monkeypatch.setattr(cmdchannel, "recipe_version", lambda transport: 99)
+    channel = _channel(tmp_path, "GER", per_country=0)
+    free = [cmdchannel.STATE, _recipe("CPauseGame"), _recipe("CSetGameSpeedCommand"),
+            cmdchannel.recipe_for("CAutosave", flag=1),
+            cmdchannel.raid_odds(7, allow_static=True), cmdchannel.raid_reach(7, allow_static=True),
+            cmdchannel.likely_answer("non_aggression_pact", 1, 2, allow_static=True),
+            cmdchannel.ai_filter_release(5, allow_static=True),
+            cmdchannel.call_hold("raids", 5, 0, allow_static=True)]
+    for recipe in free:
+        channel.post(recipe)
+    assert len(channel.transport.sent) == len(free)
+    for recipe in (_recipe("an order"), cmdchannel.call_hold("raids", 5, 180, allow_static=True),
+                   *cmdchannel.ai_filter_list(5, [9], 180, 1, allow_static=True)):
+        with pytest.raises(cmdchannel.NotReady, match="rate limit"):
+            channel.post(recipe)
+    assert len(channel.transport.sent) == len(free)
+
+
+def _responder(tmp_path, monkeypatch):
+    from hoi4_harness import baked
+    from test_349_queue import Sess
+    from test_baked_chat import World
+
+    sess = Sess(ready=True)
+    r = World(tmp_path, monkeypatch).responder("GER", live=sess)
+    r.delivery = baked.Delivery("GER", sess, enabled=True, run_dir=tmp_path / "run", queue=True, start=False)
+    r.live = True
+    r._wire_live()
+    return r
+
+
+def _ticks(r):
+    tick = threading.Thread(target=r.tick, daemon=True)
+    tick.start()
+    tick.join(10)
+    return not tick.is_alive()
+
+
+def test_1521_the_main_loop_does_not_wait_for_a_fired_rules_order(tmp_path, monkeypatch):
+    r, room, sent = _responder(tmp_path, monkeypatch), threading.Event(), []
+
+    def route(order, rule=None):
+        from hoi4_harness.baked import Delivered
+        room.wait(30)                                   # the post waits for its turn
+        sent.append(rule)
+        return Delivered("live", True, text="posted")
+    r.delivery.command_routes["research"] = route
+    r.live_rules.add({"id": "war", "when": {"always": True}, "do": [{"name": "research", "arguments": {}}]})
+    try:
+        assert _ticks(r) and not sent
+    finally:
+        room.set()
+    _until(lambda: sent == ["war"])                     # late, not lost
+
+
+def test_1521_the_main_loop_does_not_wait_for_the_front_desks_posts():
+    from types import SimpleNamespace
+
+    from hoi4_harness import responder
+    desk, room = threading.RLock(), threading.Event()
+
+    def owed():
+        with desk:
+            return True
+
+    def work():
+        with desk:
+            room.wait(30)                               # a unit order waits for its turn
+        return []
+    me = SimpleNamespace(tag="GER", _log=print, fronts=SimpleNamespace(
+        controller=SimpleNamespace(available=lambda: True), owed=owed, holding=owed, tick=work))
+    first = responder.Responder.fronts_tick(me)
+    try:
+        time.sleep(0.1)
+        again = []
+        main = threading.Thread(target=lambda: again.append(responder.Responder.fronts_tick(me)), daemon=True)
+        main.start()
+        main.join(5)
+        assert again == [first]
+    finally:
+        room.set()
+        first.join(5)
+
+
+def test_1521_a_stop_refuses_what_waits_and_gives_the_filter_back_last(tmp_path, monkeypatch):
+    from hoi4_harness import deskcmd
+    r = _responder(tmp_path, monkeypatch)
+    channel = _channel(tmp_path, "GER", per_country=0)
+    gate = channel.gate = r.command_gate = multi_llm.CommandGate(tmp_path, "GER", per_country=0)
+    monkeypatch.setattr(cmdchannel, "recipe_version", lambda transport: 99)
+    went, refused = [], []
+    monkeypatch.setattr(channel.transport, "send", lambda message: went.append(time.monotonic()))
+
+    def renew():
+        try:
+            channel.post(_recipe("list", cmdchannel.FLAG_AI_FILTER))
+        except cmdchannel.NotReady as exc:
+            refused.append(str(exc))
+    r._ai_filter_thread = threading.Thread(target=renew, daemon=True)
+    r._ai_filter_thread.start()
+    _until(lambda: any(gate._lanes))
+
+    def release():
+        channel.post(cmdchannel.ai_filter_release(5, allow_static=True))
+        return "given back"
+    route = type("Route", (), {"release_filter": staticmethod(release)})
+    monkeypatch.setitem(deskcmd.AI_FILTERS, "GER", route)
+    start = time.monotonic()
+    r.close()
+    assert len(went) == 1 and went[0] - start < 2       # only the release, and at once
+    assert refused == ["GER's responder is closing; list was not sent"]
+    with pytest.raises(cmdchannel.NotReady, match="closing"):
+        channel.post(_recipe("an order"))
+    assert not gate.path.exists()
+
+
+def test_1521_the_responder_gets_the_gate_of_the_command_link():
+    """Only the source is checked: without this line close() has no gate to stop."""
+    source = (ROOT / "src/hoi4_harness/cli.py").read_text(encoding="utf-8")
+    assert 'responder.command_gate = getattr(_command_link(args, run_dir, user, say), "gate", None)' in source
+
+
+def test_1521_many_restarts_leave_no_files_and_no_maps(tmp_path):
+    """Each of these ends as a killed responder does: without close()."""
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); from hoi4_harness import multi_llm; "
+            "g = multi_llm.CommandGate(sys.argv[2], 'GER'); g.take(); print(g.path.name, flush=True); "
+            "sys.stdin.readline(); os._exit(1)")
+    clock = Clock()
+    gate = _gate(tmp_path, "ENG", clock)
+    for _ in range(4):
+        p = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "src"), str(tmp_path)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        name = p.stdout.readline().strip()
+        clock.now += multi_llm.LOOK_S
+        gate.take()
+        assert list(gate._maps) == [name]               # the one that lives, and none of the earlier ones
+        p.communicate("end\n", timeout=30)
+    clock.now += multi_llm.LOOK_S
+    gate.take()
+    assert not gate._maps and list(tmp_path.glob("cmd-rate-*")) == [gate.path]
+    gate.close()
+    assert not list(tmp_path.glob("cmd-rate-*"))
