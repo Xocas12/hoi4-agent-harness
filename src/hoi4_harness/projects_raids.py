@@ -1193,11 +1193,25 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
+    # #1483: the same pair can be compared twice (the watch's build and the next log pass's);
+    # what is said once (waiting, stuck, a missed end) goes to the first, whose alerts may be
+    # dropped. The same pair gives the same alerts. The key keeps no text alive (#1418).
+    pair = (me, save_date(old), len(old), hash(old), date, len(new), hash(new))
+    if pair in _PAIRS:
+        return list(_PAIRS[pair])
     before = raid_snapshot(old, me)     # first: the new one's entry may clear the cache (#1418)
     after = raid_snapshot(new, me)
     out = raid_alerts(before, after, me, date,
                       _holders(new, getattr(ctx, "index", None), me, after))
-    return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    out += stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    if len(_PAIRS) >= 8:
+        _PAIRS.pop(next(iter(_PAIRS)))
+    _PAIRS[pair] = tuple(out)
+    return out
+
+
+#: #1483: the alerts of the last pairs of saves compared, by (country, old save, new save)
+_PAIRS: dict[tuple, tuple] = {}
 
 
 def _holders(text: str, index, me: str, rows: dict) -> dict:

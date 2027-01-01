@@ -41,7 +41,7 @@ def _alerts(a, b):
 
 @pytest.fixture(autouse=True)
 def _fresh():
-    for name in ("_LIVE_SEEN", "_RAID_SNAPS", "_SEEN_PREPARING", "_WAITING_SAID"):
+    for name in ("_LIVE_SEEN", "_RAID_SNAPS", "_SEEN_PREPARING", "_WAITING_SAID", "_PAIRS"):
         getattr(R, name, {}).clear()
     yield
 
@@ -86,4 +86,16 @@ def test_1483_a_raid_first_seen_prepared_a_week_gets_ready_and_waiting_together(
 def test_1483_after_a_restart_old_raids_are_not_news_but_a_long_wait_is_said():
     got = _alerts(S4, S5)
     assert [k for k, _ in got] == ["raid_waiting"]
-    assert _alerts(S4, S5) == []
+    assert _alerts(S4, S5) == got           # the same pair again: the same alerts
+    assert _alerts(S5, S5 + "\n") == []     # the next pair: nothing said twice
+
+
+def test_1483_the_same_pair_compared_twice_says_the_same():
+    # EDIT-B5: S3 -> S4 was compared by the watch's build and again by the next log pass; the
+    # first took raid_waiting:558 and was not the one delivered, so the LLM heard only ready
+    s3 = _save("1945.7.15.21", [_raid(558, "PREPARING")])
+    s4 = _save("1945.7.28.13", [_raid(558, "PREPARED", days=12)])
+    first = _alerts(s3, s4)
+    again = _alerts(s3, s4)
+    assert [k for k, _t in again] == ["raid_ready", "raid_waiting"]
+    assert again == first
