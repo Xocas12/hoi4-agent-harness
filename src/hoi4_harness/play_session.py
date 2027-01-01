@@ -1109,6 +1109,12 @@ class Session:
 
         (self.dir / LIVE_NAME).unlink(missing_ok=True)
         env["HOI4_CHAT"] = str(self.chat)
+        # #1417: the saves this session writes say which country the person plays now
+        from .person_watch import PERSON_FILE, SaveWatch
+
+        (self.dir / PERSON_FILE).unlink(missing_ok=True)
+        self.person_now = self.me
+        self.person_saves = SaveWatch(self.user_dir / "save games", time.time()) if self.me else None
         # The responders install into, and read, this session's user folder, not one they look up
         # again (#335): a lookup that disagreed wrote a dry run's plan into the real folder.
         env["HOI4_USER_DIR"] = str(self.user_dir)
@@ -1517,6 +1523,7 @@ class Session:
         while self.running():
             seen = True
             self.check_responders()
+            self.check_person()
             watch.poll()
             self.check_connection()
             sleep(poll)
@@ -1560,6 +1567,33 @@ class Session:
         elif self._connection_said:
             self.out("The AI countries are connected: their orders reach the game.")
         self._connection_said = key
+
+    def check_person(self) -> None:
+        """#1417: say when the person took another country, tell the responders, and stop the one
+        whose country the person took (its close() releases what it holds). Never stops the wait."""
+        saves = getattr(self, "person_saves", None)
+        if saves is None:
+            return
+        try:
+            new = saves.player()
+            if new is None or new == self.person_now:
+                return
+            from . import person_watch
+            from .chat import AlertFeed
+            from .responder_watch import QUIT_FILE, STOP_FILE
+
+            old = self.person_now
+            person_watch.write_person(self.dir, new)
+            stopped = new in self.ais
+            if stopped:
+                for name in (STOP_FILE, QUIT_FILE):
+                    (self.dir / new.lower() / name).write_text("the person plays it", encoding="utf-8")
+            text = person_watch.told(old, new, stopped)
+            self.person_now = new
+            self.out(text)
+            AlertFeed(self.chat.parent / "alerts.jsonl").push(new, "person", text, severity="warn")
+        except Exception as exc:  # noqa: BLE001 - the game goes on without the check
+            self.out(f"Could not check which country you play: {type(exc).__name__}: {exc}")
 
     def check_responders(self) -> None:
         """The watchdog's poll (responder_watch); never stops the wait."""

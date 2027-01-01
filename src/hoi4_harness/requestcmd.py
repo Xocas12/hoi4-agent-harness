@@ -161,6 +161,13 @@ class HeldRequestRoute(_Filter, RequestRoute):
         """Whether the DLL holds requests for the LLM now."""
         return self._clock() < self._held_until
 
+    def follow(self, person: str) -> None:
+        """The person took another country (#1417): the hold is on that one's requests from the
+        next list sent, and answers given ahead for the old one end."""
+        with self._lock:
+            self.person, self.intents = person.upper(), {}
+            self._write()
+
     def request_handles(self) -> list[int]:
         """What the country's filter list carries for this: the person as a sender, the kinds no
         order answers, and each request let go."""

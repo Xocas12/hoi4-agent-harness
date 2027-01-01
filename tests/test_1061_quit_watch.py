@@ -142,6 +142,9 @@ def test_1061_play_ai_waits_with_the_watch_and_prints_the_closing_time(tmp_path)
         def check_responders(self):
             pass
 
+        def check_person(self):                          # #1417's line; not what this checks
+            pass
+
         def check_connection(self):                      # #1119's line; not what this checks
             pass
 

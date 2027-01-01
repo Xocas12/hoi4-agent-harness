@@ -1767,7 +1767,9 @@ def hourly_plan_text(tags) -> str:
         "# WRITTEN by hoi4-harness (src/hoi4_harness/baked.py install): the baked plans' rules,",
         "# checked every game hour in the country's own scope (the reflex layer).",
         "llm_bridge_hourly_plan = {",
-        *(f"\tif = {{ limit = {{ tag = {t} }} llm_bridge_plan_rules_{t} = yes }}" for t in tags),
+        # is_ai: a country the person takes gets no more of its plan's orders (#1417)
+        *(f"\tif = {{ limit = {{ is_ai = yes tag = {t} }} llm_bridge_plan_rules_{t} = yes }}"
+          for t in tags),
         "}",
         ""])
 

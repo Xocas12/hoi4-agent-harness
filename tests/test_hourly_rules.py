@@ -28,7 +28,8 @@ def test_two_countries_share_one_hourly_hook_and_uninstall_restores_the_stub(tmp
     hook = (mod / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8")
     assert hook.count("llm_bridge_plan_rules_SOV = yes") == 1
     assert hook.count("llm_bridge_plan_rules_GER = yes") == 1
-    assert "if = { limit = { tag = GER }" in hook and "if = { limit = { tag = SOV }" in hook
+    for tag in ("GER", "SOV"):
+        assert f"if = {{ limit = {{ is_ai = yes tag = {tag} }}" in hook
     baked.uninstall(mod, "SOV")
     hook = (mod / modgen.HOURLY_PLAN_PATH).read_text(encoding="utf-8")
     assert "SOV" not in hook and "llm_bridge_plan_rules_GER = yes" in hook

@@ -2230,6 +2230,28 @@ class Responder:
         thread.start()
         return thread
 
+    def person_tick(self) -> None:
+        """#1417: play-ai found the person in another country (person.json, beside the run
+        folders). The chat, the war ledger and the hold on their requests follow."""
+        if self.person is None:
+            return
+        from . import deskcmd
+        from .person_watch import read_person
+
+        new = read_person(Path(self.run_dir).parent)
+        if not new or new == self.person or new == self.tag:   # own: play-ai is stopping this one
+            return
+        old, self.person = self.person, new
+        ledger = getattr(self.perception, "ledger", None)
+        if ledger is not None:
+            ledger.person = new
+        route = deskcmd.REQUEST_HOLDS.get(self.tag.upper())
+        if hasattr(route, "follow"):
+            route.follow(new)
+        self._late_news.append(f"the person now plays {new}, no longer {old}: {old} is not the "
+                               "person's country any more")
+        self._log(f"responder {self.tag}: the person now plays {new}, not {old}")
+
     def request_tick(self) -> threading.Thread | None:
         """#1294, #1329: take in the requests held for this country, on a side thread (an answer
         waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
@@ -5481,6 +5503,7 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
             self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
         try:
+            self.person_tick()
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests
             self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
