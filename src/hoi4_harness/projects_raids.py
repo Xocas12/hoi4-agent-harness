@@ -1924,7 +1924,9 @@ hooks.order("lend_scientist",
              "required": ["facility", "scientist"]})(_projects_screen("lend_scientist"))
 
 hooks.order("recall_scientist",
-            "Call a scientist you lent to an ally's facility home: they are free after 10 days.",
+            "Call a scientist you lent to an ally's facility home. It takes 10 days and works only for "
+            "the last one that joined the facility, if nobody joins or leaves meanwhile; else only the "
+            "facility's owner can send them home, by no longer sharing it.",
             {"type": "object", "properties": {"scientist": _SCIENTIST},
              "required": ["scientist"]})(_projects_screen("recall_scientist"))
 
