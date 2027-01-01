@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 from . import city_names
 from .identifiers import ambiguous_state
+from .memchannel import NO_SIGHT_LINE
 from .modlines import _fields
 
 MODULE = "world_sight"
@@ -418,6 +419,7 @@ class LiveSight:
     def _ask(self, short: str, args: dict, wait_s: float = BUSY_WAIT_S,
              timeout_s: float = POST_TIMEOUT_S, keep: Callable[[], None] | None = None) -> Answer:
         deadline = self.monotonic() + wait_s
+        reposted = False
         while True:
             why = self.why_not()
             if why is not None:
@@ -447,9 +449,15 @@ class LiveSight:
                 if keep is not None:
                     keep()
                 continue
-            if (name == "Timeout" and getattr(got, "retracted", False) and keep is not None
-                    and self._peek_open() and self.monotonic() < deadline):
-                continue                    # taken back before the game ran it: ask again
+            if name == "Timeout" and getattr(got, "retracted", False):
+                # taken back before the game ran it: ask again. Without a peek only the op-0
+                # loss (#1204) is asked again, once: a game that does not answer would cost a
+                # second timeout past the look's bound (#614)
+                if keep is None and not reposted and NO_SIGHT_LINE in str(getattr(got, "reason", "")):
+                    reposted = True
+                    continue
+                if keep is not None and self._peek_open() and self.monotonic() < deadline:
+                    continue
             return Answer(None, getattr(got, "reason", None) or name)
 
     def _peek_open(self) -> bool:
