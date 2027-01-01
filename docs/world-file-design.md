@@ -566,11 +566,20 @@ measure; nothing here was timed beside a game.
   built are asked for, the tick passes them at once, and the prompt reads the tree after that
   (`Responder._tree_settle`). A line from the person and an urgent wake ask sooner, when the
   turn begins (`Responder.tree_now`), so the pass is made while the turn takes its looks. A
-  prompt built on another thread than the tick's waits for the pass for at most 3 s
-  (`TREE_WAIT_S`), and not at all for a tick that has been inside one pass for that long (a
-  save's build beside it). With no line held back nothing is asked for and no prompt waits.
-  The log says when a prompt went on without the lines, and a chat turn's row has the wait as
-  `tree_wait_s` in its stages.
+  prompt waits for the pass for at most 3 s (`TREE_WAIT_S`), and not at all for a pass that
+  has been on its way for that long (a save's build). With no line held back nothing is asked
+  for and no prompt waits. The log says when a prompt went on without the lines, and a chat
+  turn's row has the wait as `tree_wait_s` in its stages.
+* The tick does not sit in a pass (#1526). A pass of log lines is made in a thread of its own
+  (`tree-pass-<TAG>`) and the tick waits for it for at most one second (`TREE_TICK_S`): an
+  ordinary pass takes a fraction of that, and the tick has its alerts in the same turn. A pass
+  that takes longer (a new save's sections, pages and detectors took 97 to 579 s beside the
+  responder's other threads in the war run's repeat, and a stop waited 8.5 minutes for one)
+  goes on without the tick, whose other work is done meanwhile: the stop file, the orders, the
+  raid warning, the wakes of its own detectors. There is one pass at a time. The lines read
+  while one is on its way wait for the next, in the order they came, and the end of the pass
+  brings the tick on at once, so the alerts it found are not a poll late. A prompt built in
+  the tick's own thread waits for the pass that has that tick's lines, within the same 3 s.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked

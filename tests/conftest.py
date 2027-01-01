@@ -212,6 +212,15 @@ def _tree_pages_in_the_build(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_tick_waits_for_its_tree_pass(monkeypatch):
+    """A responder's tick waits at most a second for the tree pass it starts (#1526); a slower
+    pass goes on in its own thread. In the tests a pass is a stand-in's, and a tick is waited for
+    until it has the pass's alerts, as before: a busy runner never turns a quick pass into a late
+    one. tests/test_1526_tick_off_the_pass.py sets the real bound."""
+    monkeypatch.setattr("hoi4_harness.responder.TREE_TICK_S", 30.0, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_input(monkeypatch):
     for module in input_ban.INPUT_MODULES:
         monkeypatch.setitem(sys.modules, module, None)        # `import pyautogui` -> ImportError

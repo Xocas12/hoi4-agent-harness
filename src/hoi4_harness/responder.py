@@ -228,6 +228,13 @@ TREE_MAX_S = 10.0
 #: The longest a prompt waits for the tree pass of lines that are held back when it is built
 #: (``Responder._tree_settle``) before it reads the pages as they are.
 TREE_WAIT_S = 3.0
+#: The longest the tick waits for the tree pass it has started (#1526). A pass of log lines takes
+#: a fraction of a second and the tick has its alerts in the same turn, as it always had. One
+#: that takes longer (a new save's sections and every alert detector: seconds alone, and minutes
+#: beside the responder's other threads in the war run's repeat, where a stop waited 8.5 minutes
+#: for one) goes on in its own thread: the tick's other work does not wait for it, and its
+#: alerts come with the tick that the end of the pass brings on.
+TREE_TICK_S = 1.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
@@ -352,6 +359,20 @@ def gather_from_env(environ=None, name: str = GATHER_ENV) -> float | None:
 def _urgent(alerts) -> bool:
     """Did an urgent alert (severity 3) wake this: what a paced clock hold holds for (#647)."""
     return any(getattr(a, "severity", 0) >= alerts_mod.URGENT for a in alerts or ())
+
+
+class _TreePass:
+    """One tree pass on its way (#1526): the lines it took, and how it ended."""
+
+    __slots__ = ("batch", "wanted", "asked", "began", "done", "found", "error", "left", "thread")
+
+    def __init__(self, batch: list[str], wanted: bool, asked: int, began: float):
+        self.batch, self.wanted, self.asked, self.began = batch, wanted, asked, began
+        self.done = threading.Event()
+        self.found: list = []
+        self.error: BaseException | None = None
+        self.left = False                   # whoever started it has gone on without it
+        self.thread: threading.Thread | None = None
 
 
 def _build_parts(last, count) -> str:
@@ -892,6 +913,9 @@ class Responder:
         self._tree_asked = 0
         self._tree_served = 0
         self._tree_lock = threading.RLock()         # one tree pass at a time, whoever makes it
+        #: #1526: the tree pass on its way, in a thread of its own; None between two passes.
+        #: Set and cleared under _tree_cv, as the lines and the counts beside it are.
+        self._tree_flight: _TreePass | None = None
         self._tick_thread: threading.Thread | None = None
         #: Since the last build line: log passes, their seconds, ticks whose pass was held
         #: back, passes that were asked for.
@@ -5252,10 +5276,12 @@ class Responder:
             self._tree_gen_said = gen
             took = sum((getattr(last, "seconds", None) or {}).values())
             save = getattr(last, "save_date", "")
+            with getattr(self, "_tree_cv", None) or contextlib.nullcontext():
+                # (a pass ends in its own thread and counts itself under this condition, #1526)
+                parts = _build_parts(last, getattr(self, "_tree_count", None))
             self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
                       + (f"(save of {save}) " if save else "") +
-                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)"
-                      + _build_parts(last, getattr(self, "_tree_count", None)))
+                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)" + parts)
             try:
                 from .baked import picture_age_line
 
@@ -5347,22 +5373,32 @@ class Responder:
         times what the last one took, within TREE_MIN_S and TREE_MAX_S (#1173)."""
         return min(TREE_MAX_S, max(TREE_MIN_S, TREE_SHARE * self._tree_took))
 
-    def _tree_pass(self, lines: list[str]) -> list:
+    def _tree_pass(self, lines: list[str], wait: float | None = None) -> list:
         """The world tree's log pass; with the fast path at most every ``_tree_gap()`` seconds
         (its lines wait, none is skipped), and at once when the lines held back were asked for
-        (``tree_now``, ``_tree_settle``)."""
+        (``tree_now``, ``_tree_settle``).
+
+        #1526: a pass with lines is made in a thread of its own and waited for here at most
+        ``wait`` seconds (TREE_TICK_S, the tick's, when none is given). One that takes longer
+        goes on without its caller, who has the alerts that stand. The lines read meanwhile
+        wait for the next pass, in the order they came, and the end of the pass brings the
+        tick on, so its alerts are not a poll late. One pass at a time, whoever asked for it."""
         if self.sight is None:
             return []
-        if self.perception is None:
-            return list(self.sight.on_log_lines(lines))
-        with self._tree_lock:
+        wait = TREE_TICK_S if wait is None else wait
+        with self._tree_cv:
             held = bool(self._tree_lines)           # lines an earlier tick held back
             self._tree_lines += lines
-            with self._tree_cv:
-                asked = self._tree_asked
+            if self._tree_flight is not None:
+                # A pass is on its way and has outlasted whoever started it: these lines
+                # wait for the next one, and the alerts are those that stand.
+                self._tree_count[2] += int(bool(lines))
+                return self._tree_standing()
+            asked = self._tree_asked
             wanted = asked != self._tree_served
             now = time.monotonic()
-            if self._tree_lines and not wanted and now - self._tree_at < self._tree_gap():
+            if (self.perception is not None and self._tree_lines and not wanted
+                    and now - self._tree_at < self._tree_gap()):
                 # Throttled: the tree's alerts are those that stand. [] here would read as
                 # "every condition ended" and re-wake each one on the next pass.
                 self._tree_count[2] += 1
@@ -5371,23 +5407,54 @@ class Responder:
             # held back or carried, never neither (_tree_settle).
             self._tree_carrying, self._tree_began = held, now
             batch, self._tree_lines = self._tree_lines, []
-            try:
-                if batch:
-                    self._tree_at = now
-                found = list(self.sight.on_log_lines(batch))
-            finally:
-                if batch:
-                    self._tree_took = time.monotonic() - now
-                    self._tree_count[0] += 1
-                    self._tree_count[1] += self._tree_took
-                    self._tree_count[3] += int(wanted)
-                with self._tree_cv:
-                    self._tree_began, self._tree_carrying = None, False
-                    if wanted:
-                        self._tree_served = max(self._tree_served, asked)
-                    self._tree_cv.notify_all()
-            self._tree_last = found
-            return list(found)
+            if batch:
+                self._tree_at = now
+            flight = self._tree_flight = _TreePass(batch, wanted, asked, now)
+        if not batch:
+            self._tree_fly(flight)                  # no line to pass: the sight's alerts, read here
+        else:
+            flight.thread = threading.Thread(target=self._tree_fly, args=(flight,), daemon=True,
+                                             name=f"tree-pass-{self.tag}")
+            flight.thread.start()
+            flight.done.wait(wait)
+            with self._tree_cv:
+                if not flight.done.is_set():
+                    flight.left = True              # it goes on; its end brings the tick on
+                    return self._tree_standing()
+        if flight.error is not None:
+            raise flight.error
+        return list(flight.found)
+
+    def _tree_fly(self, flight: _TreePass) -> None:
+        """Make the pass ``flight``: in its own thread, or the caller's for a pass of no lines.
+        What it found, what it took and whom it served are written down under the tree's
+        condition, which every prompt that waits for a pass is told through."""
+        try:
+            with self._tree_lock:
+                flight.found = list(self.sight.on_log_lines(flight.batch))
+        except BaseException as exc:  # noqa: BLE001 - raised where the pass was asked for, or logged
+            flight.error = exc
+        took = time.monotonic() - flight.began
+        with self._tree_cv:
+            if flight.batch:
+                self._tree_took = took
+                self._tree_count[0] += 1
+                self._tree_count[1] += took
+                self._tree_count[3] += int(flight.wanted)
+            self._tree_began, self._tree_carrying = None, False
+            if flight.wanted:
+                self._tree_served = max(self._tree_served, flight.asked)
+            if flight.error is None:
+                self._tree_last = flight.found
+            self._tree_flight = None
+            flight.done.set()
+            left = flight.left
+            self._tree_cv.notify_all()
+        if left:
+            if flight.error is not None:
+                self._log(f"responder {self.tag}: world tree: the log pass failed after {took:.1f} s: "
+                          f"{type(flight.error).__name__}: {flight.error}")
+            self.kick.set()                         # its alerts, and the lines held back meanwhile
 
     def _tree_standing(self) -> list:
         """The tree's alerts as they stand, for a tick whose pass is held back: the sight's own
@@ -5417,17 +5484,20 @@ class Responder:
         the prompt of any turn has every line the tick has read, as it had before there was a
         pace. Lines held back now are asked for here (a line from the person and an urgent
         wake asked sooner: ``tree_now``), and a pass that is carrying held-back lines is
-        waited for. The tick makes the pass; this waits for it, at most TREE_WAIT_S, then the
-        prompt reads the pages as they are and the log says so. With no line held back there
-        is nothing to wait for and this returns at once. A tick that has been inside one pass
-        for TREE_WAIT_S already (a save's build beside it) is not waited for at all, nor is
-        one of a responder that is closing. In the tick's own thread, and where no tick runs,
-        the pass is made here. A chat turn's row says what this took (``tree_wait_s``, in its
-        stages)."""
+        waited for. The tick has the pass made; this waits for it, at most TREE_WAIT_S, then
+        the prompt reads the pages as they are and the log says so. With no line held back
+        there is nothing to wait for and this returns at once. A pass that has been on its way
+        for TREE_WAIT_S already (a save's build) is not waited for at all, nor is one of a
+        responder that is closing. In the tick's own thread, and where no tick runs, the pass
+        is asked for here, within the same bound (#1526: the tick never sits in a pass). A chat
+        turn's row says what this took (``tree_wait_s``, in its stages)."""
         cv = getattr(self, "_tree_cv", None)
         if cv is None:
             return
         at = time.monotonic()
+        tick = self._tick_thread
+        # In the tick's own thread, and where no tick runs, nobody else starts the pass.
+        own = tick is None or tick is threading.current_thread() or not tick.is_alive()
         try:
             with cv:
                 if self._tree_lines and self._tree_served >= self._tree_asked:
@@ -5435,22 +5505,20 @@ class Responder:
                 asked = self._tree_asked
                 behind = self._tree_served < asked
                 carried = self._tree_carrying
-                if not behind and not carried:
+                # The pass a tick went on without has the lines that tick read. Its own prompt
+                # had them passed before #1526 (the tick sat in the pass), and waits for them
+                # here, within the bound. A prompt on another thread never waited for a pass of
+                # lines that were not held back.
+                flown = self._tree_flight if own else None
+                if flown is not None and not flown.batch:
+                    flown = None
+                if not behind and not carried and flown is None:
                     return                          # no line is held back: nothing to wait for
-            tick = self._tick_thread
-            if tick is None or tick is threading.current_thread() or not tick.is_alive():
-                try:
-                    if behind:
-                        self._tree_pass([])
-                except Exception as exc:  # noqa: BLE001 - the prompt reads the pages as they are
-                    self._log(f"responder {self.tag}: world tree: the pass asked for failed: "
-                              f"{type(exc).__name__}: {exc}")
-                return
-            if behind:
+            if behind and not own:
                 self.kick.set()                     # the tick's next turn is now
             began = self._tree_began
             if began is not None and at - began >= TREE_WAIT_S:
-                self._log(f"responder {self.tag}: world tree: the tick has been in one pass for "
+                self._log(f"responder {self.tag}: world tree: a pass has been on its way for "
                           f"{at - began:.0f} s; this prompt does not wait for the lines held "
                           "back and reads the pages as they are")
                 return
@@ -5458,18 +5526,39 @@ class Responder:
             deadline = at + TREE_WAIT_S
 
             def waiting() -> bool:
-                return self._tree_served < asked or (carried and self._tree_carrying)
+                return (self._tree_served < asked or (carried and self._tree_carrying)
+                        or (flown is not None and self._tree_flight is flown))
 
             def closing() -> bool:
                 return stopping is not None and stopping.is_set()
 
-            with cv:
-                while waiting() and not closing():
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        break
-                    cv.wait(min(left, 0.25))
-                late = waiting() and not closing()
+            asked_here = False
+
+            def mine() -> bool:
+                # the pass of the lines held back is this thread's to ask for, once the pass
+                # that is on its way (if one is) has ended
+                return (own and not asked_here and self._tree_flight is None
+                        and self._tree_served < asked)
+
+            while True:
+                with cv:
+                    while waiting() and not closing() and not mine():
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            break
+                        cv.wait(min(left, 0.25))
+                    late = waiting() and not closing()
+                    start = late and mine()
+                left = deadline - time.monotonic()
+                if not start or left <= 0:
+                    break
+                asked_here = True
+                try:
+                    self._tree_pass([], wait=left)
+                except Exception as exc:  # noqa: BLE001 - the prompt reads the pages as they are
+                    self._log(f"responder {self.tag}: world tree: the pass asked for failed: "
+                              f"{type(exc).__name__}: {exc}")
+                    return
             if late:
                 self._log(f"responder {self.tag}: world tree: the lines held back were not "
                           f"passed within {time.monotonic() - at:.1f} s; this prompt reads the "
