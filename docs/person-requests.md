@@ -42,8 +42,10 @@ once, within about three months. Neither touches anybody else's requests.
 ### What other countries ask (#1329)
 
 The game's AI answers another country's request, and `diplomacy_steer` can say its answer beforehand. For
-some kinds there is no such order, so the AI would decide alone. Those are held whoever sends them, for the
-LLM's own country only: a list entry is a receiver and a kind, so a request to a country the harness does not
+some kinds there is no such order, and for others the LLM often gave no answer, so the AI would decide
+alone. Those that matter are held whoever sends them, for the LLM's own country only. Where
+`diplomacy_steer` gave a standing answer for that country and kind, the harness gives it at once (#1477).
+A list entry is a receiver and a kind, so a request to a country the harness does not
 run is never touched. The LLM is told who asks, the terms and the id, and answers with `answer_request` and
 that id. A person's request of such a kind is one request with one answer. With nobody in the game these
 entries stand alone.
@@ -56,7 +58,8 @@ entries stand alone.
 | `peace_proposal` | 0x30BA | the LLM, by id, with the terms (held); `accept_surrender` weighs only what the AI answers |
 | `access_to_licence_production` | 0x4B99 | the LLM, by id, with the terms (held) |
 | the faction's intelligence posts: spy master, head of counter intelligence, cryptology, operations | 0x4AC5, 0x292C, 0x292D, 0x2930 | the LLM, by id (held) |
-| access, docking, air bases, offered military access, pact, joining or inviting to a faction, call to arms, lend-lease they send, licences, state control, garrison manpower, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the answer `diplomacy_steer` set for that sender |
+| joining or inviting to a faction, pact, call to arms, access, docking, air bases, offered military access | as in `person_requests.py` | the LLM's standing answer where it gave one, else the LLM, by id (held, #1477) |
+| lend-lease they send, licences, state control, garrison manpower, expeditionary forces, market access | as in `person_requests.py`, `diplo_live.py` | the game's AI, with the LLM's standing answer where it gave one |
 | `join_ally` (they offer to join your war) | 0x355F | the game's AI, alone: a faction rule can accept it by itself (slot +0x118), and an ally should not wait at the border |
 | buying equipment on the market | 0x33E9 | the game's AI, alone |
 | a mod's or the game's scripted diplomatic actions | set by each script, not one id | the game's AI, alone |
@@ -83,8 +86,14 @@ newest save's own list is compared with what the DLL's lines said: a request tha
 and that no line told of is told from the save. Where the game wrote no save for 18 days one is asked for, and
 after 23 without one the game's AI answers requests again, until a save can be compared.
 
-A save that is still loading refuses the hold ("no game yet"); it is asked for again after 60 seconds (#1391).
-Until the hold is on, the game's AI answers requests as it does without this.
+A save that is still loading refuses the hold ("no game yet"); it is asked for again after 5 seconds
+(#1391, #1477). Until the hold is on, the game's AI answers requests as it does without this.
+
+What it answered while nothing was held (a save loading, a stop, a hold that ran out) is told to the LLM once
+(#1495, `unasked.py`): who asked, on which day, and the right or pact in force since, where the save shows one.
+It is read from `active_relations/<TAG>/last_send_diplomat` of every sender, every 5 game days, and is kept in
+the run folder, so a responder that was stopped tells what came meanwhile. The save keeps only a country's last
+request and not its kind, so of two sent between two looks the earlier is not seen.
 
 ### The fallback
 

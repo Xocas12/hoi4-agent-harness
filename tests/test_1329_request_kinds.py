@@ -64,16 +64,14 @@ def order(r, country, answer, ident):
     return r({"name": "answer_request", "arguments": {"country": country, "answer": answer, "id": ident}})
 
 
-def test_1329_only_the_kinds_without_an_order_are_held(alone):
+def test_1329_the_kinds_without_an_order_are_held_and_those_to_ask_about(alone):
     game, r = alone
     assert r.exact and r._filter_sent == T.KINDS            # no sender: nobody plays
     names = {person_requests.KINDS[k] for k in person_requests.HELD_KINDS}
     assert names == {"offer_docking_rights", "offer_air_base_access", "incoming_lend_lease",
-                     *person_requests.OTHERS}
-    # what diplomacy_steer answers stays with the game's AI
-    assert not names & {"military_access", "docking_rights", "air_base_access", "offer_military_access",
-                        "non_aggression_pact", "join_faction", "offer_join_faction", "call_allies",
-                        "lend_lease", "request_licensed_production", "ask_for_state_control",
+                     *person_requests.OTHERS, *person_requests.ASKED}
+    # the rest of what diplomacy_steer answers stays with the game's AI
+    assert not names & {"lend_lease", "request_licensed_production", "ask_for_state_control",
                         "give_state_control", "market_access_rights"}
 
 
