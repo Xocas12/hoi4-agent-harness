@@ -193,12 +193,16 @@
         "offer_military_access": {
           "class": "COfferMilitaryAccessAction",
           "ctor_rva": "0x1188290",
-          "size": 120
+          "size": 120,
+          "status": "static",
+          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502)."
         },
         "offer_join_faction": {
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
-          "size": 136
+          "size": 136,
+          "status": "static",
+          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502)."
         },
         "military_access": {
           "class": "CMilitaryAccessAction",
@@ -225,7 +229,7 @@
           "class": "COfferDockingRightsAction",
           "ctor_rva": "0x1b3b7d0",
           "size": 120,
-          "status": "static",
+          "status": "confirmed",
           "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Not yet sent by send_request."
         },
         "offer_air_base_access": {

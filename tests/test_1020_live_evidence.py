@@ -1,45 +1,93 @@
 """Special projects (#1020), requests (#1028) and direct research (#1089) post without the
-``unproven`` switch only on the strength of a live run whose saves show the effect. Each check is
-its own test and stays red until its evidence is written in, so the gate cannot come off by
-accident. A check that failed in the run goes back: its layout to ``static``, its domain to
-``control_profile.UNPROVEN``."""
+``unproven`` switch only on the strength of a live run whose saves show the effect, each command on
+its own. A command of these domains is ``confirmed`` with its rig run written in, or ``static`` and
+then no order that needs it is offered."""
 
 import json
-import re
 from pathlib import Path
 
 import pytest
 
-from hoi4_harness import cmdchannel, control_profile
+from hoi4_harness import (
+    cmdchannel,
+    control_profile,
+    deskcmd,
+    projectcmd,
+    requestcmd,
+    researchcmd,
+    send_request,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-LAY = cmdchannel.load_layouts()["commands"]
+LAY = cmdchannel.load_layouts()
+COMMANDS = LAY["commands"]
 ROWS = {r["id"]: r for r in json.loads(
     (ROOT / "docs" / "action-coverage.json").read_text(encoding="utf-8"))["rows"]}
-CHECKS = {
-    "projects": ("projects", ("CAttachScientistCommand", "CStartProjectCommand"), ("X1",)),
-    "requests, refuse": ("diplomacy", ("CDiplomaticActionCommand",), ("D3", "D24")),
-    "requests, accept": ("diplomacy", ("CDiplomaticActionCommand",), ("D3", "D24")),
-    "requests, refuse a person": ("diplomacy", ("CSetAutoDiplomaticResponseCommand",), ("D34",)),
-    "research": ("research", ("CSetResearchCommand",), ("R1",)),
-}
-DOCS = {"projects": ("control-levels.md",), "research": ("control-levels.md", "research-commands.md"),
-        "diplomacy": ("control-levels.md", "llm-decisions.md", "person-requests.md")}
+PROJECTS = {c for needs in projectcmd.ORDERS.values() for c in needs}
+MINE = sorted(PROJECTS | {deskcmd.ACTION, deskcmd.RESPONSE, requestcmd.ANSWER, researchcmd.RESEARCH})
+#: coverage row -> the commands it stands for
+LIVE_ROWS = {"D3": [deskcmd.ACTION], "D34": [deskcmd.RESPONSE], "D24": [requestcmd.ANSWER],
+             "R1": [researchcmd.RESEARCH],
+             "X1": ["CStartProjectCommand"], "X3": ["CStopProjectCommand"],
+             "X2": ["CAttachScientistCommand", "CUnattachScientistCommand"],
+             "G10": ["CRecruitScientistCommand"],
+             "C7": ["CDismantleFacilityCommand", "CAbortDismantleFacilityCommand"],
+             "D35": ["CAddFactionProgramCommand", "CRemoveFactionProgramCommand"],
+             "D36": ["CFactionAttachScientistCommand", "CFactionUnattachScientistCommand"]}
 
 
-@pytest.mark.parametrize("check", CHECKS)
-def test_1020_the_switch_comes_off_only_with_the_live_evidence_written_down(check):
-    domain, commands, rows = CHECKS[check]
-    if domain in control_profile.UNPROVEN:
-        assert all(LAY[c]["status"] == "static" for c in commands), f"{domain} is gated: keep it static"
-        return
-    for name in commands:
-        assert LAY[name]["status"] == "confirmed", name
-        assert f"TO FILL ({check})" not in LAY[name]["evidence"], f"{name}: no live run is named yet"
-        assert f"({check}): rig run" in LAY[name]["evidence"], f"{name}: write '({check}): rig run ...'"
-    for doc in DOCS[domain]:
-        text = (ROOT / "docs" / doc).read_text(encoding="utf-8")
-        topic = "requests" if domain == "diplomacy" else domain
-        assert not re.search(rf"TO FILL \({topic}", text), f"docs/{doc}: the live proof is not written in"
-    for row in rows:
-        assert ROWS[row]["proof"] == "live", f"{row}: still {ROWS[row]['proof']} in the coverage table"
+def _seen(entry) -> bool:
+    text = entry.get("evidence", "")
+    return "rig run" in text and "TO FILL" not in text
+
+
+@pytest.mark.parametrize("name", MINE)
+def test_1020_a_command_is_confirmed_only_with_its_live_run_written_down(name):
+    entry = COMMANDS[name]
+    assert entry["status"] in ("static", "confirmed")
+    if entry["status"] == "confirmed":
+        assert _seen(entry), f"{name}: no live run is named"
+
+
+def test_1020_a_hold_is_confirmed_only_with_its_live_run_written_down():
+    for entry in (LAY["call_holds"]["scientists"], LAY["call_holds"]["project_start"],
+                  LAY["ai_filter"]["requests"]):
+        assert entry["status"] == "static" or _seen(entry)
+
+
+def _project_route(tmp_path, **kw):
+    return projectcmd.ProjectRoute("USA", lambda: None, tmp_path / "a.hoi4", dict, dict, **kw)
+
+
+def test_1020_an_order_is_offered_by_itself_when_every_command_it_needs_is_confirmed(tmp_path):
+    route, asked = _project_route(tmp_path), _project_route(tmp_path, unproven=True)
+    for order, needs in projectcmd.ORDERS.items():
+        assert route.offers(order) is all(COMMANDS[c]["status"] == "confirmed" for c in needs), order
+        assert asked.offers(order), order
+    # failed live (#1403): offered only on request
+    assert not route.offers("recall_scientist")
+
+
+def test_1028_only_requests_seen_live_are_sent_without_the_switch(tmp_path):
+    actions = COMMANDS[deskcmd.ACTION]["actions"]
+    route = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict)
+    assert route.sendable == tuple(
+        a for a, e in actions.items() if "order" not in e and e.get("status", "confirmed") == "confirmed")
+    assert "non_aggression_pact" in route.sendable and "offer_join_faction" not in route.sendable
+    asked = deskcmd.DiplomacyRoute("SWE", lambda order: None, lambda: None, dict, unproven=True)
+    assert "offer_join_faction" in asked.sendable
+    sends = send_request.SendRoute("SWE", lambda: None, tmp_path / "a.hoi4", dict)
+    withheld = sends.withheld(send_request.ORDER).get("request", {})
+    assert set(withheld) == {k for k in send_request.KINDS if actions[k]["status"] != "confirmed"}
+
+
+def test_1020_the_domains_need_no_switch_and_old_words_still_parse():
+    for domain in ("projects", "diplomacy", "research"):
+        assert domain not in control_profile.UNPROVEN
+        assert control_profile.parse(f"commander,unproven={domain}")
+
+
+@pytest.mark.parametrize("row", sorted(LIVE_ROWS))
+def test_1020_the_coverage_table_says_live_only_where_it_was_seen(row):
+    seen = all(COMMANDS[c]["status"] == "confirmed" for c in LIVE_ROWS[row])
+    assert (ROWS[row]["proof"] == "live") is seen, row

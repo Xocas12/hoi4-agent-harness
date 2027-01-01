@@ -126,7 +126,8 @@ PERSON: dict[str, str] = {}
 
 NOT_ROUTED = (
     "answer_request is carried only by the command DLL (the diplomacy screen's own commands), and "
-    "this game has no such route (diplomacy=command with --command-dll). A person's request is then answered by the game's AI "
+    "this game has no such route (diplomacy=command with --command-dll). "
+    "A person's request is then answered by the game's AI "
     "on its own reasons: promise nothing about it")
 
 
