@@ -63,6 +63,15 @@ AI answers it, and the LLM is told that it did; the same when the game refuses t
 within 10 seconds. If the harness stops, it releases the hold; if it dies, the DLL's lease ends within
 180 seconds.
 
+The hold also ends while the harness runs, where it would keep a request from the AI that no LLM was told of
+(#1395). It is given up when the watch for requests has not come round for 180 seconds. Every 5 game days the
+newest save's own list is compared with what the DLL's lines said: a request that has waited two days
+and that no line told of is told from the save. Where the game wrote no save for 18 days one is asked for, and
+after 23 without one the game's AI answers requests again, until a save can be compared.
+
+A save that is still loading refuses the hold ("no game yet"); it is asked for again after 60 seconds (#1391).
+Until the hold is on, the game's AI answers requests as it does without this.
+
 ### The fallback
 
 Where the hold is not on (a DLL without it, the person's country not known), the older route carries the

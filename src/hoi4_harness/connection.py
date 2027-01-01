@@ -37,6 +37,10 @@ GRACE_DAYS = 2
 #: Bytes read from game.log per poll at most: a long log is caught up over a few polls.
 CHUNK = 4 * 1024 * 1024
 _STAMP = re.compile(rb"(?m)^\[[^\]\n]*\]\[(\d{4})\.(\d{1,2})\.(\d{1,2})")
+#: Loading writes its history lines at 1936.1.1 whatever the save's date, then this marker; a game
+#: loaded later in the same log writes it again. Days count from the newest one (#1387).
+_HISTORY = re.compile(rb"(?m)^\[[^\]\n]*\]\[[^\]\n]*\]: Executing History from [^\n]*\n")
+_LAUNCH = b"[[ Launching SINGLEPLAYER-game ]]"
 _TAGGED = re.compile(rb"LLMB\|v\d+\|\w+\|[^\r\n]*?\btag=([A-Z][A-Z0-9]{2})\b")
 
 WAITING, CONNECTING, OFFLINE, ONLINE = "waiting", "connecting", "offline", "online"
@@ -81,7 +85,10 @@ class LogScan:
         data = self._tail + data
         cut = data.rfind(b"\n") + 1
         data, self._tail = data[:cut], data[cut:]
-        stamps = _STAMP.findall(data)
+        at = data.rfind(_LAUNCH)
+        if at >= 0:
+            self.first = self.last = None
+        stamps = _STAMP.findall(_HISTORY.sub(b"", data[max(at, 0):]))
         if stamps:
             dates = [game_calendar.iso(int(y), int(m), int(d)) for y, m, d in (stamps[0], stamps[-1])]
             self.first = self.first or dates[0]
@@ -90,7 +97,7 @@ class LogScan:
         return self
 
     def days(self) -> int:
-        """Game days from the log's first dated line to its newest (0 without two of them)."""
+        """Game days from the loaded game's first dated line to its newest (0 without two)."""
         if not self.first or not self.last:
             return 0
         try:

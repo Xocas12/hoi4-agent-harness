@@ -147,8 +147,13 @@ def plan(channel, call, state=None):
 def test_construction_is_one_guarded_level_per_block_in_the_state(tmp_path, index):
     _, _, _, channel = rig(tmp_path, index)
     (line,) = plan(channel, BUILD)
-    block = ("if = { limit = { is_owned_by = SWE free_building_slots = { building = arms_factory "
-             "size > 0 } } add_building_construction = { type = arms_factory level = 1 "
+    # #1356: the screen's checks, each its own clause, the first failing one logged
+    log = 'log = "LLMB|v5|build|SWE|arms_factory|{}"'
+    block = ("if = { limit = { NOT = { is_owned_by = SWE } } " + log.format("owner") + " } "
+             "else_if = { limit = { NOT = { is_controlled_by = SWE } } " + log.format("control")
+             + " } else_if = { limit = { NOT = { free_building_slots = { building = arms_factory "
+             "size > 0 include_constructions = yes } } } " + log.format("slot") + " } "
+             "else = { add_building_construction = { type = arms_factory level = 1 "
              "instant_build = no } }")
     assert line == f"eval_effect SWE = {{ 1 = {{ {block} {block} }} }}"
 
