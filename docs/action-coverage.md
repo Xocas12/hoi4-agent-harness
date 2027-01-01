@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **159** | **57** | **3** | **36** | **62** | **1** |
 
-Of the exact rows, 43 are proven live, 12 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 44 are proven live, 11 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -91,7 +91,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | C4 | Upgrade a railway level | `CChangeRailwayConstructionLeveLCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CChangeRailwayConstructionLeveLCommand |
 | C5 | Cancel or remove queued construction | `CRemoveConstructionCommand`, `CRemoveAllConstructionCommand` | none | none | - | NOT_FAITHFUL 'edit queued construction' |
 | C6 | Remove a building level, replace a building, convert a factory | `CRemoveBuildingLevelCommand`, `CReplaceBuildingCommand`, `CConvertFactoryCommand` | none | none | - | no route today: no script effect does it and the harness offers no order; the way in is the command DLL posting CRemoveBuildingLevelCommand |
-| C7 | Dismantle a special project facility, or stop dismantling | `CDismantleFacilityCommand`, `CAbortDismantleFacilityCommand` | exact | static | projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295) | 100 days; abort stops it; rig run pending |
+| C7 | Dismantle a special project facility, or stop dismantling | `CDismantleFacilityCommand`, `CAbortDismantleFacilityCommand` | exact | live | projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (#1295) | 100 days; abort stops it; the end of the 100 days was not waited for |
 
 ## Research and doctrines
 

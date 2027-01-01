@@ -269,14 +269,14 @@
     "CAbortDismantleFacilityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (#1295)",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
    "key": "dismantle_facility",
-   "note": "100 days; abort stops it; rig run pending"
+   "note": "100 days; abort stops it; the end of the 100 days was not waited for"
   },
   {
    "id": "R1",

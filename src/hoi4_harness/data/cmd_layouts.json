@@ -1441,8 +1441,8 @@
       ],
       "needs": "class_tests",
       "effect": "starts dismantling a special project facility (DISMANTLE_FACILITY_DAYS)",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c): USA ordered facility 7315 dismantled; S7 (1942-08-15) shows its count of 100 days running at 1. The end of the 100 days was not waited for."
     },
     "CAbortDismantleFacilityCommand": {
       "mode": "factory",
@@ -1468,8 +1468,8 @@
       ],
       "needs": "class_tests",
       "effect": "stops the dismantling of a special project facility",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c): the same order with abort; S8 (1942-08-16) shows the count of facility 7315 stopped."
     },
     "CIncomingDiplomaticActionActingCommand": {
       "mode": "factory",
