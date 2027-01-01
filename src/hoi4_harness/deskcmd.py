@@ -1517,6 +1517,13 @@ class AirNavyRoute(_Filter, _Route):
         if not self._allowed(plan.command):
             raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
                                                domain=self._layout(plan.command).get("domain")))
+        proven = self._layout(plan.command).get("proven_units")
+        unit = plan.values.get("sub_unit")
+        if proven and unit and unit not in proven and "air" not in self.unproven_domains:
+            # one layout, confirmed for some units only: CDeployAirWingCommand is proven live for
+            # nuclear missiles, not yet for planes (#1447, #1473)
+            raise NotNow(f"deploying {unit} is not proven live yet (only {', '.join(proven)} is), so "
+                         "it is not posted; unproven=air posts it as read")
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")

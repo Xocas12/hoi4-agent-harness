@@ -17,7 +17,7 @@ def test_1469_the_toggle_layout_is_the_screens_command():
     lay = cmdchannel.load_layouts()["commands"]
     cmd = lay["CSetRaidAutoComplete"]
     assert cmd["class"] == "NRaids::NNet::CSetRaidAutoComplete" and cmd["ctor_rva"] == "0x1bccea0"
-    assert cmd["size"] == 56 and cmd["status"] == "static"
+    assert cmd["size"] == 56 and cmd["status"] == "confirmed"
     assert [a["name"] for a in cmd["args"]] == ["raid", "auto_complete"]
     assert "does not turn auto-launch on" in lay["CSetRaidAutoLaunchOption"]["effect"]
 
@@ -90,3 +90,18 @@ def test_1469_the_raids_view_row_says_it():
     assert projects_raids.auto_launch_text(raid).startswith("off: it launches only by launch_raid")
     raid["auto_launch"] = "yes"
     assert "above 20%" in projects_raids.auto_launch_text(raid)
+
+
+def test_1469_auto_launch_is_offered_and_posted_without_unproven(tmp_path, index):  # noqa: F811
+    # EDIT-B4 (#1469): raids 557 and 558 launched by themselves once the toggle was on, so the
+    # order is the LLM's by default, as the recall became in #1462; only "on" is proven live
+    lay = cmdchannel.load_layouts()["commands"]
+    for name in ("CSetRaidAutoComplete", "CSetRaidAutoLaunchOption"):
+        assert lay[name]["status"] == "confirmed" and "EDIT-B4" in lay[name]["evidence"], name
+    assert 'Only "on" is proven' in lay["CSetRaidAutoComplete"]["evidence"]
+    game = SetGame(tmp_path)
+    r = route(game, index, unproven=False)
+    assert r.offers("set_raid_auto_launch")
+    got = r(order("set_raid_auto_launch", raid=500, auto_launch=True, min_success=80))
+    assert got.ok, got.text
+    assert game.set == [("auto", 500, 4), ("toggle", 500, 1)]

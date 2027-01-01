@@ -68,8 +68,9 @@ def test_1290_offered_only_where_the_layout_can_post(tmp_path, index):  # noqa: 
         for n in (deskcmd.RAID_CREATE, deskcmd.RAID_LAUNCH, deskcmd.RAID_CANCEL)}}}
     r = route(game, index, unproven=False)
     r.layouts = confirmed
+    # #1469: the auto-launch commands are confirmed from EDIT-B3/B4; the risk dial's is not
     assert r.offers("launch_raid") and not r.offers("set_raid_risk")
-    assert not r.offers("set_raid_auto_launch")
+    assert r.offers("set_raid_auto_launch")
 
 
 def test_1290_the_orders_are_listed_and_checked_before_the_route(index, monkeypatch):  # noqa: F811
