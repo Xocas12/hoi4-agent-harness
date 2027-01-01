@@ -3170,7 +3170,9 @@ class GameSight:
                                   adapter=_LiveAdapter(self.live) if self.live is not None else None,
                                   front=self.front, maps=args["maps"],
                                   layer=getattr(observer, "layer", None),
-                                  person=args.get("person", True))
+                                  person=args.get("person", True),
+                                  # #1492: the sections first, the pages on their own thread
+                                  pages=os.environ.get("HOI4_TREE_PAGES", "after"))
             try:
                 tools.write_reference(args["out_dir"], me)
             except Exception as exc:  # noqa: BLE001 - the reference files are a help
