@@ -22,7 +22,7 @@ and the country's own bombs.
 #1449 appends ``|nk=<1|2>``: 2 for a thermonuclear bomb (the state has fallout_thermonuclear
 and no fallout_atomic, which a thermonuclear raid removes), 1 otherwise; a line without it is
 read as before. ``left`` is num_of_nukes, which counts fission bombs only, after either kind; no trigger
-counts thermonuclear bombs, so their stock is the save's (view=nukes).
+counts thermonuclear bombs, so their stock is the newest save's (note_stock), dated in the line.
 
 It extends the older ``evt|tag=<dropper>|kind=36|detail=nuke`` line (still read: a drop with
 no target). ``left`` is the dropper's bombs after this one: shown to the dropper only (no screen
@@ -125,7 +125,45 @@ def _whose(d: Drop, me: str) -> str:
     return "yours" if tag == me else f"{tag}'s"
 
 
-def text(d: Drop, me: str, *, short: bool = False) -> str:
+@dataclass(frozen=True)
+class Stock:
+    """The thermonuclear bombs one save holds for a country (#1449)."""
+
+    day: str
+    #: Free bombs (raid_plan.bomb_counts: those on planned raids already taken off).
+    thermo: int
+    #: True when the save shows a thermonuclear raid of the country's that has not ended.
+    raid_pending: bool = False
+
+
+#: tag -> the newest save's thermonuclear stock (projects_raids.note_bombs, once per save).
+_STOCK: dict[str, Stock] = {}
+
+
+def note_stock(tag: str, stock: Stock | None) -> None:
+    """File what the newest save holds; None (no confirmed count) forgets the older one."""
+    with _LOCK:
+        if stock is None:
+            _STOCK.pop((tag or "").upper(), None)
+        else:
+            _STOCK[(tag or "").upper()] = stock
+
+
+def _thermo_words(me: str) -> str:
+    stock = _STOCK.get(me)
+    if stock is None:
+        return (", and your thermonuclear bombs are counted in view=nukes (from the save: the "
+                "game gives no count of them at the drop)")
+    n = stock.thermo
+    out = (f" and {n} thermonuclear bomb{'s' if n != 1 else ''} (as your save of "
+           f"{stock.day or 'an unread date'} counts them")
+    if n and not stock.raid_pending:
+        out += ("; it shows no thermonuclear raid of yours still to fly, so it may still count "
+                "the one that just fell")
+    return out + ")"
+
+
+def text(d: Drop, me: str, *, short: bool = False, stock: bool = True) -> str:
     """The line a country reads about a drop: who, on which state, whose it is, what it does."""
     me = (me or "").upper()
     who = "you" if d.dropper == me else d.dropper
@@ -137,9 +175,9 @@ def text(d: Drop, me: str, *, short: bool = False) -> str:
         out = f"{who} dropped {bomb} on {d.where()}" + (f", {whose}" if whose else "")
     if d.dropper == me and d.left is not None:
         if d.thermo:
-            out += (f"; you have {d.left} atomic (fission) bomb{'s' if d.left != 1 else ''} left, "
-                    "and your thermonuclear bombs are counted in view=nukes (from the save: the "
-                    "game gives no count of them at the drop)")
+            out += f"; you have {d.left} atomic (fission) bomb{'s' if d.left != 1 else ''} left"
+            # the drop list of a page is history: today's stock does not belong on its lines
+            out += _thermo_words(me) if stock else ""
         else:
             out += f"; you have {d.left} bomb{'s' if d.left != 1 else ''} left"
     if d.targeted():
@@ -255,7 +293,7 @@ def page(tag: str, lines) -> str:
         out.append("- none seen in the log")
     out += ["", "## Drops, newest first"]
     if seen:
-        out += [f"- {day or '?'}: {text(d, me, short=True)}" for day, d in reversed(seen[-40:])]
+        out += [f"- {day or '?'}: {text(d, me, short=True, stock=False)}" for day, d in reversed(seen[-40:])]
     else:
         out.append("- none")
     out += ["", "## What a bomb does", f"- {EFFECT}.",
