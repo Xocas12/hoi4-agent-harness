@@ -115,6 +115,7 @@ def test_1329_a_persons_request_of_a_held_kind_gets_one_answer(tmp_path, monkeyp
 
 def test_1329_the_llm_is_told_when_the_games_ai_answered_instead(alone):
     game, r = alone
+    r.watch("1942-01-30")                                   # the watch ran when it was sent (#1413)
     game.sends("offer_docking_rights", 7, sender=FRA)
     r.watch("1942-02-01")
     assert r.watch("1942-02-18") == []

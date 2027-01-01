@@ -176,6 +176,7 @@ def test_1294_a_request_with_contents_is_never_accepted_unseen(held):
 
 def test_1294_the_person_is_never_left_without_an_answer(held):
     game, r = held
+    r.watch("1942-01-30")                                   # the watch ran when it was sent (#1413)
     game.sends("docking_rights", 7)
     r.watch("1942-02-01")
     assert r.watch("1942-02-18") == []

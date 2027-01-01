@@ -35,6 +35,7 @@ response."""
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -94,6 +95,8 @@ class Waiting:
     from_save: bool = False
     #: ``since`` is the day it was heard of, and it may be older (#1413)
     undated: bool = False
+    #: the LLM was told that the day is being checked, and hears it when it is known
+    checking: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self.let_go: list[int] = []                     # handles the game's AI may answer
         self._held_until = self._hold_after = float("-inf")
         self.heard: list[int] = []                      # ids the DLL's lines or a save told of
+        self._dating: threading.Thread | None = None
         self._forget_checks()
         super().__init__(tag, channel, indexes, run_dir, **kw)
 
@@ -297,21 +301,24 @@ class HeldRequestRoute(_Filter, RequestRoute):
             news, ask = self._collect(channel, today)
         news += self._compare(channel, today)
         save: list[str] = []                                    # one save for all of them
-        self._date_waiting(channel, save)
         others: list[tuple[int, str]] = []
         for one in ask:
             terms = self._terms(channel, one, save)
+            if save and one.undated:
+                self._redate(save[0])
             with self._lock:
                 if self.waiting.get(one.asked.id) is not one or one.posted:
                     continue                                    # answered while the save was read
                 days = self._days(one, today)
                 if days >= LATEST_DAYS:
                     continue                                    # too late to ask: let go next time
+                one.checking = one.undated
                 until = "" if one.undated else _until(one.since, days)
                 mine = one.country == self.person
                 promised = mine and self.intents.get(one.name, {}).get("answer") == "accept"
                 said = person_requests.asked_text(one.country, one.asked.id, one.name, terms,
-                                                  until, promised, person=mine)
+                                                  until, promised, person=mine,
+                                                  checking=one.undated)
                 if mine:
                     news.append(News(said, wake=True, key=f"person_request|{one.asked.id}"))
                 else:
@@ -319,6 +326,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         if others:
             news.append(News(" ".join(said for _i, said in others), wake=True, urgent=False,
                              key="request|" + ",".join(str(i) for i, _said in others)))
+        self._date_waiting(channel)
         return news
 
     def _see_day(self, today: str) -> None:
@@ -328,19 +336,30 @@ class HeldRequestRoute(_Filter, RequestRoute):
             self._steady = today
         self._last_day = today
 
-    def _date_waiting(self, channel, save: list[str]) -> None:
+    def _date_waiting(self, channel) -> None:
         """Date the requests that may be older than the day they were heard of, from a save asked
-        for now (#1413): after a load the game's 30 days go on, and so must the LLM's."""
+        for now (#1413): after a load the game's 30 days go on, and so must the LLM's. On a thread
+        of its own, as a save may take a minute and a half and the LLM was told already."""
         if self._clock() < self._date_after or not any(
                 w.undated and not w.posted for w in self.waiting.values()):
             return
-        try:
-            save.append(self._save(channel))
-        except Exception as exc:  # noqa: BLE001 - asked again; until then no day is told
-            self._date_after = self._clock() + SAVE_RETRY_S
-            self._log(f"requests {self.tag}: no save to read when the waiting requests were sent: {exc}")
+        self._date_after = self._clock() + SAVE_RETRY_S
+        if self._dating is not None and self._dating.is_alive():
             return
-        self._redate(save[0])
+        born = self._born
+
+        def run() -> None:
+            try:
+                text = self._save(channel)
+            except Exception as exc:  # noqa: BLE001 - asked again; until then no day is told
+                self._log(f"requests {self.tag}: no save to read when the waiting requests were "
+                          f"sent: {exc}")
+                return
+            if self._born == born:                          # no other save was loaded meanwhile
+                self._redate(text)
+
+        self._dating = threading.Thread(target=run, daemon=True, name=f"request-days-{self.tag}")
+        self._dating.start()
 
     def _redate(self, text: str) -> None:
         """Take the day each waiting request was sent from a save's text."""
@@ -398,6 +417,11 @@ class HeldRequestRoute(_Filter, RequestRoute):
                                      "said ahead"))
                     continue
             days = self._days(one, today)
+            if one.checking and not one.undated:
+                one.checking = False
+                if days < LAST_CALL_DAYS and game_calendar.parse(one.since):    # else the lines below say it
+                    news.append(News(f"{one.country}'s {self._name(one)} (request {one.asked.id}) was sent "
+                                     f"on {one.since}: it waits for you until {_until(one.since, days)}"))
             if not one.told:
                 one.told = True
                 ask.append(one)
