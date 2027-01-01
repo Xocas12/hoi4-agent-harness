@@ -531,7 +531,9 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
 
     def save_now() -> int:
         """Post ``CAutosave`` (flag 1) and return its sequence number; NotReady or ValueError
-        when it cannot be sent. The ack is not waited for: the save on disk is the answer."""
+        when it cannot be sent. The ack is not waited for: the save on disk is the answer. With
+        nobody playing, a save another request asked for may be on its way: nothing is posted
+        then, and the number is 0 (#1455)."""
         from .. import save_guard
 
         # one path for every harness save: a person's own autosave is put back (#1090)
@@ -541,7 +543,7 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
             autosave=(Path(saves) / "autosave.hoi4") if saves is not None else None, wait=False)
         if saved.ack is None:
             raise ValueError(saved.why or "the save request was not posted")
-        return saved.ack
+        return 0 if isinstance(saved.ack, save_guard.Shared) else saved.ack
 
     route.why_not = why_not
     route.save_now = save_now
