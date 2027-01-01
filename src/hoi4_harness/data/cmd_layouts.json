@@ -226,7 +226,7 @@
           "ctor_rva": "0x1b3b7d0",
           "size": 120,
           "status": "static",
-          "evidence": "#1401: Not posted in the rig yet."
+          "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Not yet sent by send_request."
         },
         "offer_air_base_access": {
           "class": "COfferAirBaseAccessAction",
