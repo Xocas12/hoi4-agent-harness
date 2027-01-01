@@ -2,7 +2,8 @@
 
 Status: run on 2027-01-01 in two launches (the second for what the first could not show). Each command that
 passed says so, with its saves, in `cmd_layouts.json`; the ones that did not stay `static` and are not offered
-without `unproven=`. A recalled scientist stayed with the ally after the 10 days (#1403), so recall is off.
+without `unproven=`. A recalled scientist stayed with the ally after the 10 days (#1403): only the last one that
+joined a facility goes home. That was seen in a third launch the same day, so recall is on, for that one.
 One launch is about 45 minutes, on a build with the project orders, the project holds and
 the held requests, and a command DLL built from that same source. It replaces the project and the
 person's steps of [live-order-checks.md](live-order-checks.md). An order's `"ok": true` is not a pass:

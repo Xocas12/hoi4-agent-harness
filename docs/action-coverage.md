@@ -46,7 +46,7 @@ The owner's rule: the LLM can take every action that a human player, or the game
 | Raids (excluded: the raids agent owns them) | 1 | 0 | 0 | 0 | 0 | 1 |
 | **All** | **159** | **57** | **3** | **36** | **62** | **1** |
 
-Of the exact rows, 45 are proven live, 10 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
+Of the exact rows, 46 are proven live, 9 are static (posted only as unproven) and 2 are tested offline only. Command classes: 462, of which 347 carry an action row and 115 are not actions (list below).
 
 The mechanics guide's matrix (58 mechanics, under game_ai 8 faithful, 32 steer only, 18 nothing) counted mechanics, not actions, and predates the command routes. It is superseded here for actions.
 
@@ -172,7 +172,7 @@ Battle plans (B rows) stay steer: the micro work moves the divisions, and drawin
 | D33 | Faction intelligence advisor slots | `NFactions::CUpdateIntelligenceAdvisorSlotCommand`, `NFactions::CRemoveIntelligenceAdvisorFromSlotCommand` | exact | live | run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, leave_faction_post (intelligence=command) | taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV) and putting an advisor in one (P8ADV2); the requests for the other two posts wait for their own layouts (#1287, #1300) |
 | D34 | Set automatic responses: always accept or decline one kind of foreign request, or all of them | `CSetAutoDiplomaticResponseCommand` | exact | live | diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute, #1028) | the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender |
 | D35 | Share a special project facility with the faction, or take it back | `NFactions::CAddFactionProgramCommand`, `NFactions::CRemoveFactionProgramCommand` | exact | live | projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (#1328) | 1 faction initiative, 3 facilities at most |
-| D36 | Lend a scientist to an ally's shared facility, or call them home | `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | exact | static | projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (unproven=projects, #1328) | 25 political power, one per country and facility, 3 at most; 10 days to come home; lending is seen live; the recall is not offered: a recalled scientist stayed past the 10 days (#1403) |
+| D36 | Lend a scientist to an ally's shared facility, or call them home | `NFactions::CFactionAttachScientistCommand`, `NFactions::CFactionUnattachScientistCommand` | exact | live | projects=command: ProjectRoute posts CFactionAttachScientistCommand for lend_scientist and CFactionUnattachScientistCommand for recall_scientist (#1328) | 25 political power, one per country and facility, 3 at most; 10 days to come home, for the last one that joined the facility only: the game loses the others (#1403) |
 
 ## Trade and the market
 
