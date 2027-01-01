@@ -2099,8 +2099,9 @@ class Responder:
         def run() -> None:
             try:
                 said = route.keep_filter()
-                if said:
+                if said and said != getattr(self, "_ai_filter_said", ""):     # tried again in 5 s (#1477)
                     self._log(f"responder {self.tag}: {said}")
+                    self._ai_filter_said = said
             except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
                 self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
 

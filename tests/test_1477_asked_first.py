@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import test_1294_requests as T
-from hoi4_harness import cli, decisions, deskcmd, requestcmd
+from hoi4_harness import cli, cmdchannel, decisions, deskcmd, requestcmd, responder
 from hoi4_harness.baked import Delivered, Delivery
 from test_502_event_diplomacy_commands import steer
 
@@ -119,3 +119,23 @@ def test_1477_the_answers_the_loaded_save_holds_count(tmp_path, monkeypatch):
         SimpleNamespace(watch=SimpleNamespace(focus_state=lambda: None), lookup=None),
         tmp_path, tmp_path, tmp_path / "game.log", [], None, lambda s: None, user=tmp_path)
     assert route.answer_to("FRA", "call_allies") == "refuse"
+
+
+def test_1477_the_hold_is_on_within_seconds_of_the_game_being_there(tmp_path, monkeypatch):
+    game = T.Game()
+    r = T.route(tmp_path, game)
+    monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {"SOV": r})
+    monkeypatch.setattr(deskcmd, "AI_FILTERS", {"SOV": r})
+    answer, loading = game.post_wait, [True]
+    monkeypatch.setattr(game, "post_wait", lambda recipe, timeout=5.0, **kw: (
+        cmdchannel.Ack(1, posted=False, refused="no game yet") if loading[0]
+        else answer(recipe, timeout, **kw)))
+    said = []
+    me = SimpleNamespace(tag="SOV", _log=said.append)
+    for _ in range(3):                                      # the save loads: asked again, said once
+        responder.Responder.ai_filter_tick(me).join(5)
+        game.now += 10.0                                    # responder.LEASE_BEAT_S
+    assert not r.exact and len(said) == 1 and "left to the game's AI: no game yet" in said[0]
+    loading[0] = False
+    responder.Responder.ai_filter_tick(me).join(5)
+    assert r.exact and "does not answer" in said[1]
