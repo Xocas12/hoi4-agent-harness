@@ -2038,12 +2038,12 @@ class Responder:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
         time, and only while an intent has unit orders owed or is in its hold."""
         fronts = getattr(self, "fronts", None)
+        last = getattr(self, "_fronts_thread", None)
+        if last is not None and last.is_alive():
+            return last         # asked first: the pass has the desk's lock while it posts (#1521)
         if fronts is None or not fronts.controller.available() \
                 or not (fronts.owed() or fronts.holding()):
             return None
-        last = getattr(self, "_fronts_thread", None)
-        if last is not None and last.is_alive():
-            return last
 
         def run() -> None:
             try:
@@ -2153,8 +2153,9 @@ class Responder:
         def run() -> None:
             try:
                 said = route.keep_filter()
-                if said:
+                if said and said != getattr(self, "_ai_filter_said", ""):     # tried again in 5 s (#1477)
                     self._log(f"responder {self.tag}: {said}")
+                    self._ai_filter_said = said
             except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
                 self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
 
@@ -2227,6 +2228,27 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"launch-sends-{self.tag}")
         self._launch_sends_thread = thread
+        thread.start()
+        return thread
+
+    def sent_requests_tick(self) -> threading.Thread | None:
+        """#1475: what became of the requests this country sent, on a side thread (it reads a save)."""
+        from . import sent_requests
+
+        sent, last = sent_requests.SENT.get(self.tag.upper()), self.__dict__.get("_sent_thread")
+        if sent is None or (last is not None and last.is_alive()):
+            return last
+
+        def run() -> None:
+            try:
+                for said in sent.tick(str(self._now_date() or self._date() or "")):
+                    self._log(f"responder {self.tag}: {said}")
+                    self._late_news.append(said)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"sent-requests-{self.tag}")
+        self._sent_thread = thread
         thread.start()
         return thread
 
@@ -5149,6 +5171,12 @@ class Responder:
                       + (f"(save of {save}) " if save else "") +
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)"
                       + _build_parts(last, getattr(self, "_tree_count", None)))
+        pages = getattr(tree, "last_pages", None)
+        if pages is not None and pages != getattr(self, "_tree_pages_said", None):
+            self._tree_pages_said = pages
+            self._log(f"responder {self.tag}: world tree: pages from the save of {pages[0] or '?'} "
+                      f"rendered in {pages[1]:.1f} s ({pages[2]} pages; slowest {pages[3]} "
+                      f"{pages[4]:.1f} s)")
         watch = getattr(self.sight, "watch", None) if self.sight is not None else None
         done = getattr(watch, "last_pass", None)
         if done is not None and done != getattr(self, "_watch_pass_said", None):
@@ -5371,11 +5399,8 @@ class Responder:
                     self._log(f"responder {self.tag}: lifted a clock hold its process left behind")
             except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
                 self._log(f"responder {self.tag}: clock sweep: {type(exc).__name__}: {exc}")
-        if getattr(self, "live_rules", None) is not None:
-            try:
-                self.live_rules.tick()
-            except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
-                self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
+        # on the judge thread: a fired rule's orders may wait for the post limit (#1521)
+        self._judge_soon()
         self.apply_live_updates()
         try:
             self._reviews_tick()
@@ -5480,6 +5505,10 @@ class Responder:
             self.launch_sends_tick(lines)
         except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
             self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
+        try:
+            self.sent_requests_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the requests this country sent
+            self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
         try:
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests
@@ -5717,8 +5746,13 @@ class Responder:
         if said:
             self._log(f"responder {self.tag}: {said}")
 
+    #: multi_llm.CommandGate of this process, when several LLM countries share the game.
+    command_gate = None
+
     def close(self) -> None:
         self._stopping.set()
+        if self.command_gate is not None:
+            self.command_gate.stop()        # no order waits on, nor follows what is given back here
         self._chat_kick.set()
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
@@ -5760,6 +5794,8 @@ class Responder:
             self.typing.clear(self.tag)
         except (OSError, TimeoutError):
             pass
+        if self.command_gate is not None:
+            self.command_gate.close()
 
 
 def _one_at_a_time(owner, attr: str, name: str, run: Callable[[], None]) -> threading.Thread:

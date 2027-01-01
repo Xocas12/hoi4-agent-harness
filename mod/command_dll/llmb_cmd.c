@@ -169,7 +169,10 @@ enum { FLAG_FORCED = 1, FLAG_FACTORY = 2, FLAG_IF_PAUSED = 4, FLAG_IF_RUNNING = 
        FLAG_AI_FILTER = 32768,
        /* only with FLAG_OBJECTS (#1447): the command's own resolve slot fills the pointer its
         * Read slot leaves to it, as a received command gets it (resolve_slot) */
-       FLAG_RESOLVE = 65536 };
+       FLAG_RESOLVE = 65536,
+       /* only with FLAG_ACTION, and no command: what the other country would answer to that
+        * request, with the reasons, as the diplomacy screen's tooltip shows it (#1475) */
+       FLAG_ANSWER = 131072 };
 enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define RECIPE2_MAGIC 0x324d4c4cu   /* "LLM2" */
 #define RECIPE3_MAGIC 0x334d4c4cu   /* "LLM3" */
@@ -179,7 +182,7 @@ enum { OP_APPEND4 = 0x14, OP_APPEND8 = 0x18, OP_HIGH = 0xff };
 #define V4_FLAGS (~0x1fu)
 /* Every flag this build knows. A recipe with any other bit is malformed: a flag is never
  * ignored, whatever the magic. */
-#define KNOWN_FLAGS 0x1ffffu
+#define KNOWN_FLAGS 0x3ffffu
 #define MAX_ARGS 12
 #define MAX_BLOB 120
 typedef struct {
@@ -440,6 +443,7 @@ static void reason_field(const game_string_t *s, char *out, size_t outsz) {
     size_t k = 0;
     for (uint64_t i = 0; i < n && k + 1 < outsz && k < REASON_MAX; i++) {
         unsigned char c = t[i];
+        if (c == 0xc2 && i + 1 < n && t[i + 1] == 0xa7) { i += 2; continue; }   /* the same in UTF-8 */
         if (c == 0xa7) { i++; continue; }
         if (c < 0x20 || c == 0x7f || c == '|') c = ' ';
         if (c == ' ' && (k == 0 || out[k - 1] == ' ')) continue;
@@ -1345,21 +1349,22 @@ static void call_go_threads(int n) {
 
 /* The call's operand, written whole. Aligned: a thread running the call sees the old or the new
  * target, never half of each. Not aligned: written while every other thread stands still. */
-static int call_write(call_t *h, int32_t rel) {
-    int32_t *at = (int32_t *)(h->site + 1);
+static int site_write(uint8_t *site, int32_t rel) {
+    int32_t *at = (int32_t *)(site + 1);
     const int aligned = !((uintptr_t)at & 3);
     DWORD old, unused, error = 0;
     if (!VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old)) return 0;
     const int n = aligned ? 0 : call_stop_threads();
     if (n >= 0) {
         InterlockedExchange((volatile LONG *)at, rel);
-        FlushInstructionCache(GetCurrentProcess(), h->site, 5);
+        FlushInstructionCache(GetCurrentProcess(), site, 5);
         call_go_threads(n);
     }
     if (!VirtualProtect(at, 4, old, &unused)) error = GetLastError();
     if (error) llmb_log("VirtualProtect could not restore a held call's protection: %lu", error);
     return n >= 0;
 }
+static int call_write(call_t *h, int32_t rel) { return site_write(h->site, rel); }
 
 /* Write the original call back, if it is ours now. Asked again under the lock whether a country is
  * held (`always` does not ask): a hold can arrive between the caller's look and this. */
@@ -1508,31 +1513,55 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
  *            In a country's list a handle {0xffffffff, sender's tag index} holds its AI's answer
  *            to every request of that sender, {0xfffffffe, kind} its answer to every request of
  *            that kind (#1329), and a request's own handle lets that one through.
+ *   direct   (#1490) the checks the engine calls by address, past the slot: the daily theatre
+ *            update (0xc495d0, 0xc4c510) builds its wing orders on its stack, calls their check
+ *            and, when that answers yes, carries them out at once. Per site two arguments: the
+ *            call (RVA, low half) and the check it calls (RVA, high half); where the command
+ *            keeps its units and how, as a class has them. blob: per site its first 8 bytes,
+ *            then the check's. The call is ours while the slots are: for a held unit it answers
+ *            "not valid", for every other it calls the check and returns its answer.
+ * Bits 24-31 of a class's or a site's second argument are flags. AIF_SPLIT (#1490): the command
+ * is one plain list of units and a setting for all of them, so the held ones are taken out of the
+ * list and the others get the order. Without the flag a command that names a held unit is dropped
+ * whole, and counted (`mixed`) when it names another unit too.
  * Ours runs on whatever thread the AI runs on: it allocates nothing, logs nothing and calls
- * nothing of the game but the class's own function. It reads one table pointer; a table is never
+ * nothing of the game but the class's own function, and writes nothing but its counts and, for a
+ * split class, the command's own list. It reads one table pointer; a table is never
  * written after it is published, and the pool it comes from is reused only after AIF_POOL - 1
  * later publications, each from one pipe message on the main thread. A lease ends by itself: a
  * harness that is gone gives the units back to the game's AI. */
-#define AIF_CLASSES 32
+#define AIF_CLASSES 48
+#define AIF_SITES 8
 #define AIF_MAX 512
 #define AIF_POOL 32
 #define AIF_PER_CHUNK 15
 #define AIF_TAGS 2048
 #define AIF_SIG 8
-enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4 };
-enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2 };
+enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4, AIF_DIRECT = 5 };
+enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2, AIF_COUNTRY = 3 };
+#define AIF_SPLIT 1u                /* a flag: the command is one plain list of units (#1490) */
+/* What an AI command is to the held list: it names no held unit; held ones only (or it is read
+ * whole); held and other ones, and is dropped whole; held ones, which were taken out of it. */
+enum { AF_FREE = 0, AF_HELD = 1, AF_MIXED = 2, AF_CUT = 3 };
 #define AIF_SENDER 0xffffffffu
 #define AIF_KIND 0xfffffffeu       /* | kind << 32: the requests of that kind, whoever sends them (#1329) */
+#define AIF_OWN 0xfffffffdu        /* | tag << 32: every AI command of a class read by country (#1473) */
 typedef uint64_t (*af_check_t)(void *cmd, uint64_t b, uint64_t c, uint64_t d);
 typedef struct { uint64_t handle; int32_t tag; int32_t pad; } af_entry_t;
 typedef struct { LONG n; af_entry_t e[AIF_MAX]; } af_table_t;
 typedef struct {
-    void *vtable; void **slot; af_check_t orig; uint16_t off; uint8_t how;
-    volatile LONG blocked;
+    void *vtable; void **slot; af_check_t orig; uint16_t off; uint8_t how, flags;
+    volatile LONG blocked, mixed, split;
 } af_class_t;
+typedef struct {                            /* a check the engine calls by address (#1490) */
+    uint8_t *site, *jump; af_check_t target; int32_t orig_rel; uint32_t site_rva;
+    uint16_t off; uint8_t how, flags;
+    volatile LONG patched, blocked, mixed, split;
+} af_site_t;
 static struct {
     af_class_t cls[AIF_CLASSES];
-    volatile LONG classes, armed;
+    af_site_t dir[AIF_SITES];
+    volatile LONG classes, sites, armed;
     void *ret;                              /* where the AI post's call returns to */
     uint32_t site_rva;
     af_table_t *volatile table;
@@ -1552,7 +1581,7 @@ static int af_named(const af_table_t *t, uint64_t h, LONG64 now) {
 /* The requests whose answer was held back (#1294), for the harness to answer: written by the AI's
  * thread, logged once each by request_watch from the game's main thread, which also says when one
  * is over. The AI's thread never waits for the lock: it asks again an hour later. */
-#define RQ_MAX 64
+#define RQ_MAX 256
 typedef void *(*rq_find_t)(const uint64_t *handle);
 typedef struct { uint64_t h; int32_t to, from; uint32_t kind; LONG64 seen; int said; } rq_t;
 static struct {
@@ -1630,20 +1659,37 @@ static void rq_say_again(int32_t tag) {
     ReleaseSRWLockExclusive(&g_rq.lock);
 }
 
-static int af_held(const af_class_t *k, const char *cmd) {
+/* AF_FREE, AF_HELD, AF_MIXED or AF_CUT. Only AF_CUT has written: the list at `off` then names
+ * the units that are not held, in their order, and its count is theirs. */
+static int af_held(uint8_t how, uint8_t flags, uint16_t off, char *cmd) {
     const af_table_t *t = g_af.table;
-    if (!t || !t->n) return 0;
+    if (!t || !t->n) return AF_FREE;
     const LONG64 now = (LONG64)GetTickCount64();
-    if (k->how == AIF_REQUEST) return rq_held(t, cmd + k->off, now);
-    if (k->how == AIF_ONE) {
-        uint64_t h; memcpy(&h, cmd + k->off, 8);
-        return af_named(t, h, now);
+    if (how == AIF_REQUEST) return rq_held(t, cmd + off, now) ? AF_HELD : AF_FREE;
+    if (how == AIF_ONE) {
+        uint64_t h; memcpy(&h, cmd + off, 8);
+        return af_named(t, h, now) ? AF_HELD : AF_FREE;
     }
-    const garray_t *a = (const garray_t *)(cmd + k->off);
-    if (!a->data || a->count <= 0 || a->count > 4096) return 0;
-    for (int32_t i = 0; i < a->count; i++)
-        if (af_named(t, ((const uint64_t *)a->data)[i], now)) return 1;
-    return 0;
+    if (how == AIF_COUNTRY) {               /* the command's own country: held when its list has AIF_OWN */
+        int32_t tag; memcpy(&tag, cmd + off, 4);
+        return tag > 0 && tag < AIF_TAGS && af_named(t, (uint64_t)(uint32_t)tag << 32 | AIF_OWN, now)
+            ? AF_HELD : AF_FREE;
+    }
+    garray_t *a = (garray_t *)(cmd + off);
+    if (!a->data || a->count <= 0 || a->count > 4096) return AF_FREE;
+    uint64_t *h = (uint64_t *)a->data;
+    const int cut = flags & AIF_SPLIT;
+    int32_t keep = 0;
+    for (int32_t i = 0; i < a->count; i++) {
+        if (af_named(t, h[i], now)) continue;
+        if (cut) h[keep] = h[i];            /* nothing moves before the first held one */
+        keep++;
+    }
+    if (keep == a->count) return AF_FREE;
+    if (!keep) return AF_HELD;
+    if (!cut) return AF_MIXED;
+    a->count = keep;
+    return AF_CUT;
 }
 
 static uint64_t af_valid(void *cmd, uint64_t b, uint64_t c, uint64_t d) {
@@ -1652,14 +1698,38 @@ static uint64_t af_valid(void *cmd, uint64_t b, uint64_t c, uint64_t d) {
     for (LONG i = 0; i < n; i++) {
         af_class_t *k = &g_af.cls[i];
         if (k->vtable != vt) continue;
-        if (__builtin_return_address(0) == g_af.ret && af_held(k, (const char *)cmd)) {
-            InterlockedIncrement(&k->blocked);
-            return 0;
+        if (__builtin_return_address(0) == g_af.ret) {
+            const int held = af_held(k->how, k->flags, k->off, (char *)cmd);
+            if (held == AF_CUT) InterlockedIncrement(&k->split);
+            else if (held != AF_FREE) {
+                if (held == AF_MIXED) InterlockedIncrement(&k->mixed);
+                InterlockedIncrement(&k->blocked);
+                return 0;
+            }
         }
         return k->orig(cmd, b, c, d);
     }
     return 0;       /* not reached: a class is listed before its slot is swapped */
 }
+
+/* A direct check (#1490): every caller of this site is the game's own logic for its AI, so there
+ * is no return address to ask. The same list, the same lease. */
+static uint64_t af_direct(af_site_t *s, void *cmd, uint64_t b, uint64_t c, uint64_t d) {
+    const int held = cmd ? af_held(s->how, s->flags, s->off, (char *)cmd) : AF_FREE;
+    if (held == AF_CUT) InterlockedIncrement(&s->split);
+    else if (held != AF_FREE) {
+        if (held == AF_MIXED) InterlockedIncrement(&s->mixed);
+        InterlockedIncrement(&s->blocked);
+        return 0;
+    }
+    return s->target(cmd, b, c, d);
+}
+#define AF_DIRECT_FN(i) static uint64_t af_direct##i(void *cmd, uint64_t b, uint64_t c, uint64_t d) { \
+    return af_direct(&g_af.dir[i], cmd, b, c, d); }
+AF_DIRECT_FN(0) AF_DIRECT_FN(1) AF_DIRECT_FN(2) AF_DIRECT_FN(3)
+AF_DIRECT_FN(4) AF_DIRECT_FN(5) AF_DIRECT_FN(6) AF_DIRECT_FN(7)
+static const af_check_t AF_DIRECT[AIF_SITES] = {af_direct0, af_direct1, af_direct2, af_direct3,
+                                                af_direct4, af_direct5, af_direct6, af_direct7};
 
 static int af_write(void **slot, void *to) {
     DWORD old, unused;
@@ -1670,11 +1740,27 @@ static int af_write(void **slot, void *to) {
     return 1;
 }
 
-/* Ours in every class's slot (on), or the class's own (off). */
+/* The direct checks follow the slots: ours (on) or the game's own call (off). Under the held
+ * calls' lock: a call whose operand is not aligned is written while every other thread stands,
+ * and a held call that lapses writes from the AI's thread. */
+static void af_sites_arm(int on) {
+    AcquireSRWLockExclusive(&g_call_lock);
+    for (LONG i = 0; i < g_af.sites; i++) {
+        af_site_t *s = &g_af.dir[i];
+        if (!!s->patched == !!on) continue;
+        const int32_t to = on ? (int32_t)((intptr_t)s->jump - (intptr_t)(s->site + 5)) : s->orig_rel;
+        if (site_write(s->site, to)) InterlockedExchange(&s->patched, on);
+        else llmb_log("LLMB|v5|dll|note|the direct check at 0x%x could not be written", s->site_rva);
+    }
+    ReleaseSRWLockExclusive(&g_call_lock);
+}
+
+/* Ours in every class's slot and at every direct check (on), or the game's own (off). */
 static void af_arm(int on, const char *why) {
     if (!!g_af.armed == !!on) return;
     for (LONG i = 0; i < g_af.classes; i++)
         af_write(g_af.cls[i].slot, on ? (void *)af_valid : (void *)g_af.cls[i].orig);
+    af_sites_arm(on);
     InterlockedExchange(&g_af.armed, on);
     if (!on) llmb_log("LLMB|v5|dll|note|the naval and air commands' checks are the game's own again (%s)", why);
 }
@@ -1709,6 +1795,44 @@ static long af_blocked(void) {
     return k;
 }
 
+/* #1490: the commands dropped whole that named another unit too, the commands a held unit was
+ * taken out of, and the orders dropped at the direct checks. */
+static void af_counts(long *mixed, long *split, long *direct) {
+    *mixed = *split = *direct = 0;
+    for (LONG i = 0; i < g_af.classes; i++) { *mixed += g_af.cls[i].mixed; *split += g_af.cls[i].split; }
+    for (LONG i = 0; i < g_af.sites; i++) {
+        *mixed += g_af.dir[i].mixed; *split += g_af.dir[i].split; *direct += g_af.dir[i].blocked;
+    }
+}
+
+/* One line that names every class and direct check with a count, when a count moved and at most
+ * once a minute: per class its vtable, per check its call site, then dropped/of them mixed/cut. */
+static void af_note(void) {
+    static LONG64 at;
+    static long last;
+    long mixed, split, direct;
+    af_counts(&mixed, &split, &direct);
+    const long all = af_blocked() + split + direct;
+    const LONG64 now = (LONG64)GetTickCount64();
+    if (all == last || now < at + 60000) return;
+    at = now; last = all;
+    char line[1800];
+    int n = 0;
+    for (LONG i = 0; i < g_af.classes && n < (int)sizeof line - 80; i++) {
+        const af_class_t *k = &g_af.cls[i];
+        if (k->blocked || k->split)
+            n += snprintf(line + n, sizeof line - n, "|0x%x=%ld/%ld/%ld",
+                          (uint32_t)((uintptr_t)k->vtable - (uintptr_t)g_base), k->blocked, k->mixed, k->split);
+    }
+    for (LONG i = 0; i < g_af.sites && n < (int)sizeof line - 80; i++) {
+        const af_site_t *s = &g_af.dir[i];
+        if (s->blocked || s->split)
+            n += snprintf(line + n, sizeof line - n, "|site 0x%x=%ld/%ld/%ld", s->site_rva, s->blocked,
+                          s->mixed, s->split);
+    }
+    if (n) llmb_log("LLMB|v5|dll|note|filter drops%s", line);
+}
+
 static const char *af_install(const recipe3_t *r) {
     const uint32_t site = (uint32_t)r->arg[1];
     if (r->argc < 4 || (r->argc & 1)) return "bad ai filter recipe";
@@ -1719,8 +1843,10 @@ static const char *af_install(const recipe3_t *r) {
     for (uint32_t i = 2; i < r->argc; i += 2) {
         const uint32_t vtable = (uint32_t)r->arg[i], fn = (uint32_t)(r->arg[i] >> 32);
         const uint32_t off = (uint32_t)r->arg[i + 1] & 0xffff, how = (uint32_t)(r->arg[i + 1] >> 16) & 0xff;
+        const uint32_t flags = (uint32_t)(r->arg[i + 1] >> 24) & 0xff;
         if ((vtable & 7) || vtable < 0x1000 || in_text(vtable) || (uint64_t)vtable + 80 > g_image_size
-            || !in_text(fn) || fn + AIF_SIG > g_text_hi || how > AIF_ONE || off < 0x28 || off > 0x200)
+            || !in_text(fn) || fn + AIF_SIG > g_text_hi || how == AIF_REQUEST || how > AIF_COUNTRY
+            || off < 0x28 || off > 0x200 || (flags & ~AIF_SPLIT) || (flags && how != AIF_ARRAY))
             return "bad ai filter class";
         if (memcmp(RVA(fn), r->blob + 8 + 8 * ((i - 2) / 2), AIF_SIG) != 0)
             return "a command check's first bytes are not the recipe's (another game build?)";
@@ -1741,8 +1867,55 @@ static const char *af_install(const recipe3_t *r) {
         af_class_t *k = &g_af.cls[g_af.classes];
         k->vtable = RVA((uint32_t)r->arg[i]); k->slot = slot; k->orig = (af_check_t)*slot;
         k->off = (uint16_t)r->arg[i + 1]; k->how = (uint8_t)(r->arg[i + 1] >> 16);
+        k->flags = (uint8_t)(r->arg[i + 1] >> 24);
         InterlockedIncrement(&g_af.classes);    /* listed first: a call that lands now finds it */
         if (g_af.armed && !af_write(slot, (void *)af_valid)) return "a command slot could not be written";
+    }
+    return NULL;
+}
+
+/* The direct checks (#1490), taken as af_install takes a class: nothing is written unless the
+ * site starts with the recipe's bytes, is a call to that check and the check starts with its own. */
+static const char *af_sites(const recipe3_t *r) {
+    if (r->argc < 3 || !(r->argc & 1)) return "bad ai filter recipe";
+    const uint32_t n = (r->argc - 1) / 2;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t site = (uint32_t)r->arg[1 + 2 * i], fn = (uint32_t)(r->arg[1 + 2 * i] >> 32);
+        const uint32_t off = (uint32_t)r->arg[2 + 2 * i] & 0xffff, how = (uint32_t)(r->arg[2 + 2 * i] >> 16) & 0xff;
+        const uint32_t flags = (uint32_t)(r->arg[2 + 2 * i] >> 24) & 0xff;
+        if (!in_text(site) || site + AIF_SIG > g_text_hi || !in_text(fn) || fn + AIF_SIG > g_text_hi
+            || how > AIF_ONE || off < 0x28 || off > 0x200 || (flags & ~AIF_SPLIT)
+            || (flags && how != AIF_ARRAY))
+            return "bad ai filter site";
+        int known = 0;
+        for (LONG j = 0; j < g_af.sites; j++) known |= g_af.dir[j].site_rva == site;
+        if (known) continue;                /* ours is in it now: its bytes were checked when it was taken */
+        const uint8_t *at = RVA(site);
+        int32_t rel; memcpy(&rel, at + 1, 4);
+        if (memcmp(at, r->blob + 16 * i, AIF_SIG) != 0)
+            return "a direct check's call site is not the recipe's (another game build?)";
+        if (at[0] != 0xe8 || (uintptr_t)(at + 5) + (intptr_t)rel != (uintptr_t)RVA(fn))
+            return "a direct check's call site does not call that check (another game build?)";
+        if (memcmp(RVA(fn), r->blob + 16 * i + 8, AIF_SIG) != 0)
+            return "a command check's first bytes are not the recipe's (another game build?)";
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t site = (uint32_t)r->arg[1 + 2 * i], fn = (uint32_t)(r->arg[1 + 2 * i] >> 32);
+        int known = 0;
+        for (LONG j = 0; j < g_af.sites; j++) known |= g_af.dir[j].site_rva == site;
+        if (known) continue;
+        if (g_af.sites >= AIF_SITES) return "no room for another direct check";
+        af_site_t *s = &g_af.dir[g_af.sites];
+        uint8_t *at = RVA(site);
+        uint8_t *jump = call_jump(at, (callee_t)(void *)AF_DIRECT[g_af.sites]);
+        const intptr_t to = (intptr_t)jump - (intptr_t)(at + 5);
+        if (!jump || to != (int32_t)to) return "no page within reach of a direct check";
+        memcpy(&s->orig_rel, at + 1, 4);
+        s->site = at; s->jump = jump; s->target = (af_check_t)RVA(fn); s->site_rva = site;
+        s->off = (uint16_t)r->arg[2 + 2 * i]; s->how = (uint8_t)(r->arg[2 + 2 * i] >> 16);
+        s->flags = (uint8_t)(r->arg[2 + 2 * i] >> 24);
+        InterlockedIncrement(&g_af.sites);
+        if (g_af.armed) af_sites_arm(1);
     }
     return NULL;
 }
@@ -1815,7 +1988,7 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
     const int32_t tag = (int32_t)((r->arg[0] >> 16) & 0xffff);
     int done = 1;
     if (r->flags != FLAG_AI_FILTER || c->wire != 4 || r->argc < 1 || r->argc > MAX_ARGS
-        || op < AIF_INSTALL || op > AIF_REQUESTS || tag >= AIF_TAGS || (op == AIF_LIST && !tag))
+        || op < AIF_INSTALL || op > AIF_DIRECT || tag >= AIF_TAGS || (op == AIF_LIST && !tag))
         why = "bad ai filter recipe";
     for (uint32_t i = 0; !why && i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) why = "bad ai filter recipe";
@@ -1824,6 +1997,7 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
     if (!why) {
         if (op == AIF_INSTALL) why = af_install(r);
         else if (op == AIF_REQUESTS) why = af_requests(r);
+        else if (op == AIF_DIRECT) why = af_sites(r);
         else if (op == AIF_LIST) {
             why = af_list(r, tag, &done);
             if (!why && done && af_count(tag)) af_arm(1, "");
@@ -1841,10 +2015,15 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
         }
     }
     if (why) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    long mixed, split, direct;
+    af_counts(&mixed, &split, &direct);
     llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=1|guard=0|filter=%u|staged=%d|classes=%ld"
-             "|armed=%ld|held=%ld|blocked=%ld|check=%s|lax=%d|us=0|paused=%d|speed=%d", r->seq, op,
+             "|armed=%ld|held=%ld|blocked=%ld|mixed=%ld|split=%ld|direct=%ld|sites=%ld|check=%s|lax=%d"
+             "|us=0|paused=%d|speed=%d", r->seq, op,
              !done, g_af.classes, g_af.armed, tag ? af_count(tag) : (g_af.table ? g_af.table->n : 0),
-             af_blocked(), CHECK_NAME[check_path()], class_byte(), paused, speed);
+             af_blocked(), mixed, split, direct, g_af.sites, CHECK_NAME[check_path()], class_byte(),
+             paused, speed);
+    if (op == AIF_LIST && done) af_note();
 }
 
 /* FLAG_ODDS (#1247): one raid's odds, read with the game's own functions, the ones its outcome
@@ -2031,6 +2210,92 @@ static void raid_reach(const cmd_t *c, int paused, int speed) {
                  raid + unit_off, type, country, fn, maxflag_off, maxval_off, paused, speed);
 }
 
+/* FLAG_ANSWER (#1475): would the other country agree to a request, and why: what the diplomacy
+ * screen's send window shows before the button is pressed (0x1d1e297 in 1.20.2.1). The request is
+ * built as FLAG_ACTION builds it, is never posted, and is destroyed here. The engine's own sum
+ * (action, list, with texts, with the strategy entry) fills a list of entries and returns their
+ * total, the action's own slot says whether that is enough, and the tooltip (0x11ab740) prints
+ * every entry of the list. Like the tooltip, a country a person plays gets no guess. A request the
+ * game would not let go is not summed: its reason is the answer.
+ * args: FLAG_ACTION's. blob: answer_msg_t. */
+#define ANSWER_ENTRIES 32
+typedef struct {
+    uint32_t sum, clear, is_ai, list_alloc, need;   /* three functions, two globals */
+    uint16_t enough_slot, action_off, target_off, pad;
+    uint8_t sig[3][CALL_SIG];
+} answer_msg_t;
+_Static_assert(sizeof(answer_msg_t) == 52, "answer_msg_t must match cmdchannel.likely_answer");
+typedef struct { game_string_t text; int32_t value; uint8_t plus, factor, pad[2]; } answer_entry_t;
+_Static_assert(sizeof(answer_entry_t) == 0x28, "the engine's entry is 0x28 bytes");
+typedef struct { answer_entry_t *data; int32_t cap, count; void *alloc; } answer_list_t;
+typedef int32_t (*answer_sum_t)(void *action, answer_list_t *list, uint8_t texts, uint8_t strategy);
+typedef void (*answer_clear_t)(answer_list_t *list);
+typedef uint8_t (*answer_is_ai_t)(void *game, void *tag);
+typedef uint8_t (*answer_enough_t)(void *action, int32_t total);
+typedef void (*answer_free_t)(void *alloc, void *block);
+
+static void likely_answer(const cmd_t *c, int paused, int speed) {
+    const recipe3_t *r = &c->r;
+    const char *why = NULL;
+    answer_msg_t m;
+    memcpy(&m, r->blob, sizeof m);
+    const uint32_t fn[3] = {m.sum, m.clear, m.is_ai};
+    if (r->flags != (FLAG_ANSWER | FLAG_ACTION) || c->wire != 4 || r->size < 0x28 || r->size > 0x1000
+        || !in_text(r->ctor_rva) || m.enough_slot % 8 || m.enough_slot > 0x400 || m.action_off + 8u > r->size
+        || m.target_off + 8u > 0x40 || !m.list_alloc || m.list_alloc + 8u > g_image_size || !m.need
+        || m.need + 4u > g_image_size)
+        why = "bad answer recipe";
+    for (int i = 0; !why && i < 3; i++)
+        if (!in_text(fn[i]) || fn[i] + CALL_SIG > g_text_hi) why = "an answer function is not in the game's code";
+    void *game = *(void **)RVA(LLMB_GAME_GLOBAL_RVA);
+    if (!why && !command_sink()) why = "no game yet";
+    else if (!why && !game) why = "no game yet";
+    else if (!why && check_path() != CHECK_WRAPPER) why = "not on the game's main thread";
+    for (int i = 0; !why && i < 3; i++)
+        if (memcmp(RVA(fn[i]), m.sig[i], CALL_SIG) != 0)
+            why = "an answer function's first bytes are not the recipe's (another game build?)";
+    void *obj = why ? NULL : build_action(c, &why);
+    if (!obj) { llmb_log("LLMB|v5|dll|refused|seq=%u|%s", r->seq, why); return; }
+    char *action = *(char **)((char *)obj + m.action_off);
+    int path;
+    char said[REASON_MAX + 1], out[4096];
+    game_string_t reason;
+    reason_make(&reason);
+#ifdef LLMB_HAVE_REASON
+    const uint8_t valid = command_valid(obj, &path, &reason);
+#else
+    const uint8_t valid = command_valid(obj, &path, NULL);
+#endif
+    reason_field(&reason, said, sizeof said);
+    reason_free(&reason);
+    out[0] = 0;
+    if (!valid) {
+        snprintf(out, sizeof out, "|can=0|reason=%s", said);
+    } else if (!((answer_is_ai_t)RVA(m.is_ai))(game, action + m.target_off)) {
+        snprintf(out, sizeof out, "|can=1|human=1");
+    } else {
+        answer_list_t list = {NULL, 0, 0, RVA(m.list_alloc)};
+        const int32_t total = ((answer_sum_t)RVA(m.sum))(action, &list, 1, 1);
+        const uint8_t yes = (*(answer_enough_t **)action)[m.enough_slot / 8](action, total);
+        int32_t need; memcpy(&need, RVA(m.need), 4);
+        int at = snprintf(out, sizeof out, "|can=1|human=0|yes=%d|total=%d|need=%d|n=%d", yes != 0, total,
+                          need, list.count);
+        for (int32_t i = 0; list.data && i < list.count && i < ANSWER_ENTRIES; i++) {
+            const answer_entry_t *e = &list.data[i];
+            reason_field(&e->text, said, sizeof said);
+            if (at + (int)strlen(said) + 32 >= (int)sizeof out) break;
+            at += snprintf(out + at, sizeof out - at, "|r%d=%+d%s %s", i, e->value, e->factor ? "%" : "", said);
+        }
+        if (list.data) {                /* as the window does: empty it, then give the block back */
+            ((answer_clear_t)RVA(m.clear))(&list);
+            (*(answer_free_t **)list.alloc)[2](list.alloc, list.data);
+        }
+    }
+    (*(dtor_t **)obj)[0](obj, 1);
+    llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|answer=1|check=%s|lax=%d|us=0|paused=%d"
+             "|speed=%d%s", r->seq, CHECK_NAME[path], class_byte(), paused, speed, out);
+}
+
 /* r->size must be the object size the game itself allocates (cmdmap reads it from the
  * `mov ecx, imm32; call operator_new` before the constructor): the DLL cannot check it, and a
  * smaller value lets the constructor or a field write run past the allocation. */
@@ -2061,6 +2326,10 @@ static void post_command(cmd_t *c) {
     }
     if (c->wire != 0 && (r->flags & FLAG_REACH) && !(r->flags & ~KNOWN_FLAGS)) {
         raid_reach(c, paused, speed);
+        return;
+    }
+    if (c->wire != 0 && (r->flags & FLAG_ANSWER) && !(r->flags & ~KNOWN_FLAGS)) {
+        likely_answer(c, paused, speed);
         return;
     }
     if (c->wire != 0 && (r->flags & (FLAG_IF_PAUSED | FLAG_IF_RUNNING))

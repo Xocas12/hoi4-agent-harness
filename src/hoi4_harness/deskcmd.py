@@ -188,7 +188,9 @@ class _Filter:
     #: a tick that applies a batch of orders takes minutes), and from the tick's end as before.
     FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
-    _filter_installed = _requests_installed = False
+    _filter_installed = _requests_installed = _direct_installed = False
+    #: #1490: "the command DLL is not in the game" was said for this wait (once, not per renewal)
+    _filter_waiting = False
     _filter_sent: list[int] | None = None
     _filter_at = float("-inf")
     _filter_gen = 0
@@ -209,7 +211,7 @@ class _Filter:
             raise NotNow("no answer from the command DLL yet", later=True)
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
-                self._filter_installed = self._requests_installed = False
+                self._filter_installed = self._requests_installed = self._direct_installed = False
             # a save that is still loading is asked again soon, not as a DLL without the filter
             raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
@@ -228,6 +230,26 @@ class _Filter:
             self._requests_installed = True
         return handles, ""
 
+    def _filter_direct(self, channel) -> str:
+        """#1490: the checks the engine calls by address (the daily theatre update's wing orders),
+        once per DLL, after the classes. A DLL that refuses them leaves the classes and the list
+        as they are: '' or, once, why. A cause that passes is asked again with the next list."""
+        try:
+            for recipe in cmdchannel.ai_filter_direct(layouts=self.layouts, allow_static=True):
+                self._filter_post(channel, recipe)
+        except (NotNow, cmdchannel.NotReady, OSError) as exc:
+            # no answer, no game yet, or a DLL loaded since (its classes go first): asked again
+            if (getattr(exc, "later", False) or not isinstance(exc, NotNow)
+                    or "no command class" in str(exc)):
+                return ""
+            self._direct_installed = True
+            return f"the daily theatre update can still order the held wings: {exc}"
+        except ValueError as exc:
+            self._direct_installed = True
+            return f"the daily theatre update can still order the held wings: {exc}"
+        self._direct_installed = True
+        return ""
+
     def keep_filter(self) -> str:
         """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
         lease; the classes first, once per DLL. What happened, '' when nothing was due."""
@@ -236,7 +258,8 @@ class _Filter:
             return ""
         units = self.filter_handles() if self._units_held else []
         wanted = requests.request_handles() if requests is not None else []
-        # #1459: the DLL takes AF_MAX handles a country. A longer list was refused whole, and
+        # #1459: one list may have AF_MAX handles, and the DLL's table has AF_MAX places for
+        # all countries together (#1481). A longer list was refused whole, and
         # then nothing was held: the units over the limit stay with the game's AI, the rest hold
         over = max(0, len(units) + len(wanted) - cmdchannel.AF_MAX)
         units = units[:len(units) - over]
@@ -250,13 +273,19 @@ class _Filter:
         try:
             channel = self.channel()
             if channel is None:
-                return "AI filter not sent: the command DLL is not in the game"
+                # #1490: said once per wait. U1459 logged it 761 times before the game was up
+                waiting, self._filter_waiting = self._filter_waiting, True
+                return "" if waiting else ("AI filter not sent: the command DLL is not in the game "
+                                           "(asked again until it is; said once)")
+            self._filter_waiting = False
             if units and not self._filter_installed:
                 for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
                     self._filter_post(channel, recipe)
                 self._filter_installed = True
+            direct = (self._filter_direct(channel) if units and not self._direct_installed else "")
             asked, why = (self._filter_requests(channel, requests) if requests is not None
                           else ([], ""))
+            why = "; ".join(x for x in (direct, why) if x)
             handles = units + asked
             if not handles and not self._filter_sent:
                 return why                          # only requests were wanted, and refused
@@ -279,7 +308,9 @@ class _Filter:
             requests.held(now + self.FILTER_LEASE_S)
         if not changed:
             return why
-        held = ", ".join(f"{k.replace('_', ' ')} {i}" for k, i in self.held_units()) or "none"
+        held = ", ".join("its planes and missiles in stock (it deploys none; wing_order deploy does)"
+                         if k == "deploy" else f"{k.replace('_', ' ')} {i}"
+                         for k, i in self.held_units()) or "none"
         away = getattr(self, "away", "")
         return "; ".join(x for x in (
             f"the game's AI may not order: {held}" if units or not asked else "",
@@ -473,11 +504,34 @@ class DiplomacyRoute(_Route):
 
     kind = "diplomacy"
     needed = (ACTION,)
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        #: (country, action) -> the answer last given in this game: accept, refuse, send or stop
+        self.answered: dict[tuple[str, str], str] = {}
+
     #: the :class:`RequestRoute` beside it (#1028): the desk ticks and resets it through this one
     requests = None
     #: ``(target, action) -> why``: a request of that kind still waits for their answer, or one went
     #: to them within the day (send_request.SendRoute.waits); '' or None when it may go
     waits = None
+    #: the :class:`sent_requests.SentRequests` that follows what this route sends (#1475)
+    ledger = None
+    #: ``(target, action) -> answer``: the standing answers the loaded save holds (decisions.Desk.diplo)
+    seeded = None
+
+    def answer_to(self, country: str, action: str) -> str | None:
+        """The LLM's standing answer to ``country``'s request, as last given in this game (#1477)."""
+        key = (country.upper(), action)
+        if key in self.answered:
+            return self.answered[key]
+        return self.seeded(key) if self.seeded is not None else None
+
+    def _note(self, order: dict, got) -> None:
+        args = order.get("arguments") or {}
+        if order.get("name") == STEER_ORDER and getattr(got, "ok", False):
+            self.answered[(str(args.get("target") or "").upper(), str(args.get("action") or ""))] = (
+                str(args.get("answer") or ""))
 
     def carry(self, order: dict, rule: str | None = None):
         """A plan rule's or a chat turn's order (baked.Delivery.command_routes, #1474): a send is
@@ -488,9 +542,12 @@ class DiplomacyRoute(_Route):
         args = order.get("arguments") or {}
         target, action = str(args.get("target") or "").upper(), str(args.get("action") or "")
         if args.get("answer") != "send":
-            return self.mod(order, rule)
+            got = self.mod(order, rule)
+            self._note(order, got)
+            return got
         if action not in self.sendable:
             got = self.mod(order, rule)
+            self._note(order, got)
             if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
                 return got
             return replace(got, text=f"{got.text}; nothing was sent to {target}: your country's AI "
@@ -509,6 +566,7 @@ class DiplomacyRoute(_Route):
         return self.requests.retry() if self.requests is not None else []
 
     def reset(self) -> None:
+        self.answered.clear()
         if self.requests is not None:
             self.requests.reset()
 
@@ -531,6 +589,7 @@ class DiplomacyRoute(_Route):
 
     def __call__(self, order: dict, rule: str | None = None):
         got = self.mod(order) if rule is None else self.mod(order, rule)
+        self._note(order, got)
         args = order.get("arguments") or {}
         if order.get("name") != STEER_ORDER:
             return got
@@ -576,6 +635,8 @@ class DiplomacyRoute(_Route):
                            text=f"{got.text}; sending it now was refused by the game's own check"
                                 f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
+        if self.ledger is not None:
+            self.ledger.note(target, action)
         return replace(got, text=f"{got.text}; sent to {target} now")
 
 
@@ -1496,7 +1557,7 @@ class AirNavyRoute(_Filter, _Route):
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *, domains=("air", "navy"),
                  unproven=(), save_wait_s: float = SAVE_WAIT_S, keep_every_s: float = 120.0,
-                 filtered=(), **kw):
+                 filtered=(), hold_deploys: bool | None = None, **kw):
         super().__init__(tag, mod, channel, indexes, unproven=bool(unproven), **kw)
         from .airnavy_cmd import Standing
 
@@ -1506,6 +1567,8 @@ class AirNavyRoute(_Filter, _Route):
         self.keep_every_s, self._kept = keep_every_s, float("-inf")
         #: #1275: the domains whose claimed units the DLL's AI filter holds (aifilter=<domain>)
         self.filtered = set(filtered) & self.domains
+        #: #1473: with air held, the game's AI deploys nothing from the country's stock
+        self.hold_deploys = ("air" in self.filtered) if hold_deploys is None else bool(hold_deploys)
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
@@ -1582,13 +1645,6 @@ class AirNavyRoute(_Filter, _Route):
         if not self._allowed(plan.command):
             raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
                                                domain=self._layout(plan.command).get("domain")))
-        proven = self._layout(plan.command).get("proven_units")
-        unit = plan.values.get("sub_unit")
-        if proven and unit and unit not in proven and "air" not in self.unproven_domains:
-            # one layout, confirmed for some units only: CDeployAirWingCommand is proven live for
-            # nuclear missiles, not yet for planes (#1447, #1473)
-            raise NotNow(f"deploying {unit} is not proven live yet (only {', '.join(proven)} is), so "
-                         "it is not posted; unproven=air posts it as read")
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
@@ -1705,8 +1761,11 @@ class AirNavyRoute(_Filter, _Route):
                             f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
             except Exception as exc:  # noqa: BLE001 - the order stands without it
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
-        self.book.claim(plan, world.hour, world)
-        after = self._after(channel, plan)
+        # #1503: a deploy is followed to its new wing only where that wing can be held
+        followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
+        if followed:
+            self.book.claim(plan, world.hour, world)
+        after = self._after(channel, plan) if followed else "the next save is not read for this one"
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
@@ -1733,6 +1792,21 @@ class AirNavyRoute(_Filter, _Route):
         from . import airnavy_cmd as anc
         from . import save_guard
 
+        if plan.check is not None and plan.check[0] == "deploy":
+            # #1503: the wing this made is held once a save shows it for certain
+            try:
+                world = anc.world(self._read(channel, save_guard.now()), self.tag)
+            except Exception as exc:  # noqa: BLE001 - posted all the same
+                return (f"the save after it could not be read ({exc}); the new wing is held from "
+                        "the game's AI once a save shows it")
+            held = self.book.follow_deploys(world)
+            notes = "; ".join(self.book.take_notes())
+            if held:
+                return (f"the next save shows it as wing {', '.join(map(str, held))}, held from "
+                        "the game's AI while its filter is on: the AI gives it no mission, so "
+                        "give it its mission and region yourself" + (f"; {notes}" if notes else ""))
+            return notes or ("the next save does not show the new wing yet (it is held once a "
+                             "save shows it)")
         if plan.check is None or not plan.ids:
             return "the next save is not read for this one"
         try:
@@ -1788,6 +1862,9 @@ class AirNavyRoute(_Filter, _Route):
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
         out: list[tuple[str, int]] = []
+        if self.deploys_held():
+            # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
+            out.append(("deploy", 0))
         for kind, ident in keys:
             if kind == "wing" and "air" in self.filtered:
                 out.append(("wing", ident))
@@ -1798,6 +1875,23 @@ class AirNavyRoute(_Filter, _Route):
                     out.append(("fleet", fleet))
         return out
 
+    DEPLOY = "CDeployAirWingCommand"
+
+    def deploys_held(self) -> bool:
+        """#1473: whether the DLL holds the game's AI's deploys from this country's stock. The
+        filter holds all of the country's deploys or none, so only when the LLM can deploy all
+        of it itself: air held and the LLM online, the deploy order postable in this game, and
+        the last save read (airnavy_cmd.read_stock) showing nothing in stock, and no carrier,
+        that wing_order deploy cannot fill. Otherwise the game's AI deploys: never neither."""
+        from .airnavy_cmd import DEPLOY_STATE
+
+        if self.away or not (self.hold_deploys and "air" in self.filtered):
+            return False
+        if "air" not in self.domains or not self._allowed(self.DEPLOY):
+            return False
+        state = DEPLOY_STATE.get(self.tag.upper())
+        return state is not None and not state["blockers"]
+
     @property
     def _units_held(self) -> bool:
         return bool(self.filtered)
@@ -1806,7 +1900,8 @@ class AirNavyRoute(_Filter, _Route):
         from .airnavy_cmd import TF_TYPE, WING_TYPE
 
         # a fleet's handle has the task force's type (the navy screen's commands, #1058)
-        return [(WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
+        return [cmdchannel.af_own(self._index(self.tag)) if kind == "deploy"
+                else (WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
                 for kind, ident in self.held_units()]
 
     def keep(self) -> list[str]:
@@ -1816,7 +1911,9 @@ class AirNavyRoute(_Filter, _Route):
         from . import airnavy_cmd as anc
         from . import save_guard
 
-        if self.away or not self.book.claims or self._clock() - self._kept < self.keep_every_s:
+        # (#1503: a deploy whose wing no save has shown yet is followed by this pass too)
+        if self.away or not (self.book.claims or self.book.deploys) \
+                or self._clock() - self._kept < self.keep_every_s:
             return []
         self._kept = self._clock()
         out: list[str] = []
@@ -1848,11 +1945,12 @@ class AirNavyRoute(_Filter, _Route):
                 out.append(line)
                 self.news.append(line)
             with self.book.lock:
-                dropped = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                           if n.startswith("your order does not hold")]
-            # an order dropped in this pass: the view's news has it, the LLM is told as well
-            self.news += dropped
-            for note in dropped:
+                told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
+                        if n.startswith(("your order does not hold", "your deploy"))]
+            # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
+            # news has it, the LLM is told as well
+            self.news += told
+            for note in told:
                 self._log(f"airnavy {self.tag}: {note}")
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")

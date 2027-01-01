@@ -112,6 +112,27 @@ def file_date(path: Path | None) -> str:
     return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else ""
 
 
+def read_newer(folder: Path, since: str, today: str, born: float) -> str:
+    """The text of the newest save in ``folder`` when it is later than the day ``since``, not later
+    than ``today`` and written after ``born`` (epoch seconds); else ''."""
+    from . import game_calendar
+    from .prodcmd import whole
+    from .shared_read import read_shared
+
+    path = newest_save(folder)
+    try:
+        if path is None or path.stat().st_mtime < born:
+            return ""
+        date = file_date(path)
+        if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
+            return ""
+        # shared: never in the way of the game removing or renaming it (#1467)
+        text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text if text.startswith("HOI4txt") and whole(text) else ""
+
+
 class FreshSave:
     """One country's fresh-save asker. ``post()`` asks the game for an autosave (raises or
     returns False when it could not); ``reading()`` is True while a save is being read."""

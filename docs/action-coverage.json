@@ -694,39 +694,40 @@
    "id": "D5",
    "action": "Request military access, docking rights or air base access",
    "grade": "exact",
-   "proof": "static",
-   "route": "diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI",
+   "proof": "live",
+   "route": "diplomacy=command: send_request posts the screen's command (SendRoute, #1401); set_ai_directive ask_* / offer_* only leans the AI",
    "where": "send_request.py, diplo_live.py",
    "tests": [
     "tests/test_1401_send_request.py"
    ],
    "key": "send_request",
-   "note": "military access and air bases seen in force after an LLM country's request (PSEND, 2027-01-01); docking rights refused by the game's own check, so not offered"
+   "note": "military access, air bases and docking rights seen in force after an LLM country's request (PSEND and G3REQ, 2027-01-01)"
   },
   {
    "id": "D6",
    "action": "Invite into our faction",
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "as D3, COfferJoinFactionAction (offer_join_faction)",
    "where": "deskcmd.py DiplomacyRoute",
    "tests": [
     "tests/test_502_event_diplomacy_commands.py"
    ],
    "key": "offer_join_faction",
-   "note": "SWE's two invitations were refused by the game's own check (PSEND, 2027-01-01); not offered"
+   "note": "ENG's invitation to COL arrived and COL's LLM refused it (G3REQ, 2027-01-01); none accepted by an LLM country was seen"
   },
   {
    "id": "D7",
    "action": "Ask to join a faction",
-   "grade": "steer",
-   "proof": "offline",
-   "route": "set_ai_directive ally",
-   "where": "modgen.py",
+   "grade": "exact",
+   "proof": "live",
+   "route": "as D5, CJoinFactionAction (send_request join_faction, #1496); set_ai_directive ally leans the AI",
+   "where": "send_request.py",
    "tests": [
-    "tests/test_349_routes.py"
+    "tests/test_1496_join_faction.py"
    ],
-   "key": "set_ai_directive"
+   "key": "send_request",
+   "note": "COL's request to GER went out and GER refused (G3REQ, 2027-01-01); none accepted or waiting in a save was seen"
   },
   {
    "id": "D8",
