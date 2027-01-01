@@ -1557,13 +1557,6 @@ class AirNavyRoute(_Filter, _Route):
         if not self._allowed(plan.command):
             raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
                                                domain=self._layout(plan.command).get("domain")))
-        proven = self._layout(plan.command).get("proven_units")
-        unit = plan.values.get("sub_unit")
-        if proven and unit and unit not in proven and "air" not in self.unproven_domains:
-            # one layout, confirmed for some units only: CDeployAirWingCommand is proven live for
-            # nuclear missiles, not yet for planes (#1447, #1473)
-            raise NotNow(f"deploying {unit} is not proven live yet (only {', '.join(proven)} is), so "
-                         "it is not posted; unproven=air posts it as read")
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
@@ -1745,7 +1738,7 @@ class AirNavyRoute(_Filter, _Route):
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
         out: list[tuple[str, int]] = []
-        if self.hold_deploys and "air" in self.filtered:
+        if self.deploys_held():
             # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
             out.append(("deploy", 0))
         for kind, ident in keys:
@@ -1757,6 +1750,23 @@ class AirNavyRoute(_Filter, _Route):
                 if fleet and ("fleet", fleet) not in out:
                     out.append(("fleet", fleet))
         return out
+
+    DEPLOY = "CDeployAirWingCommand"
+
+    def deploys_held(self) -> bool:
+        """#1473: whether the DLL holds the game's AI's deploys from this country's stock. The
+        filter holds all of the country's deploys or none, so only when the LLM can deploy all
+        of it itself: air held and the LLM online, the deploy order postable in this game, and
+        the last save read (airnavy_cmd.read_stock) showing nothing in stock, and no carrier,
+        that wing_order deploy cannot fill. Otherwise the game's AI deploys: never neither."""
+        from .airnavy_cmd import DEPLOY_STATE
+
+        if self.away or not (self.hold_deploys and "air" in self.filtered):
+            return False
+        if "air" not in self.domains or not self._allowed(self.DEPLOY):
+            return False
+        state = DEPLOY_STATE.get(self.tag.upper())
+        return state is not None and not state["blockers"]
 
     @property
     def _units_held(self) -> bool:

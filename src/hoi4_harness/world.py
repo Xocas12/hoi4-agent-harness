@@ -1519,6 +1519,22 @@ def _air_lines(pic: Picture, index) -> list[str]:
         return []
 
 
+def _stock_lines(pic: Picture, index) -> list[str]:
+    """#1473: planes and missiles in the country's stock that no wing holds, and who deploys
+    them (airnavy_cmd.stock_lines): on the brief, not only on a page the LLM has to open."""
+    world = pic.world
+    full = getattr(world, "full", None) if world is not None else None
+    own = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+    if own is None:
+        return []
+    from . import airnavy_cmd as ANC
+
+    try:
+        return ANC.stock_lines(pic.me, pic.date or "", own.stockpile, full.air_top, index)
+    except Exception:  # noqa: BLE001 - a stock that cannot be read costs only its lines
+        return []
+
+
 def _war_cause_lines(pic: Picture, limit: int = 8) -> list[str]:
     """Why each enemy is at war with the country, from the save: a guarantee of a country it
     fights, a faction shared with another enemy, a civil war. Live 11-29 wars arrived as "at
@@ -1675,6 +1691,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         except Exception:  # noqa: BLE001 - a path that cannot be walked costs only its line
             pass
     lines += _air_lines(pic, index)
+    lines += _stock_lines(pic, index)
     if pic.world is not None and pic.world.losses is not None:
         from . import losses as LS
 
