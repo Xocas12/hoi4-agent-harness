@@ -56,8 +56,10 @@ LAST_CALL_DAYS, GRACE_DAYS, LATEST_DAYS = 18, 3, 28
 DAY_S = 12.0
 #: A request still waiting this long after its answer was posted was not answered by it.
 SETTLE_S = 10.0
-#: How long a DLL that refused the hold is not asked again: it was busy, or it has no such hold.
-BUSY_S, REFUSED_S = 60.0, 600.0
+#: How long a DLL that refused the hold is not asked again: it was busy (a save still loads), or it
+#: has no such hold. The game's AI answers a request within a game hour, and in the game of
+#: 2027-01-01 one sent 30 s before the next try was lost to it (#1477).
+BUSY_S, REFUSED_S = 5.0, 600.0
 #: The hold is given up when the watch has not come round for this long (its thread died or hangs).
 WATCH_S = 180.0
 #: Game days between two comparisons with a save, after which one is asked for where none was
