@@ -1728,8 +1728,11 @@ class AirNavyRoute(_Filter, _Route):
                             f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
             except Exception as exc:  # noqa: BLE001 - the order stands without it
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
-        self.book.claim(plan, world.hour, world)
-        after = self._after(channel, plan)
+        # #1503: a deploy is followed to its new wing only where that wing can be held
+        followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
+        if followed:
+            self.book.claim(plan, world.hour, world)
+        after = self._after(channel, plan) if followed else "the next save is not read for this one"
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
@@ -1741,6 +1744,21 @@ class AirNavyRoute(_Filter, _Route):
         from . import airnavy_cmd as anc
         from . import save_guard
 
+        if plan.check is not None and plan.check[0] == "deploy":
+            # #1503: the wing this made is held once a save shows it for certain
+            try:
+                world = anc.world(self._read(channel, save_guard.now()), self.tag)
+            except Exception as exc:  # noqa: BLE001 - posted all the same
+                return (f"the save after it could not be read ({exc}); the new wing is held from "
+                        "the game's AI once a save shows it")
+            held = self.book.follow_deploys(world)
+            notes = "; ".join(self.book.take_notes())
+            if held:
+                return (f"the next save shows it as wing {', '.join(map(str, held))}, held from "
+                        "the game's AI while its filter is on: the AI gives it no mission, so "
+                        "give it its mission and region yourself" + (f"; {notes}" if notes else ""))
+            return notes or ("the next save does not show the new wing yet (it is held once a "
+                             "save shows it)")
         if plan.check is None or not plan.ids:
             return "the next save is not read for this one"
         try:
@@ -1825,7 +1843,9 @@ class AirNavyRoute(_Filter, _Route):
         from . import airnavy_cmd as anc
         from . import save_guard
 
-        if self.away or not self.book.claims or self._clock() - self._kept < self.keep_every_s:
+        # (#1503: a deploy whose wing no save has shown yet is followed by this pass too)
+        if self.away or not (self.book.claims or self.book.deploys) \
+                or self._clock() - self._kept < self.keep_every_s:
             return []
         self._kept = self._clock()
         out: list[str] = []
@@ -1857,11 +1877,12 @@ class AirNavyRoute(_Filter, _Route):
                 out.append(line)
                 self.news.append(line)
             with self.book.lock:
-                dropped = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                           if n.startswith("your order does not hold")]
-            # an order dropped in this pass: the view's news has it, the LLM is told as well
-            self.news += dropped
-            for note in dropped:
+                told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
+                        if n.startswith(("your order does not hold", "your deploy"))]
+            # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
+            # news has it, the LLM is told as well
+            self.news += told
+            for note in told:
                 self._log(f"airnavy {self.tag}: {note}")
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")
