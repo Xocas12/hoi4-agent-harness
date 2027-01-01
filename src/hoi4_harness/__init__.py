@@ -13,7 +13,13 @@ Nothing in the core imports a vendor SDK; providers are loaded lazily.
 
 __version__ = "0.1.0"
 
-from .types import ActionCall, ActionResult, GameState, Observation
+# First, before any module of the harness can load numpy (#1410): numpy's BLAS is asked for
+# one thread. Its buffers for one thread per processor were 480 MB a process, never used.
+from . import blas_threads as _blas_threads
+
+_blas_threads.limit()
+
+from .types import ActionCall, ActionResult, GameState, Observation  # noqa: E402
 
 __all__ = [
     "ActionCall",
