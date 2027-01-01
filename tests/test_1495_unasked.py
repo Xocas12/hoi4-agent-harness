@@ -109,3 +109,56 @@ def test_1495_after_an_earlier_save_is_loaded_the_count_begins_again():
     assert u.since == "1942-09-07"
     u.begin("1942-09-10", earlier=True)
     assert "FRA on 1942-09-11" in u.check(save("1942.9.13", ("FRA", "1942.9.12.5", "")), set())
+
+
+OLD = ("FRA", "1941.3.11.5", ""), ("GER", "1942.9.1.5", "docking_rights")
+
+
+def test_1495_the_loaded_saves_history_is_not_told(rig):
+    """G3REQ: the loading screen's 1936.1.1 came first, then the save's day, and the whole war's
+    requests were told as new, after a note that no save had shown for 2439 days."""
+    _game, r, put = rig
+    r.keep_filter()
+    r.watch("1936-01-01")
+    put("1942.9.7", *OLD)
+    news = r.watch("1942-09-07") + r.watch("1942-09-08")
+    assert not said(news) and not [n.text for n in news if "no save has shown" in n.text]
+    put("1942.9.13", *OLD, ("ITA", "1942.9.10.5", ""))
+    line, = said(r.watch("1942-09-14"))
+    assert "ITA on 1942-09-09" in line and "FRA" not in line and "GER" not in line
+
+
+def test_1495_a_stopped_responder_keeps_its_count_through_a_load(rig, tmp_path):
+    _game, r, put = rig
+    r.keep_filter()
+    r.watch("1936-01-01")
+    r.watch("1942-09-07")
+    r.watch("1942-09-08")
+    again = T.route(tmp_path, T.Game(), person=None)
+    again.keep_filter()
+    again.watch("1936-01-01")
+    again.watch("1942-09-20")
+    put("1942.9.25", *OLD, ("ITA", "1942.9.16.5", ""))
+    line, = said(again.watch("1942-09-26"))
+    assert "ITA on 1942-09-15" in line and "FRA" not in line and "GER" not in line
+
+
+def test_1495_one_stopped_while_the_game_loaded_kept_nothing(rig, tmp_path):
+    _game, r, put = rig
+    r.watch("1936-01-01")
+    again = T.route(tmp_path, T.Game(), person=None)
+    again.watch("1942-09-07")
+    put("1942.9.13", *OLD)
+    assert said(again.watch("1942-09-14")) == []
+
+
+@pytest.mark.parametrize("first, later, sent, day", [
+    ("1942-09-07", "1942-09-24", "1942.9.11.5", "1942-09-10"),      # the first look after the load
+    ("1936-01-01", "1936-01-18", "1936.1.6.5", "1936-01-05")])      # a new game, from its first day
+def test_1495_a_slow_gap_of_17_days_loses_nothing(rig, first, later, sent, day):
+    _game, r, put = rig
+    r.keep_filter()
+    r.watch(first)
+    put(later.replace("-0", "-").replace("-", "."), ("FRA", sent, ""))
+    line, = said(r.watch(later))
+    assert f"FRA on {day}" in line

@@ -72,6 +72,9 @@ MISSED_DAYS = 2
 #: A request first heard of this soon after the watch began, or after the date jumped this far (a save
 #: was loaded), may be days old, and the line does not say: a save does (#1413).
 FRESH_DAYS, JUMP_DAYS = 2, 10
+#: Days between the first day seen and the next that mean a save was loaded, not that the game ran on:
+#: looks up to 17 game days apart were seen in a fast game, and a request lives for 30.
+LOAD_JUMP_DAYS = 30
 #: How long after a save that could not be had another is asked for.
 SAVE_RETRY_S = 60.0
 #: The save's names that differ from the harness's.
@@ -149,7 +152,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
         self._checked: tuple[str, float] | None = None
         self._save_after = self._read_after = float("-inf")
         #: the game day the watch began, or last saw the date jump; and the day it last saw
-        self._steady = self._last_day = ""
+        self._steady = self._last_day = self._first_day = ""
         self._born = time.time()                        # an older save may be another game's
         #: why the hold is given up ('' while it is not)
         self.unsure = ""
@@ -363,6 +366,15 @@ class HeldRequestRoute(_Filter, RequestRoute):
             return
         if not self._last_day or today < self._last_day:
             self.unasked.begin(today, earlier=bool(self._last_day))
+            self._first_day = today
+        elif self._first_day and today != self._first_day:
+            # A loading game writes 1936.1.1, then the save's own day: what the save tells of the
+            # time before it was loaded is no news, and no day went by without a check (#1495).
+            if game_calendar.days_between(self._first_day, today) > LOAD_JUMP_DAYS:
+                self.unasked.loaded(today)
+                self._checked, self._looked = None, ""
+            self.unasked.settle()
+            self._first_day = ""
         if not self._last_day or not 0 <= game_calendar.days_between(self._last_day, today) <= JUMP_DAYS:
             self._steady = today
         self._last_day = today

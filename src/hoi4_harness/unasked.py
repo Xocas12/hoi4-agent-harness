@@ -63,9 +63,11 @@ class Unasked:
         self.sends: dict[str, str] = {}
         #: ``sender -> day`` the LLM was last told of a request of theirs
         self.told: dict[str, str] = {}
+        #: the count began on the first day seen, which may be the loading screen's: not kept yet
+        self.new = False
 
     def state(self) -> dict:
-        return {"since": self.since, "sends": self.sends, "told": self.told}
+        return {"since": "" if self.new else self.since, "sends": self.sends, "told": self.told}
 
     def take(self, raw: dict) -> None:
         self.since = str(raw.get("since") or "")
@@ -76,7 +78,17 @@ class Unasked:
         stopped and came back goes on from what it kept."""
         if game_calendar.parse(today) and (not self.since or earlier):
             self.reset()
-            self.since = today[:10]
+            self.since, self.new = today[:10], True
+
+    def loaded(self, today: str) -> None:
+        """The day went from the loading screen's to the save's: a count begun on the first starts
+        again on the second. One kept from before the responder was stopped goes on."""
+        if self.new:
+            self.begin(today, earlier=True)
+
+    def settle(self) -> None:
+        """The game's day has moved on: the count's first day is the game's own, and is kept."""
+        self.new = False
 
     def heard(self, country: str, day: str) -> None:
         if country and game_calendar.parse(day):
