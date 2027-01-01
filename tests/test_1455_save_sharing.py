@@ -17,8 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hoi4_harness import lockfile
-from hoi4_harness import baked, cmdchannel, deskcmd
+from hoi4_harness import baked, cmdchannel, deskcmd, lockfile
 from hoi4_harness import clock as game_clock
 from hoi4_harness import save_guard as G
 from test_1084_airnavy_route import save

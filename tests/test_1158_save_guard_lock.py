@@ -6,7 +6,6 @@ nothing; and the held-copy record is written whole."""
 from __future__ import annotations
 
 import os
-import threading
 from pathlib import Path
 
 from hoi4_harness import lockfile
