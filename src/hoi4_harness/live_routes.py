@@ -313,6 +313,17 @@ REGION_STEERS = {
 }
 
 
+#: Arguments of a live kind that only the launch plan carries, with the reason (#1308): not offered
+#: while the game runs, and an order naming one is refused with it.
+PLAN_ONLY_ARGS: dict[str, dict[str, str]] = {
+    "set_occupation_law": dict.fromkeys(
+        ("occupied", "state"),
+        "an override for one occupied country or one state cannot reach a running game (it needs "
+        "one script entry per law and country or state, too many for the game to load); set the "
+        "default law without it, which also replaces every override"),
+}
+
+
 def route_order(kind: str, args: dict | None = None) -> Live | Hidden:
     """:func:`route` for one order: a region-sourced steer kind is Hidden even where its order
     kind is Live (#349 review: it was promised live and then fell back to the plan)."""
@@ -322,6 +333,9 @@ def route_order(kind: str, args: dict | None = None) -> Live | Hidden:
         if other:
             return Hidden(f"kind {args.get('kind')} names a region, which the live steer table "
                           f"does not hold; while the game runs use {other}")
+        for arg, why in PLAN_ONLY_ARGS.get(str(kind), {}).items():
+            if args.get(arg) not in (None, ""):
+                return Hidden(f"{arg} {args[arg]}: {why}")
     return found
 
 
