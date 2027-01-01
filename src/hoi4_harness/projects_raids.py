@@ -1014,7 +1014,8 @@ def raid_snapshot(text: str, me: str) -> dict:
                     "phase": str(row.get("phase") or ""), "outcome": str(row.get("outcome") or ""),
                     "detected": raid.get("detected") == "yes", "target": row["target"],
                     "auto_on": on, "auto_pct": pct,
-                    "days_launchable": int(S.num(raid.get("nr_days_launchable") or 0))}
+                    "days_launchable": int(S.num(raid.get("nr_days_launchable") or 0)),
+                    "bombs": row.get("bombs_on_raid", 0), "ended": str(row.get("ended") or "")}
     if len(_RAID_SNAPS) >= 4:
         _RAID_SNAPS.clear()
     _RAID_SNAPS[key] = out
@@ -1029,9 +1030,50 @@ def _outcome(row: dict) -> str:
     return row["outcome"].lower().replace("_", " ")
 
 
-def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
-    """What changed between two raid snapshots that the alert strip would show."""
+#: #1470: (country, raid id) -> our raid as last seen not ended (its row, and who held its target
+#: then when known). The detector compares only the saves it reads; a save read only to build a
+#: watch is skipped, so the save showing a raid cancelled can be the "before" of the next
+#: comparison. This remembers the raid alive so its cancellation is still said, once.
+_LIVE_SEEN: dict[tuple[str, str], dict] = {}
+
+
+def _remember_live(rows: dict, me: str, holders: dict | None) -> None:
+    for rid, row in rows.items():
+        if row["by"] == me and row["phase"] != "ENDED":
+            seen = _LIVE_SEEN.get((me, rid), {})
+            holder = (holders or {}).get(rid) or seen.get("holder", "")
+            bombs = row.get("bombs") or seen.get("bombs", 0)
+            _LIVE_SEEN[(me, rid)] = {**row, "holder": holder, "bombs": bombs}
+
+
+def _cancel_text(rid: str, row: dict, seen: dict) -> str:
+    """#1431/#1470: the game's "Raid Canceled" message, with the likely reason and the bomb."""
+    now = row["victim"]
+    then = seen.get("holder", "")
+    if now and then and now != then:
+        why = (f"the game cancelled it because its target passed from {then} to {now} "
+               "(a raid ends when its target changes hands)")
+    elif now:
+        why = (f"if you did not cancel it, the game did: its target is now held by {now}; a raid is "
+               "cancelled when its target changes hands or its unit or source no longer qualifies")
+    else:
+        why = ("if you did not cancel it, the game did, because its target, unit or source no "
+               "longer qualifies")
+    when = f" on {row['ended']}" if row.get("ended") else ""
+    text = f"raid canceled: your {row['type']} raid {rid} on {row['target']} was canceled{when}; {why}"
+    bombs = seen.get("bombs", 0) or 0
+    if bombs and not row.get("bombs"):
+        kind = "thermonuclear" if "thermonuclear" in row["type"] else "nuclear"
+        text += (f". The {bombs} {kind} bomb{'s' if bombs > 1 else ''} it carried "
+                 f"{'are' if bombs > 1 else 'is'} back in your stock")
+    return text + " (raids view)"
+
+
+def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dict | None = None) -> list:
+    """What changed between two raid snapshots that the alert strip would show. ``holders``: who
+    holds the target of each of our live raids in ``after`` (#1470), when known."""
     out = []
+    _remember_live(before, me, None)
     for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
         was = before.get(rid)
         what = f"a {row['type']} raid on {row['target']}"
@@ -1055,17 +1097,19 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
             out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
                              f"{me}:raid_waiting:{rid}"))
         elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
-              and was is not None and was["phase"] != "ENDED"):
-            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
-            out.append(Alert("raid_canceled", 2, me,
-                             f"raid canceled: your {row['type']} raid {rid} on {row['target']} was "
-                             "canceled; if you did not cancel it, the game did, because its "
-                             "target, unit or source no longer qualifies (raids view)", date,
+              and ((was is not None and was["phase"] != "ENDED") or (me, rid) in _LIVE_SEEN)):
+            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml); #1470: also
+            # when the save that first showed it ended was one the detector did not compare
+            seen = _LIVE_SEEN.pop((me, rid), None) or (was or {})
+            out.append(Alert("raid_canceled", 2, me, _cancel_text(rid, row, seen), date,
                              f"{me}:raid_canceled:{rid}"))
         elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
                              "(raids view)", date, f"{me}:raid_completed:{rid}"))
+        if row["by"] == me and row["phase"] == "ENDED":
+            _LIVE_SEEN.pop((me, rid), None)
+    _remember_live(after, me, holders)
     return out
 
 
@@ -1135,8 +1179,25 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
-    out = raid_alerts(raid_snapshot(old, me), raid_snapshot(new, me), me, date)
+    after = raid_snapshot(new, me)
+    out = raid_alerts(raid_snapshot(old, me), after, me, date,
+                      _holders(new, getattr(ctx, "index", None), me, after))
     return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+
+
+def _holders(text: str, index, me: str, rows: dict) -> dict:
+    """#1470: who holds the target of each of our live raids (the save names a raid's victim only
+    once it ends), so a cancellation can say the target changed hands. Read only while one is live."""
+    if index is None or not any(r["by"] == me and r["phase"] != "ENDED" for r in rows.values()):
+        return {}
+    try:
+        w = _world(S.SaveScan(text), me)
+        if w is None:
+            return {}
+        return {str(r.id): h for r in w.raids
+                if r.tag == me and str(r.id) in rows and (h := raid_plan.victim_of(r, w, index))}
+    except Exception:  # noqa: BLE001 - the alert stands without the holder
+        return {}
 
 
 #: #1322: raids already reported stuck, so the alert is said once
