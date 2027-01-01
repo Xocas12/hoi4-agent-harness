@@ -1035,11 +1035,17 @@ def _outcome(row: dict) -> str:
 #: watch is skipped, so the save showing a raid cancelled can be the "before" of the next
 #: comparison. This remembers the raid alive so its cancellation is still said, once.
 _LIVE_SEEN: dict[tuple[str, str], dict] = {}
+#: #1483: (country, raid id) of our raids seen still preparing and not yet reported ready, and of
+#: those reported waiting, so each is said once however the compared saves fall
+_SEEN_PREPARING: set[tuple[str, str]] = set()
+_WAITING_SAID: set[tuple[str, str]] = set()
 
 
 def _remember_live(rows: dict, me: str, holders: dict | None) -> None:
     for rid, row in rows.items():
         if row["by"] == me and row["phase"] != "ENDED":
+            if row["phase"] != "PREPARED":
+                _SEEN_PREPARING.add((me, rid))
             seen = _LIVE_SEEN.get((me, rid), {})
             holder = (holders or {}).get(rid) or seen.get("holder", "")
             bombs = row.get("bombs") or seen.get("bombs", 0)
@@ -1088,14 +1094,18 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
                                  f"ending in {_outcome(row)} (raids view)", date,
                                  f"{me}:got_raided:{rid}"))
-        elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
-            out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
-                             f"{me}:raid_ready:{rid}"))
-        elif (row["by"] == me and row["phase"] == "PREPARED"
-              and row.get("days_launchable", 0) >= WAITING_DAYS
-              and not (was and was.get("days_launchable", 0) >= WAITING_DAYS)):
-            out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
-                             f"{me}:raid_waiting:{rid}"))
+        elif row["by"] == me and row["phase"] == "PREPARED":
+            # #1483: also when the save that first showed it prepared was not compared: it was seen
+            # preparing in a save read before, and not reported ready since
+            if not (was and was["phase"] == "PREPARED") or (me, rid) in _SEEN_PREPARING:
+                _SEEN_PREPARING.discard((me, rid))
+                out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
+                                 f"{me}:raid_ready:{rid}"))
+            # #1483: not displaced by the ready alert, and not tied to the previous save's count
+            if row.get("days_launchable", 0) >= WAITING_DAYS and (me, rid) not in _WAITING_SAID:
+                _WAITING_SAID.add((me, rid))
+                out.append(Alert("raid_waiting", 2, me, _waiting_text(rid, row), date,
+                                 f"{me}:raid_waiting:{rid}"))
         elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
               and ((was is not None and was["phase"] != "ENDED") or (me, rid) in _LIVE_SEEN)):
             # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml); #1470: also
@@ -1103,12 +1113,16 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
             seen = _LIVE_SEEN.pop((me, rid), None) or (was or {})
             out.append(Alert("raid_canceled", 2, me, _cancel_text(rid, row, seen), date,
                              f"{me}:raid_canceled:{rid}"))
-        elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
+        elif row["by"] == me and _carried_out(row) and (
+                not (was and was["phase"] == "ENDED") or (me, rid) in _LIVE_SEEN):
+            # #1483: also when the save that first showed it ended was not compared
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
                              "(raids view)", date, f"{me}:raid_completed:{rid}"))
         if row["by"] == me and row["phase"] == "ENDED":
             _LIVE_SEEN.pop((me, rid), None)
+            _SEEN_PREPARING.discard((me, rid))
+            _WAITING_SAID.discard((me, rid))
     _remember_live(after, me, holders)
     return out
 
@@ -1179,11 +1193,25 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
+    # #1483: the same pair can be compared twice (the watch's build and the next log pass's);
+    # what is said once (waiting, stuck, a missed end) goes to the first, whose alerts may be
+    # dropped. The same pair gives the same alerts. The key keeps no text alive (#1418).
+    pair = (me, save_date(old), len(old), hash(old), date, len(new), hash(new))
+    if pair in _PAIRS:
+        return list(_PAIRS[pair])
     before = raid_snapshot(old, me)     # first: the new one's entry may clear the cache (#1418)
     after = raid_snapshot(new, me)
     out = raid_alerts(before, after, me, date,
                       _holders(new, getattr(ctx, "index", None), me, after))
-    return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    out += stuck_alerts(new, getattr(ctx, "index", None), me, date)
+    if len(_PAIRS) >= 8:
+        _PAIRS.pop(next(iter(_PAIRS)))
+    _PAIRS[pair] = tuple(out)
+    return out
+
+
+#: #1483: the alerts of the last pairs of saves compared, by (country, old save, new save)
+_PAIRS: dict[tuple, tuple] = {}
 
 
 def _holders(text: str, index, me: str, rows: dict) -> dict:
