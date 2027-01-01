@@ -217,10 +217,13 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
                                lambda: {}, None, unproven=())
     off._save = lambda channel: save()            # noqa: SLF001
     # #1235: air and navy have left control_profile.UNPROVEN, so a confirmed layout posts
-    # (test_1235_navy_evidence); a static one (the air region) still waits.
-    got = off({"name": "wing_order", "arguments": {"action": "region", "wings": [28],
-                                                    "region": 7}})
+    # (test_1235_navy_evidence); a static one (move, not proven live yet) still waits.
+    got = off({"name": "fleet_order", "arguments": {"action": "move", "task_force": 7156,
+                                                     "province": 2382}})
     assert not got.ok and "not confirmed" in got.text
+    assert off.withheld("fleet_order")["action"]["move"].endswith(
+        "and the game moves it there, or tell the game's AI where the navy fights "
+        "(set_region_order, steer_navy)")
 
 
 def test_1084_a_standing_order_is_posted_again_once_per_cycle_and_dropped_after_three_undos():
@@ -267,14 +270,19 @@ def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_
     from hoi4_harness import postable
     from test_892_route_in_force_prompt import _all_static
 
+    shipped = postable.layouts()
     monkeypatch.setattr(postable, "layouts", lambda path=None: _all_static())   # #1248
     p = CP.parse("commander")
     assert {"wing_order", "fleet_order"} <= p.offered_kinds()
     assert "air" in p.route_words() and "navy" in p.route_words()
     assert "air-unproven" in CP.parse("commander,unproven=air").route_words()
     line = next(x for x in p.prompt_text(dll=True).splitlines() if "(air=command)" in x)
-    # #1235: air has left UNPROVEN; its layouts are posted by their own status
-    assert "not confirmed" not in line
+    # #1235: air has left UNPROVEN; its layouts are posted by their own status, so with every
+    # layout static the prompt says nothing is posted, and with the shipped ones it does not
+    assert "not confirmed" in line
+    monkeypatch.setattr(postable, "layouts", lambda path=None: shipped)
+    line = next(x for x in p.prompt_text(dll=True).splitlines() if "(air=command)" in x)
+    assert "not confirmed" not in line and "wing_order" in line
     assert "wing_order" not in CP.parse("standard").offered_kinds()
 
 

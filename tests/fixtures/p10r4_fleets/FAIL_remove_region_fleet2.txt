@@ -1,0 +1,328 @@
+HOI4txt
+date="1941.1.21.6"
+# Fleets 912 and 5950 from P10R4's FAIL_remove_region_fleet2.hoi4 (#1235), ship blocks removed
+navy={
+	fleet={
+				id={ id=912 type=61 }
+				leader={ id=401 type=4713 }
+				name="German Reich Flotta 2"
+				color={ 219 115 10 }
+				icon=4
+				task_force={
+					id={ id=585 type=61 }
+					name="German Reich Task force 1"
+					previous=3195
+					last_combat_date="1940.9.17.19"
+					movement_progress=8.87634
+					move_priority=player_order
+					path={
+						8142 7923 2966 5 2729 2408 
+					}
+					location=8262
+					logical_country="GER"
+					country_intel={
+						2 0 1 
+					}
+					mission={
+						mission=1
+						radar=1
+						hours_in_mission=17
+						navy_engagement_rule=1
+						spotting_region=207
+						accessible_regions_range=3200
+						accessible_regions_in_fleet={
+							yes 
+						}
+						accessible_regions={
+							207 
+						}
+					}
+					repair_mode=5
+					sortie_efficiency=2
+					underway_replenishment=no
+					auto_reinforcement=yes
+					use_fleet_color=yes
+					icon=5
+					ai_taskforce_composition={
+						requirements={
+							sub_units={
+								54 72 
+							}
+							roles={
+								0 0 
+							}
+							amount={
+								12 3 
+							}
+						}
+						fulfillment={
+							sub_units={
+								54 72 
+							}
+							roles={
+								2 1 
+							}
+							amount={
+								12 3 
+							}
+						}
+						ai_taskforce_composition=GER_PatrolDominanceForce_1
+					}
+					fuel=20.4
+					requested=20.4
+					spotters={ id=236 type=61 }
+					naval_headquarter={
+						{ id=1012 type=4713 }
+					}
+				}
+				task_force={
+					id={ id=599 type=61 }
+					name="German Reich Task force 9"
+					previous=8772
+					last_combat_date="1940.7.17.5"
+					movement_progress=5.69222
+					move_priority=player_order
+					path={
+						5311 8749 5284 8698 5258 8646 8496 8469 8462 4212 3990 8340 3590 8367 3195 8262 8142 7923 2966 5 2729 241 
+					}
+					location=5336
+					logical_country="GER"
+					mission={
+						mission=0
+						is_in_regions=yes
+						radar=1
+						navy_engagement_rule=1
+						accessible_regions_range=2485.29411
+						accessible_regions_in_fleet={
+							yes 
+						}
+						accessible_regions={
+							207 
+						}
+					}
+					repair_mode=5
+					sortie_efficiency=2
+					underway_replenishment=no
+					auto_reinforcement=yes
+					use_fleet_color=yes
+					icon=26
+					ai_taskforce_composition={
+						requirements={
+							sub_units={
+								47 48 54 72 107 
+							}
+							roles={
+								0 0 0 0 0 
+							}
+							amount={
+								4 4 28 4 4 
+							}
+						}
+						fulfillment={
+							sub_units={
+								48 54 54 72 
+							}
+							roles={
+								1 2 4 1 
+							}
+							amount={
+								4 10 17 3 
+							}
+						}
+						ai_taskforce_composition=GER_StrikeForce_1
+					}
+					fuel=65.9
+					requested=65.9
+				}
+				strategic_region={
+					207 
+				}
+				hours_without_patrol_missions_pairs={
+					207=0 
+				}
+				home_base=241
+				automated_homebase=no
+			}
+	fleet={
+				id={ id=5950 type=61 }
+				leader={ id=402 type=4713 }
+				name="German Reich Flotta 1"
+				color={ 115 219 10 }
+				icon=4
+				task_force={
+					id={ id=590 type=61 }
+					name="German Reich Task force 3"
+					previous=2382
+					last_combat_date="1.1.1.1"
+					movement_progress=1.74067
+					move_priority=player_order
+					location=2431
+					logical_country="GER"
+					mission={
+						mission=1
+						hours_in_mission=19
+						navy_engagement_rule=0
+						accessible_regions_range=2500
+						accessible_regions_in_fleet={
+							no no 
+						}
+					}
+					repair_mode=5
+					sortie_efficiency=2
+					underway_replenishment=no
+					is_sea_locked=yes
+					auto_reinforcement=yes
+					use_fleet_color=yes
+					icon=30
+					ai_taskforce_composition={
+						requirements={
+							sub_units={
+								107 
+							}
+							roles={
+								0 
+							}
+							amount={
+								3 
+							}
+						}
+						fulfillment={
+							sub_units={
+								107 107 
+							}
+							roles={
+								2 4 
+							}
+							amount={
+								2 1 
+							}
+						}
+						ai_taskforce_composition=GER_PatrolReconForce_1
+					}
+					fuel=10.4
+					requested=10.4
+					naval_headquarter={
+						{ id=1012 type=4713 }
+					}
+				}
+				task_force={
+					id={ id=593 type=61 }
+					name="German Reich Task force 5"
+					previous=2729
+					last_combat_date="1.1.1.1"
+					movement_progress=2.43167
+					move_priority=player_order
+					location=2408
+					logical_country="GER"
+					mission={
+						mission=1
+						navy_engagement_rule=0
+						accessible_regions_range=2666.66666
+						accessible_regions_in_fleet={
+							no no 
+						}
+					}
+					repair_mode=5
+					sortie_efficiency=2
+					underway_replenishment=no
+					is_sea_locked=yes
+					auto_reinforcement=yes
+					use_fleet_color=yes
+					icon=29
+					ai_taskforce_composition={
+						requirements={
+							sub_units={
+								107 
+							}
+							roles={
+								0 
+							}
+							amount={
+								3 
+							}
+						}
+						fulfillment={
+							sub_units={
+								107 
+							}
+							roles={
+								2 
+							}
+							amount={
+								3 
+							}
+						}
+						ai_taskforce_composition=GER_PatrolReconForce_1
+					}
+					fuel=10
+					requested=10
+					naval_headquarter={
+						{ id=1012 type=4713 }
+					}
+				}
+				task_force={
+					id={ id=596 type=61 }
+					name="German Reich Task force 7"
+					previous=5
+					last_combat_date="1.1.1.1"
+					movement_progress=1.51867
+					move_priority=player_order
+					location=6816
+					logical_country="GER"
+					mission={
+						mission=1
+						hours_in_mission=22
+						navy_engagement_rule=0
+						accessible_regions_range=2750
+						accessible_regions_in_fleet={
+							no no 
+						}
+					}
+					repair_mode=5
+					sortie_efficiency=2
+					underway_replenishment=no
+					is_sea_locked=yes
+					auto_reinforcement=yes
+					use_fleet_color=yes
+					icon=6
+					ai_taskforce_composition={
+						requirements={
+							sub_units={
+								107 
+							}
+							roles={
+								0 
+							}
+							amount={
+								3 
+							}
+						}
+						fulfillment={
+							sub_units={
+								107 107 
+							}
+							roles={
+								2 4 
+							}
+							amount={
+								1 1 
+							}
+						}
+						ai_taskforce_composition=GER_PatrolReconForce_1
+					}
+					fuel=6.4
+					requested=6.4
+					naval_headquarter={
+						{ id=1012 type=4713 }
+					}
+				}
+				strategic_region={
+					174 206 
+				}
+				hours_without_patrol_missions_pairs={
+					174=21 206=40 
+				}
+				home_base=1130
+				automated_homebase=no
+			}
+}

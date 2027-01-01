@@ -84,6 +84,31 @@ ACTION_COMMANDS: dict[tuple[str, str], str] = {
     ("fleet_order", "release"): "",
 }
 
+#: What the LLM can do instead while an action's command is withheld (not proven live in this
+#: game build): the reason it is told names the command, this names the alternative.
+_AIR = "tell the game's AI where the air force fights (set_region_order air_superiority)"
+_NAVY = "tell the game's AI where the navy fights (set_region_order, steer_navy)"
+INSTEAD: dict[tuple[str, str], str] = {
+    ("wing_order", "mission"): _AIR,
+    ("wing_order", "region"): f"give the wing a mission (wing_order mission) or {_AIR}",
+    ("wing_order", "rebase"): _AIR,
+    ("wing_order", "cancel_rebase"): "rebase the wing back to the base it left (wing_order rebase)",
+    ("wing_order", "period"): _AIR,
+    ("wing_order", "aggressiveness"): _AIR,
+    ("wing_order", "split"): "give the wing a mission as it is (wing_order mission)",
+    ("wing_order", "disband"): ("release the wing to the game's AI (wing_order release), "
+                                "or leave it without a mission"),
+    ("fleet_order", "mission"): _NAVY,
+    ("fleet_order", "add_region"): _NAVY,
+    ("fleet_order", "remove_region"): _NAVY,
+    ("fleet_order", "set_regions"): _NAVY,
+    ("fleet_order", "engagement"): _NAVY,
+    ("fleet_order", "repair"): f"send the fleet home (fleet_order home_base) or {_NAVY}",
+    ("fleet_order", "home_base"): _NAVY,
+    ("fleet_order", "move"): ("give the task force a mission and sea regions (fleet_order mission, "
+                              f"set_regions) and the game moves it there, or {_NAVY}"),
+}
+
 #: In-game hours of one AI planning cycle: a standing order is posted again at most this often.
 CYCLE_HOURS = {"wing": 4 * 24, "task_force": 5 * 24}
 #: Undos after which a standing order is dropped and the LLM told it does not hold.
@@ -132,6 +157,10 @@ class TaskForce:
     repair: int | None
     #: the provinces of a move under way, in order (the save's path), empty when it lies still
     path: tuple[int, ...] = ()
+    #: the fleet's regions this task force cannot reach from the fleet's home base: the save's
+    #: accessible_regions_in_fleet says yes/no for each of the fleet's strategic_region in turn,
+    #: what the map shows a player as a region out of range (#1235 P10R4: fleet 5950, home 1130)
+    out_of_reach: tuple[int, ...] = ()
 
 
 @dataclass
@@ -237,6 +266,10 @@ def world(text: str, me: str) -> World:
             regions = [an._int(r) for r in (regions.get("_items", []) if isinstance(regions, dict)  # noqa: SLF001
                                              else [])]
             tid = an._ref(tf.get("id"))                         # noqa: SLF001
+            reach = mission.get("accessible_regions_in_fleet")
+            reach = [str(f) for f in (reach.get("_items", []) if isinstance(reach, dict) else [])]
+            far = tuple(r for r, f in zip(regions, reach, strict=True) if r and f == "no") \
+                if own is not None and len(reach) == len(regions) else ()
             w.task_forces[tid] = TaskForce(
                 tid, fid, str(tf.get("name") or "?"), w.fleets[fid],
                 an._int(mission.get("mission")), [r for r in regions if r],  # noqa: SLF001
@@ -244,7 +277,7 @@ def world(text: str, me: str) -> World:
                 an._int(mission["navy_engagement_rule"]) if "navy_engagement_rule" in mission else None,  # noqa: SLF001
                 an._int(tf["repair_mode"]) if "repair_mode" in tf else None,  # noqa: SLF001
                 tuple(an._int(p) for p in (tf["path"].get("_items", [])  # noqa: SLF001
-                                           if isinstance(tf.get("path"), dict) else [])))
+                                           if isinstance(tf.get("path"), dict) else [])), far)
     _ports(text, w, me)
     return w
 
@@ -295,6 +328,8 @@ class Plan:
     check: tuple[str, object] | None = None
     steer: dict | None = None
     release: bool = False
+    #: said with the order before it is posted: it is posted all the same
+    warn: str = ""
 
 
 def _ids(args: dict, key: str, single: str) -> list[int]:
@@ -413,7 +448,10 @@ def plan_wing(args: dict, w: World, index=None) -> Plan:
         if x.transferring is None:
             raise Refused(f"wing {x.id} is not being transferred in the last save (a transfer "
                           "within reach can finish within hours): nothing to cancel")
-        return Plan("CStratAirCancelTransferCommand", single, f"wing {x.id}'s rebase cancelled")
+        # #1235 P10R4: after the cancel the game's AI sent wing 6 on its own transfer (to base 229)
+        # within two days; a player's cancel means "stay", so the wing is held from the AI
+        return Plan("CStratAirCancelTransferCommand", single, f"wing {x.id}'s rebase cancelled",
+                    "wing", (x.id,), ("held", x.base))
     if action == "period":
         p = str(args.get("period") or "").lower()
         if p not in PERIODS:
@@ -512,7 +550,8 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
         return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.fleet, "region": rid},
                     f"region {rid} added to fleet {t.fleet}'s area (task force {t.id})",
-                    "task_force", (t.id,), ("has_region", rid))
+                    "task_force", (t.id,), ("has_region", rid),
+                    warn=out_of_reach_warning(w, t, (rid,), keep=True))
     if action == "remove_region":
         if rid not in t.regions:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
@@ -520,7 +559,22 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
                     f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
     return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
                 f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
-                (t.id,), ("has_region", rid))
+                (t.id,), ("has_region", rid), warn=out_of_reach_warning(w, t, (rid,)))
+
+
+def out_of_reach_warning(w: World, t: TaskForce, regions: tuple[int, ...], keep: bool = False) -> str:
+    """The warning for a fleet whose mission area holds regions out of reach of its home base:
+    of ``regions`` (the ones ordered) those the last save shows out of reach for one of the
+    fleet's task forces, and with ``keep`` those already in the area and out of reach. Empty when
+    none is. The order is posted all the same: the LLM may mean it (a new home base may follow)."""
+    far = {r for x in w.task_forces.values() if x.fleet == t.fleet for r in x.out_of_reach}
+    named = [r for r in regions if r in far] + ([r for r in t.regions if r in far
+                                                 and r not in regions] if keep else [])
+    if not named:
+        return ""
+    return (f"warning: region(s) {', '.join(map(str, named))} are out of reach of fleet "
+            f"{t.fleet}'s home base (province {t.home}) in the last save, so its ships cannot "
+            "patrol them from there; posted all the same (a home base nearer them fixes it)")
 
 
 def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | None:
@@ -611,6 +665,11 @@ class Standing:
                 self.splits.append({"parent": parent, "planes": planes, "base": base,
                                     "before": set(world.wings) if world is not None else None,
                                     "hour": hour})
+                return
+            if plan.check is not None and plan.check[0] == "held":
+                for ident in plan.ids:
+                    self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
+                                      "was cancelled (the AI may not send it elsewhere)", hour)
                 return
             if plan.check is None or not plan.kind or plan.check[0] == "base":
                 return                          # a rebase is a transfer under way, not a standing state
@@ -842,7 +901,11 @@ def command_view(ctx, ident: str | None) -> dict:
                           f"{an.naval_mission(t.mission)} in "
                           f"{', '.join(region(r) for r in t.regions[:6]) or 'no region'}; at "
                           f"province {t.location}; home {t.home}; engagement {t.engagement}; "
-                          f"repair {t.repair}" for t in w.task_forces.values()][:60]
+                          f"repair {t.repair}"
+                          + (f"; OUT OF REACH of its home base: "
+                             f"{', '.join(region(r) for r in t.out_of_reach)}" if t.out_of_reach
+                             else "")
+                          for t in w.task_forces.values()][:60]
     book = BOOKS.get(me)
     standing = getattr(book, "book", None)
     if standing is not None:

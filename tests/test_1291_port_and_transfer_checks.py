@@ -156,3 +156,16 @@ def test_1235_the_mission_area_is_the_fleets_even_out_of_reach():
     t = anc.world(FLEET_SAVE, "GER").task_forces[590]
     assert sorted(t.regions) == [174, 206]
     assert t.fleet == 5950 and t.home == 1130
+
+
+def test_1235_a_cancelled_rebase_holds_the_wing_from_the_game_ai():
+    """P10R4: after the cancel the game's AI sent wing 6 on its own transfer (to base 229) within
+    two days, undoing the choice as it would a player's. The cancel now holds the wing: the AI
+    filter lists it, and nothing is posted again."""
+    plan = cancel("\t\t\t\ttransferring_to=141\n\t\t\t\ttransfer_progress=0.2\n"
+                  "\t\t\t\ttransfer_cancelled=no\n")
+    assert plan.kind == "wing" and plan.ids == (28,) and plan.check[0] == "held"
+    book = anc.Standing()
+    book.claim(plan, 100)
+    claim = book.claims[("wing", 28, "held")]
+    assert claim.held and "cancelled" in claim.what
