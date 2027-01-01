@@ -2264,7 +2264,9 @@ static void raid_sweep(const cmd_t *c, int paused, int speed) {
     const char *why = NULL;
     uint32_t fn[SWEEP_FNS] = {0};
     LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
-    if (c->wire != 4 || r->argc != 7) why = "bad sweep recipe";
+    /* the four signatures are the blob's first 32 bytes: a v4 message always carries MAX_BLOB */
+    _Static_assert(SWEEP_FNS * CALL_SIG <= MAX_BLOB, "the sweep's signatures fit the blob");
+    if (c->wire != 4 || r->argc != 7 || c->blob_len < SWEEP_FNS * CALL_SIG) why = "bad sweep recipe";
     for (uint32_t i = 0; !why && i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) why = "bad sweep recipe";
     const uint32_t first = (uint32_t)r->arg[0], count = (uint32_t)(r->arg[0] >> 32);
