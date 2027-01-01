@@ -4,9 +4,9 @@
 `CSetResearchCommand`, the command a click in the research screen posts. Before it, an LLM country
 could only name a technology for the game's AI to take when a slot freed (`steer_research`).
 
-**The layout is `static`**: read from hoi4.exe 1.20.2.1 as a file, checked by
-`cmdmap.check_layouts`, and not posted into a game. The order is offered only with
-`research=command,unproven=research` and the command DLL, until a rig run has read the effect back.
+**The layout is `confirmed`**: read from hoi4.exe 1.20.2.1, checked by `cmdmap.check_layouts`, and marked so
+for the live check. Seen live on 2026-12-30: a technology changed in its slot and gaining points in three later saves, and one the screen would not offer refused by the game ([live-order-checks.md](live-order-checks.md)). The order is offered with
+`research=command` (the default profile) and the command DLL.
 
 ## The order
 

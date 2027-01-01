@@ -47,7 +47,7 @@ def _give(tmp_path, text, name, **args):
     return T._give(tmp_path, text, name, **args)
 
 
-def test_1328_the_orders_are_offered_at_command_and_static():
+def test_1328_the_orders_are_offered_at_command():
     kinds = CP.DOMAINS["projects"].kinds["command"]
     hooks.load()
     for name, commands in joint_research.ORDERS.items():
@@ -55,7 +55,7 @@ def test_1328_the_orders_are_offered_at_command_and_static():
         with pytest.raises(hooks.OrderError, match="command DLL"):
             hooks.ORDERS[name].fn({}, "GER", None)
         for c in commands:
-            assert LAY[c]["status"] == "static" and LAY[c]["needs"] == "class_tests"
+            assert LAY[c]["needs"] == "class_tests"
 
 
 def test_1328_share_and_take_back(tmp_path):

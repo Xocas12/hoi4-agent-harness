@@ -66,9 +66,16 @@ def test_892_with_the_dll_unconfirmed_layouts_say_so_and_confirmed_ones_keep_the
     lines = _lines(proven.prompt_text(dll=True))
     assert lines["events"] == CP.DOMAINS["events"].does[CP.COMMAND]
     assert lines["focus"] == CP.DOMAINS["focus"].does[CP.COMMAND]
-    assert "not confirmed" in lines["diplomacy"]
+    assert "not confirmed" in lines["doctrines"]
     # not known: as written, as before
     assert _lines(COMMANDER.prompt_text()) == {n: CP.DOMAINS[n].does[CP.COMMAND] for n in COMMAND}
+
+
+def test_892_what_was_seen_live_needs_no_switch():
+    """The shipped layouts: diplomacy (#1028), projects (#1020) and research (#1089)."""
+    lines = _lines(COMMANDER.prompt_text(dll=True))
+    for name in ("diplomacy", "projects", "research"):
+        assert lines[name] == CP.DOMAINS[name].does[CP.COMMAND], name
 
 
 def test_892_every_responder_role_gets_the_route_in_force(tmp_path, monkeypatch):

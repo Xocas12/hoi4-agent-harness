@@ -188,6 +188,10 @@ def plan(name: str, args: dict, state, tag: str, country: int) -> list[tuple[str
     return [(LEND, {**_at(there.program), **_who(pick)})]
 
 
+#: what sends a lent scientist home for certain (seen live 2027-01-01, where a recall did not, #1403)
+OWNER_STOPS = "share_facility with stop: true"
+
+
 def said(name: str, args: dict) -> str:
     """What the order did, once the game took its command."""
     if name == "share_facility":
@@ -196,9 +200,10 @@ def said(name: str, args: dict) -> str:
         return (f"shared with your faction for {_define(INITIATIVE):g} faction initiative; each ally can "
                 "lend it one scientist")
     if name == "lend_scientist":
-        return (f"lent for {_define(POWER):g} political power, and works there until you call them back "
-                "(recall_scientist)")
-    return "called back: home in 10 days"
+        return (f"lent for {_define(POWER):g} political power, and works there until the facility's owner "
+                f"stops sharing it ({OWNER_STOPS})")
+    return ("called back: the game counts 10 days, but may keep them after that; if so, only the "
+            f"facility's owner can send them home ({OWNER_STOPS})")
 
 
 def view(state, tag: str, places: dict, names) -> dict:

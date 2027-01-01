@@ -76,11 +76,10 @@ def ask(r, request, answer, country="GER"):
 # --- the layouts ------------------------------------------------------------------------------
 
 
-def test_1028_the_layouts_are_static_and_match_the_executable():
-    assert LAY["commands"][RESPONSE]["status"] == "static"
+def test_1028_the_layouts_are_confirmed_and_match_the_executable():
+    assert LAY["commands"][RESPONSE]["status"] == "confirmed"
     assert set(person_requests.COUNTER.values()) <= set(cmdchannel.actions())
-    with pytest.raises(ValueError, match="static"):
-        cmdchannel.recipe_for(RESPONSE, country=1, request=2, accept=1, set=1)
+    cmdchannel.recipe_for(RESPONSE, country=1, request=2, accept=1, set=1)     # posts as it is
     if EXE.exists():
         assert cmdmap.check_layouts(EXE.read_bytes(), LAY) == []
 
@@ -181,6 +180,8 @@ def test_1028_an_answer_lost_on_the_way_is_still_taken_back(tmp_path):
 def test_1028_static_layouts_post_nothing_without_unproven(tmp_path):
     game = Game()
     r = route(tmp_path, game, unproven=False)
+    r.layouts = {**LAY, "commands": {**LAY["commands"], RESPONSE: {
+        **LAY["commands"][RESPONSE], "status": "static"}}}      # another build: only read
     got = ask(r, "military_access", "accept")
     assert not got.ok and "switched off in this setup" in got.text and "own reasons" in got.text
     r.retry()
@@ -213,7 +214,8 @@ def test_1028_the_order_needs_the_route_and_names_the_person(clean):
     assert "answer_request" not in CP.parse("standard").offered_kinds()
 
 
-@pytest.mark.parametrize("word, routed", [("diplomacy-unproven", True), ("diplomacy", False)])
+@pytest.mark.parametrize("word, routed", [("diplomacy-unproven", True), ("diplomacy", True),
+                                          ("events", False)])
 def test_1028_the_cli_wires_the_route_only_where_it_can_post(tmp_path, monkeypatch, clean, word, routed):
     from hoi4_harness import cli
 
@@ -224,7 +226,7 @@ def test_1028_the_cli_wires_the_route_only_where_it_can_post(tmp_path, monkeypat
     got = cli._command_routes(args, "SOV", delivery, None, tmp_path, tmp_path, lambda s: None,
                               person="GER")
     assert ("answer_request" in delivery.command_routes) is routed
-    assert (got["diplomacy"].requests is not None) is routed
+    assert (getattr(got["diplomacy"], "requests", None) is not None) is routed
     assert live_routes.is_live("answer_request") is routed
     assert person_requests.PERSON == ({"SOV": "GER"} if routed else {})
 
@@ -233,11 +235,10 @@ def test_1028_the_chat_knows_which_promises_it_can_keep(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, person="POL", llm=("SOV",))
     can = "A yes or a no you can keep ahead of time, for the person alone: military access"
     cannot = "never promise that a request of theirs will be accepted or refused"
-    allowed = w.responder("GER", profile=CP.parse("commander,unproven=diplomacy"), command_dll=True)
+    allowed = w.responder("GER", profile=CP.parse("commander"), command_dll=True)
     for session in (allowed.chat_session, allowed.quick_session, allowed.plan_session):
         assert can in session.system and cannot not in session.system
-    for profile, dll in (("commander", True), ("commander,unproven=diplomacy", False),
-                         ("commander,unproven=diplomacy", None), ("standard", True)):
+    for profile, dll in (("commander", False), ("commander", None), ("standard", True)):
         r = w.responder("SOV", profile=CP.parse(profile), command_dll=dll)
         assert cannot in r.chat_session.system and can not in r.chat_session.system, (profile, dll)
 
