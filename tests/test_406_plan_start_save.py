@@ -90,6 +90,28 @@ def test_406_start_context_reads_the_start_day_world_not_the_newest_save(tmp_pat
     assert again[0] and again[2] == save
 
 
+def test_1408_the_start_save_is_read_when_file_times_lag_the_session_start(tmp_path, monkeypatch):
+    """Linux stamps a file with a coarse clock, up to a tick behind time.time(): in a warm process
+    the kept copy was older than the session ``baked`` had just begun, and was not read."""
+    from hoi4_harness import world as W
+
+    user = tmp_path / "user"
+    (user / "save games").mkdir(parents=True)
+    start_day_save(user)
+    real = os.utime
+
+    def coarse(path, times=None, **kw):
+        if times is None:
+            times = (time.time() - 0.05,) * 2
+        real(path, times, **kw)
+
+    monkeypatch.setattr(os, "utime", coarse)
+    monkeypatch.setattr(W, "CAMPAIGN", None)
+    W.begin_campaign(None)
+    text, _lookup, save = baked.start_context(user, tmp_path, None, "SOV", "GER", "1936",
+                                              keep_dir=tmp_path / "sov")
+    assert save is not None and text.startswith("The game has not started yet.")
+
 def test_406_play_session_plans_from_the_start_day_world(tmp_path, monkeypatch):
     user, _ = rehearsal3(tmp_path, played=False)
     start_day_save(user, "GER_1939_08_14_12.hoi4")
