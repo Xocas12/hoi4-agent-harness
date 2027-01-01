@@ -159,6 +159,9 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "foreign.bin": recipe(POST, country=5, post=3, advisor="eng_alan_turing"),
         "seat.bin": recipe(POST, country=5, post=3),
         "release.bin": cmdchannel.hold("intelligence", 5, 0, allow_static=True),
+        # #1447: the one layout with a resolve slot
+        "deploy.bin": recipe("CDeployAirWingCommand", country=5, base_id=412, sub_unit="nuclear_missile"),
+        "deploy_other.bin": recipe("CDeployAirWingCommand", country=5, base_id=412, sub_unit="democratic"),
     }
     for name, r in msgs.items():
         (tmp_path / name).write_bytes(r.pack(1))
@@ -198,6 +201,15 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
         "bad object"]
     assert [(acks[n].posted, acks[n].held, acks[n].skipped) for n in (20, 21, 22, 23)] == [
         (True, 2, 0), (True, 2, 2), (True, 0, 2), (True, 2, 2)]
+    assert acks[40].posted and acks[40].check == "wrapper"                           # #1447
+    assert [acks[n].refused for n in range(41, 48)] == [
+        "the game finds no such unit type",
+        "the game finds no such unit type",
+        "the resolve slot's first bytes do not match",
+        "the resolve slot is not the command's",
+        "a resolve goes only with objects",
+        "the game finds no such unit type",
+        "bad resolve"]
     assert [acks[n].refused for n in range(24, 30)] == [
         "bad module slot", "bad module slot", "bad hold recipe",
         "the module slot is not a function of the game", "not on the game's main thread",
@@ -207,7 +219,8 @@ def test_1073_1074_the_dll_finds_the_objects_and_holds_one_country(tmp_path):
 def test_1073_a_dll_from_before_refuses_the_new_flags():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
     assert "FLAG_OBJECTS = 1024" in src and "FLAG_HOLD = 2048" in src
-    assert "#define KNOWN_FLAGS 0xffffu" in src     # 4096 hold, 8192 odds, 16384 reach, 32768 ai filter
+    # 4096 hold, 8192 odds, 16384 reach, 32768 ai filter, 65536 resolve (#1447)
+    assert "#define KNOWN_FLAGS 0x1ffffu" in src
     assert 'llmb_log("llmb_cmd object fields (pid %lu)"' in src
     assert 'llmb_log("llmb_cmd ai holds (pid %lu)"' in src
     assert (cmdchannel.FLAG_OBJECTS, cmdchannel.FLAG_HOLD) == (1024, 2048)
