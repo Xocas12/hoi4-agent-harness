@@ -2356,6 +2356,19 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         return 1
     if debug_line:
         print(debug_line)
+    rig_inbox = None
+    if getattr(args, "rig_inbox", None):
+        # #1420: rig only, behind the same guards as --rig-debug-mode
+        if not debug_on:
+            print("Cannot start: --rig-inbox needs --rig-debug-mode with "
+                  f"{play_session.RIG_DEBUG_ENV}=1 under --hook-docs (never in a soak)",
+                  file=sys.stderr)
+            return 1
+        try:
+            rig_inbox = play_session.read_rig_inbox(Path(args.rig_inbox))
+        except (OSError, ValueError) as exc:
+            print(f"Cannot start: --rig-inbox: {exc}", file=sys.stderr)
+            return 1
     if args.user_dir:
         # The test mode (#339): this folder for everything play-ai and what it starts write and
         # read, the harness's own small files and the session folder included.
@@ -2511,6 +2524,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
                                    role_models=role_models, debug_mode=debug_on,
+                                   rig_inbox=rig_inbox,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
                                    answer_ticks=args.answer_ticks,
@@ -4546,6 +4560,8 @@ def build_parser() -> argparse.ArgumentParser:
     # rig only, hidden: -debug_mode for the edited-save checks; needs HOI4_RIG_DEBUG_MODE=1 too
     play_ai.add_argument("--rig-debug-mode", dest="rig_debug_mode", action="store_true",
                          help=argparse.SUPPRESS)
+    # rig only, hidden (#1420): console lines run once on the first game day through the inbox
+    play_ai.add_argument("--rig-inbox", dest="rig_inbox", default=None, help=argparse.SUPPRESS)
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")

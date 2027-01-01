@@ -126,6 +126,25 @@ def rig_debug_mode(asked: bool, *, hook_docs: bool, no_launch: bool,
     return True, ("debug_mode is ON for this game: it starts with -debug_mode (rig only: "
                   f"--rig-debug-mode with {RIG_DEBUG_ENV}=1)"), False
 
+def read_rig_inbox(path: Path) -> list[str]:
+    """#1420: the console lines of a --rig-inbox file (blank lines and # comments skipped). Each
+    must be an effect the inbox can carry in a country's scope (``eval_effect TAG = { ... }``); a
+    state-scoped line (``eval_effect 358 = { ... }``) is refused: write it inside the country,
+    ``eval_effect USA = { 358 = { ... } }``."""
+    from .inbox import InboxError, to_script
+
+    lines = [raw.strip() for raw in Path(path).read_text(encoding="utf-8").splitlines()
+             if raw.strip() and not raw.strip().startswith("#")]
+    if not lines:
+        raise InboxError(f"{path} has no lines")
+    for line in lines:
+        tag, _script = to_script(line)
+        if not tag[0].isalpha():
+            raise InboxError(f"{line!r}: the inbox runs a batch in a country's scope, and {tag} is "
+                             f"not a country; write it as eval_effect TAG = {{ {tag} = {{ ... }} }}")
+    return lines
+
+
 #: The game's own argument for "load the save continue_game.json names, skip the menus". Measured
 #: in the overnight rig on 12-17 (docs/overnight.md): the save was running about 80 s after the
 #: launch, with no input.
@@ -497,10 +516,15 @@ class Session:
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
                  fresh_save: str | None = None, answer_ticks: str = "uncertain",
-                 warmup: bool = False, debug_mode: bool = False):
+                 warmup: bool = False, debug_mode: bool = False,
+                 rig_inbox: list[str] | None = None):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: rig only (rig_debug_mode): -debug_mode on the game's command line
         self.debug_mode = bool(debug_mode)
+        #: #1420, rig only: console lines written into the inbox after modgen, before the game
+        #: starts, for its first day; only with debug_mode (cli checks the same guards)
+        self.rig_inbox = list(rig_inbox or []) if debug_mode else []
+        self.rig_inbox_written = False
         #: #1093: read each country's start ahead in its own process while its model plans
         #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
         from . import start_warmup
@@ -1596,6 +1620,38 @@ class Session:
             if running:
                 sleep(0.2)
 
+    def write_rig_inbox(self) -> None:
+        """#1420: the rig's one-launch batch. Written after modgen (which leaves the inbox empty
+        and off) and before the game reads the mod, so it runs once, on the first game day
+        (docs/inbox.md, #952). Never without debug_mode, never without a game to start."""
+        if not (self.rig_inbox and self.debug_mode and self.launch_game and self.hook_docs):
+            return
+        from .inbox import Inbox
+
+        batches = Inbox(self.mod_dir).post(self.rig_inbox)
+        self.rig_inbox_written = True
+        for batch in batches:
+            self.out(f"rig inbox is ON for this launch: batch {batch.id} for {batch.tag}, "
+                     f"{len(batch.script)} line(s), in {self.mod_dir}; game.log acknowledges it "
+                     f"with LLMB|v5|inbox|tag={batch.tag}|id={batch.id}")
+
+    def clear_rig_inbox(self) -> None:
+        """#1420: put the inbox files and the switch back to the shipped empty, off copies, so no
+        later launch on this folder runs the batch again."""
+        if not self.rig_inbox_written:
+            return
+        from .inbox import SWITCH_FILE, render, switch_text
+
+        try:
+            for rel, text in render([]).items():
+                (self.mod_dir / rel).write_text(text, encoding="utf-8", newline="\n")
+            (self.mod_dir / SWITCH_FILE).write_text(switch_text(False), encoding="utf-8",
+                                                    newline="\n")
+            self.rig_inbox_written = False
+            self.out("rig inbox: put back empty and switched off")
+        except OSError as exc:
+            self.out(f"rig inbox: could NOT be put back ({exc}); it is still on in {self.mod_dir}")
+
     def finish(self) -> None:
         self.game_pids.stop()
         try:
@@ -1603,6 +1659,7 @@ class Session:
         except Exception as exc:  # noqa: BLE001 - terminate below still ends them
             self.out(f"Could not ask the responders to stop ({type(exc).__name__}: {exc})")
         self.stop_hooked_game()
+        self.clear_rig_inbox()
         for child in self.children:
             try:
                 child.terminate()
@@ -1714,6 +1771,7 @@ class Session:
             self.check_tables(late or ())
             self.record_mod()
             self.compile_start_answers()
+            self.write_rig_inbox()
             self.launch()
             self.played = self.launch_game
             if self.launch_game:
