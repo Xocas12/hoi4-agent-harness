@@ -38,7 +38,7 @@ def test_1022_the_raid_layouts_carry_their_evidence():
     for name, ctor, size, status in ((LAUNCH, "0x1bcccd0", 48, "confirmed"),
                                      (CANCEL, "0x1bccb10", 48, "confirmed"),
                                      (RISK, "0x1bcd080", 56, "static"),
-                                     (AUTO, "0x1bccf90", 56, "static")):
+                                     (AUTO, "0x1bccf90", 56, "confirmed")):
         cmd = LAY["commands"][name]
         assert (cmd["status"], cmd["ctor_rva"], cmd["size"]) == (status, ctor, size), name
         assert cmd["args"][0]["struct"] == "<8xII" and "Not posted (#1022)" in cmd["evidence"]

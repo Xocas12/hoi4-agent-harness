@@ -1158,7 +1158,9 @@ class DoctrineRoute(_Route):
 
 RAID_CREATE, RAID_LAUNCH, RAID_CANCEL = "CCreateRaidCommand", "CExecuteRaidCommand", "CCancelRaidCommand"
 #: #1290: the risk dial and the auto-launch toggle of a planned raid
-RAID_RISK, RAID_AUTO = "CSetRaidRiskLevelCommand", "CSetRaidAutoLaunchOption"
+RAID_RISK, RAID_AUTO = "CSetRaidRiskLevelCommand", "CSetRaidAutoComplete"
+#: #1469: the threshold an auto-launch waits for, posted before the toggle is turned on
+RAID_AUTO_OPTION = "CSetRaidAutoLaunchOption"
 RAID_ORDERS = ("plan_raid", "launch_raid", "cancel_raid", "set_raid_risk", "set_raid_auto_launch")
 #: order -> the layout it posts, for the orders whose layout is not one of RaidRoute.needed
 RAID_SETTERS = {"set_raid_risk": RAID_RISK, "set_raid_auto_launch": RAID_AUTO}
@@ -1257,7 +1259,8 @@ class RaidRoute(_Route):
     def offers(self, kind: str) -> bool:
         """#1248, #1290: a setter is offered only when its own layout can post as well."""
         if kind in RAID_SETTERS:
-            return self.usable() and self._usable(RAID_SETTERS[kind])
+            return (self.usable() and self._usable(RAID_SETTERS[kind])
+                    and (kind != "set_raid_auto_launch" or self._usable(RAID_AUTO_OPTION)))
         return self.usable()
 
     def __call__(self, order: dict, rule: str | None = None):
@@ -1294,8 +1297,20 @@ class RaidRoute(_Route):
                     raid, value = raid_plan.set_risk(args, world)
                     field, said = "risk_level", f"risk {raid_plan.RISK_LEVELS[value]}"
                 else:
-                    raid, value = raid_plan.set_auto_launch(args, world)
-                    field, said = "auto_launch", f"auto-launch {'on' if value else 'off'}"
+                    raid, value, option = raid_plan.set_auto_launch(args, world)
+                    field = "auto_complete"
+                    said = (f"auto-launch on, when its success chance is above "
+                            f"{option * raid_plan.AUTO_STEP}%" if value else "auto-launch off")
+                    if value:
+                        # #1469: the threshold first, as the screen's list sets it; the toggle
+                        # below turns auto-launch on
+                        first = cmdchannel.recipe_for(RAID_AUTO_OPTION, layouts=self.layouts,
+                                                      allow_static=self.unproven,
+                                                      raid_type=raid_plan.RAID_TYPE,
+                                                      raid_id=raid.id, auto_launch=option)
+                        pre = self._post_first(channel, first, name, raid)
+                        if pre is not None:
+                            return pre
                 command = RAID_SETTERS[name]
                 what = f"raid {raid.id} ({raid.type} on {raid.target}) to {said}"
                 recipe = cmdchannel.recipe_for(command, layouts=self.layouts, allow_static=self.unproven,
@@ -1350,6 +1365,24 @@ class RaidRoute(_Route):
         self._log(f"raids {self.tag}: {name} {what} posted as the raids screen's command; {after}")
         return Delivered("live", True, text=f"{name} {what}: posted as the raids screen's own "
                                             f"command; {after}")
+
+    def _post_first(self, channel, recipe, name: str, raid):
+        """#1469: post a command that must land before the order's own; a Delivered saying why
+        not when it did not, else None."""
+        from .baked import Delivered
+        try:
+            ack = channel.post_wait(recipe, self.ack_s)
+        except (cmdchannel.NotReady, OSError) as exc:
+            return Delivered("live", False, guard=True, text=f"{name} not sent: {exc}")
+        if ack is None or isinstance(ack, cmdchannel.Pending):
+            return Delivered("live", False, pending=True,
+                             text=f"{name} raid {raid.id}: the threshold was sent, not answered yet; "
+                                  "auto-launch was not turned on")
+        if ack.refused or not ack.posted:
+            why = ack.refused or f"the game's own check refused it{cmdchannel.said(ack)}"
+            return Delivered("live", False, text=f"{name} raid {raid.id}: the threshold was not "
+                                                 f"posted ({why}); auto-launch was not turned on")
+        return None
 
     def _read(self, make, parse):
         """One read-only DLL query (#1247, #1256): ``make()`` the recipe, ``parse(line)`` the
@@ -1583,6 +1616,13 @@ class AirNavyRoute(_Filter, _Route):
         if not self._allowed(plan.command):
             raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
                                                domain=self._layout(plan.command).get("domain")))
+        proven = self._layout(plan.command).get("proven_units")
+        unit = plan.values.get("sub_unit")
+        if proven and unit and unit not in proven and "air" not in self.unproven_domains:
+            # one layout, confirmed for some units only: CDeployAirWingCommand is proven live for
+            # nuclear missiles, not yet for planes (#1447, #1473)
+            raise NotNow(f"deploying {unit} is not proven live yet (only {', '.join(proven)} is), so "
+                         "it is not posted; unproven=air posts it as read")
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")

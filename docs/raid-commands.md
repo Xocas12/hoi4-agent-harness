@@ -15,9 +15,10 @@ when a rig run has posted it and a later save shows the effect.
 | `NRaids::NNet::CExecuteRaidCommand` | launches a prepared raid | 0x1bcccd0 | 0x30 | v2: the raid's handle |
 | `NRaids::NNet::CCancelRaidCommand` | cancels a raid | 0x1bccb10 | 0x30 | v2: the raid's handle |
 | `NRaids::NNet::CSetRaidRiskLevelCommand` | sets a raid's risk level | 0x1bcd080 | 0x38 | v2: handle, int |
-| `NRaids::NNet::CSetRaidAutoLaunchOption` | launch by itself when ready | 0x1bccf90 | 0x38 | v2: handle, int |
+| `NRaids::NNet::CSetRaidAutoLaunchOption` | the auto-launch threshold: 0 VERY_LOW to 4 VERY_HIGH, a success chance of option x 20% (it does not turn auto-launch on) | 0x1bccf90 | 0x38 | v2: handle, int |
+| `NRaids::NNet::CSetRaidAutoComplete` | the auto-launch toggle: byte 1 on, 0 off (#1469) | 0x1bccea0 | 0x38 | v2: handle, byte |
 
-`CRemoveRaidCommand` and `CSetRaidAutoComplete` exist too and are not laid out.
+`CRemoveRaidCommand` exists too and is not laid out.
 
 ## How they were found
 
@@ -270,7 +271,7 @@ At `raids=command` with `--command-dll` (cli `_command_routes`, `deskcmd.RaidRou
 | `launch_raid` | `raid` | the raid is the country's and PREPARED; at war with its victim when the type's `launchable` asks; a free bomb in stock for a nuclear type (#1265, #1332), unless the raid record already carries it (#1274) |
 | `cancel_raid` | `raid` | the raid is the country's and ASSEMBLING, PREPARING or PREPARED; a bomb on the raid goes back to the stock (seen live, #1332) |
 | `set_raid_risk` | `raid`, `risk_level` (0 low, 1 medium, 2 high) | as `cancel_raid`; posts `CSetRaidRiskLevelCommand` (0x1bcd080), static until a rig run (#1290) |
-| `set_raid_auto_launch` | `raid`, `auto_launch` | as `cancel_raid`; posts `CSetRaidAutoLaunchOption` (0x1bccf90), static until a rig run (#1290) |
+| `set_raid_auto_launch` | `raid`, `auto_launch`, optional `min_success` (0, 20, 40, 60 or 80; default 40) | as `cancel_raid`; on posts `CSetRaidAutoLaunchOption` (0x1bccf90) with the threshold, then `CSetRaidAutoComplete` (0x1bccea0) with 1; off posts only the toggle with 0. Static until a rig run (#1290, #1469) |
 
 The raids view (`raids`) lists the country's command power and bombs, the types it has a
 qualifying unit for (with what it is short of), and per type (`id=<type>`) the target kinds, the
