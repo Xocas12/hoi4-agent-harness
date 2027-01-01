@@ -216,6 +216,16 @@ def _key(text: str) -> tuple:
     return key
 
 
+@hooks.by_text
+def _keep_key(texts) -> None:
+    """The key of a text that is none of ``texts`` goes, with the text (hooks.settle_texts,
+    #1418)."""
+    global _LAST_KEY
+    last = _LAST_KEY
+    if last is not None and not any(last[0] is text for text in texts):
+        _LAST_KEY = None
+
+
 def own_block(text: str, tag: str) -> dict:
     """The country's parsed save block, cached per save (one parse for every page and for
     espionage.picture)."""

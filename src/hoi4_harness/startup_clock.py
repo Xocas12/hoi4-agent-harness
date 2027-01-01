@@ -20,6 +20,21 @@ from pathlib import Path
 #: (12-27, on a PC the game and other sessions kept at full load).
 TARGET_S = 60.0
 FILE = "startup.json"
+#: The file a responder keeps the stage it has reached in while it starts (#1093), named by
+#: :data:`STAGE_ENV` in its environment: play-ai reads it for the progress line of its wait.
+STAGE_FILE = "startup_stage.json"
+STAGE_ENV = "HOI4_STARTUP_STAGE_FILE"
+#: The stages of ``baked --chat`` in order, as cli.py marks them: the one after the last mark
+#: is the one being worked on.
+ORDER = ("imports", "playset index", "world sight", "plan compile", "plan install",
+         "control profile", "live tables", "live link", "responder", "decision desk", "chat thread")
+#: A stage in the words of the progress line.
+WORDS = {"imports": "loading", "playset index": "reading the playset's ids",
+         "world sight": "reading the world", "plan compile": "compiling its plan",
+         "plan install": "installing its plan", "control profile": "reading its control settings",
+         "live tables": "writing its live order tables (one country at a time)",
+         "live link": "opening its live link", "responder": "starting its responder",
+         "decision desk": "starting its decision desk", "chat thread": "opening its chat"}
 
 
 def process_start() -> float:
@@ -69,6 +84,9 @@ class Timeline:
         self.stages: list[tuple[str, float]] = []
         self.ready_s: float | None = None
         self.events: dict[str, float] = {}
+        #: Where each mark is told (STAGE_ENV), or None.
+        self.stage_file = os.environ.get(STAGE_ENV) or None
+        self._told(None)
 
     def mark(self, stage: str) -> float:
         """Close ``stage`` (the time since the last mark). Returns its seconds."""
@@ -78,10 +96,26 @@ class Timeline:
         self.stages.append((stage, round(took, 2)))
         self.cpu.append((stage, round(max(0.0, cpu - self._cpu_last), 2)))
         self._cpu_last = cpu
+        self._told(stage)
         return took
+
+    def _told(self, last: str | None) -> None:
+        """Write the last finished stage to the stage file (nothing without one; a file that
+        cannot be written is only a progress line less)."""
+        if not self.stage_file:
+            return
+        try:
+            tmp = f"{self.stage_file}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"pid": os.getpid(), "tag": self.tag, "last": last, "at": self._clock(),
+                           "ready": self.ready_s is not None}, handle)
+            os.replace(tmp, self.stage_file)
+        except OSError:
+            pass
 
     def ready(self) -> float:
         self.ready_s = round(max(0.0, self._clock() - self.start), 2)
+        self._told(self.stages[-1][0] if self.stages else None)
         return self.ready_s
 
     def event(self, name: str) -> float:
@@ -129,6 +163,30 @@ class Timeline:
         except OSError:
             return None
         return path
+
+
+def stage_now(path: Path, pid: int | None = None, now: float | None = None) -> str | None:
+    """What the responder that writes the stage file ``path`` is doing, in words and with the
+    seconds it has been at it: ``compiling its plan (12 s)``. None when the file is missing,
+    unreadable or another process's (``pid`` given and not the file's)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or (pid is not None and data.get("pid") != pid):
+        return None
+    last, at = data.get("last"), data.get("at")
+    if data.get("ready"):
+        return "ready"
+    if last is None:
+        stage = ORDER[0]
+    elif last in ORDER and ORDER.index(last) + 1 < len(ORDER):
+        stage = ORDER[ORDER.index(last) + 1]
+    else:
+        return f"past \"{last}\""
+    spent = (f" ({max(0.0, (now if now is not None else time.time()) - at):.0f} s)"
+             if isinstance(at, (int, float)) else "")
+    return f"{WORDS.get(stage, stage)}{spent}"
 
 
 def load(run_dir: Path) -> list[dict]:

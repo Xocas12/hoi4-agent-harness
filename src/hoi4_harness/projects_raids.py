@@ -929,6 +929,7 @@ def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
                                    else f"a confirmed {kind.replace('_', ' ')}")
         ready.append(row)
     return {"command_power": round(w.command_power, 1),
+            **({"command_power_from": raid_plan.cp_as_of(w).strip(" ()")} if w.date else {}),
             "bombs": {k: (v if v is not None else raid_plan.NO_CONFIRMED_COUNT)
                       for k, v in w.nukes.items()},
             "types_with_a_unit_of_yours": ready[:25],
@@ -948,7 +949,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
     out["your_units_that_qualify"] = raid_plan.qualifying(d, w, air)
     out["your_sources"] = raid_plan.sources(d, w, index)
     out["command_power"] = {"needed": float(d["command_power"]) if _isnum(d["command_power"]) else 0,
-                            "you_have": round(w.command_power, 1)}
+                            "you_have": round(w.command_power, 1),
+                            **({"from": raid_plan.cp_as_of(w).strip(" ()")} if w.date else {})}
     if d.get("nukes"):
         have = w.nukes.get(d.get("nuke_type") or "nuclear_bomb")
         out["bombs_in_stock"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT

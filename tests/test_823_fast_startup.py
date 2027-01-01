@@ -90,11 +90,14 @@ def test_823_a_restart_with_nothing_changed_reads_every_output_from_the_cache_by
     # keeps the markers of the files the running game loaded)
     assert sorted(k for k in off if _unmarked(off[k]) != _unmarked(first[k])) == []
     assert any(_unmarked(v) != v for v in off.values())
-    # the cold start filled the cache; the warm one computed nothing. The English table and the
-    # gui index (#1093) are read only while the surface items are computed, so a warm start, which
-    # reads the items themselves from the cache, never opens them
+    # the cold start filled the cache; the warm one computed nothing. Some kinds are read only
+    # while another cached result is computed (#1093), so a warm start, which reads that result
+    # from the cache, never asks for them: the English table and the gui index inside the surface
+    # items, and the copies kept by file inside steer_patch's set of files
     assert cold["misses"] > 10
-    inner = sum(cold["missed"].get(kind, 0) for kind in ("english_db", "gui_boxes"))
+    inner = sum(cold["missed"].get(kind, 0)
+                for kind in ("english_db", "gui_boxes", "steer_copy", "steer_plan_copy"))
+    assert inner < cold["misses"]
     assert warm["misses"] == 0 and warm["hits"] >= cold["misses"] - inner
 
 

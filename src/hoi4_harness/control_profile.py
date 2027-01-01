@@ -97,12 +97,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
         STEER: "you lean the AI's diplomacy (diplomacy_steer, faction rules, peace aims)",
         DECIDE: "you also take exact acts (guarantee, embargo, recalls) and answer requests",
         COMMAND: "as decide, and a send is posted as the diplomacy screen's command (DLL); "
-                 "answer_request answers a human player's requests by that screen's commands"},
+                 "answer_request answers a human player's requests by that screen's commands, and "
+                 "send_request, where it is offered, sends requests by them"},
        {STEER: ("diplomacy_steer", "grant_license", "set_faction_rule",
                 "faction_initiative_priority", "add_faction_goal", "peace_aims"),
         DECIDE: ("diplomacy_act", "revoke_guarantee", "trade_embargo", "recall_attache",
                  "recall_volunteers", "kick_from_faction", "dismantle_faction"),
-        COMMAND: ("answer_request",)},
+        COMMAND: ("answer_request", "send_request")},
        desk="diplomacy", patch=("diplo",), route=("diplomacy",)),
     _D("politics", "politics", (AI, STEER, DECIDE), {
         AI: "the game's AI runs laws, advisors, decisions and political power",
@@ -138,11 +139,13 @@ DOMAINS: dict[str, Domain] = {d.name: d for d in (
                 "the lines and may not hold a minimum",
         COMMAND: "as decide, and the lines themselves are edited by the game's own command (DLL)"},
        {STEER: ("production_target", "steer_production", "steer_market"),
-        DECIDE: ("add_production_line",)},
+        DECIDE: ("add_production_line",),
+        COMMAND: ("set_line_factories", "move_line", "close_line")},
        desk="production", route=("production",)),
     _D("construction", "construction", (AI, STEER, DECIDE), {
         AI: "the game's AI builds",
-        STEER: "you set building targets (construction_target, construction_level_target)",
+        STEER: "you set building targets (construction_target; construction_level_target only "
+                 "at the next launch)",
         DECIDE: "you also queue buildings in named states and provinces"},
        {STEER: ("construction_target", "construction_level_target"),
         DECIDE: ("queue_construction", "queue_province_building")}),
@@ -290,6 +293,7 @@ DECIDE_KINDS = {"focus": "focus", "events": "events", "diplomacy": "diplomacy",
 #: --command-route words -> (domain, option): "unproven", "unpaired" or None
 ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "production": ("production", None),
+    "production-unproven": ("production", "unproven"),
     "events": ("events", None), "events-unproven": ("events", "unproven"),
     "diplomacy": ("diplomacy", None), "diplomacy-unproven": ("diplomacy", "unproven"),
     "fronts": ("micro", None), "fronts-unpaired": ("micro", "unpaired"),
@@ -301,7 +305,7 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
     "raids": ("raids", None), "raids-unproven": ("raids", "unproven"),
     "research": ("research", None), "research-unproven": ("research", "unproven"),
     "intelligence": ("intelligence", None),
-    "intelligence-unproven": ("intelligence", "unproven"),
+    "intelligence-unproven": ("intelligence", None),
     "air": ("air", None), "air-unproven": ("air", "unproven"),
     "navy": ("navy", None), "navy-unproven": ("navy", "unproven"),
     "templates": ("templates", None), "templates-unproven": ("templates", "unproven"),
@@ -309,13 +313,18 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 }
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
-UNPROVEN = ("events", "diplomacy", "focus", "doctrines", "projects", "raids", "research",
-            "intelligence", "templates", "trade")
+UNPROVEN = ("production", "events", "diplomacy", "focus", "doctrines", "projects", "research",
+            "templates", "trade")
+#: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
+#: changes nothing their confirmed layouts need, and posts the layouts still static as read).
+#: raids: launch and the raid AI hold passed live (#1218). air and navy: P1b, P10R3 and P10R4,
+#: per layout (#1235).
+PROVEN = ("raids", "air", "navy")
+#: Domains that were UNPROVEN until a rig run confirmed them: ``unproven=<domain>`` in a profile
+#: written before that is read and changes nothing.
+CONFIRMED = ("intelligence",)
 #: Domains the command DLL's AI filter can keep from the game's AI (#1275, ``aifilter=``).
 AI_FILTER_DOMAINS = ("air", "navy")
-#: Domains that have left UNPROVEN: ``unproven=<domain>`` is still taken, and posts the layouts
-#: still static as read (the rehearsal's switch). air and navy: P1b and P10N, per layout (#1235).
-PROVEN = ("air", "navy")
 
 _LEVEL_WORDS = {"llm": DECIDE, "model": DECIDE, "game": AI, "game_ai": AI, "game-ai": AI,
                 "dll": COMMAND}
@@ -592,6 +601,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
             domain = _domain(key)
             levels[domain] = _level(domain, value)
     _check(levels)
+    unproven_set -= set(CONFIRMED)
     bad = unproven_set - set(UNPROVEN) - set(PROVEN)
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")

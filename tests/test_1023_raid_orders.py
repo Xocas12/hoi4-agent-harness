@@ -288,7 +288,8 @@ def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(i
     bases = one["your_sources"]["air_base"]
     assert sorted(s for states in bases["states_by_level"].values() for s in states) == [1, 3]
     assert bases["count"] == 2
-    assert one["command_power"] == {"needed": 20.0, "you_have": 60.5}
+    assert {k: one["command_power"][k] for k in ("needed", "you_have")} == {"needed": 20.0,
+                                                                          "you_have": 60.5}
     para = projects_raids.raids_view(ctx(index), "mine_sabotage_raid")
     assert [d["id"] for d in para["your_units_that_qualify"]["divisions"]] == [16]
     assert para["target_kinds"] == {"state": True}
@@ -307,11 +308,11 @@ def test_1023_the_raid_orders_are_offered_only_at_raids_command():
     assert why.startswith("plan_raid needs raids=command and this game's control profile has raids=steer")
     off = CP.parse("advisor")
     assert "game's AI's" in off.refusal("launch_raid") and "game's AI's" in off.refusal("raid_priority")
-    # posted only with unproven while the layouts are static
-    assert "raids" in CP.UNPROVEN
+    # #1218: confirmed, so posted by default; an older unproven=raids is still taken
+    assert "raids" not in CP.UNPROVEN
     assert commander.route_words().count("raids") == 1
     assert "raids-unproven" in CP.parse("commander,unproven=raids").route_words()
-    assert "its command layout is not confirmed" in commander.route_gap("raids", dll=True)
+    assert commander.route_gap("raids", dll=True) == ""
     assert commander.route_gap("raids", dll=False) == "no command DLL is loaded in this game"
 
 
@@ -497,9 +498,18 @@ def test_1023_a_nuclear_strike_needs_a_bomb_for_the_launch_too(tmp_path, index):
 
 
 def test_1023_static_layouts_post_nothing_without_unproven(tmp_path, index):
+    from hoi4_harness import cmdchannel
+
+    lay = cmdchannel.load_layouts()
+    static = {**lay, "commands": {**lay["commands"], "CExecuteRaidCommand": {
+        **lay["commands"]["CExecuteRaidCommand"], "status": "static"}}}
     game = Game(tmp_path)
-    got = route(game, index, unproven=False)(order("launch_raid", raid=500))
-    assert not got.ok and "layout is not confirmed" in got.text and "no other route" in got.text
+    r = route(game, index, unproven=False)
+    r.layouts = static
+    got = r(order("launch_raid", raid=500))
+    # #1359: what is true: the raid orders are switched off in this setup, and how to switch them on
+    assert not got.ok and "raids orders are switched off in this setup" in got.text
+    assert "--command-route raids-unproven" in got.text and "no other route" in got.text
     assert not game.posted
 
 

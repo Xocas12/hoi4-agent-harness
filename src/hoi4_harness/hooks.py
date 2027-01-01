@@ -38,6 +38,7 @@ PLUGINS: tuple[str, ...] = (
     "diplomacy_claims",
     "peace",
     "production",
+    "construction_rules",  # the construction screen's checks and their refusals (#1356)
     "mio",
     "designs",
     "template_designer",
@@ -51,6 +52,7 @@ PLUGINS: tuple[str, ...] = (
     "projects_raids",
     "diplo_live",
     "person_requests",     # answer_request: a person's requests, by the DLL (#1028, #1042)
+    "send_request",        # a request sent by the diplomacy screen's command (#1401)
     "world_file_view",
     "surface_probe",
     "surface_page",
@@ -61,6 +63,7 @@ PLUGINS: tuple[str, ...] = (
     "training_view",
     "officer_view",
     "tech_view",
+    "linecmd",             # set_line_factories, move_line, close_line, by the DLL (#1348)
     "doctrine_view",       # the doctrine screen: costs, effects, rewards (#1318)
     "researchcmd",         # set_research: a technology in a research slot, by the DLL (#1089)
     "templatecmd",         # set_template: a division template made or changed, by the DLL (#1233)
@@ -194,6 +197,49 @@ def settle(stamp) -> None:
             for key in list(cache):
                 if before(of(key) if of is not None else key):
                     cache.pop(key, None)
+
+
+#: ``forget(texts)`` of each reader that keeps something under a save's text itself, by
+#: identity (by_text).
+_BY_TEXT: list = []
+
+
+def by_text(forget):
+    """Register ``forget(texts)`` of a reader that keeps something under a save's text itself
+    (the last text it was asked about, or the last two): it lets go of what it keeps for any
+    text that is none of ``texts``. settle_texts calls it."""
+    _BY_TEXT.append(forget)
+    return forget
+
+
+def drop_oldest(cache: dict) -> None:
+    """Take the entry stored first out of ``cache``. Another thread may empty or change it
+    between the look and the removal (a build from the log beside a build from a save, a
+    release by settle_texts): that is no error, there is then nothing of this caller's to
+    remove."""
+    try:
+        cache.pop(next(iter(cache)), None)
+    except (StopIteration, RuntimeError):
+        pass
+
+
+def settle_texts(*texts: str | None) -> None:
+    """Nothing reads any text of a save but ``texts`` from now on: every reader that keeps
+    something under a text by identity lets go of the others, and of those texts with them
+    (#1418). Such a reader keeps the last text it was asked about, and after a save pass that
+    is the save before, because the world tree's detectors compare the two saves and read the
+    old one last: 150 MB a text, kept until the next question about the new one (the armies
+    scan's two texts until the save after). A text wrongly let go costs its reader one more
+    computation, never another answer."""
+    from .adapters import savegame as sg
+
+    kept = tuple(text for text in texts if text is not None)
+    sg.keep_memos_of(*kept)
+    for forget in list(_BY_TEXT):
+        try:
+            forget(kept)
+        except Exception:  # noqa: BLE001 - one reader's cache must not cost the others
+            continue
 
 
 def save_text(path: Path) -> str:

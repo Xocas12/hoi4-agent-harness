@@ -138,7 +138,7 @@ class _Route:
     def _ready(self):
         for name in self.needed:
             if not self._usable(name):
-                raise NotNow(f"{name}'s layout is not confirmed for this game build")
+                raise NotNow(cmdchannel.not_posted(name, self.kind, layouts=self.layouts))
         if self._clock() < self._wait_until:
             raise NotNow(self._wait_why, later=True)
         channel = self.channel()
@@ -210,7 +210,8 @@ class _Filter:
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
                 self._filter_installed = self._requests_installed = False
-            raise NotNow(ack.refused)
+            # a save that is still loading is asked again soon, not as a DLL without the filter
+            raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
 
     def _filter_requests(self, channel, route) -> tuple[list[int], str]:
@@ -487,7 +488,7 @@ class DiplomacyRoute(_Route):
         if not getattr(got, "ok", False) or getattr(got, "channel", None) not in ("live", "queued"):
             return got                      # refused, or only in the plan: nothing is sent now
         if not self._usable(ACTION):        # the mod route is the route: its delivery as it is
-            self._once(f"{ACTION}'s layout is not confirmed for this game build")
+            self._once(cmdchannel.not_posted(ACTION, self.kind, layouts=self.layouts))
             return got
 
         def unsent(why: str):
@@ -643,6 +644,9 @@ class RequestRoute(_Route):
             self._clear(channel, request)
             return "your country's automatic answer is off; the game's AI answers"
         offer = person_requests.COUNTER.get(request) if answer == "accept" else None
+        if offer and not self.unproven and cmdchannel.action_status(
+                offer, ACTION, layouts=self.layouts) != "confirmed":
+            offer = None                            # its layout may not be posted: the automatic yes
         if offer:
             self._clear(channel, request)           # a standing no would contradict the yes
             self._carry(channel, ACTION, action=offer, actor=self._index(self.tag), target=them)
@@ -1462,7 +1466,8 @@ class AirNavyRoute(_Filter, _Route):
     def _send(self, channel, plan) -> object:
         """Post one plan's command; the ack (raises NotNow when it cannot be sent)."""
         if not self._allowed(plan.command):
-            raise NotNow(f"{plan.command}'s layout is not confirmed for this game build")
+            raise NotNow(cmdchannel.not_posted(plan.command, self.kind, layouts=self.layouts,
+                                               domain=self._layout(plan.command).get("domain")))
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
@@ -1540,6 +1545,9 @@ class AirNavyRoute(_Filter, _Route):
                 self._log(f"airnavy {self.tag}: {name} not posted: {exc}")
             else:
                 self._once(str(exc))
+            alt = anc.INSTEAD.get((name, str(args.get("action") or "")))
+            if alt and not exc.later:
+                return Delivered("live", False, text=f"{name} not posted: {exc}; instead: {alt}")
             return Delivered("live", False, guard=exc.later, text=f"{name} not posted: {exc}")
         except Exception as exc:  # noqa: BLE001 - nothing was sent
             self._log(f"airnavy {self.tag}: {name} failed: {type(exc).__name__}: {exc}")

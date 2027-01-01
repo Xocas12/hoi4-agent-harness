@@ -35,7 +35,7 @@ def test_1022_the_raid_layouts_carry_their_evidence():
         ["0x28", "0x30", "0x38", "0x60", "0x98", "0xa8", "0xac"]
     assert create["resolve"]["type_table_rva"] == "0x33eddc8"
     assert "not posted (#1022)" in create["evidence"] and "0x1bceb30" in create["evidence"]
-    for name, ctor, size, status in ((LAUNCH, "0x1bcccd0", 48, "static"),
+    for name, ctor, size, status in ((LAUNCH, "0x1bcccd0", 48, "confirmed"),
                                      (CANCEL, "0x1bccb10", 48, "confirmed"),
                                      (RISK, "0x1bcd080", 56, "static"),
                                      (AUTO, "0x1bccf90", 56, "static")):
@@ -70,7 +70,7 @@ def test_1022_the_layout_check_reads_the_raid_lookups_off_the_executable():
 
 
 def test_1022_recipe_for_builds_the_raid_recipes_and_refuses_them_unless_static_is_allowed():
-    for name, values in ((LAUNCH, dict(raid_type=84, raid_id=442)),):
+    for name, values in ((RISK, dict(raid_type=84, raid_id=442)),):
         with pytest.raises(ValueError, match="static, not confirmed"):
             cmdchannel.recipe_for(name, **values)
     r = cmdchannel.recipe_for(CREATE, allow_static=True, **NUKE)

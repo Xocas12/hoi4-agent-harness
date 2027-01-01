@@ -33,7 +33,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CAddProductionLineFactoriesCommand, confirmed)",
+   "route": "production=command: ProductionRoute and set_line_factories (CAddProductionLineFactoriesCommand, confirmed; the order needs unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -64,7 +64,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CChangeProductionLinePriorityCommand, confirmed)",
+   "route": "production=command: move_line (CChangeProductionLinePriorityCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_502_production_commands.py"
@@ -81,7 +81,7 @@
    ],
    "grade": "exact",
    "proof": "live",
-   "route": "production=command: ProductionRoute (CRemoveProductionLineCommand, confirmed)",
+   "route": "production=command: close_line (CRemoveProductionLineCommand, confirmed; unproven=production, #1348)",
    "where": "prodcmd.py",
    "tests": [
     "tests/test_479_cmdchannel.py"
@@ -692,14 +692,14 @@
   {
    "id": "D5",
    "action": "Request military access, docking rights or air base access",
-   "grade": "steer",
-   "proof": "offline",
-   "route": "set_ai_directive / diplomacy_steer where listed",
-   "where": "diplo_live.py",
+   "grade": "exact",
+   "proof": "static",
+   "route": "diplomacy=command: send_request posts the screen's command (SendRoute; unproven=diplomacy, #1401); set_ai_directive ask_* / offer_* only leans the AI",
+   "where": "send_request.py, diplo_live.py",
    "tests": [
-    "tests/test_418_diplo_live.py"
+    "tests/test_1401_send_request.py"
    ],
-   "key": "diplomacy_steer"
+   "key": "send_request"
   },
   {
    "id": "D6",
@@ -1039,15 +1039,15 @@
     "NFactions::CRemoveIntelligenceAdvisorFromSlotCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, remove_post_advisor (intelligence=command)",
+   "proof": "live",
+   "route": "run_agency take_faction_post, ask_for_faction_post, appoint_post_advisor, leave_faction_post (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
     "tests/test_1287_faction_posts.py",
     "tests/test_1300_post_advisors.py"
    ],
    "key": "take_faction_post",
-   "note": "offered only once their own layouts are confirmed (#1287, #1300)"
+   "note": "taking the operations post and asking an ally for it (P8R); leaving a post (P8ADV) and putting an advisor in one (P8ADV2); the requests for the other two posts wait for their own layouts (#1287, #1300)"
   },
   {
    "id": "D34",
@@ -1913,7 +1913,7 @@
     "CIntelligenceAgencyCancelCreationCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "without the command route the AI founds it; steer_intelligence factories weighs its spending",
    "route": "run_agency found, cancel_founding (intelligence=command)",
    "where": "spycmd.py",
@@ -1931,7 +1931,7 @@
     "CIntelligenceAgencyCancelUpgradeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency queue_upgrade, unqueue_upgrade, cancel_upgrade (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1963,7 +1963,7 @@
     "CSetOperativeMissionCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "set_operative_mission (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -1986,7 +1986,7 @@
     "CSetCountryOperationsPriorityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "prepare_operation, crew_operation, launch_operation, cancel_operation, change_operation, run_agency operations_priority (intelligence=command)",
    "where": "spycmd.py, spy_ops.py",
    "tests": [
@@ -1994,7 +1994,7 @@
     "tests/test_1288_change_operation.py"
    ],
    "key": "prepare_operation",
-   "note": "change_operation (move, auto launch, repeat) and operations_priority are offered only once their own layouts are confirmed (#1288); without the command route: spy_operation (steer, live)"
+   "note": "an operation that needs a token was prepared, not launched, and the end of a rescue was not seen; without the command route: spy_operation (steer, live)"
   },
   {
    "id": "I6",
@@ -2004,7 +2004,7 @@
     "CActivateActiveDecryptionBonuses"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_decryption (intelligence=command)",
    "where": "spycmd.py",
    "tests": [
@@ -2020,7 +2020,7 @@
     "CDismissOperativeCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "note": "by the command only: no script effect does it",
    "route": "dismiss_operative (intelligence=command)",
    "where": "spycmd.py",
@@ -2036,7 +2036,7 @@
     "CBecomeSpyMasterCommand"
    ],
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "run_agency become_spy_master, ask_for_spy_master (intelligence=command)",
    "where": "spycmd.py",
    "tests": [

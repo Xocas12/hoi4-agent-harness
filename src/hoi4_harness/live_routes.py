@@ -81,6 +81,11 @@ HIDDEN: dict[str, Hidden] = {
     # #1023: no mailbox op can create a raid; the command DLL's raid route carries these
     "answer_request": Hidden("only the command DLL carries it (the diplomacy screen's own "
                              "commands: diplomacy=command with --command-dll)"),
+    "send_request": Hidden("only the command DLL carries it (the diplomacy screen's own command: "
+                           "diplomacy=command with --command-dll)"),
+    **{k: Hidden("only the command DLL carries it (the production screen's own command: "
+                 "production=command with --command-dll, and unproven=production until seen live)")
+       for k in ("set_line_factories", "move_line", "close_line")},
     "set_research": Hidden("only the command DLL carries it (the research screen's own command: "
                            "research=command with --command-dll); steer_research asks the AI"),
     "set_template": Hidden("only the command DLL carries it (the division designer's own command: "
@@ -144,7 +149,7 @@ _CLOSED: dict[str, dict[str, dict[str, str]]] = {
         "ask_for_faction_post": "these requests are not confirmed for this game build",
         "operations_priority": "its command is not confirmed for this game build",
         "appoint_post_advisor": "its command is not confirmed for this game build",
-        "remove_post_advisor": "its command is not confirmed for this game build"}},
+        "leave_faction_post": "its command is not confirmed for this game build"}},
     "change_operation": {"change": {
         change: "its command is not confirmed for this game build"
         for change in ("move", "auto_launch", "repeat")}}}

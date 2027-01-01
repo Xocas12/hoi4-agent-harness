@@ -482,8 +482,8 @@ def plan_edit(index, own, tag: str, args: dict) -> tuple[str, float, list[str]]:
         raise OrderError("add_battalions [{type, count}] and/or add_support [types]: nothing to add")
     if args.get("remove_battalions") or args.get("remove_support"):
         raise OrderError("removing battalions or companies has no effect in the game "
-                         "(add_units_to_division_template only adds): make a new template with "
-                         "design_division_template instead")
+                         "(add_units_to_division_template only adds): change the template with "
+                         "set_template, the designer's own save, where it is in your orders")
     width, height = int(d["MAX_DIVISION_BRIGADE_WIDTH"]), int(d["MAX_DIVISION_BRIGADE_HEIGHT"])
     columns: dict[int, list[str]] = {}
     for kind, x, _y in template.regiments:

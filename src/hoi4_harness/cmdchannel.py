@@ -278,6 +278,30 @@ def load_layouts(path: Path = LAYOUTS) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def not_posted(name: str, kind: str, *, layouts=None, domain: str | None = None,
+               can_opt_in: bool = True) -> str:
+    """#1359: why ``name`` is not posted in this game, in true words. A layout only read from the
+    executable (``static``) is posted only when the game was started with that kind's unproven
+    commands allowed (``--command-route <kind>-unproven``); a confirmed layout of a domain still
+    on the unproven list is switched off the same way; only a missing layout is a build matter."""
+    lay = layouts if layouts is not None else load_layouts()
+    status = ((lay.get("commands") or {}).get(name) or {}).get("status")
+    if status == "confirmed":
+        return (f"{domain or kind} orders are switched off in this setup: {name} is confirmed "
+                f"for this game build, but {domain or kind} commands are still posted only when "
+                f"the game is started with --command-route {domain or kind}-unproven, and this "
+                "one was not")
+    if status == "static":
+        word = domain or kind
+        if not can_opt_in:
+            return (f"{kind} commands are not posted: {name} is read from the executable but not "
+                    "yet proven in a running game")
+        return (f"{word} orders are switched off in this setup: {name} is read from the "
+                "executable but not yet proven in a running game, and this game was not started "
+                f"with --command-route {word}-unproven")
+    return f"{name} has no command layout for this game build"
+
+
 def confirmed(name: str, *, layouts: dict | None = None) -> bool:
     """Whether ``name``'s layout was posted in the rig and its effect read back."""
     lay = layouts if layouts is not None else load_layouts()
@@ -320,7 +344,10 @@ def _recipe_for(name: str, *, layouts: dict | None = None, pe_timestamp: int | N
         raise ValueError(f"no layout for {name}")
     if cmd["status"] == "unsafe":                # it crashed the game in the rig: never, whoever asks
         raise ValueError(f"{name}'s layout is unsafe: posting it crashed the game in the rig")
-    if cmd["status"] != "confirmed" and not (allow_static and cmd["status"] == "static"):
+    # an action seen in the rig was carried by this command, so it needs no other proof (#1246)
+    carried = (cmd.get("mode") == "action" and cmd["status"] == "static"
+               and action_status(str(values.get("action")), name, layouts=lay) == "confirmed")
+    if cmd["status"] != "confirmed" and not carried and not (allow_static and cmd["status"] == "static"):
         raise ValueError(f"{name}'s layout is {cmd['status']}, not confirmed in the rig")
     needs = cmd.get("needs")
     if needs is not None:
@@ -1391,7 +1418,7 @@ class CommandChannel:
 # ``game`` row in a pids.json, and the save must be text and non-ironman, before anything is
 # injected. The channel logic above is what the offline tests cover.
 
-_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|")
+_ACK_LINES = ("|dll|ack|", "|dll|refused|", "|dll|applied|", "|dll|unapplied|", "|dll|request|")
 
 
 class DllLog:
@@ -1482,8 +1509,8 @@ class DllLog:
         return "wrapper" if any(want in line for line in text.splitlines()) else "raw"
 
     def acks(self) -> list[str]:
-        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|`` and ``|dll|unapplied|``
-        lines since the last call."""
+        """New complete ``|dll|ack|``, ``|dll|refused|``, ``|dll|applied|``, ``|dll|unapplied|`` and
+        ``|dll|request|`` lines since the last call."""
         if not self.path.exists():
             return []
         with open(self.path, "rb") as fh:

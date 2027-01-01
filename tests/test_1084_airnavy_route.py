@@ -217,10 +217,12 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
                                lambda: {}, None, unproven=())
     off._save = lambda channel: save()            # noqa: SLF001
     # #1235: air and navy have left control_profile.UNPROVEN, so a confirmed layout posts
-    # (test_1235_navy_evidence); a static one (move, not proven live yet) still waits.
+    # (test_1235_navy_evidence); a static one (move, not proven live yet) still waits, and the
+    # LLM is told why and what it can do instead.
     got = off({"name": "fleet_order", "arguments": {"action": "move", "task_force": 7156,
                                                      "province": 2382}})
-    assert not got.ok and "not confirmed" in got.text
+    assert not got.ok and "not yet proven in a running game" in got.text
+    assert "instead: give the task force a mission and sea regions" in got.text
     assert off.withheld("fleet_order")["action"]["move"].endswith(
         "and the game moves it there, or tell the game's AI where the navy fights "
         "(set_region_order, steer_navy)")

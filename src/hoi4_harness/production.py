@@ -406,14 +406,30 @@ def production_view(ctx, ident):
             name = industry.design(save.ref(save.get(e, "id")))
             stock[name] = stock.get(name, 0) + int(save.num(save.get(e, "amount")))
     ranked = sorted(stock.items(), key=lambda kv: -kv[1])
+    # screen order: the factories are filled from the top; place is the row in its own list
+    lines = sorted(lines, key=lambda kv: (kv[0], save.num(save.get(kv[1], "priority"))))
+    seen: dict[str, int] = {}
+    shown = []
+    for k, v in lines:
+        kind = k.split("_")[0]
+        seen[kind] = seen.get(kind, 0) + 1
+        shown.append({"place": seen[kind], **_line(industry, kind, v, mios)})
+    actions = dict(SCREEN_ACTIONS)
+    from . import linecmd
+
+    if ctx.tag.upper() in linecmd.ROUTES:
+        actions["close a line / take factories off"] = "direct: close_line, set_line_factories"
+        actions["line priority (the arrows)"] = "direct: move_line"
+        actions["factories on one line (+/-)"] = "direct: set_line_factories"
     out = {"view": "production", "date": industry.date,
-           "lines": [_line(industry, k.split("_")[0], v, mios) for k, v in lines[:MAX_LINES]],
+           "lines": shown[:MAX_LINES],
            "licences_held": held, "licences_given": given,
            **({"alert_strip": strip} if (strip := licence_strip(held, industry.licences_unpaid))
               else {}),
            "stockpile": dict(ranked[:MAX_STOCK]),
-           "your_actions": dict(SCREEN_ACTIONS),
-           "notes": ["output is the line's IC a day (the save's speed) and that over one unit's "
+           "your_actions": actions,
+           "notes": ["factories is held/asked; a line holds only what the lines above it leave",
+                     "output is the line's IC a day (the save's speed) and that over one unit's "
                      "cost; efficiency is the average of the line's factories",
                      "the stockpile is what is in store, not what the army still needs (that is "
                      "not in the save)"]}
@@ -435,7 +451,8 @@ def _building(args, index, provincial_ok: bool):
     info = known.get(ident)
     if info is not None and info.provincial and not provincial_ok:
         raise hooks.OrderError(f"{ident} is a province building: a country-wide count of it has no "
-                               "strategy; use construction_level_target with a province")
+                               "strategy; queue it with queue_province_building (a province), as "
+                               "the screen does")
     return ident, info
 
 
@@ -1021,9 +1038,13 @@ def dead_targets(ctx):
                    "a design and a factory for it)")
     if not why:
         return []
+    from . import linecmd
+
+    fix = ("move_line the line up, or set_line_factories lower on a line above; a higher target will "
+           "not help" if ctx.tag.upper() in linecmd.ROUTES else
+           "No order of yours moves a line or takes factories off one, so a higher target will not help")
     return [f"- production_target with NO EFFECT in the {industry.date} save: " + "; ".join(why)
-            + ". No order of yours moves a line or takes factories off one, so a higher target will "
-              "not help"]
+            + f". {fix}"]
 
 
 def _line_of(design: str, ident: str, index) -> bool:

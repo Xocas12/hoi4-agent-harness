@@ -56,7 +56,7 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     expected["steer_doctrine"] = ["Live", "steer_patch.want"]
     # #1023: the raid orders have no mailbox op; only the command DLL's raid route carries them
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
-                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request",
+                     for k in ("plan_raid", "launch_raid", "cancel_raid", "answer_request", "send_request",
                                "set_research", "set_raid_risk", "set_raid_auto_launch")})
     # #1020: carried only by the command DLL's project route, never by a mailbox op
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason] for k in projectcmd.ORDERS})
@@ -72,6 +72,9 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
     expected.update({k: ["Hidden", "no live route yet"]
                      for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
+    # #1348: the production screen's line commands, only the command DLL's line route
+    expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
+                     for k in ("set_line_factories", "move_line", "close_line")})
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

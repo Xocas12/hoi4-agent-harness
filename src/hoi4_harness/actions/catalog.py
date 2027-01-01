@@ -67,9 +67,22 @@ BUILDINGS = [
     # Energy (1.17+, #246 item 1): state buildings, one per state, 12,000 each.
     "energy_infrastructure",
     "industrial_infrastructure",
+    # #1356: the rest of 1.20.2's construction screen, by their common/buildings ids. Each is
+    # checked against the screen's own conditions (construction_rules.py): the technology or
+    # special project that unlocks it, the state's slots and one-per-state caps, ownership.
+    "stronghold_network",
+    "fuel_silo",
+    "mega_gun_emplacement",
+    "rocket_site",
+    "nuclear_reactor",
+    "nuclear_reactor_heavy_water",
+    "commercial_nuclear_reactor",
 ]
 
-PROVINCE_BUILDINGS = ["fortification", "coastal_fortification", "naval_base", "supply_hub"]
+PROVINCE_BUILDINGS = ["fortification", "coastal_fortification", "naval_base", "supply_hub",
+                      # #1356, by their common/buildings ids
+                      "naval_supply_hub", "naval_headquarters", "naval_facility",
+                      "nuclear_facility", "air_facility", "land_facility"]
 ARMY_ORDERS = ["hold", "front_line", "offensive", "garrison", "naval_invasion", "fall_back"]
 AIR_MISSIONS = ["air_superiority", "close_air_support", "strategic_bombing", "port_strike",
                 "naval_bombing", "logistical_strike", "interception"]
@@ -113,7 +126,14 @@ ACTIONS: list[ActionSpec] = [
     ActionSpec(
         name="queue_construction",
         category="economy",
-        description="Add buildings to the construction queue in a named state.",
+        description=(
+            "Add buildings to the construction queue in a named state, as the construction screen "
+            "does: your civilian factories build them at the screen's cost and speed. The screen's "
+            "checks apply and a refusal names the one that failed: you own and control the state, "
+            "the technology or special project that unlocks the building (a nuclear reactor needs "
+            "the sp_nuclear_reactor project, a rocket site experimental_rockets), a free slot "
+            "counting what is queued (the level cap, shared slots, one reactor per state). Works "
+            "while the game runs."),
         parameters=_schema(
             {
                 "building": {"type": "string", "enum": BUILDINGS},
@@ -377,7 +397,7 @@ ACTIONS += [
         category="query",
         description=(
             "Read-only: the buttons in custom windows your country can press, by window, with a "
-            "label, when each can be pressed, what the game's own AI weighs it at, and why the "
+            "label, when each can be pressed and why the "
             "harness cannot press the others. Window-switching buttons are left out unless you "
             "name a window. The result comes back on your next call, so do not send "
             "advance_time with it."
@@ -669,8 +689,9 @@ def names() -> list[str]:
 AI_DIRECTIVES = ["invade", "protect", "contain", "befriend", "antagonize", "ignore",
                  "prepare_war", "declare_war", "avoid_war", "volunteers", "lend_lease", "ally",
                  "spy_on", "sabotage", "steal_tech",
-                 # Diplomacy that needs the other side's answer: the AI asks or offers, with its
-                 # own timing, and the other side decides (diplo_action_desire); and how this
+                 # Diplomacy that needs the other side's answer: the AI may ask or offer, if
+                 # and when it sees a use (#1401: five countries, 18 days, nothing sent), and the
+                 # other side decides (diplo_action_desire); and how this
                  # country answers the target's own requests (diplo_action_acceptance).
                  "ask_military_access", "ask_docking_rights", "ask_air_base_access",
                  "offer_docking_rights", "offer_air_base_access", "ask_market_access",
@@ -744,7 +765,10 @@ ACTIONS += [
             "(declare when it can), avoid_war (the veto: the AI will not justify or declare "
             "war on them; it cannot end a war already running), volunteers (send volunteers "
             "to them), lend_lease (send "
-            "them lend-lease), ally (seek an alliance). Intelligence: spy_on (build an "
+            "them lend-lease), ally (seek an alliance). The ask_*, offer_*, call_to_arms and "
+            "join_their_war ones only lean the AI towards sending that request: it sends one if "
+            "and when it sees a use, maybe never, and nothing tells you that it did not. "
+            "Intelligence: spy_on (build an "
             "intel network there), sabotage (sabotage its industry), steal_tech."
         ),
         requires_confirmation=True,

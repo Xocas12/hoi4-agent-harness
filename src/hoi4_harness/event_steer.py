@@ -880,38 +880,6 @@ def _own_level(doc: _Doc, script: str, pos: int) -> bool:
     return True
 
 
-def ai_default(event: Event) -> str:
-    """What the game's AI leans to without an answer, from each option's ``ai_chance`` base
-    (``factor``/``base``); its modifiers depend on the moment and are not evaluated here. An
-    option without ``ai_chance`` weighs the game's default, 1 (docs/steer-patch.md, #451)."""
-    weights: list[float | None] = []
-    conditional = written = False
-    for option in event.options:
-        doc = _Doc(option.whole, strict=False)
-        found = doc.blocks(0, len(option.whole), "ai_chance")
-        if not found:
-            weights.append(1.0)
-            continue
-        a, b = found[0]
-        base = doc.value(a + 1, b, "base") or doc.value(a + 1, b, "factor")
-        conditional = conditional or "modifier" in option.whole[a:b]
-        try:
-            weights.append(float(base) if base is not None else 1.0)
-            written = True
-        except ValueError:
-            weights.append(None)
-    known = [(w, i + 1) for i, w in enumerate(weights) if w is not None]
-    if not written or not known:
-        return ("the game's AI: no weights written, so each option it can take weighs the default "
-                "1 and it picks among them")
-    if len(event.options) == 1:
-        return "the game's AI: option 1 (the only one)"
-    best = max(known)[1]
-    shown = "/".join("-" if w is None else f"{w:g}" for w in weights)
-    return (f"the game's AI leans to option {best} (base weights {shown}"
-            + ("; its conditions can change that)" if conditional else ")"))
-
-
 @dataclass
 class Windows:
     """One country's event window as a player sees it, from game.log (per process): which events
@@ -1168,7 +1136,7 @@ def alert_lines(c, limit: int = 4) -> list[str]:
         title = _clean(loc.get(event.title or "", "")) or ident
         answer = w.answered.get(ident)
         out.append(f"event window open since {day}: '{title}' ({ident}): options "
-                   f"{_options_text(event, loc)}; {ai_default(event)}; "
+                   f"{_options_text(event, loc)}; "
                    + (f"your live answer: option {answer}" if answer
                       else "answer it with answer_events"))
     # Expired: an announced event that has not come days after its last date (its trigger
@@ -1193,7 +1161,7 @@ def alert_lines(c, limit: int = 4) -> list[str]:
         when = low if low == high else f"{low} to {high}"
         answer = w.answered.get(ident)
         out.append(f"event expected {when} (announced by {source}): '{title}' ({ident}): options "
-                   f"{_options_text(event, loc)}; {ai_default(event)}; "
+                   f"{_options_text(event, loc)}; "
                    + (f"your live answer: option {answer}" if answer
                       else "you can answer it ahead with answer_events"))
     return out

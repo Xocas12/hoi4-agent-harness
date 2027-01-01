@@ -2015,7 +2015,8 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
     if not asked:
         return decisions.routes_for(delivery.deliver)
     #: word -> (kind, post a layout that is only read from the executable)
-    words = {"production": ("production", False), "events": ("events", False),
+    words = {"production": ("production", False),
+             "production-unproven": ("production", True), "events": ("events", False),
              "events-unproven": ("events", True), "diplomacy": ("diplomacy", False),
              "diplomacy-unproven": ("diplomacy", True), "focus": ("focus", False),
              "focus-unproven": ("focus", True), "doctrines": ("doctrines", False),
@@ -2057,6 +2058,21 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             tag, delivery.deliver, link.channel, autosave, index, indexes, log=say)
         say("decisions: production goes through the command route (the lines are edited; the "
             "mod's minimum is set as well)")
+        command_routes = getattr(delivery, "command_routes", None)
+        if isinstance(command_routes, dict):
+            from . import linecmd, live_routes
+
+            route = linecmd.LineRoute(tag, link.channel, autosave, indexes, index, run_dir,
+                                      unproven=unproven["production"], log=say)
+            if route.usable():
+                command_routes.update({name: route for name in linecmd.ORDERS})
+                linecmd.ROUTES[tag.upper()] = route
+                live_routes.carry_by_command(linecmd.ORDERS)
+                say("decisions: set_line_factories, move_line and close_line go through the "
+                    "production screen's own commands")
+            else:
+                say("decisions: the line orders have not been seen live: they are not offered until "
+                    "--command-route names production-unproven")
     if "events" in built:
         routes["events"] = deskcmd.EventRoute(tag, delivery.deliver, link.channel, autosave, indexes,
                                               unproven=unproven["events"], log=say)
@@ -2073,9 +2089,17 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            from . import live_routes, person_requests
+            from . import live_routes, person_requests, send_request
             from .requestcmd import HeldRequestRoute
 
+            sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
+                                           unproven=unproven["diplomacy"], log=say)
+            if sends.offers(send_request.ORDER):
+                command_routes[send_request.ORDER] = sends
+                send_request.ROUTED.add(tag.upper())
+                live_routes.carry_by_command([send_request.ORDER])
+                say("decisions: send_request goes through the command route (access, docking and "
+                    "air base requests, as the diplomacy screen's command)")
             requests = HeldRequestRoute(tag, link.channel, indexes, run_dir, person=person,
                                         autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
@@ -2147,18 +2171,15 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             projects_raids.ROUTED.add(tag.upper())
             projects_raids.ODDS[tag.upper()] = route.odds          # #1247
             projects_raids.REACH[tag.upper()] = route.reach        # #1256
-            if unproven["raids"]:
-                # #1120: the LLM runs this country's raids, so the game's raid AI is held for it
-                # (static until a rig run proves it; only with raids-unproven, as the layouts)
-                deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
+            # #1120, #1218: the LLM runs this country's raids, so the game's raid AI is held for
+            # it (the hold's layout is confirmed; a lease the DLL lets lapse by itself)
+            deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
             say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
                 "set_raid_auto_launch go through the command route "
                 "(the raids screen's own commands; no effect carries a raid, so there is no mod "
                 "route"
-                + ("; the game's raid AI is held for this country while the harness runs"
-                   if unproven["raids"] else "; their layouts are not confirmed, so nothing is "
-                   "posted until they are, or until --command-route names raids-unproven") + ")")
+                "; the game's raid AI is held for this country while the harness runs)")
         built = [k for k in built if k != "raids"]         # not a desk kind: no desk route
     if "research" in built:
         from . import live_routes, researchcmd, savescan, tech_view
@@ -2326,6 +2347,14 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
         print("Cannot start: --hook-docs needs --user-dir (the folder the hooked game uses)",
               file=sys.stderr)
         return 1
+    debug_on, debug_line, debug_refused = play_session.rig_debug_mode(
+        bool(getattr(args, "rig_debug_mode", False)), hook_docs=bool(args.hook_docs),
+        no_launch=bool(args.no_launch))
+    if debug_refused:
+        print(f"Cannot start: {debug_line}", file=sys.stderr)
+        return 1
+    if debug_line:
+        print(debug_line)
     if args.user_dir:
         # The test mode (#339): this folder for everything play-ai and what it starts write and
         # read, the harness's own small files and the session folder included.
@@ -2480,10 +2509,12 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
-                                   role_models=role_models,
+                                   role_models=role_models, debug_mode=debug_on,
                                    arm=getattr(args, "arm", None) or "llm",
                                    fresh_save=getattr(args, "fresh_save", None),
-                                   answer_ticks=args.answer_ticks)
+                                   answer_ticks=args.answer_ticks,
+                                   # #1093: each country's start is read ahead while it plans
+                                   warmup=True)
     code = session.run()
     if args.pause_at_end:
         input("Press Enter to close this window.")
@@ -4511,6 +4542,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="test mode: this Hearts of Iron IV user folder for everything play-ai writes "
                               "and reads, instead of the one in Documents; needs --hook-docs or "
                               "--no-launch, and a folder outside Documents (docs/play-vs-llm.md)")
+    # rig only, hidden: -debug_mode for the edited-save checks; needs HOI4_RIG_DEBUG_MODE=1 too
+    play_ai.add_argument("--rig-debug-mode", dest="rig_debug_mode", action="store_true",
+                         help=argparse.SUPPRESS)
     play_ai.add_argument("--hook-docs", dest="hook_docs", action="store_true",
                          help="test mode, with --user-dir: launch the game under the Frida Documents hook "
                               "so it uses --user-dir, not the real Documents folder")

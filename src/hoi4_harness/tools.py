@@ -275,8 +275,8 @@ SPY_MASTER_NOTES = {
     "appoint_post_advisor": " appoint_post_advisor puts one of your advisors who are not hired in a "
                             "faction intelligence post you hold, spy_master included, in place of "
                             "the one there (post, advisor; intelligence_agency lists who may; free).",
-    "remove_post_advisor": " remove_post_advisor takes the advisor out of a post you hold (post); "
-                           "you keep the post.",
+    "leave_faction_post": " leave_faction_post gives up a post you hold (post), with the advisor in it "
+                          "and the operative slot it gives; anyone in the faction may then take it.",
 }
 
 

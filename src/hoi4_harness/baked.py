@@ -172,6 +172,30 @@ class WaitsForSave(PlanError):
     """An order that cannot be compiled only because no save has been read yet (#1223)."""
 
 
+#: What no order or condition argument may hold: the characters that open, close or end a piece
+#: of effect or trigger script. Every line the inbox carries is built by the harness from checked
+#: values; text from the model never reaches it as script (#1355).
+SCRIPT_CHARS = frozenset('{}="#<>\n\r')
+
+
+def refuse_script_text(value, where: str) -> None:
+    """Refuse ``value`` (lists and objects at any depth, keys included) if a string in it holds
+    one of SCRIPT_CHARS."""
+    if isinstance(value, str):
+        bad = sorted(SCRIPT_CHARS.intersection(value))
+        if bad:
+            raise PlanError(f"{where}: {value!r} holds {' '.join(repr(c) for c in bad)}, which "
+                            "no argument may hold (orders and conditions take names, ids and "
+                            "numbers, never script)")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            refuse_script_text(key, where)
+            refuse_script_text(item, where)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            refuse_script_text(item, where)
+
+
 # --- conditions ------------------------------------------------------------------------
 
 
@@ -189,6 +213,7 @@ def trigger(cond, tags=None) -> str:
     if not isinstance(cond, dict) or len(cond) != 1:
         raise PlanError(f"a condition is an object with one key, got {cond!r}")
     (key, value), = cond.items()
+    refuse_script_text(cond, "condition")
     if key == "always":
         return "always = yes"
     if key in ("after", "before"):
@@ -261,6 +286,7 @@ def _order(channel, tag: str, action: dict) -> tuple[list[str], float]:
     if not isinstance(action, dict) or "name" not in action:
         raise PlanError(f"an order is {{\"name\": ..., \"arguments\": {{...}}}}, got {action!r}")
     name, args = action["name"], action.get("arguments") or {}
+    refuse_script_text(action, str(name))
     from . import baked_effects, hooks
 
     hooks.load()
@@ -1256,6 +1282,8 @@ def _focus_order(action: dict, known: dict | None, every: list[str]) -> list[str
     """``set_focus_path``: the flags that make the AI take these focuses, in this order."""
     from . import focus_steer
 
+    refuse_script_text(action, FOCUS_ORDER)
+
     try:
         focuses, _avoid = focus_steer.order_path(action.get("arguments") or {}, known)
     except focus_steer.PathError as exc:
@@ -1457,6 +1485,7 @@ def _event_order(action: dict, events: dict, answers: dict[str, int]) -> list[st
     """``answer_events``: the flags that make the AI take the chosen option of each event."""
     from . import event_steer
 
+    refuse_script_text(action, EVENT_ORDER)
     chosen = (action.get("arguments") or {}).get("events")
     if not isinstance(chosen, dict) or not chosen:
         raise PlanError(f'{EVENT_ORDER} takes {{"events": {{"event id": option number or name}}}}')
@@ -2115,7 +2144,7 @@ def with_goals(plan: dict, chosen: dict | None) -> dict:
 def make_plan(client, channel, tag: str, player: str, request: str = "",
               retries: int = 1, instructions: str | None = None, world: str | None = None,
               lookup=None, *, person: bool = True, start: str | None = None,
-              brief: str | None = None) -> tuple[dict, Compiled]:
+              brief: str | None = None, before_compile=None) -> tuple[dict, Compiled]:
     """Ask for a plan, compile it, and give the model one go at what was refused. With a game in
     progress, ``world`` and ``lookup`` (game_context) let it see the game before it writes.
     ``person=False``: ``player`` is another LLM country, not a person, so a ``say`` to the
@@ -2123,7 +2152,8 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
 
     Without ``instructions`` the model first sets its own goals and path (set_goals, #467); the
     plan carries them. ``brief``: the person's brief (situation.py), read before the goals and
-    kept in the prompt."""
+    kept in the prompt. ``before_compile``: called once, after the model's plan has arrived and
+    before it is compiled (play-ai waits there for the country's read-ahead, #1093)."""
     watch = (player,) if person else ()
     playset_text.use(getattr(getattr(channel, "index", None), "playset", None))
     if not PLAYSET["names"] and PLAYSET["mod"] is None:
@@ -2143,6 +2173,8 @@ def make_plan(client, channel, tag: str, player: str, request: str = "",
     plan = with_goals(ask_looking(client, tag, player, ask_text, instructions, sheet, lookup,
                                   person=person, start=start, brief=brief), chosen)
     last_answer["plan"] = plan
+    if before_compile is not None:
+        before_compile()
     compiled = compile_plan(plan, tag, channel, watch)
     for _ in range(retries):
         if not compiled.refused:

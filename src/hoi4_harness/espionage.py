@@ -1055,7 +1055,8 @@ COMMANDED = ("you run the agency yourself; nobody does it for you: run_agency (f
 MISSION_RULES = {
     "build_intel_network": "a state of a country that is no ally, with a city worth 15 or more or a "
                            "capital in it; the network spreads from there",
-    "quiet_network": "a state your network reaches: keeps the network, less risk for the operative",
+    "quiet_network": "a state your network reaches: keeps the network at less risk, but puts all of it "
+                     "to sleep: no effects, no operation from it, and your others on it are sent home",
     "boost_ideology": "a state your network reaches; your own ideology, unless a rule opens others",
     "propaganda": "a state your network reaches: lowers its stability and war support",
     "root_out_resistance": "a state you control where resistance is active",
@@ -1095,12 +1096,12 @@ _OPERATIVE = {"operative": {"type": "integer", "minimum": 1,
                                                        "take_faction_post", "ask_for_faction_post",
                                                        "operations_priority",
                                                        "appoint_post_advisor",
-                                                       "remove_post_advisor"]},
+                                                       "leave_faction_post"]},
                  "post": {"type": "string",
                           "enum": ["cryptology", "counter_intelligence", "operations",
                                    "spy_master"],
-                          "description": "For the faction post actions; spy_master only for the two "
-                                         "about its advisor."},
+                          "description": "For the faction post actions; spy_master only for "
+                                         "appoint_post_advisor."},
                  "advisor": {"type": "string", "description": "For appoint_post_advisor: the id."},
                  "priority": {"type": "string", "enum": ["low", "normal", "high"],
                               "description": "For operations_priority."},
@@ -1139,7 +1140,9 @@ def dismiss_operative(args: dict, tag: str, index) -> list[str]:
 @hooks.order("set_operative_mission",
              "Give operatives of yours a mission, by the intelligence screen's own command (DLL). "
              "Each keeps it until you change it. build_intel_network, quiet_network (keeps the "
-             "network, less risk), boost_ideology and propaganda take a state: the first in a state "
+             "network at less risk but asleep: no effects, no operation, and your other operatives on "
+             "it are sent home; an active mission there later sends the quiet ones "
+             "home), boost_ideology and propaganda take a state: the first in a state "
              "with a large city (victory points 15 or more) or a capital of a country that is not "
              "your ally, the others where your network reaches. root_out_resistance takes a state "
              "you control with active resistance. counter_intelligence takes a country, yours or an "
@@ -1160,7 +1163,10 @@ def dismiss_operative(args: dict, tag: str, index) -> list[str]:
                  "target": {"type": "string", "description": "A country tag, e.g. GER."},
                  "ideology": {"type": "string",
                               "description": "For boost_ideology: an ideology group; your own when "
-                                             "left out (another needs a rule that allows it)."}},
+                                             "left out (another needs a rule that allows it)."},
+                 "others_go_home": {"type": "boolean",
+                                    "description": "true to go on when the order is refused because "
+                                                   "it sends other operatives of yours home."}},
               "required": ["operatives", "mission"]})
 def set_operative_mission(args: dict, tag: str, index) -> list[str]:
     from .spy_plan import MISSIONS
