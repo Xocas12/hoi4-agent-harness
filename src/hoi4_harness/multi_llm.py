@@ -10,8 +10,9 @@ here:
 * **The command DLL** (:class:`CommandGate`): one DLL and one pipe per game (cmdchannel.Link loads
   it once and every process attaches). Every post is tagged with its country in the session's
   ``cmd-posts.jsonl`` and passes a per-country and a session-wide rate limit counted across the
-  processes in ``cmd-rate.json``. A post over the limit waits up to ``wait_s``; then it is held
-  back (cmdchannel.NotReady), so the caller stays on the route it had (the mod's).
+  processes in one ``cmd-rate-*.bin`` for each, with no lock between them. A post over the
+  limit waits its turn, up to ``wait_s``; then it is held back (cmdchannel.NotReady) and the
+  caller says so.
 * **Model concurrency** (:class:`ModelSlots`): the background model turns of every LLM country
   (plan jobs, goal reviews, which ride on plan jobs, speak turns and the decision desk) take one
   of the session's slots, lock files in the session folder; play-ai's start-of-game planning
@@ -36,10 +37,14 @@ from __future__ import annotations
 import contextlib
 import difflib
 import json
+import mmap
 import os
 import re
+import struct
 import threading
 import time
+import uuid
+from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -65,7 +70,15 @@ SLOT_FRESH_S = 5.0
 #: Command posts per second, per country and for the whole session (every country together).
 PER_COUNTRY_PER_S = 4
 SESSION_PER_S = 10
-RATE_FILE = "cmd-rate.json"
+#: How long a post may wait for its turn: late, not lost. Past it the caller is told.
+POST_WAIT_S = 60.0
+#: After this long a country with no post in the window goes, whatever the others post.
+FAIR_S = 2.0
+#: Each process's own file is ``cmd-rate-<TAG>-<pid>-<id>.bin``: the times of its last posts.
+RATE_STEM, STAMPS_KEPT = "cmd-rate-", 40
+STAMPS = struct.Struct(f"<{STAMPS_KEPT}d")
+#: How often the folder is looked through for a process that came since.
+LOOK_S = 5.0
 POSTS_FILE = "cmd-posts.jsonl"
 
 #: The per-country op-file budget of the live channel (test_349, docs/live-channel.md).
@@ -250,64 +263,128 @@ class RateLimited(RuntimeError):
     """A post over the per-country or the session-wide rate limit."""
 
 
+def _mapped(path: Path) -> mmap.mmap:
+    with path.open("r+b") as handle:
+        return mmap.mmap(handle.fileno(), STAMPS.size)
+
+
 class CommandGate:
     """``take(name)`` before a post, ``record(seq, name)`` after it: the session's rate limit and
-    journal for command posts, shared by every responder process through files in ``folder``
-    (the folder of the session's pid file, where cmdchannel keeps cmd-connect.lock)."""
+    journal for command posts, across every responder process, in ``folder`` (the folder of the
+    session's pid file, where cmdchannel keeps cmd-connect.lock).
+
+    No lock is shared between the processes. Each keeps the times of its own posts in a small
+    file of its own that all of them map into memory, so counting a post reads and writes memory
+    and no file. They used to take turns on one file. A holder whose own threads kept the
+    interpreter busy waited for it after every step on that file and held the lock for seconds;
+    the others gave up and their orders were lost (#1521). The price is that countries that look
+    in the same instant may both post, so the session's limit can be passed by one post for each
+    other country.
+
+    A post over the limit waits its turn, up to ``wait_s``. Within the process the posts go in the
+    order they came; orders and ``upkeep`` (filter renewals, holds) take turns, so a burst of one
+    does not keep the other out."""
 
     def __init__(self, folder: Path, tag: str, *, per_country: int = PER_COUNTRY_PER_S,
-                 per_session: int = SESSION_PER_S, wait_s: float = 2.0, window_s: float = 1.0,
+                 per_session: int = SESSION_PER_S, wait_s: float = POST_WAIT_S, window_s: float = 1.0,
                  clock=time.time, sleep=time.sleep):
         self.folder, self.tag = Path(folder), tag.upper()
         self.per_country, self.per_session = per_country, per_session
         self.wait_s, self.window_s = wait_s, window_s
         self._clock, self._sleep = clock, sleep
+        #: this process's own file: nobody else writes it
+        self.path = self.folder / f"{RATE_STEM}{self.tag}-{os.getpid()}-{uuid.uuid4().hex[:6]}.bin"
+        self._maps: dict[str, mmap.mmap] = {}           # the other processes' files
+        self._looked = float("-inf")
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.path.write_bytes(bytes(STAMPS.size))
+            self._own: mmap.mmap | bytearray = _mapped(self.path)
+        except (OSError, ValueError):
+            self._own = bytearray(STAMPS.size)          # the others miss its posts; none waits
+        self._turn = threading.Lock()                   # this process's threads only
+        self._lanes: tuple[deque, deque] = (deque(), deque())       # orders, upkeep
+        self._last = 1                                  # the lane served last: an order goes first
+        self._stamps: list[float] = []
 
-    def _lock(self):
-        from .cmdchannel import FileLock
+    def close(self) -> None:
+        """Let go of the mapped files (they cannot be deleted on Windows while they are mapped)."""
+        for m in (self._own, *self._maps.values()):
+            if isinstance(m, mmap.mmap):
+                m.close()
+        self._own, self._maps = bytearray(STAMPS.size), {}
 
-        self.folder.mkdir(parents=True, exist_ok=True)
-        return FileLock(self.folder / (RATE_FILE + ".lock"), stale_s=10.0, wait_s=5.0)
+    def _recent(self, stamps, now: float) -> list[float]:
+        return [s for s in stamps if abs(now - s) < self.window_s]
 
-    def _admit(self) -> str | None:
+    def _others(self, now: float) -> tuple[int, int]:
+        """The posts of the window in the other processes' files: this country's, and all. The
+        folder is looked through for new ones every LOOK_S. A file that cannot be mapped counts
+        nothing: a limit on the pace holds no order back for it."""
+        if not 0 <= now - self._looked < LOOK_S:
+            self._looked = now
+            for path in self.folder.glob(f"{RATE_STEM}*.bin"):
+                if path != self.path and path.name not in self._maps:
+                    with contextlib.suppress(OSError, ValueError):
+                        self._maps[path.name] = _mapped(path)
+        mine = total = 0
+        for name, m in self._maps.items():
+            n = len(self._recent(STAMPS.unpack_from(m), now))
+            total += n
+            if name.startswith(f"{RATE_STEM}{self.tag}-"):
+                mine += n
+        return mine, total
+
+    def _write(self) -> None:
+        kept = self._stamps[-STAMPS_KEPT:]
+        STAMPS.pack_into(self._own, 0, *kept, *[0.0] * (STAMPS_KEPT - len(kept)))
+
+    def _admit(self, waited: float = 0.0) -> str | None:
         """Count this post in when both limits allow it; else why not."""
-        path = self.folder / RATE_FILE
-        with self._lock():
-            try:
-                seen = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                seen = {}
-            now = self._clock()
-            recent = {t: [s for s in stamps if now - s < self.window_s]
-                      for t, stamps in seen.items() if isinstance(stamps, list)}
-            mine = recent.get(self.tag, [])
-            total = sum(len(v) for v in recent.values())
-            if len(mine) >= self.per_country:
-                return f"{self.tag} posted {len(mine)} commands in the last {self.window_s:g} s"
-            if total >= self.per_session:
-                return f"the session posted {total} commands in the last {self.window_s:g} s"
-            recent[self.tag] = mine + [now]
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(recent), encoding="utf-8")
-            tmp.replace(path)
-            return None
+        now = self._clock()
+        self._stamps = self._recent(self._stamps, now)
+        here = len(self._stamps)
+        if here >= self.per_country:
+            return f"{self.tag} posted {here} commands in the last {self.window_s:g} s"
+        mine, total = self._others(now)
+        if here + mine >= self.per_country:
+            return f"{self.tag} posted {here + mine} commands in the last {self.window_s:g} s"
+        # a country that posted nothing for a while is not kept out by the others' posts
+        owed = waited >= FAIR_S and not here + mine
+        if here + total >= self.per_session and not owed:
+            return f"the session posted {here + total} commands in the last {self.window_s:g} s"
+        self._stamps.append(now)
+        self._write()
+        return None
 
-    def take(self, name: str = "") -> float:
-        """Wait for room under both limits; the seconds waited. ``RateLimited`` past ``wait_s``."""
-        start = self._clock()
-        while True:
-            try:
-                why = self._admit()
-            except (OSError, TimeoutError) as exc:
-                # the rate file's lock or write failed (a dead holder, a busy disk): the post is
-                # held back like one over the limit, so the caller sees NotReady, not a crash
-                raise RateLimited(f"rate limit: {type(exc).__name__}: {exc}; "
-                                  f"{name or 'the command'} is held back") from exc
-            if why is None:
-                return self._clock() - start
-            if self._clock() - start >= self.wait_s:
-                raise RateLimited(f"rate limit: {why}; {name or 'the command'} is held back")
-            self._sleep(0.05)
+    def _next(self) -> object | None:
+        """Whose turn it is: the first of the lane that was not served last, or of the other."""
+        lane = self._lanes[1 - self._last] or self._lanes[self._last]
+        return lane[0] if lane else None
+
+    def take(self, name: str = "", *, upkeep: bool = False) -> float:
+        """Wait for this post's turn and for room under both limits; the seconds waited.
+        ``RateLimited`` past ``wait_s``."""
+        start, ticket, lane = self._clock(), object(), int(upkeep)
+        with self._turn:
+            self._lanes[lane].append(ticket)
+        try:
+            while True:
+                waited = self._clock() - start
+                with self._turn:
+                    if self._next() is ticket:
+                        why = self._admit(waited)
+                        if why is None:
+                            self._last = lane
+                            return self._clock() - start
+                    else:
+                        why = f"other posts of {self.tag} are before it"
+                if waited >= self.wait_s:
+                    raise RateLimited(f"rate limit: {why}; {name or 'the command'} is held back")
+                self._sleep(0.05)
+        finally:
+            with self._turn:
+                self._lanes[lane].remove(ticket)
 
     def record(self, seq: int, name: str = "") -> None:
         """The post's journal line: which country sent which command with which sequence."""

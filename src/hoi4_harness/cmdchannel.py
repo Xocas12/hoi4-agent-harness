@@ -1364,6 +1364,11 @@ def exempt(recipe: Recipe) -> bool:
 NO_COMMAND = FLAG_STATE | FLAG_HOLD | FLAG_CALL_HOLD | FLAG_ODDS | FLAG_REACH | FLAG_AI_FILTER
 
 
+#: The flags of the posts that keep a hold or the AI filter going: they take turns with the orders
+#: (multi_llm.CommandGate).
+UPKEEP = FLAG_HOLD | FLAG_CALL_HOLD | FLAG_AI_FILTER
+
+
 def changes(recipe: Recipe) -> bool:
     """Whether a post of ``recipe`` can change what a save shows of a country's own (#1455): any
     command but the clock's and the save itself, and none of the recipes that post no command."""
@@ -1443,7 +1448,7 @@ class CommandChannel:
             from .multi_llm import RateLimited
 
             try:
-                gate.take(recipe.name)
+                gate.take(recipe.name, upkeep=bool(recipe.flags & UPKEEP))
             except RateLimited as exc:     # held back: the caller keeps the route it had
                 raise NotReady(str(exc)) from exc
         with self._lock:
@@ -2055,7 +2060,7 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
 
 class FileLock:
     """A cross-process lock for the few things every process of a session must do one at a time
-    (load the DLL, count the posts against the rate limit, count the clock holds, install into
+    (load the DLL, count the clock holds, install into
     the mod). Held by the operating system (lockfile.acquire): the system lets it go when its
     holder's process ends, so a dead holder never blocks it and a live one never loses it
     (#1189). ``TimeoutError`` when it cannot be had within ``wait_s``.
