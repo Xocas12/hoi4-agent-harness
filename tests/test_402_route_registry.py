@@ -72,6 +72,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     # #1164: a mod's idea-held offices; a vanilla playset has none, so the ops stay plan-only
     expected.update({k: ["Hidden", "no live route yet"]
                      for k in ("set_idea_slot", "clear_idea_slot", "check_office_slot")})
+    # #1383: start, stop and pace a person's plans, only by the army card's own commands
+    expected["army_plan"] = ["Hidden", live_routes.HIDDEN["army_plan"].reason]
     # #1348: the production screen's line commands, only the command DLL's line route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("set_line_factories", "move_line", "close_line")})
