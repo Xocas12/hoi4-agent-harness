@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from hoi4_harness import world_file as WF
 
 
@@ -77,7 +79,9 @@ def test_1492_the_index_shows_a_pages_save_and_its_age(tmp_path, monkeypatch):
     assert "save of" not in row and "days old" not in row
 
 
-def test_1492_the_date_notes_do_not_cut_the_index_short(tmp_path, monkeypatch):
+@pytest.mark.parametrize("save_of, mark", [("1942-04-27", "(30 days old)"),
+                                            ("1942-04-01", "(STALE: 56 days old)")])
+def test_1492_the_date_notes_do_not_cut_the_index_short(tmp_path, monkeypatch, save_of, mark):
     """U1459 1942-04-05: the index sat just under 6,000 characters, and the longer Files heading
     cut its last paragraph ("How to look") off. The date notes do not count against the cap."""
     monkeypatch.setattr(WF, "alerts", lambda src: [])
@@ -96,14 +100,14 @@ def test_1492_the_date_notes_do_not_cut_the_index_short(tmp_path, monkeypatch):
     while len(index(rows + [mio])) < WF.INDEX_CHARS - 200 and len(rows) < 200:
         rows.append(WF.Section(f"you/s{len(rows):02d}.md", "S", "w" * 30, "save", "1942-04-27", ["body"]))
     for fill in range(1, 400):       # under the cap, the heading's note aside
-        if len(index(rows + [mio])) - len(WF.DATES_NOTE) >= WF.INDEX_CHARS - 40:
+        if len(index(rows + [mio])) - len(WF.DATES_NOTE) >= WF.INDEX_CHARS - 8:
             break
         rows[0] = WF.Section("you/s00.md", "S", "w" * (30 + fill), "save", "1942-04-27", ["body"])
     plain = index(rows + [mio])
     assert "## How to look" in plain and "index cut" not in plain
-    mio.save_of = "1942-04-27"
+    mio.save_of = save_of
     dated = index(rows + [mio])
-    assert "save of 1942-04-27 (30 days old)" in dated and len(dated) > WF.INDEX_CHARS
+    assert f"save of {save_of} {mark}" in dated and len(dated) > WF.INDEX_CHARS
     assert "## How to look" in dated and "index cut" not in dated
     # the same index but for the note and the MIO row (its header, so its ~tokens, grew too)
     def rest(text):
