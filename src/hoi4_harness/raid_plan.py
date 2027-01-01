@@ -174,6 +174,13 @@ class Wing:
     #: the state of its air base, or the carrier's ship id
     state: int | None = None
     carrier: int | None = None
+    #: #1439: a transfer under way: the STATE of the air base it goes to (the save's
+    #: transferring_to, airnavy_cmd._transfer_base) and the save's transfer_progress. The wing is
+    #: then at no base, so state and carrier are None and ``leaving`` holds the (state, carrier)
+    #: the save still lists it under.
+    transfer_to: int | None = None
+    transfer_progress: float | None = None
+    leaving: tuple[int | None, int | None] = (None, None)
 
 
 @dataclass
@@ -510,10 +517,45 @@ def _air(text: str, world: World, me: str) -> None:
             count = re.search(r"\n\t\t\t\tcount=(\d+)", wing)
             if ident:
                 wid = int(ident.group(1))
-                world.wings[wid] = Wing(wid, definition.group(1) if definition else "",
-                                        int(count.group(1)) if count else 0, state, carrier)
+                world.wings[wid] = found = Wing(wid, definition.group(1) if definition else "",
+                                                int(count.group(1)) if count else 0, state, carrier)
+                _in_transfer(found, wing)
             w = pool.find("\n\t\t\tair_wings={", wend)
         at = text.find("\n\t\tair_wing_pool={", pend, end)
+
+
+def _in_transfer(wing: Wing, record: str) -> None:
+    """#1439: mark a wing whose record has a transfer under way (not a cancelled one)."""
+    to = re.search(r"\n\t\t\t\ttransferring_to=(\d+)", record)
+    if not to or "\n\t\t\t\ttransfer_cancelled=yes" in record:
+        return
+    progress = re.search(r"\n\t\t\t\ttransfer_progress=([\d.]+)", record)
+    wing.transfer_to = int(to.group(1))
+    wing.transfer_progress = float(progress.group(1)) if progress else None
+    wing.leaving = (wing.state, wing.carrier)
+    wing.state = wing.carrier = None
+
+
+def transfer_text(wing: Wing) -> str:
+    """#1439: what a transferring wing is, in words ('' for a wing at a base)."""
+    if wing.transfer_to is None:
+        return ""
+    progress = (f" (transfer progress {wing.transfer_progress:g} in the save)"
+                if wing.transfer_progress is not None else "")
+    return (f"air wing {wing.id} is in transfer to the air base in state {wing.transfer_to}"
+            f"{progress}")
+
+
+def transfer_note(args: dict, w: World) -> str:
+    """#1439: plan_raid's word on a wing that is in the air; '' otherwise."""
+    try:
+        wing = w.wings.get(int(args.get("air_wing") or 0))
+    except (TypeError, ValueError):
+        return ""
+    if wing is None or wing.transfer_to is None:
+        return ""
+    return (f"{transfer_text(wing)}: the game measures reach from where the wing is now, not from "
+            "a base")
 
 
 def _templates(text: str, me: str) -> dict[int, tuple[str, dict[str, int]]]:
@@ -808,7 +850,10 @@ def qualifying(d: dict, w: World, air: dict[str, set[str]]) -> dict:
     divs = [x for x in w.divisions.values() if division_fits(d, x)]
     return {"air_wings": [{"id": x.id, "definition": x.definition, "planes": x.planes,
                            **({"state": x.state} if x.state is not None else {}),
-                           **({"carrier": x.carrier} if x.carrier is not None else {})}
+                           **({"carrier": x.carrier} if x.carrier is not None else {}),
+                           **({"in_transfer": {"to_state": x.transfer_to,
+                                               "progress": x.transfer_progress}}
+                              if x.transfer_to is not None else {})}
                           for x in sorted(wings, key=lambda x: -x.planes)[:12]],
             "divisions": [{"id": x.id, "template": x.template, "location": x.location}
                           for x in divs[:12]]}
@@ -1019,6 +1064,9 @@ def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
     kind = str(args.get("source") or "")
     starts = d.get("starts") or []
     wing = values.pop("_wing", None)
+    moving = wing is not None and wing.transfer_to is not None
+    if not kind and moving and "air_base" in starts:
+        kind = "air_base"
     if not kind:
         # the unit's own base, as the screen offers it first
         if wing is not None and wing.carrier is not None and "carrier" in starts:
@@ -1038,6 +1086,12 @@ def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
         state = _int(args, "source_state")
         if state is None and kind == "air_base" and wing is not None:
             state = wing.state
+        if moving and kind == "air_base" and state in (None, wing.leaving[0]):
+            # #1439: never the base it is leaving
+            raise Refused(f"{transfer_text(wing)}, so it is at no base: the game measures reach "
+                          "from where the wing is now. Name source_state, an air base other than "
+                          f"the one it left (it is going to state {wing.transfer_to}), or plan the "
+                          "raid once it has arrived")
         if state is None:
             raise Refused(f"a {kind} source needs source_state")
         if not w.state_buildings.get(state, {}).get(kind):
@@ -1061,6 +1115,9 @@ def _source(args: dict, d: dict, w: World, index, values: dict) -> dict:
     if kind in ("carrier", "submarine"):
         ship = _int(args, "source_ship") or (wing.carrier if wing is not None and kind == "carrier"
                                              else None)
+        if moving and kind == "carrier" and ship in (None, wing.leaving[1]):
+            raise Refused(f"{transfer_text(wing)}, so it is on no carrier: the game measures reach "
+                          "from where the wing is now. Plan the raid once it has arrived")
         if ship is None:
             raise Refused(f"a {kind} source needs source_ship, the ship's id")
         if kind == "carrier" and w.carriers.get(ship) not in (None, w.tag):

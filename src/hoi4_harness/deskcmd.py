@@ -1250,10 +1250,11 @@ class RaidRoute(_Route):
                 values = raid_plan.plan(args, world, types, self.index, self._air(), self._index)
                 victim = values.pop("victim", "")
                 note = raid_plan.launch_note(types.get(str(args.get("type") or ""), {}), victim, world)
+                moving = raid_plan.transfer_note(args, world)          # #1439
                 reach = self.reach_plan(values)
                 if isinstance(reach, dict) and reach.get("in_reach") is False:
-                    raise raid_plan.Refused(reach_refusal(reach))
-                note = "; ".join(x for x in (note, reach_text(reach, args, values)) if x)
+                    raise raid_plan.Refused("; ".join(x for x in (reach_refusal(reach), moving) if x))
+                note = "; ".join(x for x in (note, moving, reach_text(reach, args, values)) if x)
                 command, what = RAID_CREATE, (f"a {args.get('type')} raid on "
                                               f"{raid_plan._target_text(args)}"
                                               + (f" ({victim})" if victim else ""))
