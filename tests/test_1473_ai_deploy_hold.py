@@ -112,8 +112,25 @@ def _route(filtered, away=""):
     return route
 
 
+@pytest.fixture(autouse=True)
+def _fresh_stock():
+    getattr(airnavy_cmd, "DEPLOY_STATE", {}).clear()
+    getattr(airnavy_cmd, "_SINCE", {}).clear()
+    yield
+    getattr(airnavy_cmd, "DEPLOY_STATE", {}).clear()
+    getattr(airnavy_cmd, "_SINCE", {}).clear()
+    airnavy_cmd.BOOKS.pop("USA", None)
+
+
+def _read(stock=None, carriers=(), index=None):
+    top = {"air_base": [{"id": {"id": c, "type": 65}, "carrier": {"id": 1, "type": 51},
+                         "countries": {"country": "USA"}} for c in carriers]}
+    return airnavy_cmd.read_stock("USA", "1941.3.1", stock or {}, top, index)
+
+
 def test_1473_with_air_held_the_list_holds_the_countrys_deploys_and_the_llm_is_told():
     route = _route({"air"})
+    _read()
     assert ("deploy", 0) in route.held_units()
     assert cmdchannel.af_own(52) in route.filter_handles()
     words = " ".join(airnavy_cmd.filter_text(route))
@@ -124,3 +141,92 @@ def test_1473_navy_only_offline_or_no_filter_leaves_the_ais_deploys_alone():
     for route in (_route({"navy"}), _route({"air"}, away="the LLM is offline"), _route(set())):
         assert ("deploy", 0) not in route.held_units()
         assert all(h & 0xFFFFFFFF != 0xFFFFFFFD for h in route.filter_handles())
+
+
+class _Units:
+    """An index whose air units are vanilla 1.20's shapes (common/units/air.txt)."""
+
+
+@pytest.fixture
+def units():
+    ix = _Units()
+    A = airnavy_cmd.AirUnit
+    airnavy_cmd._AIR_UNITS[id(ix)] = {                       # noqa: SLF001
+        "tac_bomber": A("tac_bomber", "tactical_bomber", {"medium_plane_airframe": 1}, 100),
+        "cv_fighter": A("cv_fighter", "fighter", {"cv_small_plane_airframe": 1}, 100),
+        "nuclear_missile": A("nuclear_missile", "nuclear_missile",
+                             {"nuclear_missile_equipment": 1}, 1),
+        "sam_missile": A("sam_missile", "sam_missile", {"sam_missile_equipment": 1}, 100)}
+    yield ix
+    airnavy_cmd._AIR_UNITS.pop(id(ix), None)                 # noqa: SLF001
+
+
+def test_1473_every_vanilla_plane_type_but_sam_is_the_llms_to_deploy():
+    # the real common/units/air.txt: every unit with a land wing size goes through the one
+    # command, except sam_missile (which base takes it is not read)
+    air = EXE.parent / "common" / "units" / "air.txt"
+    if not air.exists():
+        pytest.skip("no game install here")
+    import re
+    text = air.read_text(encoding="utf-8-sig", errors="replace")
+    found = {m.group(1): m.group(2) for m in re.finditer(
+        r"(?m)^\t(\w+) = \{(?:(?!^\t\w+ = \{).)*?^\t\ttype = (\w+)", text, re.S | re.M)}
+    assert {"tac_bomber", "fighter", "cv_fighter", "strat_bomber", "nuclear_missile"} <= set(found)
+    refused = {u for u, t in found.items()
+               if airnavy_cmd.cannot_deploy(airnavy_cmd.AirUnit(u, t, {}, 100))}
+    assert refused == {"sam_missile"}
+
+
+def test_1473_the_ais_deploys_are_held_only_when_the_llm_can_deploy_all_of_it(units):
+    route = _route({"air"})
+    assert ("deploy", 0) not in route.held_units()           # no save read yet: the AI deploys
+    _read({"medium_plane_airframe_2": 300, "nuclear_missile_equipment": 4}, index=units)
+    assert ("deploy", 0) in route.held_units()
+    # a carrier: wing_order deploy does not fill one, so the AI keeps deploying
+    _read({"medium_plane_airframe_2": 300}, carriers=(336,), index=units)
+    assert ("deploy", 0) not in route.held_units()
+    assert "1 carrier" in " ".join(airnavy_cmd.filter_text(route))
+    # stock that forms only a unit the order does not take
+    _read({"sam_missile_equipment_1": 200}, index=units)
+    assert ("deploy", 0) not in route.held_units()
+    assert "sam_missile" in " ".join(airnavy_cmd.filter_text(route))
+    # the deploy order not postable in this game: the AI deploys
+    _read({"medium_plane_airframe_2": 300}, index=units)
+    route.layouts = {"commands": {DEPLOY: {"status": "static", "domain": "air"}}}
+    assert ("deploy", 0) not in route.held_units()
+
+
+def test_1473_the_brief_says_what_sits_in_stock_since_when_and_who_deploys_it(units):
+    route = _route({"air"})
+    airnavy_cmd.BOOKS["USA"] = route
+    airnavy_cmd.ROUTED.add("USA")
+    try:
+        stock = {"medium_plane_airframe_2": 340, "cv_small_plane_airframe_1": 20}
+        airnavy_cmd.stock_lines("USA", "1941.3.1", stock, {}, units)
+        lines = airnavy_cmd.stock_lines("USA", "1941.3.21", stock, {}, units)
+    finally:
+        airnavy_cmd.ROUTED.discard("USA")
+    words = "\n".join(lines)
+    assert "340 medium_plane_airframe (a wing takes: tac_bomber 100); in stock since 1941.3.1 " \
+           "(20 days)" in words
+    assert "20 cv_small_plane_airframe" in words
+    assert "the game's AI does not deploy any of it" in words and "wing_order action deploy" in words
+    # a carrier: the same stock, and the brief says the AI deploys it, and why
+    lines = airnavy_cmd.stock_lines("USA", "1941.3.22", stock,
+                                    {"air_base": {"id": {"id": 336}, "carrier": {"id": 1},
+                                                  "countries": {"country": "USA"}}}, units)
+    words = "\n".join(lines)
+    assert "the game's AI deploys it as it chooses (you have 1 carrier(s)" in words
+    assert "since 1941.3.1 (21 days)" in words
+    assert airnavy_cmd.stock_lines("USA", "1941.4.1", {}, {}, units) == []
+
+
+def test_1473_the_world_brief_carries_the_stock_lines(units):
+    from types import SimpleNamespace
+
+    from hoi4_harness import world
+    own = SimpleNamespace(stockpile={"medium_plane_airframe_2": 150})
+    full = SimpleNamespace(countries={"USA": own}, air_top={})
+    pic = SimpleNamespace(world=SimpleNamespace(full=full), me="USA", date="1941.5.1")
+    lines = world._stock_lines(pic, units)                  # noqa: SLF001
+    assert lines and "150 medium_plane_airframe" in lines[1]

@@ -530,10 +530,9 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     if unit is None:
         raise Refused(f"unit {name!r} is not an air unit type (common/units: "
                       f"{', '.join(sorted(units)[:30]) or 'none read'})")
-    if unit.type in NOT_DEPLOYED:
-        raise Refused(f"{name} is not deployed by this order yet (which base takes it is not read)")
-    if unit.size <= 0:
-        raise Refused(f"{name} has no land wing size: it flies from carriers only")
+    why = cannot_deploy(unit)
+    if why:
+        raise Refused(f"{name} is not deployed by this order: {why}")
     have = stock(text, me)
     for archetype, per in unit.need.items():
         got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
@@ -560,6 +559,144 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     return Plan("CDeployAirWingCommand", {"base_id": b.id, "sub_unit": name},
                 f"a {name} wing of {unit.size} deployed onto {b.kind.replace('_', ' ')} {b.id} "
                 f"(state {b.state}); it takes 2 days to arrive")
+
+
+def cannot_deploy(unit: AirUnit) -> str:
+    """Why ``wing_order`` deploy does not take this unit type ('' when it does). Every other air
+    unit goes through CDeployAirWingCommand, the one command the air screen deploys with: proven
+    live for nuclear_missile (EDIT-B3/B4) and tac_bomber (EDIT-B5), the rest by the same
+    command with another sub_unit (#1473)."""
+    if unit.type in NOT_DEPLOYED:
+        return "which base takes it is not read yet"
+    if unit.size <= 0:
+        return "it has no land wing size (it flies from carriers only)"
+    return ""
+
+
+# --- planes in stock that no wing holds, and who deploys them (#1473) -----------------------------
+
+#: tag -> what the last save showed: ``date``, ``stock`` (Stocked rows) and ``blockers`` (why the
+#: game's AI has to keep deploying: something in stock, or a carrier, wing_order deploy cannot fill)
+DEPLOY_STATE: dict[str, dict] = {}
+#: (tag, archetype) -> the first save date it was read in stock, for as long as it stays there
+_SINCE: dict[tuple[str, str], str] = {}
+
+
+@dataclass
+class Stocked:
+    """One airframe or missile archetype in a country's stock, with the unit types it forms."""
+    archetype: str
+    amount: int
+    units: list[AirUnit]
+    since: str = ""
+
+    @property
+    def deployable(self) -> list[AirUnit]:
+        return [u for u in self.units if not cannot_deploy(u)]
+
+
+def own_carriers(air_top: dict | None, me: str) -> list[int]:
+    """The base ids of ``me``'s carriers (strategic_air air_base blocks with a ``carrier``)."""
+    out = []
+    for b in sg._as_list(air_top.get("air_base") if isinstance(air_top, dict) else None):  # noqa: SLF001
+        if not isinstance(b, dict) or "carrier" not in b:
+            continue
+        tags = {str(c.get("country", "")).strip('"').upper()
+                for c in sg._as_list(b.get("countries")) if isinstance(c, dict)}  # noqa: SLF001
+        if me.upper() in tags:
+            out.append(an._int(sg._ident(b.get("id"))))          # noqa: SLF001
+    return out
+
+
+def undeployed(stockpile: dict[str, int], index) -> list[Stocked]:
+    """What ``stockpile`` (equipment name -> amount) holds that forms an air unit type, by
+    archetype, the largest first."""
+    by_arch: dict[str, list[AirUnit]] = {}
+    for u in air_units(index).values():
+        for arch in u.need:
+            by_arch.setdefault(arch, []).append(u)
+    amounts: dict[str, int] = {}
+    for eq, n in (stockpile or {}).items():
+        arch = _archetype(index, eq)
+        if arch in by_arch and int(n or 0) > 0:
+            amounts[arch] = amounts.get(arch, 0) + int(n)
+    return [Stocked(a, n, by_arch[a]) for a, n in sorted(amounts.items(), key=lambda kv: -kv[1])]
+
+
+def deploy_blockers(stocked: list[Stocked], carriers: list[int]) -> list[str]:
+    """Why the game's AI must keep deploying from the stock: the AI filter holds every deploy of
+    the country or none (it reads the command's country only), so it holds them only when
+    wing_order deploy can place everything the stock holds (#1473: never neither)."""
+    out = []
+    if carriers:
+        out.append(f"you have {len(carriers)} carrier(s), and wing_order deploy does not put "
+                   "planes on a carrier")
+    for s in stocked:
+        if not s.deployable:
+            out.append(f"{s.amount} {s.archetype} form only "
+                       + ", ".join(f"{u.id} ({cannot_deploy(u)})" for u in s.units))
+    return out
+
+
+def _days(since: str, now: str) -> int | None:
+    import datetime as dt
+
+    def parse(d: str):
+        parts = re.split(r"[.\-]", d or "")[:3]
+        try:
+            return dt.date(*(int(p) for p in parts))
+        except (TypeError, ValueError):
+            return None
+    a, b = parse(since), parse(now)
+    return (b - a).days if a and b else None
+
+
+def read_stock(me: str, date: str, stockpile: dict[str, int], air_top, index) -> dict:
+    """Read the stock of one save into DEPLOY_STATE (and the first-seen dates); returns it."""
+    me = me.upper()
+    stocked = undeployed(stockpile, index)
+    for s in stocked:
+        s.since = _SINCE.setdefault((me, s.archetype), date)
+    have = {s.archetype for s in stocked}
+    for key in [k for k in _SINCE if k[0] == me and k[1] not in have]:
+        del _SINCE[key]
+    state = {"date": date, "stock": stocked,
+             "blockers": deploy_blockers(stocked, own_carriers(air_top, me))}
+    DEPLOY_STATE[me] = state
+    return state
+
+
+def stock_lines(me: str, date: str, stockpile: dict[str, int], air_top, index,
+                limit: int = 8) -> list[str]:
+    """The brief's lines (#1473): the planes and missiles in stock that no wing holds, by type and
+    number, since when, whether the game's AI will deploy them, and the order that does."""
+    state = read_stock(me, date, stockpile, air_top, index)
+    if not state["stock"]:
+        return []
+    lines = [f"  Planes and missiles in stock, in no wing (save of {date or '?'}):"]
+    for s in state["stock"][:limit]:
+        days = _days(s.since, date)
+        took = ", ".join(f"{u.id} {u.size * u.need.get(s.archetype, 1)}" for u in s.units)
+        lines.append(f"    {s.amount} {s.archetype} (a wing takes: {took}); in stock since "
+                     f"{s.since}" + (f" ({days} days)" if days else ""))
+        ai_only = [u for u in s.units if cannot_deploy(u)]
+        if ai_only and s.deployable:
+            lines.append("      wing_order deploy does not take "
+                         + ", ".join(f"{u.id} ({cannot_deploy(u)})" for u in ai_only))
+    route = BOOKS.get(me.upper())
+    held = getattr(route, "deploys_held", None)
+    held = bool(held()) if callable(held) else False
+    if held:
+        lines.append("    the game's AI does not deploy any of it: you command the air, so only "
+                     "wing_order action deploy does (unit, base: an id under deploy_onto in "
+                     "air_navy_command; one wing, 2 days to arrive)")
+    else:
+        why = "; ".join(state["blockers"])
+        lines.append("    the game's AI deploys it as it chooses" + (f" ({why})" if why else "")
+                     + ("; wing_order action deploy (unit, base from air_navy_command "
+                        "deploy_onto) also deploys one wing, 2 days to arrive"
+                        if me.upper() in ROUTED else ""))
+    return lines
 
 
 def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") -> Plan:
@@ -1193,6 +1330,10 @@ def filter_text(route) -> list[str]:
     deploy = ("your planes and missiles in stock are yours to deploy: the game's AI deploys none "
               "of them, so new planes stay in stock until you send wing_order action deploy")
     out = [deploy] if ("deploy", 0) in units else []
+    blockers = (DEPLOY_STATE.get(str(getattr(route, "tag", "")).upper()) or {}).get("blockers")
+    if not out and "air" in route.filtered and blockers:
+        out = ["the game's AI still deploys planes from your stock, since wing_order deploy "
+               "cannot place all of it: " + "; ".join(blockers)]
     units = [u for u in units if u[0] != "deploy"]
     if not units:
         return out + [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit "
