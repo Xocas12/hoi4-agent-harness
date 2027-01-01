@@ -588,7 +588,25 @@ def retest(s: Session, index=None, where=None) -> None:
     s.step("refuse_home_base", refused(s, "fleet_order", lambda: tf(s, a).home,
                                        action="home_base", task_force=a, province=8504))
     if pick["split"]:
-        s.step("split", split_step(s, pick["split"]))
+        parent = pick["split"]
+        before = set(s.world().wings)
+        s.step("split", split_step(s, parent))
+
+        def split_held():
+            """#1426: both wings still there, apart, after one AI planning cycle (4 days) with
+            the filter on: the route holds the parent at once and the new wing once a save
+            shows it. In P10R3 the AI merged them back within a day."""
+            new = [i for i in s.world().wings if i not in before]
+            if not new:
+                return False, "SETUP: the split's new wing never showed"
+            s.wait(5)
+            now = s.world().wings
+            kept = [i for i in new if i in now]
+            return parent in now and bool(kept), (
+                f"after 5 days: wing {parent} {'there' if parent in now else 'GONE'} "
+                f"({now[parent].planes if parent in now else 0} planes), new wing(s) {new}: "
+                f"{kept or 'merged back or gone'}")
+        s.step("split_held_5_days", split_held)
         s.step("refuse_split", refused(s, "wing_order", lambda: None, action="split",
                                        wing=pick["split"], planes=100000))
     if pick["rebase"]:
