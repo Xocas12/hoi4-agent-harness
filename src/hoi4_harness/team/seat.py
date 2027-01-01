@@ -141,7 +141,8 @@ def area(domain: str, profile=None, dll: bool = True) -> Area:
     if domain == "micro":
         return Area(domain, title, area("fronts", profile, dll).ok, "part of moving divisions")
     named = profile is not None and domain in profile.unproven
-    proven = posts(domain, False)
+    # both must say so: the layouts, and the project's own list of what a live game has shown
+    proven = domain not in CP.UNPROVEN and posts(domain, False)
     if domain in BY_SCRIPT:
         why = PARTLY.get(domain, "")
         if domain == "diplomacy" and dll and (proven or (named and posts(domain, True))):
@@ -166,11 +167,25 @@ def refused(profile=None, dll: bool = True) -> dict[str, str]:
     return {d: a.why for d in CP.DOMAINS if not (a := area(d, profile, dll)).ok}
 
 
-def check(roster, profile=None, dll: bool = True) -> list[str]:
-    """Why ``roster`` (a person's delegates) cannot start: one line per area that cannot run."""
-    no = refused(profile, dll)
-    return [f"{m.name}: {area(a, profile, dll).words()}" for m in roster.members.values()
-            for a in m.areas if a in no]
+def fit(roster, named: Iterable[str], profile=None, dll: bool = True) -> tuple[list[str], list[str]]:
+    """``roster`` (a person's delegates) cut down to what can run in this game: ``(left out, wrong)``,
+    a line per area. Wrong: an area the person named themselves (``named``, the members given with
+    their areas), or a member with nothing left to run."""
+    from .roster import Member
+
+    no, left, wrong = refused(profile, dll), [], []
+    for name, m in list(roster.members.items()):
+        bad = [f"{name}: {area(a, profile, dll).words()}" for a in m.areas if a in no]
+        kept = tuple(a for a in m.areas if a not in no)
+        if bad and (name in named or not kept):
+            wrong += bad
+        else:
+            left += bad
+        if kept:
+            roster.members[name] = Member(name, kept, m.title)
+        else:
+            del roster.members[name]
+    return left, wrong
 
 
 def spec_for(chosen: Iterable[str]) -> str:

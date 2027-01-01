@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from . import seat
 from .crew import TURNS_PER_MONTH, Crew
 from .gate import HAND_DAYS
-from .roster import PERSON, Member, Roster, parse
+from .roster import PERSON, Roster, parse
 
 _OFF = ("", "none", "off", "no")
 #: The countries whose harness processes post through the game's one command DLL: play-ai names them
@@ -104,15 +104,19 @@ def laws(index) -> Callable[[], dict[str, list[str]]]:
     return read
 
 
-def delegates(spec: str | None, profile, dll: bool) -> str:
-    """``play-ai --delegate`` -> the roster text, "" for none. ValueError: what cannot be handed
-    over in this game, in plain words, or a roster that cannot be read."""
+def delegates(spec: str | None, profile, dll: bool, say=print) -> str:
+    """``play-ai --delegate`` -> the roster text, "" for none. A standard member (``air``) gets what
+    of its areas can run in this game, and the rest is said. ValueError: what cannot be handed over,
+    in plain words, or a roster that cannot be read."""
     roster = parse(spec, PERSON)
     if roster is None:
         return ""
-    no = seat.check(roster, seat.profile_for(profile), dll)
-    if no:
-        raise ValueError("\n".join(["these parts cannot be handed to a model:", *no]))
+    named = {p.partition("=")[0].strip().lower() for p in str(spec).split(",") if "=" in p}
+    left, wrong = seat.fit(roster, named, seat.profile_for(profile), dll)
+    if wrong:
+        raise ValueError("\n".join(["these parts cannot be handed to a model:", *wrong]))
+    for line in left:
+        say(f"Yours to run: {line}")
     return roster.text()
 
 
@@ -136,19 +140,14 @@ def take_seat(args, profile):
 
 def _seat_setup(args, tag: str, say, dll: bool) -> tuple[Roster, dict]:
     profile = args._profile
-    roster, no = parse(args.delegate, PERSON), seat.refused(profile, dll)
-    kept = {}
-    for name, m in roster.members.items():
-        for a in m.areas:
-            if a in no:
-                say(f"team: {seat.area(a, profile, dll).words()}")
-        areas = tuple(a for a in m.areas if a not in no)
-        if areas:
-            kept[name] = Member(name, areas, m.title)
-    roster.members = kept
+    roster = parse(args.delegate, PERSON)
+    left, wrong = seat.fit(roster, (), profile, dll)
+    for line in left + wrong:
+        say(f"team: {line}")
     say(f"team: a person plays {tag}; models run: "
-        + ("; ".join(f"{m.name} ({', '.join(m.areas)})" for m in kept.values()) or "nothing"))
-    return roster, {**options(args), "areas_refused": no, "seat_refusal": seat.kind_refusal}
+        + ("; ".join(f"{m.name} ({', '.join(m.areas)})" for m in roster.members.values()) or "nothing"))
+    return roster, {**options(args), "areas_refused": seat.refused(profile, dll),
+                    "seat_refusal": seat.kind_refusal}
 
 
 def setup(args, tag: str, say, dll: bool = False) -> tuple[Roster | None, dict]:
