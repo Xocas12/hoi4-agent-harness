@@ -89,6 +89,32 @@ as a value with no default), and what the priority and reinforcement setting num
 saves show 1 for both). Splitting a task force (`CReorganizeShipsCommand`) writes a list of
 ship groups through its own writer and is left out until its Read slot is mapped.
 
+## Deploying from stock (#1447)
+
+| Command | Fields | What it does |
+| --- | --- | --- |
+| `CDeployAirWingCommand` | country +0x28, base (type 65) +0x30, unit type symbol +0xa4 (object), unit type pointer +0x80 (slot 8) | deploys one wing of a unit type from stock onto a base |
+
+Read from the executable, not posted yet, so it is withheld (`wing_order` action `deploy`).
+- The factory is 0x11df0f0 (0xa8 bytes). The screen's constructor (0x11d4510) names an equipment
+  id, a struct with heap containers. The second constructor (0x11d46e0) names only the unit type
+  at +0x80, and that is how this layout builds it.
+- The Read slot keeps the unit type's symbol at +0xa4. Slot 8 (0x11f1370) turns the symbol into
+  the pointer at +0x80: it looks in the country's list at +0xf70 first, then in the game's whole
+  unit table, whose first entry answers a name it does not know.
+- The generic post calls only the check and the sink, so the DLL calls slot 8 itself. It does so
+  only for a recipe that carries `FLAG_RESOLVE`, which only this layout does. Before the call it
+  checks slot 8's first 16 bytes. After it, it refuses unless the unit type found has the symbol
+  asked for.
+- There is no amount field: a deploy is one wing of the unit's `land_air_wing_size` (1 for
+  `nuclear_missile`, 100 for most planes).
+- Missiles (`missile`, `ballistic_missile`, `nuclear_missile`) go onto a rocket site, gun
+  ammunition onto a gun emplacement, and every other plane onto an air base. `sam_missile` is not
+  ordered here yet.
+- The harness refuses before posting for an unknown unit type, too little stock of what the unit
+  needs, no such base, a base of the wrong kind, one the country may not use, and a full one
+  (the planes of every country's wings there against its capacity).
+
 ## Not in this slice
 
 Creating and splitting task forces (`CCreateFleetCommand`, `CReorganizeShipsCommand`), naval

@@ -1,4 +1,4 @@
-/* A host for the DLL's object fields and AI holds, without a game (#1073, #1074,
+/* A host for the DLL's object fields and AI holds, and the resolve slot (#1447), without a game (#1073, #1074,
  * tests/test_1073_intelligence_commands.py). It includes llmb_cmd.c whole, so decode, post_command,
  * build_objects and hold_modules are the shipped code, and feeds them the pipe messages cmdchannel
  * packed from the layouts into the folder given as argv[1]. The engine is a stand-in with the
@@ -11,7 +11,7 @@ extern char __ImageBase;
 uint8_t t_class_byte = 1;
 static int g_posts, g_dtors, g_checks, g_valid = 1;
 static int g_new_n;
-static uint8_t g_last[0x80];
+static uint8_t g_last[0x100];
 
 /* --- the stand-in engine ------------------------------------------------------------------- */
 static uint8_t g_state[0x600];
@@ -26,8 +26,8 @@ static void *t_alloc_vt[3] = {0, (void *)t_alloc, (void *)t_free};
 static void **t_allocator = t_alloc_vt;
 
 static int g_factories;
-void *t_factory(void) {             /* 0x68 bytes, an empty array at +0x30 */
-    char *o = calloc(1, 0x68); g_factories++;
+void *t_factory(void) {             /* 0x68 bytes used (0xa8 made), an empty array at +0x30 */
+    char *o = calloc(1, 0xa8); g_factories++;
     *(void ***)o = t_vtable; ((garray_t *)(o + 0x30))->alloc = &t_allocator;
     return o;
 }
@@ -37,7 +37,8 @@ uint32_t *t_symfind(uint32_t *out, const char *name, uint32_t fallback) {
          : strcmp(name, "upgrade_passive_defense") == 0 ? 31u
          : strcmp(name, "operation_steal_tech") == 0 ? 77u
          : strcmp(name, "GER_wilhelm_canaris") == 0 ? 501u
-         : strcmp(name, "eng_alan_turing") == 0 ? 502u : fallback;
+         : strcmp(name, "eng_alan_turing") == 0 ? 502u
+         : strcmp(name, "nuclear_missile") == 0 ? 901u : fallback;
     return out;
 }
 /* the ideology groups: a map keyed by symbol, 0x38-byte entries, table +0x48, mask +0x54,
@@ -75,6 +76,26 @@ static uint64_t t_daily(void *s, uint64_t b, uint64_t c, uint64_t d) { (void)s; 
 static uint64_t t_weekly(void *s) { (void)s; g_weekly++; return 0; }
 void *t_module_vt[24] __attribute__((aligned(8))) = {[14] = (void *)t_daily, [15] = (void *)t_weekly};
 
+/* #1447: CDeployAirWingCommand's shape: 0xa8 bytes, the unit type's symbol at +0xa4, and slot 8,
+ * which fills the unit type at +0x80 from the unit table by symbol and answers an unknown one
+ * with the table's first entry, as 0xd786c0 / 0xb1ad00 do */
+typedef struct { char pad[8]; uint32_t sym; char gap[4]; uint8_t valid; } t_unit_t;
+_Static_assert(offsetof(t_unit_t, valid) == 0x10, "a unit type's valid byte is at +0x10");
+static t_unit_t t_units[2] = {{{0}, 555u, {0}, 1}, {{0}, 901u, {0}, 1}};
+static int g_resolves, g_resolve_null;
+__attribute__((noinline)) void t_resolve(void *cmd) {
+    g_resolves++;
+    uint32_t sym; memcpy(&sym, (char *)cmd + 0xa4, 4);
+    void *u = g_resolve_null ? NULL : sym == t_units[1].sym ? (void *)&t_units[1] : (void *)&t_units[0];
+    memcpy((char *)cmd + 0x80, &u, 8);
+}
+static void *t_deploy_vtable[10] = {(void *)t_dtor, 0, 0, 0, 0, 0, 0, 0, (void *)t_resolve, (void *)t_slot};
+void *t_deploy_factory(void) {
+    char *o = calloc(1, 0xa8); g_factories++;
+    *(void ***)o = t_deploy_vtable;
+    return o;
+}
+
 uint8_t t_wrapper(void *cmd, void *unused) {
     uint8_t saved = t_class_byte; t_class_byte = 0;
     uint8_t ok = (*(valid_t **)cmd)[LLMB_VALID_VTABLE_OFFSET / 8](cmd, unused);
@@ -110,7 +131,7 @@ static void t_roster(t_adv_t **list, int32_t n) {
 static uint8_t g_main = 1;
 uint8_t t_is_main(void) { return g_main; }
 uint8_t t_post(void *sink, void *cmd, uint8_t forced) {
-    (void)sink; (void)forced; g_posts++; memcpy(g_last, cmd, 0x68); free(cmd); return 1;
+    (void)sink; (void)forced; g_posts++; memcpy(g_last, cmd, 0xa8); free(cmd); return 1;
 }
 static int t_sink_object;
 static void *t_get_sink(void *idler) { (void)idler; return &t_sink_object; }
@@ -158,6 +179,16 @@ static void objects(const char *dir, const char *name, uint32_t seq, cmd_t *c) {
             c->r.arg[i + 2] = T_RVA32(t_symfind);
         }
     }
+}
+/* a deploy recipe (#1447) on the host's factory, symbol lookup and resolve slot: the layout's
+ * offsets are kept, the RVAs and the slot's first 16 bytes are the host's */
+static void deploy(const char *dir, const char *name, uint32_t seq, cmd_t *c) {
+    objects(dir, name, seq, c);
+    c->r.ctor_rva = T_RVA32(t_deploy_factory); c->r.size = 0xa8;
+    const uint32_t at = c->r.argc - 3;
+    c->r.arg[at] = (c->r.arg[at] & 0xffffffff00000000ull) | T_RVA32(t_resolve);
+    memcpy(&c->r.arg[at + 1], (const void *)t_resolve, 8);
+    memcpy(&c->r.arg[at + 2], (const char *)(const void *)t_resolve + 8, 8);
 }
 static void hold(const char *dir, const char *name, uint32_t seq, cmd_t *c) {
     load(dir, name, c);
@@ -312,6 +343,35 @@ int main(int argc, char **argv) {
     objects(argv[1], "advisor.bin", 39, &c);
     c.r.arg[3] = (c.r.arg[3] & 0xffffffff00000000ull) | T_RVA32(t_pol); post_command(&c); /* not code */
     CHECK(g_posts == 5 && g_factories == made + 1 && g_may_asked == 2);
+
+    /* 5: a deploy (#1447): the resolve slot runs for it alone, after the fields and the symbol */
+    CHECK(g_resolves == 0);                          /* no other recipe above called slot 8 */
+    load(argv[1], "deploy.bin", &c);
+    CHECK(c.wire == 4 && c.r.flags == (FLAG_FACTORY | FLAG_OBJECTS | FLAG_CLASS_TESTS | FLAG_RESOLVE)
+          && c.r.ctor_rva == 0x11df0f0 && c.r.size == 0xa8 && c.r.argc == 7
+          && (c.r.arg[1] & 0xffffffff) == (5u | 0xa4u << 8) && c.r.arg[2] == 0x246f60
+          && c.r.arg[4] == (0x11f1370ull | 0x80ull << 32 | 0xa4ull << 48)
+          && c.r.arg[5] == 0x8b4820ec83485340ull && c.r.arg[6] == 0xa60ee828c18348d9ull);
+    int dtors = g_dtors;
+    deploy(argv[1], "deploy.bin", 40, &c); post_command(&c);
+    CHECK(g_posts == 6 && g_resolves == 1 && FIELD(0x80, void *) == &t_units[1]
+          && FIELD(0xa4, uint32_t) == 901u && FIELD(0x28, int32_t) == 5
+          && FIELD(0x30, int32_t) == 65 && FIELD(0x34, int32_t) == 412);
+    deploy(argv[1], "deploy_other.bin", 41, &c); post_command(&c);   /* the table's first entry */
+    g_resolve_null = 1;
+    deploy(argv[1], "deploy.bin", 42, &c); post_command(&c);         /* nothing found */
+    g_resolve_null = 0;
+    CHECK(g_resolves == 3 && g_dtors == dtors + 2);
+    deploy(argv[1], "deploy.bin", 43, &c); c.r.arg[5] ^= 0xff; post_command(&c);
+    deploy(argv[1], "deploy.bin", 44, &c);
+    c.r.arg[4] = (c.r.arg[4] & 0xffffffff00000000ull) | T_RVA32(t_slot); post_command(&c);
+    deploy(argv[1], "deploy.bin", 45, &c); c.r.flags &= ~FLAG_OBJECTS; post_command(&c);
+    t_units[1].valid = 0;
+    deploy(argv[1], "deploy.bin", 46, &c); post_command(&c);         /* not a valid unit type */
+    t_units[1].valid = 1;
+    deploy(argv[1], "deploy.bin", 47, &c);                           /* a pointer past the object */
+    c.r.arg[4] = (c.r.arg[4] & ~(0xffffull << 32)) | 0xa4ull << 32; post_command(&c);
+    CHECK(g_posts == 6 && g_resolves == 4 && g_dtors == dtors + 6);
     fclose(g_log);
     printf("ok %d\n", g_checks);
     return 0;
