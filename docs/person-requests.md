@@ -45,6 +45,13 @@ are at war, in one faction now, or the other country fell; else refused, or afte
 because the save does not say which. The save keeps no reason for a refusal. The game's own saves are read;
 one is asked for when none came for 7 game days.
 
+Before sending, `look view=likely_answers id=TAG` shows what the diplomacy screen shows a person over the
+send button: would they agree, the total and each reason with its number (#1475, `likely_answer.py`). The
+command DLL builds the request, never posts it, and asks the engine for the sum the tooltip prints
+(`queries.likely_answer`); the same reasons are added to the line that tells of a refusal. Another LLM country's
+standing answer is taken out of the sum, because a person's screen never shows it either. Read from the
+executable and not yet seen live, so it is offered only with `diplomacy-unproven`.
+
 ### What other countries ask (#1329)
 
 The game's AI answers another country's request, and `diplomacy_steer` can say its answer beforehand. For

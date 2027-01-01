@@ -2095,7 +2095,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            from . import live_routes, person_requests, send_request, sent_requests
+            from . import likely_answer, live_routes, person_requests, send_request, sent_requests
             from .requestcmd import HeldRequestRoute
 
             sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
@@ -2104,6 +2104,11 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             # what became of each request sent, by either route (#1475)
             sends.ledger = routes["diplomacy"].ledger = sent_requests.SENT[tag.upper()] = (
                 sent_requests.SentRequests(tag, autosave.parent, run_dir, save=sends.save_now, log=say))
+            # whether they would agree, before it is sent, and why not, after (#1475)
+            likely_answer.ASK[tag.upper()] = likely_answer.AnswerRoute(
+                tag, lambda order, rule=None: None, link.channel, indexes,
+                unproven=unproven["diplomacy"], log=say).ask
+            sends.ledger.why = lambda country, request: likely_answer.why_not(tag, country, request)
             command_routes[deskcmd.STEER_ORDER] = routes["diplomacy"].carry
             if sends.offers(send_request.ORDER):
                 command_routes[send_request.ORDER] = sends

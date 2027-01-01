@@ -10,7 +10,8 @@ first save that settles it says what became of it. That is told once:
 * refused: it waits no longer and none of these holds. The engine keeps a request for 30 days, so
   after that the save does not say whether it was refused or left unanswered, and the line says so.
 
-A save has no reason for a refusal. The sender's ``last_send_diplomat`` toward a country, a day after
+A save has no reason for a refusal: where the command DLL can read them, the game's reasons against it
+now are added (likely_answer.py). The sender's ``last_send_diplomat`` toward a country, a day after
 its last request, says whether the save was written after the request went out.
 
 The newest save of the game is read, whoever asked for it. When none came for :data:`ASK_DAYS` game
@@ -29,6 +30,7 @@ from pathlib import Path
 from . import chat, fresh_save, game_calendar, person_requests
 
 FILE = "sent_requests.json"
+REFUSED = " was refused"
 #: How long the engine keeps a request.
 LIFE_DAYS = 30
 #: Game days without a newer save after which one is asked for, and the pause after a failed try.
@@ -129,7 +131,7 @@ def outcome(text: str, tag: str, one: Sent) -> str | None:
     if days >= LIFE_DAYS:
         return (f"{what} came to nothing: it was refused, or lapsed without an answer after "
                 f"{LIFE_DAYS} days")
-    return f"{what} was refused"
+    return what + REFUSED
 
 
 class SentRequests:
@@ -142,6 +144,8 @@ class SentRequests:
         #: the text of a save asked for now; raises when there is none
         self.save, self._log, self._clock = save, log, clock
         self.rows: list[Sent] = []
+        #: ``(country, request) -> the game's reasons against it, or ''`` (likely_answer.why_not)
+        self.why: Callable[[str, str], str] = lambda country, request: ""
         #: the date of the last save looked at
         self.looked = ""
         self.today = ""
@@ -195,9 +199,19 @@ class SentRequests:
                 became = outcome(text, self.tag, row)
                 if became:
                     self.rows.remove(row)
-                    said.append(became)
+                    said.append((row, became))
             self._write()
-        return said
+        return [became + self._reasons(row, became) for row, became in said]
+
+    def _reasons(self, row: Sent, became: str) -> str:
+        if not became.endswith(REFUSED):
+            return ""
+        try:
+            why = self.why(row.country, row.request)
+        except Exception as exc:  # noqa: BLE001 - the refusal is told without them
+            self._log(f"requests {self.tag}: no reasons for the refusal: {type(exc).__name__}: {exc}")
+            return ""
+        return f"; {why}" if why else ""
 
     def _ask(self, today: str) -> str:
         """A save asked for now, when a request has been out too long without one. One a save showed

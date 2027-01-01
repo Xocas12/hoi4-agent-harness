@@ -53,7 +53,8 @@ def problem(args: dict, tag: str) -> str | None:
     "Send another country a request now, as the diplomacy screen's button does, through the game's "
     "own command (DLL). They decide, and may refuse or let it lapse; the screen's conditions apply, "
     "and one request a day may go to the same country. The reply says whether it was sent or why "
-    "not; you are told later what became of it. Requests: "
+    "not; you are told later what became of it. look view=likely_answers id=TAG shows beforehand "
+    "whether they would agree and why. Requests: "
     + "; ".join(f"{k} ({v})" for k, v in KINDS.items()) + ".",
     {"type": "object", "properties": {
         "country": {"type": "string", "description": "The tag of the country to ask."},
