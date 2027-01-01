@@ -2314,6 +2314,38 @@ def _head(path: Path) -> str | None:
         return None
 
 
+def save_day(path: Path) -> str | None:
+    """The game date a text save names in its head (ISO), else None."""
+    head = _head(path)
+    match = re.search(r'\bdate="?([\d.]+)', head or "")
+    return sg.save_date(match.group(1)) if match else None
+
+
+def older_than_held(path: Path, held, game_date: str | None) -> bool:
+    """Whether the save at ``path`` is of an earlier game date than ``held`` (a World or
+    PublicWorld, or None) while the game's date (``game_date``, None when unknown) has not gone
+    back before it (#1517). A reader takes a newer save or a reload, never an older save of the
+    same game after a newer one."""
+    held_day = iso_day(getattr(held, "date", None))
+    day = save_day(path)
+    if not held_day or not day or day >= held_day:
+        return False
+    return not (game_date and iso_day(game_date) and iso_day(game_date) < held_day)
+
+
+def iso_day(value) -> str | None:
+    """``1936.5.1.12`` or ``1936-05-01`` as ``1936-05-01``; None when it is neither."""
+    if not value:
+        return None
+    text = str(value)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return text
+    try:
+        return sg.save_date(text)
+    except Exception:  # noqa: BLE001 - not a date
+        return None
+
+
 def newest_save(save_dir: Path, game_date: str | None, player: str | None = None,
                 campaign: Campaign | None = None) -> Path | None:
     """The newest text save that belongs to this moment of this campaign: written last, and
@@ -2586,6 +2618,11 @@ class WorldObserver:
                     fog.withdraw(self.me)
             return self.world
         key = (str(path), path.stat().st_mtime)
+        if key != self._key and older_than_held(path, self.world, state.date if known else None):
+            # #1517: never back to an older save of the game (W1's watch read the start save of
+            # 07-04 after the reader held 07-07); only a reload, the game's own date going back,
+            # takes one
+            return self.world
         if key != self._key:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
