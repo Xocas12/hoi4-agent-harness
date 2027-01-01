@@ -141,6 +141,28 @@ send a held task force to repair or a held wing to a better field.
 Only what the LLM ordered is held. A wing or task force it never named, and every unit of the
 domains it does not command, stays with the game's AI.
 
+### A wing the LLM deploys (#1503)
+
+A deploy names no wing: the wing does not exist yet. In a live check the game's AI rebased a wing
+the LLM had deployed and gave it a mission within eleven game days, because nothing held it. So a
+posted deploy is followed, as a split is. The route reads the save after the order and the
+standing pass reads every later one, and the wing is held from the first save that shows it for
+certain:
+
+- it was not one of the country's wings in the save the order was planned from;
+- its id is above every wing's in that save, any country's (wing ids only grow);
+- it is of the ordered unit type, on the ordered base, with that type's wing size.
+
+Deploys of one type onto one base are matched together, the lowest new id to the oldest order. As
+many fitting wings as orders, or fewer, and each is held; the orders left over wait for a later
+save. One fitting wing more than orders means one of them is not the LLM's (the game's AI deployed
+it where the deploy hold is off, or it came some other way): none of them is held and the LLM is
+told their ids, so it can order the one it means. A deploy no save shows within 10 game days is
+given up and said. The order's answer gives the wing's id when the next save shows it; a wing
+found by a later pass is told to the LLM then. A held wing gets no mission from the game's AI, so
+the LLM gives it one; `release` hands it back. Where air is not filtered a deploy is not
+followed: nothing could hold the wing.
+
 ## Turning it on and off
 
 The `commander` preset holds air and navy by itself, each while its level is `command`
