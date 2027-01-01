@@ -2,7 +2,8 @@
 
 Status: built after v1, not proven in a live game. Everything below is an option; one model per
 country stays the default, and a session without `--team` or `--delegate` runs the code it ran
-before. What was checked offline and what still needs a live game is at the end.
+before. What was [checked offline](#checked-offline), the [live checks](#live-checks) still to be made and
+what is [not known](#not-known-without-a-live-game) are at the end.
 
 Two ways to use it:
 
@@ -162,16 +163,20 @@ in your country gets only orders that press the button itself: script effects at
 and the command DLL's screen commands. `seat.py` lists every order kind as one or the other, and a test
 fails when a new kind is in neither list.
 
+What is open today, as `hoi4-harness team --areas` prints it:
+
 | Area | Can it be delegated? |
 |---|---|
-| air, navy, intelligence, raids | yes through the command DLL, **once its layouts are proven live**; until then only with `unproven=` |
-| production, construction | yes (line factories need the DLL; queueing buildings does not) |
-| research, templates, doctrines, trade, projects | through the DLL, once proven; doctrines can also be bought by script |
 | politics | yes: laws, advisors, decisions |
-| diplomacy | partly: guarantees, leaving a faction, embargoes, recalls by script; the rest needs the DLL's diplomacy commands |
-| focus, events | only through the DLL's commands, once proven |
-| army (`fronts`, `micro`) | partly: moving divisions and pulling them back, by unit orders through the DLL (both commands are confirmed). Holding, attacking and your battle plans: not yet, see [the army](#the-army) |
+| diplomacy | partly: guarantees, embargoes, recalls, leaving or closing a faction; treaties, requests and wars wait for the DLL's diplomacy commands |
+| doctrines, construction | yes, by script at the screen's price |
+| intelligence, raids | yes, with the command DLL |
+| army (`fronts`, `micro`) | partly, with the command DLL: moving divisions and pulling them back. Starting, stopping and pacing your plans is built and waits for its live check, see [the army](#the-army) |
+| focus, events, research, production, templates, trade, navy, air, projects | not yet: their commands have not been proven in a live game. `unproven=` opens one for a test |
 | strategy, timing | no: the first is AI steering, and the clock is yours |
+
+An area is open when its commands' layouts are confirmed **and** the project's own list of unproven areas
+(`control_profile.UNPROVEN`) no longer names it.
 
 The harness works this out at start from the same gates everything else uses (`postable.py`), so when an
 area is proven live it becomes available without a change here.
@@ -180,7 +185,9 @@ area is proven live it becomes available without a change here.
 area; one that cannot run has its box greyed out and says why beside it, for example "Air force: not
 available yet. Its commands have not been proven in a live game." or "The clock: always yours." It is never
 hidden and never ticked by itself. The same words come from `hoi4-harness team --areas`, from `give air` in
-the chat, and from `--delegate air`, which refuses to start and names the area. If a release ships with an
+the chat, and from `--delegate air`. `--delegate` starts with what a member can run and says what stays
+yours ("Yours to run: ..."); it refuses to start when nothing of it can be run, or when an area you named
+yourself (`x=air+navy`) cannot. If a release ships with an
 area's gate still closed, that is what everybody sees until the gate opens. `unproven=air` in the control
 profile opens it for a test, and the window then says "being tested" instead of offering it as finished.
 
@@ -192,7 +199,11 @@ the chat to your staff: `give navy`.
 1. the area's epoch goes up, so every order of a turn in progress is refused from then on;
 2. queued orders of that area leave the queue; standing rules, claims that are re-posted and front
    intents are dropped; clock holds end; desk questions of that area are forgotten;
-3. an order already written to the game cannot be recalled. You are told which one it was.
+3. an order already written to the game cannot be recalled. You are told which one it was, and which one
+   may or may not have arrived.
+
+An order without a model behind it (the front desk's re-posts, the decision desk) is refused in an area of
+yours too. What you took back stays yours after a restart, and the new session says so once.
 
 ### The army
 
@@ -208,8 +219,8 @@ to imitate the AI. It needs what you do with the plan buttons. What there is, re
 | pull divisions back from a salient | the same two, `front_intent pull_back` | works |
 | buy doctrines | script, at the price | works by script, not seen live for a person's country |
 | change templates | `set_template` (DLL) | built, unproven |
-| start or stop a drawn plan | `COrderExecuteCommand` | layout read, never posted; which flag means stop, and whether it wants the army's or the plan's id, are open |
-| careful, balanced, rush | `CSetOrderGroupExecutionTypeCommand` | layout read, never posted |
+| start or stop a drawn plan | `COrderExecuteCommand` | **built** (`army_plan`, `plancmd.py`), never posted: waits for its [live check](#live-checks) |
+| careful, balanced, rush | `CSetOrderGroupExecutionTypeCommand` | **built**, the same |
 | put divisions into an army | `COrderAssignCommand` | layout read, guarded builder exists (`orderassign.py`), never posted |
 | make a new army | `COrderGroupCommand` | layout read, guarded builder exists (`ordergroup.py`); an earlier wrong layout crashed the game, the corrected one is not confirmed |
 | take divisions off a plan, stop a march, support an attack | `COrderUnassignCommand`, `CCancelMovementCommand`, `CSupportAttackCommand` | layouts read, never posted |
@@ -229,28 +240,31 @@ divisions that are on no plan, or that you gave it. Neither has been seen live o
 
 **What is missing, in order of worth.** Sizes are compared with work already in the repo.
 
-1. *Run your plans* (execute, stop, pace). You draw, the delegate decides when and how hard to push. Two
-   commands with layouts. Needs an order kind, a route, a check in the next save (`armies.py` already reads
-   `execution_type` and the plans) and one rig session to settle the two open points. About half of the
-   intelligence route (`spycmd.py`, 420 lines). No DLL change expected: both fit the present recipes.
-2. *Own its divisions* (assign, unassign, new army, cancel a march). Four commands, two with guarded builders.
-   About the size of the intelligence route and one rig session. The crash history makes the rig session the
+1. *Run your plans* (execute, stop, pace; #1383). You draw, the delegate decides when and how hard to push.
+   **Built**, no DLL change: `army_plan {army, do: start|stop|careful|balanced|rush}`. Reading the executable
+   answered what was open: the command names the army, then the plan by its `instance_id` (0: every plan of
+   the army), then 1 to start or 0 to stop ([unit-commands.md](unit-commands.md)). The next save shows it: a
+   running plan has `can_execute=1`, the army its `execution_type`. An army without a plan is refused, and
+   one that a field marshal's plan covers is pointed at that group. Refused until both layouts are
+   confirmed, unless the profile says `unproven=fronts`.
+2. *Own its divisions* (#1384; assign, unassign, new army, cancel a march). Four commands, two with guarded
+   builders. About the size of the intelligence route and one rig session. The crash history makes the rig session the
    risk, not the code. No DLL change expected.
-3. *Draw its own plans* (front, fallback, offensive, delete). Four commands whose constructors take live objects
-   and province lists. First an offline reading of each, then layouts. The present recipe carries fifteen
+3. *Draw its own plans* (#1385; front, fallback, offensive, delete). Four commands whose constructors take live
+   objects and province lists. First an offline reading of each, then layouts. The present recipe carries fifteen
    entries, so a long line may need a larger one, which **would** be a DLL change. About the size of the raid
    route with its planning (`raid_plan.py`, 1164 lines) and two rig sessions.
-4. *Generals.* One command, small, one rig check.
+4. *Generals* (#1386). One command, small, one rig check.
 5. *Training, invasions, paradrops.* Not read; each is a piece of its own.
 
-With 1 and 2 a delegate can run a front you drew. With 3 it can run an army alone. None of 1 to 5 is started
-here: this is the design, and DLL work waits for a decision.
+With 1 and 2 a delegate can run a front you drew. With 3 it can run an army alone. 2 to 5 are design only,
+and DLL work waits for a decision.
 
 ### Talking to them, and acting yourself
 
 **To talk to them:** each delegate has a line in the chat panel ("Air force"), and so has the chief of
 staff. Only you see these lines. The chief of staff passes on wishes that touch several areas and
-settles disputes; you outrank it.
+settles disputes; you outrank it. It is a member like the others here: in your country there is no planner.
 
 **When you act in a delegated area yourself**, you win. The harness compares each save with the last:
 a wing, fleet, production line, research slot, template or law that changed without an order of the
@@ -282,7 +296,8 @@ In the country's run folder: `team_state.json` (areas and their owners, epochs, 
 shares, floors, reservations, requests; written to a temporary file and renamed, the previous one kept),
 `team_orders.jsonl` (the ledger, one line per change of an order), `team.jsonl` (the journal: who did
 what, on which goal, what was refused and why). `hoi4-harness team --tag GER` prints the team, and
-`--trace <order>` one order's whole story.
+`--trace <order>` one order's whole story. `team_process.json` names the process that runs the team, so a
+second one does not start beside it.
 
 ## Attacking the design
 
@@ -355,13 +370,89 @@ tokens per game month with every member on Sonnet, and about today's with the fo
 Haiku. `--team-turns` is the hard ceiling. A delegate in your own country costs what its area causes:
 0.1 to 0.9 turns a month each in the replay.
 
-The model per role is configurable: `--role-model team=haiku`, `--role-model team_air=sonnet`; the head is
-the `planner` role.
+The model per role is configurable: `--role-model team=haiku`, `--role-model team_air=sonnet`; the head of
+a model's country is the `planner` role, your chief of staff `team_head`. By default the head and the army
+run on the plan model (Sonnet), the other five on the chat model (Haiku).
+
+## Checked offline
+
+@@REHEARSAL@@
+
+Besides: `tests/test_1381_team_*.py`, `tests/test_1382_*.py` and `tests/test_1383_army_plans.py`. Two of them
+(`test_1381_team_random.py`, `test_1382_person_random.py`) mix orders, take-backs, overruling, dead and
+hanging members, restarts and earlier saves over many turns with fixed seeds, and check after each step: no
+point spent twice, one owner per area, no order after a take-back, no stuck team.
+
+## Live checks
+
+To do after v1, on the rig, by its rules. None of this was run. Each step says what has to be seen; an
+acknowledgement is not enough, a later save has to show it. `hoi4-harness team` prints the team and
+`--trace o12` one order's story at any moment; keep `team.jsonl`, `team_orders.jsonl`, `usage.jsonl` and the
+saves of each run.
+
+**A. A model's country as a team** (#1381). `play-ai --no-person --ai GER,SOV --team GER=full`, from a save in
+1939, 6 game months. SOV stays on one model, for comparison.
+
+1. Start: the session says the seven roles and their models; within a game week `team.jsonl` has goals by
+   the head and a turn of each member that got one.
+2. Every area orders something, or its member says why not. For three orders of different members follow
+   `--trace` from the goal to `shown`, and find the same thing in the save.
+3. Money: no moment where the save's political power is below zero, and no two orders of one week that
+   together cost more than there was. Count `refused` lines with code `budget`, `owner`, `stale`: a few are
+   the gate working, one in three orders means the prompts do not tell the members enough.
+4. Talk: find a request that was answered and one that ran out; neither held anything up.
+5. Alerts: for ten urgent ones compare the time in `timeline.jsonl` from the alert to the owner's first
+   order with SOV's. It should not be slower; note the worst case when several arrive together.
+6. Failure: end one member's model process by its PID. The others go on; it is back within two minutes, or
+   the head covers and says so. Then end GER's responder: play-ai starts it again, the goals are still
+   there, and no order is sent twice (compare `live_queue.jsonl` with the save).
+7. An earlier save: load one from two game months before. The team says so; orders from after it are
+   `void`.
+8. Cost: turns, tokens and dollars per game month by role from `usage.jsonl`, GER against SOV. Put the
+   numbers beside the estimates above.
+
+**B. Your country with delegates** (#1382). Needs the owner at the screen for steps 3 to 5.
+`play-ai --me ENG --ai GER --delegate politics,economy,intelligence`, 1939, 6 game months.
+
+1. Setup window: every part is listed, the unavailable ones grey with their reason. No model orders anything
+   outside what was handed over; nobody writes to another country in your name.
+2. Each delegate has its own chat line. Ask one a question and the chief of staff another; both answer.
+3. Write `take back politics` while an order waits (`hoi4-harness team` shows one `queued`; pausing the
+   game keeps it there). The answer comes within a second and names the dropped order. Let the game run a
+   month: nothing in the save changed in politics but what you did.
+4. `give politics`, then change a law yourself. After the next save the delegate says the law was changed
+   and leaves it alone for 60 days. `leave it to politics` ends that.
+5. Play a month as usual: count "changed, not by you" notes that are wrong (something the game did by
+   itself).
+6. Take everything back, quit, start again: it is still yours and the session says so.
+7. The areas that wait for their own proof (air, navy, research and so on): when one of their live checks
+   passes for a model's country, post one order of it in a person's country with `unproven=<area>` and look
+   for it in the save, before the area is opened for everybody.
+
+**C. Starting, stopping and pacing your plans** (#1383). These two commands were never posted, so make a save
+first and use a copy of the rig's folder. `play-ai --me GER --ai SOV --delegate army --control
+commander,unproven=fronts` with the command DLL, from a save with an army on a front line and an offensive
+arrow drawn but not started, one army with no plan, and one field marshal's group with a plan.
+
+1. Pace, which is the harmless one: have the army chief order `careful`, then `rush`, for the first army.
+   After each, a new save shows the army's `execution_type` 0, then 2, and the army card shows the same.
+2. `start`. The game runs on; the next save has `can_execute=1` in that army's plan, and after a few days
+   divisions have crossed the line. `stop`: the line is gone from the save and the advance ends.
+3. The army without a plan: refused, with the reason, and nothing posted.
+4. The field marshal's group: `start` on the group. Note which plans the save shows as running, the group's
+   and those of the armies under it. That is what the last byte (+0x35) should do.
+5. Save, load that save, and order once more: still no crash and no lost sync. Keep `error.log`.
+6. Only then set both layouts in `data/cmd_layouts.json` to `confirmed`, with the saves as evidence. The setup
+   window then offers the plans as part of "Moving divisions".
+
+If the game crashes at any step: keep the dump and the last line of `cmd.jsonl`, leave both layouts
+as they are, and write what was posted into #1383.
 
 ## Not known without a live game
 
 - Whether six models that see the same world play better than one. Nothing here measures strength.
 - Whether unit orders hold for a division of a person's country, on and off a plan.
+- Whether the plan commands do what the executable says. They were read, not posted.
 - Whether direct air, naval, intelligence, raid and research commands work for a country a person plays. The
   commands are the screens' own, so they should; their layouts are unproven for any country today.
 - How often "changed, not by you" is wrong.
