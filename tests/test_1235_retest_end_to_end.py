@@ -91,10 +91,12 @@ def game_world() -> anc.World:
     return anc.World(
         wings={3: W(3, "", "fighter", 100, 13, 0, 0, 2, 1),
                6: W(6, "", "fighter", 80, 14, 0, 0, 2, 1),
-               16: W(16, "", "fighter", 60, 15, 4, 0, 2, 1)},
+               16: W(16, "", "fighter", 60, 15, 4, 0, 2, 1),
+               20: W(20, "", "fighter", 40, 13, 0, 0, 2, 1),      # period, aggressiveness
+               21: W(21, "", "fighter", 10, 13, 0, 0, 2, 1)},     # disband (the smallest)
         bases={13: {"state": 1}, 14: {"state": 2}, 15: {"state": 3}},
         usable_bases={13, 14, 15},
-        task_forces={585: TF(585, 5790, "", "", 0, [], 241, 241, 0, 5, (241, 242, 2908)),
+        task_forces={585: TF(585, 5790, "", "", 0, [], 2542, 241, 0, 5, (2542, 242, 2908)),
                      590: TF(590, 912, "", "", 1, [173, 206, 207], 2256, 241, 0, 5)},
         hour=0, naval_bases={241: 10, 6389: 5}, states={1: ("GER", ""), 2: ("GER", ""),
                                                         3: ("GER", "")},
@@ -105,7 +107,7 @@ INDEX = SimpleNamespace(states={"1": SimpleNamespace(provinces=["241", "242"]),
                                 "2": SimpleNamespace(provinces=["6389"]),
                                 "3": SimpleNamespace(provinces=["3552"])})
 #: 2900: the sea province nearest task force 585 (at 241) that is off its path, where move goes
-WHERE = {241: (10.0, 10.0), 6389: (400.0, 30.0), 3552: (200.0, 200.0), 2900: (14.0, 10.0),
+WHERE = {241: (10.0, 10.0), 2542: (10.0, 11.0), 6389: (400.0, 30.0), 3552: (200.0, 200.0), 2900: (14.0, 10.0),
          2908: (12.0, 10.0)}
 
 
@@ -157,7 +159,9 @@ def test_1235_retest_runs_end_to_end_through_the_real_route(plan):
     for command in ("CNavalMissionAddRegionCommand", "CNavalMissionRemoveRegionCommand",
                     "CSetFleetHomeBaseCommand", "CNavalMissionMoveCommand",
                     "CStratAirSplitCommand", "CStratAirTransferCommand",
-                    "CStratAirEnableMissionCommand"):
+                    "CStratAirEnableMissionCommand", "CSetNavyEngagementCommand",
+                    "CNavyRepairModeCommand", "CStratAirDayNightCommand",
+                    "CStratAirChangeAggressivnessCommand", "CDeleteAirWingCommand"):
         assert command in names, (command, names)
     assert any(getattr(r, "flags", 0) & cmdchannel.FLAG_AI_FILTER for _, r in standin.posts)
 
@@ -166,10 +170,10 @@ def test_1235_retest_builds_every_later_step_when_the_game_takes_the_orders(plan
     s, standin, _notes = plan(takes=True)
     assert not _crashes(s), _crashes(s)
     steps = set(s.report["steps"])
-    assert {"patrol", "set_regions", "add_region", "remove_region", "home_base",
-            "refuse_home_base", "move", "split", "refuse_split", "rebase_then_cancel",
-            "refuse_cancel_rebase", "wing_region", "wing_mission",
-            "held_10_days_filter_on"} <= steps, steps
+    assert {"patrol", "set_regions", "add_region", "remove_region", "set_regions_fleet2",
+            "add_region_fleet2", "remove_region_fleet2", "home_base", "refuse_home_base", "move",
+            "split", "refuse_split", "rebase_then_cancel", "refuse_cancel_rebase",
+            "held_10_days_filter_on", "engagement", "repair"} <= steps, steps
     notes = {k for n in s.report["notes"] for k in n}
     assert {"held_10_days_filter_off", "after_release"} <= notes, notes
     names = {getattr(r, "name", "") for _, r in standin.posts}
