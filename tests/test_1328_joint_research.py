@@ -121,6 +121,43 @@ def test_1328_recall_refused_before_posting(tmp_path, support, leaving, scientis
     assert not got.ok and why in got.text and game.asked == [], got.text
 
 
+def test_1403_a_recall_of_anyone_but_the_last_to_join_is_refused_before_it_costs_power(tmp_path):
+    """The game takes the power, counts 10 days and keeps them (seen live 2027-01-01, twice)."""
+    text = _save(ally=_facility(9, 6788, "ITA", (3, 50)))
+    got, game = _give(tmp_path, text, "recall_scientist", scientist=3)
+    assert not got.ok and game.asked == [], got.text
+    assert "keep scientist 3" in got.text and "Only ITA" in got.text
+    got, game = _give(tmp_path, _save(ally=_facility(9, 6788, "ITA", (50, 3))), "recall_scientist",
+                      scientist=3)
+    assert got.ok and len(game.posted) == 1, got.text
+
+
+def test_1403_the_reply_of_a_recall_names_its_condition():
+    text = joint_research.said("recall_scientist", {})
+    assert "if no other scientist joined" in text and "only the facility's owner" in text
+
+
+@pytest.mark.parametrize(("current", "timed", "told"), [
+    (10, "no", True), (4, "yes", False), (0, "no", False)])
+def test_1403_the_view_tells_of_a_scientist_kept_after_the_ten_days(current, timed, told):
+    text = _save(ally=_facility(9, 6788, "ITA", (3, 50))).replace(
+        "target=10 current=0 timed=no", f"target=10 current={current} timed={timed}", 1)
+    row, = projects_raids._screen_facts(S.SaveScan(text), None, "GER", T.DEFS, [])[
+        "faction_research"]["shared_facilities"]
+    key = "your_scientist_called_home_but_kept"
+    assert (key in row) is told
+    if told:
+        assert row[key].startswith("3:") and "ITA" in row[key]
+
+
+def test_1403_an_allys_kept_scientist_is_not_told():
+    text = _save(ally=_facility(9, 6788, "ITA", (50, 3))).replace(
+        "target=10 current=0 timed=no", "target=10 current=10 timed=no", 1)
+    row, = projects_raids._screen_facts(S.SaveScan(text), None, "GER", T.DEFS, [])[
+        "faction_research"]["shared_facilities"]
+    assert "your_scientist_called_home_but_kept" not in row
+
+
 def test_1328_the_view_shows_the_shared_facilities_and_what_you_can_do():
     text = _save(ally=_facility(9, 6788, "ITA", (50, 3)))
     out = projects_raids._screen_facts(S.SaveScan(text), None, "GER", T.DEFS, [{"province": "3499"}])
