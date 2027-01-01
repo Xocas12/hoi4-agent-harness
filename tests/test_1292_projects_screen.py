@@ -110,10 +110,11 @@ class Game:
         return self.tick
 
 
-def _give(tmp_path, text, name, refuse=None, dlcs=frozenset(), unproven=True, **args):
+def _give(tmp_path, text, name, refuse=None, dlcs=frozenset(), unproven=True, layouts=None, **args):
     game = Game(tmp_path, text, refuse)
     route = projectcmd.ProjectRoute("GER", lambda: game, game.autosave, lambda: {"GER": 7}, lambda: DEFS,
-                                    dlcs=dlcs, unproven=unproven, clock=game.clock, sleep=lambda s: None,
+                                    dlcs=dlcs, unproven=unproven, layouts=layouts, clock=game.clock,
+                                    sleep=lambda s: None,
                                     save_wait_s=5.0)
     return route({"name": name, "arguments": args}), game
 
@@ -137,7 +138,7 @@ def test_1292_every_order_is_offered_at_command_only():
         with pytest.raises(hooks.OrderError, match="command DLL"):
             hooks.ORDERS[name].fn({}, "GER", None)
         for c in commands:
-            assert LAY[c]["status"] == "static" and LAY[c]["needs"] == "class_tests"
+            assert LAY[c]["needs"] == "class_tests"
 
 
 def test_1292_recruit_posts_the_character_and_the_country(tmp_path):
@@ -276,9 +277,12 @@ def test_1292_a_start_refused_after_the_attach_says_the_scientist_stays(tmp_path
 
 
 def test_1292_static_layouts_post_nothing_without_unproven(tmp_path):
+    static = cmdchannel.load_layouts()
+    for command in {c for needs in projectcmd.ORDERS.values() for c in needs}:
+        static["commands"][command]["status"] = "static"
     for name, args in (("recruit_scientist", {"scientist": 8}),
                        ("assign_scientist", {"facility": 3499, "scientist": 1})):
-        got, game = _give(tmp_path, _save(LAND), name, unproven=False, **args)
+        got, game = _give(tmp_path, _save(LAND), name, unproven=False, layouts=static, **args)
         assert not got.ok and "switched off in this setup" in got.text and game.asked == []
 
 

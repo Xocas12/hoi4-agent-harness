@@ -685,7 +685,11 @@ class ProjectRoute(_Route):
         try:
             for command in ORDERS[name]:
                 if not self._usable(command):
-                    raise NotNow(cmdchannel.not_posted(command, self.kind, layouts=self.layouts))
+                    why = cmdchannel.not_posted(command, self.kind, layouts=self.layouts)
+                    if name == "recall_scientist":
+                        why += (". A lent scientist goes home when the facility's owner, and only the owner, "
+                                f"stops sharing it ({joint_research.OWNER_STOPS}): ask them for it")
+                    raise NotNow(why)
             channel = self._ready()
             if not channel.class_tests_on():
                 raise NotNow("the command DLL's check is not the engine's wrapper on this thread "

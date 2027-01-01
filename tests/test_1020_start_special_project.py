@@ -197,6 +197,9 @@ def test_1020_refused_with_the_reason_and_nothing_posted(tmp_path, args, program
 
 def test_1020_a_static_layout_posts_nothing_without_unproven(tmp_path):
     route, game = _route(tmp_path, _save(), unproven=False)
+    # another build of the game: the layout is only read from its executable
+    route.layouts = {**LAY, "commands": {**LAY["commands"], projectcmd.START: {
+        **LAY["commands"][projectcmd.START], "status": "static"}}}
     got = route(_order(project="sp_land_flamethrower_tank", scientist=1922))
     assert not got.ok and "switched off in this setup" in got.text
     assert game.posted == []
@@ -223,8 +226,8 @@ def test_1020_without_the_command_route_the_order_is_refused_not_steered():
         order.fn({"project": "sp_land_flamethrower_tank"}, "GER", None)
 
 
-def test_1020_layouts_are_the_screens_commands_and_static():
+def test_1020_layouts_are_the_screens_commands():
     for name in (projectcmd.START, projectcmd.ATTACH):
         lay = LAY["commands"][name]
-        assert lay["mode"] == "factory" and lay["status"] == "static"
+        assert lay["mode"] == "factory" and lay["status"] in ("static", "confirmed")
         assert lay["needs"] == "class_tests" and lay["posted_by"] == ["session"]

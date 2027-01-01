@@ -140,8 +140,7 @@ def test_1246_the_request_is_offered_by_its_own_status(tmp_path, monkeypatch, un
 
 
 def test_1227_a_request_the_rig_saw_is_posted_and_opens_no_other(tmp_path, index):  # noqa: F811
-    """The shipped layouts: the command stays static for the desk's own eight requests."""
-    assert LAY["commands"][ACTION]["status"] == "static"
+    """The shipped layouts: a request with its own status waits for its own live run."""
     got, game = ask(tmp_path, index, unproven=False)
     assert got.ok and "ITA gave you the seat" in got.text and len(game.posted) == 1
     for action in ("docking_rights", "offer_join_faction", "transfer_cryptology"):

@@ -1763,6 +1763,8 @@ class Desk:
         # on the mod route, and the question is then the one it always was
         sendable = [a for a in getattr(self.routes.get("diplomacy"), "sendable", ()) or ()
                     if a in STEER_ACTIONS]
+        off = {a: why for a, why in (getattr(self.routes.get("diplomacy"), "unsendable", None)
+                                     or {}).items() if a in STEER_ACTIONS}
         prompt = (f"DECISION: diplomatic answers. Other countries may send {self.tag} these "
                   f"requests:\n{actions}\nFor each country below, say how you answer each request "
                   "it may send: accept or refuse (a request you leave out is judged by the game's "
@@ -1777,7 +1779,9 @@ class Desk:
                   + (f"\nYour answers standing now: {json.dumps(standing)}" if standing else "")
                   + ("\nYou can also send one of these to a country now, as the diplomacy screen "
                      "would: " + ", ".join(sendable) + ". The game's own cost and conditions "
-                     "apply, and the other country decides." if sendable else "")
+                     "apply, and the other country decides."
+                     + "".join(f" {a} cannot be sent: {why}." for a, why in off.items())
+                     if sendable else "")
                   + "\n\nAnswer with the JSON object {\"answers\": {\"<TAG>\": {\"<request>\": "
                     "\"accept\" or \"refuse\"}}, "
                   + ("\"send\": {\"<TAG>\": [\"<request>\"]}, " if sendable else "")

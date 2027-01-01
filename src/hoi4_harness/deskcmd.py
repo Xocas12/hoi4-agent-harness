@@ -472,7 +472,20 @@ class DiplomacyRoute(_Route):
 
     @property
     def sendable(self) -> tuple[str, ...]:
-        return cmdchannel.actions(ACTION, layouts=self.layouts) if self._usable(ACTION) else ()
+        if not self._usable(ACTION):
+            return ()
+        # an action with its own status waits for its own live evidence (#1028)
+        return tuple(a for a in cmdchannel.actions(ACTION, layouts=self.layouts)
+                     if self.unproven or cmdchannel.action_status(
+                         a, ACTION, layouts=self.layouts) == "confirmed")
+
+    @property
+    def unsendable(self) -> dict[str, str]:
+        """``{action: why}`` for the actions this route could post and does not offer (#1028)."""
+        if not self._usable(ACTION):
+            return {}
+        return {a: cmdchannel.action_off(a, ACTION, layouts=self.layouts)
+                for a in cmdchannel.actions(ACTION, layouts=self.layouts) if a not in self.sendable}
 
     def __call__(self, order: dict):
         got = self.mod(order)
@@ -498,6 +511,9 @@ class DiplomacyRoute(_Route):
             channel = self._ready()
             if action not in cmdchannel.actions(ACTION, layouts=self.layouts):
                 raise NotNow(f"no command layout for {action}")
+            if action not in self.sendable:
+                raise NotNow(f"{action} has not been seen live, and this game was not started with "
+                             "--command-route diplomacy-unproven")
             ack = self._post(channel, ACTION, action=action, actor=self._index(self.tag),
                              target=self._index(target))
         except NotNow as exc:

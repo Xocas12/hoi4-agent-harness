@@ -461,6 +461,16 @@ def action_status(action: str, name: str = "CDiplomaticActionCommand", *,
     return str(entry.get("status") or cmd.get("status") or "")
 
 
+def action_off(action: str, name: str = "CDiplomaticActionCommand", *,
+               layouts: dict | None = None) -> str:
+    """Why ``action`` is not offered, for the LLM: what its live run showed (``off``), or that
+    there was none (#1028)."""
+    lay = layouts if layouts is not None else load_layouts()
+    entry = ((lay["commands"].get(name) or {}).get("actions") or {}).get(action) or {}
+    return str(entry.get("off") or "an LLM country sending this request has not been seen in a "
+               "running game yet, so it is not sent")
+
+
 def object_status(name: str, obj: str, *, layouts: dict | None = None) -> str:
     """What proves the layout of ``name``'s object ``obj``: its own status, else the command's."""
     cmd = (layouts if layouts is not None else load_layouts())["commands"].get(name) or {}

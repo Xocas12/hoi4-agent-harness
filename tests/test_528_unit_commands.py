@@ -175,8 +175,8 @@ def test_528_a_recipe_that_fits_v2_is_still_sent_as_v2():
     for name, cmd in lay["commands"].items():
         if cmd["status"] != "confirmed" or name in V3:
             continue
-        if cmd.get("mode") == "raid" or cmd.get("needs") == "class_tests":
-            continue        # v4 by design: their flags (FLAG_RAID, FLAG_CLASS_TESTS) are past v2
+        if cmd.get("mode") in ("raid", "action", "named") or cmd.get("needs") == "class_tests":
+            continue        # v4 by design: their flags (FLAG_RAID, FLAG_ACTION, ...) are past v2
         values = {f: 1 for a in cmd["args"] if a["kind"] == "blob" for f in a["fields"]}
         values |= {a["name"]: 1 for a in cmd["args"] if a["kind"] == "imm"}
         values |= {f["name"]: 1 for f in cmd.get("fields", ()) if "name" in f}   # factory mode (#481)

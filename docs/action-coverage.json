@@ -269,14 +269,14 @@
     "CAbortDismantleFacilityCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (unproven=projects, #1295)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CDismantleFacilityCommand, CAbortDismantleFacilityCommand for dismantle_facility (#1295)",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
    "key": "dismantle_facility",
-   "note": "100 days; abort stops it; rig run pending"
+   "note": "100 days; abort stops it; the end of the 100 days was not waited for"
   },
   {
    "id": "R1",
@@ -286,8 +286,8 @@
     "CUnlockResearchCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand; unproven=research, #1089); steer_research (live) names the AI's next one",
+   "proof": "live",
+   "route": "research=command: set_research puts a technology in a slot, or changes the slot (ResearchRoute, CSetResearchCommand, #1089); steer_research (live) names the AI's next one",
    "where": "researchcmd.py, tech_view.py",
    "tests": [
     "tests/test_1089_set_research.py"
@@ -611,14 +611,14 @@
     "CRecruitScientistCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (unproven=projects, #1292)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CRecruitScientistCommand for recruit_scientist (#1292)",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
    "key": "recruit_scientist",
-   "note": "at the screen's price; refused when the country cannot pay; rig run pending"
+   "note": "at the screen's price; refused when the country cannot pay"
   },
   {
    "id": "G11",
@@ -669,8 +669,8 @@
     "CDiplomaticActionCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction) (unproven=diplomacy); otherwise diplomacy_steer non_aggression_pact",
+   "proof": "live",
+   "route": "diplomacy=command: DiplomacyRoute posts CDiplomaticActionCommand(CNonAggressionPactAction); otherwise diplomacy_steer non_aggression_pact",
    "where": "deskcmd.py DiplomacyRoute",
    "tests": [
     "tests/test_502_event_diplomacy_commands.py"
@@ -681,13 +681,14 @@
    "id": "D4",
    "action": "Offer military access",
    "grade": "exact",
-   "proof": "static",
+   "proof": "live",
    "route": "as D3, COfferMilitaryAccessAction (offer_military_access)",
    "where": "deskcmd.py DiplomacyRoute",
    "tests": [
     "tests/test_502_event_diplomacy_commands.py"
    ],
-   "key": "offer_military_access"
+   "key": "offer_military_access",
+   "note": "SWE's offer seen waiting with HAI (PSEND, 2027-01-01)"
   },
   {
    "id": "D5",
@@ -699,7 +700,8 @@
    "tests": [
     "tests/test_1401_send_request.py"
    ],
-   "key": "send_request"
+   "key": "send_request",
+   "note": "military access and air bases seen in force after an LLM country's request (PSEND, 2027-01-01); docking rights refused by the game's own check, so not offered"
   },
   {
    "id": "D6",
@@ -711,7 +713,8 @@
    "tests": [
     "tests/test_502_event_diplomacy_commands.py"
    ],
-   "key": "offer_join_faction"
+   "key": "offer_join_faction",
+   "note": "SWE's two invitations were refused by the game's own check (PSEND, 2027-01-01); not offered"
   },
   {
    "id": "D7",
@@ -908,8 +911,8 @@
     "CIncomingDiplomaticActionActingCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329); unproven=diplomacy. The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
+   "proof": "live",
+   "route": "diplomacy=command: answer_request answers by the popup's own command while the DLL holds the AI's answer back (HeldRequestRoute): a person's request of any kind (#1294; fallback RequestRoute, #1028: the matching proposal, or the automatic response of D34) and any country's request of the kinds without an order (#1329). The other kinds of a country the AI runs are answered by diplomacy_steer accept / refuse, a decisive standing value per sender",
    "where": "person_requests.py, requestcmd.py, deskcmd.py, diplo_live.py",
    "tests": [
     "tests/test_1294_requests.py",
@@ -917,7 +920,7 @@
     "tests/test_1028_person_requests.py"
    ],
    "key": "answer_request",
-   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; rig run pending"
+   "note": "owner priority 2. Exact per request; one left 25 game days goes to the game's AI. A call to arms the faction's rules accept by themselves never waits. docs/person-requests.md; seen live: refusing and accepting by id, and ahead; lend-lease asked for, volunteers, expeditionary forces, licence access and a peace proposal were never sent in a live run"
   },
   {
    "id": "D25",
@@ -1056,9 +1059,9 @@
     "CSetAutoDiplomaticResponseCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "note": "the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender; rig run pending",
-   "route": "diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute; unproven=diplomacy, #1028)",
+   "proof": "live",
+   "note": "the diplomacy screen's Auto Responses. Execute 0x11917a0 writes the country's map by action id (+0x360, saved as diplo_action_acceptance); a request's Execute (0x1190fe0 -> 0xda60b0) reads the recipient's map before the request is queued, whoever runs the recipient. Per kind, not per sender",
+   "route": "diplomacy=command: answer_request sets and clears CSetAutoDiplomaticResponseCommand for the LLM's country (RequestRoute, #1028)",
    "where": "person_requests.py, deskcmd.py",
    "tests": [
     "tests/test_1028_person_requests.py"
@@ -1073,14 +1076,14 @@
     "NFactions::CRemoveFactionProgramCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (unproven=projects, #1328)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CAddFactionProgramCommand, CRemoveFactionProgramCommand for share_facility (#1328)",
    "where": "joint_research.py, projectcmd.py",
    "tests": [
     "tests/test_1328_joint_research.py"
    ],
    "key": "share_facility",
-   "note": "1 faction initiative, 3 facilities at most; rig run pending"
+   "note": "1 faction initiative, 3 facilities at most"
   },
   {
    "id": "D36",
@@ -1097,7 +1100,7 @@
     "tests/test_1328_joint_research.py"
    ],
    "key": "lend_scientist",
-   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home; rig run pending"
+   "note": "25 political power, one per country and facility, 3 at most; 10 days to come home; lending is seen live; the recall is not offered: a recalled scientist stayed past the 10 days (#1403)"
   },
   {
    "id": "T1",
@@ -2100,14 +2103,14 @@
     "CStartProjectCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (unproven=projects, #1020); otherwise prefer_special_project steers",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CStartProjectCommand, after CAttachScientistCommand when the facility has no lead (#1020); otherwise prefer_special_project steers",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1020_start_special_project.py"
    ],
    "key": "CStartProjectCommand",
-   "note": "owner priority 1; rig run pending"
+   "note": "owner priority 1"
   },
   {
    "id": "X2",
@@ -2117,14 +2120,14 @@
     "CUnattachScientistCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (unproven=projects, #1292)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CAttachScientistCommand, CUnattachScientistCommand for assign_scientist, remove_scientist (#1292)",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
    "key": "assign_scientist",
-   "note": "the lead scientist; the supporting ones of a faction have no order; rig run pending"
+   "note": "the lead scientist; the supporting ones of a faction have no order"
   },
   {
    "id": "X3",
@@ -2133,14 +2136,14 @@
     "CStopProjectCommand"
    ],
    "grade": "exact",
-   "proof": "static",
-   "route": "projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (unproven=projects, #1292)",
+   "proof": "live",
+   "route": "projects=command: ProjectRoute posts CStopProjectCommand for cancel_special_project (#1292)",
    "where": "projectcmd.py, projects_raids.py",
    "tests": [
     "tests/test_1292_projects_screen.py"
    ],
    "key": "cancel_special_project",
-   "note": "10 days until the facility is free; rig run pending"
+   "note": "10 days until the facility is free"
   },
   {
    "id": "X4",

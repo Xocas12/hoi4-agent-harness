@@ -29,6 +29,14 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
   first out among themselves (#660). After a load the queue held about 47 items, mostly
   diplomacy answers, and a front intent's steering waited 304 s (3.5 game days) behind them,
   while its unit orders waited for that steering.
+* The decision desk's standing answers (``diplomacy_steer`` accept or refuse, :func:`standing`) go
+  last (#1441): each says what the game answers if that request ever comes, and at a country's first
+  start there are 60 to 136 of them. In the PSEND launch 123 went out in front of POR's focus path,
+  directives and production targets, none of which was posted before the launch closed. While
+  other posts keep coming, one post in :data:`STANDING_EVERY` is still a standing answer. A newer
+  answer to the same country about the same request replaces the one that waits, and any other
+  ``diplomacy_steer`` on the two (a send, a stop, one of the plan's rules) drops it: that one goes
+  out first, and an older answer after it would undo it.
 * What happened to each item goes to the ``settle`` callback (baked.Delivery): it logs the row,
   updates the plan and tells the model.
 """
@@ -63,6 +71,12 @@ RETRY_S = 1.0
 #: answer is spent when the event fires, and in livechecks B2 the answers given at the start waited
 #: behind about 80 diplomacy answers per country and missed 10 of 16 events.
 EARLY_ORDERS = ("answer_events",)
+#: While other posts keep coming, one post in this many is a standing answer (#1441). Measured: a
+#: first start queues up to 136 answers, and a slow channel posts 0.24 a second (livechecks B2, one
+#: about every 4 s), so the last answer is out after 136 x 5 x 4.2 s = 48 minutes at the very worst
+#: (about 10 at the busiest rate of the V1-B game, 1.2 a second), while a burst of other orders
+#: takes at most a quarter longer. Nothing else waiting, the answers go out at the full rate.
+STANDING_EVERY = 5
 #: Where the drainer's time goes (#929): ``<run>/live_queue_stats.json``, rewritten at most every
 #: STATS_EVERY_S seconds.
 STATS_FILE = "live_queue_stats.json"
@@ -127,6 +141,25 @@ def supersede_key(order: dict) -> str:
     return f"{name}|{uuid.uuid4().hex}"
 
 
+def standing(item: Item) -> bool:
+    """A standing answer of the decision desk (#1441): ``diplomacy_steer`` accept or refuse, for a
+    request that may come one day. One in a rule of the plan, or from an urgent turn, was chosen
+    for what happens now and keeps its place; so does a ``send``. ``answer_request``, the answer to
+    a request that waits, is another order and never in this lane."""
+    order = item.order or {}
+    return (item.kind == "order" and not item.urgent and not item.rule
+            and order.get("name") == "diplomacy_steer"
+            and (order.get("arguments") or {}).get("answer") in ("accept", "refuse"))
+
+
+def _steers(order: dict | None) -> tuple[str, str] | None:
+    """The country and the request a ``diplomacy_steer`` is about: one value in the game."""
+    if (order or {}).get("name") != "diplomacy_steer":
+        return None
+    args = order.get("arguments") or {}
+    return str(args.get("target", "")).strip().upper(), str(args.get("action", "")).strip().lower()
+
+
 def same_as(why: str) -> str | None:
     """The item id a drop reason says carries the same order on, or None (a different order
     replaced it). Read by whoever followed the dropped item, also from deliver.jsonl's ``why``."""
@@ -145,14 +178,15 @@ def _urgent(item: Item) -> bool:
 
 
 def _tier(item: Item) -> int:
-    """The queue's order, lowest first: urgent orders, probes, event answers, the rest."""
+    """The queue's order, lowest first: urgent orders, probes, event answers, the rest, standing
+    answers."""
     if _urgent(item):
         return 0
     if item.kind == "probe":
         return 1
     if str((item.order or {}).get("name")) in EARLY_ORDERS:
         return 2
-    return 3
+    return 4 if standing(item) else 3
 
 
 def clear(run_dir: Path | None) -> None:
@@ -190,6 +224,8 @@ class LiveQueue:
         #: The item being posted (not in ``items``).
         self.current: Item | None = None
         self._retry_at = 0.0
+        #: Posts since the last standing answer, counted while one waits (STANDING_EVERY).
+        self._passed_over = 0
         self.done: dict[str, threading.Event] = {}
         self.results: dict[str, object] = {}
         #: Where the drainer's seconds went (#929): ``idle`` by reason while items waited
@@ -216,6 +252,7 @@ class LiveQueue:
                 self.items.append(Item(**{k: raw[k] for k in Item.__dataclass_fields__ if k in raw}))
             except (ValueError, TypeError, KeyError):
                 continue
+        self.items.sort(key=standing)       # a file of an older build; the rest keep their order
 
     def _save(self) -> None:
         path = self._path()
@@ -234,8 +271,9 @@ class LiveQueue:
     # --- adding --------------------------------------------------------------------------------
 
     def put(self, item: Item) -> Item:
-        """Queue ``item`` (urgent orders first, then probes, then the other orders; a waiting item
-        with the same key is replaced, except a probe, which keeps the one already waiting)."""
+        """Queue ``item`` (urgent orders first, then probes, then the other orders, standing answers
+        last; a waiting item with the same key is replaced, except a probe or an unchanged standing
+        answer, which keep the one already waiting)."""
         item.t = item.t or self.clock()
         with self._lock:
             if item.kind == "probe":
@@ -243,7 +281,14 @@ class LiveQueue:
                                 and i.op == item.op and i.args == item.args), None)
                 if waiting is not None:
                     return waiting          # the same question, already in line: keep its place
-            replaced = [i for i in self.items if i.key == item.key and i.kind == item.kind]
+            about = _steers(item.order)
+            stale = [i for i in self.items if about and standing(i) and _steers(i.order) == about]
+            if standing(item):
+                waiting = next((i for i in stale if i.order == item.order), None)
+                if waiting is not None:
+                    return waiting          # the same answer, already in line
+            replaced = stale + [i for i in self.items
+                              if i.key == item.key and i.kind == item.kind and i not in stale]
             self.items = [i for i in self.items if i not in replaced]
             tier = _tier(item)
             at = next((n for n, i in enumerate(self.items) if _tier(i) > tier), len(self.items))
@@ -319,7 +364,7 @@ class LiveQueue:
             if not self.items or self.current is not None:
                 self._idle_why = "empty"
                 return False
-            item = self.current = self.items.pop(0)
+            item = self.current = self.items.pop(self._next())
         item.tries += 1
         session = self.session_fn()
         began = self.clock()
@@ -351,10 +396,22 @@ class LiveQueue:
                 if event is not None:
                     event.set()
             else:
-                self.items.insert(0, item)
+                # again at the head; a standing answer at the head of its own lane
+                self.items.insert(next((n for n, i in enumerate(self.items) if standing(i)),
+                                       len(self.items)) if standing(item) else 0, item)
                 self._retry_at = self.clock() + self.retry_s
             self._save()
         return True
+
+    def _next(self) -> int:
+        """The place of the item to post now: the head, or the first standing answer when
+        STANDING_EVERY - 1 posts have gone ahead of one (#1441)."""
+        at = next((n for n, i in enumerate(self.items) if standing(i)), None)
+        if at is None or at == 0 or self._passed_over >= STANDING_EVERY - 1:
+            self._passed_over = 0
+            return at or 0
+        self._passed_over += 1
+        return 0
 
     def _count(self, item: Item, post_s: float, settle_s: float) -> None:
         name = str((item.order or {}).get("name") or item.op or "?")

@@ -134,8 +134,8 @@ def _queued_slots(ctx, industry, buildings) -> dict[str, int]:
     out: dict[str, int] = {}
     lines = save.get(industry.production, "general_lines") or []
     for key, item in lines:
-        if key != "building":
-            continue
+        if key != "building" or save.get(item, "conversion") == "yes":
+            continue            # #1440: a conversion replaces a factory and takes no new slot
         what = save.get(item, "building") or []
         info = buildings.get(str(save.get(what, "template", "")))
         if info is None or not info.shares_slots:

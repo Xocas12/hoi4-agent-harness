@@ -1,6 +1,8 @@
 # Live checks: special projects, request answers, direct research (#1020, #1028, #1042, #1089)
 
-Status: not run. One launch, about 35 minutes. Every order goes through the country's own responder
+Status: run on 2026-12-30 (saves S0 to S6). Research and requests passed as the table below asks; a person's
+request accepted ended as the country's own offer. Special projects failed: the game refused every start in
+facility 9534 (its scientists have no land skill), so they need a new run. One launch, about 35 minutes. Every order goes through the country's own responder
 on the route the LLM's order takes, by its order file (#1222), so nothing is clicked or typed and no
 console is used. An order's `"ok": true` is not a pass: the pass is in the later save.
 
