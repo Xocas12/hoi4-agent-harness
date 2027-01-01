@@ -1638,16 +1638,16 @@
     "CNavalMissionMassMoveCommand",
     "CNavalMoveCommand"
    ],
-   "grade": "steer",
+   "grade": "exact",
    "proof": "live",
-   "route": "set_region_order, naval_mission_priority, steer_navy, coast_defense, navy_reflex",
-   "where": "air_navy.py",
+   "route": "navy=command: fleet_order mission, add_region, remove_region, set_regions, move (CNavalMissionSetTypeCommand, CNavalMissionAddRegionCommand, CNavalMissionRemoveRegionCommand, CNavalMissionSetRegionsCommand, CNavalMissionMoveCommand; confirmed in P1b, P10R3/P10R4 and P11b, #1235, #1460); also set_region_order, naval_mission_priority, steer_navy, coast_defense, navy_reflex",
+   "where": "airnavy_cmd.py",
    "tests": [
-    "tests/test_349_review.py",
-    "tests/test_349_routes.py"
+    "tests/test_1084_airnavy_route.py",
+    "tests/test_1235_navy_evidence.py"
    ],
-   "key": "set_region_order",
-   "note": "steer-only lever in the owner's next priority"
+   "key": "fleet_order",
+   "note": "a fleet's target (CNavalMissionSetTargetCommand) and the mass moves have no order; the move's arrival and a move in a sea war with the AI filter on are not seen live"
   },
   {
    "id": "N2",

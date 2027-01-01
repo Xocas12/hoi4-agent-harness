@@ -92,6 +92,8 @@ country's units.
 
 Each layout whose steps pass turns `confirmed` in `data/cmd_layouts.json`, with this run's
 evidence. A layout whose step fails stays `static`, with the failure written into its evidence.
+The move stayed static after P10R3 (refused) and P10R4 (not told apart from the patrol). P11b
+(#1460, docs/live-check-holds.md) confirmed it.
 
 The pass for air and navy has two parts: the order took effect (the steps above), and it
 still held 10 days on or each change is explained by repair or fuel (held_10_days). The second
