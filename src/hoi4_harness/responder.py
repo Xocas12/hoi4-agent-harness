@@ -979,6 +979,11 @@ class Responder:
             # the save the sight's watch has read is not read a second time here (#973)
             held_fn=lambda: prod_ledger.watched(self.sight, self.tag))
         self.production.launch(self.plan)
+        from . import faction_detail
+
+        # #486: add_faction_goal's post carries the term's slots, which only the save says
+        faction_detail.bind_save(
+            self.tag, lambda: prod_ledger.newest_save(self.sight, self._date()))
         #: The front intents (#530): the model's hold / attack / pull back / reserve / move, kept
         #: in <run_dir>/front_intents.json. ``front_command`` is the command route of the
         #: ``fronts`` kind (micro/tactical.command_route); without it the intents steer the

@@ -294,11 +294,12 @@ def faction_initiative_priority(args: dict, tag: str, index) -> list[str]:
 #
 # * add a goal: the goal's ``visible`` and ``available`` (ROOT = the faction leader, FROM = the
 #   member at the screen: both are this country for its own press), not taken before, and a free
-#   slot of its term (NFactions.MAX_NUM_*_TERM_GOALS = 1). A human may also replace an unfinished
-#   goal for 1 faction initiative (REPLACING_UNFINISHED_FACTION_GOAL_COST); no trigger reads the
-#   initiative, so replacing is not offered: the leaf answers 2 until the slot is free. A faction
-#   given more slots (add_faction_goal_slot: the Allies' second long-term slot) is held to one,
-#   which is stricter than the screen, never looser;
+#   slot of its term (NFactions.MAX_NUM_*_TERM_GOALS = 1, plus the faction's
+#   goal_status.extra_goal_slots.<term> from add_faction_goal_slot, which only the save says: the
+#   post carries it, #486; 1 without it, stricter than the screen, never looser). A human may also
+#   replace an unfinished goal for 1 faction initiative (REPLACING_UNFINISHED_FACTION_GOAL_COST);
+#   no trigger reads the initiative, so replacing is not offered: the leaf answers 2 until a slot
+#   is free;
 # * remove a member: while any dismissal rule is active, only a member that meets one of the active
 #   rules' ``dismiss_member_trigger`` (dismissal_rules_applicability, factions_l_english.yml);
 # * dismantle the faction;
@@ -467,6 +468,53 @@ def term_trigger(term: str) -> str:
     return f"llm_bridge_faction_{term}_slot_free"
 
 
+def term_count(term: str) -> str:
+    """The effect that counts the term's unfinished goals and its slots for :func:`term_trigger`."""
+    return f"llm_bridge_faction_count_{term}"
+
+
+#: #486: tag -> () -> the newest save's path (or None), bound by the responder: how many slots a
+#: term has is only in the save (goal_status.extra_goal_slots; no 1.20 trigger reads it).
+_SAVE_OF: dict = {}
+_SLOTS: dict = {}
+#: The mailbox cell add_faction_goal's ``slots`` argument travels in (the op's second).
+SLOTS_CELL = "llmb_mb_a1"
+
+
+def bind_save(tag: str, fn) -> None:
+    if fn is None:
+        _SAVE_OF.pop(tag.upper(), None)
+    else:
+        _SAVE_OF[tag.upper()] = fn
+
+
+def goal_slots(tag: str, goal: str, index=None) -> int:
+    """#486: how many goals of ``goal``'s term ``tag``'s faction may hold unfinished, from the
+    newest save: 1 plus ``goal_status.extra_goal_slots.<term>``. 0 when no save says (the game's
+    guard then takes 1)."""
+    fn = _SAVE_OF.get(str(tag or "").upper())
+    if fn is None:
+        return 0
+    try:
+        path = fn()
+        if path is None:
+            return 0
+        term = _TERM_OF.get(goal)
+        if term is None and index is not None:
+            term = (faction_defs(index)["goals"].get(goal) or {}).get("category")
+        stat = Path(path).stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size, tag.upper())
+        if key not in _SLOTS:
+            faction = _faction_of(S.SaveScan(hooks.save_text(path)), tag.upper()) or {}
+            status = faction.get("goal_status")
+            extra = status.get("extra_goal_slots") if isinstance(status, dict) else None
+            _SLOTS.clear()
+            _SLOTS[key] = extra if isinstance(extra, dict) else {}
+        return 1 + int(_SLOTS[key].get(term) or 0)
+    except Exception:  # noqa: BLE001 - an unreadable save never stops a post
+        return 0
+
+
 DISMISS_TRIGGER = "llm_bridge_faction_may_dismiss"
 #: Set (cleared first, so its date is the join's) by the daily faction poll on a country it sees
 #: join a faction (llm_bridge_wd_faction_change, common/scripted_effects/llm_bridge_world.txt),
@@ -589,14 +637,26 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
             "# has_faction_goal, has_completed_faction_goal, has_active_rule, is_faction_leader:",
             "# triggers_documentation.md; add_faction_goal: effects_documentation.md.", ""]
     trig = list(head)
+    counting: list[str] = []
     for term, goals in GOAL_TERMS_120.items():
-        trig.append(f"# No unfinished {term} goal (NFactions.MAX_NUM_{term.upper()}_GOALS = 1).")
-        trig.append(f"{term_trigger(term)} = {{")
+        trig.append(f"# Fewer unfinished {term} goals than the term's slots (#486):")
+        trig.append(f"# {term_count(term)} left both numbers.")
+        trig += [f"{term_trigger(term)} = {{", "\tcheck_variable = { llmb_fg_n < llmb_fg_cap }",
+                 "}", ""]
         extra = sorted(g for g, d in defs["goals"].items()
                        if playset is not None and d["category"] == term and g not in _TERM_OF)
-        trig += [f"\tNOT = {{ has_faction_goal = {g} NOT = {{ has_completed_faction_goal = {g} }} }}"
-                 for g in (*goals, *extra) if playset is None or g in defs["goals"]]
-        trig += ["}", ""]
+        counting += [f"# The {term} slots ({SLOTS_CELL}, from the save; 1 when it is empty: "
+                     f"NFactions.MAX_NUM_{term.upper()}_GOALS)",
+                     "# and the faction's unfinished goals of the term.",
+                     f"{term_count(term)} = {{",
+                     "\tset_temp_variable = { llmb_fg_n = 0 }",
+                     "\tset_temp_variable = { llmb_fg_cap = 1 }",
+                     f"\tif = {{ limit = {{ check_variable = {{ {SLOTS_CELL} > 1 }} }} "
+                     f"set_temp_variable = {{ llmb_fg_cap = {SLOTS_CELL} }} }}",
+                     *[f"\tif = {{ limit = {{ has_faction_goal = {g} NOT = {{ has_completed_faction_goal "
+                       f"= {g} }} }} add_to_temp_variable = {{ llmb_fg_n = 1 }} }}"
+                       for g in (*goals, *extra) if playset is None or g in defs["goals"]],
+                     "}", ""]
     dismissal = {r: d["dismiss"] for r, d in sorted(defs["rules"].items())
                  if d["type"] == "dismissal_rules"}
     trig.append("# In the member's scope: no dismissal rule is active, or an active one's "
@@ -622,7 +682,7 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
     trig += [f"\t\tAND = {{ has_active_rule = {r} {_from_as_root(t)} }}"
              for r, t in dismissal.items() if t]
     trig += ["\t}", "}", ""]
-    eff = list(head)
+    eff = list(head) + counting
     left_out = []
     for goal in (playset_goals(defs) if playset is not None else GOALS_120):
         d = defs["goals"].get(goal)
@@ -645,6 +705,7 @@ def mod_texts(game_dir: Path, playset=None) -> dict[str, str]:
                                      f"NOT = {{ has_faction_goal = {goal} }}", conditions) if x)
         eff += [f"{goal_effect(goal)} = {{",
                 "\tset_variable = { llmb_mb_ok = 2 }",
+                f"\t{term_count(term)} = yes",
                 f"\tif = {{ limit = {{ {guard} }} add_faction_goal = {goal} set_variable = {{ "
                 f"llmb_mb_ok = 1 }} {marker('add_faction_goal', {'goal': goal})} }}",
                 "}", ""]
@@ -987,7 +1048,9 @@ def _live_ops():
         LiveOp("faction_initiative_priority",
                {"spend_on": enum(INITIATIVE_IDS), "value": enum(WEIGHTS)},
                _live_initiative, order="faction_initiative_priority"),
-        FactionListOp("add_faction_goal", "goal", _live_goal_list, _live_goal),
+        # slots (#486): filled at the post from the save (goal_slots), read by the guard
+        FactionListOp("add_faction_goal", "goal", _live_goal_list, _live_goal,
+                      {"slots": {"type": "integer", "carried": True}}),
         # the countries the directives can name (modgen.DEFAULT_TAGS and the session's): every tag
         # of the playset made the per-country file 0.5 MB bigger
         LiveOp("kick_from_faction", (Arg("target", "ai.targets"),), _live_kick,

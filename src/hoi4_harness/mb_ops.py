@@ -219,6 +219,8 @@ class LiveOp:
 #: other op that carries an argument without declaring its branches is left out of the install
 #: (:func:`unguarded`): its post would be acknowledged whatever its number met.
 ANSWERS_ITSELF = {
+    "faction_detail.add_faction_goal": "the slots cell is compared in the term trigger; any value "
+                                       "is answered",
     "prod_target": "the number is the amount; the family is branched on",
     "build_target": "the number is the amount; the building is branched on",
     "air_navy.an_air_mission": "the region is branched on; the mission is checked before the post",
@@ -605,6 +607,9 @@ def schema_args(op_name: str, schema) -> tuple[tuple[Arg, ...], tuple[tuple[str,
             tables.append((table, tuple(str(v) for v in spec["enum"])))
         elif kind == "integer" and name == CHECK_ARG:
             args.append(Arg(name, VALUE_TABLE, MAX_VALUE))
+        elif kind == "integer" and spec.get("carried"):
+            # a number the harness fills at the post; the leaf reads the cell (#486)
+            args.append(Arg(name, VALUE_TABLE, optional=True))
         elif kind == "integer" and name == "state":
             args.append(Arg(name, "state", optional=optional))
         elif name == "region" and "integer" in kinds_:
@@ -1776,6 +1781,12 @@ def normalise_order(order: dict, index, tables: Tables | None = None,
         from .surface_ops import normalise_args
 
         args = normalise_args(name, args)       # decision_id / gui + button -> item (#428)
+    if name == "add_faction_goal" and args.get("goal") and tag:
+        from .faction_detail import goal_slots
+
+        slots = goal_slots(tag, str(args["goal"]), index)    # #486: from the newest save
+        if slots:
+            args["slots"] = slots
     if name == "peace_aims":
         from .peace import live_args
 

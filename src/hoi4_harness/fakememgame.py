@@ -179,6 +179,10 @@ class Country:
     doctrines: set[str] = field(default_factory=set)
     xp: dict[str, float] = field(default_factory=lambda: {"army": 0.0, "navy": 0.0, "air": 0.0})
     advisors: set[str] = field(default_factory=set)
+    #: The faction screen's goals (#486), as the leader's: held, and of those completed.
+    faction_leader: bool = False
+    faction_goals: set[str] = field(default_factory=set)
+    completed_faction_goals: set[str] = field(default_factory=set)
     occupation_law: str = ""
     #: Live sight (#496): the country's dynamic variables (stability is 0-1, as the game's),
     #: its faction (a name; None: in none), and whether it has capitulated.
@@ -515,6 +519,9 @@ class ScriptVM:
                 value = next((v for k, _o, v in value if k == "sub_doctrine"), "")
             country.doctrines.add(str(value))
             return
+        if key == "add_faction_goal":
+            country.faction_goals.add(str(value))
+            return
         if key == "activate_advisor":                 # the role's idea token
             country.advisors.add(str(value))
             country.ideas.add(str(value))
@@ -684,6 +691,12 @@ class ScriptVM:
                     self.unknown.append(f"character trigger {k}")
                     return False
             return True
+        if key == "is_faction_leader":
+            return country.faction_leader == (value == "yes")
+        if key == "has_faction_goal":
+            return str(value) in country.faction_goals
+        if key == "has_completed_faction_goal":
+            return str(value) in country.completed_faction_goals
         if key == "has_doctrine":
             return str(value) in country.doctrines
         if key in ("has_army_experience", "has_navy_experience", "has_air_experience"):
