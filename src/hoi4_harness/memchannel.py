@@ -1073,6 +1073,9 @@ class MemChannel:
         #: next mb line (the op's ack: the dispatch logs it right after the body), as
         #: ``{"q": seq, "lines": [...], "closed": bool}``, newest last.
         self.sights: deque[dict] = deque(maxlen=SIGHTS_KEPT)
+        #: #1204: the op numbers that are sight reads (Session.post says which): each logs its
+        #: ``sight|q=<seq>`` line before anything, so its absence proves the read did not run.
+        self.sight_ops: set[int] = set()
         self._sight_open: dict | None = None
         self.pending: _Pending | None = None
         self.breaker_until = -1e300
@@ -1808,6 +1811,14 @@ class MemChannel:
                 if not since:
                     self._note("timeout", seq=p.seq, op=p.op, retracted=True)
                     return Timeout(p.seq, p.op, wall, "no ack; retracted (it will not run)", retracted=True)
+                if (p.op in self.sight_ops and all(x.int("op") == 0 for x in since)
+                        and any(x.int("seq") == p.seq for x in since) and self.sight(p.seq) is None):
+                    # #1204: the seq went out with the op already zeroed, and the read's own
+                    # line never came: nothing ran
+                    why = "the read was dispatched with op 0 and logged no sight line"
+                    self._note("timeout", seq=p.seq, op=p.op, retracted=True, why=why)
+                    return Timeout(p.seq, p.op, wall, f"{why}; retracted (it did not run)",
+                                   retracted=True)
                 self._note("timeout", seq=p.seq, op=p.op, retracted=False, why="dispatch raced the "
                            "retraction", lines=[f"seq={x.int('seq')} op={x.int('op')} ok={x.int('ok')}"
                                                 for x in since][:4])
@@ -2152,6 +2163,8 @@ class Session:
             return NotReady(str(exc), transient=False)
         with self.lock:
             out = self._same_tables(tag.upper(), ch, timeout_s)
+            if op_name.startswith("world_sight."):
+                ch.sight_ops.add(op)
             if out is None:
                 out = ch.post(op, numbers, timeout_s=timeout_s)
             self.write_metrics()

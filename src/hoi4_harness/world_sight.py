@@ -418,6 +418,7 @@ class LiveSight:
     def _ask(self, short: str, args: dict, wait_s: float = BUSY_WAIT_S,
              timeout_s: float = POST_TIMEOUT_S, keep: Callable[[], None] | None = None) -> Answer:
         deadline = self.monotonic() + wait_s
+        reposted = False
         while True:
             why = self.why_not()
             if why is not None:
@@ -447,9 +448,14 @@ class LiveSight:
                 if keep is not None:
                     keep()
                 continue
-            if (name == "Timeout" and getattr(got, "retracted", False) and keep is not None
-                    and self._peek_open() and self.monotonic() < deadline):
-                continue                    # taken back before the game ran it: ask again
+            if name == "Timeout" and getattr(got, "retracted", False):
+                # taken back before the game ran it: ask again (a look without a peek: once,
+                # #1204); a second loss is said in the answer's ``why``
+                if keep is None and not reposted:
+                    reposted = True
+                    continue
+                if keep is not None and self._peek_open() and self.monotonic() < deadline:
+                    continue
             return Answer(None, getattr(got, "reason", None) or name)
 
     def _peek_open(self) -> bool:
