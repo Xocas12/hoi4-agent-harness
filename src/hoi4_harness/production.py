@@ -73,6 +73,41 @@ def _levels(state) -> dict[str, int]:
             if k and isinstance(v, list)}
 
 
+def _working(state) -> dict[str, int]:
+    """#1449: the levels that work, for each building where fewer work than are built. The save
+    keeps ``healthy_levels`` (and ``partial_health``, the next level's repair) beside ``level``: a
+    bombed state keeps its levels but none may work (EDIT-B2, state 790 after a thermonuclear
+    strike: arms_factory level 4, healthy_levels 0). A building without the key is whole."""
+    out: dict[str, int] = {}
+    for k, v in save.get(state, "buildings") or []:
+        if not k or not isinstance(v, list):
+            continue
+        healthy = save.get(v, "healthy_levels")
+        if healthy is None:
+            continue
+        level, works = int(save.num(save.get(v, "level"))), int(save.num(healthy))
+        if works < level:
+            out[k] = max(works, 0)
+    return out
+
+
+def _repairing(state) -> dict[str, float]:
+    """#1449: ``partial_health`` of each damaged building, the share of its next level repaired."""
+    out: dict[str, float] = {}
+    for k, v in save.get(state, "buildings") or []:
+        if k and isinstance(v, list) and save.get(v, "partial_health") is not None:
+            out[k] = float(save.num(save.get(v, "partial_health")))
+    return out
+
+
+REPAIR_NOTE = ("damaged levels are built but do not work: they still take their slot and give "
+               "nothing until repaired. The game repairs them by itself over time, level by "
+               "level ('next level' is how far the one being repaired has come, from the save's "
+               "partial_health); the construction screen's repair list sets which go first. "
+               "Fallout on the state slows repairs: atomic by 40%, thermonuclear by 75% "
+               "(common/dynamic_modifiers)")
+
+
 def _slot_factor(ctx, industry) -> float:
     ideas: dict[str, str] = {}
     country = getattr(ctx.world, "countries", {}).get(ctx.tag.upper()) if ctx.world else None
@@ -129,11 +164,31 @@ def _queue(ctx, industry, buildings) -> list[dict]:
     return out
 
 
-def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int, str, dict]:
+def _queued_slots(ctx, industry, buildings) -> dict[str, int]:
+    """#1427: shared-slot levels queued per state id, as the game's slot test counts them."""
+    out: dict[str, int] = {}
+    lines = save.get(industry.production, "general_lines") or []
+    for key, item in lines:
+        if key != "building" or save.get(item, "conversion") == "yes":
+            continue            # #1440: a conversion replaces a factory and takes no new slot
+        what = save.get(item, "building") or []
+        info = buildings.get(str(save.get(what, "template", "")))
+        if info is None or not info.shares_slots:
+            continue
+        where = str(save.get(what, "location", ""))
+        sid = _province_state(ctx.index, where) if info.provincial else where
+        if sid:
+            out[sid] = out.get(sid, 0) + int(save.num(save.get(item, "amount"), 1))
+    return out
+
+
+def _state_line(ident, state, index, buildings, cats, factor, tag,
+                queued: int = 0) -> tuple[int, str, dict]:
     levels = _levels(state)
     category = str(save.get(state, "state_category", "?"))
     extra = int(save.num(save.get(state, "extra_shared_slots")))
-    total = files.shared_slots(cats.get(category, 0), factor, extra)
+    cap = files.max_shared_slots(index)
+    total = files.shared_slots(cats.get(category, 0), factor, extra, cap)
     used = sum(v for k, v in levels.items() if buildings.get(k) and buildings[k].shares_slots)
     owner = str(save.get(state, "owner", ""))
     controller = str(save.get(state, "controller", "") or owner)
@@ -141,12 +196,18 @@ def _state_line(ident, state, index, buildings, cats, factor, tag) -> tuple[int,
                                                   else f", owned by {owner}, you control it")
     short = {"industrial_complex": "civ", "arms_factory": "mil", "dockyard": "dock",
              "infrastructure": "infra", "air_base": "air"}
-    parts = [f"{short.get(k, k)} {v}" for k, v in sorted(levels.items(), key=lambda kv: kv[0]) if v]
+    working = _working(state)
+    parts = [f"{short.get(k, k)} {v}" + (f" ({working[k]} working)" if k in working else "")
+             for k, v in sorted(levels.items(), key=lambda kv: kv[0]) if v]
     free = total - used
+    left = free - queued
     line = (f"{_state_name(index, ident)} ({category}{held}): " + (", ".join(parts) or "no buildings")
-            + f"; shared slots {used}/{total}, free {free}")
-    return free, line, {"category": category, "extra": extra, "total": total, "used": used,
-                        "owner": owner, "controller": controller, "levels": levels}
+            + f"; shared slots {used}/{total}, free {free}"
+            + (f", queued {queued}, left {left}" if queued else ""))
+    return left, line, {"category": category, "extra": extra, "total": total, "used": used,
+                        "queued": queued, "left": left, "cap": cap,
+                        "owner": owner, "controller": controller, "levels": levels,
+                        "working": working}
 
 
 @hooks.view("construction", "your construction queue, factories, each state's buildings and free "
@@ -169,7 +230,8 @@ def construction_view(ctx, ident):
         if key not in industry.states:
             return {"error": f"state {key} is not owned or controlled by {tag} in the last save"}
         state = industry.states[key]
-        _free, line, facts = _state_line(key, state, index, buildings, cats, factor, tag)
+        _free, line, facts = _state_line(key, state, index, buildings, cats, factor, tag,
+                                         _queued_slots(ctx, industry, buildings).get(key, 0))
         info = (getattr(index, "states", None) or {}).get(key)
         provinces = {}
         for prov in sorted(info.provinces if info else (), key=lambda p: int(p) if p.isdigit() else 0):
@@ -184,20 +246,34 @@ def construction_view(ctx, ident):
                 "category": facts["category"],
                 "shared_slots": {"total": facts["total"], "used": facts["used"],
                                  "free": facts["total"] - facts["used"],
+                                 "queued": facts["queued"], "left": facts["left"],
                                  "from": f"{cats.get(facts['category'], 0)} for a "
                                          f"{facts['category']}, x{1 + factor:g} building-slot "
-                                         f"factor, +{facts['extra']} extra"},
-                "buildings": {k: f"{v}/{caps.get(k) or '?'}" for k, v in facts["levels"].items()},
+                                         f"factor, +{facts['extra']} extra, at most "
+                                         f"{facts['cap']} (MAX_SHARED_SLOTS)"},
+                "buildings": {k: f"{v}/{caps.get(k) or '?'}"
+                              + (f", {facts['working'][k]} working" if k in facts["working"] else "")
+                              for k, v in facts["levels"].items()},
+                **({"damaged": {k: f"{facts['levels'].get(k, 0) - w} of "
+                                   f"{facts['levels'].get(k, 0)} not working, next level "
+                                   f"{100 * min(max(_repairing(state).get(k, 0.0), 0.0), 1.0):.0f}%"
+                                   f" repaired" for k, w in facts["working"].items()},
+                    "damaged_note": REPAIR_NOTE} if facts["working"] else {}),
                 "province_buildings": provinces,
                 "resources": industry.state_resources.get(key, {}),
                 "queued_here": here}
     states = []
+    queued_by_state = _queued_slots(ctx, industry, buildings)
     totals = dict.fromkeys(FACTORIES, 0)
+    broken = dict.fromkeys(FACTORIES, 0)
     for sid, state in industry.states.items():
-        free, line, facts = _state_line(sid, state, index, buildings, cats, factor, tag)
+        free, line, facts = _state_line(sid, state, index, buildings, cats, factor, tag,
+                                        queued_by_state.get(sid, 0))
         if facts["controller"] == tag:
             for k in FACTORIES:
                 totals[k] += facts["levels"].get(k, 0)
+                if k in facts["working"]:
+                    broken[k] += facts["levels"].get(k, 0) - facts["working"][k]
         states.append((free, sum(facts["levels"].get(k, 0) for k in FACTORIES), line))
     states.sort(key=lambda s: (-s[0], -s[1]))
     on_queue = sum(q["civilian_factories"] for q in queue)
@@ -205,13 +281,21 @@ def construction_view(ctx, ident):
            "factories_in_states_you_control": {"civilian": totals["industrial_complex"],
                                                "military": totals["arms_factory"],
                                                "dockyards": totals["dockyard"]},
+           **({"of_them_damaged_not_working": {
+               name: broken[k] for k, name in (("industrial_complex", "civilian"),
+                                               ("arms_factory", "military"),
+                                               ("dockyard", "dockyards")) if broken[k]},
+               "damaged_note": REPAIR_NOTE} if any(broken.values()) else {}),
            "civilian_factories_on_construction": on_queue,
            "queue": queue[:MAX_QUEUE],
            "free_shared_slots": sum(max(s[0], 0) for s in states),
            "states": [s[2] for s in states[:MAX_STATES]],
            "resources": {"produced": industry.produced, "imported": industry.imported,
                          "exported": industry.exported},
-           "notes": ["shared slots are the state category's, times the building-slot factor of "
+           "notes": ["a state's line reads free (slots not built on), queued (levels waiting in the "
+                     "construction queue, which the screen counts too) and left (what a new order "
+                     "can still use)",
+                     "shared slots are the state category's, times the building-slot factor of "
                      f"your technologies and spirits (x{1 + factor:g}), plus the state's extra "
                      "slots; other modifiers (occupation, a decision's) are not counted",
                      "civilian factories on consumer goods and trade are not in the save"]}
@@ -1062,14 +1146,18 @@ def industry_line(ctx):
     if industry is None or industry.production is None:
         return []
     totals = dict.fromkeys(FACTORIES, 0)
+    broken = dict.fromkeys(FACTORIES, 0)
     for state in industry.states.values():
         owner = str(save.get(state, "owner", ""))
         if str(save.get(state, "controller", "") or owner) == ctx.tag.upper():
-            levels = _levels(state)
+            levels, working = _levels(state), _working(state)
             for k in FACTORIES:
                 totals[k] += levels.get(k, 0)
+                broken[k] += levels.get(k, 0) - working[k] if k in working else 0
     queued = [v for k, v in save.get(industry.production, "general_lines") or [] if k == "building"]
     lines = [(k, v) for k, v in industry.production if k in ("military_lines", "naval_lines")]
-    return [f"- industry: {totals['industrial_complex']} civilian, {totals['arms_factory']} military "
-            f"factories, {totals['dockyard']} dockyards; {len(queued)} constructions queued, "
+    def n(k):     # #1449: built, and how many of them do not work
+        return f"{totals[k]}" + (f" ({broken[k]} damaged, not working)" if broken[k] else "")
+    return [f"- industry: {n('industrial_complex')} civilian, {n('arms_factory')} military "
+            f"factories, {n('dockyard')} dockyards; {len(queued)} constructions queued, "
             f"{len(lines)} production lines (views: construction, production, mio)"]

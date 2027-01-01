@@ -175,10 +175,37 @@ def slot_factor(index, technologies, idea_effects: dict[str, str] | None = None)
     return total
 
 
-def shared_slots(category_slots: int, factor: float, extra: int) -> int:
+#: NDefines.NBuildings.MAX_SHARED_SLOTS in 1.20 (00_defines.lua: "Max slots shared by factories").
+MAX_SHARED_SLOTS = 25
+_MAX_SHARED = re.compile(r"^\s*(?:[A-Za-z]+\.)*MAX_SHARED_SLOTS\s*=\s*(\d+)", re.M)
+
+
+def max_shared_slots(index) -> int:
+    """#1438: the game's cap on a state's shared slots, a later defines file (a mod) winning."""
+    def build() -> int:
+        found = MAX_SHARED_SLOTS
+        try:
+            paths = list(index.playset.layered("common/defines", "*.lua"))
+        except (AttributeError, OSError, TypeError):
+            return found
+        for path in paths:
+            try:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            for value in _MAX_SHARED.findall(text):
+                found = int(value)
+        return found
+    return _cached(index, "_llmb_max_shared", build) if index is not None else MAX_SHARED_SLOTS
+
+
+def shared_slots(category_slots: int, factor: float, extra: int, cap: int | None = None) -> int:
     """A state's shared building slots: the category's, times the slot factor, plus the state's
-    extra ones. The game's rounding is not documented; this rounds down."""
-    return int(math.floor(category_slots * (1.0 + factor) + 1e-9)) + extra
+    extra ones, at most ``cap`` (#1438: MAX_SHARED_SLOTS; EDIT-B1's 378 California read 10 x2 +
+    11 = 31 while the game held it full at 25). The game's rounding is not documented; this
+    rounds down."""
+    total = int(math.floor(category_slots * (1.0 + factor) + 1e-9)) + extra
+    return min(total, cap) if cap is not None else total
 
 
 def names(index, keys) -> dict[str, str]:

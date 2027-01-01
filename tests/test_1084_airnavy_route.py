@@ -216,13 +216,16 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     off = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: Channel(), Path("x"),
                                lambda: {}, None, unproven=())
     off._save = lambda channel: save()            # noqa: SLF001
-    got = off({"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
-                                                     "region": 8}})
-    assert not got.ok and "switched off in this setup" in got.text
-    # A confirmed layout still waits while its domain is in control_profile.UNPROVEN.
-    got = off({"name": "fleet_order", "arguments": {"action": "mission", "task_force": 7156,
-                                                     "mission": "patrol"}})
-    assert not got.ok and "switched off in this setup" in got.text
+    # #1235: air and navy have left control_profile.UNPROVEN, so a confirmed layout posts
+    # (test_1235_navy_evidence); a static one (move, not proven live yet) still waits, and the
+    # LLM is told why and what it can do instead.
+    got = off({"name": "fleet_order", "arguments": {"action": "move", "task_force": 7156,
+                                                     "province": 2382}})
+    assert not got.ok and "not yet proven in a running game" in got.text
+    assert "instead: give the task force a mission and sea regions" in got.text
+    assert off.withheld("fleet_order")["action"]["move"].endswith(
+        "and the game moves it there, or tell the game's AI where the navy fights "
+        "(set_region_order, steer_navy)")
 
 
 def test_1084_a_standing_order_is_posted_again_once_per_cycle_and_dropped_after_three_undos():
@@ -269,13 +272,19 @@ def test_1084_air_and_navy_take_command_and_the_prompt_says_unconfirmed_layouts_
     from hoi4_harness import postable
     from test_892_route_in_force_prompt import _all_static
 
+    shipped = postable.layouts()
     monkeypatch.setattr(postable, "layouts", lambda path=None: _all_static())   # #1248
     p = CP.parse("commander")
     assert {"wing_order", "fleet_order"} <= p.offered_kinds()
     assert "air" in p.route_words() and "navy" in p.route_words()
     assert "air-unproven" in CP.parse("commander,unproven=air").route_words()
     line = next(x for x in p.prompt_text(dll=True).splitlines() if "(air=command)" in x)
-    assert "not confirmed" in line and "its commands are not posted" in line
+    # #1235: air has left UNPROVEN; its layouts are posted by their own status, so with every
+    # layout static the prompt says nothing is posted, and with the shipped ones it does not
+    assert "not confirmed" in line
+    monkeypatch.setattr(postable, "layouts", lambda path=None: shipped)
+    line = next(x for x in p.prompt_text(dll=True).splitlines() if "(air=command)" in x)
+    assert "not confirmed" not in line and "wing_order" in line
     assert "wing_order" not in CP.parse("standard").offered_kinds()
 
 

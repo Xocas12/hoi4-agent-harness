@@ -101,7 +101,7 @@ class Game:
 def route(tmp_path, game, **kw):
     r = requestcmd.HeldRequestRoute("SOV", lambda: game, lambda: INDEXES, tmp_path,
                                     person=kw.pop("person", "GER"),
-                                    autosave=tmp_path / "autosave.hoi4", layouts=LAY,
+                                    autosave=tmp_path / "autosave.hoi4", layouts=kw.pop("layouts", LAY),
                                     unproven=kw.pop("unproven", True), clock=lambda: game.now, **kw)
     return r
 
@@ -251,8 +251,10 @@ def test_1294_one_list_carries_the_units_and_the_person(held):
 
 
 def test_1294_nothing_is_held_or_posted_without_the_unproven_switch(tmp_path, monkeypatch):
-    game = Game()
-    r = route(tmp_path, game, unproven=False)
+    """While its layouts are only read from the executable."""
+    game, lay = Game(), cmdchannel.load_layouts()
+    lay["commands"][requestcmd.ANSWER]["status"] = lay["ai_filter"]["requests"]["status"] = "static"
+    r = route(tmp_path, game, unproven=False, layouts=lay)
     monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {"SOV": r})
     assert not r.usable_hold() and r.keep_filter() == "" and game.lists == []
 

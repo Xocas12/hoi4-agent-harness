@@ -30,7 +30,7 @@ AFTER = _save("1944.3.2.12", {"USA": (1, 0), "SOV": (2, 0)})
 
 
 def test_1228_the_stock_is_read_per_country():
-    assert projects_raids.bomb_stock(AFTER, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": None}
+    assert projects_raids.bomb_stock(AFTER, "USA") == {"nuclear_bomb": 1, "thermonuclear_bomb": 0}  # #1448
     assert projects_raids.bomb_stock(AFTER, "SOV")["nuclear_bomb"] == 2
 
 

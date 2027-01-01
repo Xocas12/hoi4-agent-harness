@@ -105,6 +105,37 @@ NO_USER_FOLDER, MAP_CACHE = _own_folders()
 GENCACHE = __import__("os").environ["HOI4_GENCACHE_DIR"]
 
 
+#: What ``cli._command_routes`` registers for the process: module, then its dicts and sets.
+_COMMAND_REGISTRIES = {
+    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS"),
+    "live_routes": ("_COMMAND", "_REPLACED"),
+    "send_request": ("ROUTED",),
+    "person_requests": ("ROUTED", "PERSON"),
+    "projectcmd": ("ROUTES",),
+    "projects_raids": ("ROUTED", "ODDS", "REACH"),
+    "linecmd": ("ROUTES",),
+    "templatecmd": ("ROUTES",),
+    "tradecmd": ("ROUTES",),
+    "airnavy_cmd": ("ROUTED", "BOOKS"),
+    "espionage": ("ROUTED",),
+}
+
+
+@pytest.fixture(autouse=True)
+def _command_routes_end_with_the_test():
+    """A test that builds a game's command routes leaves none registered for the next one: orders
+    that are on by default (#1020, #1028, #1089) would be live, and held, in every later test."""
+    import importlib
+
+    held = [getattr(importlib.import_module(f"hoi4_harness.{module}"), name)
+            for module, names in _COMMAND_REGISTRIES.items() for name in names]
+    before = [held_one.copy() for held_one in held]
+    yield
+    for registry, was in zip(held, before, strict=True):
+        registry.clear()
+        registry.update(was)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_user_folder(monkeypatch, request):
     """Every lookup of the user folder finds a folder that does not exist, as on a machine

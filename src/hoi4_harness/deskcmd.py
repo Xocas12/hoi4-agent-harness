@@ -472,7 +472,20 @@ class DiplomacyRoute(_Route):
 
     @property
     def sendable(self) -> tuple[str, ...]:
-        return cmdchannel.actions(ACTION, layouts=self.layouts) if self._usable(ACTION) else ()
+        if not self._usable(ACTION):
+            return ()
+        # an action with its own status waits for its own live evidence (#1028)
+        return tuple(a for a in cmdchannel.actions(ACTION, layouts=self.layouts)
+                     if self.unproven or cmdchannel.action_status(
+                         a, ACTION, layouts=self.layouts) == "confirmed")
+
+    @property
+    def unsendable(self) -> dict[str, str]:
+        """``{action: why}`` for the actions this route could post and does not offer (#1028)."""
+        if not self._usable(ACTION):
+            return {}
+        return {a: cmdchannel.action_off(a, ACTION, layouts=self.layouts)
+                for a in cmdchannel.actions(ACTION, layouts=self.layouts) if a not in self.sendable}
 
     def __call__(self, order: dict):
         got = self.mod(order)
@@ -498,6 +511,9 @@ class DiplomacyRoute(_Route):
             channel = self._ready()
             if action not in cmdchannel.actions(ACTION, layouts=self.layouts):
                 raise NotNow(f"no command layout for {action}")
+            if action not in self.sendable:
+                raise NotNow(f"{action} has not been seen live, and this game was not started with "
+                             "--command-route diplomacy-unproven")
             ack = self._post(channel, ACTION, action=action, actor=self._index(self.tag),
                              target=self._index(target))
         except NotNow as exc:
@@ -1448,11 +1464,19 @@ class AirNavyRoute(_Filter, _Route):
                                      if ACTION_COMMANDS[(kind, a)])
 
     def withheld(self, kind: str) -> dict[str, dict[str, str]]:
-        from .airnavy_cmd import ACTION_COMMANDS
+        from .airnavy_cmd import ACTION_COMMANDS, INSTEAD
 
-        out = {a: f"its command ({ACTION_COMMANDS[(kind, a)]}) has a layout that is not "
-                  "confirmed for this game build yet, so it cannot be posted"
-               for a, ok in self._actions(kind).items() if not ok}
+        def why(a):
+            c = ACTION_COMMANDS[(kind, a)]
+            if not self._allowed(c):
+                text = (f"not proven live in this game build yet (its command, {c}, is not "
+                        "confirmed), so it is not posted")
+            else:
+                text = "the harness is not posting wing and fleet orders in this game"
+            alt = INSTEAD.get((kind, a))
+            return f"{text}; instead: {alt}" if alt else text
+
+        out = {a: why(a) for a, ok in self._actions(kind).items() if not ok}
         return {"action": out} if out else {}
 
     def _send(self, channel, plan) -> object:
@@ -1463,8 +1487,14 @@ class AirNavyRoute(_Filter, _Route):
         if not channel.class_tests_on():
             raise NotNow("the command DLL's class tests are not on, and these commands are "
                          "posted only with them (#537)")
+        values = dict(plan.values)
+        if any(f.get("name") == "country" for f in self._layout(plan.command).get("fields", ())) \
+                and "country" not in values:
+            # CDeleteAirWingCommand carries the owner's country index (#1235: it was never passed,
+            # so every disband failed in recipe_for before reaching the game)
+            values["country"] = self.indexes()[self.tag]
         recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
-                                       class_tests=True, **plan.values)
+                                       class_tests=True, **values)
         try:
             return channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
@@ -1516,9 +1546,11 @@ class AirNavyRoute(_Filter, _Route):
                                                  "this game")
         try:
             channel = self._ready()
-            world = anc.world(self._save(channel), self.tag)
+            text = self._save(channel)
+            world = anc.world(text, self.tag)
             self._fleets(world)
-            plan = (anc.plan_wing if domain == "air" else anc.plan_fleet)(args, world, self.index)
+            plan = (anc.plan_wing(args, world, self.index, text, self.tag) if domain == "air"
+                    else anc.plan_fleet(args, world, self.index))
             if plan.release:
                 self.book.claim(plan, world.hour)
                 return Delivered("live", True, text=f"{name}: {plan.what}")
@@ -1531,6 +1563,9 @@ class AirNavyRoute(_Filter, _Route):
                 self._log(f"airnavy {self.tag}: {name} not posted: {exc}")
             else:
                 self._once(str(exc))
+            alt = anc.INSTEAD.get((name, str(args.get("action") or "")))
+            if alt and not exc.later:
+                return Delivered("live", False, text=f"{name} not posted: {exc}; instead: {alt}")
             return Delivered("live", False, guard=exc.later, text=f"{name} not posted: {exc}")
         except Exception as exc:  # noqa: BLE001 - nothing was sent
             self._log(f"airnavy {self.tag}: {name} failed: {type(exc).__name__}: {exc}")
@@ -1553,8 +1588,10 @@ class AirNavyRoute(_Filter, _Route):
                             f"; the agreeing steering was not carried ({getattr(got, 'text', '')})")
             except Exception as exc:  # noqa: BLE001 - the order stands without it
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
-        self.book.claim(plan, world.hour)
+        self.book.claim(plan, world.hour, world)
         after = self._after(channel, plan)
+        if plan.warn and "out of reach" not in after:
+            after += f"; {plan.warn}"
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
                                             f"own command{steered}; {after}")
@@ -1569,9 +1606,31 @@ class AirNavyRoute(_Filter, _Route):
             world = anc.world(self._save(channel), self.tag)
         except Exception as exc:  # noqa: BLE001 - posted all the same
             return f"the save after it could not be read ({exc})"
+        if plan.check[0] == "split":
+            held = self.book.follow_splits(world)
+            notes = self.book.take_notes()
+            if held:
+                return (f"the next save shows wing(s) {', '.join(map(str, held))} split off; "
+                        "both wings are held from the game's AI while its filter is on")
+            return "; ".join(notes) or ("the next save does not show the new wing yet (it is "
+                                        "held once a save shows it)")
+        if plan.check[0] == "held":
+            x = world.wings.get(plan.ids[0])
+            if x is None:
+                return "the next save does not show the wing"
+            if x.transferring is None:
+                return (f"the next save shows wing {x.id} at base {x.base} with no transfer under "
+                        "way; it is held from the game's AI while its filter is on")
+            return (f"the next save still shows wing {x.id} transferring to base {x.transferring}; "
+                    "it is held from the game's AI while its filter is on")
         got = [anc.shows(world, plan.kind, i, plan.check) for i in plan.ids]
+        far = ""
+        if plan.check[0] == "has_region" and plan.ids and plan.ids[0] in world.task_forces:
+            t = world.task_forces[plan.ids[0]]
+            far = anc.out_of_reach_warning(world, t, (int(plan.check[1]),), keep=True)
+            far = f"; {far}" if far else ""
         if all(got):
-            return "the next save shows it"
+            return "the next save shows it" + far
         if plan.check[0] == "base":
             return "the next save shows the transfer under way, not arrived yet"
         return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
@@ -1630,7 +1689,8 @@ class AirNavyRoute(_Filter, _Route):
                 ack = self._send(channel, plan)
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
                 follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
-                out.append(f"{claim.what}: undone by the AI ({claim.undone} of {anc.MAX_UNDONE}), "
+                out.append(f"{claim.what}: undone by {claim.by or 'the game'} ({claim.undone} of "
+                           f"{anc.MAX_UNDONE}), "
                            + ("posted again" if ok else "could not be posted again") + follow)
         except NotNow as exc:
             out.append(f"standing orders not checked: {exc}")

@@ -289,6 +289,16 @@ def text_memo(text: str, key, make):
     return value
 
 
+def keep_memos_of(*texts: str) -> None:
+    """Let go of the memos kept over a text that is none of ``texts``, and of that text with
+    them (hooks.settle_texts, #1418)."""
+    global _TEXT_MEMO
+    with _MEMO_LOCK:
+        held = _TEXT_MEMO
+        if held is not None and not any(held[0] is text for text in texts):
+            _TEXT_MEMO = None
+
+
 def find_save_dir(explicit: Path | None = None) -> Path | None:
     """Locate the save folder, including a Documents redirected into OneDrive."""
     return find_in_game_dir("save games", explicit=explicit)

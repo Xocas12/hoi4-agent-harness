@@ -193,47 +193,53 @@
         "offer_military_access": {
           "class": "COfferMilitaryAccessAction",
           "ctor_rva": "0x1188290",
-          "size": 120
+          "size": 120,
+          "status": "confirmed",
+          "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE's offer waits with HAI as 71660 in W5 (1942-08-31)."
         },
         "offer_join_faction": {
           "class": "COfferJoinFactionAction@NFactions",
           "ctor_rva": "0x16a1620",
-          "size": 136
+          "size": 136,
+          "status": "static",
+          "off": "the two invitations tried in a running game were refused by the game's own check, so none has been seen arriving",
+          "evidence": "Not seen live: read from hoi4.exe 1.20.2.1 (#502). In the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's invitations to HAI and to SPR were refused by the game's own check (IsSelectable is false)."
         },
         "military_access": {
           "class": "CMilitaryAccessAction",
           "ctor_rva": "0x1187f90",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Posted by the rig for HUN to SWE on 2026-12-30: the request was in the save. Not yet sent by an LLM country."
+          "status": "confirmed",
+          "evidence": "#1401: Posted by the rig for HUN to SWE on 2026-12-30: the request was in the save. Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: ITA asked SWE, whose game AI had been steered to accept; not in force in W8 (1942-09-07), in force in WX1 from 1942-09-07. An earlier try on 08-27 brought no right."
         },
         "docking_rights": {
           "class": "CDockingRightsAction",
           "ctor_rva": "0x1b3b6a0",
           "size": 120,
           "status": "static",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country."
+          "off": "the one request an LLM country tried in a running game was refused by the game's own check, so none has been seen arriving",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01 (game 1942-07-29): the request waited in a save. Not yet sent by an LLM country: in the rig run of 2027-01-01 (PSEND, tree 8e695300) SWE's request to ITA was refused by the game's own check (docking_rights is not valid)."
         },
         "air_base_access": {
           "class": "CAirBaseAccessAction",
           "ctor_rva": "0x1b38750",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01: refused by the game's own check (guard=1), so never seen arriving."
+          "status": "confirmed",
+          "evidence": "#1401: Posted by the rig for HAI to ITA on 2027-01-01: refused by the game's own check (guard=1). Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: SWE asked ITA, whose game AI had been steered to accept; not in force in W8 (1942-09-07), in force in WX1 from 1942-09-07. An earlier try on 08-29 brought no right."
         },
         "offer_docking_rights": {
           "class": "COfferDockingRightsAction",
           "ctor_rva": "0x1b3b7d0",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Not yet sent by send_request."
+          "status": "confirmed",
+          "evidence": "#1401: Sent by ITA, a country run by the harness, to HAI on 2026-12-30 as its yes to a request (#1028): the offer waited in saves S5 and S6. Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order with send_request: SWE's offer waits with ITA as 71311 in W2 (1942-08-28); accepted by id, in force in W3."
         },
         "offer_air_base_access": {
           "class": "COfferAirBaseAccessAction",
           "ctor_rva": "0x1b38880",
           "size": 120,
-          "status": "static",
-          "evidence": "#1401: Not posted in the rig yet."
+          "status": "confirmed",
+          "evidence": "#1401: Rig run 2027-01-01 (PSEND, hoi4.exe 1.20.2.1, tree 8e695300), by operator's order: ITA's offer waits with SWE as 71455 in W4 (1942-08-29); refused by id, gone in W4b."
         },
         "transfer_cryptology": {
           "class": "CTransferHeadOfCryptologyAction",
@@ -277,8 +283,8 @@
         }
       ],
       "effect": "as read from the executable; posted in rehearsal 10 (its dll/llmb_cmd.log has three posted=1 acks for ctor 0x1187440, then one guard refusal), the effect not yet confirmed from a save: sends a diplomatic action from one country to another, as the diplomacy screen's button does",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The access, docking and air base actions (#1028) have the same constructor arguments (made by type in 0x1388bd0 at 0x1388daa, 0x1388ef2, 0x1389026 and 0x1389073 with 0x78 bytes). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. Not read: whether the engine accepts the post for an actor no human plays"
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#502). Two-stage construction at 0x11e64e5..0x11e6554 (the faction invitation): operator_new(0x30) for the command, operator_new(0x88) for the action, 0x16a1620(action, rsi = &actor tag, rdi = &target tag, r9 = &when) where when is {0x1427a1440, the date dword at game+0x468, 0x1427a1470}, then 0x1187440(command, action) and session_post with forced 0. The same three arguments build CNonAggressionPactAction (0x1188110, 0x78 bytes) and COfferMilitaryAccessAction (0x1188290, 0x78 bytes) in the by-type maker 0x1388bd0 (0x1388eff..0x1388f3f and 0x1389128..0x1389157). The base constructor 0x1187310 keeps the actor at +0x14/+0x18 and the target at +0x1c/+0x20. Validity 0x11c8980: the action is not null, both tags are > 0, then the action's own tests (vtable +0x110 and +0x48). Execute 0x1191790 -> 0x1190fe0. The command object is 48 bytes (its factory 0x118f660 allocates 0x30); 136 is the inner faction action, which an earlier version of this entry gave as the size (#528). The access, docking and air base actions (#1028) have the same constructor arguments (made by type in 0x1388bd0 at 0x1388daa, 0x1388ef2, 0x1389026 and 0x1389073 with 0x78 bytes). The actions with more arguments (licensed production, state control, foreign manpower, expeditionary forces) are not laid out. The engine takes the post for an actor no human plays (SWE, below). (requests, refuse): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): SWE sent ITA a non-aggression pact and HUN, posted by the rig, asked SWE for military access; both refused by diplomacy_steer; S2 (1942-08-03) shows no pact, no access and nothing waiting. (requests, accept): rig run of the same session, the same two requests sent again with the answers turned round; S3 (1942-08-19) shows the ITA and SWE pact and military access of HUN in SWE since 1942-08-10."
     },
     "CSetAutoDiplomaticResponseCommand": {
       "mode": "factory",
@@ -312,8 +318,8 @@
         }
       ],
       "effect": "as read from the executable, not posted: sets a country's automatic answer to one kind of diplomatic request, as the diplomacy screen's Auto Responses do",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1028). Vtable 0x2a13d80, factory 0x118f6b0 (operator_new(0x38), zeroes +0x28 and +0x31), ctor 0x1189210(this, &tag, action id, optional<bool>). Validity slot +0x48 is always true (0x189040); +0xa0 0x11c7940 tests that the sender controls the country, as the unit commands do. Execute 0x11917a0 calls 0xdaf520(country diplomacy data, id, the 16 bits at +0x30, 1), which writes or erases the entry of the map at +0x360. The map is read when a request is executed: 0x1190fe0 calls 0xda60b0(recipient's diplomacy data, &out, action+8) and, when an answer is there, writes 2 (accept) or 1 (decline) to action+0x68 and carries it out in the same call, with no test of who runs the recipient. Saved in the country's diplomacy block as diplo_action_acceptance, only when not empty"
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1028). Vtable 0x2a13d80, factory 0x118f6b0 (operator_new(0x38), zeroes +0x28 and +0x31), ctor 0x1189210(this, &tag, action id, optional<bool>). Validity slot +0x48 is always true (0x189040); +0xa0 0x11c7940 tests that the sender controls the country, as the unit commands do. Execute 0x11917a0 calls 0xdaf520(country diplomacy data, id, the 16 bits at +0x30, 1), which writes or erases the entry of the map at +0x360. The map is read when a request is executed: 0x1190fe0 calls 0xda60b0(recipient's diplomacy data, &out, action+8) and, when an answer is there, writes 2 (accept) or 1 (decline) to action+0x68 and carries it out in the same call, with no test of who runs the recipient. Saved in the country's diplomacy block as diplo_action_acceptance, only when not empty. (requests, refuse a person): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): ITA refused docking rights ahead, HAI's request was posted by the rig (posted=1); S4 shows no right and nothing waiting. The acceptance in the same session went out as ITA's own offer (offer_docking_rights, waiting in S5 and S6 for the person's click), so it is not this command."
     },
     "CStrategicRedeploymentCommand": {
       "ctor_rva": "0x1400760",
@@ -1176,8 +1182,8 @@
       ],
       "needs": "class_tests",
       "effect": "attaches a scientist to a special project facility, as the projects screen's scientist picker does",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The scientist picker builds it with the constructor 0x1f74140 and r9b=1 at 0x1cbfbc0 and the game's AI at 0x1c3cc48; both post it through the sink's session post 0x22ce230 with forced 0. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f74f10 allocates 0x40, nulls the handles at +0x28 and +0x34 and the byte at +0x30; deserializer (vtable +0xb8, 0x1f76150) reads +0x28 and +0x34 as handles and +0x30 as a bool; validity (vtable +0x48, 0x1f758d0): '#~ invalid program', '#~ invalid scientist' (handles only: whose program and whose scientist is not checked, so projectcmd checks both from the save); Execute (vtable +0x50, 0x1f75280) calls 0x14e7d10(program, scientist, byte): byte 1 sets the lead (program +0x58), 0 appends a supporting scientist (program +0xb0) unless the count passes a define ('Assigned to many scientists'). The scientist picker builds it with the constructor 0x1f74140 and r9b=1 at 0x1cbfbc0 and the game's AI at 0x1c3cc48; both post it through the sink's session post 0x22ce230 with forced 0. (projects): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): scientist 5155 was assigned to facility 7315 and leads it (S3)."
     },
     "CRecruitScientistCommand": {
       "mode": "factory",
@@ -1209,8 +1215,8 @@
       ],
       "needs": "class_tests",
       "effect": "recruits a scientist from the country's pool at the screen's price in political power",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75050 allocates 0x38; validity 0x1f75b00 asks for a country and a valid scientist handle, and reads the price for its tooltip only; Execute 0x1f75410 takes the character out of the pool (0x117b200) and subtracts the price (0x1177fb0: RECRUIT_SCIENTIST_COST by the number of scientists available) without asking whether the country can pay, so projectcmd refuses that from the save. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75050 allocates 0x38; validity 0x1f75b00 asks for a country and a valid scientist handle, and reads the price for its tooltip only; Execute 0x1f75410 takes the character out of the pool (0x117b200) and subtracts the price (0x1177fb0: RECRUIT_SCIENTIST_COST by the number of scientists available) without asking whether the country can pay, so projectcmd refuses that from the save. (projects): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): an LLM country recruited a scientist, who is in its list in the next save; an order it could not pay was refused and nothing changed."
     },
     "CUnattachScientistCommand": {
       "mode": "factory",
@@ -1247,8 +1253,8 @@
       ],
       "needs": "class_tests",
       "effect": "takes a scientist out of a special project facility, at once when it is idle, in DAYS_TO_REMOVE_SCIENTIST days when a project runs",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f751d0 allocates 0x38; tokens 0x4005 -> +0x28 (scientist), 0x4008 -> +0x30 (program); validity 0x1f75f80. The scientist picker posts it at 0x1cbfb6b before it attaches another lead. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f751d0 allocates 0x38; tokens 0x4005 -> +0x28 (scientist), 0x4008 -> +0x30 (program); validity 0x1f75f80. The scientist picker posts it at 0x1cbfb6b before it attaches another lead. (projects): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): the lead scientist of facility 7315 was removed (S1, S2)."
     },
     "CAddFactionProgramCommand": {
       "class": "NFactions::CAddFactionProgramCommand",
@@ -1280,8 +1286,8 @@
       ],
       "needs": "class_tests",
       "effect": "puts a special project facility into its faction's joint research, for faction initiative",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f720 allocates 0x38, vtable 0x2acf620; validity 0x1c41ca0: '#~ invalid program', '#~ the program owner is not a faction member', '#~ not enough faction initiative' (ASSIGN_FACILITY_TO_FACTION_INITIATIVE_COST); Execute 0x1c3ff10. Not checked by the command, only by the screen (0x1cbaf80): MAX_PROJECT_COUNT, so joint_research checks it from the save. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f720 allocates 0x38, vtable 0x2acf620; validity 0x1c41ca0: '#~ invalid program', '#~ the program owner is not a faction member', '#~ not enough faction initiative' (ASSIGN_FACILITY_TO_FACTION_INITIATIVE_COST); Execute 0x1c3ff10. Not checked by the command, only by the screen (0x1cbaf80): MAX_PROJECT_COUNT, so joint_research checks it from the save. (joint): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): facility 911 is shared with the faction in the next save."
     },
     "CRemoveFactionProgramCommand": {
       "class": "NFactions::CRemoveFactionProgramCommand",
@@ -1307,8 +1313,8 @@
       ],
       "needs": "class_tests",
       "effect": "takes a facility out of its faction's joint research; the supporting scientists there go home",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3fad0 allocates 0x30, vtable 0x2acf6e8; validity 0x1c43310 (valid program, owner in a faction); Execute 0x1c40760 calls 0x1a2f0c0 on the faction's programs, which first takes every supporting scientist out (0x14e7b00). No country field: joint_research checks that the facility is the posting country's. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3fad0 allocates 0x30, vtable 0x2acf6e8; validity 0x1c43310 (valid program, owner in a faction); Execute 0x1c40760 calls 0x1a2f0c0 on the faction's programs, which first takes every supporting scientist out (0x14e7b00). No country field: joint_research checks that the facility is the posting country's. (joint): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): facility 911 is no longer shared, and its supporting scientists are gone in the saves of 08-25 and 08-30."
     },
     "CFactionAttachScientistCommand": {
       "class": "NFactions::CFactionAttachScientistCommand",
@@ -1345,8 +1351,8 @@
       ],
       "needs": "class_tests",
       "effect": "lends a scientist to a facility the faction shares, for political power",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f910 allocates 0x38, vtable 0x2acf7b0; validity 0x1c42760: valid program, valid scientist, the scientist's country in a faction, enough political power (FACTION_ASSIGN_SCIENTIST_COST); Execute 0x1c403d0 calls 0x14e7d10(program, scientist, 0) and pays. Checked by the screen only (0x1508f00: SPECIAL_PROJECT_CANNOT_ASSIGN_SCIENTIST_DISMANTLED, _OWN_FACILITY, _ALREADY_HAS_ONE and the cap AMOUNT_OF_SUPPORTIVE_SCIENTISTS; 0x1508390: already a support elsewhere), so joint_research checks those from the save. The AI posts the same class at 0x13b0c85. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f910 allocates 0x38, vtable 0x2acf7b0; validity 0x1c42760: valid program, valid scientist, the scientist's country in a faction, enough political power (FACTION_ASSIGN_SCIENTIST_COST); Execute 0x1c403d0 calls 0x14e7d10(program, scientist, 0) and pays. Checked by the screen only (0x1508f00: SPECIAL_PROJECT_CANNOT_ASSIGN_SCIENTIST_DISMANTLED, _OWN_FACILITY, _ALREADY_HAS_ONE and the cap AMOUNT_OF_SUPPORTIVE_SCIENTISTS; 0x1508390: already a support elsewhere), so joint_research checks those from the save. The AI posts the same class at 0x13b0c85. (joint): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): a scientist was lent to an ally's shared facility and is among its supporters in the next save."
     },
     "CFactionUnattachScientistCommand": {
       "class": "NFactions::CFactionUnattachScientistCommand",
@@ -1384,7 +1390,7 @@
       "needs": "class_tests",
       "effect": "calls a supporting scientist home from a facility the faction shares",
       "status": "static",
-      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f9d0 allocates 0x38, vtable 0x2acf878; validity 0x1c42cf0 (the two handles only); Execute 0x1c40530 calls 0x14e7dd0(program, scientist). The screen's unassign posts it at 0x1f98308 and its picker at 0x1cc039f. No country field: joint_research checks that the scientist is the posting country's. Not posted in the rig yet."
+      "evidence": "static, 1.20.2.1 (#1328): factory 0x1c3f9d0 allocates 0x38, vtable 0x2acf878; validity 0x1c42cf0 (the two handles only); Execute 0x1c40530 calls 0x14e7dd0(program, scientist). The screen's unassign posts it at 0x1f98308 and its picker at 0x1cc039f. No country field: joint_research checks that the scientist is the posting country's. FAILED in the rig run of 2027-01-01 (PR3): the recalled scientist 12575 was still at facility 911 on 1942-08-24, after the 10 days (#1403)."
     },
     "CStopProjectCommand": {
       "mode": "factory",
@@ -1410,8 +1416,8 @@
       ],
       "needs": "class_tests",
       "effect": "cancels a running special project: DEFAULT_STOP_PROJECT_DAYS days until the facility is free",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75170 allocates 0x30; Execute calls 0x10712d0(project, 0), which does nothing for a completed project or one that waits for a reward (state 3) and else sets state 2 (stopping); 0x1070240 ends it and gives the points back only when no iteration was finished. The projects screen posts it at 0x1f7176b, the game's AI never does. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1292): factory 0x1f75170 allocates 0x30; Execute calls 0x10712d0(project, 0), which does nothing for a completed project or one that waits for a reward (state 3) and else sets state 2 (stopping); 0x1070240 ends it and gives the points back only when no iteration was finished. The projects screen posts it at 0x1f7176b, the game's AI never does. (projects): rig run 2027-01-01 (PR3, hoi4.exe 1.20.2.1, tree 05a2a78a, 1942-07-19 to 08-30): the project in facility 3957 was cancelled and the facility was free from 1942-08-08."
     },
     "CDismantleFacilityCommand": {
       "mode": "factory",
@@ -1437,8 +1443,8 @@
       ],
       "needs": "class_tests",
       "effect": "starts dismantling a special project facility (DISMANTLE_FACILITY_DAYS)",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74f80 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0 asks for a valid program handle only, so projectcmd checks whose it is and that it is idle; Execute 0x1f75300 calls 0x14e66a0(program, flag). The projects screen posts it at 0x1f91f5e. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c): USA ordered facility 7315 dismantled; S7 (1942-08-15) shows its count of 100 days running at 1. The end of the 100 days was not waited for."
     },
     "CAbortDismantleFacilityCommand": {
       "mode": "factory",
@@ -1464,8 +1470,8 @@
       ],
       "needs": "class_tests",
       "effect": "stops the dismantling of a special project facility",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1295): factory 0x1f74eb0 allocates 0x30 and nulls the handle at +0x28; validity 0x1f758c0, shared with CDismantleFacilityCommand; Execute 0x1f75230 calls 0x14e6300(program). The projects screen posts it at 0x1f91ed8. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c): the same order with abort; S8 (1942-08-16) shows the count of facility 7315 stopped."
     },
     "CIncomingDiplomaticActionActingCommand": {
       "mode": "factory",
@@ -1511,8 +1517,8 @@
       ],
       "needs": "class_tests",
       "effect": "answers one diplomatic request that has arrived, as the popup's accept and decline do",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1294): factory 0x11df530 allocates 0x40; check 0x11f7910 asks for a country, a request that exists and an answer of 1 or 2; Execute 0x11e7a90 passes the request, the answer and the byte to 0x15b7470 for the country at +0x28. The popup builds it at 0x1b43a21 (the recipient from the request's action +0x1c, last byte 0); the game's AI at 0x1387f8b, where r14d is 1 on the way that logs 'Declining: ' (0x1387d92) and 2 on those that log 'IsAutoAccept: ' and 'WillAIAccept: '. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1294): factory 0x11df530 allocates 0x40; check 0x11f7910 asks for a country, a request that exists and an answer of 1 or 2; Execute 0x11e7a90 passes the request, the answer and the byte to 0x15b7470 for the country at +0x28. The popup builds it at 0x1b43a21 (the recipient from the request's action +0x1c, last byte 0); the game's AI at 0x1387f8b, where r14d is 1 on the way that logs 'Declining: ' (0x1387d92) and 2 on those that log 'IsAutoAccept: ' and 'WillAIAccept: '. (requests by id): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): GER refused ITA's request for the spy master seat by its id (65386: waiting in B0, gone in B1, the seat still GER's); SWE's LLM itself accepted HAI's docking rights (67072: in force in TR2); ITA accepted POR's offer of air bases, posted by the rig (67073: waiting in TR3, in force in R11), and HAI's military access and pact (67349, 67582: in force in R6); SWE's LLM also accepted USA's offer of air bases, posted by the rig (67351: in force in R5); ITA's yes ahead to HAI's air base request and its no ahead to HAI's docking request were carried out the same way (TR2, B1)."
     },
     "CStartProjectCommand": {
       "mode": "factory",
@@ -1549,8 +1555,8 @@
       ],
       "needs": "class_tests",
       "effect": "starts a special project in a facility, as the projects screen's start button does",
-      "status": "static",
-      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. Not posted in the rig yet."
+      "status": "confirmed",
+      "evidence": "static, 1.20.2.1 (#1020): factory 0x1f75110 allocates 0x38 and nulls the handles at +0x28 and +0x30; deserializer (vtable +0xb8, 0x1f76370): token 0x4008 -> +0x28, token 0x2726 -> +0x30, both handles; validity (vtable +0x48, 0x1f75ca0): '#~ invalid program', '#~ invalid project', '#~ program already has another ongoing project' (program +0x54 set and its project +0x50 not this one), then 0x1c92ad0(program, project, tooltip), the game's can-start test (SPECIAL_PROJECT_UNABLE_TO_START, SPECIAL_PROJECT_BREAKTHROUGH_COST_ENOUGH / NOT_ENOUGH); Execute (vtable +0x50, 0x1f75560) calls 0x10710c0(project, program). No country field: projectcmd checks from the save that both are the posting country's. (projects): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): USA ordered sp_naval_fleet_submarine in facility 3957 while another project was still being cancelled there; the facility was free in R4 (08-08), and S4 (08-13) shows the project started there, gaining points."
     },
     "CIntelligenceAgencyCreationCommand": {
       "mode": "factory",
@@ -2354,8 +2360,8 @@
         }
       ],
       "effect": "as read from the executable, not posted: puts a technology in one of a country's research slots, as a click in the research screen does",
-      "status": "static",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0)."
+      "status": "confirmed",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1089). Vtable 0x2a1df68, factory 0x11e06a0 (operator_new(0x40)), constructor 0x11d7ee0. The six fields are named by the command's own Read (0x1200f00) and Write (0x1204970): country 0x289a, technology 0x285f, research_slot 0x2f71, use_experience 0x3c0a, limited_use_bonus 0x33e3, skip_research_view_auto_open 0x456f. Read finds the technology with 0xb22720(0x33bf40(), std::string const&): it copies the text, looks it up and adds nothing; an unknown name gives the database's null technology (its byte at +0x40 is 0), and Execute with that one EMPTIES the slot, so the DLL refuses it. Validity (0x11fa450): 0 <= slot < the country's slots (+0xac), a country, the game's own can-research test 0xf5ac40(country technology, technology, 0), and with use_experience the experience to pay. A busy slot is allowed: the research screen changes a slot that way (its question 'Are you sure you want to research NEW instead of OLD' is the window's). Execute (0x11ed750): 0xf65490(slot, technology status, 1, limited_use_bonus). The game's AI (its research minister 0x13a59a0, called from 0x13a6990) skips every slot with something in it ([slot+0x18] != 0 at 0x13a5bac) and only fills empty ones, by the same command (0x2c34d0 -> 0x2b6be0). (research): rig run of 2026-12-30 (hoi4.exe 1.20.2.1, tree e5cc3b70, ORDERS_1942 from 1942-07-21, HAI in the person's seat, ITA and SWE run by the harness, saves S0 to S6): ITA's slot 3 was changed from mechanised_infantry to excavation3; S2, S3 and S6 show it there at 22.2, 49.6 and 56.4 points. uranium_tipped_bullets for slot 4 was refused by the game's own check, and the slot kept armored_car2."
     },
     "CStratAirSetMissionCommand": {
       "class": "CStratAirSetMissionCommand",
@@ -2449,10 +2455,10 @@
         }
       ],
       "effect": "assigns the listed air wings to a strategic region, keeping their mission, as dropping wings on a region does",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df3d0: air_wings (0x2fb5) handles at +0x28, strategic_region (0x2eee) +0x58, mission (0x2cba) handles at +0x40 (left empty: the AI passes none, 0xc4c5bd), is_ai (0x337b) +0x5c. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): region=8 was applied (region 0 -> 8), but the wing's mission went from 4 to 0, so it stays static until the order of SetMission and EnableMission a player's screen uses is read."
+      "evidence": "Write 0x19df3d0: air_wings (0x2fb5) handles at +0x28, strategic_region (0x2eee) +0x58, mission (0x2cba) handles at +0x40 (left empty: the AI passes none, 0xc4c5bd), is_ai (0x337b) +0x5c. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): region=8 was applied (region 0 -> 8), but the wing's mission went from 4 to 0, so it stays static until the order of SetMission and EnableMission a player's screen uses is read. P10R3 (#1235, save R10_S4c_1941): wing 16 region 0 at 1941.1.18.12 -> 274 at 1941.1.18.22; the route posts SetMission after it (#1058 P1b) and wing 16's mission 0 -> 1 (air superiority) at 1941.1.19.7, region still 274."
     },
     "CStratAirTransferCommand": {
       "class": "CStratAirTransferCommand",
@@ -2556,10 +2562,10 @@
       ],
       "appends": [],
       "effect": "cancels an air wing's transfer to another base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df2c0: air_wings (0x2fb5) handle +0x28, is_ai (0x337b) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19df2c0: air_wings (0x2fb5) handle +0x28, is_ai (0x337b) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): wing 6 transferring to base 199 (state 171) at 1941.1.18.4 -> at base 378, no transfer at 1941.1.18.12 after the cancel: one observation. P10R4 (#1235, save R10_S4c_1941): the second observation. Wing 6, sent by the game's AI to base 229 (state 840) after the first cancel, transferring_to 840 transfer_cancelled=no at 1941.2.6.1 -> transfer_cancelled=yes at 1941.2.6.7, and at base 378 with no transfer at 1941.2.8.11 (END). The first P10R4 cancel (posted at 1941.2.4.9 after a rebase to base 199) has no save between it and the AI's own transfer, so it is not counted."
     },
     "CStratAirDayNightCommand": {
       "class": "CStratAirDayNightCommand",
@@ -2596,7 +2602,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df380: air_wings (0x2fb5) handle +0x28, day (0x7c) +0x30. Ctor 0x19d4a90: the wing object's handle at +0x18 -> +0x28, r8d -> +0x30. The UI posts one per selected wing (0x165cfb0). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): period=0 read back as period 2 -> 0 in the next save."
+      "evidence": "Write 0x19df380: air_wings (0x2fb5) handle +0x28, day (0x7c) +0x30. Ctor 0x19d4a90: the wing object's handle at +0x18 -> +0x28, r8d -> +0x30. The UI posts one per selected wing (0x165cfb0). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): period=0 read back as period 2 -> 0 in the next save. P10R4 (#1235, save R10_S4c_1941): wing 444 period 2 at 1941.2.6.7 -> 0 (day) at 1941.2.8.11 (END)."
     },
     "CStratAirChangeAggressivnessCommand": {
       "class": "CStratAirChangeAggressivnessCommand",
@@ -2633,7 +2639,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df310: air_wings (0x2fb5) handle +0x28, aggressiveness (0x2e92) +0x30. The UI posts one per selected wing (0x165ce20). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): level=0 then 2 read back as aggressiveness 2."
+      "evidence": "Write 0x19df310: air_wings (0x2fb5) handle +0x28, aggressiveness (0x2e92) +0x30. The UI posts one per selected wing (0x165ce20). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): level=0 then 2 read back as aggressiveness 2. P10R4 (#1235, save R10_S4c_1941): wing 444 no aggressiveness key at 1941.2.6.7 -> aggressiveness=2 (low) at 1941.2.8.11 (END)."
     },
     "CStratAirSplitCommand": {
       "class": "CStratAirSplitCommand",
@@ -2667,10 +2673,10 @@
       ],
       "appends": [],
       "effect": "splits planes off an air wing into a new wing at the same base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19df600: air_wings (0x2fb5) handle +0x28, split_amount (0x2f8e) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19df600: air_wings (0x2fb5) handle +0x28, split_amount (0x2f8e) +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235, save R10_S4c_1941): wing 3 100 planes at base 378 at 1941.1.17.5 -> wing 3 50 and a new wing 469 50 at base 378 at 1941.1.17.15. The game's AI merged them back by 1941.1.18.4 (#1426: the hold for split wings is built, not yet proven live). P10R4 (#1235, save R10_S4c_1941): wing 3 100 -> 50 and a new wing 470 of 50 between 1941.2.3.24 and 1941.2.4.6, read only by the rig's step file: that save was not kept, and the kept save at 1941.2.6.1 shows wing 3 at 100 and no wing 470 (merged back again; the hold for split wings, #1426, was not in this tree)."
     },
     "CDeleteAirWingCommand": {
       "class": "CDeleteAirWingCommand",
@@ -2702,10 +2708,10 @@
         }
       ],
       "effect": "disbands the listed air wings; their planes go back to the stockpile",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "air",
-      "evidence": "Write 0x19debc0: air_wing (0x3369) handles at +0x28, country (0x289a) from +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x19debc0: air_wing (0x3369) handles at +0x28, country (0x289a) from +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Never run live. P10R4 (#1235, save R10_S4c_1941): wing 36 (9 Bf 109 E, base 225) at 1941.2.6.7 -> gone at 1941.2.8.11 (END), and GER's stockpile shows Bf 109 E (equipment 5303) none at 1941.2.6.7 -> 9 at 1941.2.8.11: the planes went back to the pool."
     },
     "CNavalMissionSetTypeCommand": {
       "class": "CNavalMissionSetTypeCommand",
@@ -2771,12 +2777,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         },
         {
           "name": "region",
@@ -2787,10 +2794,10 @@
       ],
       "appends": [],
       "effect": "adds a sea region to a task force's mission area",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found."
+      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found. P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, the fleet's id): fleet 912 [206] at 1941.1.18.18 -> [206, 207] at 1941.1.18.24; fleet 5950 { 206 } at 1941.1.20.4 -> { 174 206 } at 1941.1.21.1."
     },
     "CNavalMissionRemoveRegionCommand": {
       "class": "CNavalMissionRemoveRegionCommand",
@@ -2808,12 +2815,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2826,10 +2834,10 @@
         }
       ],
       "effect": "removes sea regions from a task force's mission area",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, the fleet's id): fleet 912 [206, 207] at 1941.1.18.24 -> [207] at 1941.1.19.4."
     },
     "CNavalMissionSetRegionsCommand": {
       "class": "CNavalMissionSetRegionsCommand",
@@ -2847,12 +2855,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2865,10 +2874,10 @@
         }
       ],
       "effect": "replaces a task force's mission area with the listed sea regions",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since. P10R4 (#1235, save R10_S4c_1941, GER run by the game's AI, the fleet's id): fleet 912 (task force 585) strategic_region [] at 1941.1.18.11 -> [206] at 1941.1.18.18; fleet 5950 (task force 590) set to [206], shown { 206 } at 1941.1.20.4 (the step read the task force's accessible_regions and failed; fixed in 051d4670)."
     },
     "CSetNavyEngagementCommand": {
       "class": "CSetNavyEngagementCommand",
@@ -2903,7 +2912,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x140d0f0: navy (0x289e) handles at +0x28, navy_engagement_rule (0x342e) +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): rule 1 -> 0 read back."
+      "evidence": "Write 0x140d0f0: navy (0x289e) handles at +0x28, navy_engagement_rule (0x342e) +0x40. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): rule 1 -> 0 read back. P10R4 (#1235, save R10_S4c_1941): task force 585 navy_engagement_rule 0 at 1941.2.6.7 -> 1 at 1941.2.8.11 (END)."
     },
     "CNavyRepairModeCommand": {
       "class": "CNavyRepairModeCommand",
@@ -2962,7 +2971,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fbc80: task_force (0x3b35) handles at +0x28, mode (0x30d8) +0x44 when +0x40, split_unit (0x2a9f) +0x49 when +0x48, cancel_repairs (0x3c98) +0x4a. Ctor 0x13e67f0 sets +0x40=1, +0x44=mode, +0x48/+0x49/+0x4a=0. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): repair mode 5 -> 0 read back."
+      "evidence": "Write 0x13fbc80: task_force (0x3b35) handles at +0x28, mode (0x30d8) +0x44 when +0x40, split_unit (0x2a9f) +0x49 when +0x48, cancel_repairs (0x3c98) +0x4a. Ctor 0x13e67f0 sets +0x40=1, +0x44=mode, +0x48/+0x49/+0x4a=0. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) Confirmed in the rig on 2026-12-27 (P1b, save R10_S4c_1941, GER run by the game's AI; wing 16, task force 599): repair mode 5 -> 0 read back. P10R4 (#1235, save R10_S4c_1941): task force 585 repair_mode 5 at 1941.2.6.7 -> 3 at 1941.2.8.11 (END)."
     },
     "CSetFleetHomeBaseCommand": {
       "class": "CSetFleetHomeBaseCommand",
@@ -3004,10 +3013,10 @@
       ],
       "appends": [],
       "effect": "sets a fleet's home naval base",
-      "status": "static",
+      "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fc220: fleet (0x3b34) handle +0x28, naval_base (0x31f6) +0x30, move (0x14d) +0x34. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fc220: fleet (0x3b34) handle +0x28, naval_base (0x31f6) +0x30, move (0x14d) +0x34. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235, save R10_S4c_1941): fleet 912 (task forces 585, 599) home_base 241 at 1941.1.14.15 -> 6389 at 1941.1.14.21, still 6389 at 1941.1.19.7. P10R4 (#1235, save R10_S4c_1941): fleet 912 home_base 241 at 1941.1.11.9 (START) -> 6389 at 1941.2.6.1, 1941.2.6.7 and 1941.2.8.11 (END)."
     },
     "CNavalMissionMoveCommand": {
       "class": "CNavalMissionMoveCommand",
@@ -3049,7 +3058,7 @@
       "status": "static",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058)"
+      "evidence": "Write 0x13fb5b0: navy (0x289e) handles at +0x28, province (0x2840) +0x44, safe (0x2c84) +0x40. Ctor 0x13e44d0: stack byte -> +0x40, r9d -> +0x44. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10R3 (#1235): refused by the task force's own reach check (\"none of the navies were able to move to the target\"), after the fleet's home had been moved. P10R4 (#1235, save R10_S4c_1941): posted at 1941.2.3.4 for task force 585 to province 2382; no save between 1941.2.3.4 and 1941.2.6.1 was kept, and the task force was patrolling the same regions (at 2431 at 1941.2.3.11, 2382 at 1941.2.6.1 with path [2431]), so the move is not told apart from the patrol. Stays static."
     },
     "CMergeNaviesCommand": {
       "class": "CMergeNaviesCommand",
@@ -3526,6 +3535,62 @@
       "effect": "as read from the executable, not posted: makes, changes or ends an import of one resource from one country, as the trade screen's button does",
       "status": "static",
       "evidence": "Read from hoi4.exe 1.20.2.1, not posted (#1244). Vtable 0x2a6c508, factory 0x16e26f0, constructor with arguments 0x16e2000 (object, &buyer, &seller, resource, amount). Validity 0x16e2d40 asks only that both countries exist and the resource is real: every other check of the trade screen (0x1d532f0: war, embargo either way, route, exports, influence, Automatic Importing; 0x1d4eb60: free civilian factories) is the window's, so the harness makes them before it posts. Execute 0x16e29f0 calls 0xd19050(exporter, importer, resource, amount): a running deal with 0 is removed, a running deal with another amount is changed and keeps its date, no deal is made new. The game's AI reviews every running import of a country no human plays (0x139ab50, from the interior minister's 0x139e690) and posts this command to cut or end one."
+    },
+    "CDeployAirWingCommand": {
+      "class": "CDeployAirWingCommand",
+      "mode": "factory",
+      "factory_rva": "0x11df0f0",
+      "ctor_rva": "0x11d46e0",
+      "size": 168,
+      "posted_by": [
+        "ai",
+        "session"
+      ],
+      "args": [],
+      "fields": [
+        {
+          "name": "country",
+          "offset": "0x28",
+          "width": 4,
+          "note": "the owner's tag index (Write 0x289a country; Read turns the tag into the index)"
+        },
+        {
+          "name": "base_type",
+          "offset": "0x30",
+          "width": 4,
+          "default": 65,
+          "note": "the base's handle type: 65 for every air base, rocket site and gun emplacement in the saves read (strategic_air id={ id type })"
+        },
+        {
+          "name": "base_id",
+          "offset": "0x34",
+          "width": 4,
+          "note": "the base (Write 0x2fd9 transferring_to): an air base for planes, a rocket_site for missiles"
+        }
+      ],
+      "appends": [],
+      "objects": [
+        {
+          "name": "sub_unit",
+          "offset": "0xa4",
+          "kind": "symbol",
+          "symbol_rva": "0x246f60",
+          "note": "the unit type's symbol (Write 0x29d2 sub_unit writes [[+0x80]+8]; Read keeps it at +0xa4)"
+        }
+      ],
+      "resolve_slot": {
+        "slot": 8,
+        "rva": "0x11f1370",
+        "sig": "40534883ec20488bd94883c128e80ea6",
+        "pointer_offset": "0x80",
+        "symbol_offset": "0xa4",
+        "note": "slot 8 fills +0x80 from +0xa4: the country (+0x28, 0xc0b990), its list at +0xf70 by symbol (0xd786c0), else the global unit table (0xb1ad00 on 0x33ede58), whose first entry answers an unknown name; the DLL refuses unless the symbol at [+0x80]+8 is the one asked for"
+      },
+      "effect": "deploys one wing of the unit type from the country's stock onto the base: land_air_wing_size of it (1 for nuclear_missile); the game takes AIR_DEPLOYMENT_DAYS = 2",
+      "status": "static",
+      "needs": "class_tests",
+      "domain": "air",
+      "evidence": "Read from hoi4.exe 1.20.2.1 (#1447), not posted. vtable 0x2a1e1c0, Write 0x12031e0, Read 0x11fe220, check (slot 9) 0x11f5a90, execute 0x11e6960, slot 8 0x11f1370. Write tokens: country 0x289a (+0x28), transferring_to 0x2fd9 (handle +0x30), air_wings 0x2fb5 (+0x88, if set), target 0x6b (+0x90, if set), equipment 0x2f4e (+0x38, if the byte at +0x78 is set), sub_unit 0x29d2 ([[+0x80]+8], if +0x80 is set), ace 0x31e2 (+0x98, if set), reinforcement_setting 0x4bd7 (byte +0xa0), government_in_exile_tag 0x3aba (+0x2c, if above 0). The factory (0xa8 bytes) leaves +0x78 0, +0x80 null, +0x88/+0x90/+0x98 the null handle and +0xa0 1. The screen's constructor 0x11d4510 sets an equipment id (a struct with heap containers) and +0x78; the second constructor 0x11d46e0 sets no equipment and the sub-unit pointer at +0x80, the way this layout builds it. The generic post (0x2b6aa0) calls only the check (slot 9) and the sink, so +0x80 is filled by calling slot 8 (FLAG_RESOLVE). No amount field: one wing of the unit's land_air_wing_size."
     }
   },
   "ai_modules": {
@@ -3605,9 +3670,9 @@
       "target_sig": "48895c2418555657",
       "tag_offset": "0x0",
       "caller": "0x1c32340, the projects part of a country's AI (from 0x139ec24)",
-      "status": "static",
+      "status": "confirmed",
       "effect": "holds the scientist work of one country's AI: it no longer recruits scientists, nor takes them out of or puts them in facilities",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1c3234d is `call 0x1c3cae0` with rcx = the country's project AI, whose first field is the country's tag index. 0x1c3cae0 removes a lead that lacks the facility's skill, attaches the best free scientist to a facility with none (CAttachScientistCommand built at 0x1c3cc48) and recruits. Its commands go through the session post 0x22ce230, so the AI filter of #1275 does not see them."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1c3234d is `call 0x1c3cae0` with rcx = the country's project AI, whose first field is the country's tag index. 0x1c3cae0 removes a lead that lacks the facility's skill, attaches the best free scientist to a facility with none (CAttachScientistCommand built at 0x1c3cc48) and recruits. Its commands go through the session post 0x22ce230, so the AI filter of #1275 does not see them. (projects): rig run 2027-01-01 (PR3): facility 7315, whose lead scientist the LLM had removed, stood without a lead for the 3 game days until the LLM assigned 5155, which then stayed."
     },
     "project_start": {
       "site_rva": "0x1f73acc",
@@ -3615,9 +3680,9 @@
       "target_sig": "48895c2408555657",
       "tag_offset": "0x0",
       "caller": "0x1f73a50, the AI's walk over a country's facilities",
-      "status": "static",
+      "status": "confirmed",
       "effect": "holds the start of special projects by one country's AI; the walk goes on, so prototype rewards are still picked (0x1f73abf)",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1293). 0x1f73acc is `call 0x1f73ca0` with rcx = the country's project AI (tag index in its first field) and rdx = the facility's program; it returns whether it started a project, and on 0 the walk goes to the next facility. The reward pick is the call before it, at 0x1f73abf, and is not touched. (projects): rig run 2027-01-01 (PR3B): facility 3957 stood free from 08-08 (R4) to 08-12 (R8a) and the AI started nothing there before the start that USA had ordered."
     }
   },
   "queries": {
@@ -3688,9 +3753,9 @@
       "action_to": "0x1c",
       "action_kind": "0x8",
       "action_answer": "0x68",
-      "status": "static",
+      "status": "confirmed",
       "effect": "the game's AI does not answer a person's requests to a country the LLM plays until the LLM has, or lets the request go",
-      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1294). CAIForeignMinister's hourly update (0x13884b0 -> 0x1387a20) walks the country's requests, takes those that need an answer (action slot +0xd0) and have none (action +0x68 is 0), builds the acting command and posts it through 0x2b6be0 at 0x1387f97; the result is not used, so a request whose answer is refused is walked again the next hour. The request keeps its action at +0x18 (0x1b43a50); the action its kind at +8, the sender's tag index at +0x14 and the recipient's at +0x1c (the popup reads it there, 0x1b43a1a)."
+      "evidence": "Read from hoi4.exe 1.20.2.1, not run (#1294). CAIForeignMinister's hourly update (0x13884b0 -> 0x1387a20) walks the country's requests, takes those that need an answer (action slot +0xd0) and have none (action +0x68 is 0), builds the acting command and posts it through 0x2b6be0 at 0x1387f97; the result is not used, so a request whose answer is refused is walked again the next hour. The request keeps its action at +0x18 (0x1b43a50); the action its kind at +8, the sender's tag index at +0x14 and the recipient's at +0x1c (the popup reads it there, 0x1b43a1a). (requests by id): rig run 2027-01-01 (PR3B, hoi4.exe 1.20.2.1, tree 73d6a17c, from 1942-08-02): with the list in force the requests to ITA, SWE and GER waited for their answer and the game's AI gave none (65386 in B0, 67073 from 1942-08-03 to 08-06, 67349 in R7)."
     },
     "status": "static",
     "post_site_rva": "0x2b6cd1",

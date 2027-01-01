@@ -72,15 +72,6 @@ def test_1332_progress_is_the_part_below_a_whole_bomb():
     assert row["production_progress"] == "284.5 of 1000 toward the next bomb (28%)"
 
 
-def test_1332_thermonuclear_stays_unconfirmed_but_its_inferred_value_is_shown():
-    scan = S.SaveScan(_save("0", "0", thermo="2004.5"))
-    assert raid_plan.bomb_counts(scan, "USA")["thermonuclear_bomb"] is None
-    row = projects_raids.nukes(scan, None, "USA")["bombs"]["thermonuclear_bomb"]
-    assert row["inferred_bombs"] == 2
-    assert "never observed" in row["inferred_note"]
-    assert "never held a bomb" in row["bombs"]
-
-
 def test_1332_the_view_says_a_cancel_returns_the_bomb():
     view = projects_raids.nukes(S.SaveScan(_save("1284.5382", "1", [(549, "ASSEMBLING", 1)])),
                                 None, "USA")
@@ -117,14 +108,6 @@ def test_1332_a_stock_the_harness_cannot_read_is_a_refusal():
     why = raid_plan.bomb_short(None, 1, "nuclear_bomb")
     assert why.startswith("it drops a nuclear bomb and the harness cannot read your stock")
     assert "refuses rather than guess" in why
-
-
-def test_1332_only_the_rig_flag_counts_thermonuclear_bombs(monkeypatch):
-    text = _save("0", "0", thermo="1004.2")
-    monkeypatch.delenv(raid_plan.INFERRED_THERMO_ENV, raising=False)
-    assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] is None
-    monkeypatch.setenv(raid_plan.INFERRED_THERMO_ENV, "1")
-    assert raid_plan.bomb_counts(S.SaveScan(text), "USA")["thermonuclear_bomb"] == 1
 
 
 # NB2 (livechecks/NB2, USA): C1 549 cancelled, its bomb back; C2 raid 550 planned with NO nukes

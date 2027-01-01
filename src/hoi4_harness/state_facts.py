@@ -113,10 +113,15 @@ def describe(fact: dict | None, index=None) -> dict:
         extra = int(fact.get("extra_shared_slots") or 0)
         if base is not None:
             used = sum(n for b, n in (fact.get("buildings") or {}).items() if b in shared)
+            from .industry_files import max_shared_slots
+
+            cap = max_shared_slots(index)         # #1438: the game's MAX_SHARED_SLOTS
+            total = min(base + extra, cap)
             out["building_slots"] = {
-                "base": base + extra, "used": used, "free_at_base": max(base + extra - used, 0),
+                "base": total, "used": used, "free_at_base": max(total - used, 0),
                 "note": (f"{base} from the category" + (f" + {extra} added by script" if extra else "")
-                         + "; technology and laws can add more, which the save does not keep per state")}
+                         + "; technology and laws can add more, which the save does not keep per state"
+                         + f"; never more than {cap} (MAX_SHARED_SLOTS)")}
     if "demilitarized" in fact:
         out["demilitarized_zone"] = fact["demilitarized"] == "yes"
     return {"land": out} if out else {}

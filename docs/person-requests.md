@@ -8,8 +8,10 @@ print them ("has strategic reasons to accept", #1042).
 
 **Status.** The fallback route's refusal and counter-offer were seen live on 12-30 (docking rights,
 one refusal, one counter-offer; the request was posted by the rig). The main route below, the hold and the
-popup's command (#1294), is read from hoi4.exe 1.20.2.1 and tested offline: nothing of it has been posted
-into a game. Both post only with `diplomacy=command`, the command DLL and `unproven=diplomacy`. Without
+popup's command (#1294), was seen live on 2027-01-01: GER refused ITA's request for the spy master seat by
+its id, SWE's LLM accepted a person's request for docking rights by its id, and ITA accepted an offer of
+air bases, each read back from a save (the person's and POR's requests were posted by the rig). Both need
+`diplomacy=command` and the command DLL. Without
 them the chat is told not to promise anything about a person's request.
 
 ## Requests the LLM's country sends
@@ -143,7 +145,7 @@ timeline. If the person later plays that save without the harness, a no that sto
 
 `scripts/requestprobe.py` posts each step and prints what the save shows; no click is needed.
 
-1. SOV on the LLM side with `diplomacy=command,unproven=diplomacy`; the seat (the person) a country
+1. SOV on the LLM side with `diplomacy=command`; the seat (the person) a country
    with a border to it. Post `answer_request` accept `docking_rights`: the seat's incoming list holds
    `offer_docking_rights` from SOV. The same for `air_base_access` and `military_access`.
 2. Post refuse `military_access`, then have the seat send that request. Pass: refused at once, and

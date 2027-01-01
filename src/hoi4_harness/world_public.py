@@ -1884,12 +1884,33 @@ class WorldWatch:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
+        self._let_go(mark, data)
         lap("listeners")
         # before last_pass: whoever sees the new pass finds its parts, and the turn it was read in
         self.pass_turn = self._turn_now
         self.last_parts = {name: round(seconds, 2) for name, seconds in took.items()}
         self.last_pass = (str(world.date or "?"), time.time() - began)
         return True
+
+    def _let_go(self, mark: tuple, data) -> None:
+        """After the listeners of a pass (#1418). The world tree has built from this save and
+        compared it with the one before, which nothing reads again. What the process still
+        holds of that one goes now, not a save later: the facts the readers kept of it for the
+        comparison, the index of its bytes, and what is kept under its texts."""
+        try:
+            from . import hooks
+            from .adapters import savegame as sg
+            from .adapters import saveindex
+
+            hooks.settle(mark)
+            saveindex.settle(data)
+            with self._lock:
+                decoded = self._decoded
+            newest = sg.held_text()      # the own reader's text: it may be a save ahead
+            hooks.settle_texts(decoded[1] if decoded is not None else None,
+                               newest[1] if newest is not None else None)
+        except Exception:  # noqa: BLE001 - nothing of the pass depends on it
+            pass
 
     def _drop_if_foreign(self, date: str | None) -> bool:
         """Forget the save read before when it no longer fits this campaign (world.fits): read

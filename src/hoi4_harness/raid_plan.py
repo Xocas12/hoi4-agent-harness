@@ -215,24 +215,29 @@ NUKE_KINDS = ("nuclear_bomb", "thermonuclear_bomb")
 #: #1265: the defines' NUCLEAR_BOMB_PRODUCTION_SCALE / THERMONUCLEAR_BOMB_PRODUCTION_SCALE in
 #: vanilla 1.20 (a mod can change them: progress_scales reads the install's defines)
 BOMB_SCALE = {"nuclear_bomb": 2555.0, "thermonuclear_bomb": 2555.0}
-NO_CONFIRMED_COUNT = ("no confirmed count: the save's second nukes block (thermonuclear) has "
-                      "never held a bomb in any save read, so its count is inferred, not "
-                      "observed, and the game's raid command does not check the stock itself")
+NO_CONFIRMED_COUNT = ("no confirmed count: the save has no nukes block of this kind for your "
+                      "country, and the game's raid command does not check the stock itself")
 #: #1332: the save's nukes amount per bomb. ``amount`` is 1000 x bombs + progress toward the next
 #: one: cancelling USA raid 545 raised it by exactly 1000.00000 (270.44819 -> 1270.44819, same
 #: date) and planning raid 549 took exactly 1000.00000 (1284.53820 + 4 daily ticks of 4.69667 -
-#: 1000 = 303.32488). Observed for the first (fission) block only.
+#: 1000 = 303.32488). #1448: the second (thermonuclear) block too: planning USA's thermonuclear
+#: raid 555 in EDIT-B2 took it from 1013.70 (B2_B) to 30.14 (B2_C), the fission block untouched,
+#: and the raid hit (state 790, fallout_thermonuclear).
 BOMB_UNIT = 1000.0
-#: #1332: rig-only. Set to 1 to count thermonuclear bombs as floor(second amount / 1000), for the
-#: edited-save check that is to prove that block (RIG_QUEUE.md). Never set in a player's game.
-#: If that check passes, the PR that lifts the thermonuclear refusal deletes this switch too, so
-#: no release carries it.
-INFERRED_THERMO_ENV = "HOI4_RIG_INFERRED_THERMO"
 #: #1402: rig-only. Set to 1 to let plan_raid offer a nuclear strike from a rocket site (RIG_QUEUE
 #: E5), which has not been seen in a running game. Never set in a player's game. The PR that
 #: lifts that refusal after the check deletes this switch too.
 MISSILE_STRIKE_ENV = "HOI4_RIG_MISSILE_STRIKE"
 log = logging.getLogger(__name__)
+
+
+def cp_as_of(w: World) -> str:
+    """#1424: where a command-power number comes from: the last save, which may be weeks old, while
+    the game adds command power every day (the brief's top line has today's)."""
+    if not w.date:
+        return ""
+    return (f" (in the save of {w.date}; it grows every day, so you may have more now: the "
+            "brief's top line has today's)")
 
 
 def _strike_kind(raid_type: str) -> str:
@@ -306,7 +311,7 @@ def bomb_claims(scan, me: str) -> dict[str, dict[str, list[int]]]:
 
 def save_bombs(scan, me: str) -> dict[str, int]:
     """#1332: floor(amount / BOMB_UNIT) per kind, as the save writes it (before the bombs on raids
-    are taken off). The thermonuclear value is inferred from the shared layout, never observed."""
+    are taken off). Both blocks were seen live (#1332 fission, #1448 thermonuclear)."""
     block = scan.country(me, "nukes") or {}
     stocks = [e for e in S.items(block) if isinstance(e, dict)]
     return {kind: int(float(S.num(e.get("amount"))) // BOMB_UNIT)
@@ -334,9 +339,9 @@ def _counts(scan, me: str) -> dict[str, int | None]:
     since the last daily tick is still in the amount and is taken off (bombs_on_live_raids,
     pending_only). With no nukes block and no llmb_nukes the count is None: the game does not check
     the stock, so a count the harness cannot read is a refusal, never a guess. The thermonuclear
-    count stays None: its block has never held a bomb in a save read, and the game's raid create
-    command does not check the stock (CCreateRaidCommand validity 0x1bceb30, 1.20.2.1), so
-    nothing would stop a strike planned on a wrong count."""
+    count is floor(second amount / 1000) less its pending bombs (#1448, seen live in EDIT-B2); with
+    no second block it is None, because the game's raid create command does not check the stock
+    (CCreateRaidCommand validity 0x1bceb30, 1.20.2.1)."""
     counted = save_bombs(scan, me)
     fission = counted.get("nuclear_bomb")
     variables = scan.country(me, "variables") or {}
@@ -355,8 +360,8 @@ def _counts(scan, me: str) -> dict[str, int | None]:
     if fission is not None:
         fission = max(0, fission - pending["nuclear_bomb"])
     thermo = None
-    if os.environ.get(INFERRED_THERMO_ENV) == "1" and "thermonuclear_bomb" in counted:
-        # rig-only: the edited-save check that is to prove this block (RIG_QUEUE, #1332)
+    if "thermonuclear_bomb" in counted:
+        # #1448: seen live (EDIT-B2): the same 1000 a bomb, taken at the plan
         thermo = max(0, counted["thermonuclear_bomb"] - pending["thermonuclear_bomb"])
     return {"nuclear_bomb": fission, "thermonuclear_bomb": thermo}
 
@@ -877,15 +882,20 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
         raise Refused(f"{rtype} is another country's raid type")
     cost = float(d["command_power"]) if _isnum(d.get("command_power")) else 0.0
     if cost and w.command_power + 1e-6 < cost:
-        raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
+        raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}"
+                      + cp_as_of(w))
     rig_missile = (os.environ.get(MISSILE_STRIKE_ENV) == "1"
                    and "rocket_site" in (d.get("starts") or ()))
     if d.get("nukes") and "air_base" not in (d.get("starts") or ()) and not rig_missile:
-        # #1332: only the bomber's strike from an air base has been seen live (NB2, raid 550);
-        # a missile from a rocket site or a submarine has not (RIG_QUEUE E5), so it stays off
+        # #1332: only the bomber's strikes from an air base have been seen live (NB2 raid 550,
+        # fission; EDIT-B2 raid 555, thermonuclear, #1448); a missile from a rocket site or a
+        # submarine has not (RIG_QUEUE E5), so it stays off
+        why = (" No order of yours deploys a missile onto a rocket site yet, and the game's AI "
+               "did not deploy one in a month of testing (#1447)."
+               if "rocket_site" in (d.get("starts") or ()) else "")
         raise Refused(f"{rtype} is not offered yet: a nuclear strike from "
                       f"{' or '.join(d.get('starts') or ['its source'])} has not been seen in a "
-                      "running game, only the bomber's from an air base")
+                      "running game, only the bomber's from an air base." + why)
     if d.get("nukes"):
         kind = _nuke_kind(d)
         short = bomb_short(w.nukes.get(kind), int(d["nukes"]), kind)
@@ -917,10 +927,17 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
 def launch_note(d: dict, victim: str, w: World) -> str:
     """#1120: what a plan cannot tell by itself. A player may prepare a raid without a war; the
     launch then needs one when the type's launchable asks for it."""
+    out = []
+    if d.get("nukes"):
+        # #1448: EDIT-B2 raid 555: the thermonuclear amount fell by 1000 between the plan and the
+        # next save, weeks before the launch (as the fission one did for raid 549, #1332)
+        kind = str(d.get("nuke_type") or "nuclear_bomb").replace("_", " ")
+        out.append(f"the {kind} leaves your stock when the raid is planned (at the next daily "
+                   "tick), not at the launch; cancelling the raid before it launches puts it back")
     if victim and "has_war_with" in str(d.get("launchable") or "") and victim not in w.enemies:
-        return (f"you are not at war with {victim}: preparing is allowed, but launching this raid "
-                f"needs a war with {victim} (the type's launchable: has_war_with)")
-    return ""
+        out.append(f"you are not at war with {victim}: preparing is allowed, but launching this "
+                   f"raid needs a war with {victim} (the type's launchable: has_war_with)")
+    return "; ".join(out)
 
 
 def _target_text(args: dict) -> str:

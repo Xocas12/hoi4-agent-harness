@@ -57,7 +57,7 @@ PERIODS = {"day": 0, "night": 1, "both": 2, "day_and_night": 2}
 AGGRESSION = {"no_retreat": 0, "high": 0, "normal": 1, "low": 2, "low_intensity": 2}
 
 WING_ACTIONS = ("mission", "region", "rebase", "cancel_rebase", "period", "aggressiveness",
-                "split", "disband", "release")
+                "split", "disband", "release", "deploy")
 FLEET_ACTIONS = ("mission", "add_region", "remove_region", "set_regions", "engagement", "repair",
                  "home_base", "move", "release")
 ORDERS = ("wing_order", "fleet_order")
@@ -73,6 +73,7 @@ ACTION_COMMANDS: dict[tuple[str, str], str] = {
     ("wing_order", "split"): "CStratAirSplitCommand",
     ("wing_order", "disband"): "CDeleteAirWingCommand",
     ("wing_order", "release"): "",
+    ("wing_order", "deploy"): "CDeployAirWingCommand",
     ("fleet_order", "mission"): "CNavalMissionSetTypeCommand",
     ("fleet_order", "add_region"): "CNavalMissionAddRegionCommand",
     ("fleet_order", "remove_region"): "CNavalMissionRemoveRegionCommand",
@@ -82,6 +83,33 @@ ACTION_COMMANDS: dict[tuple[str, str], str] = {
     ("fleet_order", "home_base"): "CSetFleetHomeBaseCommand",
     ("fleet_order", "move"): "CNavalMissionMoveCommand",
     ("fleet_order", "release"): "",
+}
+
+#: What the LLM can do instead while an action's command is withheld (not proven live in this
+#: game build): the reason it is told names the command, this names the alternative.
+_AIR = "tell the game's AI where the air force fights (set_region_order air_superiority)"
+_NAVY = "tell the game's AI where the navy fights (set_region_order, steer_navy)"
+INSTEAD: dict[tuple[str, str], str] = {
+    ("wing_order", "mission"): _AIR,
+    ("wing_order", "region"): f"give the wing a mission (wing_order mission) or {_AIR}",
+    ("wing_order", "rebase"): _AIR,
+    ("wing_order", "cancel_rebase"): "rebase the wing back to the base it left (wing_order rebase)",
+    ("wing_order", "period"): _AIR,
+    ("wing_order", "aggressiveness"): _AIR,
+    ("wing_order", "split"): "give the wing a mission as it is (wing_order mission)",
+    ("wing_order", "disband"): ("release the wing to the game's AI (wing_order release), "
+                                "or leave it without a mission"),
+    ("wing_order", "deploy"): ("leave the planes in stock for the game's AI to deploy (it did not "
+                               "deploy nuclear missiles in a month of testing, #1447)"),
+    ("fleet_order", "mission"): _NAVY,
+    ("fleet_order", "add_region"): _NAVY,
+    ("fleet_order", "remove_region"): _NAVY,
+    ("fleet_order", "set_regions"): _NAVY,
+    ("fleet_order", "engagement"): _NAVY,
+    ("fleet_order", "repair"): f"send the fleet home (fleet_order home_base) or {_NAVY}",
+    ("fleet_order", "home_base"): _NAVY,
+    ("fleet_order", "move"): ("give the task force a mission and sea regions (fleet_order mission, "
+                              f"set_regions) and the game moves it there, or {_NAVY}"),
 }
 
 #: In-game hours of one AI planning cycle: a standing order is posted again at most this often.
@@ -114,6 +142,8 @@ class Wing:
     region: int
     period: int
     allowed: int
+    #: the air base a transfer under way goes to (the save's transferring_to), else None (#1235)
+    transferring: int | None = None
 
 
 @dataclass
@@ -128,6 +158,12 @@ class TaskForce:
     home: int
     engagement: int | None
     repair: int | None
+    #: the provinces of a move under way, in order (the save's path), empty when it lies still
+    path: tuple[int, ...] = ()
+    #: the fleet's regions this task force cannot reach from the fleet's home base: the save's
+    #: accessible_regions_in_fleet says yes/no for each of the fleet's strategic_region in turn,
+    #: what the map shows a player as a region out of range (#1235 P10R4: fleet 5950, home 1130)
+    out_of_reach: tuple[int, ...] = ()
 
 
 @dataclass
@@ -138,6 +174,12 @@ class World:
     task_forces: dict[int, TaskForce] = field(default_factory=dict)
     fleets: dict[int, str] = field(default_factory=dict)
     hour: int | None = None
+    #: province -> naval base level; state -> (owner, controller); province -> its controller
+    #: where it differs; me and my faction (#1235: a home base must be a port you may use)
+    naval_bases: dict[int, int] = field(default_factory=dict)
+    states: dict[int, tuple[str, str]] = field(default_factory=dict)
+    prov_ctl: dict[int, str] = field(default_factory=dict)
+    friends: set[str] = field(default_factory=set)
 
 
 def _hour(text: str) -> int | None:
@@ -155,6 +197,18 @@ def _root(text: str, key: str) -> str:
         return ""
     open_at = text.index("{", at)
     return text[open_at:sg.matching_brace(text, open_at)]
+
+
+def _transfer_base(w: World, x: dict) -> int | None:
+    """The air base a transfer under way goes to. The save's transferring_to is the STATE of that
+    base, not the base (P10R3: wing 6 rebased to base 199 showed transferring_to=171, base 199's
+    state), so it is turned back into the base by the bases read; a state with no base we know
+    stays as the state number."""
+    if "transferring_to" not in x or str(x.get("transfer_cancelled") or "no") == "yes":
+        return None
+    state = an._int(x["transferring_to"])                        # noqa: SLF001
+    by_state = {b.get("state"): base for base, b in w.bases.items() if isinstance(b, dict)}
+    return by_state.get(state, state)
 
 
 def world(text: str, me: str) -> World:
@@ -187,7 +241,8 @@ def world(text: str, me: str) -> World:
                     wid, str(x.get("name") or "?"), str(pool.get("definition") or "?"),
                     an._int(x.get("count")), base, an._int(mission.get("type")),  # noqa: SLF001
                     an._int(mission.get("strategic_region")),  # noqa: SLF001
-                    an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")))  # noqa: SLF001
+                    an._int(mission.get("period"), 2), an._int(x.get("allow_mission_type")),  # noqa: SLF001
+                    _transfer_base(w, x))
     pos = 0
     for after in an._starts(text, "fleet={"):                   # noqa: SLF001
         if after <= pos:
@@ -201,21 +256,65 @@ def world(text: str, me: str) -> World:
         fleet = sg.parse_clausewitz(chunk[1:-1])
         fid = an._ref(fleet.get("id"))                          # noqa: SLF001
         w.fleets[fid] = str(fleet.get("name") or "?")
+        own = fleet.get("strategic_region") if isinstance(fleet.get("strategic_region"), dict) \
+            else None
         for tf in sg._as_list(fleet.get("task_force")):         # noqa: SLF001
             if not isinstance(tf, dict) or str(tf.get("logical_country") or "") != me:
                 continue
             mission = tf.get("mission") if isinstance(tf.get("mission"), dict) else {}
-            regions = mission.get("accessible_regions")
+            # #1235 P10R4: the mission area is the FLEET's strategic_region list. A task force's
+            # accessible_regions holds only the regions in reach of the fleet's home: fleet 5950,
+            # rebased to 1130, had strategic_region={ 174 206 } and accessible_regions none
+            regions = own if own is not None else mission.get("accessible_regions")
             regions = [an._int(r) for r in (regions.get("_items", []) if isinstance(regions, dict)  # noqa: SLF001
                                              else [])]
             tid = an._ref(tf.get("id"))                         # noqa: SLF001
+            reach = mission.get("accessible_regions_in_fleet")
+            reach = [str(f) for f in (reach.get("_items", []) if isinstance(reach, dict) else [])]
+            far = tuple(r for r, f in zip(regions, reach, strict=True) if r and f == "no") \
+                if own is not None and len(reach) == len(regions) else ()
             w.task_forces[tid] = TaskForce(
                 tid, fid, str(tf.get("name") or "?"), w.fleets[fid],
                 an._int(mission.get("mission")), [r for r in regions if r],  # noqa: SLF001
                 an._int(tf.get("location")), an._int(fleet.get("home_base")),  # noqa: SLF001
                 an._int(mission["navy_engagement_rule"]) if "navy_engagement_rule" in mission else None,  # noqa: SLF001
-                an._int(tf["repair_mode"]) if "repair_mode" in tf else None)  # noqa: SLF001
+                an._int(tf["repair_mode"]) if "repair_mode" in tf else None,  # noqa: SLF001
+                tuple(an._int(p) for p in (tf["path"].get("_items", [])  # noqa: SLF001
+                                           if isinstance(tf.get("path"), dict) else [])), far)
+    _ports(text, w, me)
     return w
+
+
+def _ports(text: str, w: World, me: str) -> None:
+    """The naval bases and who holds them, as raid_plan reads them for a raid's source."""
+    from . import mapmodes, raid_plan
+
+    rw = raid_plan.World(me)
+    try:
+        raid_plan._states(text, rw)                             # noqa: SLF001
+        raid_plan._provinces(text, rw)                          # noqa: SLF001
+    except Exception:  # noqa: BLE001 - a save without them: no port is known
+        return
+    w.naval_bases, w.states = rw.naval_bases, rw.states
+    w.friends = {me}
+    try:
+        facts = mapmodes.read_save(text)
+    except Exception:  # noqa: BLE001 - controllers as the states say
+        facts = None
+    if facts is not None:
+        w.prov_ctl = dict(facts.prov_ctl)
+        found = facts.faction_of(me)
+        w.friends |= set(found.members) if found else set()
+
+
+def port_holder(w: World, province: int, index) -> str:
+    """Who holds the naval base at ``province``: '' when there is none there."""
+    from . import raid_plan
+
+    if not w.naval_bases.get(province):
+        return ""
+    owner, ctl = w.states.get(raid_plan.province_state(index).get(province, -1), ("", ""))
+    return w.prov_ctl.get(province, ctl or owner) or "?"
 
 
 # --- the orders as the screens would take them --------------------------------------------------
@@ -232,6 +331,8 @@ class Plan:
     check: tuple[str, object] | None = None
     steer: dict | None = None
     release: bool = False
+    #: said with the order before it is posted: it is posted all the same
+    warn: str = ""
 
 
 def _ids(args: dict, key: str, single: str) -> list[int]:
@@ -271,11 +372,179 @@ def _mission_bit(args: dict) -> int:
     return AIR_BITS[name]
 
 
-def plan_wing(args: dict, w: World, index=None) -> Plan:
+# --- deploying from stock (#1447) -----------------------------------------------------------------
+
+#: The unit types (common/units/air.txt ``type``) a rocket site or a gun emplacement takes; every
+#: other one goes to an air base. sam_missile is not deployed here: which base takes it is not read.
+ROCKET_TYPES = {"missile", "ballistic_missile", "nuclear_missile"}
+EMPLACEMENT_TYPES = {"emplacement_gun_ammo"}
+NOT_DEPLOYED = {"sam_missile"}
+#: strategic_air's base blocks, by the kind of base
+BASE_KINDS = ("air_base", "rocket_site", "gun_emplacement")
+_STOCK = re.compile(r"equipment=\{\s*id=\{\s*id=(\d+)\s+type=(\d+)\s*\}\s*amount=(-?[\d.]+)", re.S)
+
+
+@dataclass
+class AirUnit:
+    """One air unit type of common/units (``sub_units`` with a wing size)."""
+    id: str
+    type: str
+    need: dict[str, int]
+    size: int
+
+
+@dataclass
+class Base:
+    """One base of strategic_air: its kind, state, capacity, the countries that may use it, and
+    the planes of every country's wings there."""
+    id: int
+    kind: str
+    state: int | None
+    capacity: int
+    countries: set[str]
+    planes: int = 0
+    carrier: bool = False
+
+
+_AIR_UNITS: dict[int, dict[str, AirUnit]] = {}
+
+
+def air_units(index) -> dict[str, AirUnit]:
+    """The playset's air unit types: those of ``common/units`` with a ``land_air_wing_size``."""
+    if index is None:
+        return {}
+    key = id(index)
+    if key in _AIR_UNITS:
+        return _AIR_UNITS[key]
+    if not hasattr(index, "playset"):
+        return {}
+    found: dict[str, AirUnit] = {}
+    for path in index.playset.layered("common/units"):
+        if "/equipment/" in path.as_posix():
+            continue
+        parsed = sg.parse_clausewitz(path.read_text(encoding="utf-8-sig", errors="replace"))
+        for block in sg._as_list(parsed.get("sub_units")):     # noqa: SLF001
+            for uid, body in (block.items() if isinstance(block, dict) else []):
+                if not isinstance(body, dict) or "land_air_wing_size" not in body:
+                    continue
+                need = body.get("need") if isinstance(body.get("need"), dict) else {}
+                found[uid] = AirUnit(uid, str(body.get("type") or ""),
+                                     {k: an._int(v) for k, v in need.items()},  # noqa: SLF001
+                                     an._int(body.get("land_air_wing_size")))   # noqa: SLF001
+    _AIR_UNITS[key] = found
+    return found
+
+
+def read_bases(text: str) -> dict[int, Base]:
+    """Every base of strategic_air (air bases, carriers, rocket sites, gun emplacements) with the
+    planes of all countries' wings on it."""
+    body = _root(text, "strategic_air")
+    out: dict[int, Base] = {}
+    for match in re.finditer(r"(?m)^\t(" + "|".join(BASE_KINDS) + r")=\{", body):
+        open_at = match.end() - 1
+        chunk = body[open_at:sg.matching_brace(body, open_at)]
+        ident = re.search(r"\bid=\{ id=(\d+)", chunk)
+        if not ident:
+            continue
+        state = re.search(r"(?m)^\t\tstate=(\d+)", chunk)
+        cap = re.search(r"(?m)^\t\tcapacity=(\d+)", chunk)
+        out[int(ident.group(1))] = Base(
+            int(ident.group(1)), match.group(1), int(state.group(1)) if state else None,
+            int(cap.group(1)) if cap else 0, set(re.findall(r'country="([A-Z0-9]{3})"', chunk)),
+            carrier=bool(re.search(r"(?m)^\t\tcarrier=", chunk)))
+    for _owner, block in an._country_blocks(body):              # noqa: SLF001
+        for m in re.finditer(r"\n\t\tair_wing_pool=\{", block):
+            open_at = block.index("{", m.start())
+            pool = sg.parse_clausewitz(block[open_at + 1:sg.matching_brace(block, open_at) - 1])
+            base = an._ref(pool.get("air_base"))                # noqa: SLF001
+            if base in out:
+                out[base].planes += sum(an._int(x.get("count"))    # noqa: SLF001
+                                        for x in sg._as_list(pool.get("air_wings"))  # noqa: SLF001
+                                        if isinstance(x, dict))
+    return out
+
+
+def stock(text: str, me: str) -> dict[str, int]:
+    """Equipment name -> amount in ``me``'s stockpile (production.equipments), above zero only."""
+    from . import industry_save as save
+    from .air_idle_alert import equipment_names
+
+    countries = save.find(text, "countries", 0)
+    mine = save.find(text, me.upper(), 1, countries[0], countries[1]) if countries else None
+    prod = save.find(text, "production", 2, mine[0], mine[1]) if mine else None
+    eqs = save.find(text, "equipments", 3, prod[0], prod[1]) if prod else None
+    if eqs is None:
+        return {}
+    names = equipment_names(text)
+    out: dict[str, int] = {}
+    for m in _STOCK.finditer(text, eqs[0], eqs[1] + 1):
+        name, amount = names.get((m.group(1), m.group(2))), int(float(m.group(3)))
+        if name and amount > 0:
+            out[name] = out.get(name, 0) + amount
+    return out
+
+
+def _archetype(index, equipment: str) -> str:
+    """The equipment's archetype from the playset, else its name without a trailing _<n>."""
+    found = index.equipment_archetype(equipment) if hasattr(index, "equipment_archetype") else None
+    return found or re.sub(r"_\d+$", "", equipment)
+
+
+def _a(kind: str) -> str:
+    words = kind.replace("_", " ")
+    return ("an " if words[0] in "aeiou" else "a ") + words
+
+
+def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
+    """#1447: ``wing_order`` action ``deploy``: one wing of an air unit type from ``me``'s stock
+    onto a base, as the air screen deploys one. Refused with the reason for an unknown unit type,
+    no stock, no such base, a base of the wrong kind, one the country may not use and a full one.
+    The game's own check decides the rest; the deploy takes AIR_DEPLOYMENT_DAYS (2)."""
+    units = air_units(index)
+    name = str(args.get("unit") or "").strip()
+    unit = units.get(name)
+    if unit is None:
+        raise Refused(f"unit {name!r} is not an air unit type (common/units: "
+                      f"{', '.join(sorted(units)[:30]) or 'none read'})")
+    if unit.type in NOT_DEPLOYED:
+        raise Refused(f"{name} is not deployed by this order yet (which base takes it is not read)")
+    if unit.size <= 0:
+        raise Refused(f"{name} has no land wing size: it flies from carriers only")
+    have = stock(text, me)
+    for archetype, per in unit.need.items():
+        got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
+        if got < per * unit.size:
+            raise Refused(f"deploying {name} takes {per * unit.size} {archetype} and you have {got} "
+                          "in stock")
+    base = args.get("base")
+    if not re.fullmatch(r"[0-9]+", str(base or "")):
+        raise Refused("deploy needs base, a base id (the air_navy_command view lists yours)")
+    bases = read_bases(text)
+    b = bases.get(int(base))
+    if b is None:
+        raise Refused(f"there is no base {base} in the last save")
+    want = ("rocket_site" if unit.type in ROCKET_TYPES else
+            "gun_emplacement" if unit.type in EMPLACEMENT_TYPES else "air_base")
+    if b.kind != want or b.carrier:
+        raise Refused(f"{name} deploys onto {_a(want)}; base {b.id} is "
+                      f"{'a carrier' if b.carrier else _a(b.kind)}")
+    if me.upper() not in b.countries and int(base) not in w.usable_bases:
+        raise Refused(f"base {b.id} is not one you may use (yours or granted to you)")
+    if b.capacity and b.planes + unit.size > b.capacity:
+        raise Refused(f"base {b.id} is full: {b.planes} of {b.capacity} in use, and a {name} wing "
+                      f"is {unit.size}")
+    return Plan("CDeployAirWingCommand", {"base_id": b.id, "sub_unit": name},
+                f"a {name} wing of {unit.size} deployed onto {b.kind.replace('_', ' ')} {b.id} "
+                f"(state {b.state}); it takes 2 days to arrive")
+
+
+def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") -> Plan:
     """The command for one ``wing_order`` (Refused when the air screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in WING_ACTIONS:
         raise Refused(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
+    if action == "deploy":
+        return plan_deploy(args, text, me, w, index)
     ids = _ids(args, "wings", "wing")
     wings = []
     for i in ids:
@@ -347,7 +616,13 @@ def plan_wing(args: dict, w: World, index=None) -> Plan:
         return Plan("CStratAirTransferCommand", {**single, "base_id": base},
                     f"wing {x.id} rebased to air base {base}", "wing", (x.id,), ("base", base))
     if action == "cancel_rebase":
-        return Plan("CStratAirCancelTransferCommand", single, f"wing {x.id}'s rebase cancelled")
+        if x.transferring is None:
+            raise Refused(f"wing {x.id} is not being transferred in the last save (a transfer "
+                          "within reach can finish within hours): nothing to cancel")
+        # #1235 P10R4: after the cancel the game's AI sent wing 6 on its own transfer (to base 229)
+        # within two days; a player's cancel means "stay", so the wing is held from the AI
+        return Plan("CStratAirCancelTransferCommand", single, f"wing {x.id}'s rebase cancelled",
+                    "wing", (x.id,), ("held", x.base))
     if action == "period":
         p = str(args.get("period") or "").lower()
         if p not in PERIODS:
@@ -366,7 +641,8 @@ def plan_wing(args: dict, w: World, index=None) -> Plan:
             raise Refused(f"split needs planes, between 1 and {x.planes - 1} (wing {x.id} has "
                           f"{x.planes})")
         return Plan("CStratAirSplitCommand", {**single, "split_amount": int(n)},
-                    f"{n} planes split off wing {x.id}")
+                    f"{n} planes split off wing {x.id}", "wing", (x.id,),
+                    ("split", (int(n), x.base)))
     # disband
     return Plan("CDeleteAirWingCommand", {"wing_type": [WING_TYPE], "wing_id": [x.id]},
                 f"wing {x.id} disbanded")
@@ -426,24 +702,50 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
             raise Refused("home_base needs province, the naval base's province")
+        held = port_holder(w, int(prov), index) if w.naval_bases else "?"
+        if not held:
+            raise Refused(f"province {prov} has no naval base in the last save; a fleet is based "
+                          "only at a naval base")
+        if held != "?" and w.friends and held not in w.friends:
+            raise Refused(f"the naval base at province {prov} is held by {held}, not by you or "
+                          "your faction")
         return Plan("CSetFleetHomeBaseCommand", {"tf_id": t.fleet, "naval_base": int(prov),
                                                  "move": 1 if args.get("move") else 0},
                     f"fleet {t.fleet} based at province {prov}")
     rid = _region(args, index, sea, want_sea=True)
+    # #1235 P10R3: the three region commands name the FLEET, not the task force. Their check
+    # (0xc77610) casts the handle to CFleet, so a task force's handle was refused every time, with
+    # no reason; the regions are the fleet's, shared by its task forces (every save read agrees).
     if action == "add_region":
         if rid in t.regions:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
-        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.id, "region": rid},
-                    f"region {rid} added to task force {t.id}'s area", "task_force", (t.id,),
-                    ("has_region", rid))
+        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.fleet, "region": rid},
+                    f"region {rid} added to fleet {t.fleet}'s area (task force {t.id})",
+                    "task_force", (t.id,), ("has_region", rid),
+                    warn=out_of_reach_warning(w, t, (rid,), keep=True))
     if action == "remove_region":
         if rid not in t.regions:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
-        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.id, "region": [rid]},
-                    f"region {rid} taken out of task force {t.id}'s area")
-    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.id, "region": [rid]},
-                f"task force {t.id}'s area set to region {rid}", "task_force", (t.id,),
-                ("has_region", rid))
+        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
+                    f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
+    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
+                f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
+                (t.id,), ("has_region", rid), warn=out_of_reach_warning(w, t, (rid,)))
+
+
+def out_of_reach_warning(w: World, t: TaskForce, regions: tuple[int, ...], keep: bool = False) -> str:
+    """The warning for a fleet whose mission area holds regions out of reach of its home base:
+    of ``regions`` (the ones ordered) those the last save shows out of reach for one of the
+    fleet's task forces, and with ``keep`` those already in the area and out of reach. Empty when
+    none is. The order is posted all the same: the LLM may mean it (a new home base may follow)."""
+    far = {r for x in w.task_forces.values() if x.fleet == t.fleet for r in x.out_of_reach}
+    named = [r for r in regions if r in far] + ([r for r in t.regions if r in far
+                                                 and r not in regions] if keep else [])
+    if not named:
+        return ""
+    return (f"warning: region(s) {', '.join(map(str, named))} are out of reach of fleet "
+            f"{t.fleet}'s home base (province {t.home}) in the last save, so its ships cannot "
+            "patrol them from there; posted all the same (a home base nearer them fixes it)")
 
 
 def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | None:
@@ -453,6 +755,8 @@ def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | 
         x = w.wings.get(ident)
         if x is None:
             return None
+        if key in ("held", "split"):
+            return True                 # a hold only: the wing is there, nothing to post again
         if key == "mission":
             return bool(x.mission & int(want))
         return {"region": x.region, "base": x.base, "period": x.period}.get(key) == want
@@ -477,6 +781,22 @@ class Claim:
     posted_hour: int | None
     undone: int = 0
     held: bool | None = None
+    by: str = ""
+
+
+def undone_by(w: World, c: Claim, together: int) -> str:
+    """Who most likely moved a claim back (#1235). Nothing the harness posts changes it, so it is
+    the game: the military minister's AI (CAIMilitaryMinister, hourly and daily) resets a task
+    force's mission, engagement and repair together; a task force in port with only its mission
+    changed may also have been sent there by the engine to repair or refuel, as a person's is."""
+    if c.kind == "wing":
+        return "the game's air AI"
+    t = w.task_forces.get(c.id)
+    if together > 1:
+        return "the game's naval AI (several of its settings changed at once)"
+    if t is not None and t.location in (t.home, None):
+        return "the game's naval AI, or the engine sending it to port to repair or refuel"
+    return "the game's naval AI"
 
 
 class Standing:
@@ -489,12 +809,38 @@ class Standing:
         self.claims: dict[tuple[str, int, str], Claim] = {}
         self.notes: list[str] = []
         self.lock = threading.Lock()
+        #: splits posted whose new wing no save has shown yet: parent, planes, base, the wings
+        #: there were before, the hour (#1235 P10R3: the AI merged a split wing back within a day)
+        self.splits: list[dict] = []
 
-    def claim(self, plan: Plan, hour: int | None) -> None:
+    def _hold(self, ident: int, what: str, hour: int | None) -> None:
+        """A wing kept as it is: the AI filter holds it (held_units), nothing is posted again."""
+        self.claims[("wing", ident, "held")] = Claim("wing", ident, "", {}, ("held", None), what,
+                                                     hour, held=True)
+
+    def claim(self, plan: Plan, hour: int | None, world: World | None = None) -> None:
         with self.lock:
-            if plan.release:
-                for key in [k for k in self.claims if k[0] == plan.kind and k[1] in plan.ids]:
+            if plan.release or plan.command == "CDeleteAirWingCommand":
+                # a release, or a wing the LLM disbands: its claims end (a split's hold too)
+                ids = plan.ids or tuple(plan.values.get("wing_id") or ())
+                kind = plan.kind or "wing"
+                for key in [k for k in self.claims if k[0] == kind and k[1] in ids]:
                     del self.claims[key]
+                self.splits = [p for p in self.splits if p["parent"] not in ids]
+                return
+            if plan.check is not None and plan.check[0] == "split":
+                planes, base = plan.check[1]
+                parent = plan.ids[0]
+                self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
+                           hour)
+                self.splits.append({"parent": parent, "planes": planes, "base": base,
+                                    "before": set(world.wings) if world is not None else None,
+                                    "hour": hour})
+                return
+            if plan.check is not None and plan.check[0] == "held":
+                for ident in plan.ids:
+                    self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
+                                      "was cancelled (the AI may not send it elsewhere)", hour)
                 return
             if plan.check is None or not plan.kind or plan.check[0] == "base":
                 return                          # a rebase is a transfer under way, not a standing state
@@ -510,10 +856,65 @@ class Standing:
                                          plan.what, hour, undone=old.undone if old and
                                          old.check == plan.check else 0)
 
+    #: hours after which a split whose new wing no save shows is given up
+    SPLIT_WAIT_HOURS = 48
+
+    def _resolve_splits(self, w: World) -> None:
+        """Hold the wing each pending split made, once a save shows it for certain: a wing that
+        was not there before, at the parent's base, with the planes split off. Two splits that
+        could each be the other's (the same base and planes, before one save) or a split with
+        two such wings hold neither new wing, and the LLM is told. Called with the lock held."""
+        if not self.splits:
+            return
+        new = {i: x for i, x in w.wings.items()}
+        cands = {}
+        for n, p in enumerate(self.splits):
+            before = p["before"]
+            cands[n] = [i for i, x in new.items() if before is not None and i not in before
+                        and x.base == p["base"] and x.planes == p["planes"]]
+        keep = []
+        for n, p in enumerate(self.splits):
+            if p["parent"] not in w.wings:
+                self.notes.append(f"wing {p['parent']} is gone: its split is not followed")
+                continue
+            mine = cands[n]
+            shared = [i for i in mine if any(i in c for m, c in cands.items() if m != n)]
+            if len(mine) == 1 and not shared:
+                ident = mine[0]
+                self._hold(ident, f"wing {ident}, split off wing {p['parent']}, kept as split "
+                                  "(the AI may not merge it back)", w.hour)
+                continue
+            if mine:
+                self.notes.append(
+                    f"the save shows {len(mine)} new wing(s) ({', '.join(map(str, mine))}) that "
+                    f"could be the {p['planes']} planes split off wing {p['parent']}, and cannot "
+                    "tell which: neither is held, so the game's AI may merge them back; order "
+                    "the wing you mean by its id to keep it yours")
+                continue
+            if p["before"] is None or (p["hour"] is not None and w.hour is not None
+                                       and w.hour - p["hour"] > self.SPLIT_WAIT_HOURS):
+                self.notes.append(f"no save shows the wing split off wing {p['parent']}: it is "
+                                  "not held")
+                continue
+            keep.append(p)
+        self.splits = keep
+
+    def follow_splits(self, w: World) -> list[int]:
+        """Resolve the pending splits against a save; the new wings now held."""
+        with self.lock:
+            had = {k[1] for k in self.claims if k[2] == "held"}
+            self._resolve_splits(w)
+            return sorted(k[1] for k in self.claims if k[2] == "held" and k[1] not in had)
+
     def review(self, w: World) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold."""
         due: list[Claim] = []
         with self.lock:
+            self._resolve_splits(w)
+            moved: dict[tuple[str, int], int] = {}
+            for c in self.claims.values():
+                if shows(w, c.kind, c.id, c.check) is False:
+                    moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
             for key, c in list(self.claims.items()):
                 got = shows(w, c.kind, c.id, c.check)
                 if got is None:
@@ -533,10 +934,11 @@ class Standing:
                     continue                    # at most once per AI planning cycle
                 c.undone += 1
                 c.held = False
+                c.by = undone_by(w, c, moved.get((c.kind, c.id), 0))
                 if c.undone >= MAX_UNDONE:
                     del self.claims[key]
                     self.notes.append(
-                        f"your order does not hold: {c.what}. The game's AI moved "
+                        f"your order does not hold: {c.what}. {c.by[0].upper()}{c.by[1:]} moved "
                         f"{c.kind.replace('_', ' ')} {c.id} back {c.undone} times; it is no longer "
                         "posted again. Steer the AI instead (air_mission, naval_mission_priority) "
                         "or give another order")
@@ -548,7 +950,8 @@ class Standing:
     def text(self) -> list[str]:
         with self.lock:
             return [f"{c.what}: " + ("holding" if c.held else "not shown yet" if c.held is None
-                                     else f"undone by the AI {c.undone} time(s), posted again")
+                                     else f"undone by {c.by or 'the game'} {c.undone} time(s), "
+                                     "posted again")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:
@@ -584,7 +987,12 @@ def _carried(name: str, args: dict) -> list[str]:
              "region, keeping their mission), rebase (wing, base: an air base you may use; the "
              "transfer takes days), cancel_rebase (wing), period (wing, period: day, night or "
              "both), aggressiveness (wing, level: no_retreat, normal or low), split (wing, planes), "
-             "disband (wing), release (wings: hand them back to the game's AI). Ids are in the "
+             "disband (wing), release (wings: hand them back to the game's AI), deploy (unit: an "
+             "air unit type such as nuclear_missile or fighter, base: a base you may use; one wing "
+             "of that type from your stock, missiles onto a rocket site, planes onto an air base, "
+             "arriving in 2 days). After a split the "
+             "game's AI may merge the new wing back into the old one (in a test it did within a "
+             "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
              "wing back it is given again, at most once per AI planning cycle, and after "
              f"{MAX_UNDONE} undos you are told it does not hold. Refused with the reason when the "
@@ -596,7 +1004,8 @@ def _carried(name: str, args: dict) -> list[str]:
                  "mission": {"type": "string"}, "region": {"type": ["integer", "string"]},
                  "base": {"type": "integer"}, "period": {"type": "string", "enum": list(PERIODS)},
                  "level": {"type": "string", "enum": list(AGGRESSION)},
-                 "planes": {"type": "integer", "minimum": 1}},
+                 "planes": {"type": "integer", "minimum": 1},
+                 "unit": {"type": "string"}},
               "required": ["action"]})
 def wing_order(args: dict, tag: str, index) -> list[str]:
     _routed("wing_order", tag)
@@ -658,6 +1067,10 @@ def command_view(ctx, ident: str | None) -> dict:
                     f"{_missions(x.mission)} over {region(x.region)}, can_fly "
                     f"{an.air_mission(x.allowed) if x.allowed else '?'}"
                     for x in w.wings.values()][:80]
+    bases = read_bases(ctx.text())
+    out["deploy_onto"] = [f"{b.kind.replace('_', ' ')} {b.id} state {b.state}: {b.planes} of "
+                          f"{b.capacity} in use" for b in bases.values()
+                          if me in b.countries and not b.carrier][:60]
     out["air_bases_you_may_use"] = [
         f"base {b} state {w.bases.get(b, {}).get('state')} capacity "
         f"{w.bases.get(b, {}).get('capacity')} wings here "
@@ -667,7 +1080,11 @@ def command_view(ctx, ident: str | None) -> dict:
                           f"{an.naval_mission(t.mission)} in "
                           f"{', '.join(region(r) for r in t.regions[:6]) or 'no region'}; at "
                           f"province {t.location}; home {t.home}; engagement {t.engagement}; "
-                          f"repair {t.repair}" for t in w.task_forces.values()][:60]
+                          f"repair {t.repair}"
+                          + (f"; OUT OF REACH of its home base: "
+                             f"{', '.join(region(r) for r in t.out_of_reach)}" if t.out_of_reach
+                             else "")
+                          for t in w.task_forces.values()][:60]
     book = BOOKS.get(me)
     standing = getattr(book, "book", None)
     if standing is not None:
@@ -702,7 +1119,8 @@ def filter_text(route) -> list[str]:
                    "repair, engagement or home base, and no longer merges or splits them: send "
                    "them to repair (repair) and rebase them (home_base) yourself")
     if any(k == "wing" for k, _ in units):
-        out.append("for these wings the AI no longer sets missions or regions, rebases, splits "
-                   "or disbands them: rebase them yourself when their base is lost or out of range")
+        out.append("for these wings the AI no longer sets missions or regions, rebases, splits, "
+                   "merges or disbands them: rebase them yourself when their base is lost or out "
+                   "of range")
     out.append("release (fleet_order or wing_order, action release) gives a unit back to the AI")
     return out

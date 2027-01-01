@@ -163,5 +163,5 @@ def set_research(args: dict, tag: str, index) -> list[str]:
     # ResearchRoute carries the order; this body is reached only without it.
     raise hooks.OrderError(
         "set_research goes only through the research screen's own command (the command DLL, "
-        "research=command; its layout is not confirmed, so also unproven=research), and this game has "
-        "no such route. steer_research asks the game's AI for the technology when a slot frees")
+        "research=command), and this game has no such route. "
+        "steer_research asks the game's AI for the technology when a slot frees")

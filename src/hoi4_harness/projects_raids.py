@@ -43,8 +43,8 @@ Where it comes from (checked 12-16 on a 1.20 autosave of 1939 and the 1.20 insta
   fission then thermonuclear; ``amount`` is 1000 x bombs + production progress toward the next
   bomb (#1332: cancelling a nuclear raid added exactly 1000, planning one took exactly 1000), so
   the fission count is floor(amount / 1000), cross-checked with the game's num_of_nukes
-  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry has never held a bomb in a
-  save read: its count is inferred, never observed, and stays unconfirmed for every check. The
+  (``llmb_nukes``) in raid_plan.bomb_counts. The thermonuclear entry is counted the same way
+  (#1448: EDIT-B2 raid 555 took exactly 1000 from it at the plan, then hit). The
   entries follow the order of the two production defines (NUCLEAR_BOMB_PRODUCTION_SCALE,
   THERMONUCLEAR_BOMB_PRODUCTION_SCALE) and of the ``nuke_type`` values in
   common/raids/_documentation.md; ``common/buildings`` (``nuclear_reactor = yes``) for the reactors and
@@ -929,6 +929,7 @@ def _screen(scan: S.SaveScan, index, me: str, types: dict) -> dict:
                                    else f"a confirmed {kind.replace('_', ' ')}")
         ready.append(row)
     return {"command_power": round(w.command_power, 1),
+            **({"command_power_from": raid_plan.cp_as_of(w).strip(" ()")} if w.date else {}),
             "bombs": {k: (v if v is not None else raid_plan.NO_CONFIRMED_COUNT)
                       for k, v in w.nukes.items()},
             "types_with_a_unit_of_yours": ready[:25],
@@ -948,7 +949,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
     out["your_units_that_qualify"] = raid_plan.qualifying(d, w, air)
     out["your_sources"] = raid_plan.sources(d, w, index)
     out["command_power"] = {"needed": float(d["command_power"]) if _isnum(d["command_power"]) else 0,
-                            "you_have": round(w.command_power, 1)}
+                            "you_have": round(w.command_power, 1),
+                            **({"from": raid_plan.cp_as_of(w).strip(" ()")} if w.date else {})}
     if d.get("nukes"):
         have = w.nukes.get(d.get("nuke_type") or "nuclear_bomb")
         out["bombs_in_stock"] = have if have is not None else raid_plan.NO_CONFIRMED_COUNT
@@ -960,7 +962,8 @@ def _detail(scan: S.SaveScan | None, index, me: str, d: dict) -> dict:
 # next: "Incoming Raids Detected" (a raid on us whose plans were intercepted: the country and the
 # raid), "Enemy Raids Executed" (a target of ours got hit, and how it ended; the game's own alert
 # names no country, so the raider is named only when the raid was detected) and "Raids Completed"
-# (our raid ended). A cancelled raid ended without being carried out: no alert.
+# (our raid ended). A cancelled raid ended without being carried out: no completion alert, but
+# our own raid cancelled gets the game's "Raid Canceled" message (#1431).
 
 #: Snapshots of the last two saves read (the detector compares the previous one with the newest).
 _RAID_SNAPS: dict[tuple, dict] = {}
@@ -1023,6 +1026,14 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "") -> list:
         elif row["by"] == me and row["phase"] == "PREPARED" and not (was and was["phase"] == "PREPARED"):
             out.append(Alert("raid_ready", 2, me, _ready_text(rid, row, me, date), date,
                              f"{me}:raid_ready:{rid}"))
+        elif (row["by"] == me and row["phase"] == "ENDED" and row["outcome"] == "CANCELED"
+              and was is not None and was["phase"] != "ENDED"):
+            # #1431: the game's "Raid Canceled" message (military_raids_l_english.yml)
+            out.append(Alert("raid_canceled", 2, me,
+                             f"raid canceled: your {row['type']} raid {rid} on {row['target']} was "
+                             "canceled; if you did not cancel it, the game did, because its "
+                             "target, unit or source no longer qualifies (raids view)", date,
+                             f"{me}:raid_canceled:{rid}"))
         elif row["by"] == me and _carried_out(row) and not (was and was["phase"] == "ENDED"):
             out.append(Alert("raid_completed", 2, me,
                              f"your {row['type']} raid on {row['target']} ended in {_outcome(row)} "
@@ -1176,8 +1187,8 @@ def bomb_rows(scan: S.SaveScan, index, me: str) -> dict:
                                    "(cancel_raid) or wait for production")
         if have is None and kind in whole:
             row["inferred_bombs"] = whole[kind]
-            row["inferred_note"] = ("floor(amount / 1000) for this block, inferred from the "
-                                    "fission block's layout and never observed with a bomb")
+            row["inferred_note"] = ("floor(amount / 1000) for this block, not confirmed as a "
+                                    "count in this save")
         out[kind] = row
     return out
 
@@ -1237,13 +1248,13 @@ def nukes(scan: S.SaveScan, index, me: str) -> dict:
                for i, d in sorted(types.items()) if d.get("category") == "nuclear_raids"]
     return {"view": "nukes", "country": me,
             "bombs": held or "the save has no nukes block for your country",
-            "bombs_note": "bombs is your free fission bombs: the save's nukes amount over 1000 "
-                          "(1000 a bomb, the rest is progress toward the next), checked against "
-                          "the game's own num_of_nukes, less the bombs already on your raids. "
-                          "Cancelling a nuclear raid that carries a bomb puts it back in your "
-                          "stock. No thermonuclear bomb has been seen in a save, so a "
-                          "thermonuclear strike is refused (#1332). save_nukes_ready is shown as "
-                          "the save writes it; its meaning is not confirmed",
+            "bombs_note": "bombs is your free bombs of each kind: the save's nukes amount over 1000 "
+                          "(1000 a bomb, the rest is progress toward the next; fission checked "
+                          "against the game's own num_of_nukes), less the bombs already on your "
+                          "raids. A nuclear or thermonuclear strike takes its bomb from stock "
+                          "when it is planned, not when it launches. Cancelling a nuclear raid "
+                          "that carries a bomb puts it back in your stock. save_nukes_ready "
+                          "is shown as the save writes it; its meaning is not confirmed",
             "reactors": _reactors(scan, me, kinds),
             "reactor_effects": buildings,
             "projects": projects,

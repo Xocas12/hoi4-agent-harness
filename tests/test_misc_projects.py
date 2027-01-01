@@ -664,8 +664,9 @@ def test_nukes_held_reactors_owned_and_projects(index):
     assert out["bombs"]["nuclear_bomb"] == {"bombs": 2, "save_nukes_ready": 1,
                                             "production_progress": "3.0 of 1000 toward the next "
                                                                    "bomb (0%)"}
-    assert out["bombs"]["thermonuclear_bomb"]["bombs"].startswith("no confirmed count")
-    assert out["bombs"]["thermonuclear_bomb"]["inferred_bombs"] == 0
+    # #1448: the second block is the thermonuclear count, no longer only inferred
+    assert out["bombs"]["thermonuclear_bomb"]["bombs"] == 0
+    assert "inferred_bombs" not in out["bombs"]["thermonuclear_bomb"]
     assert out["reactors"] == [{"building": "nuclear_reactor", "state": 64, "level": 1}]
     assert "nuclear_production_factor = 3" in out["reactor_effects"]["nuclear_reactor"]
     assert out["projects"]["sp_nuclear_reactor"]["status"] == "in progress"
