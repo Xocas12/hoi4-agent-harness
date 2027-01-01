@@ -188,7 +188,9 @@ class _Filter:
     #: a tick that applies a batch of orders takes minutes), and from the tick's end as before.
     FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
-    _filter_installed = _requests_installed = False
+    _filter_installed = _requests_installed = _direct_installed = False
+    #: #1490: "the command DLL is not in the game" was said for this wait (once, not per renewal)
+    _filter_waiting = False
     _filter_sent: list[int] | None = None
     _filter_at = float("-inf")
     _filter_gen = 0
@@ -209,7 +211,7 @@ class _Filter:
             raise NotNow("no answer from the command DLL yet", later=True)
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
-                self._filter_installed = self._requests_installed = False
+                self._filter_installed = self._requests_installed = self._direct_installed = False
             # a save that is still loading is asked again soon, not as a DLL without the filter
             raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
@@ -228,6 +230,26 @@ class _Filter:
             self._requests_installed = True
         return handles, ""
 
+    def _filter_direct(self, channel) -> str:
+        """#1490: the checks the engine calls by address (the daily theatre update's wing orders),
+        once per DLL, after the classes. A DLL that refuses them leaves the classes and the list
+        as they are: '' or, once, why. A cause that passes is asked again with the next list."""
+        try:
+            for recipe in cmdchannel.ai_filter_direct(layouts=self.layouts, allow_static=True):
+                self._filter_post(channel, recipe)
+        except (NotNow, cmdchannel.NotReady, OSError) as exc:
+            # no answer, no game yet, or a DLL loaded since (its classes go first): asked again
+            if (getattr(exc, "later", False) or not isinstance(exc, NotNow)
+                    or "no command class" in str(exc)):
+                return ""
+            self._direct_installed = True
+            return f"the daily theatre update can still order the held wings: {exc}"
+        except ValueError as exc:
+            self._direct_installed = True
+            return f"the daily theatre update can still order the held wings: {exc}"
+        self._direct_installed = True
+        return ""
+
     def keep_filter(self) -> str:
         """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
         lease; the classes first, once per DLL. What happened, '' when nothing was due."""
@@ -236,7 +258,8 @@ class _Filter:
             return ""
         units = self.filter_handles() if self._units_held else []
         wanted = requests.request_handles() if requests is not None else []
-        # #1459: the DLL takes AF_MAX handles a country. A longer list was refused whole, and
+        # #1459: one list may have AF_MAX handles, and the DLL's table has AF_MAX places for
+        # all countries together (#1481). A longer list was refused whole, and
         # then nothing was held: the units over the limit stay with the game's AI, the rest hold
         over = max(0, len(units) + len(wanted) - cmdchannel.AF_MAX)
         units = units[:len(units) - over]
@@ -250,13 +273,19 @@ class _Filter:
         try:
             channel = self.channel()
             if channel is None:
-                return "AI filter not sent: the command DLL is not in the game"
+                # #1490: said once per wait. U1459 logged it 761 times before the game was up
+                waiting, self._filter_waiting = self._filter_waiting, True
+                return "" if waiting else ("AI filter not sent: the command DLL is not in the game "
+                                           "(asked again until it is; said once)")
+            self._filter_waiting = False
             if units and not self._filter_installed:
                 for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
                     self._filter_post(channel, recipe)
                 self._filter_installed = True
+            direct = (self._filter_direct(channel) if units and not self._direct_installed else "")
             asked, why = (self._filter_requests(channel, requests) if requests is not None
                           else ([], ""))
+            why = "; ".join(x for x in (direct, why) if x)
             handles = units + asked
             if not handles and not self._filter_sent:
                 return why                          # only requests were wanted, and refused

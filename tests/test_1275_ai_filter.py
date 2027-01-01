@@ -34,7 +34,7 @@ def test_1275_the_filter_is_static_and_names_every_class_the_go_named():
                  "CNavalMissionMoveCommand", "CNavalMissionSetTypeCommand", "CSetNavyEngagementCommand",
                  "CNavyRepairModeCommand", "CStratAirSetMissionCommand", "CStratAirTransferCommand"):
         assert want in names
-    assert len(names) == 20                     # #1473: CDeployAirWingCommand, read by country
+    assert len(names) == 27                     # #1473: the deploy class; #1490: seven fleet classes
     with pytest.raises(ValueError, match="static, not confirmed"):
         cmdchannel.ai_filter_install()
     with pytest.raises(ValueError, match="static, not confirmed"):
@@ -43,7 +43,7 @@ def test_1275_the_filter_is_static_and_names_every_class_the_go_named():
 
 def test_1275_the_recipes_carry_five_classes_and_fifteen_units_a_message():
     inst = cmdchannel.ai_filter_install(allow_static=True)
-    assert [len(r.args) for r in inst] == [12, 12, 12, 12]       # #1473: a 20th class
+    assert [len(r.args) for r in inst] == [12, 12, 12, 12, 12, 6]    # #1490: 27 classes, five a message
     assert all(r.flags == cmdchannel.FLAG_AI_FILTER and r.wire == 4 for r in inst)
     assert inst[0].blob[:5] == bytes.fromhex("ff504884c0") and len(inst[0].blob) == 48
     units = [_h(TF, 585)] + [_h(WING, i) for i in range(1, 21)]
@@ -228,14 +228,15 @@ def test_1275_the_route_holds_its_claimed_units_and_their_fleet_and_renews_the_l
     said = r.keep_filter()
     assert said == "the game's AI may not order: task force 585, fleet 77, task force 599, wing 28"
     ops = [x.args[0] & 0xFF for x in chan.sent]
-    assert ops == [cmdchannel.AF_INSTALL] * 4 + [cmdchannel.AF_LIST]
+    # #1490: the theatre update's direct checks go after the classes, once
+    assert ops == [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_DIRECT, cmdchannel.AF_LIST]
     assert chan.sent[-1].args[:2] == (cmdchannel.AF_LIST | 5 << 16, r.FILTER_LEASE_S)
     assert _units(chan.sent) == [_h(TF, 585), _h(TF, 77), _h(TF, 599), _h(WING, 28)]
     assert r.last_filter["blocked"] == 2
     t[0] = 30.0
-    assert r.keep_filter() == "" and len(chan.sent) == 5            # not due, unchanged
+    assert r.keep_filter() == "" and len(chan.sent) == 8            # not due, unchanged
     t[0] = 61.0
-    assert r.keep_filter() == "" and len(chan.sent) == 6            # renewed, no install again
+    assert r.keep_filter() == "" and len(chan.sent) == 9            # renewed, no install again
     assert r.FILTER_LEASE_S >= 3 * r.FILTER_RENEW_S
     # a release order drops the unit from the list at once
     from hoi4_harness import airnavy_cmd as anc
@@ -273,11 +274,13 @@ def test_1275_a_dll_loaded_since_gets_the_classes_again_and_release_lets_go():
     chan.refused = ""
     t[0] = 1.0
     r.keep_filter()
-    assert [x.args[0] & 0xFF for x in chan.sent[1:]] == [cmdchannel.AF_INSTALL] * 4 + [cmdchannel.AF_LIST]
+    # (the refused first pass asked for the direct checks and the list; #1490)
+    assert [x.args[0] & 0xFF for x in chan.sent[2:]] == (
+        [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_DIRECT, cmdchannel.AF_LIST])
     assert r.release_filter() == "the game's AI has the fleets and wings back"
     assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,)
     assert r.release_filter() == ""             # nothing held: nothing sent
-    assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,) and len(chan.sent) == 7
+    assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,) and len(chan.sent) == 11
 
 
 def test_1275_the_responder_renews_and_releases_the_filter():

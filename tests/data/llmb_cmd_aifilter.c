@@ -141,7 +141,8 @@ int main(int argc, char **argv) {
     static const uint8_t site[5] = {0xff, 0x50, 0x48, 0x84, 0xc0};
     CHECK(c.wire == 4 && c.r.flags == FLAG_AI_FILTER && c.r.argc == 12 && c.r.arg[0] == AIF_INSTALL
           && c.r.arg[1] == 0x2b6cd1 && memcmp(c.r.blob, site, 5) == 0
-          && c.r.arg[2] == (0x2a37630u | 0x13f7030ull << 32) && c.r.arg[3] == 0x28);
+          && c.r.arg[2] == (0x2a37630u | 0x13f7030ull << 32)
+          && c.r.arg[3] == (0x28 | AIF_SPLIT << 24));       /* #1490: SetType is a plain list */
     load(argv[1], "list.bin", 0, &c);
     uint64_t h[2]; memcpy(h, c.r.blob, 16);
     CHECK(c.r.argc == 3 && c.r.arg[0] == (AIF_LIST | 5u << 16) && c.r.arg[1] == 900

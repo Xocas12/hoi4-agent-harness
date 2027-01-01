@@ -5,12 +5,12 @@
     "size": 56600184,
     "pe_timestamp": 1797266916
   },
-  "dll_sha256": "9ad0b3f4ef108f6e5d30f1931138c7c062225e022e023f38745b3f5daf110f3d",
+  "dll_sha256": "9a413e3dcd32de8e69261acb8e3b2b5c69bb3ba9deaa970c5f990da6b7367679",
   "sources": {
-    "llmb_cmd.c": "e515e6d3e9c14b5d21774c7f6c7edc03a2541999f2d878ec648251f268d2ebfc",
+    "llmb_cmd.c": "643b18eaee4c0f9f2d6a0e2441a83889fea65468730dbf71fd09d8cfe9ba5e03",
     "gen_signatures.py": "894389f185b4a4e9f34056939af46cbf7b4ee024ec77b509e6b6a4740871f6f1",
     "build.py": "3017869546ad23a04385a7d2b9a8f5991cf01a84671c847468a1b29d172b9eb0",
-    "cmdmap.py": "d6bd19dfb26e520a9e530cb47e5510c5dc6871397bd645cd64d706309b524cdf"
+    "cmdmap.py": "0ce3c73ee573dabf8e3ee4a78fc824f589d31fb05da83ef3a3b3ad563f66e0ed"
   },
   "compiler": "clang version 23.1.8 (https://github.com/llvm/llvm-project.git 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)",
   "built_with": "python scripts/ship_command_dll.py"
