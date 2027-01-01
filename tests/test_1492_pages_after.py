@@ -121,8 +121,9 @@ def test_1492_a_page_rendered_while_the_save_changed_is_not_published(tmp_path, 
 
     pages["dlc/moving.md"] = moving
     tree = _tree(tmp_path, trees, "after")
+    ctx = tree._context(tree.read())                       # read with the tree's own observer
     tree._observer = Observer()
-    job = (tree._context(tree.read()), set(), Observer._key)
+    job = (ctx, set(), Observer._key)
     tree._page_job = job
     assert tree._run_pages(job) is False
     assert not (tmp_path / "tree" / "dlc" / "moving.md").exists()
