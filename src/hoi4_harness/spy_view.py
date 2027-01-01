@@ -47,9 +47,14 @@ def _place(index, state: int) -> str:
 
 
 def chances(shape: spy_ops.Shape) -> str:
-    out = [f"risk {shape.risk * 100:g}%"] if shape.risk is not None else []
+    """The operation file's own numbers, named as such (#1077): the screen shows them after
+    traits, upgrades and advisors, the save does not write the result and how the game combines
+    them is not documented, so no other figure is made up here."""
+    out = [f"base risk {shape.risk * 100:g}%"] if shape.risk is not None else []
     if shape.bonus is not None:
-        out.append(f"chance of a bonus result {shape.bonus * 100:g}%")
+        out.append(f"base chance of a bonus result {shape.bonus * 100:g}%")
+    if out:
+        out.append("before traits, upgrades and advisors")
     return ", ".join(out)
 
 

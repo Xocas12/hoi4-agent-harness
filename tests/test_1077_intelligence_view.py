@@ -33,8 +33,8 @@ def look(index, ident=None, routed=True, **kw):  # noqa: F811
 def test_1077_operations_against_a_country_are_split_as_the_orders_would(index):  # noqa: F811
     out = look(index, "ENG")
     can = " | ".join(out["operations_you_can_prepare"])
-    assert ("operation_infiltrate: 2 operative(s), network 40, 60 days, risk 10%, "
-            "chance of a bonus result 25%") in can
+    assert ("operation_infiltrate: 2 operative(s), network 40, 60 days, base risk 10%, "
+            "base chance of a bonus result 25%, before traits, upgrades and advisors") in can
     assert "operation_heist" not in can and "operation_french" not in json.dumps(out)
     why = " | ".join(out["operations_not_yet"])
     assert "operation_steal: it needs token_army in ENG" in why
