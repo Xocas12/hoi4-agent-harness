@@ -128,3 +128,26 @@ def test_1492_a_page_rendered_while_the_save_changed_is_not_published(tmp_path, 
     assert tree._run_pages(job) is False
     assert not (tmp_path / "tree" / "dlc" / "moving.md").exists()
     assert "dlc/moving.md" not in tree._texts
+
+
+def test_1492_the_index_lists_the_pages_in_their_order_whatever_order_they_rendered(tmp_path, pages, trees):
+    """U1459 1942-05-29: dlc/peace.md rendered last moved its rows to the end of the INDEX, past
+    the 6,000-character cut. The rows keep the order a build renders the pages in."""
+    for name in ("a", "b", "c"):
+        pages[f"dlc/{name}.md"] = (lambda n: lambda ctx: f"# {n}\n{n}\n")(name)
+    now = _tree(tmp_path, trees, "now", "now")
+    now.refresh()
+    after = _tree(tmp_path, trees, "after", "after")
+    after.refresh()
+    assert _wait(lambda: after._page_job is None)
+    for rel in ("dlc/c.md", "dlc/b.md"):                   # c then b rendered first, a last
+        after._publish_page(rel, after._page_secs[rel])
+    after._publish_page("dlc/a.md", after._page_secs["dlc/a.md"])
+
+    def rows(text):
+        return [line.split(" |")[0] for line in text.splitlines() if line.startswith("dlc/")]
+
+    after._write_index()
+    assert rows(after.text()) == rows(now.text()) == ["dlc/a.md", "dlc/b.md", "dlc/c.md"]
+    after.refresh()                                        # a build with the pages held
+    assert rows(after.text()) == ["dlc/a.md", "dlc/b.md", "dlc/c.md"]

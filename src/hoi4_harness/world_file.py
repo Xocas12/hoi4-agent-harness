@@ -2675,8 +2675,9 @@ class WorldFile:
         base = {s.path for s in built}
         if self.pages == "after":
             with self._lock:
-                held = [sec for secs in self._page_secs.values() for sec in secs
-                        if sec.path not in base]
+                order = {page: i for i, page in enumerate(_PAGES)}    # as a build renders them
+                held = [sec for page in sorted(self._page_secs, key=lambda q: order.get(q, len(order)))
+                        for sec in self._page_secs[page] if sec.path not in base]
             built += held                 # each as the page last rendered it, with its own date
         else:
             built += page_sections(ctx, base)
@@ -2866,7 +2867,13 @@ class WorldFile:
         if self._last is not None:
             src, built = self._last
             keep = [sec for sec in built if sec.path not in old and sec.path not in new]
-            self._last = (src, keep + list(secs))
+            # the INDEX lists the pages in registration order, as a build renders them, not in
+            # the order the worker finished them: a page done last must not move past the cut
+            order = {page: i for i, page in enumerate(_PAGES)}
+            base = [sec for sec in keep if sec.path not in self._page_of]
+            pages = [sec for sec in keep + list(secs) if sec.path in self._page_of]
+            pages.sort(key=lambda sec: order.get(self._page_of[sec.path], len(order)))
+            self._last = (src, base + pages)
 
     def _write_index(self) -> int:
         src, built = self._last
