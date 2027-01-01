@@ -116,7 +116,8 @@ def test_1426_wings_the_llm_merges_back_keep_only_the_one_left():
     assert held(book) == []
 
 
-def test_1426_the_tool_says_the_ai_may_merge_a_split_wing_back():
-    """Until the hold is proven live, the wing_order text says the AI may undo a split."""
+def test_1426_the_tool_no_longer_warns_of_a_merge_now_the_hold_is_seen_live():
+    """P11 (GER, AI filter on): wing 40 split into 40 and 472 on 1941.2.10.8; both were at base
+    131 in every day's save to 1941.2.15.1, past an AI planning cycle (docs/live-check-holds.md)."""
     text = anc.hooks.ORDERS["wing_order"].description
-    assert "may merge the new wing back into the old one" in text
+    assert "split (wing, planes)" in text and "merge" not in text

@@ -68,7 +68,12 @@ It ran to its end on the P10R4 END save, with a peak of 380 MB.
 
 ## P11 result and P11b: the move again
 
-P11 passed both holds. The move failed:
+P11 passed both holds. The split hold (#1426): wing 40 (GER, 100 fighters at base 131) was split
+on day 0, and `DAY0.hoi4` (1941.2.10.8) to `DAY5.hoi4` (1941.2.15.1) each show wing 40 with 50
+planes and the new wing 472 at base 131 (50 planes, 48 by day 5 with the parent unchanged, so a
+loss and not a merge). Both were on the AI filter's held list at day 5. That is more than an AI
+planning cycle (4 days) with the filter on, so the `wing_order` text no longer warns that the AI
+may merge a split wing back. The move failed:
 
 - The check picked province 408 because region 206 (Lower Baltic Sea) lists it. But 408 is land: it is Visby, Sweden's port on Gotland (definition.csv: `408;...;land;true;plains`; `history/states/124-Gotland.txt`: owner SWE, naval_base 1). The game refused it ("none of the navies were able to move to the target").
 - The cause is the target, not range. TF 585 was at 2230, a sea province in the same region, a few map pixels away.
