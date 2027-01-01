@@ -1179,8 +1179,9 @@ def detect_raids(prev_ctx, ctx) -> list:
         return []
     me = str(ctx.tag).upper()
     date = save_date(new)
+    before = raid_snapshot(old, me)     # first: the new one's entry may clear the cache (#1418)
     after = raid_snapshot(new, me)
-    out = raid_alerts(raid_snapshot(old, me), after, me, date,
+    out = raid_alerts(before, after, me, date,
                       _holders(new, getattr(ctx, "index", None), me, after))
     return out + stuck_alerts(new, getattr(ctx, "index", None), me, date)
 
@@ -1191,7 +1192,8 @@ def _holders(text: str, index, me: str, rows: dict) -> dict:
     if index is None or not any(r["by"] == me and r["phase"] != "ENDED" for r in rows.values()):
         return {}
     try:
-        w = _world(S.SaveScan(text), me)
+        from .armies_view import _scan_of_text  # the scan the other detectors share (#1418)
+        w = _world(_scan_of_text(text), me)
         if w is None:
             return {}
         return {str(r.id): h for r in w.raids
