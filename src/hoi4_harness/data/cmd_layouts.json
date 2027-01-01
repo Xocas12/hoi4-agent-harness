@@ -2760,12 +2760,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         },
         {
           "name": "region",
@@ -2779,7 +2780,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found. P10 rig run (#1235, docs/live-check-navy.md): TO FILL."
+      "evidence": "Write 0x13fb4c0: navy (0x289e) handle +0x28, region (0x2a4b) +0x30. Ctor: the task force's handle at +8 -> +0x28, r8d -> +0x30. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P1b rig run (2026-12-27): refused twice by the command's own validity check (posted=0 guard=1) for regions 206 and 173 on task force 599 (home port 241); nothing changed. Stays static until the cause is found. P10 rig run (#1235, docs/live-check-navy.md): TO FILL. P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since."
     },
     "CNavalMissionRemoveRegionCommand": {
       "class": "CNavalMissionRemoveRegionCommand",
@@ -2797,12 +2798,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2818,7 +2820,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10 rig run (#1235, docs/live-check-navy.md): TO FILL."
+      "evidence": "Write 0x13fb670: navy (0x289e) handle +0x28, regions (0x2f21) 4-byte ids at +0x30 (the ctor appends with 0x12e2f0, 4 bytes per element). Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10 rig run (#1235, docs/live-check-navy.md): TO FILL. P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since."
     },
     "CNavalMissionSetRegionsCommand": {
       "class": "CNavalMissionSetRegionsCommand",
@@ -2836,12 +2838,13 @@
           "offset": "0x28",
           "width": 4,
           "default": 61,
-          "note": "the task force's handle type: 61 for fleets and task forces in every 1.20 save read"
+          "note": "the fleet's handle type: 61 for fleets and task forces in every 1.20 save read"
         },
         {
           "name": "tf_id",
           "offset": "0x2c",
-          "width": 4
+          "width": 4,
+          "note": "the FLEET's id, not a task force's: the check (0xc77610) casts the handle to CFleet (#1235 P10R3)"
         }
       ],
       "appends": [
@@ -2857,7 +2860,7 @@
       "status": "confirmed",
       "needs": "class_tests",
       "domain": "navy",
-      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10 rig run (#1235, docs/live-check-navy.md): TO FILL."
+      "evidence": "Same Write (0x13fb670) and layout as CNavalMissionRemoveRegionCommand: navy handle +0x28, regions at +0x30. Only the game's AI posts this class. Read from the executable (Write slot tokens, constructors, factory size); not posted. Factory mode writes the fields a received command carries, so no live object is passed. (#1058) P10 rig run (#1235, docs/live-check-navy.md): TO FILL. P10R3 (#1235): every post with a task force's id was refused with no reason; the check 0xc77610 casts the handle to CFleet (RTTI .?AVCFleet@@), and the regions are the fleet's (its task forces share them in every save read). The planner sends the fleet's id since."
     },
     "CSetNavyEngagementCommand": {
       "class": "CSetNavyEngagementCommand",

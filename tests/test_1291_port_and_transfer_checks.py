@@ -112,3 +112,15 @@ def test_1235_transferring_to_is_the_state_of_the_base_not_the_base():
         return anc.world(text, "GER").wings[28].transferring
     assert transferring(1) == 4
     assert transferring(77) == 77
+
+
+@pytest.mark.parametrize("action,region", [("add_region", 206), ("set_regions", 206),
+                                           ("remove_region", 173)])
+def test_1235_region_orders_name_the_fleet_not_the_task_force(action, region):
+    """P10R3: every region post naming task force 585 was refused with no reason, the control
+    (taking 206 out of task force 590, which held it) too. Their check casts the handle to CFleet
+    (0xc77610), so the order names the task force's fleet."""
+    w = world()
+    w.task_forces[585].regions = [173]
+    plan = anc.plan_fleet({"action": action, "task_force": 585, "region": region}, w, INDEX)
+    assert plan.values["tf_id"] == 5790

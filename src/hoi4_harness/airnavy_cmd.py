@@ -498,20 +498,23 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
                                                  "move": 1 if args.get("move") else 0},
                     f"fleet {t.fleet} based at province {prov}")
     rid = _region(args, index, sea, want_sea=True)
+    # #1235 P10R3: the three region commands name the FLEET, not the task force. Their check
+    # (0xc77610) casts the handle to CFleet, so a task force's handle was refused every time, with
+    # no reason; the regions are the fleet's, shared by its task forces (every save read agrees).
     if action == "add_region":
         if rid in t.regions:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
-        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.id, "region": rid},
-                    f"region {rid} added to task force {t.id}'s area", "task_force", (t.id,),
-                    ("has_region", rid))
+        return Plan("CNavalMissionAddRegionCommand", {"tf_id": t.fleet, "region": rid},
+                    f"region {rid} added to fleet {t.fleet}'s area (task force {t.id})",
+                    "task_force", (t.id,), ("has_region", rid))
     if action == "remove_region":
         if rid not in t.regions:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
-        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.id, "region": [rid]},
-                    f"region {rid} taken out of task force {t.id}'s area")
-    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.id, "region": [rid]},
-                f"task force {t.id}'s area set to region {rid}", "task_force", (t.id,),
-                ("has_region", rid))
+        return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
+                    f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
+    return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
+                f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
+                (t.id,), ("has_region", rid))
 
 
 def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | None:
