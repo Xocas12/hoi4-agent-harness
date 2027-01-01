@@ -353,9 +353,12 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
     far = sorted(w.task_forces.values(), key=lambda t: (t.location == t.home, t.id))
     patrolling = [t for t in w.task_forces.values() if t.mission == 1 and t.regions]
     out["tf_far"] = far[0].id if far else None
-    out["tf_patrol"] = patrolling[0].id if patrolling else None
-    if not patrolling:
-        why.append("no task force patrols regions now (the sweep's control)")
+    # the control and the second fleet's regions: a patrol in ANOTHER fleet (regions are a
+    # fleet's, so one in the same fleet would repeat the first)
+    other = [t for t in patrolling if not far or t.fleet != far[0].fleet]
+    out["tf_patrol"] = other[0].id if other else None
+    if not other:
+        why.append("no task force of another fleet patrols regions now (the sweep's control)")
     t = w.task_forces.get(out["tf_far"]) if out["tf_far"] else None
     ports = []
     for p in sorted(w.naval_bases):
@@ -440,9 +443,10 @@ def choose(s: Session, index, where: dict[int, tuple[float, float]] | None = Non
 
 
 def retest(s: Session, index=None, where=None) -> None:
-    """P10R: P10N's failed steps, each target picked and pre-checked on the save in front of it;
-    then the held-orders step twice on the same game, AI filter off (recorded, expected to fail:
-    in P10N the AI reset a patrol within a day) and on (graded: must hold)."""
+    """P10R: P10N's failed steps, each target picked and pre-checked on the save in front of it.
+    In order: the region sweeps, set/add/remove on two fleets, the held-orders step twice (AI
+    filter off, recorded; on, graded), move, home_base, split, rebase and cancel, then the
+    orders never tried live (engagement, repair, period, aggressiveness) and disband last."""
     if s.filt is not None:
         s.filt(True)
     pick = choose(s, index, where)
@@ -484,19 +488,63 @@ def retest(s: Session, index=None, where=None) -> None:
             s.trial(f"region_sweep_tf{pick[key]}", sweep(pick[key], key == "tf_patrol"))
     a = pick["tf_far"]
     good = accepted.get(a, [])
-    if len(good) < 2:
-        s.step("set_regions", lambda: (False, f"the game took {good} of {list(SWEEP)} on task "
-                                              f"force {a}: see the region_sweep notes"))
-    else:
+
+    def regions_on(t_id, took, suffix):
+        """set, add and remove on ``t_id``'s fleet, with two regions the sweep saw it take
+        (#1235 P10R4: the region orders name the fleet; a second fleet so one odd fleet does
+        not decide it)."""
+        if len(took) < 2:
+            s.step(f"set_regions{suffix}", lambda: (False, (
+                f"the game took {took} of {list(SWEEP)} on task force {t_id}'s fleet: see the "
+                f"region_sweep notes")))
+            return
+        s.step(f"set_regions{suffix}", posted(
+            s, "fleet_order", lambda: tf(s, t_id).regions == [took[0]], days=1,
+            action="set_regions", task_force=t_id, region=took[0]))
+        s.step(f"add_region{suffix}", posted(
+            s, "fleet_order", lambda: took[1] in tf(s, t_id).regions, days=1,
+            action="add_region", task_force=t_id, region=took[1]))
+        s.step(f"remove_region{suffix}", posted(
+            s, "fleet_order", lambda: took[0] not in tf(s, t_id).regions, days=1,
+            action="remove_region", task_force=t_id, region=took[0]))
+
+    if a and good:
         s.step("patrol", posted(s, "fleet_order", lambda: tf(s, a).mission == 1, days=1,
                                 action="mission", task_force=a, mission="patrol"))
-        s.step("set_regions", posted(s, "fleet_order", lambda: tf(s, a).regions == [good[0]],
-                                     days=1, action="set_regions", task_force=a, region=good[0]))
-        s.step("add_region", posted(s, "fleet_order", lambda: good[1] in tf(s, a).regions,
-                                    days=1, action="add_region", task_force=a, region=good[1]))
-        s.step("remove_region", posted(s, "fleet_order", lambda: tf(s, a).regions == [good[1]],
-                                       days=1, action="remove_region", task_force=a,
-                                       region=good[0]))
+    if a:
+        regions_on(a, good, "")
+    b = pick["tf_patrol"]
+    if b and tf(s, b) is not None and tf(s, a) is not None and tf(s, b).fleet != tf(s, a).fleet:
+        regions_on(b, accepted.get(b, []), "_fleet2")
+    else:
+        s.step("set_regions_fleet2", lambda: (False, (
+            f"SETUP: no second fleet: task force {b} is gone or in task force {a}'s fleet")))
+
+    # held_10_days next: it needs the regions above, and a crash in a later step costs it nothing
+    if not good or not pick["air"]:
+        s.step("held_10_days_filter_on", lambda: (False, (
+            f"SETUP: it needs a sea region the game took on task force {a} and a wing to order; "
+            f"the game took {good or 'none'} of {list(SWEEP)} (see the region_sweep notes), "
+            f"wing and region: {pick['air'] or 'none'} ({'; '.join(pick['why']) or 'no reason'})")))
+        held = False
+    else:
+        held = True
+        regions, (wid, rid) = good[:2], pick["air"]
+        for phase, on in (("filter_off", False), ("filter_on", True)):
+            if s.filt is None and on:
+                s.step(f"held_10_days_{phase}",
+                       lambda: (False, "this tree has no AI filter (#1279)"))
+                continue
+            if s.filt is not None:
+                s.filt(on)
+            claims, err = day0_orders(s, a, regions, wid, rid)
+            run = ((lambda e=err: (False, "SETUP: " + e)) if claims is None
+                   else held_step(s, *claims))
+            if on:
+                s.step(f"held_10_days_{phase}", run)
+            else:    # expected to fail without the filter: recorded, not graded
+                s.trial(f"held_10_days_{phase}", run)
+
     from hoi4_harness import air_navy as an
 
     prov_region, _names, sea = an.region_map(index)
@@ -530,6 +578,8 @@ def retest(s: Session, index=None, where=None) -> None:
                 tf(s, m).location == target or (tf(s, m).path or (None,))[-1] == target),
                 days=2, action="move", task_forces=[m], province=target)()
         s.step("move", move)
+    if s.filt is not None:
+        s.filt(True)         # the rest with the filter on, as a commanding LLM plays
     if pick["home"] and tf(s, a) is not None:
         fleet = tf(s, a).fleet
         s.step("home_base", posted(s, "fleet_order", lambda: all(
@@ -562,36 +612,81 @@ def retest(s: Session, index=None, where=None) -> None:
         s.step("rebase_then_cancel", rebase_then_cancel)
         s.step("refuse_cancel_rebase", refused(s, "wing_order", lambda: wing(s, r).base,
                                                action="cancel_rebase", wing=r))
-    if pick["air"]:
+    if pick["air"] and not held:
+        # held_10_days gives this wing the same region and mission, so these run only without it
         wid, rid = pick["air"]
         s.step("wing_region", posted(s, "wing_order", lambda: wing(s, wid).region == rid, days=1,
                                      action="region", wing=wid, region=rid))
         s.step("wing_mission", posted(s, "wing_order", lambda: bool(wing(s, wid).mission & 1),
                                       days=1, action="mission", wing=wid,
                                       mission="air_superiority"))
-    if not good or not pick["air"]:
-        s.step("held_10_days_filter_on", lambda: (False, (
-            f"SETUP: it needs a sea region the game took on task force {a} and a wing to order; "
-            f"the game took {good or 'none'} of {list(SWEEP)} (see the region_sweep notes), "
-            f"wing and region: {pick['air'] or 'none'} ({'; '.join(pick['why']) or 'no reason'})")))
-        return
-    regions, (wid, rid) = good[:2], pick["air"]
-    for phase, on in (("filter_off", False), ("filter_on", True)):
-        if s.filt is None and on:
-            s.step(f"held_10_days_{phase}", lambda: (False, "this tree has no AI filter (#1279)"))
-            continue
-        if s.filt is not None:
-            s.filt(on)
-        claims, err = day0_orders(s, a, regions, wid, rid)
-        run = (lambda e=err: (False, "SETUP: " + e)) if claims is None else held_step(s, *claims)
-        if on:
-            s.step(f"held_10_days_{phase}", run)
-        else:    # expected to fail without the filter: recorded, not graded
-            s.trial(f"held_10_days_{phase}", run)
+    settings_steps(s, pick)
     if s.filt is not None:
         s.filt(False)
         s.trial("after_release", lambda: (True, f"filter released at {s.date}: the AI's next "
                                                 "orders to the held units show in later saves"))
+
+
+#: P10R4 (#1235): the orders never tried live, each set to a value other than the one in the
+#: save and graded by the value in the next save
+ENGAGEMENT_NEXT = {1: 2}          # rule now -> rule to set (anything else -> 1)
+REPAIR_NEXT = {3: 5}              # mode now -> mode to set (anything else -> 3)
+
+
+def wing_block(text: str, ident: int) -> str:
+    """The save's block of air wing ``ident`` ('' when gone)."""
+    at = text.find(f"\n\t\t\tair_wings={{\n\t\t\t\tid={{ id={ident} type=69 }}")
+    if at < 0:
+        return ""
+    open_at = text.index("{", at)
+    return text[open_at:anc.sg.matching_brace(text, open_at)]
+
+
+def settings_steps(s: Session, pick: dict) -> None:
+    """engagement and repair on a task force, period and aggressiveness on a wing, then disband
+    on the smallest wing the plan does not use. Each sets a value other than the save's and
+    passes only on the value the next save shows."""
+    t_id = pick["tf_far"]
+    t = tf(s, t_id) if t_id else None
+    if t is None:
+        s.step("engagement", lambda: (False, f"SETUP: task force {t_id} is gone"))
+    else:
+        rule = ENGAGEMENT_NEXT.get(t.engagement, 1)
+        s.step("engagement", posted(s, "fleet_order", lambda: tf(s, t_id).engagement == rule,
+                                    days=1, action="engagement", task_forces=[t_id], rule=rule))
+        t = tf(s, t_id)
+        mode = REPAIR_NEXT.get(t.repair if t else None, 3)
+        s.step("repair", posted(s, "fleet_order", lambda: tf(s, t_id).repair == mode, days=1,
+                                action="repair", task_forces=[t_id], mode=mode))
+    used = {pick["split"], (pick["rebase"] or (None,))[0], (pick["air"] or (None,))[0]}
+    w = s.world()
+    fighters = sorted((x for x in w.wings.values() if x.id not in used and x.transferring is None
+                       and x.kind != "transport_plane"), key=lambda x: (x.planes, x.id))
+    if not fighters:
+        s.step("period", lambda: (False, "SETUP: no wing the plan leaves free"))
+        return
+    small, other = fighters[0], fighters[-1]
+    if other.id != small.id:
+        name = "day" if other.period != 0 else "both"
+        value = anc.PERIODS[name]
+        s.step("period", posted(s, "wing_order", lambda: wing(s, other.id).period == value,
+                                days=1, action="period", wing=other.id, period=name))
+
+        def aggressiveness():
+            """The save has no aggressiveness key for a wing at the default (none in P10R3's
+            saves), so this passes only if one appears with the value set; otherwise it says
+            the save cannot show it."""
+            before = re.findall(r"\n\t+(\w*aggress\w*)=(\S+)", wing_block(s.text, other.id))
+            ok, text = s.order("wing_order", action="aggressiveness", wing=other.id, level="low")
+            s.wait(1)
+            after = re.findall(r"\n\t+(\w*aggress\w*)=(\S+)", wing_block(s.text, other.id))
+            shown = any(v.startswith("2") or v.startswith("0.5") for _k, v in after)
+            return ok and shown, (f"{text} | the wing's block: before {before or 'no key'}, "
+                                  f"after {after or 'no key (the save cannot show it)'}")
+        s.step("aggressiveness", aggressiveness)
+    # disband last, on the smallest wing the plan does not use
+    s.step("disband", posted(s, "wing_order", lambda: wing(s, small.id) is None, days=1,
+                             action="disband", wing=small.id))
 
 
 PLANS = {"vanilla": vanilla, "retest": retest}
