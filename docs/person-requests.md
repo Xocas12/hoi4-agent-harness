@@ -39,6 +39,12 @@ air bases has not been posted.
 Given ahead, without an id: a refusal is posted each time the person sends that kind; an acceptance is used
 once, within about three months. Neither touches anybody else's requests.
 
+What became of each request sent, also one of `diplomacy_steer` `send`, is told once (#1475,
+`sent_requests.py`): accepted when the right, pact or faction place is in force in a save; void when the two
+are at war, in one faction now, or the other country fell; else refused, or after 30 days refused or lapsed,
+because the save does not say which. The save keeps no reason for a refusal. The game's own saves are read;
+one is asked for when none came for 7 game days.
+
 ### What other countries ask (#1329)
 
 The game's AI answers another country's request, and `diplomacy_steer` can say its answer beforehand. For

@@ -486,6 +486,8 @@ class DiplomacyRoute(_Route):
     #: ``(target, action) -> why``: a request of that kind still waits for their answer, or one went
     #: to them within the day (send_request.SendRoute.waits); '' or None when it may go
     waits = None
+    #: the :class:`sent_requests.SentRequests` that follows what this route sends (#1475)
+    ledger = None
     #: ``(target, action) -> answer``: the standing answers the loaded save holds (decisions.Desk.diplo)
     seeded = None
 
@@ -604,6 +606,8 @@ class DiplomacyRoute(_Route):
                            text=f"{got.text}; sending it now was refused by the game's own check"
                                 f"{cmdchannel.said(ack)}")
         self._log(f"diplomacy {self.tag}: {action} sent to {target} by command")
+        if self.ledger is not None:
+            self.ledger.note(target, action)
         return replace(got, text=f"{got.text}; sent to {target} now")
 
 

@@ -2228,6 +2228,27 @@ class Responder:
         thread.start()
         return thread
 
+    def sent_requests_tick(self) -> threading.Thread | None:
+        """#1475: what became of the requests this country sent, on a side thread (it reads a save)."""
+        from . import sent_requests
+
+        sent, last = sent_requests.SENT.get(self.tag.upper()), self.__dict__.get("_sent_thread")
+        if sent is None or (last is not None and last.is_alive()):
+            return last
+
+        def run() -> None:
+            try:
+                for said in sent.tick(str(self._now_date() or self._date() or "")):
+                    self._log(f"responder {self.tag}: {said}")
+                    self._late_news.append(said)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"sent-requests-{self.tag}")
+        self._sent_thread = thread
+        thread.start()
+        return thread
+
     def request_tick(self) -> threading.Thread | None:
         """#1294, #1329: take in the requests held for this country, on a side thread (an answer
         waits for its ack, and some terms for a save), and wake the LLM for those it must answer."""
@@ -5455,6 +5476,10 @@ class Responder:
             self.launch_sends_tick(lines)
         except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
             self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
+        try:
+            self.sent_requests_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the requests this country sent
+            self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
         try:
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests
