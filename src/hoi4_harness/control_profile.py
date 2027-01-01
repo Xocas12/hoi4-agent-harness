@@ -314,11 +314,12 @@ ROUTE_WORDS: dict[str, tuple[str, str | None]] = {
 #: Domains whose command route posts a layout only read from the executable until it is
 #: confirmed live: ``unproven=<domain>`` lets it post as read (the rehearsal's switch).
 UNPROVEN = ("production", "events", "diplomacy", "focus", "doctrines", "projects", "research",
-            "air", "navy", "templates", "trade")
+            "templates", "trade")
 #: Domains that have left UNPROVEN: ``unproven=<domain>`` in an older spec is still taken (it
-#: changes nothing their confirmed layouts need). raids: launch and the raid AI hold passed live
-#: (#1218).
-PROVEN = ("raids",)
+#: changes nothing their confirmed layouts need, and posts the layouts still static as read).
+#: raids: launch and the raid AI hold passed live (#1218). air and navy: P1b, P10R3 and P10R4,
+#: per layout (#1235).
+PROVEN = ("raids", "air", "navy")
 #: Domains that were UNPROVEN until a rig run confirmed them: ``unproven=<domain>`` in a profile
 #: written before that is read and changes nothing.
 CONFIRMED = ("intelligence",)
