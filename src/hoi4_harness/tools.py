@@ -222,8 +222,9 @@ def _removed(kind: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def order_schema(kind: str) -> dict:
-    """The kind's parameters as a JSON Schema: overrides applied, removed values taken out."""
+def order_schema(kind: str, live: bool = False) -> dict:
+    """The kind's parameters as a JSON Schema: overrides applied, removed values taken out.
+    ``live``: the arguments only the launch plan carries are taken out too (#1308)."""
     kind = strip_tool_prefix(kind)
     sources = _sources()
     if kind not in sources:
@@ -237,6 +238,11 @@ def order_schema(kind: str) -> dict:
         prop = schema["properties"].get(arg)
         if isinstance(prop, dict) and "enum" in prop:
             prop["enum"] = [v for v in prop["enum"] if v not in removed]
+    if live:
+        from . import live_routes
+
+        for arg in live_routes.PLAN_ONLY_ARGS.get(kind, {}):
+            schema["properties"].pop(arg, None)
     return playset_text.current().schema(schema)
 
 
@@ -255,6 +261,18 @@ LIVE_NOTES = {
                            "below the number asked (as for production_target).",
     "steer_navy": " While the game runs kind dominance is not available (it names a sea region): "
                   "use set_region_order with order dominate.",
+}
+
+
+#: A kind's description while the game runs, where an argument of it is plan-only
+#: (live_routes.PLAN_ONLY_ARGS, #1308): the catalog's words would offer what cannot be done.
+LIVE_DESCRIPTIONS = {
+    "set_occupation_law": (
+        "Set the default occupation law for all the land you occupy: the law's own visible and "
+        "available conditions are checked, and every override below the default is cleared. "
+        "While the game runs there is no override for one occupied country or one state (no "
+        "occupied, no state): it needs one script entry per law and country or state, too many "
+        "for the game to load."),
 }
 
 
@@ -282,6 +300,8 @@ SPY_MASTER_NOTES = {
 
 def _description(kind: str, live: bool = False) -> str:
     description = _sources()[kind][0]
+    if live:
+        description = LIVE_DESCRIPTIONS.get(kind, description)
     if live and kind in LIVE_NOTES:
         description += LIVE_NOTES[kind]
     if kind == "diplomacy_act":
@@ -709,7 +729,7 @@ def order_specs(tag: str, live: bool = False, clock: bool = False, profile=None)
         offer = surface_ops.offer_text(tag) if kind == surface_ops.ORDER else ""
         specs.append(ToolSpec(kind, _description(kind, live) + offer + " Checks the order and returns what "
                               "it compiles to; it does not run it: put it in add_rule.",
-                              order_schema(kind)))
+                              order_schema(kind, live)))
     return specs
 
 
@@ -1573,7 +1593,7 @@ def orders_text(tag: str, live: bool = False) -> str:
     for kind in kinds():
         if live and not live_routes.is_live(kind):
             continue
-        lines += [f"## {kind}", f"`{kind} {shape(order_schema(kind))}`", "",
+        lines += [f"## {kind}", f"`{kind} {shape(order_schema(kind, live))}`", "",
                   _description(kind, live), ""]
     if live:
         lines += ["## Not available while the game runs", ""]
