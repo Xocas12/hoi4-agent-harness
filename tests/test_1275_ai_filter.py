@@ -34,7 +34,7 @@ def test_1275_the_filter_is_static_and_names_every_class_the_go_named():
                  "CNavalMissionMoveCommand", "CNavalMissionSetTypeCommand", "CSetNavyEngagementCommand",
                  "CNavyRepairModeCommand", "CStratAirSetMissionCommand", "CStratAirTransferCommand"):
         assert want in names
-    assert len(names) == 19
+    assert len(names) == 20                     # #1473: CDeployAirWingCommand, read by country
     with pytest.raises(ValueError, match="static, not confirmed"):
         cmdchannel.ai_filter_install()
     with pytest.raises(ValueError, match="static, not confirmed"):
@@ -43,7 +43,7 @@ def test_1275_the_filter_is_static_and_names_every_class_the_go_named():
 
 def test_1275_the_recipes_carry_five_classes_and_fifteen_units_a_message():
     inst = cmdchannel.ai_filter_install(allow_static=True)
-    assert [len(r.args) for r in inst] == [12, 12, 12, 10]
+    assert [len(r.args) for r in inst] == [12, 12, 12, 12]       # #1473: a 20th class
     assert all(r.flags == cmdchannel.FLAG_AI_FILTER and r.wire == 4 for r in inst)
     assert inst[0].blob[:5] == bytes.fromhex("ff504884c0") and len(inst[0].blob) == 48
     units = [_h(TF, 585)] + [_h(WING, i) for i in range(1, 21)]
@@ -166,7 +166,7 @@ def test_1275_the_slot_function_allocates_logs_and_calls_nothing_but_the_origina
 
 def test_1275_a_dll_from_before_refuses_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_AI_FILTER = 32768" in src and "#define KNOWN_FLAGS 0x1ffffu" in src
+    assert "FLAG_AI_FILTER = 32768" in src and "#define KNOWN_FLAGS 0x3ffffu" in src
     assert 'llmb_log("llmb_cmd ai filter (pid %lu)"' in src
     assert cmdchannel.FLAG_AI_FILTER == 32768
 
@@ -203,7 +203,8 @@ def _route(chan, filtered=("navy", "air"), clock=None):
     t = clock or [0.0]
     r = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: chan, Path("x"),
                              lambda: {"GER": 5}, None, filtered=filtered,
-                             clock=lambda: t[0], sleep=lambda s: None)
+                             clock=lambda: t[0], sleep=lambda s: None,
+                             hold_deploys=False)   # the units alone (#1473 has its own)
     r._fleets(anc.World(task_forces={585: anc.TaskForce(585, 77, "a", "f", 0, [], 1, 2, 0, 0),
                                      599: anc.TaskForce(599, 77, "b", "f", 0, [], 1, 2, 0, 0)}))
     return r, t

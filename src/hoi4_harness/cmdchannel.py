@@ -82,6 +82,9 @@ FLAG_AI_FILTER = 32768
 #: resolve slot (vtable slot 8), which fills a pointer its Read slot leaves to it, and refuses
 #: unless it found the unit type asked for. A layout opts in with ``resolve``; no other does.
 FLAG_RESOLVE = 65536
+#: With FLAG_ACTION only, and no command (#1475): what the other country would answer to that
+#: request, and why, as the diplomacy screen shows it before sending. See ``likely_answer``.
+FLAG_ANSWER = 131072
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -941,7 +944,7 @@ def call_hold_ack(line: str) -> dict | None:
 #: The AI filter's operations (#1275) and how many handles one list message carries.
 AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS = 1, 2, 3, 4
 AF_PER_CHUNK, AF_MAX = 15, 512
-_AF_UNITS = {"array": 0, "one": 1}
+_AF_UNITS = {"array": 0, "one": 1, "country": 3}
 
 
 def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
@@ -1000,6 +1003,13 @@ def af_sender(country: int) -> int:
     """The list entry that holds the AI's answers to every request of the country with this tag
     index; a request's own handle in the same list lets that one through (#1294)."""
     return 0xFFFFFFFF | country << 32
+
+
+def af_own(country: int) -> int:
+    """The list entry that holds every AI command of a class the layout reads by country
+    (``units: country``) for the country with this tag index: the AI's deploys from its stock
+    (#1473). The country's own posts and the screen's pass."""
+    return 0xFFFFFFFD | country << 32
 
 
 def af_kind(kind: int) -> int:
@@ -1122,6 +1132,54 @@ def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
             "chances": {k: round(v / scale, 4) for k, v in out.items()},
             "success_or_better": round(s / scale, 4),
             "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
+
+
+_ANSWER_FNS = ("sum", "clear", "is_ai")
+
+
+def likely_answer(request: str, actor: int, target: int, *, layouts: dict | None = None,
+                  allow_static: bool = False) -> Recipe:
+    """The read-only query for the diplomacy screen's "they will / will not accept" and its reasons
+    (#1475): the request as ``CDiplomaticActionCommand`` sends it, never posted, and the engine's
+    own functions for the sum (the layouts' ``queries.likely_answer``). Whether the request itself
+    may be sent yet (its action's status) does not matter here."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("likely_answer")
+    if q is None:
+        raise ValueError("no likely answer query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the likely answer query is {q['status']}, not confirmed in the rig")
+    base = recipe_for("CDiplomaticActionCommand", layouts=lay, allow_static=True, action=request,
+                      actor=actor, target=target)
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _ANSWER_FNS)
+    if len(sig) != 8 * len(_ANSWER_FNS):
+        raise ValueError("every likely answer signature is 8 bytes")
+    blob = struct.pack("<5I4H", *(_hex(q, f"{n}_rva") for n in (*_ANSWER_FNS, "list_alloc", "need")),
+                       _hex(q, "enough_slot"), _hex(q, "action_offset"), _hex(q, "target_offset"), 0) + sig
+    return Recipe(base.ctor_rva, base.size, base.args, blob, FLAG_ACTION | FLAG_ANSWER, name="likely answer")
+
+
+def likely_answer_ack(line: str) -> dict | None:
+    """``{"can", "why", "human", "total", "need", "reasons": [(value, is a factor, text)]}`` from an
+    answer to :func:`likely_answer`; None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("answer") != "1":
+        return None
+    if kv.get("can") != "1":
+        return {"can": False, "why": kv.get("reason", "").strip(), "human": False, "reasons": []}
+    if kv.get("human") == "1":
+        return {"can": True, "why": "", "human": True, "reasons": []}
+    try:
+        reasons = []
+        for i in range(int(kv["n"])):
+            if f"r{i}" not in kv:           # the DLL's line holds only so many
+                break
+            value, _, text = kv[f"r{i}"].partition(" ")
+            reasons.append((int(value.rstrip("%")), value.endswith("%"), text.strip()))
+        return {"can": True, "why": "", "human": False, "yes": kv["yes"] == "1", "total": int(kv["total"]),
+                "need": int(kv["need"]), "reasons": reasons}
+    except (KeyError, ValueError):
+        return None
 
 
 #: #1256: where a reach plan's tail starts in the blob (the names must end before it), as in
