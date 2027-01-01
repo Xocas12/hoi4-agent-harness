@@ -231,6 +231,14 @@ TREE_WAIT_S = 3.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
+#: Seconds between two beats of the leases' own thread (#1458, ``Responder.start_leases``). A
+#: keeper posts only when its own interval has passed or its list changed, so this is how late a
+#: renewal or a new claim can be, whatever the tick is doing.
+LEASE_BEAT_S = 10.0
+#: The longest ``close()`` waits for a list on its way before it gives the units back.
+RELEASE_WAIT_S = 2.0
+#: The tick and the leases' thread both start the renewals: one of them at a time looks and starts.
+_LEASE_START = threading.Lock()
 #: The reasons one queued plan job keeps; later ones are counted, and the situation lists them all.
 MAX_REASONS = 12
 #: ``<run_dir>/timeline.jsonl``: wall-clock marks of the reaction loop (alerts, wake, plan turn
@@ -2073,10 +2081,7 @@ class Responder:
             except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
                 self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
 
-        thread = threading.Thread(target=run, daemon=True, name=f"raidhold-{self.tag}")
-        self._raid_hold_thread = thread
-        thread.start()
-        return thread
+        return _one_at_a_time(self, "_raid_hold_thread", f"raidhold-{self.tag}", run)
 
     def ai_filter_tick(self) -> threading.Thread | None:
         """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
@@ -2094,15 +2099,44 @@ class Responder:
         def run() -> None:
             try:
                 said = route.keep_filter()
-                if said:
+                if said and said != getattr(self, "_ai_filter_said", ""):     # tried again in 5 s (#1477)
                     self._log(f"responder {self.tag}: {said}")
+                    self._ai_filter_said = said
             except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
                 self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
 
-        thread = threading.Thread(target=run, daemon=True, name=f"aifilter-{self.tag}")
-        self._ai_filter_thread = thread
-        thread.start()
-        return thread
+        return _one_at_a_time(self, "_ai_filter_thread", f"aifilter-{self.tag}", run)
+
+    def lease_beat(self) -> None:
+        """#1458: start what keeps the command DLL's leases: the raid AI hold, the filter list,
+        the watch of the requests that list holds (the hold is given up when the watch has not
+        come round for requestcmd.WATCH_S) and the project hold. Each posts only when it is due."""
+        for what, renew in (("raid AI hold", self.raid_hold_tick), ("AI filter", self.ai_filter_tick),
+                            ("the person's requests", self.request_tick),
+                            ("project hold", self.project_hold_tick)):
+            if self._stopping.is_set():
+                return
+            try:
+                renew()
+            except Exception as exc:  # noqa: BLE001 - one lease must never stop the others
+                self._log(f"responder {self.tag}: {what}: {type(exc).__name__}: {exc}")
+
+    def start_leases(self) -> Responder:
+        """#1458: keep the DLL's leases from a thread of their own (``leases-<TAG>``), until
+        ``close()``. The tick starts the renewals at its end, and a tick that applies a batch of
+        wing orders takes minutes where a lease lasts 180 s: in the game of 2027-01-01 the raid AI
+        hold was out for 7 to 23% of the time and the hold on requests for 10 to 29%."""
+        last = getattr(self, "_lease_thread", None)
+        if last is not None and last.is_alive():
+            return self
+
+        def run() -> None:
+            while not self._stopping.wait(LEASE_BEAT_S):
+                self.lease_beat()
+
+        self._lease_thread = threading.Thread(target=run, daemon=True, name=f"leases-{self.tag}")
+        self._lease_thread.start()
+        return self
 
     def launch_sends(self):
         """The requests of the launch plan's rules (launch_sends.py, #1474), or None when no
@@ -2169,10 +2203,7 @@ class Responder:
             except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
                 self._log(f"responder {self.tag}: the person's requests: {type(exc).__name__}: {exc}")
 
-        thread = threading.Thread(target=run, daemon=True, name=f"requests-{self.tag}")
-        self._request_thread = thread
-        thread.start()
-        return thread
+        return _one_at_a_time(self, "_request_thread", f"requests-{self.tag}", run)
 
     def project_hold_tick(self) -> threading.Thread | None:
         """#1293: while the LLM changes a special project facility, keep the game's AI off it, on a
@@ -2194,10 +2225,7 @@ class Responder:
             except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
                 self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
 
-        thread = threading.Thread(target=run, daemon=True, name=f"projecthold-{self.tag}")
-        self._project_hold_thread = thread
-        thread.start()
-        return thread
+        return _one_at_a_time(self, "_project_hold_thread", f"projecthold-{self.tag}", run)
 
     def template_tick(self) -> threading.Thread | None:
         """#1233: collect what a division template's price still wants, and look at a newer save for
@@ -5593,6 +5621,11 @@ class Responder:
         """#1275: the fleets and wings go back to the game's AI when this responder stops."""
         from . import deskcmd
 
+        # #1458: the leases' thread starts no list after the stop, and a list on its way is sent
+        # before the release, not after it
+        for thread in (getattr(self, "_lease_thread", None), getattr(self, "_ai_filter_thread", None)):
+            if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+                thread.join(RELEASE_WAIT_S)
         route = deskcmd.AI_FILTERS.get(self.tag.upper())
         try:
             said = route.release_filter() if route is not None else ""
@@ -5644,6 +5677,20 @@ class Responder:
             self.typing.clear(self.tag)
         except (OSError, TimeoutError):
             pass
+
+
+def _one_at_a_time(owner, attr: str, name: str, run: Callable[[], None]) -> threading.Thread:
+    """Start ``run`` on a side thread named ``name``, unless the last one kept in ``owner.attr``
+    is still at it. The tick and the leases' thread (#1458) both ask, so the look and the start
+    are one step: two lists sent at once would share a generation number."""
+    with _LEASE_START:
+        last = getattr(owner, attr, None)
+        if last is not None and last.is_alive():
+            return last
+        thread = threading.Thread(target=run, daemon=True, name=name)
+        setattr(owner, attr, thread)
+        thread.start()
+        return thread
 
 
 # --- the live channel, attached once the game runs --------------------------------------------

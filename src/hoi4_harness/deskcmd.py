@@ -184,8 +184,8 @@ class _Filter:
 
     #: The DLL gives everything back to the game's AI by itself this long after the last list, so
     #: a responder that is gone, or a person who stopped it, leaves nothing without the AI for
-    #: longer. The responder renews every FILTER_RENEW_S from its tick, which planning turns and
-    #: the 20 s re-finds do not stop: two renewals may be missed before anything lapses.
+    #: longer. The responder renews every FILTER_RENEW_S from a thread of its own (#1458:
+    #: a tick that applies a batch of orders takes minutes), and from the tick's end as before.
     FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
     _filter_installed = _requests_installed = False

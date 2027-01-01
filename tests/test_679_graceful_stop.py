@@ -31,6 +31,9 @@ class FakeResponder:
     def tick(self):
         self.ticks += 1
 
+    def start_leases(self):                 # #1458: the loop starts the leases' thread
+        return self
+
     def close(self):                        # Responder.close: the clock parts are closed
         self.clock_hold.close()
 
