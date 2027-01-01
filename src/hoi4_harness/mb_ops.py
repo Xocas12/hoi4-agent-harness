@@ -154,6 +154,12 @@ class OpError(ValueError):
     """An op or an argument that cannot be encoded."""
 
 
+class LeafBudgetError(OpError):
+    """An op's table has more leaves than :data:`MAX_LEAVES`: the install stops and says so,
+    instead of leaving the op out of the country's dispatch (#1356: SOV's op 24 once vanished
+    that way, with only a comment in the generated file to show it)."""
+
+
 @dataclass(frozen=True)
 class Arg:
     """One argument: its name in the order's arguments, and the table its number indexes.
@@ -286,7 +292,7 @@ class Tables:
             technologies=tuple(sorted(index.technologies)),
             laws=tuple(laws),
             equipment=tuple(equipment),
-            buildings=tuple(BUILDINGS),
+            buildings=tuple(_with_playset(BUILDINGS, index, "state")),
             diplomacy=tuple(DIPLOMACY_ACTS),
             states=tuple(sorted(int(s) for s in index.states if str(s).isdigit())),
             regions=tuple(sorted(_regions(index)[0])),
@@ -360,6 +366,20 @@ class Tables:
         raw.pop("playset_stamp", None)      # playset_files.STAMP_KEY: the playset it was built from
         extra = {k: tuple(v) for k, v in (raw.pop("extra", None) or {}).items()}
         return cls(**{k: tuple(v) for k, v in raw.items()}, extra=extra)
+
+
+def _with_playset(names, index, kind: str) -> list[str]:
+    """The harness's building names, then the playset's other buildings of that kind by id, at
+    the end so the numbers of the ones before stay put (#1356)."""
+    out = list(names)
+    try:
+        from .adapters.console import construction_names, province_names
+
+        extra = construction_names(index) if kind == "state" else province_names(index)
+    except Exception:  # noqa: BLE001 - a playset without readable buildings keeps the fixed list
+        extra = []
+    out += [b for b in extra if b not in out]
+    return out
 
 
 def _regions(index) -> tuple[set[int], set[int]]:
@@ -954,8 +974,13 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
     # The product counts combinations the compiler refuses too (a sea mission over land): the
     # real leaves are counted as they are built, against the same budget.
     if size > 4 * max_leaves:
-        raise OpError(f"{op.name}: {size} leaves is more than {max_leaves}")
+        raise LeafBudgetError(f"{op.name}: {size} leaves is more than {max_leaves}")
     made = [0]
+    # #1356: in the scope form only one leaf per value of the other arguments is written, so the
+    # grid it is checked against may hold more (op 14: every state times every building); the
+    # budget applies to what is written, below, when the form does not fit
+    scoping = scope_args_on() and any(a.scope for _i, a in branch)
+    budget = 4 * max_leaves if scoping else max_leaves
     #: every leaf built, by its branch arguments' numbers (None: the compiler refused it)
     grid = {} if grid is None else grid
     path: list[int] = []
@@ -969,8 +994,8 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
                 else _leaf(op, tag, args, subs)
             if got:
                 made[0] += 1
-                if made[0] > max_leaves:
-                    raise OpError(f"{op.name}: more than {max_leaves} leaves")
+                if made[0] > budget:
+                    raise LeafBudgetError(f"{op.name}: more than {budget} leaves")
             grid[tuple(path)] = got
             return got
         i, arg = branch[level]
@@ -1002,6 +1027,8 @@ def op_tree(op: LiveOp, tag: str, tables: Tables, *, states: Sequence[int] | Non
             return scoped
         _log.warning("%s: the scope form does not fit (a body differs beyond its id): one leaf "
                      "per id, as without the switch", op.name)
+    if made[0] > max_leaves:
+        raise LeafBudgetError(f"{op.name}: more than {max_leaves} leaves")
     if len(branch) == 2:
         seq = sequence_tree(grid, (f"llmb_mb_a{branch[0][0]}", f"llmb_mb_a{branch[1][0]}"))
         if seq is not None and len("\n".join(seq)) < len("\n".join(nested)):
@@ -1206,6 +1233,8 @@ def dispatch_text(tag: str, ops: Iterable[LiveOp], tables: Tables, *,
                 leaves.append((op.op, "\n".join(lines)))
             else:
                 refused.append(f"# op {op.op} {op.name}: the compiler refused every combination")
+        except LeafBudgetError:
+            raise
         except OpError as exc:
             refused.append(f"# op {op.op} {op.name} not generated: {exc}")
     head = [
@@ -1323,6 +1352,12 @@ TABLES_FILE = "llmb_mb_tables.json"
 SIZES_FILE = "llmb_mb_sizes.json"
 
 
+def trigger_file(tag: str) -> str:
+    """The scripted triggers the live ops of ``tag`` call (#1356: the construction screen's state
+    checks)."""
+    return f"common/scripted_triggers/llm_bridge_mb_cr_{tag.upper()}.txt"
+
+
 def ops_file(tag: str) -> str:
     return f"common/scripted_effects/llm_bridge_mb_ops_{tag.upper()}.txt"
 
@@ -1412,15 +1447,26 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequ
         ids = table_ids(per_tag[tag], table_ops) if check else None
 
         def one(tag=tag, ids=ids):
+            from . import construction_rules
+
             subs: dict[str, str] = {}
-            text = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains, subs=subs,
-                                 check=ids)
-            return text, sub_text(tag, subs)
+            # #1356: op 24's leaves call one trigger and one effect per building for the state's
+            # clauses; both are written here, beside the leaves that call them
+            with construction_rules.compact({}) as found:
+                text = dispatch_text(tag, ops, per_tag[tag], states=states, domains=domains,
+                                     subs=subs, check=ids)
+            triggers, why = construction_rules.definitions(found)
+            for inner, name in why.items():
+                subs[inner] = name
+            return text, sub_text(tag, subs), triggers
 
         key = memo_key and gencache.digest(memo_key, tag, per_tag[tag].to_json(),
                                            [[op.name, op.op] for op in ops], states, domains, ids)
-        files[ops_file(tag)], files[sub_file(tag)] = gencache.memo("mb_dispatch", key, one)
+        (files[ops_file(tag)], files[sub_file(tag)],
+         files[trigger_file(tag)]) = gencache.memo("mb_dispatch", key, one)
     for rel, text in files.items():
+        if not text:
+            continue              # no province leaves: no construction triggers file
         target = Path(mod_dir) / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
@@ -1441,7 +1487,8 @@ def install(mod_dir: Path, tags: Sequence[str], tables: Tables | dict, ops: Sequ
     except (OSError, ValueError):
         sizes = {}
     for tag in per_tag:
-        sizes[tag] = sum(len(files[rel].encode("utf-8")) for rel in (ops_file(tag), sub_file(tag)))
+        sizes[tag] = sum(len(files[rel].encode("utf-8"))
+                         for rel in (ops_file(tag), sub_file(tag), trigger_file(tag)))
     sizes_path.write_text(json.dumps(sizes, indent=1, sort_keys=True), encoding="utf-8")
     return written
 
@@ -1456,6 +1503,9 @@ def uninstall(mod_dir: Path) -> list[Path]:
         for path in sorted(folder.glob(pattern)):
             path.unlink()
             removed.append(path)
+    for path in sorted((Path(mod_dir) / "common" / "scripted_triggers").glob("llm_bridge_mb_cr_*.txt")):
+        path.unlink()
+        removed.append(path)
     stub = Path(mod_dir) / DISPATCH_TAGS_FILE
     stub.parent.mkdir(parents=True, exist_ok=True)
     stub.write_text(mailbox_dispatch_stub(), encoding="utf-8", newline="\n")
@@ -1540,7 +1590,7 @@ def live_tables(index, tag: str, *, target_tags: Sequence[str] | None = None,
         "region.orders": tuple(region_orders),
         "prod.families": tuple(families),
         "build.buildings": buildings,
-        "province.buildings": tuple(PROVINCE_BUILDINGS),
+        "province.buildings": tuple(_with_playset(PROVINCE_BUILDINGS, index, "province")),
         "cond.items": tuple(live_rules.cond_items(index, tag, targets, first)),
         "plan_rules": rules,
     })
