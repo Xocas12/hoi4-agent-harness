@@ -1636,53 +1636,60 @@ def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
     reserved = set(reserved) | {INDEX, EVENTS}
     out: list[Section] = []
     for path, render in list(_PAGES.items()):
+        out += render_page(ctx, path, render, reserved)
+    return out
+
+
+def render_page(ctx: PageContext, path: str, render, reserved) -> list[Section]:
+    """One registered page's sections, as page_sections builds them (and the page worker, #1492)."""
+    out: list[Section] = []
+    try:
+        got = render(ctx)
+    except Exception as exc:  # noqa: BLE001
+        out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} failed",
+                           "could not be built", "page", ctx.date, [f"{type(exc).__name__}: {exc}"],
+                           ok=False))
+        return out
+    pages = got if isinstance(got, dict) else {path: got} if got else {}
+    if pages:
+        from . import live_routes
+
+        # #349: a page's "Levers:" never offers a kind the live channel refuses; #403: nor,
+        # channel on or off, a call-shaped name that is no order kind
+        live = live_routes.channel_on()
         try:
-            got = render(ctx)
-        except Exception as exc:  # noqa: BLE001
-            out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} failed",
-                               "could not be built", "page", ctx.date, [f"{type(exc).__name__}: {exc}"],
-                               ok=False))
+            pages = {rel: live_routes.filter_levers(text, live=live) if isinstance(text, str)
+                     else text for rel, text in pages.items()}
+        except Exception as exc:  # noqa: BLE001 - a broken kinds list must not cost the tree
+            if live:
+                raise
+            import logging
+
+            logging.getLogger(__name__).warning("world_file: levers of %s not checked (%s)",
+                                                path, exc)
+    folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+    refused = []
+    for rel, text in pages.items():
+        if not isinstance(text, str):
             continue
-        pages = got if isinstance(got, dict) else {path: got} if got else {}
-        if pages:
-            from . import live_routes
-
-            # #349: a page's "Levers:" never offers a kind the live channel refuses; #403: nor,
-            # channel on or off, a call-shaped name that is no order kind
-            live = live_routes.channel_on()
-            try:
-                pages = {rel: live_routes.filter_levers(text, live=live) if isinstance(text, str)
-                         else text for rel, text in pages.items()}
-            except Exception as exc:  # noqa: BLE001 - a broken kinds list must not cost the tree
-                if live:
-                    raise
-                import logging
-
-                logging.getLogger(__name__).warning("world_file: levers of %s not checked (%s)",
-                                                    path, exc)
-        folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
-        refused = []
-        for rel, text in pages.items():
-            if not isinstance(text, str):
-                continue
-            inside = rel.startswith(folder) if folder else rel == path
-            if not inside or rel in reserved or ".." in rel.split("/"):
-                refused.append(rel)
-                continue
-            body = text.splitlines()
-            title = body[0][2:].strip() if body and body[0].startswith("# ") else rel
-            what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
-            # a registered page obeys the same page size as the built-in ones (dlc/peace.md
-            # ran to 15,500 characters on the 1941 save): one Read is still one look
-            # #1492: a page renders from the save of ctx.save_date, whatever the log's date
-            out += split_long(Section(rel, title, what or title, "page", ctx.date,
-                                      body[1:] if body and body[0].startswith("# ") else body,
-                                      save_of=ctx.save_date if ctx.save_date != ctx.date else ""))
-        if refused:
-            out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
-                               "wrote outside its own path", "page", ctx.date,
-                               [f"refused: {', '.join(sorted(refused))} (a page writes only "
-                                f"{folder + '*' if folder else path})"], ok=False))
+        inside = rel.startswith(folder) if folder else rel == path
+        if not inside or rel in reserved or ".." in rel.split("/"):
+            refused.append(rel)
+            continue
+        body = text.splitlines()
+        title = body[0][2:].strip() if body and body[0].startswith("# ") else rel
+        what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
+        # a registered page obeys the same page size as the built-in ones (dlc/peace.md
+        # ran to 15,500 characters on the 1941 save): one Read is still one look
+        # #1492: a page renders from the save of ctx.save_date, whatever the log's date
+        out += split_long(Section(rel, title, what or title, "page", ctx.date,
+                                  body[1:] if body and body[0].startswith("# ") else body,
+                                  save_of=ctx.save_date if ctx.save_date != ctx.date else ""))
+    if refused:
+        out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
+                           "wrote outside its own path", "page", ctx.date,
+                           [f"refused: {', '.join(sorted(refused))} (a page writes only "
+                            f"{folder + '*' if folder else path})"], ok=False))
     return out
 
 
@@ -2206,14 +2213,28 @@ class WorldFile:
                  log_path: Path | None = None, game_dir: Path | None = None, index=None, layer=None,
                  run_dir: Path | None = None, fallback=None, reader: str = "llm",
                  observer=None, public=None, adapter=None, front=None, maps: bool = False,
-                 person: bool = True):
+                 person: bool = True, pages: str = "now"):
         """``observer`` (world.WorldObserver), ``public`` (a world_public.PublicWorld, or a
         WorldWatch / anything with ``.world``) and ``adapter`` (a logtail.LogTailAdapter) are the
         readers the game session already has (baked.GameSight): passed in, the tree parses no
         save and tails no log of its own. ``front``: a live_front.LiveFrontReader (or anything
         with ``snapshot()``) for the live control overlay. ``maps``: draw maps/*.png (Track 6's
-        mapmodes.render_set) on each new save, when that module is there."""
+        mapmodes.render_set) on each new save, when that module is there. ``pages``: "now"
+        renders the registered pages inside each build; "after" (#1492, the play session) builds
+        and publishes the sections first and renders the pages on a thread of their own, one at
+        a time, the pages a reader opened while old first."""
         self.out = Path(out_dir)
+        self.pages = pages
+        #: registered page -> the sections it last rendered ("after"); rel file -> its page
+        self._page_secs: dict[str, list[Section]] = {}
+        self._page_of: dict[str, str] = {}
+        #: the registered pages opened while old, in the order asked: rendered first
+        self._page_want: list[str] = []
+        self._page_job = None
+        self._page_wake = threading.Event()
+        self._page_thread: threading.Thread | None = None
+        #: (page, seconds) of the page worker's renders, newest last (what a run reports)
+        self.page_times: list[tuple[str, float]] = []
         self.me, self.player = me.upper(), player.upper()
         #: Whether a person plays ``player``; False in a run of LLM countries only (#321).
         self.person = person
@@ -2627,7 +2648,14 @@ class WorldFile:
         started = time.time()
         built = sections(src, self._section_cache, self._signature(src))
         ctx = self._context(src)
-        built += page_sections(ctx, {s.path for s in built})
+        base = {s.path for s in built}
+        if self.pages == "after":
+            with self._lock:
+                held = [sec for secs in self._page_secs.values() for sec in secs
+                        if sec.path not in base]
+            built += held                 # each as the page last rendered it, with its own date
+        else:
+            built += page_sections(ctx, base)
         from . import alerts as A
 
         self.alerts = A.run(self._prev_ctx, ctx)
@@ -2641,6 +2669,9 @@ class WorldFile:
                 # country and person) or a reload of an earlier save. Its facts and change log
                 # are not this game's: start again rather than diff against them.
                 self._state = self._fresh_state()
+                self._page_secs.clear()
+                self._page_of.clear()
+                built = [sec for sec in built if sec.source != "page" or sec.path in base]
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -2689,7 +2720,121 @@ class WorldFile:
                            len(self._texts[INDEX]), len(entries),
                            {k: round(v, 2) for k, v in seconds.items()}, src.save_date)
         self.error = "; ".join(src.notes) or None
+        if self.pages == "after":
+            self._queue_pages(ctx, base)
         return self.last
+
+    # -- the page worker (#1492) ---------------------------------------------------------------
+
+    def _pictured(self):
+        """The save the observer's picture is of now: a page job renders only while it holds."""
+        return getattr(getattr(self, "_observer", None), "_key", None)
+
+    def _queue_pages(self, ctx, base) -> None:
+        with self._lock:
+            self._page_job = (ctx, set(base), self._pictured())
+            if self._page_thread is None or not self._page_thread.is_alive():
+                self._page_thread = threading.Thread(target=self._page_loop, name="world-pages",
+                                                     daemon=True)
+                self._page_thread.start()
+        self._page_wake.set()
+
+    def want_page(self, rel: str) -> None:
+        """A reader opened ``rel`` while it is older than the last build: its page goes first."""
+        with self._lock:
+            page = self._page_of.get(rel)
+            if page is not None and page not in self._page_want:
+                self._page_want.append(page)
+        self._page_wake.set()
+
+    def _page_loop(self) -> None:
+        while not self._stop.is_set():
+            self._page_wake.wait(5.0)
+            self._page_wake.clear()
+            with self._lock:
+                job = self._page_job
+            if job is None:
+                continue
+            try:
+                if self._run_pages(job):
+                    with self._lock:
+                        if self._page_job is job:
+                            self._page_job = None
+            except Exception as exc:  # noqa: BLE001 - the pages must never take the chat down
+                self.error = f"pages: {type(exc).__name__}: {exc}"
+                with self._lock:
+                    if self._page_job is job:
+                        self._page_job = None
+
+    def _page_order(self, done: set[str]) -> list[str]:
+        load_pages()
+        with self._lock:
+            want = [p for p in self._page_want if p in _PAGES and p not in done]
+        return want + [p for p in _PAGES if p not in done and p not in want]
+
+    def _run_pages(self, job) -> bool:
+        """Render every page of ``job`` once, asked-for pages first, publishing each as it is
+        done. False when a newer job took its place (the rest are rendered from that one). A page
+        rendered while the observer moved to another save is dropped, never published: no page
+        mixes two saves."""
+        ctx, base, pictured = job
+        done: set[str] = set()
+        while not self._stop.is_set():
+            order = self._page_order(done)
+            if not order:
+                break
+            path = order[0]
+            with self._lock:
+                if self._page_job is not job:
+                    return False
+            if self._pictured() != pictured:
+                return False
+            started = time.time()
+            secs = render_page(ctx, path, _PAGES[path], base | {INDEX, EVENTS})
+            took = time.time() - started
+            if self._pictured() != pictured:
+                return False
+            with self._lock:
+                if self._page_job is not job:
+                    return False
+                self._publish_page(path, secs)
+                if path in self._page_want:
+                    self._page_want.remove(path)
+            done.add(path)
+            self.page_times = (self.page_times + [(path, round(took, 2))])[-400:]
+        with self._lock:
+            if self._page_job is job and self._last is not None:
+                self._write_index()
+        return True
+
+    def _publish_page(self, path: str, secs: list[Section]) -> None:
+        """Under the lock: ``path``'s new files replace its old ones, in the texts, the hashes,
+        the INDEX's list and on disk."""
+        old = [sec.path for sec in self._page_secs.get(path, [])]
+        new = {sec.path for sec in secs}
+        hashes = self._state.setdefault("hashes", {})
+        for rel in old:
+            if rel not in new:
+                self._texts.pop(rel, None)
+                hashes.pop(rel, None)
+                self._page_of.pop(rel, None)
+                try:
+                    (self.out / rel).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        for sec in secs:
+            text = sec.text()
+            digest = _hash(text)
+            self._texts[sec.path] = text
+            if digest != hashes.get(sec.path) or not (self.out / sec.path).exists():
+                self._put(sec.path, text, digest)
+            hashes[sec.path] = digest
+            self._page_of[sec.path] = path
+        self._page_secs[path] = secs
+        if self._last is not None:
+            src, built = self._last
+            keep = [sec for sec in built if sec.path not in old and sec.path not in new]
+            self._last = (src, keep + list(secs))
 
     def _write_index(self) -> int:
         src, built = self._last
@@ -3083,6 +3228,11 @@ class WorldFile:
                                                            if not p.startswith("countries/")]}
         with self._lock:
             text = self._texts.get(path) or self._disk(path) or ""
+            built_save = self._last[0].save_date if self._last is not None else ""
+        if self.pages == "after" and path in self._page_of:
+            made = page_asof(text)
+            if built_save and made and made < built_save:
+                self.want_page(path)          # #1492: opened while old, rendered next
         pages = paginate(text)
         try:
             number = max(1, min(len(pages), int(page or 1)))
@@ -3146,6 +3296,10 @@ class WorldFile:
 
     def stop(self) -> None:
         self._stop.set()
+        self._page_wake.set()
+        thread = self._page_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(10.0)
 
     def _run(self, poll_seconds: float) -> None:
         while not self._stop.is_set():
