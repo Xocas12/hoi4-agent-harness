@@ -28,6 +28,8 @@ class Fact:
     under: float = 0.0
 
     def said(self, brief: str) -> bool:
+        if self.pattern and not self.under:      # a plain regex: one matching line says it
+            return re.search(self.pattern, brief, flags=re.I | re.M) is not None
         if self.pattern:
             return any(float(m) < self.under for m in re.findall(self.pattern, brief, flags=re.I))
         return self.token.lower() in brief.lower()
@@ -87,6 +89,7 @@ def facts(text: str, me: str) -> list[Fact]:
         out.append(Fact(f"you guarantee {guaranteed}", guaranteed))
     _low_facts(block, out)
     _loss_facts(text, me, out)
+    _occupied_facts(text, me, out)
     if re.search(r"\n\t\tcapitulated=yes", block):
         out.append(Fact("you have capitulated", "capitulat"))
     return out
@@ -123,11 +126,53 @@ def _loss_facts(text: str, me: str, out: list[Fact]) -> None:
                         "Ships sunk"))
 
 
+def _occupied_facts(text: str, me: str, out: list[Fact]) -> None:
+    """#246 item 28: own states another country holds, one fact per holder. Said by a line of the
+    brief that names the holder and says it holds or took land."""
+    from .peace import read_save
+
+    held: dict[str, int] = {}
+    for owner, controller in read_save(text).states.values():
+        if owner == me and controller and controller != me:
+            held[controller] = held.get(controller, 0) + 1
+    took = r"(?:took control|lost to|held by|holds|occupie[sd])"
+    for tag, count in sorted(held.items()):
+        out.append(Fact(f"{tag} holds {count} of your states", tag,
+                        pattern=rf"\b{tag}\b[^\n]*{took}|{took}[^\n]*\b{tag}\b"))
+
+
+def guarantor_facts(text: str, me: str, targets) -> list[Fact]:
+    """#246 item 28: who guarantees each country a directive is aimed at (the save keeps a
+    guarantee in the guarantor's block). Said by a line that names both and the guarantee."""
+    out = []
+    for target in sorted(targets):
+        for by in sorted(set(re.findall(
+                rf'guarantee=\{{\s*first="(\w+)"\s*second="{re.escape(target)}"', text)) - {me}):
+            out.append(Fact(f"{by} guarantees {target}, a directive target", by,
+                            pattern=rf"^(?=.*\b{by}\b)(?=.*\b{target}\b)(?=.*guarant)"))
+    return out
+
+
+def _directives(row: dict, targets: set[str]) -> None:
+    """Keep ``targets`` as the countries the run's directives are aimed at, from one transcript row
+    (a model reply's tool calls, or a reflex's actions)."""
+    for call in (row.get("tool_calls") or []) + (row.get("actions") or []):
+        if not isinstance(call, dict):
+            continue
+        target = str((call.get("arguments") or {}).get("target") or "").upper()
+        if call.get("name") == "clear_ai_directives":
+            targets.clear()
+        elif call.get("name") == "set_ai_directive" and target:
+            targets.add(target)
+
+
 def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
     """One row per wake: its date, the save used and its age, and the facts the brief missed."""
     transcript = Path(run_dir) / "transcript.jsonl"
     saves = saves_by_date(save_dir, me, run_dir)
     cache: dict[Path, list[Fact]] = {}
+    texts: dict[Path, str] = {}
+    targets: set[str] = set()
     rows = []
     for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
@@ -135,6 +180,7 @@ def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
         except ValueError:
             continue
         if row.get("kind") != "observe" or not row.get("date"):
+            _directives(row, targets)
             continue
         when, brief = str(row["date"]), str(row.get("brief", ""))
         usable = [(d, p) for d, p in saves if d <= when]
@@ -147,10 +193,12 @@ def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
         if age > MAX_SAVE_AGE:
             continue
         if path not in cache:
-            cache[path] = facts(path.read_text(encoding="utf-8", errors="replace"), me)
-        missed = [f.what for f in cache[path] if not f.said(brief)]
+            texts[path] = path.read_text(encoding="utf-8", errors="replace")
+            cache[path] = facts(texts[path], me)
+        found = cache[path] + guarantor_facts(texts[path], me.upper(), targets)
+        missed = [f.what for f in found if not f.said(brief)]
         rows.append({"date": when, "save": path.name, "save_age": age,
-                     "facts": len(cache[path]), "missed": missed})
+                     "facts": len(found), "missed": missed})
         if limit and len(rows) >= limit:
             break
     return rows
