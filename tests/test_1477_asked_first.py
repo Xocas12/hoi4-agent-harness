@@ -1,0 +1,92 @@
+"""#1477: a request that decides about factions, wars, pacts or access is the LLM's to answer, whoever
+sends it: its standing answer is given at once, and it is asked when it gave none. Nothing here touches
+a game."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+import test_1294_requests as T
+from hoi4_harness import cli, decisions, deskcmd, person_requests, requestcmd
+from hoi4_harness.baked import Delivered, Delivery
+from test_502_event_diplomacy_commands import steer
+
+FRA = T.INDEXES["FRA"]
+
+
+@pytest.fixture
+def game_and_routes(tmp_path, monkeypatch):
+    game = T.Game()
+    r = T.route(tmp_path, game)                             # SOV's; GER is the person
+    monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {"SOV": r})
+    monkeypatch.setattr(r, "_save", lambda _channel: T.ENTRY)
+    r.keep_filter()
+    desk = deskcmd.DiplomacyRoute("SOV", lambda order, rule=None: Delivered("live", True, text="set"),
+                                  lambda: None, dict)
+    desk.requests, r.ahead = r, desk.answer_to
+    r.watch("1942-01-30")                                   # the watch ran when they were sent (#1413)
+    return game, r, desk
+
+
+@pytest.mark.parametrize("kind", person_requests.ASKED)
+def test_1477_one_without_a_standing_answer_waits_for_the_llm(game_and_routes, kind):
+    game, r, _desk = game_and_routes
+    game.sends(kind, 7, sender=FRA)
+    news, = r.watch("1942-02-01")
+    assert news.wake and not news.urgent and f"FRA sent you a request: {kind}" in news.text
+    assert "country FRA id 7" in news.text and game.answers == [] and 7 in r.waiting
+
+
+@pytest.mark.parametrize(("kind", "said", "posted"), [
+    ("offer_join_faction", "refuse", requestcmd.DECLINE), ("join_faction", "accept", requestcmd.ACCEPT),
+    ("call_allies", "accept", requestcmd.ACCEPT), ("non_aggression_pact", "accept", requestcmd.ACCEPT)])
+def test_1477_a_standing_answer_is_given_at_once_each_time(game_and_routes, kind, said, posted):
+    game, r, desk = game_and_routes
+    desk.carry(steer("FRA", person_requests.STEER_NAMES.get(kind, kind), said), "a_rule")
+    for ident in (7, 8):
+        game.sends(kind, ident, sender=FRA)
+        news, = r.watch("1942-02-01")
+        assert not news.wake and "as you said ahead" in news.text
+    assert game.answers == [(2, 4713, 7, posted), (2, 4713, 8, posted)]
+
+
+def test_1477_an_answer_taken_back_or_of_another_game_is_not_given(game_and_routes):
+    game, r, desk = game_and_routes
+    desk.seeded = {("FRA", "offer_join_faction"): "accept"}.get        # the loaded save's
+    assert desk.answer_to("FRA", "offer_join_faction") == "accept"
+    desk(steer("FRA", "offer_join_faction", "stop"))
+    game.sends("offer_join_faction", 7, sender=FRA)
+    assert r.watch("1942-02-01")[0].wake and game.answers == []
+    desk.seeded = None
+    desk(steer("FRA", "call_allies", "accept"))
+    desk.reset()
+    assert desk.answer_to("FRA", "call_allies") is None
+
+
+def test_1477_the_session_joins_the_answers_to_the_hold(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "_command_link", lambda *_a: SimpleNamespace(
+        channel=lambda: None, dll=tmp_path / "x.dll"))
+    monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {})
+    monkeypatch.setattr(deskcmd, "AI_FILTERS", {})
+    args = SimpleNamespace(command_route="diplomacy,diplomacy-unproven", game_dir=str(tmp_path))
+    routes = cli._command_routes(args, "SOV", Delivery("SOV", None), None, tmp_path, tmp_path,
+                                 lambda _t: None, person="GER")
+    assert routes["diplomacy"].requests.ahead == routes["diplomacy"].answer_to
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_1477_the_question_says_what_becomes_of_one_left_out(held):
+    asked = []
+    desk = SimpleNamespace(
+        tag="SOV", diplo={}, _seed_diplomacy=lambda: None, _diplo_countries=lambda: ["FRA"],
+        routes={"diplomacy": SimpleNamespace(
+            requests=SimpleNamespace(usable_hold=lambda: held), sendable=(), unsendable={})},
+        _put=lambda _kind, _key, prompt, _handle: asked.append(prompt))
+    decisions.Desk._ask_diplomacy(desk)
+    assert ("waits for you and you are asked when it comes" in asked[0]) is held
+    assert ("a request you leave out is judged by the game's AI" in asked[0]) is not held
+    if held:
+        judged = asked[0].split("but the game's AI judges ")[1].split(")")[0].split(", ")
+        assert "lend_lease" in judged and not set(judged) & person_requests.ASKED_STEER
