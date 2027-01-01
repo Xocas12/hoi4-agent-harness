@@ -66,6 +66,15 @@ def areas() -> list[tuple[str, str, list[str]]]:
     return [(d.name, d.title[:1].upper() + d.title[1:], list(d.levels)) for d in DOMAINS.values()]
 
 
+def delegable(direct: bool = True) -> list:
+    """Every part of the person's own country (team.seat.Area): whether a model can run it for them
+    in this game, and why not when it cannot. The window shows them all."""
+    from . import control_profile
+    from .team import seat
+
+    return seat.areas(seat.profile_for(control_profile.resolve(None, None, None, None)), direct)
+
+
 @dataclass
 class Choices:
     me: str = ""
@@ -86,6 +95,7 @@ class Choices:
     uncertain_ticks: bool = True    # the diplomacy window's yes and no marks (answer_ticks.py)
     load_last_save: bool = False
     team: bool = False              # each AI country is run by a team (--team full)
+    delegate: list[str] = field(default_factory=list)   # areas of the person's country a model runs
     team_turns: int = 0             # the specialists' ordinary turns a game month; 0: play-ai's own
     game_dir: str = ""
 
@@ -161,10 +171,16 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         out += ["--answer-ticks", "game"]
     if choices.load_last_save and not choices.new:
         out.append("--continue-save")
+    from .team.seat import spec_for
+
+    handed = spec_for(a.name for a in delegable(choices.direct) if a.ok and a.name in choices.delegate) \
+        if choices.delegate else ""
     if choices.team:
         out += ["--team", "full"]
-        if choices.team_turns:
-            out += ["--team-turns", str(choices.team_turns)]
+    if handed:
+        out += ["--delegate", handed]
+    if (choices.team or handed) and choices.team_turns:
+        out += ["--team-turns", str(choices.team_turns)]
     if choices.game_dir:
         out += ["--game-dir", choices.game_dir]
     return out
@@ -399,6 +415,9 @@ class Backend:
 
     def defaults(self) -> dict:
         return defaults()
+
+    def delegable(self, direct: bool) -> list:
+        return delegable(direct)
 
     def game_dir(self, chosen: str = "") -> Path | None:
         from .setup_model import find_install

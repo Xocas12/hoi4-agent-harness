@@ -136,16 +136,17 @@ class Crew:
 
         return go
 
-    def attach_desk(self, desk) -> None:
+    def attach_desk(self, desk, kinds: dict[str, str] | None = None) -> None:
         """The decision desk posts by routes of its own: the gate goes before each, and it asks for
-        no choice of an area the person runs."""
+        no choice of an area the person runs. ``kinds``: who chooses each kind while its area is a
+        model's (default: as the desk is set)."""
         if desk is None:
             return
-        self.desk, self._desk_kinds = desk, dict(desk.settings)
+        self.desk, self._desk_kinds = desk, dict(desk.settings if kinds is None else kinds)
         deliver = self.r.delivery.deliver
         for kind, route in list(desk.routes.items()):
             if route != deliver and not isinstance(route, Through):
-                desk.routes[kind] = Through(self.gate, route)
+                desk.routes[kind] = Through(self.gate, route, direct=self.roster.seat == PERSON)
         self._desk_areas()
 
     def _desk_areas(self) -> None:
@@ -420,6 +421,9 @@ class Crew:
         """What of a turn's staged changes may stand. Rules are noted under their author before
         they are put in force, so a take-back meanwhile finds them."""
         changes, refused = host.changes(), list(host.refused)
+        if changes.get("say") and self.roster.seat == PERSON:
+            changes = {**changes, "say": []}
+            refused.append("say: only the person speaks for this country")
         rules, drops = [], []
         names = {turn.member, *turn.also}
         with self.state.change() as s:
@@ -513,6 +517,16 @@ class Crew:
             elif name == HEAD:
                 self.r.queue_plan(why)
         return go
+
+    def wake_area(self, area: str, why: str) -> None:
+        """News for whoever runs ``area`` (nobody, when that is the person)."""
+        owner = self.state.owner(area)
+        if owner != PERSON:
+            lane = self.lanes.get(owner)
+            if lane is not None and not lane.closed:
+                lane.offer(why)
+            else:
+                self.r.queue_plan(why)
 
     def _do_status(self, name, args, turn):
         return True, self.status_text(), []
@@ -790,6 +804,12 @@ class Crew:
                 if r.fronts.book.intents:
                     r.fronts.book.intents.clear()
                     r.fronts.book.save()
+        if "projects" in areas:
+            from .. import projectcmd
+
+            route = projectcmd.ROUTES.get(self.tag)
+            if route is not None and (route.changes or route.waiting):
+                route.reset()                       # a start that waits for its facility
         if {"air", "navy"} & areas:
             from .. import airnavy_cmd
 
@@ -844,7 +864,8 @@ class Crew:
             self._say(name, "is still not answering, and neither is the head: its standing orders "
                             "keep running, nobody writes new ones.")
         else:
-            self._say(name, "is still not answering. The head is covering for it.")
+            self._say(name, "is still not answering. " + (
+                "Your chief of staff" if self.roster.seat == PERSON else "The head") + " is covering for it.")
         with self.state.change() as s:
             for area in s.base_areas(name):
                 if s.data["areas"][area]["acting"] is None:
@@ -938,13 +959,16 @@ class Crew:
         """On disk before the model is asked: a restart takes it up again."""
         with contextlib.suppress(StateError), self.state.change():
             self._member(name)["busy"] = [str(x)[:200] for x in [*job.reasons, *job.lines]][:4]
+        self.writing(name, job, True)
+
+    def writing(self, name: str, job, on: bool) -> None:
+        """The chat shows that an answer to the person is being written, or no longer."""
         if self.staff is not None and job.lines:
-            self.staff.drafting(name, True)
+            self.staff.drafting(name, on)
 
     def turn_done(self, name: str, job, answer: dict | None, applied, shown: dict) -> None:
         """A member's turn ended: noted, counted, its lines sent."""
-        if self.staff is not None and job.lines:
-            self.staff.drafting(name, False)
+        self.writing(name, job, False)
         hour = self.hour()
         with self.state.change():
             row = self._member(name)

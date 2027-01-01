@@ -641,6 +641,8 @@ class ProjectRoute(_Route):
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
+    #: A country a person plays (#1382): the game's AI runs no facility of it, so none is held off.
+    no_ai = False
 
     def offers(self, kind: str) -> bool:
         """An order is offered when every command it may need can be posted (#1248)."""
@@ -726,7 +728,7 @@ class ProjectRoute(_Route):
                 if not known:
                     self._let_go(channel)
             else:
-                got = replace(got, text=f"{got.text}; {hold}")
+                got = replace(got, text=f"{got.text}; {hold}" if hold else got.text)
         return got
 
     def _post_all(self, channel, name, ident, args, state, recipes, done: list[str]):
@@ -802,6 +804,8 @@ class ProjectRoute(_Route):
     def _renew(self, channel) -> str:
         """Hold the AI's two calls for one more lease; what the LLM is told about it."""
         self._renewed = self._clock()
+        if self.no_ai:
+            return ""
         try:
             for what in HOLDS:
                 ack = channel.post_wait(cmdchannel.call_hold(
@@ -912,8 +916,9 @@ class ProjectRoute(_Route):
                 if self.waiting is None:
                     last = _shown(c.since + HOLD_MAX_DAYS) if c.since else "30 days on"
                     self.notes.append(f"special projects: the facility in province {c.province} is free: "
-                                      "give start_special_project, the game's AI is held off it until "
-                                      + last)
+                                      "give start_special_project"
+                                      + ("" if self.no_ai else ", the game's AI is held off it until "
+                                         + last))
         return _day(save_date(text))
 
     def _end(self, change: Change, why: str) -> None:
@@ -921,8 +926,8 @@ class ProjectRoute(_Route):
         if self.waiting is not None and self.waiting.province == change.province:
             self.waiting = None
         self.notes.append(f"special projects: province {change.province}: {why}"
-                          + ("" if self.changes else "; the game's AI runs your facilities again where "
-                             "you leave them idle"))
+                          + ("" if self.changes or self.no_ai else "; the game's AI runs your "
+                             "facilities again where you leave them idle"))
 
     def _after(self, done: list[str], args: dict) -> str:
         """What the commands before the one that failed have changed."""

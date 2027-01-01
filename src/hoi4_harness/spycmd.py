@@ -147,6 +147,8 @@ class SpyRoute(_Route):
 
     kind = "intelligence"
     needed = (SAVE,)
+    #: A country a person plays (#1382): the game's AI does not run its spies.
+    no_ai = False
 
     def __init__(self, tag: str, mod: Callable, channel: Callable, autosave: Path,
                  indexes: Callable[[], dict[str, int]], index, *,
@@ -305,7 +307,7 @@ class SpyRoute(_Route):
             return no(f"not posted: {exc}", guard=exc.later)
         except Exception as exc:  # noqa: BLE001 - nothing was sent
             return no(f"not posted: {type(exc).__name__}: {exc}")
-        if ok and not self.holder.held:
+        if ok and not self.holder.held and not self.no_ai:
             says += ("; the game's AI still runs your spies as well in this game and may change "
                      "this")
         text = f"{name} {what}: "

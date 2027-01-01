@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .chat import (
     FACTION,
+    STAFF,
     AlertFeed,
     ChatLog,
     Factions,
@@ -44,9 +45,10 @@ FOLD_WIDTH = 64
 
 @dataclass(frozen=True)
 class Channel:
-    id: str                 # "global", a country tag, "faction:<id>" or "overheard"
+    id: str                 # "global", a country tag, "faction:<id>", "staff:<TAG>:<member>"
+                            # (a model that runs part of the person's country) or "overheard"
     label: str
-    kind: str               # "global", "llm", "human", "faction" or "overheard"
+    kind: str               # "global", "llm", "staff", "human", "faction" or "overheard"
     status: str = ""        # an LLM country's run status (running, waiting, stopped, ...)
     unread: int = 0
     badge: str = ""         # "AI · haiku" for an LLM country
@@ -67,7 +69,7 @@ class Channel:
         text = self.label
         if self.badge:
             text += f"  {self.badge}"
-        if self.kind == "llm" and self.status:
+        if self.kind in ("llm", "staff") and self.status:
             text += f"  ({self.status})"
         elif self.kind == "human":
             text += "  (you)"
@@ -162,6 +164,9 @@ class ChatModel:
     # --- channels -----------------------------------------------------------
 
     def _label(self, tag: str) -> str:
+        if tag.startswith(STAFF):
+            return next((label for ident, label, _s in self.staff() if ident == tag),
+                        tag.rsplit(":", 1)[-1].capitalize())
         name = self.name(tag)
         name = None if name == tag else name
         return f"{tag} {name}" if name and name != tag else tag
@@ -178,6 +183,8 @@ class ChatModel:
             return [t for t in dict.fromkeys(self.session_llms) if t not in self.human_tags]
         tags = {p.tag for p in self.registry.players()}
         for m in self.log.messages():
+            if m.frm.startswith(STAFF) or m.to.startswith(STAFF):
+                continue                         # the person's own models are no country
             if m.frm == "person" and m.to not in ("global", "person") and not m.is_faction:
                 tags.add(m.to)
             elif m.frm != "person":
@@ -203,6 +210,9 @@ class ChatModel:
             out.append(Channel(tag, self._label(tag), "llm", p.status if p else "", self.unread(tag),
                                p.badge() if p else "AI", self.colours.get(tag, ""),
                                tag in typing_to_person))
+        for ident, label, status in self.staff():
+            out.append(Channel(ident, label, "staff", status, self.unread(ident),
+                               typing=ident in typing_to_person))
         for tag in self.human_tags:
             out.append(Channel(tag, self._label(tag), "human", colour=self.colours.get(tag, "")))
         for fid in self.person_factions():
@@ -212,6 +222,13 @@ class ChatModel:
             out.append(Channel(OVERHEARD, "Overheard (spectating)", "overheard",
                                unread=self.unread(OVERHEARD)))
         return out
+
+    def staff(self) -> list[tuple[str, str, str]]:
+        """``(channel, label, status)`` of the models that run areas of the person's own country
+        (the responder writes them beside the chat, team/staff.py)."""
+        from .team.staff import listed
+
+        return [row for tag in self.human_tags for row in listed(self.log.path.parent, tag)]
 
     def channel(self, channel_id: str) -> Channel:
         for c in self.channels():
@@ -241,7 +258,7 @@ class ChatModel:
         if channel_id.startswith(FACTION):
             return [m for m in msgs if m.to == channel_id
                     and can_read(m, "person", False, self.human_tags)]
-        tag = channel_id.upper()
+        tag = channel_id if channel_id.startswith(STAFF) else channel_id.upper()
         return [m for m in msgs
                 if (m.frm == "person" and m.to == tag) or (m.frm == tag and m.to == "person")]
 
@@ -281,11 +298,12 @@ class ChatModel:
         elif channel_id.startswith(FACTION):
             who = [r["tag"] for r in rows if r.get("to") == channel_id]
         else:
-            who = [r["tag"] for r in rows if r.get("tag") == channel_id.upper()
+            who = [r["tag"] for r in rows if r.get("tag", "").upper() == channel_id.upper()
                    and r.get("to") == "person"]
         if not who:
             return ""
-        names = ", ".join(self.name(t) for t in sorted(set(who)))
+        names = ", ".join(self._label(t) if t.startswith(STAFF) else self.name(t)
+                          for t in sorted(set(who)))
         return f"{names} {'is' if len(set(who)) == 1 else 'are'} typing..."
 
     # --- unread -------------------------------------------------------------

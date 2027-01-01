@@ -467,10 +467,13 @@ class Session:
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
                  fresh_save: str | None = None, answer_ticks: str = "uncertain",
                  warmup: bool = False, teams: dict[str, str] | None = None,
-                 team_args: list[str] | None = None):
+                 team_args: list[str] | None = None, delegate: str = ""):
         #: play-ai --team (team/wire.py): tag -> the roster of an LLM country several models run,
         #: and the team settings given on the command line, passed on as they are.
         self.teams, self.team_args = dict(teams or {}), list(team_args or [])
+        #: play-ai --delegate: the parts of the person's own country that models run ("" for none).
+        #: One more responder, for that country (team/person.py).
+        self.delegate = delegate if me else ""
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
         #: #1093: read each country's start ahead in its own process while its model plans
         #: (start_warmup.py). play-ai turns it on; ``HOI4_START_WARMUP=0`` turns it off.
@@ -745,6 +748,7 @@ class Session:
             {"me": self.me, "ais": self.ais, "backup": self.backup, "spectate": self.spectate,
              "vanilla": self.vanilla, "mods": entries, "playset_hash": self.playset_hash,
              "decide": self.decide, "control": self.control, "arm": self.arm, "model_slots": self.slots,
+             "teams": self.teams, "delegate": self.delegate,
              # the panel's connection line (connection.py): a country with the live channel is
              # connected only once its channel is ready
              "live_channel": bool(self.live_channel),
@@ -1058,6 +1062,9 @@ class Session:
 
         # no earlier session's start answers are read as this one's (#915)
         start_answers.clear(self.dir / tag.lower() for tag in self.ais)
+        from .team import staff, wire
+
+        staff.forget(self.dir)                     # the last session's own models
         python = sys.executable
         windowless = Path(python).with_name("pythonw.exe")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1087,6 +1094,8 @@ class Session:
         from .multi_llm import SLOTS_ENV
 
         env[SLOTS_ENV] = str(self.slots)
+        if self.delegate:
+            env[wire.COUNTRIES_ENV] = ",".join([*self.ais, self.me])
         # No game yet: the responders' live channel waits for the row launch() and its watcher
         # write (#354). Only a hoi4.exe created from now on can be this session's game.
         self.game_pids.since = time.time()
@@ -1097,7 +1106,9 @@ class Session:
         # The watchdog (rehearsal 8): a responder that exits is reported here and started again;
         # the panel's alert strip is told only when it cannot be.
         self.watch = ResponderWatch(self.out, self.clock, alerts=AlertFeed(self.chat.parent / "alerts.jsonl"))
-        for tag in self.ais:                       # one responder per AI country
+        # one responder per AI country, and one for the person's own when models run parts of it
+        for tag in [*self.ais, *([self.me] if self.delegate else [])]:
+            own_country = tag == self.me
             run_dir = self.dir / tag.lower()
             run_dir.mkdir(parents=True, exist_ok=True)
             # A stop marked deliberate in an earlier session does not hold for this one.
@@ -1112,13 +1123,15 @@ class Session:
                     + (["--live-channel"] if self.live_channel else [])
                     + (["--talk", self.talk] if self.talk != "normal" else [])
                     + ["--decide", decisions_text(self.decide)]
-                    + ["--clock", self.clock_owner, "--clock-hold", self.pause or self.clock_hold]
+                    + ["--clock", "player" if own_country else self.clock_owner,
+                       "--clock-hold", self.pause or self.clock_hold]
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
                     + (["--fresh-save", self.fresh_save] if self.fresh_save else [])
                     + (["--control", self.control] if self.control else [])
                     + (["--role-model", role_text(self.role_models)] if self.role_models else [])
-                    + (["--team", self.teams[tag], *self.team_args] if tag in self.teams else []))
+                    + (["--team", self.teams[tag], *self.team_args] if tag in self.teams else [])
+                    + (["--delegate", self.delegate, *self.team_args] if own_country else []))
             # #1093: the responder writes the start stage it has reached here (startup_clock), for
             # the progress line of wait_ready
             from .startup_clock import STAGE_ENV, STAGE_FILE
