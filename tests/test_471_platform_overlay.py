@@ -428,7 +428,7 @@ def _xvfb(command=("Xvfb",)):
     said = tempfile.TemporaryFile()
     read, write = os.pipe()
     server = subprocess.Popen([*command, "-displayfd", str(write), "-screen", "0", "1280x800x24",
-                               "-nolisten", "tcp"], pass_fds=[write], stderr=said)
+                               "-nolisten", "tcp", "-noreset"], pass_fds=[write], stderr=said)
     os.close(write)
     with os.fdopen(read, "rb", buffering=0) as pipe:
         line = pipe.readline()
@@ -1013,7 +1013,7 @@ def test_1327_real_x11_a_window_manager_that_has_named_itself_is_waited_for_unti
     reads nothing for a second and a half: the hand-over comes when it answers."""
     script = tmp_path / "standin.py"
     script.write_text(STANDIN, encoding="utf-8")
-    held, manager = _connect(bare_display), None  # a client that stays: an Xvfb with none left resets
+    held, manager = _connect(bare_display), None
     try:
         began = time.monotonic()
         manager = _window_manager(bare_display, (sys.executable, str(script), "1.5", "answers"))
@@ -1034,7 +1034,7 @@ def test_1327_real_x11_a_window_manager_that_does_not_come_is_an_error_that_says
     script = tmp_path / "standin.py"
     script.write_text(STANDIN, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
-    held, silent = _connect(bare_display), None   # a client that stays: an Xvfb with none left resets
+    held, silent = _connect(bare_display), None
     try:
         began = time.monotonic()
         with pytest.raises(AssertionError, match="no window manager named itself on the root .* in 0.5 s"):
@@ -1159,6 +1159,30 @@ def test_1380_real_x11_a_display_that_takes_no_connection_is_an_error_in_the_ser
         assert 0.5 <= time.monotonic() - began < 10     # it was waited for, and no longer than asked
     finally:
         _stop(display)
+
+
+def test_1376_real_x11_the_server_does_not_reset_when_its_last_client_has_gone(bare_display):
+    """As between two tests with no window manager: the only client goes and the next connects.
+    A server that resets refuses a connection made during the reset; one made after it finds
+    the root window bare, which is how the reset is seen here."""
+    from hoi4_harness.plat import x11
+
+    first = _connect(bare_display)
+    x = first.x
+    x.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    mark = (ctypes.c_ulong * 1)(1376)
+    x.XChangeProperty(first.d, first.root, first.atom("_HOI4_TEST_1376"), first.atom("CARDINAL"), 32, 0,
+                      mark, 1)
+    x.XFlush(first.d)
+    assert first.prop(first.root, "_HOI4_TEST_1376") == [1376]
+    first.close()
+    time.sleep(0.5)                          # the server has seen the client go
+    second = x11.X11(bare_display)           # one try: a refusal is the failure
+    try:
+        assert second.prop(second.root, "_HOI4_TEST_1376") == [1376], "the server reset"
+    finally:
+        second.close()
 
 
 def test_471_real_x11_a_display_that_is_not_there_is_an_error_in_words():
