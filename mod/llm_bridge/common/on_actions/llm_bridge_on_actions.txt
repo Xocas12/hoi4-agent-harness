@@ -363,7 +363,21 @@ on_actions = {
 	on_nuke_drop = {
 		effect = {
 			set_temp_variable = { llmb_nk_left = num_of_nukes }
-			log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.Controller.GetTag]|owner=[FROM.Owner.GetTag]|kind=36|state=[FROM.GetID]|detail=[FROM.GetName]|left=[?llmb_nk_left]"
+			# #1449: the kind. A thermonuclear raid removes fallout_atomic and adds
+			# fallout_thermonuclear before launch_nuke (common/raids/nuclear_raids.txt); a fission
+			# one adds fallout_atomic. nk=2 thermonuclear, 1 otherwise. num_of_nukes counts
+			# fission bombs only, so ``left`` is the fission stock after either kind.
+			set_temp_variable = { llmb_nk_kind = 1 }
+			if = {
+				limit = {
+					FROM = {
+						has_dynamic_modifier = { modifier = fallout_thermonuclear }
+						NOT = { has_dynamic_modifier = { modifier = fallout_atomic } }
+					}
+				}
+				set_temp_variable = { llmb_nk_kind = 2 }
+			}
+			log = "LLMB|v5|evt|tag=[ROOT.GetTag]|other=[FROM.Controller.GetTag]|owner=[FROM.Owner.GetTag]|kind=36|state=[FROM.GetID]|detail=[FROM.GetName]|left=[?llmb_nk_left]|nk=[?llmb_nk_kind]"
 		}
 	}
 	on_operative_captured = {
