@@ -3,6 +3,8 @@ percentage under 50 in the brief) and fuel under a quarter of capacity."""
 
 from __future__ import annotations
 
+import json
+
 from hoi4_harness import sensing_audit as SA
 
 SAVE = (
@@ -41,3 +43,25 @@ def test_ships_lost_recently_are_a_fact():
     assert found and found[0].what == "1 of your ships sunk in the last 60 days"
     assert found[0].said("  Ships sunk, last 60 days: you LOST 1 (U-41 [submarine] to ENG)")
     assert not found[0].said("nothing about the sea")
+
+
+def test_246_the_audit_checks_own_states_lost_and_the_guarantors_of_directive_targets(tmp_path):
+    save = ('HOI4txt\ndate="1939.9.5.1"\nstates={\n\t10={\n\t\towner="GER"\n\t\tcontroller="POL"\n\t}\n'
+            '\t11={\n\t\towner="GER"\n\t}\n}\ncountries={\n\tFRA={\n\t\tdiplomacy={\n\t\t\tPOL={\n'
+            '\t\t\t\tguarantee={ first="FRA" second="POL" }\n\t\t\t}\n\t\t}\n\t}\n}\n')
+    saves, run = tmp_path / "saves", tmp_path / "run"
+    saves.mkdir()
+    run.mkdir()
+    (saves / "GER_1939_09_05_01.hoi4").write_text(save, encoding="utf-8")
+    rows = [{"kind": "observe", "date": "1939-09-06", "brief": "POL and FRA are mentioned."},
+            {"kind": "llm", "tool_calls": [{"name": "set_ai_directive",
+                                            "arguments": {"directive": "prepare_war", "target": "POL"}}]},
+            {"kind": "observe", "date": "1939-09-07", "brief": "POL and FRA are mentioned."},
+            {"kind": "observe", "date": "1939-09-08",
+             "brief": "Posen: POL took control from GER\nPOL is guaranteed by FRA"}]
+    (run / "transcript.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
+                                          encoding="utf-8")
+    first, second, third = SA.audit(run, saves, "GER")
+    assert first["missed"] == ["POL holds 1 of your states"]                # no directive yet
+    assert second["missed"] == ["POL holds 1 of your states", "FRA guarantees POL, a directive target"]
+    assert third["missed"] == [] and third["facts"] == 2
