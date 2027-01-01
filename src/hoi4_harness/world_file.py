@@ -89,13 +89,44 @@ def days_between(earlier: str, later: str) -> int | None:
 #: is up to a month old by design (the game saves on the 1st), hence the margin.
 STALE_DAYS = 45
 _ASOF = re.compile(r"^source: .*?\| as of (?P<asof>[^|]*)\|", re.M)
+_SAVE_OF = re.compile(r"^source: .*?\| save of (?P<save>[^|]*)\|", re.M)
+#: A page built from a save more than this many game days before the game's date shows its age
+#: above its text in ``look`` and in the INDEX (#1492); STALE_DAYS is the stronger warning.
+OLD_DAYS = 3
+#: the Files heading's note that pages can be of different dates (#1492)
+DATES_NOTE = ('; files can be of different dates: "save of" names the older save a page was '
+              'built from')
 
 
 def page_asof(text: str) -> str:
-    """The newest game date in a page's "as of" header field ('' when it has none)."""
-    m = _ASOF.search((text or "")[:600])
+    """The date a page's data is as of ('' when it has none): the save it was built from when the
+    header names one (#1492), else the newest game date in its "as of" field."""
+    head = (text or "")[:600]
+    m = _SAVE_OF.search(head)
+    if m:
+        found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", m.group("save"))
+        if found:
+            return min(iso(d) for d in found)
+    m = _ASOF.search(head)
     found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", m.group("asof")) if m else []
     return max((iso(d) for d in found), default="")
+
+
+def age_note(text: str, today: str) -> str:
+    """The line that tells the model a page is older than the game (#1492): the STALE warning past
+    STALE_DAYS; for a page whose header names an older save ("save of"), that save's date and age
+    past OLD_DAYS; else ''. A page without "save of" already says its date in "as of"."""
+    stale = stale_note(text, today)
+    if stale:
+        return stale
+    if not _SAVE_OF.search((text or "")[:600]):
+        return ""
+    asof = page_asof(text)
+    age = days_between(asof, today) if asof and today else None
+    if age is None or age <= OLD_DAYS:
+        return ""
+    return (f"AS OF {asof}: built from the save of {asof}, {age} game days before the game's date "
+            f"({today}). The live blocks of your prompt are newer.")
 
 
 def stale_note(text: str, today: str) -> str:
@@ -222,10 +253,14 @@ class Section:
     tol: dict[str, float] = field(default_factory=dict)
     #: False when the source was missing: the file says so and its old facts are kept.
     ok: bool = True
+    #: The date of the save the section was built from, when it is older than ``asof`` (#1492):
+    #: a page built on a later log pass still holds that save's data.
+    save_of: str = ""
 
     def text(self) -> str:
+        save = f"save of {self.save_of} | " if self.save_of and self.save_of != self.asof else ""
         head = [f"# {self.title}", f"source: {self.source} | as of {self.asof or 'unknown'} | "
-                f"file: {self.path}", ""]
+                f"{save}file: {self.path}", ""]
         return "\n".join(head + self.lines).rstrip() + "\n"
 
 
@@ -1599,6 +1634,24 @@ def load_pages() -> dict[str, str]:
     return dict(_PAGES_LOADED["errors"])
 
 
+def _age_by_asof(asof: str, today: str) -> int | None:
+    """A page's age by its "as of" alone, its save date aside (the INDEX's cap, #1492)."""
+    found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", asof or "")
+    return days_between(max(iso(d) for d in found), today) if found and today else None
+
+
+def _src_save(src) -> str:
+    """The SAVE sections' save date of an index source ('' when it has none)."""
+    return iso(getattr(src, "save_date", "") or "") if getattr(src, "save_date", "") else ""
+
+
+def _save_of(ctx) -> str:
+    """The save a page renders from when it is older than the build's date (#1492), else ''. A
+    context without a save date (a test's stand-in) has none."""
+    save = getattr(ctx, "save_date", "") or ""
+    return save if save and save != getattr(ctx, "date", "") else ""
+
+
 def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
     """Every registered page's sections. A page may write only its own path, or files under its
     own folder, never a built-in section's path (``reserved``): a page registered as
@@ -1645,8 +1698,10 @@ def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
             what = next((ln for ln in body[1:6] if ln.strip() and not ln.startswith("#")), "")[:120]
             # a registered page obeys the same page size as the built-in ones (dlc/peace.md
             # ran to 15,500 characters on the 1941 save): one Read is still one look
+            # #1492: a page renders from the save of ctx.save_date, whatever the log's date
             out += split_long(Section(rel, title, what or title, "page", ctx.date,
-                                      body[1:] if body and body[0].startswith("# ") else body))
+                                      body[1:] if body and body[0].startswith("# ") else body,
+                                      save_of=_save_of(ctx)))
         if refused:
             out.append(Section(f"errors/page-{path.replace('/', '_')}", f"page {path} refused files",
                                "wrote outside its own path", "page", ctx.date,
@@ -2050,7 +2105,7 @@ def split_long(sec: Section, size: int = PAGE_CHARS) -> list[Section]:
     for i, (name, lines) in enumerate(zip(names, parts, strict=True)):
         tail = [f"(continued in {names[i + 1]})"] if i + 1 < len(names) else []
         part = Section(name, sec.title + (f" (part {i + 1})" if i else ""), sec.what, sec.source,
-                       sec.asof, lines + tail, ok=sec.ok)
+                       sec.asof, lines + tail, ok=sec.ok, save_of=sec.save_of)
         if i == 0:
             part.facts, part.tol = sec.facts, sec.tol
         out.append(part)
@@ -2807,14 +2862,18 @@ class WorldFile:
         seen_hashes = cursor.get("hashes") or {}
         head = lines
 
-        def compose(level: int) -> str:
+        def compose(level: int, bare: bool = False) -> str:
             """The index with the Files rows at compaction ``level``: 0 full; 1 the domain pages'
             descriptions cut short; 2 the domain pages without one; 3 every description cut; 4 the
             domain pages as paths on one line. With every track's pages registered the full table
-            alone ran past INDEX_CHARS and cut the countries and "how to look" off the end."""
+            alone ran past INDEX_CHARS and cut the countries and "how to look" off the end.
+            ``bare``: without the date additions of #1492 (the heading's note, "save of", the
+            age, a STALE mark a page has only by its save's date), the index the cap is
+            measured on: the additions never add a line, so both have the same lines."""
             out = list(head)
             out += ["", "## Files (open one with look view=file id=<path>; * = changed since you "
-                    "last looked)", "path | what is in it | source, as of | ~tokens"]
+                    "last looked" + ("" if bare else DATES_NOTE) + ")",
+                    "path | what is in it | source, as of | ~tokens"]
             folded: list[str] = []
             for sec in built:
                 if sec.path.startswith("countries/"):
@@ -2827,9 +2886,19 @@ class WorldFile:
                 if (level >= 1 and page) or level >= 3:
                     what = what if len(what) <= 40 else what[:37] + "..."
                 asof = sec.asof or "not yet"
+                # #1492: a page from an older save than the SAVE sections' (the Freshness line
+                # above) names its save and age; one from the same save needs no words here
+                behind = (not bare and bool(sec.save_of)
+                          and sec.save_of not in (sec.asof, _src_save(src)))
+                if behind:
+                    asof += f", save of {sec.save_of}"
                 age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
+                if bare and sec.save_of:
+                    age = _age_by_asof(sec.asof, src.date)
                 if age is not None and age > STALE_DAYS:
                     asof += f" (STALE: {age} days old)"
+                elif age is not None and age > OLD_DAYS and behind:
+                    asof += f" ({age} days old)"
                 if level >= 2 and page:
                     out.append(f"{sec.path}{mark} | {sec.source} {asof} | "
                                f"{tokens(len(texts[sec.path])):,}")
@@ -2866,13 +2935,17 @@ class WorldFile:
                   'and returns the lines; {"view": "changes"} is the change log. The older views '
                   "(divisions, odds, state id=..., public id=TAG, ...) still answer from the save."]
         tail[-1] = playset_text.fit(tail[-1])
+        # #1492: the date additions do not count against INDEX_CHARS: the level and the cut are
+        # chosen on the index without them, so it keeps the rows and the cut it had
         for level in range(5):
-            text = compose(level)
-            if len(text) <= INDEX_CHARS:
+            bare = compose(level, bare=True)
+            if len(bare) <= INDEX_CHARS:
                 break
-        if len(text) > INDEX_CHARS:
+        text = compose(level)
+        if len(bare) > INDEX_CHARS:
             note = f"\n(index cut at {INDEX_CHARS:,} characters)\n"
-            text = text[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0] + note
+            kept = bare[:INDEX_CHARS - len(note)].rsplit("\n", 1)[0].count("\n") + 1
+            text = "\n".join(text.split("\n")[:kept]) + note
         return text
 
     # -- reading it back -------------------------------------------------------------------
@@ -3053,7 +3126,7 @@ class WorldFile:
         except ValueError:
             number = 1
         out = {"view": "file", "id": path, "text": pages[number - 1]}
-        note = stale_note(text, self.game_today())
+        note = age_note(text, self.game_today())
         if note:
             out["stale"] = note
             out["text"] = note + "\n\n" + out["text"]
