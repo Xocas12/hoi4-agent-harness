@@ -103,7 +103,7 @@ def test_1246_a_confirmed_command_does_not_confirm_this_request(tmp_path, index)
     assert not got.ok and "transfert_spymaster is not confirmed" in got.text and not game.posted
     with pytest.raises(ValueError, match="transfert_spymaster is static, not confirmed"):
         cmdchannel.recipe_for(ACTION, layouts=lay, action="transfert_spymaster", actor=5, target=7)
-    assert cmdchannel.recipe_for(ACTION, layouts=lay, action="docking_rights", actor=5, target=7)
+    assert cmdchannel.recipe_for(ACTION, layouts=lay, action="non_aggression_pact", actor=5, target=7)
     lay["commands"][ACTION]["actions"]["transfert_spymaster"]["status"] = "confirmed"
     (tmp_path / "b").mkdir()
     assert ask(tmp_path / "b", index, unproven=False, layouts=lay)[0].ok
