@@ -873,7 +873,7 @@ class ProjectRoute(_Route):
         self.waiting = None
         if not self.held:
             return
-        self.held = False
+        self.held, self._renewed = False, float("-inf")     # taken again at once when it is wanted
         try:
             for what in HOLDS:
                 channel.post_wait(cmdchannel.call_hold(what, self._index(self.tag), 0, layouts=self.layouts,
