@@ -774,6 +774,8 @@ class PlayPane:                                                 # pragma: no cov
                                                               sticky="w")
             rows += 1
 
+        self._build_delegate(more)
+
         self.tell_box = ttk.LabelFrame(more, text="Instructions for the AI (optional)", padding=8)
         self.tell_box.grid(sticky="we", pady=(8, 0))
         self.tell_box.columnconfigure(1, weight=1)
@@ -792,6 +794,38 @@ class PlayPane:                                                 # pragma: no cov
             row=rows, column=1, sticky="w", pady=(6, 0))
         ttk.Button(more, text="Developer settings", command=self.window.show_developer).grid(
             sticky="w", pady=(8, 0))
+
+    def _build_delegate(self, more) -> None:
+        """Parts of the person's own country for a model. One that cannot be handed over is there
+        too, greyed out, with the reason."""
+        tk, ttk = self.tk, self.ttk
+        box = ttk.LabelFrame(more, text="Let an AI run part of your country", padding=8)
+        box.grid(sticky="we", pady=(8, 0))
+        box.columnconfigure(1, weight=1)
+        self._wrap(box, text="You keep the rest and can take any part back while you play: write "
+                             "\"take back air\" in the chat.").grid(columnspan=2, sticky="w")
+        self.v_delegate, self.delegate_rows = {}, {}
+        for row, area in enumerate(self.backend.delegable(bool(self.v_direct.get())), 1):
+            var = tk.BooleanVar(value=area.ok and area.name in self.choices.delegate)
+            tick = ttk.Checkbutton(box, text=area.title, variable=var)
+            tick.grid(row=row, column=0, sticky="nw", padx=(0, 10))
+            why = ttk.Label(box, foreground="#555555", justify="left", wraplength=360)
+            why.grid(row=row, column=1, sticky="w")
+            self.v_delegate[area.name], self.delegate_rows[area.name] = var, (tick, why)
+        box.bind("<Configure>", lambda e: [w.configure(wraplength=max(
+            e.width - max(t.winfo_reqwidth() for t, _w in self.delegate_rows.values()) - 50, 160))
+            for _t, w in self.delegate_rows.values()])
+        self.v_direct.trace_add("write", lambda *_: self.show_delegable())
+        self.show_delegable()
+
+    def show_delegable(self) -> None:
+        for area in self.backend.delegable(bool(self.v_direct.get())):
+            tick, why = self.delegate_rows[area.name]
+            tick.state(["!disabled"] if area.ok else ["disabled"])
+            if not area.ok:
+                self.v_delegate[area.name].set(False)
+            words = area.words().split(": ", 1)
+            why.configure(text=words[1][:1].upper() + words[1][1:] if len(words) > 1 else "")
 
     def fit(self) -> None:
         """A first size that holds the page without scrolling where the screen allows."""
@@ -1068,6 +1102,7 @@ class PlayPane:                                                 # pragma: no cov
         turns = int(self.v_turns.get())
         return replace(
             self.choices, team=self.v_team.get() == self.team_words[True],
+            delegate=[a for a, v in self.v_delegate.items() if v.get()],
             team_turns=0 if turns == self.base["team_turns"] else turns,
             start=start, new=bool(self.v_new.get()), vanilla=bool(self.v_vanilla.get()),
             model=changed(self.v_model.get(), "model"),

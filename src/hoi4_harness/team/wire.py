@@ -219,8 +219,10 @@ def _seat_desk(desk) -> dict[str, str]:
 
 
 def _no_holds(tag: str) -> None:
-    from .. import deskcmd
+    from .. import deskcmd, projectcmd
 
+    if (route := projectcmd.ROUTES.get(tag.upper())) is not None:
+        route.no_ai = True
     for book in (deskcmd.RAID_HOLDS, deskcmd.REQUEST_HOLDS, deskcmd.AI_FILTERS):
         book.pop(tag.upper(), None)
 

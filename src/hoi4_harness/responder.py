@@ -2198,7 +2198,11 @@ class Responder:
             try:
                 for said in route.keep_hold(self._date()):
                     self._log(f"responder {self.tag}: {said}")
-                    self.queue_plan(GAME_NEWS + said)
+                    crew = getattr(self, "crew", None)
+                    if crew is not None:
+                        crew.wake_area("projects", GAME_NEWS + said)
+                    else:
+                        self.queue_plan(GAME_NEWS + said)
             except Exception as exc:  # noqa: BLE001 - the hold must never kill its thread
                 self._log(f"responder {self.tag}: project hold: {type(exc).__name__}: {exc}")
 

@@ -56,4 +56,4 @@ class SeatResponder(Responder):
     def _nothing(self):
         return None
 
-    raid_hold_tick = ai_filter_tick = request_tick = project_hold_tick = standing_tick = _nothing
+    raid_hold_tick = ai_filter_tick = request_tick = standing_tick = _nothing

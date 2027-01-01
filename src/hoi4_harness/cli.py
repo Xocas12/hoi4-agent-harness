@@ -2345,6 +2345,7 @@ def _intelligence_route(tag: str, delivery, link, autosave: Path, indexes, index
     live_routes.open_values("run_agency", "action", route.master_orders())
     live_routes.open_values("change_operation", "change", route.change_orders())
     if not hold:                     # a person's country: the game's AI does not run its spies
+        route.no_ai = True
         say(f"decisions: {', '.join(spycmd.ORDERS)} go through the intelligence screen's own commands")
         return
     route.holder.start()
@@ -4772,6 +4773,11 @@ def build_parser() -> argparse.ArgumentParser:
     baked.add_argument("--no-maps", dest="maps", action="store_false",
                        help="do not draw the world tree's maps/*.png")
     baked.set_defaults(func=cmd_baked)
+
+    from .team import command as team_command
+
+    team_command.add_parser(sub)
+    sub.choices["team"].set_defaults(func=team_command.run)
 
     chat = sub.add_parser(
         "chat", help="talk to the LLM countries in a single-player game: send a message, show the "

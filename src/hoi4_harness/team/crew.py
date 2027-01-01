@@ -518,6 +518,16 @@ class Crew:
                 self.r.queue_plan(why)
         return go
 
+    def wake_area(self, area: str, why: str) -> None:
+        """News for whoever runs ``area`` (nobody, when that is the person)."""
+        owner = self.state.owner(area)
+        if owner != PERSON:
+            lane = self.lanes.get(owner)
+            if lane is not None and not lane.closed:
+                lane.offer(why)
+            else:
+                self.r.queue_plan(why)
+
     def _do_status(self, name, args, turn):
         return True, self.status_text(), []
 
@@ -794,6 +804,12 @@ class Crew:
                 if r.fronts.book.intents:
                     r.fronts.book.intents.clear()
                     r.fronts.book.save()
+        if "projects" in areas:
+            from .. import projectcmd
+
+            route = projectcmd.ROUTES.get(self.tag)
+            if route is not None and (route.changes or route.waiting):
+                route.reset()                       # a start that waits for its facility
         if {"air", "navy"} & areas:
             from .. import airnavy_cmd
 
