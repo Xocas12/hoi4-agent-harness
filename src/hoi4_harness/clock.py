@@ -86,6 +86,11 @@ SWITCH_S = 0.001
 #: post; beside two computing threads it took 12 ms at this interval, 96 ms at SWITCH_S and
 #: 879 ms at the default (measured offline, #1522).
 PLACING_S = 0.0005
+#: The longest one block keeps PLACING_S (#1522). Placing or lifting a hold takes milliseconds,
+#: but the same call also waits for a late ack (PENDING_S) and tries a refused release again
+#: (39 s in the war run's repeat): past this the block goes back to the interval from before,
+#: so the spin is not back for those seconds, which come when the PC is overloaded.
+PLACING_MAX_S = 0.5
 #: A 1 ms wait that takes longer than this here is ending on the system's 15.6 ms tick: the
 #: fine timer is not in force (``timed_wait_ms``).
 FINE_MS = 5.0
@@ -159,9 +164,13 @@ _placing_before: float | None = None
 
 
 class _Placing:
-    """PLACING_S for the length of one block, counted: two holds placed at the same time both
-    get it, and the interval from before comes back when the last one is out, whatever ended
-    the block."""
+    """PLACING_S for the length of one block, and for PLACING_MAX_S at the most. Counted: two
+    holds placed at the same time both get it, and the interval from before comes back when the
+    last one is out, whatever ended the block, or has had its PLACING_MAX_S."""
+
+    def __init__(self) -> None:
+        self._counted = False
+        self._timer: threading.Timer | None = None
 
     def __enter__(self) -> None:
         global _placing_inside, _placing_before
@@ -172,14 +181,30 @@ class _Placing:
                 if _placing_before is not None:
                     sys.setswitchinterval(PLACING_S)
             _placing_inside += 1
+            self._counted = True
+        # a block that is still waiting (a late ack, a refused release) is counted out here
+        self._timer = threading.Timer(PLACING_MAX_S, self._leave)
+        self._timer.daemon = True
+        self._timer.name = "clock-placing"
+        self._timer.start()
 
-    def __exit__(self, *exc) -> None:
+    def _leave(self) -> None:
+        """Out of the count, once: at the block's end, or after PLACING_MAX_S inside it."""
         global _placing_inside, _placing_before
         with _PLACING_LOCK:
+            if not self._counted:
+                return
+            self._counted = False
             _placing_inside -= 1
             if not _placing_inside and _placing_before is not None:
                 sys.setswitchinterval(_placing_before)
                 _placing_before = None
+
+    def __exit__(self, *exc) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+        self._leave()
 
 
 def placing() -> _Placing:
