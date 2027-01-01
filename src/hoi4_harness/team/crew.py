@@ -864,7 +864,8 @@ class Crew:
             self._say(name, "is still not answering, and neither is the head: its standing orders "
                             "keep running, nobody writes new ones.")
         else:
-            self._say(name, "is still not answering. The head is covering for it.")
+            self._say(name, "is still not answering. " + (
+                "Your chief of staff" if self.roster.seat == PERSON else "The head") + " is covering for it.")
         with self.state.change() as s:
             for area in s.base_areas(name):
                 if s.data["areas"][area]["acting"] is None:
@@ -958,13 +959,16 @@ class Crew:
         """On disk before the model is asked: a restart takes it up again."""
         with contextlib.suppress(StateError), self.state.change():
             self._member(name)["busy"] = [str(x)[:200] for x in [*job.reasons, *job.lines]][:4]
+        self.writing(name, job, True)
+
+    def writing(self, name: str, job, on: bool) -> None:
+        """The chat shows that an answer to the person is being written, or no longer."""
         if self.staff is not None and job.lines:
-            self.staff.drafting(name, True)
+            self.staff.drafting(name, on)
 
     def turn_done(self, name: str, job, answer: dict | None, applied, shown: dict) -> None:
         """A member's turn ended: noted, counted, its lines sent."""
-        if self.staff is not None and job.lines:
-            self.staff.drafting(name, False)
+        self.writing(name, job, False)
         hour = self.hour()
         with self.state.change():
             row = self._member(name)

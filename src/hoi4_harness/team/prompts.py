@@ -24,6 +24,7 @@ def head_text(crew) -> str:
 
 def member_text(crew, name: str) -> str:
     """One member's system prompt."""
+    from .. import playset_text
     from ..responder import LATITUDE, UNSEEN_FACTS_RULE
 
     r, member = crew.r, crew.roster.member(name)
@@ -46,7 +47,7 @@ def member_text(crew, name: str) -> str:
                            if not x.startswith(f"- {name} "))
         if others or not person:
             who += f"With you:\n{others}\n- head ({crew.roster.member(HEAD).words()})"
-    return (
+    return playset_text.fit(
         who + "\n\n" + LATITUDE + "\n\n"
         "The head may give you a goal; how you reach it is yours, and without one you run your area "
         "as you see fit. If a goal is wrong, object once and say why. If you need something from "
@@ -64,7 +65,16 @@ def member_text(crew, name: str) -> str:
         "(what you want to say to the others, or leave it out), summary (what your area is doing, "
         "in a sentence or two; the others read it)"
         + (", and messages (to: person, for an answer they are waiting for or something they must "
-           "know; short, plain, no rule names)." if person else "."))
+           "know; short, plain, no rule names)." if person else ".")) + _before(r)
+
+
+def _before(r) -> str:
+    """What the person said before the game, as the planner's own prompt has it."""
+    from ..situation import brief_block
+
+    said = f"\n\nBefore the game the person told you:\n{r.instructions}" if r.instructions else ""
+    brief = brief_block(r.brief)
+    return said + (f"\n\n{brief}" if brief else "")
 
 
 def member_prompt(crew, name: str, job, rules_text: str, tree: str) -> str:

@@ -119,12 +119,25 @@ class Staff:
             return
         data = _read_json(self.file, {})
         data = data if isinstance(data, dict) else {}
+        new = self.crew.tag not in data               # the first of this session (forget)
         data[self.crew.tag] = rows
         try:
             _atomic_write(self.file, json.dumps(data))
         except OSError:
             return                                 # the next tick
         self._shown = rows
+        if new:
+            self._still_yours()
+
+    def _still_yours(self) -> None:
+        """A new session on a country where the person had taken a part back: it stays theirs, which
+        the start options alone would not tell them."""
+        crew = self.crew
+        mine = [a for a in crew.roster.owners() if a in crew.state.data["areas"]
+                and crew.roster.owners()[a] != PERSON and crew.state.base_owner(a) == PERSON]
+        if mine:
+            self.say(HEAD, f"You took {_names(mine)} back earlier, so you still run "
+                           f"{'them' if len(mine) > 1 else 'it'}. \"give {mine[0]}\" hands it over again.")
 
     def close(self) -> None:
         self.publish([])

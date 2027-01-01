@@ -231,6 +231,7 @@ class Lane:
     # --- when it fails ---------------------------------------------------------------------------
 
     def _failed(self, job: Job, why: str) -> None:
+        self.crew.writing(self.name, job, False)
         if self.crew.offline():                     # every model is out: not this member's fault
             with self.lock:
                 self._again(job)

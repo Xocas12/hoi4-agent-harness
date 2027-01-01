@@ -340,6 +340,37 @@ def test_1382_a_restart_keeps_what_the_person_took_back_and_repeats_no_line(make
     assert "air" not in t.asked
 
 
+def test_1382_a_new_session_says_what_is_still_theirs(make):
+    from hoi4_harness.team.staff import forget
+
+    t = greeted(make())
+    t.write("air", "take it back")
+    forget(t.r.chat.log.path.parent)                      # play-ai starts again with --delegate air
+    t.restart()
+    t.tick()
+    assert "You took Air force back earlier" in t.lines()[-1][1] and t.crew.state.owner("air") == PERSON
+
+
+def test_1382_a_model_that_fails_is_not_shown_as_writing(make):
+    shown = []
+
+    def dead(text, s):
+        raise RuntimeError("gone")
+
+    t = greeted(make({"air": dead}))
+    t.crew.staff.typing = SimpleNamespace(set=lambda who, to: shown.append(who),
+                                          clear=lambda who: shown.remove(who))
+    t.write("air", "are you there?")
+    assert t.asked == ["air"] and shown == []
+
+
+def test_1382_every_model_knows_what_the_person_said_before_the_game(make):
+    from hoi4_harness.team import prompts
+
+    t = make(instructions="No war before 1941.")
+    assert all("No war before 1941." in prompts.member_text(t.crew, n) for n in ("air", HEAD))
+
+
 def test_1382_an_earlier_save_does_not_give_an_area_away_again(make):
     t = greeted(make())
     t.tick(days=30)
