@@ -101,6 +101,7 @@ def test_1329_a_persons_request_of_a_held_kind_gets_one_answer(tmp_path, monkeyp
     monkeypatch.setattr(deskcmd, "REQUEST_HOLDS", {"SOV": r})
     r.keep_filter()
     assert r._filter_sent == [cmdchannel.af_sender(GER), *T.KINDS]
+    r.watch("1942-01-30")                                   # the watch ran when they were sent (#1413)
     game.sends("offer_docking_rights", 7)
     game.sends("offer_docking_rights", 7)                   # reported again after a renewal
     game.sends("offer_docking_rights", 8, sender=FRA)
