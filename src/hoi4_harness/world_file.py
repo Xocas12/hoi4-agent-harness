@@ -1634,6 +1634,13 @@ def load_pages() -> dict[str, str]:
     return dict(_PAGES_LOADED["errors"])
 
 
+def _stale_by_asof(asof: str, today: str) -> bool:
+    """Whether a page's "as of" alone (its save date aside) makes it STALE."""
+    found = re.findall(r"\d{4}[.-]\d{1,2}[.-]\d{1,2}", asof or "")
+    age = days_between(max(iso(d) for d in found), today) if found and today else None
+    return age is not None and age > STALE_DAYS
+
+
 def _src_save(src) -> str:
     """The SAVE sections' save date of an index source ('' when it has none)."""
     return iso(getattr(src, "save_date", "") or "") if getattr(src, "save_date", "") else ""
@@ -2886,6 +2893,8 @@ class WorldFile:
                 age = days_between(page_asof(texts[sec.path]), src.date) if src.date else None
                 if age is not None and age > STALE_DAYS:
                     asof += f" (STALE: {age} days old)"
+                    if sec.save_of and not _stale_by_asof(sec.asof, src.date):
+                        dated[0] += len(f" (STALE: {age} days old)")    # stale by its save's date
                 elif age is not None and age > OLD_DAYS and behind:
                     asof += f" ({age} days old)"
                     dated[0] += len(f" ({age} days old)")
