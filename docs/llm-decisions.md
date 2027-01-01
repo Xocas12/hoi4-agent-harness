@@ -337,6 +337,11 @@ arguments that are not laid out (a licence's equipment, a state, an amount, the 
 - On the mod side a send is a desire (`diplo_action_desire 300`) held in the same variable as
   an accept or refuse for that country and request, so a send replaces a standing answer for
   the pair, and the desire stands after the send.
+- A send given by a plan rule or a chat turn is posted the same way (`DiplomacyRoute.carry`, #1474),
+  after a look in a fresh save: not while the same request still waits for their answer, nor within a
+  day of the last one. A launch plan's rule runs in the mod, so its requests are sent when its line
+  says it fired (`launch_sends.py`). An action the command cannot post only leans the country's AI, and
+  the reply says that nothing was sent.
 - `accept` and `refuse` are answers to a request that has not arrived. For a country the AI
   runs the request is answered inside the engine when it arrives, so there is nothing to post
   ahead: they stay with the mod's standing answer, and the route says so once.

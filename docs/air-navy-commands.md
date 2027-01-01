@@ -13,8 +13,11 @@ effect back from a later save. The P1b rig run (2026-12-27, GER run by the game'
 seven: day/night, aggressiveness, SetMission, Transfer, the naval mission type, the engagement rule
 and repair mode. Two stay `static`: EnableMission applied the region but reset the wing's mission
 to 0, and NavalMissionAddRegion was refused by its own check (`guard=1`) for both regions tried.
-The rest are not posted yet. Until then `recipe_for` refuses
-each one unless the caller passes `allow_static`.
+The P10R3 and P10R4 runs (#1235) confirmed the regions, the home base, split, disband, cancel
+rebase and EnableMission. P11b (#1460, docs/live-check-holds.md) confirmed the task force move:
+TF 585's path changed from ending at 2282 to ending at 2107 seven game hours after the post. The
+move's arrival and a move in a sea war with the AI filter on are not seen live. A layout still
+`static` is refused by `recipe_for` unless the caller passes `allow_static`.
 
 Handles are written type first, as the game keeps them in memory: an air wing is type 69, an
 air base 65, a fleet or task force 61 (the save's `id={ id=N type=M }`).
@@ -182,10 +185,18 @@ Against the game's AI, which runs the country and re-plans:
   planning cycle (96 hours for wings, 120 for task forces), each undo is counted, and after 3
   undos the claim is dropped and the LLM is told, in the view's news, that the order does not
   hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
+  Each undo is told to the LLM in plain words, in its next planning prompt and its next chat
+  prompt as well as in the view: who changed it back, that it was posted again and stands (or why
+  it could not be, and to give it again). The planning prompt carries the newest 12 such lines
+  until a planning turn has finished with them. A repeat of a standing order (the same command and setting for every unit named) is
+  answered "already in force" and not sent when the save read for it shows the order in force;
+  that save was asked for after the harness's last post, so after any re-post. Otherwise the
+  repeat is posted like any order (#1459);
 
-- the AI filter (`aifilter=navy`, `aifilter=air`; off by default, static): the command DLL drops
-  the game's AI orders to the claimed wings and task forces and their fleets, and passes every
-  other call through. See [ai-filter.md](ai-filter.md) (#1275).
+- the AI filter (`aifilter=navy`, `aifilter=air`; on in the `commander` preset, `aifilter=off`
+  turns it off; seen live once, in rig run P10R4): the command DLL drops the game's AI orders to
+  the claimed wings and task forces and their fleets, and passes every other call through. See
+  [ai-filter.md](ai-filter.md) (#1275, #1459).
 
 The player seat for the country (no game AI at all) is not built: it would take the AI away
 from every domain, and that is the owner's decision (#880).

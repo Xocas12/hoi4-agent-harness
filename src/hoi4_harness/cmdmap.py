@@ -881,12 +881,25 @@ def check_layouts(data: bytes, layouts: dict) -> list[str]:
 
 def _check_filter(img: Image, data: bytes, f: dict) -> list[str]:
     """The ``ai_filter`` (#1275): the AI post's call site has its bytes, and each class has the
-    vtable given, its slot 9 the check given, and the check the first bytes given."""
+    vtable given, its slot 9 the check given, and the check the first bytes given. Its direct
+    checks (#1490): each site has its bytes, is a call to its command's check whose answer is
+    tested right after, and the call that follows is to the command's execute (slot 10)."""
     out = []
     site = int(f["post_site_rva"], 16)
     o = img.off(site)
     if o is None or data[o:o + 5] != bytes.fromhex(f["post_site_sig"]):
         out.append(f"ai_filter: the AI post's call site {site:#x} is not {f['post_site_sig']}")
+    # one pass over the image's classes for all of them (class_vtable reads it anew per class)
+    tds = _type_descriptors(img)
+    vtables = _vtables(img, _locators(img, tds))
+    named: dict[str, list[int]] = {}
+    for td, rtti in tds.items():
+        named.setdefault(rtti, []).append(td)
+
+    def vtable_of(name: str) -> int | None:
+        got = named.get(f".?AV{name}@@", [])
+        return vtables.get(got[0]) if len(got) == 1 else None
+
     classes = dict(f["classes"])
     if (q := f.get("requests")) is not None:                                    # #1294
         classes[q["command"]] = q
@@ -894,7 +907,7 @@ def _check_filter(img: Image, data: bytes, f: dict) -> list[str]:
         if o is None or data[o:o + 8] != bytes.fromhex(q["find_sig"]):
             out.append(f"ai_filter requests: {q['find_rva']} does not start {q['find_sig']}")
     for name, k in sorted(classes.items()):
-        vt = class_vtable(data, f".?AV{name}@@")
+        vt = vtable_of(name)
         if vt != int(k["vtable_rva"], 16):
             out.append(f"ai_filter {name}: vtable {k['vtable_rva']} is not the class's "
                        f"({vt if vt is None else hex(vt)})")
@@ -907,6 +920,28 @@ def _check_filter(img: Image, data: bytes, f: dict) -> list[str]:
         o = img.off(check)
         if o is None or data[o:o + 8] != bytes.fromhex(k["check_sig"]):
             out.append(f"ai_filter {name}: {k['check_rva']} does not start {k['check_sig']}")
+    for site, s in sorted((f.get("direct") or {}).get("sites", {}).items()):
+        k = f["classes"].get(s["command"])
+        if k is None or k["units"] not in ("array", "one"):
+            out.append(f"ai_filter direct {site}: {s['command']} is not a class read by its units")
+            continue
+        at, execute = int(site, 16), int(s["execute_site_rva"], 16)
+        o, eo = img.off(at), img.off(execute)
+        code = data[o:o + 8] if o is not None else b""
+        if len(code) != 8 or code != bytes.fromhex(s["site_sig"]):
+            out.append(f"ai_filter direct {site}: the call site is not {s['site_sig']}")
+            continue
+        if code[0] != 0xE8 or at + 5 + struct.unpack_from("<i", code, 1)[0] != int(k["check_rva"], 16):
+            out.append(f"ai_filter direct {site}: it does not call {s['command']}'s check "
+                       f"{k['check_rva']}")
+        elif code[5:7] != b"\x84\xc0" or code[7] not in (0x74, 0x0F):
+            out.append(f"ai_filter direct {site}: the answer is not tested right after the call")
+        slots = _slots(img, int(k["vtable_rva"], 16))
+        after = data[eo:eo + 5] if eo is not None else b""
+        if (len(after) != 5 or after[0] != 0xE8 or len(slots) <= 10 or not at < execute <= at + 0x20
+                or execute + 5 + struct.unpack_from("<i", after, 1)[0] != slots[10]):
+            out.append(f"ai_filter direct {site}: {s['execute_site_rva']} is not the call of "
+                       f"{s['command']}'s execute")
     return out
 
 

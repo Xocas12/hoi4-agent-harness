@@ -396,7 +396,10 @@ def test_639_save_now_posts_the_autosave_and_nothing_else(tmp_path, monkeypatch)
     assert route.saves == tmp_path and route.save_now() == 7
     assert sent == ["CAutosave"] and "CPauseGame" not in sent
     assert tactical.command_route(lambda: Live()).saves is None
-    nothing = tactical.command_route(lambda: None, saves=tmp_path)
+    # #1455: with nobody playing, a save on its way is this request's too and nothing is posted
+    assert route.save_now() == 0 and sent == ["CAutosave"]
+    (tmp_path / "idle").mkdir()                  # a game with no save on its way and no DLL
+    nothing = tactical.command_route(lambda: None, saves=tmp_path / "idle")
     try:
         nothing.save_now()
         raise AssertionError("posted with no DLL in the game")

@@ -307,6 +307,30 @@ def _ports(text: str, w: World, me: str) -> None:
         w.friends |= set(found.members) if found else set()
 
 
+def _move_target(w: World, prov: int, index) -> None:
+    """A fleet is moved to a sea province or to a port it may use, as the map lets a player
+    (#1460 P11: 408, picked as "sea" because region 206 lists it, is the Swedish port of Visby
+    on Gotland, and the game refused it). Unknown kinds (no map files) are left to the game."""
+    kind = an.province_kinds(index).get(prov)
+    if kind in (None, "sea"):
+        return
+    if kind != "land":
+        raise Refused(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
+    held = port_holder(w, prov, index) if w.naval_bases else "?"
+    if not held:
+        raise Refused(f"province {prov} is land with no naval base: a fleet moves to a sea "
+                      "province or a port you may use")
+    if held != "?" and w.friends and held not in w.friends:
+        raise Refused(f"the naval base at province {prov} is held by {held}, not by you or your "
+                      "faction: a fleet moves to a sea province or a port you may use")
+
+
+def ports_you_may_use(w: World, index) -> list[int]:
+    """The naval base provinces held by you or your faction in the last save, as the map shows
+    a player the ports a fleet can sail into."""
+    return sorted(p for p in w.naval_bases if port_holder(w, p, index) in w.friends)
+
+
 def port_holder(w: World, province: int, index) -> str:
     """Who holds the naval base at ``province``: '' when there is none there."""
     from . import raid_plan
@@ -692,9 +716,13 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
             raise Refused("move needs province, a sea or port province id")
+        _move_target(w, int(prov), index)
+        # #1235: the next save is read for it (a route that ends there, or there already); a
+        # move is a voyage, not a standing state, so it is not posted again (Standing.claim)
         return Plan("CNavalMissionMoveCommand",
                     {**many, "province": int(prov), "safe": 1 if args.get("safe") else 0},
-                    f"task force(s) {ids} moving to province {prov}")
+                    f"task force(s) {ids} moving to province {prov}", "task_force",
+                    tuple(t.id for t in tfs), ("moving_to", int(prov)))
     if len(ids) != 1:
         raise Refused(f"{action} takes one task force")
     t = tfs[0]
@@ -765,7 +793,30 @@ def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | 
         return None
     if key == "has_region":
         return want in t.regions
+    if key == "moving_to":
+        return t.location == want or bool(t.path and t.path[-1] == want)
     return {"mission": t.mission, "engagement": t.engagement}.get(key) == want
+
+
+#: The claimed fields a save shows whole, so an order that repeats one can be answered from a
+#: save (#1459). A rebase is a transfer under way and a split or a hold has no value to compare.
+STANDS = ("mission", "region", "period", "has_region", "engagement")
+#: The unit lists a claim narrows to its own unit: left out when two orders are compared.
+_UNIT_LISTS = ("wing_type", "wing_id", "tf_type", "tf_id")
+
+
+def _setting(values: dict) -> dict:
+    return {k: v for k, v in values.items() if not (k in _UNIT_LISTS and isinstance(v, list))}
+
+
+def in_force(w: World, plan: Plan, ident: int) -> bool:
+    """Whether the save shows all of ``plan``'s setting on unit ``ident``, not only the field its
+    claim watches: a fleet's area set to one region is in force when that is its whole area."""
+    if shows(w, plan.kind, ident, plan.check) is not True:
+        return False
+    if plan.command == "CNavalMissionSetRegionsCommand":
+        return list(w.task_forces[ident].regions) == list(plan.values.get("region") or [])
+    return True
 
 
 # --- standing orders ----------------------------------------------------------------------------
@@ -842,7 +893,7 @@ class Standing:
                     self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
                                       "was cancelled (the AI may not send it elsewhere)", hour)
                 return
-            if plan.check is None or not plan.kind or plan.check[0] == "base":
+            if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
                 return                          # a rebase is a transfer under way, not a standing state
             for ident in plan.ids:
                 values = dict(plan.values)
@@ -906,8 +957,23 @@ class Standing:
             self._resolve_splits(w)
             return sorted(k[1] for k in self.claims if k[2] == "held" and k[1] not in had)
 
-    def review(self, w: World) -> list[Claim]:
-        """The claims to post again now (their undo counted); drops the ones that do not hold."""
+    def repeats(self, plan: Plan) -> bool:
+        """Whether ``plan`` is, for every unit it names, the standing order that unit already
+        has: the same command, the same watched field and value, the same setting."""
+        if plan.check is None or not plan.kind or not plan.ids or plan.check[0] not in STANDS:
+            return False
+        with self.lock:
+            for ident in plan.ids:
+                c = self.claims.get((plan.kind, ident, plan.check[0]))
+                if c is None or c.command != plan.command or c.check != plan.check \
+                        or _setting(c.values) != _setting(plan.values):
+                    return False
+        return True
+
+    def review(self, w: World, forgive: bool = False) -> list[Claim]:
+        """The claims to post again now (their undo counted); drops the ones that do not hold.
+        ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
+        AI's meanwhile, so what the AI changed is given again at once and not counted."""
         due: list[Claim] = []
         with self.lock:
             self._resolve_splits(w)
@@ -928,6 +994,11 @@ class Standing:
                 if c.held is None and c.posted_hour is not None and w.hour is not None \
                         and w.hour - c.posted_hour < 24:
                     continue                    # not shown yet: the command may still be in flight
+                if forgive:
+                    c.held, c.posted_hour = False, w.hour
+                    c.by = "the game's AI while you were offline"
+                    due.append(c)
+                    continue
                 cycle = CYCLE_HOURS[c.kind]
                 if c.posted_hour is not None and w.hour is not None \
                         and w.hour - c.posted_hour < cycle:
@@ -949,9 +1020,12 @@ class Standing:
 
     def text(self) -> list[str]:
         with self.lock:
-            return [f"{c.what}: " + ("holding" if c.held else "not shown yet" if c.held is None
-                                     else f"undone by {c.by or 'the game'} {c.undone} time(s), "
-                                     "posted again")
+            # #1459: an undo is said with what it means for the LLM: the order was posted again
+            # and stands, and a third of the orders of one full game repeated such an order
+            return [f"{c.what}: " + (
+                "holding" if c.held else "not shown yet" if c.held is None
+                else f"undone by {c.by or 'the game'}" + (f" {c.undone} time(s)" if c.undone else "")
+                + ", posted again; it stands, so giving it again yourself changes nothing")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:
@@ -995,8 +1069,10 @@ def _carried(name: str, args: dict) -> list[str]:
              "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
              "wing back it is given again, at most once per AI planning cycle, and after "
-             f"{MAX_UNDONE} undos you are told it does not hold. Refused with the reason when the "
-             "screen would not offer it.",
+             f"{MAX_UNDONE} undos you are told it does not hold. You are told each time the AI "
+             "changes one back. An order that stands need not be given again: a repeat of one "
+             "that a save shows in force is answered and not sent. Refused with the reason when "
+             "the screen would not offer it.",
              {"type": "object", "properties": {
                  "action": {"type": "string", "enum": list(WING_ACTIONS)},
                  "wings": {"type": "array", "items": {"type": "integer"}},
@@ -1061,12 +1137,16 @@ def command_view(ctx, ident: str | None) -> dict:
     out["choose"] = ("wing_order: a wing id, then a mission its planes can fly (can_fly), a region "
                      "(land missions over land, naval ones over sea; a wing flies only within its "
                      "base's range, which the game checks), or a base you may use. fleet_order: a "
-                     "task force id, then a mission and its sea regions, or a province")
+                     "task force id, then a mission and its sea regions, or a province to move "
+                     "to: a sea province or a port you may use (ports_you_may_use), reachable by "
+                     "sea; the game refuses a move it finds no route for and does not say why")
     out["wings"] = [f"wing {x.id} {x.name!r}: {x.planes} {an.PLANES.get(x.kind, x.kind)}, base "
                     f"{x.base} (state {w.bases.get(x.base, {}).get('state')}), "
                     f"{_missions(x.mission)} over {region(x.region)}, can_fly "
                     f"{an.air_mission(x.allowed) if x.allowed else '?'}"
                     for x in w.wings.values()][:80]
+    out["ports_you_may_use"] = [f"province {p} (naval base {w.naval_bases.get(p)})"
+                                for p in ports_you_may_use(w, ctx.index)][:60]
     bases = read_bases(ctx.text())
     out["deploy_onto"] = [f"{b.kind.replace('_', ' ')} {b.id} state {b.state}: {b.planes} of "
                           f"{b.capacity} in use" for b in bases.values()
@@ -1109,11 +1189,16 @@ def filter_text(route) -> list[str]:
     if not getattr(route, "filtered", None):
         return []
     units = route.held_units()
+    # #1473: with air held, the game's AI deploys nothing from the stock
+    deploy = ("your planes and missiles in stock are yours to deploy: the game's AI deploys none "
+              "of them, so new planes stay in stock until you send wing_order action deploy")
+    out = [deploy] if ("deploy", 0) in units else []
+    units = [u for u in units if u[0] != "deploy"]
     if not units:
-        return [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit you "
-                "order: none yet"]
+        return out + [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit "
+                      "you order: none yet"]
     names = ", ".join(f"{kind.replace('_', ' ')} {ident}" for kind, ident in units)
-    out = [f"the game's AI no longer orders these, you do: {names}"]
+    out.append(f"the game's AI no longer orders these, you do: {names}")
     if any(k != "wing" for k, _ in units):
         out.append("for these task forces and fleets the AI no longer sets missions, regions, "
                    "repair, engagement or home base, and no longer merges or splits them: send "

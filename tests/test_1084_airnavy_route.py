@@ -2,6 +2,7 @@
 the save where the air and navy screens would refuse, paired with agreeing steering, and held as
 standing orders against the game's AI with a bounded number of re-posts."""
 
+import copy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -213,12 +214,14 @@ def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layou
     got = r({"name": "wing_order", "arguments": {"action": "mission", "wing": 99,
                                                   "mission": "interception"}})
     assert not got.ok and "not one of yours" in got.text and ch.recipes == []
-    off = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: Channel(), Path("x"),
-                               lambda: {}, None, unproven=())
-    off._save = lambda channel: save()            # noqa: SLF001
     # #1235: air and navy have left control_profile.UNPROVEN, so a confirmed layout posts
-    # (test_1235_navy_evidence); a static one (move, not proven live yet) still waits, and the
-    # LLM is told why and what it can do instead.
+    # (test_1235_navy_evidence); a static one still waits, and the LLM is told why and what it can
+    # do instead. The move, confirmed in P11b (#1460), is set static here to show it.
+    lay = copy.deepcopy(cmdchannel.load_layouts())
+    lay["commands"]["CNavalMissionMoveCommand"]["status"] = "static"
+    off = deskcmd.AirNavyRoute("GER", lambda o, r=None: None, lambda: Channel(), Path("x"),
+                               lambda: {}, None, unproven=(), layouts=lay)
+    off._save = lambda channel: save()            # noqa: SLF001
     got = off({"name": "fleet_order", "arguments": {"action": "move", "task_force": 7156,
                                                      "province": 2382}})
     assert not got.ok and "not yet proven in a running game" in got.text
