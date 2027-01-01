@@ -126,7 +126,7 @@ def test_641b_standard_is_what_play_ai_did_before():
     # and set_template (#1233, templates=command) and trade_resource (#1244, trade=command)
     command_only = {"plan_raid", "launch_raid", "cancel_raid", "set_raid_risk",
                     "set_raid_auto_launch", *CP.DOMAINS["projects"].kinds["command"],
-                    "answer_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"],
+                    "answer_request", "send_request", "set_research", *CP.DOMAINS["intelligence"].kinds["command"],
                     "wing_order", "fleet_order", "set_template", "trade_resource",
                     *CP.DOMAINS["production"].kinds["command"]}
     assert p.offered_kinds() == (set(tools.kinds()) - command_only) | {"front_intent", "game_clock"}

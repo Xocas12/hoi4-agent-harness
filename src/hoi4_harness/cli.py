@@ -2089,9 +2089,17 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            from . import live_routes, person_requests
+            from . import live_routes, person_requests, send_request
             from .requestcmd import HeldRequestRoute
 
+            sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
+                                           unproven=unproven["diplomacy"], log=say)
+            if sends.offers(send_request.ORDER):
+                command_routes[send_request.ORDER] = sends
+                send_request.ROUTED.add(tag.upper())
+                live_routes.carry_by_command([send_request.ORDER])
+                say("decisions: send_request goes through the command route (access, docking and "
+                    "air base requests, as the diplomacy screen's command)")
             requests = HeldRequestRoute(tag, link.channel, indexes, run_dir, person=person,
                                         autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
