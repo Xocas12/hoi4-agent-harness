@@ -259,7 +259,7 @@ def test_1156_a_mods_own_faction_goals_and_rules_are_live(fixture_playset, tmp_p
     eff = files[faction_detail.EFFECTS_FILE]
     assert "llm_bridge_add_faction_goal_RUS_restore_1925_borders = {" in eff
     assert "llm_bridge_rule_prefer_call_to_war_rule_any_country = {" in eff
-    assert "has_faction_goal = faction_goal_RUS_restore_1925_borders" in files[faction_detail.TRIGGERS_FILE]
+    assert "has_faction_goal = faction_goal_RUS_restore_1925_borders" in eff        # #486: counted there
     (tmp_path / faction_detail.EFFECTS_FILE).parent.mkdir(parents=True)
     (tmp_path / faction_detail.EFFECTS_FILE).write_text(eff, encoding="utf-8")
     ops = {op.name: op for op in faction_detail.LIVE_OPS}

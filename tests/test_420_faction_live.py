@@ -116,6 +116,8 @@ def test_420_the_leaves_are_small_and_never_make_a_change_free():
     for block in re.finditer(r"^(llm_bridge_(?:add|kick)_\w+) = \{\n(.*?)\n\}", effects, re.M | re.S):
         lines = block.group(2).splitlines()
         assert lines[0].strip() == "set_variable = { llmb_mb_ok = 2 }", block.group(1)
+        if block.group(1).startswith("llm_bridge_add_"):     # #486: the term is counted first
+            assert re.fullmatch(r"\tllm_bridge_faction_count_\w+ = yes", lines.pop(1)), block.group(1)
         assert re.fullmatch(r"\tif = \{ limit = \{ is_faction_leader = yes .*\} "
                             r"(add_faction_goal|remove_from_faction) = \w+ set_variable = \{ "
                             r"llmb_mb_ok = 1 \} log = \"LLMB\|v5\|click\|e[0-9a-f]+\" \}", lines[1]), lines[1]
@@ -126,18 +128,21 @@ def test_420_a_goal_is_added_behind_its_visible_available_and_a_free_term_slot()
     triggers = committed(F.TRIGGERS_FILE)
     assert "FROM" not in "\n".join(line.split("#", 1)[0] for line in effects.splitlines())
     for term, goals in F.GOAL_TERMS_120.items():
-        block = triggers[triggers.index(f"{F.term_trigger(term)} = {{"):]
+        # #486: the term's unfinished goals are counted in an effect, against the slots
+        assert f"{F.term_trigger(term)} = {{\n\tcheck_variable = {{ llmb_fg_n < llmb_fg_cap }}\n}}" \
+            in triggers
+        block = effects[effects.index(f"{F.term_count(term)} = {{"):]
         block = block[:block.index("\n}\n")]
         for goal in goals:
-            assert (f"NOT = {{ has_faction_goal = {goal} NOT = {{ has_completed_faction_goal = "
-                    f"{goal} }} }}") in block
+            assert (f"has_faction_goal = {goal} NOT = {{ has_completed_faction_goal = "
+                    f"{goal} }}") in block
     for goal in F.live_goals():
-        line = re.search(rf"^llm_bridge_add_{goal} = \{{\n.*\n(.*)\n", effects, re.M).group(1)
+        line = re.search(rf"^llm_bridge_add_{goal} = \{{\n.*\n.*\n(.*)\n", effects, re.M).group(1)
         term = next(t for t, goals in F.GOAL_TERMS_120.items() if goal in goals)
         assert f"{F.term_trigger(term)} = yes NOT = {{ has_faction_goal = {goal} }}" in line
         assert f"add_faction_goal = {goal}" in line
     # a goal only one country sees keeps that check (vanilla: FROM = { original_tag = GER })
-    one = re.search(r"^llm_bridge_add_faction_goal_one_germany = \{\n.*\n(.*)\n", effects, re.M)
+    one = re.search(r"^llm_bridge_add_faction_goal_one_germany = \{\n.*\n.*\n(.*)\n", effects, re.M)
     assert one and "ROOT = { original_tag = GER }" in one.group(1)
     # every goal the table offers is either live or named with the reason it is not
     for goal in F.GOALS_120:
