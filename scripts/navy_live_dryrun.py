@@ -59,7 +59,8 @@ def route_for(text: str, index, indexes, standin: StandIn, log) -> deskcmd.AirNa
     return route
 
 
-def run(save: Path, game_dir: Path, out: Path, say=print, takes: bool = False) -> int:
+def run(save: Path, game_dir: Path, out: Path, say=print, takes: bool = False,
+        plan: str = "retest") -> int:
     from hoi4_harness import baked, prodcmd
 
     text = save.read_text(encoding="utf-8", errors="replace")
@@ -81,7 +82,7 @@ def run(save: Path, game_dir: Path, out: Path, say=print, takes: bool = False) -
     # off) are built and posted too; their grading then reads the unchanged save.
     session.wait = ((lambda days, until=None: True) if takes
                     else (lambda days, until=None: bool(until and until())))
-    nlc.run(session, lambda s: nlc.retest(s, index, nlc.positions(game_dir)))
+    nlc.run(session, lambda s: nlc.PLANS[plan](s, index, nlc.positions(game_dir)))
     for seq, recipe in standin.posts:
         say(f"post {seq}: {getattr(recipe, 'name', '') or type(recipe).__name__} "
             f"flags={getattr(recipe, 'flags', 0)}")
@@ -101,9 +102,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--game-dir", type=Path, default=nlc.INSTALL)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--takes", action="store_true", help="every wait met: build the later steps")
+    ap.add_argument("--plan", choices=("retest", "holds"), default="retest")
     a = ap.parse_args(argv)
     out = a.out or Path(tempfile.mkdtemp(prefix="p10r-dry-"))
-    return run(a.save, a.game_dir, out, takes=a.takes)
+    return run(a.save, a.game_dir, out, takes=a.takes, plan=a.plan)
 
 
 if __name__ == "__main__":

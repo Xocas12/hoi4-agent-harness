@@ -1576,7 +1576,7 @@ class AirNavyRoute(_Filter, _Route):
         if not ack.posted:
             return Delivered("live", False, guard=True,
                              text=f"{name} {plan.what} refused by the game's own check"
-                                  f"{cmdchannel.said(ack)}")
+                                  f"{cmdchannel.said(ack)}{self._why_refused(plan, world)}")
         steered = self._follow(channel, plan.command, plan.values, world)
         if plan.steer is not None:
             try:
@@ -1593,6 +1593,18 @@ class AirNavyRoute(_Filter, _Route):
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
                                             f"own command{steered}; {after}")
+
+    @staticmethod
+    def _why_refused(plan, world) -> str:
+        """What the game's refusal of a move most likely means (#1235 P10R3: after its fleet's
+        home base moved, the task force's own check said none of the navies could reach the
+        target): a task force sails only within its range of its fleet's home base."""
+        if plan.command != "CNavalMissionMoveCommand" or not plan.ids:
+            return ""
+        t = world.task_forces.get(plan.ids[0])
+        home = f" (province {t.home})" if t is not None and t.home else ""
+        return ("; a task force sails only within its range of its fleet's home base"
+                f"{home}: pick a province nearer it, or base the fleet nearer the target first")
 
     def _after(self, channel, plan) -> str:
         """What the next save shows of the claimed field."""
@@ -1631,6 +1643,9 @@ class AirNavyRoute(_Filter, _Route):
             return "the next save shows it" + far
         if plan.check[0] == "base":
             return "the next save shows the transfer under way, not arrived yet"
+        if plan.check[0] == "moving_to":
+            return (f"the next save shows no route to province {plan.check[1]} yet for "
+                    f"{sum(1 for g in got if not g)} of {len(got)}")
         return (f"the next save does not show it yet for {sum(1 for g in got if not g)} of "
                 f"{len(got)} (it may take effect within the hour)")
 

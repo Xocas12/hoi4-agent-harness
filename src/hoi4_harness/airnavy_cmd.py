@@ -521,9 +521,12 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
             raise Refused("move needs province, a sea or port province id")
+        # #1235: the next save is read for it (a route that ends there, or there already); a
+        # move is a voyage, not a standing state, so it is not posted again (Standing.claim)
         return Plan("CNavalMissionMoveCommand",
                     {**many, "province": int(prov), "safe": 1 if args.get("safe") else 0},
-                    f"task force(s) {ids} moving to province {prov}")
+                    f"task force(s) {ids} moving to province {prov}", "task_force",
+                    tuple(t.id for t in tfs), ("moving_to", int(prov)))
     if len(ids) != 1:
         raise Refused(f"{action} takes one task force")
     t = tfs[0]
@@ -594,6 +597,8 @@ def shows(w: World, kind: str, ident: int, check: tuple[str, object]) -> bool | 
         return None
     if key == "has_region":
         return want in t.regions
+    if key == "moving_to":
+        return t.location == want or bool(t.path and t.path[-1] == want)
     return {"mission": t.mission, "engagement": t.engagement}.get(key) == want
 
 
@@ -671,7 +676,7 @@ class Standing:
                     self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
                                       "was cancelled (the AI may not send it elsewhere)", hour)
                 return
-            if plan.check is None or not plan.kind or plan.check[0] == "base":
+            if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
                 return                          # a rebase is a transfer under way, not a standing state
             for ident in plan.ids:
                 values = dict(plan.values)
