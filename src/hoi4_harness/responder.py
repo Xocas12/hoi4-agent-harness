@@ -819,6 +819,12 @@ class Responder:
         self.feedback: list[str] = []
         #: What the plan job did last, for the next chat prompt (never sent to anyone: #338).
         self.plan_news: list[str] = []
+        #: #1459: what the standing pass found (a wing or fleet order the game's AI undid, and
+        #: what was done about it), numbered, until a planning turn that finished has shown it:
+        #: the planning turn gives those orders, and its prompt did not say
+        self.standing_news: list[tuple[int, str]] = []
+        self._standing_n = self._standing_shown = 0
+        self._standing_lock = threading.Lock()
         #: #1223: lines of the waiting launch orders' thread, for the next tick's news.
         self._late_news: list[str] = []
         #: Chat turns that got no answer in a row, and when the next try may run (RETRY_S).
@@ -1119,6 +1125,7 @@ class Responder:
         """Hold the game while offline, when the harness may pause it (its own hold, kept as
         long as the outage should last: the plan hold's watchdog would let it go in 15 min);
         let it go when the LLM answers again. A person can unpause it all the same."""
+        self._units_to_ai(state, row)
         base = self.clock_hold if self.clock_hold is not None else self.urgent_hold
         if state == "offline" and base is not None and self._llm_hold is None \
                 and not llm_status.unpaused(self.llm_health.folder):
@@ -1138,6 +1145,23 @@ class Responder:
                 hold.end()
             except Exception as exc:  # noqa: BLE001
                 self._log(f"responder {self.tag}: LLM offline hold end: {type(exc).__name__}: {exc}")
+
+    def _units_to_ai(self, state: str, row: dict) -> None:
+        """#1459: while the LLM is offline nobody orders its wings and fleets, so the filter
+        gives them back to the game's AI (the next list holds none, sent now); they are its own
+        again when it answers. Whether the game is held meanwhile changes nothing here."""
+        from . import airnavy_cmd
+
+        tell = getattr(airnavy_cmd.BOOKS.get(self.tag.upper()), "llm", None)
+        if tell is None:
+            return
+        try:
+            said = tell(str(row.get("kind") or "offline") if state == "offline" else "")
+            if said:
+                self._log(f"responder {self.tag}: {said}")
+                self.ai_filter_tick()
+        except Exception as exc:  # noqa: BLE001 - the lease gives them back within 180 s anyway
+            self._log(f"responder {self.tag}: units to the game's AI: {type(exc).__name__}: {exc}")
 
     #: Seconds between two looks at the clock while this country's offline hold stands.
     LLM_HOLD_LOOK_S = 15.0
@@ -2053,6 +2077,11 @@ class Responder:
             try:
                 for line in airnavy_cmd.keep(self.tag):
                     self._log(f"responder {self.tag}: standing orders: {line}")
+                # #1459: what the game's AI undid, and what was done, goes to the LLM in plain
+                # words (its next prompt), not only into the view it may not open
+                for line in getattr(route, "take_news", list)():
+                    self.plan_news.append(f"standing orders: {line}")
+                    self._standing_note(line)
             except Exception as exc:  # noqa: BLE001 - the pass must never kill its thread
                 self._log(f"responder {self.tag}: standing orders: {type(exc).__name__}: {exc}")
 
@@ -2060,6 +2089,29 @@ class Responder:
         self._standing_thread = thread
         thread.start()
         return thread
+
+    #: How many of the standing pass's lines a planning prompt carries (the newest).
+    STANDING_NEWS_MAX = 12
+    # (what a responder put together without __init__, as some tests do, starts from)
+    standing_news: list[tuple[int, str]] | tuple = ()
+    _standing_n = _standing_shown = 0
+    _standing_lock = threading.Lock()
+
+    def _standing_note(self, line: str) -> None:
+        with self._standing_lock:
+            self._standing_n += 1
+            self.standing_news = [*self.standing_news,
+                                  (self._standing_n, line)][-self.STANDING_NEWS_MAX:]
+
+    def _standing_news_text(self, told) -> str:
+        """What the standing pass found that no finished planning turn has shown yet (#1459);
+        '' for nothing."""
+        if not told:
+            return ""
+        lost = told[0][0] - self._standing_shown - 1
+        return ("\nYour wing and fleet orders since your last planning turn"
+                + (f" ({lost} earlier ones left out)" if lost > 0 else "") + ": "
+                + "; ".join(line for _n, line in told))
 
     def raid_hold_tick(self) -> threading.Thread | None:
         """#1120: renew the command DLL's hold on this country's raid AI, on a side thread (the
@@ -4412,6 +4464,8 @@ class Responder:
         rules = plan_readback.prompt_rules(self.plan.get("rules") or [])
         committer = getattr(self, "_committer", None)
         late = committer.refused() if committer is not None else []
+        with self._standing_lock:
+            told = list(self.standing_news) if role == "plan" else []
         # The newest chat line this prompt shows: a person's line after it was not seen (#363).
         known = self.chat.log.messages()
         shown_id = known[-1].id if known else 0
@@ -4431,6 +4485,7 @@ class Responder:
             + ("\n" + baked.goals_line(self.plan).rstrip() if baked.goals_line(self.plan) else "")
             + self._plan_done_line(self._now_date())
             + self._late_refused_text(late)
+            + self._standing_news_text(told)
             + plan_readback.held_text(self.plan.get("rules") or [])
             + self._reflex_text())
         self._fresh(demand=True)                                       # #1082
@@ -4502,6 +4557,10 @@ class Responder:
             return result
         if late and committer is not None:
             committer.shown(late)            # a turn that finished saw them (#595)
+        if told:
+            with self._standing_lock:        # and the standing pass's lines (#1459)
+                self._standing_shown = told[-1][0]
+                self.standing_news = [p for p in self.standing_news if p[0] > self._standing_shown]
         answer = _parse_answer(reply) or {"rules": [], "summary": ""}
         self.plan_host.stage(answer)
         calls = [f"{name}: {'refused' if out.is_error else 'ok'}" for name, _a, out in self.plan_host.calls

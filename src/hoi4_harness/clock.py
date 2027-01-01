@@ -48,6 +48,7 @@ import os
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -400,6 +401,20 @@ def thinking(folder: Path, **kw) -> bool:
     return any(row.get("phase") == "think" for row in live_holds(folder, **kw))
 
 
+#: Every hold this process has made, for :func:`holding_here` (weak: a hold let go of is gone).
+_HOLDS: weakref.WeakSet = weakref.WeakSet()
+_HOLDS_LOCK = threading.Lock()
+
+
+def holding_here() -> bool:
+    """Whether a hold of this process holds the game clock now: from its ``begin`` to its ``end``,
+    its orders going out included. What it asks the game for meanwhile is never made to wait
+    its turn (save_guard, #1455): the game is waiting for it."""
+    with _HOLDS_LOCK:
+        holds = list(_HOLDS)
+    return any(hold.holding for hold in holds)
+
+
 class ClockHold:
     """Hold the clock while one decision is made.
 
@@ -438,6 +453,8 @@ class ClockHold:
         #: Whether the last begin() found the game running (False: it was paused already).
         self.stopped = False
         self.holding = False
+        with _HOLDS_LOCK:
+            _HOLDS.add(self)
 
     # --- the shared folder --------------------------------------------------------------------
 
