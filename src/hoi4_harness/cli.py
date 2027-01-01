@@ -1837,8 +1837,9 @@ def _command_link(args, run_dir: Path, user: Path | None, say):
             return Path(live_save)
         if user is None:
             return None
-        saves = sorted((Path(user) / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
-        return saves[-1] if saves else None
+        from .fresh_save import newest_save
+
+        return newest_save(Path(user) / "save games")   # never the file being written (#1467)
 
     gate = None
     tag = getattr(args, "tag", None)
