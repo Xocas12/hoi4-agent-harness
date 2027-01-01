@@ -2227,6 +2227,16 @@ static void raid_reach(const cmd_t *c, int paused, int speed) {
  * id<<48; blob: the four functions' first 8 bytes in that order. */
 #define SWEEP_FNS 4
 #define SWEEP_MAX 256
+/* first = 0: the window comes from the game, not from a save (#1502, W1: no save the harness
+ * compared had given it, and nothing was read). It starts SWEEP_BACK ids below the highest raid id
+ * a sweep of this game has seen (g_sweep_hi; 1 before the first), and every sweep goes on past its
+ * window while raids keep turning up: up to SWEEP_GAP ids beyond the last one, SWEEP_WALK ids at
+ * most. The game numbers raids (and each country's dummy entry) in one sequence. Only the DLL
+ * keeps g_sweep_hi; no answer carries it. */
+#define SWEEP_BACK 192
+#define SWEEP_GAP 64
+#define SWEEP_WALK 4096
+static volatile LONG g_sweep_hi;
 #define SWEEP_FOUND_MAX 16
 typedef int32_t *(*sweep_victim_t)(void *target, int32_t *out);
 typedef const char *(*sweep_symname_t)(int32_t sym);
@@ -2272,7 +2282,7 @@ static void raid_sweep(const cmd_t *c, int paused, int speed) {
     const uint32_t first = (uint32_t)r->arg[0], count = (uint32_t)(r->arg[0] >> 32);
     const uint32_t htype = (uint32_t)(r->arg[1] & 0xffff), sym_off = (uint32_t)((r->arg[1] >> 16) & 0xffff);
     const int32_t me = (int32_t)(uint32_t)(r->arg[1] >> 32);
-    if (!why && (!first || !count || count > SWEEP_MAX || (uint64_t)first + count > 0xffffffffull || me <= 0))
+    if (!why && (!count || count > SWEEP_MAX || (uint64_t)first + count > 0xffffffffull || me <= 0))
         why = "bad sweep window";
     for (int i = 0; !why && i < SWEEP_FNS; i++) {
         fn[i] = (uint32_t)(r->arg[2 + i / 2] >> (i % 2 ? 32 : 0));
@@ -2295,9 +2305,14 @@ static void raid_sweep(const cmd_t *c, int paused, int speed) {
     char list[SWEEP_FOUND_MAX * 96 + 1] = "";
     size_t used = 0;
     int found = 0;
-    for (uint32_t k = 0; k < count && found < SWEEP_FOUND_MAX; k++) {
-        const uint32_t handle[2] = {htype, first + k};
+    const uint32_t seen = (uint32_t)g_sweep_hi;
+    const uint32_t lo = first ? first : (seen > SWEEP_BACK ? seen - SWEEP_BACK : 1);
+    uint32_t hi = seen;                          /* the highest raid id seen, this sweep included */
+    for (uint32_t k = 0; k < SWEEP_WALK && (k < count || lo + k <= hi + SWEEP_GAP)
+                         && lo + k < 0xffffff00u && found < SWEEP_FOUND_MAX; k++) {
+        const uint32_t handle[2] = {htype, lo + k};
         if (!((odds_israid_t)RVA(fn[0]))(handle)) continue;
+        if (lo + k > hi) hi = lo + k;
         char *raid = (char *)((odds_resolve_t)RVA(fn[1]))(handle);
         if (!readable(raid, 0x200)) continue;
         int32_t phase; memcpy(&phase, raid + phase_off, 4);
@@ -2324,11 +2339,12 @@ static void raid_sweep(const cmd_t *c, int paused, int speed) {
             sweep_name(((sweep_symname_t)RVA(fn[3]))(sym), name, sizeof name);
         }
         int n = snprintf(list + used, sizeof list - used, "%s%u:%d:%s:%d:%d:%d:%d:%d",
-                         found ? ";" : "", first + k, phase, name[0] ? name : "?", by, pid, sid, prep, days);
+                         found ? ";" : "", lo + k, phase, name[0] ? name : "?", by, pid, sid, prep, days);
         if (n < 0 || (size_t)n >= sizeof list - used) break;
         used += (size_t)n;
         found++;
     }
+    if (hi > seen) InterlockedExchange(&g_sweep_hi, (LONG)hi);
     QueryPerformanceCounter(&t1);
     llmb_log("LLMB|v5|dll|ack|seq=%u|ctor=0x0|posted=0|guard=0|sweep=1|found=%d|raids=%s|check=%s"
              "|lax=%d|us=%lld|paused=%d|speed=%d", r->seq, found, list, CHECK_NAME[check_path()],

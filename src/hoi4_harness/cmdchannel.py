@@ -1188,7 +1188,9 @@ _SWEEP_FNS = ("israid", "resolve", "victim", "symbol_name")
 def raid_sweep(first: int, count: int, country: int, *, layouts: dict | None = None,
                allow_static: bool = False) -> Recipe:
     """#1502: the read-only query for the raids aimed at ``country`` (its index) that it has
-    detected, among raid ids ``first`` .. ``first + count - 1``: the DLL resolves each with the
+    detected, among raid ids ``first`` .. ``first + count - 1`` and on past them while raids keep
+    turning up. ``first`` 0: the DLL starts from the highest raid id it has seen in this game (from
+    1 before its first read), so the window needs no save. The DLL resolves each id with the
     game's own functions and names only those (``sweep=1|found=N|raids=...``); nothing else, not
     even a count of the others. Nothing is posted."""
     lay = layouts if layouts is not None else load_layouts()
@@ -1198,7 +1200,7 @@ def raid_sweep(first: int, count: int, country: int, *, layouts: dict | None = N
     if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
         raise ValueError(f"the raid sweep query is {q['status']}, not confirmed in the rig")
     first, count, country = int(first), int(count), int(country)
-    if first < 1 or not 0 < count <= int(q.get("window", 256)) or first + count > 0xFFFFFFFF:
+    if first < 0 or not 0 < count <= int(q.get("window", 256)) or first + count > 0xFFFFFFFF:
         raise ValueError(f"raid ids {first} to {first + count - 1} are not a window")
     if not 0 < country <= 0xFFFF:
         raise ValueError(f"country {country} is not a country index")

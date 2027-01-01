@@ -1039,22 +1039,59 @@ def raid_snapshot(text: str, me: str, index=None) -> dict:
 
 def _live_victims(scan: S.SaveScan, index, me: str) -> dict[str, str]:
     """#1502: ``{raid id: victim}`` for the live raids of other countries whose save record names
-    no victim yet, read from who holds each one's target now."""
+    no victim yet, read from who holds each one's target now, as the game's own 0x10728a0 does:
+    the province's controller, else its state's controller or owner. W1: read only for those
+    targets (a whole raids-screen parse of a 1945 save took 16 s a save)."""
     if "raid_instance" not in scan.text:
         return {}
-    w = _world(scan, me)
-    if w is None:
-        return {}
-    out = {}
-    for r in w.raids:
-        if r.tag != me and not r.victim and r.phase != "ENDED":
-            try:
-                v = raid_plan.victim_of(r, w, index)
-            except Exception:  # noqa: BLE001 - an unknown victim is simply not ours
-                v = ""
-            if v:
-                out[str(r.id)] = v
+    text, out = scan.text, {}
+    for tag, raid in _instances(scan):
+        if tag == me or raid.get("victim_country") or raid.get("phase") == "ENDED":
+            continue
+        rid = raid.get("id")
+        rid = str(rid.get("id")) if isinstance(rid, dict) else str(rid or "")
+        target = raid.get("target") if isinstance(raid.get("target"), dict) else {}
+        building = target.get("building") if isinstance(target.get("building"), dict) else {}
+        try:
+            v = _holder(text, int(S.num(building.get("location") or target.get("province") or 0)),
+                        int(S.num(target.get("state") or 0)), index)
+        except Exception:  # noqa: BLE001 - an unknown victim is simply not ours
+            v = ""
+        if rid and v:
+            out[rid] = v
     return out
+
+
+_ENTRY = re.compile(r"\n\t\d+=\{")
+
+
+def _entry_field(text: str, block: str, ident: int, key: str) -> str:
+    """``key`` ("controller", "owner") of entry ``ident`` in the top-level ``block`` of a save."""
+    at = text.find(f"\n{block}={{")
+    if at < 0:
+        return ""
+    nxt = re.compile(r"\n[a-z_]+=").search(text, at + len(block) + 3)
+    end = nxt.start() if nxt else len(text)
+    i = text.find(f"\n\t{ident}={{", at, end)
+    if i < 0:
+        return ""
+    stop = _ENTRY.search(text, i + 2, end)
+    found = re.compile(rf'\n\t\t{key}="(\w+)"').search(text, i, stop.start() if stop else end)
+    return found.group(1) if found else ""
+
+
+def _holder(text: str, province: int, state: int, index) -> str:
+    """Who holds a raid's target: the province's controller where the save names one (an occupied
+    province), else the state's controller, else its owner (raid_plan.victim_of's reading)."""
+    if province:
+        held = _entry_field(text, "provinces", province, "controller")
+        if held:
+            return held
+        state = raid_plan.province_state(index).get(province) or state
+    if not state:
+        return ""
+    return (_entry_field(text, "states", state, "controller")
+            or _entry_field(text, "states", state, "owner"))
 
 
 def _carried_out(row: dict) -> bool:
@@ -1110,15 +1147,21 @@ def _cancel_text(rid: str, row: dict, seen: dict) -> str:
     return text + " (raids view)"
 
 
-def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dict | None = None) -> list:
+def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dict | None = None,
+                *, incoming: bool = True, own: bool = True, baseline: bool = True) -> list:
     """What changed between two raid snapshots that the alert strip would show. ``holders``: who
-    holds the target of each of our live raids in ``after`` (#1470), when known."""
+    holds the target of each of our live raids in ``after`` (#1470), when known. ``incoming``:
+    the raids on us (raid_detected, got_raided); ``own``: ours. #1502 W1: the raids on us are the
+    responder's own save read's (feed_save), not the tree build's, whose pairs may never move."""
     out = []
-    _remember_live(before, me, None)
-    _INCOMING_LIVE.update((me, rid) for rid, row in before.items()
-                          if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
-    if me not in _BASELINED:
-        # the first comparison: what the save before already showed detected is old news
+    if own:
+        _remember_live(before, me, None)
+    if incoming:
+        _INCOMING_LIVE.update((me, rid) for rid, row in before.items()
+                              if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
+    if incoming and baseline and me not in _BASELINED:
+        # the tree's first comparison: what the save before already showed detected is old news
+        # (feed_save says it instead: its first save is news to the LLM of this session)
         _BASELINED.add(me)
         DETECT_SAID.update((me, rid) for rid, row in before.items()
                            if row["victim"] == me and row["by"] != me and row["detected"]
@@ -1126,6 +1169,8 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
     for rid, row in sorted(after.items(), key=lambda kv: kv[0]):
         was = before.get(rid)
         if row["victim"] == me and row["by"] != me:
+            if not incoming:
+                continue
             # #1502: said once per raid, whichever save (or the DLL's daily read) first shows it
             # detected, so a skipped save does not lose it and a later one does not repeat it
             if row["detected"] and row["phase"] != "ENDED" and (me, rid) not in DETECT_SAID:
@@ -1140,6 +1185,8 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
                                  f"enemy raid executed: {who}{row['type']} raid hit {row['target']}, "
                                  f"ending in {_outcome(row)} (raids view)", date,
                                  f"{me}:got_raided:{rid}"))
+        elif not own:
+            continue
         elif row["by"] == me and row["phase"] == "PREPARED":
             # #1483: also when the save that first showed it prepared was not compared: it was seen
             # preparing in a save read before, and not reported ready since
@@ -1169,9 +1216,11 @@ def raid_alerts(before: dict, after: dict, me: str, date: str = "", holders: dic
             _LIVE_SEEN.pop((me, rid), None)
             _SEEN_PREPARING.discard((me, rid))
             _WAITING_SAID.discard((me, rid))
-    _remember_live(after, me, holders)
-    _INCOMING_LIVE.update((me, rid) for rid, row in after.items()
-                          if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
+    if own:
+        _remember_live(after, me, holders)
+    if incoming:
+        _INCOMING_LIVE.update((me, rid) for rid, row in after.items()
+                              if row["victim"] == me and row["by"] != me and row["phase"] != "ENDED")
     return out
 
 
@@ -1183,13 +1232,19 @@ DETECT_SAID: set[tuple[str, str]] = set()
 #: #1502: (country, raid id) of raids on us seen live in a save read before; its hit is still news
 #: when the save that first showed it ended was not compared
 _INCOMING_LIVE: set[tuple[str, str]] = set()
-#: #1502: the countries whose first comparison has been made (its "before" is the baseline)
+#: #1502 W1: per country, the last save the responder's own raid read compared:
+#: (its date and hour, its raid snapshot). Older saves (a reload, the start save) are not compared.
+_FED: dict[str, tuple[tuple, dict]] = {}
+#: #1502: the countries whose first tree comparison has been made (its "before" is the baseline)
 _BASELINED: set[str] = set()
+#: #1502 W1: the countries whose responder reads the raids on them from each save itself
+#: (deskcmd.RaidRoute.warn); for the others the tree's pairs say them, as before
+SAVE_FED: set[str] = set()
 
 
 def forget_raids() -> None:
     """What the raid alerts remember, cleared (a new game; tests)."""
-    for held in (DETECT_SAID, _INCOMING_LIVE, _BASELINED, _PAIRS, _LIVE_SEEN, _SEEN_PREPARING,
+    for held in (DETECT_SAID, _INCOMING_LIVE, _FED, _BASELINED, _PAIRS, _LIVE_SEEN, _SEEN_PREPARING,
                  _WAITING_SAID, _RAID_SNAPS, _STUCK_SAID):
         held.clear()
 
@@ -1282,8 +1337,11 @@ def detect_raids(prev_ctx, ctx) -> list:
     index = getattr(ctx, "index", None)
     before = raid_snapshot(old, me, index)  # first: the new one's entry may clear the cache (#1418)
     after = raid_snapshot(new, me, index)
+    # #1502 W1: with a raid route, the raids on us are the responder's own save read's (feed_save),
+    # so they are told even when the tree's pairs never move; here only our own raids
     out = raid_alerts(before, after, me, date,
-                      _holders(new, getattr(ctx, "index", None), me, after))
+                      _holders(new, getattr(ctx, "index", None), me, after),
+                      incoming=me not in SAVE_FED)
     out += stuck_alerts(new, getattr(ctx, "index", None), me, date)
     if len(_PAIRS) >= 8:
         _PAIRS.pop(next(iter(_PAIRS)))
@@ -1293,6 +1351,34 @@ def detect_raids(prev_ctx, ctx) -> list:
 
 #: #1483: the alerts of the last pairs of saves compared, by (country, old save, new save)
 _PAIRS: dict[tuple, tuple] = {}
+
+
+def save_stamp(text: str) -> tuple:
+    """A save's date and hour as numbers, ``()`` when its header has none."""
+    found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
+    try:
+        return tuple(int(x) for x in found.group(1).split(".")) if found else ()
+    except ValueError:
+        return ()
+
+
+def feed_save(text: str, me: str, index=None) -> list:
+    """#1502 W1: the raids on us (raid_detected, got_raided) from a save the responder read itself,
+    compared with the last one it fed, not with the tree's previous build (in W1 SPR's builds read
+    one save for three game weeks, so nothing was said). A save no later than the last fed is not
+    compared. The first one fed says every live raid on us it shows detected: the LLM has not
+    heard of it in this session."""
+    me = me.upper()
+    stamp = save_stamp(text or "")
+    if not stamp:
+        return []
+    last = _FED.get(me)
+    if last is not None and stamp <= last[0]:
+        return []
+    after = raid_snapshot(text, me, index)
+    before = last[1] if last is not None else after
+    _FED[me] = (stamp, after)
+    return raid_alerts(before, after, me, save_date(text), incoming=True, own=False, baseline=False)
 
 
 def _holders(text: str, index, me: str, rows: dict) -> dict:

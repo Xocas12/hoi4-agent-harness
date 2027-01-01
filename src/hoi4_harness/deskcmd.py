@@ -1480,42 +1480,98 @@ class RaidRoute(_Route):
     HOLD_LEASE_S, HOLD_RENEW_S = 180, 60
 
     #: #1502: the ids read below the highest a save has shown, and the window the DLL reads
-    WARN_BACK, WARN_WINDOW = 192, 256
+    WARN_WINDOW = 256
+
+    def _why_not(self, why: str) -> str:
+        """#1502 W1: a reason for not reading, for the log once, and again when it changes
+        ('' when it is the same as the last one)."""
+        if why == getattr(self, "_warn_why", None):
+            return ""
+        self._warn_why = why
+        return why
+
+    def _saved(self) -> tuple[list, str]:
+        """#1502 W1: the raids on us from the newest save on disk, once per save, compared with
+        the last one read here (projects_raids.feed_save), not with the tree's builds."""
+        from . import fresh_save, projects_raids
+        from .shared_read import read_shared
+
+        path = fresh_save.newest_save(self.autosave.parent)
+        if path is None or path.stem.endswith("_temp"):
+            return [], ""
+        try:
+            mark = (str(path), path.stat().st_mtime_ns)
+        except OSError:
+            return [], ""
+        if mark == getattr(self, "_fed_mark", None):
+            return [], ""
+        try:
+            # shared: never in the way of the game renaming or removing it (#1467)
+            text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
+        except OSError as exc:
+            return [], self._why_not(f"incoming raids: the save {path.name} not read: {exc}")
+        from .prodcmd import whole
+
+        if not text.startswith("HOI4txt") or not whole(text):
+            return [], self._why_not(f"incoming raids: the save {path.name} is not a whole text save")
+        self._fed_mark = mark
+        out = projects_raids.feed_save(text, self.tag, self.index)
+        return out, (f"incoming raids from the save {path.name} ({projects_raids.save_date(text)}): "
+                     f"{len(out)} new")
 
     def warn(self, date: str | None) -> tuple[list, str]:
-        """#1502: the game's "Incoming Raids Detected" alert, read from the game once a game day:
-        the raids aimed at this country that its intelligence has detected (cmdchannel.raid_sweep,
-        which names no other raid). ``(alerts, note)``: an alert for each raid not said before by
-        this read or by a save (projects_raids.DETECT_SAID); ``note`` says what was read, for the
-        log, '' when nothing was due."""
+        """#1502: the game's "Incoming Raids Detected" alert, and the hit that follows. Two reads:
+        each newest save on disk, once (the raids on us detected, and those that hit us), and the
+        game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country that
+        its intelligence has detected, and no other; the window comes from the game, so no save is
+        needed). ``(alerts, note)``: each raid said once by whichever read first shows it
+        (projects_raids.DETECT_SAID); ``note`` for the log: what was read, and every reason for
+        not reading, once and again when it changes (W1: a silent skip hid the whole failure)."""
         from . import projects_raids
 
-        day = (date or "")[:10]
-        top = projects_raids.TOP_RAID_ID
-        if not day or day == getattr(self, "_warned_day", None) or top <= 0:
-            return [], ""
-        self._warned_day = day
-        first = max(1, top - self.WARN_BACK)
+        out, notes = [], []
         try:
-            recipe = cmdchannel.raid_sweep(first, self.WARN_WINDOW, self._index(self.tag),
+            got, note = self._saved()
+        except Exception as exc:  # noqa: BLE001 - the game's read still runs
+            got, note = [], self._why_not(f"incoming raids: the save read failed: "
+                                          f"{type(exc).__name__}: {exc}")
+        out += got
+        notes += [note] if note else []
+        day = (date or "")[:10]
+        if not day:
+            why = self._why_not("incoming raids not read from the game: no game date yet")
+            return out, "; ".join(notes + ([why] if why else []))
+        if day == getattr(self, "_warned_day", None):
+            return out, "; ".join(notes)
+        self._warned_day = day
+        try:
+            recipe = cmdchannel.raid_sweep(0, self.WARN_WINDOW, self._index(self.tag),
                                            layouts=self.layouts, allow_static=self.unproven)
         except (ValueError, KeyError) as exc:
-            return [], f"incoming raids not read: {exc}"
+            why = self._why_not(f"incoming raids not read from the game: {exc}")
+            return out, "; ".join(notes + ([why] if why else []))
         channel = self.channel()
         if channel is None:
-            return [], "incoming raids not read: the command DLL is not in the game"
+            why = self._why_not("incoming raids not read from the game: the command DLL is not in "
+                                "the game")
+            return out, "; ".join(notes + ([why] if why else []))
         try:
             ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
-            return [], f"incoming raids not read: {exc}"
+            why = self._why_not(f"incoming raids not read from the game: {exc}")
+            return out, "; ".join(notes + ([why] if why else []))
         if ack is None or isinstance(ack, cmdchannel.Pending) or getattr(ack, "refused", None):
-            why = getattr(ack, "refused", None) or "no answer"
-            return [], f"incoming raids not read: {why}"
+            why = self._why_not("incoming raids not read from the game: "
+                                + (getattr(ack, "refused", None) or "no answer"))
+            return out, "; ".join(notes + ([why] if why else []))
         found = cmdchannel.raid_sweep_ack(ack.line)
         if found is None:
-            return [], "incoming raids not read: an answer the harness cannot read"
+            why = self._why_not("incoming raids not read from the game: an answer the harness "
+                                "cannot read")
+            return out, "; ".join(notes + ([why] if why else []))
+        self._warn_why = None
         tags = {v: k for k, v in (self.indexes() or {}).items()}
-        out = []
+        saved = len(out)
         for r in found:
             key = (self.tag, str(r["raid"]))
             if key in projects_raids.DETECT_SAID:
@@ -1528,7 +1584,10 @@ class RaidRoute(_Route):
                 r["phase"], day))
         cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
         answer = ",".join(f"{r['raid']}:{r['phase']}" for r in found) or "none"
-        return out, f"incoming raids read for {day}: {len(out)} new, answer {answer} ({cost} us)"
+        notes.append(f"incoming raids read for {day}: {len(found)} detected on us, "
+                     f"{len(out) - saved} new, answer {answer} "
+                     f"({cost} us)")
+        return out, "; ".join(notes)
 
     def keep_hold(self) -> str:
         """Renew the raid AI hold for this country (cmdchannel.call_hold), at most every

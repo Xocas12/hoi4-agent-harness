@@ -38,8 +38,15 @@ static int g_victim_calls;
 /* the symbol table's entry: an MSVC std::string with the name in its buffer */
 static uint8_t g_name[32];
 
-__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { return h[0] == 84 && h[1] >= FIRST && h[1] < FIRST + NRAID; }
-__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return g_raids[h[1] - FIRST]; }
+/* two raids beyond the window (#1502 W1): 560 within SWEEP_GAP of the last one, 700 not */
+static uint8_t g_late[2][0x200], g_late_prov[2][0x200];
+static uint8_t *at(uint32_t id) {
+    if (id >= FIRST && id < FIRST + NRAID) return g_raids[id - FIRST];
+    return id == 560 ? g_late[0] : id == 700 ? g_late[1] : NULL;
+}
+static int g_ids_asked;
+__attribute__((noinline)) uint8_t t_israid(const uint32_t *h) { g_ids_asked++; return h[0] == 84 && at(h[1]) != NULL; }
+__attribute__((noinline)) void *t_resolve(const uint32_t *h) { return at(h[1]); }
 __attribute__((noinline)) int32_t *t_victim(void *target, int32_t *out) {
     g_victim_calls++;
     void *prov = *(void **)((char *)target + 8);
@@ -84,14 +91,15 @@ static void image(void) {
 }
 /* raid i: phase, detected, the target province's controller (0: no target at all) */
 static void raid(int i, int32_t phase, uint8_t detected, int32_t victim) {
-    uint8_t *r = g_raids[i];
+    uint8_t *r = i < NRAID ? g_raids[i] : g_late[i - NRAID];
+    uint8_t *provb = i < NRAID ? g_prov[i] : g_late_prov[i - NRAID];
     memset(r, 0, 0x200);
     int32_t prep = 100 + i, days = i, pid = 3900 + i;
     memcpy(r + 0x38, &phase, 4); memcpy(r + 0x44, &prep, 4); memcpy(r + 0x48, &days, 4);
     void *owner = g_owner, *type = g_type; memcpy(r + 0x58, &owner, 8); memcpy(r + 0x98, &type, 8);
     if (victim) {
-        void *prov = g_prov[i]; memcpy(r + 0xa0 + 8, &prov, 8);
-        memcpy(g_prov[i] + 0xa4, &pid, 4); memcpy(g_prov[i] + 0x188, &victim, 4);
+        void *prov = provb; memcpy(r + 0xa0 + 8, &prov, 8);
+        memcpy(provb + 0xa4, &pid, 4); memcpy(provb + 0x188, &victim, 4);
     }
     r[0x190] = detected;
 }
@@ -114,6 +122,8 @@ int main(int argc, char **argv) {
     raid(3, 5, 1, ME);       /* ended: not named */
     raid(4, 4, 1, ME);       /* launched, detected, on us: named */
     raid(5, 2, 1, 0);        /* a target with none of building, province or state: skipped */
+    raid(NRAID, 2, 1, ME);   /* 560: beyond the window, 55 ids past the last raid: named */
+    raid(NRAID + 1, 2, 1, ME);  /* 700: 140 ids past 560: not reached */
     cmd_t c;
 
     /* 1: the message is the layout's: v4, the combined flag, the game's RVAs, offsets, bytes */
@@ -130,7 +140,7 @@ int main(int argc, char **argv) {
     /* 2: the sweep: only the raids on us that we detected and that have not ended */
     sweep(argv[1], 1, &c);
     post_command(&c);
-    CHECK(g_victim_calls == 3);          /* not called for the undetected, the ended, the empty */
+    CHECK(g_victim_calls == 4);          /* not for the undetected, the ended, the empty; 560 too */
 
     /* 3: a byte mismatch refuses and reads nothing */
     g_victim_calls = 0;
@@ -147,6 +157,12 @@ int main(int argc, char **argv) {
 
     /* 5: another asker sees only the raid aimed at it */
     sweep(argv[1], 8, &c); c.r.arg[1] = 84u | 0x8u << 16 | (uint64_t)OTHER << 32; post_command(&c);
+
+    /* 6: first 0, the window from the game: SWEEP_BACK below the highest raid seen (560, found by
+     * sweep 1 past its window), on to SWEEP_GAP past it: 700 is not reached */
+    g_ids_asked = 0;
+    sweep(argv[1], 9, &c); c.r.arg[0] = 0 | (uint64_t)NRAID << 32; post_command(&c);
+    CHECK(g_ids_asked == 560 + 64 - (560 - 192) + 1);
 
     printf("ok %d\n", g_checks);
     return 0;

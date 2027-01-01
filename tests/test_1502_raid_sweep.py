@@ -28,9 +28,11 @@ def test_1502_the_sweep_query_names_the_games_functions_and_is_read_only():
         cmdchannel.raid_sweep(300, 256, 5)
     r = cmdchannel.raid_sweep(300, 256, 5, allow_static=True)
     assert r.flags == cmdchannel.FLAG_ODDS | cmdchannel.FLAG_REACH and len(r.args) == 7
-    for bad in ((0, 10, 5), (300, 0, 5), (300, 257, 5), (300, 10, 0)):
+    for bad in ((-1, 10, 5), (300, 0, 5), (300, 257, 5), (300, 10, 0)):
         with pytest.raises(ValueError):
             cmdchannel.raid_sweep(*bad, allow_static=True)
+    # W1: first 0 is the window from the game (the DLL's own highest raid id seen)
+    assert cmdchannel.raid_sweep(0, 256, 5, allow_static=True).args[0] == 256 << 32
 
 
 LINE = ("LLMB|v5|dll|ack|seq=1|ctor=0x0|posted=0|guard=0|sweep=1|found=2|raids=500:2:"
@@ -66,17 +68,23 @@ def test_1502_the_dll_names_only_detected_raids_on_the_asker(tmp_path):
     assert run.returncode == 0 and run.stdout.startswith("ok "), run.stdout + "\n".join(lines)
     acks = {a.seq: a for a in map(cmdchannel.parse_ack, lines) if a is not None}
     got = cmdchannel.raid_sweep_ack(acks[1].line)
+    # 560 lies past the window, 55 ids after the last raid in it: the sweep goes on to it (W1)
     assert [(r["raid"], r["phase"], r["type"], r["by"], r["province"]) for r in got] == [
         (500, "PREPARING", "nuclear_missile_strike", 9, 3900),
-        (504, "IN_PROGRESS", "nuclear_missile_strike", 9, 3904)]
+        (504, "IN_PROGRESS", "nuclear_missile_strike", 9, 3904),
+        (560, "PREPARING", "nuclear_missile_strike", 9, 3906)]
     # nothing about the others: not the undetected raid on us, not another country's, no count
-    assert "501" not in acks[1].line and "502" not in acks[1].line and "found=2" in acks[1].line
+    assert "501" not in acks[1].line and "502" not in acks[1].line and "found=3" in acks[1].line
+    assert "700" not in acks[1].line
     assert [acks[n].refused for n in range(2, 8)] == [
         "a sweep function's first bytes are not the recipe's (another game build?)",
         "not on the game's main thread", "no game yet", "bad sweep window", "bad sweep recipe",
         "a sweep function is not in the game's code"]
     other = cmdchannel.raid_sweep_ack(acks[8].line)
     assert [r["raid"] for r in other] == [502] and "500" not in acks[8].line
+    # W1: the window from the game (first 0): past the save's top while raids turn up
+    auto = cmdchannel.raid_sweep_ack(acks[9].line)
+    assert [r["raid"] for r in auto] == [500, 504, 560] and "700" not in acks[9].line
 
 
 class _Chan:
@@ -112,7 +120,8 @@ def test_1502_once_a_game_day_and_once_per_raid(fresh):
     # the log names what the game answered, for the live check's day-by-day comparison (W1 P4)
     assert "answer 500:PREPARING,504:IN_PROGRESS" in note
     first = chan.sent[0]
-    assert first.args[0] == (480 - r.WARN_BACK) | r.WARN_WINDOW << 32 and first.args[1] >> 32 == 5
+    # W1: the window comes from the game, not from a save (TOP_RAID_ID is not asked)
+    assert first.args[0] == 0 | r.WARN_WINDOW << 32 and first.args[1] >> 32 == 5
     assert r.warn("1945.07.10.18") == ([], "")           # the same day: no read
     assert len(chan.sent) == 1
     again, note = r.warn("1945.07.11.01")                 # the next day: read, nothing new
@@ -125,10 +134,14 @@ def test_1502_a_raid_the_save_said_first_is_not_said_again(fresh):
     assert [a.key for a in alerts] == ["SPR:raid_detected:504"]
 
 
-def test_1502_no_read_before_a_save_has_shown_any_raid(fresh, monkeypatch):
+def test_1502_w1_the_read_runs_before_any_save_has_shown_a_raid(fresh, monkeypatch):
+    # W1: TOP_RAID_ID stayed 0 (no save pair compared) and the read was skipped without a word
     monkeypatch.setattr(projects_raids, "TOP_RAID_ID", 0)
     chan = _Chan(LINE)
-    assert _route(chan).warn("1945.07.10.12") == ([], "") and chan.sent == []
+    alerts, note = _route(chan).warn("1945.07.10.12")
+    assert len(chan.sent) == 1 and [a.key for a in alerts] == ["SPR:raid_detected:500",
+                                                               "SPR:raid_detected:504"]
+    assert "incoming raids read for 1945.07.10" in note
 
 
 EXE = Path(os.environ.get("HOI4_EXE", "C:/Program Files (x86)/Steam/steamapps/common/"
