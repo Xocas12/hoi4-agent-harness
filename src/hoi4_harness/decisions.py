@@ -1754,6 +1754,7 @@ class Desk:
 
     def _ask_diplomacy(self) -> None:
         from .diplo_live import STEER_ACTIONS, their_request
+        from .person_requests import ASKED_STEER
 
         self._seed_diplomacy()
         countries = self._diplo_countries()
@@ -1765,14 +1766,21 @@ class Desk:
                     if a in STEER_ACTIONS]
         off = {a: why for a, why in (getattr(self.routes.get("diplomacy"), "unsendable", None)
                                      or {}).items() if a in STEER_ACTIONS}
+        requests = getattr(self.routes.get("diplomacy"), "requests", None)
+        hold = getattr(requests, "usable_hold", None)
+        if hold is not None and hold():     # #1477
+            left_out = ("one you leave out waits for you and you are asked when it comes, but the game's AI "
+                        "judges " + ", ".join(a for a in ANSWERABLE if a not in ASKED_STEER))
+        else:
+            left_out = "a request you leave out is judged by the game's AI"
         prompt = (f"DECISION: diplomatic answers. Other countries may send {self.tag} these "
                   f"requests:\n{actions}\nFor each country below, say how you answer each request "
-                  "it may send: accept or refuse (a request you leave out is judged by the game's "
-                  "AI). The game gives your answer when the request arrives, and it stands until "
+                  f"it may send: accept or refuse ({left_out}). "
+                  "The game gives your answer when the request arrives, and it stands until "
                   "you change it; an acceptance is spent once what they asked for is in force. A "
                   "human-played country is not covered: "
                   + ("the answer_request order answers it"
-                     if getattr(self.routes.get("diplomacy"), "requests", None) is not None
+                     if requests is not None
                      else "your AI answers it on its own reasons")
                   + ".\nCountries: "
                   + ", ".join(countries)
