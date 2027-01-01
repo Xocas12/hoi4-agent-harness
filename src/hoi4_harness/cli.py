@@ -9,6 +9,7 @@ Play a game against LLM countries (README.md, docs/play-ai.md):
     hoi4-harness chat --to SOV "..."        talk to the LLM countries from a terminal
     hoi4-harness clock state                the session's game clock, through the command DLL
     hoi4-harness debrief                    after a game: each LLM country says what it was doing
+    hoi4-harness archive SESSION            after a game: what they said beside what they planned
     hoi4-harness cost / speed5              tokens per role, and how close a run came to speed 5
 
 Offline, with no game and no account:
@@ -2624,6 +2625,35 @@ def cmd_debrief(args: argparse.Namespace) -> int:
     return 0 if path else 1
 
 
+def cmd_archive(args: argparse.Namespace) -> int:
+    """``archive``: a finished game's chat beside each country's private goals, as one HTML page."""
+    from . import archive
+
+    run = Path(args.session)
+    if not (run / "session.json").is_file() and not (run / "chat.jsonl").is_file():
+        print(f"archive: {run} is not a play-ai session folder (no session.json, no chat.jsonl)",
+              file=sys.stderr)
+        return 1
+    standing = archive.standing(run)
+    if standing != "over" and not args.spoilers:
+        print(f"archive: nothing written: {archive.REFUSALS[standing]}\nIf the game is over for you, or "
+              "you want the page anyway, run this again with --spoilers.", file=sys.stderr)
+        return 2
+    try:
+        path, game = archive.write(run, args.out)
+    except FileExistsError as exc:
+        print(f"archive: {exc} exists and is not a page this command wrote, so it is left alone: "
+              "pass another --out", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"archive: the page could not be written: {exc}", file=sys.stderr)
+        return 1
+    for line in game.missing:
+        print(f"archive: {line}")
+    print(f"The archive is {path.resolve()}")
+    return 0
+
+
 def cmd_cost(args: argparse.Namespace) -> int:
     """``cost <run>``: tokens and API-equivalent cost per role and per country (usage_ledger.py)."""
     from . import usage_ledger
@@ -4609,6 +4639,17 @@ def build_parser() -> argparse.ArgumentParser:
     debrief_p.add_argument("--cap", type=float, default=90.0, help="seconds to wait at most (90)")
     _role_model_args(debrief_p)
     debrief_p.set_defaults(func=cmd_debrief)
+    archive_p = sub.add_parser(
+        "archive", help="after a game: one HTML page of what each country said to the others beside "
+                        "what it was privately planning (no model call)")
+    archive_p.add_argument("session", type=Path, metavar="SESSION",
+                           help="the session folder (.../runs/play-<you>-vs-<llm>)")
+    archive_p.add_argument("--out", type=Path, metavar="FILE",
+                           help="the page (default: a new file in the harness home's archives folder)")
+    archive_p.add_argument("--spoilers", action="store_true",
+                           help="write it although the game is running or can still be continued: the "
+                                "page shows every rival's private goals")
+    archive_p.set_defaults(func=cmd_archive)
     cost_p = sub.add_parser(
         "cost", help="tokens and API-equivalent cost per role and per country of a run (a play-ai "
                      "session folder, one country's folder or a rehearsal folder); runs from "

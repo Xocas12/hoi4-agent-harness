@@ -181,6 +181,20 @@ timeline, the orders that went in, the chat lines it could read and the ones it 
 the save or the game log, and is told to claim nothing those notes do not show. Its own chat lines
 are not taken as fact: some were bluffs.
 
+When the game is over for good, `archive` writes one HTML page that sets what each country said to the
+others beside the goals it was privately writing down at the time, the strongest contrasts first, then
+the lines the chat limits stopped and a timeline of wars and battles:
+
+```
+hoi4-harness archive "%USERPROFILE%\.hoi4-harness\play\runs\play-pol-vs-ger" --spoilers
+```
+
+It makes no model call and needs no running game. The page opens offline and goes to
+`%USERPROFILE%\.hoi4-harness\archives\` unless `--out FILE` says otherwise; nothing is written into the
+session folder. It shows every rival's private goals, so without `--spoilers` it refuses while the game
+runs, and also after it, because the same folder is how you continue that game. The one game it opens
+without the flag is one that a later `--new` game has set aside (`play-pol-vs-ger.old-<time>`).
+
 Do not close the console window with its X while you play: then nothing is tidied up. Ctrl+C in the
 console stops the LLM and tidies up, so use it only after the game is closed.
 
