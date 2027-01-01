@@ -122,7 +122,7 @@ def test_1247_the_dll_reads_the_games_figures_and_refuses_what_it_cannot_check(t
 
 def test_1247_a_dll_from_before_refuses_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_ODDS = 8192" in src and "#define KNOWN_FLAGS 0x1ffffu" in src
+    assert "FLAG_ODDS = 8192" in src and "#define KNOWN_FLAGS 0x3ffffu" in src
 
 
 # --- the harness side: the route's read, the view, the launch answer ------------------------

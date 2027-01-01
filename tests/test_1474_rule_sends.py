@@ -112,8 +112,9 @@ def test_1474_a_launch_rule_that_fires_sends_its_requests():
     assert r.launch_sends_tick() is None
     r.launch_sends_tick([_line("GER", "pacts"), _line("GER", "pacts|done"), _line("POL", "later"),
                          _line("GER", "pacts_f784f7|off")]).join(5)
-    assert given == [(PACT, "pacts"), (ASK, "pacts")]       # the law and the answer are the mod's
-    assert r._late_news == ["rule pacts: diplomacy_steer sent", "rule pacts: send_request sent"]
+    assert [o for o, _rule in given] == [PACT, ASK, RULES[0]["do"][3]]      # the law is the mod's
+    assert {rule for _o, rule in given} == {"pacts"}
+    assert r._late_news[:2] == ["rule pacts: diplomacy_steer sent", "rule pacts: send_request sent"]
     assert r.launch_sends_tick() in (None, r._launch_sends_thread)
     assert _Launched(deliver, routed=False).launch_sends() is None
 

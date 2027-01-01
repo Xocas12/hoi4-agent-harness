@@ -154,7 +154,7 @@ def test_1256_the_dll_reads_reach_and_refuses_what_it_cannot_check(tmp_path):
 
 def test_1256_the_dll_knows_the_flag():
     src = (ROOT / "mod" / "command_dll" / "llmb_cmd.c").read_text(encoding="utf-8")
-    assert "FLAG_REACH = 16384" in src and "#define KNOWN_FLAGS 0x1ffffu" in src
+    assert "FLAG_REACH = 16384" in src and "#define KNOWN_FLAGS 0x3ffffu" in src
     # the unlimited_ai_range step is not taken: the query reads no +0xbc8
     body = src[src.index("static void raid_reach("):src.index("/* r->size must be")]
     assert "bc8" not in body.lower()
