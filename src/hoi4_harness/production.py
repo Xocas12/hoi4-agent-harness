@@ -152,7 +152,8 @@ def _state_line(ident, state, index, buildings, cats, factor, tag,
     levels = _levels(state)
     category = str(save.get(state, "state_category", "?"))
     extra = int(save.num(save.get(state, "extra_shared_slots")))
-    total = files.shared_slots(cats.get(category, 0), factor, extra)
+    cap = files.max_shared_slots(index)
+    total = files.shared_slots(cats.get(category, 0), factor, extra, cap)
     used = sum(v for k, v in levels.items() if buildings.get(k) and buildings[k].shares_slots)
     owner = str(save.get(state, "owner", ""))
     controller = str(save.get(state, "controller", "") or owner)
@@ -167,7 +168,7 @@ def _state_line(ident, state, index, buildings, cats, factor, tag,
             + f"; shared slots {used}/{total}, free {free}"
             + (f", queued {queued}, left {left}" if queued else ""))
     return left, line, {"category": category, "extra": extra, "total": total, "used": used,
-                        "queued": queued, "left": left,
+                        "queued": queued, "left": left, "cap": cap,
                         "owner": owner, "controller": controller, "levels": levels}
 
 
@@ -210,7 +211,8 @@ def construction_view(ctx, ident):
                                  "queued": facts["queued"], "left": facts["left"],
                                  "from": f"{cats.get(facts['category'], 0)} for a "
                                          f"{facts['category']}, x{1 + factor:g} building-slot "
-                                         f"factor, +{facts['extra']} extra"},
+                                         f"factor, +{facts['extra']} extra, at most "
+                                         f"{facts['cap']} (MAX_SHARED_SLOTS)"},
                 "buildings": {k: f"{v}/{caps.get(k) or '?'}" for k, v in facts["levels"].items()},
                 "province_buildings": provinces,
                 "resources": industry.state_resources.get(key, {}),
