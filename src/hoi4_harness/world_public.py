@@ -1616,6 +1616,34 @@ class WorldWatch:
             return {"error": f"view {view} is not available here"}
         return self.own_query(view, ident)
 
+    def _older(self, path: Path, mark: tuple, parsed=None) -> bool:
+        """#1517: whether the save ``mark`` names is of an earlier game date than the one this
+        watch published or the own reader holds, the game's date not having gone back before it
+        (a reload). W1's watch published the start save of 07-04 after the builds held 07-07. Such
+        a save is not read again (its tries are used up) and the error says why."""
+        from .world import iso_day, older_than_held, save_day
+
+        try:
+            date = _game_date(self.state() if self.state is not None else None)
+        except Exception:  # noqa: BLE001 - as in check
+            date = None
+        observer = self._observer()
+        for held in (getattr(observer, "world", None), self.world):
+            if parsed is not None:
+                day, held_day = iso_day(getattr(parsed, "date", None)), iso_day(getattr(held, "date", None))
+                older = bool(day and held_day and day < held_day
+                             and not (date and iso_day(date) and iso_day(date) < held_day))
+            else:
+                older = older_than_held(path, held, date)
+            if older:
+                self._tries[mark] = MAX_TRIES
+                with self._lock:
+                    day = iso_day(getattr(parsed, "date", None)) if parsed is not None else save_day(path)
+                    self.error = (f"{path.name}: the save of {day} is older than the save of "
+                                  f"{iso_day(held.date)} already held; not published")
+                return True
+        return False
+
     def _observer(self):
         if self.observer is None:
             return None
@@ -1774,6 +1802,8 @@ class WorldWatch:
               superseded: bool = False, began: float | None = None,
               took: dict[str, float] | None = None) -> bool:
         """Read the save ``mark`` names and publish it (check)."""
+        if self._older(path, mark):
+            return False
         self.reading = mark
         began = began or time.time()
         took = {} if took is None else took
@@ -1808,6 +1838,8 @@ class WorldWatch:
         if newer is not None:
             lap("a save not built")
             return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
+        if self._older(path, mark, world):
+            return False                        # the file was older than its head said
         lap("public")
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)

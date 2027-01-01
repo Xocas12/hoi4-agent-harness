@@ -5256,6 +5256,17 @@ class Responder:
                       + (f"(save of {save}) " if save else "") +
                       f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)"
                       + _build_parts(last, getattr(self, "_tree_count", None)))
+            try:
+                from .baked import picture_age_line
+
+                old = picture_age_line(last, self._now_date() or "")
+            except Exception:  # noqa: BLE001 - a line, nothing the build depends on
+                old = ""
+            save = getattr(last, "save_date", "")
+            if old and save != getattr(self, "_old_picture_said", None):
+                # #1517: once per save a build keeps while the game moves on
+                self._old_picture_said = save
+                self._log(f"responder {self.tag}: world tree: {old}")
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages

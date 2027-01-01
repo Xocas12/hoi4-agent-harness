@@ -2986,6 +2986,20 @@ def _where(exc: BaseException, frames: int = 3) -> str:
     return f"{type(exc).__name__}: {str(exc)[:120]} [at {at}]"
 
 
+def picture_age_line(report, today: str) -> str:
+    """#1517: the responder's line for a build whose save sections are more than
+    world_file.PICTURE_OLD_DAYS game days older than the game ('' otherwise). W1's SPR built
+    seven times from one save over three game weeks and no line said so."""
+    from .world_file import PICTURE_OLD_DAYS, days_between
+
+    save = getattr(report, "save_date", "") or ""
+    age = days_between(save, today) if save and today else None
+    if age is None or age <= PICTURE_OLD_DAYS:
+        return ""
+    return (f"the picture is {age} game days old: the save sections are from the save of {save}, "
+            f"the game is at {today}")
+
+
 def held_observer(observer, held=None):
     """``observer`` (the OwnView's WorldObserver) for the world tree: unable to read a save (no
     second parse, even when a newer save appears on disk between two builds), but following what
@@ -3008,19 +3022,23 @@ def held_observer(observer, held=None):
 
 
 def _follow(held) -> None:
-    """Copy what the held observer's source has read, unless it is reading right now."""
+    """Copy what the held observer's source has read: the last picture it finished, also while it
+    reads the next one.
+
+    #1517: this copied only while the source's read lock was free. Every log pass starts a
+    catch-up read of the newer save just before its build, so with saves landing every few game
+    days the build always found a read under way and kept its picture: W1's SPR built seven
+    times from the save of 07-07 while catch-up reads took 07-21 and 07-27. The source swaps a
+    new picture in under its looks' guard (world._Looks) and reads the next save outside it, so a
+    copy made as a look sees one whole save, never half of two, and never waits for a parse."""
     source = held.__dict__["_source"]
-    lock = source.__dict__.get("_refresh_lock")
-    if lock is not None and not lock.acquire(blocking=False):
-        return
-    try:
+    looks = source.__dict__.get("_looks")
+    guard = looks.look() if looks is not None else contextlib.nullcontext()
+    with guard:
         for name in ("world", "_key", "error", "me", "layer", "faction_changes", "ledger",
                      "index", "run_dir"):
             if name in source.__dict__:
                 held.__dict__[name] = source.__dict__[name]
-    finally:
-        if lock is not None:
-            lock.release()
 
 
 #: The tree's views written as files after each save (Track 1 item 9 / Track 2 write_views), so
