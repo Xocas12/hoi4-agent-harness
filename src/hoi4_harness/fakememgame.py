@@ -466,7 +466,8 @@ class ScriptVM:
     def _effect(self, country: Country, key, op, value) -> None:
         arith = {"set_variable": "=", "add_to_variable": "+", "subtract_from_variable": "-",
                  "multiply_variable": "*", "modulo_variable": "%", "set_temp_variable": "=",
-                 "add_to_temp_variable": "+", "multiply_temp_variable": "*"}
+                 "add_to_temp_variable": "+", "multiply_temp_variable": "*",
+                 "subtract_from_temp_variable": "-"}
         if key in arith:
             (name, _, raw), = [n for n in value if n[0]]
             temp = "temp" in key
@@ -508,7 +509,13 @@ class ScriptVM:
             country.pp += self._value(country, str(value))
             return
         if key in ("army_experience", "navy_experience", "air_experience"):
-            country.xp[key.split("_")[0]] += float(value)
+            country.xp[key.split("_")[0]] += self._value(country, str(value))
+            return
+        if key == "add_ideas":                          # #1551: an officer corps spirit
+            country.ideas.add(str(value))
+            return
+        if key == "remove_ideas":
+            country.ideas.discard(str(value))
             return
         if key in ("set_grand_doctrine", "set_sub_doctrine"):
             if isinstance(value, list):             # the extended form (#459): sub_doctrine = id
@@ -688,7 +695,8 @@ class ScriptVM:
             return str(value) in country.doctrines
         if key in ("has_army_experience", "has_navy_experience", "has_air_experience"):
             held = country.xp[key.split("_")[1]]
-            return {">": held > float(value), "<": held < float(value)}[op]
+            need = self._value(country, str(value))
+            return {">": held > need, "<": held < need}[op]
         if key == "original_tag":
             return country.tag == value
         if key == "count_triggers":

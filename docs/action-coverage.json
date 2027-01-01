@@ -531,15 +531,14 @@
   {
    "id": "G4",
    "action": "Take an army, navy or air spirit for experience",
-   "grade": "steer",
+   "grade": "exact",
    "proof": "offline",
-   "route": "steer_spending land_xp army_spirit (and navy, air)",
-   "where": "steering.py",
+   "route": "take_spirit: the spirit's own conditions, the experience the screen asks; steer_spending army_spirit (and navy, air) leans the AI",
+   "where": "politics_live.py",
    "tests": [
-    "tests/test_183_repeat_failures.py",
-    "tests/test_234_pp_ledger.py"
+    "tests/test_1551_take_spirit.py"
    ],
-   "key": "steer_spending",
+   "key": "take_spirit",
    "note": "the same CAddIdeaCommand as G1"
   },
   {

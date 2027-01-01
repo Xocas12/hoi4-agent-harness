@@ -89,6 +89,13 @@ ORDERS: dict[str, Order] = {
         "applied, so it can cost a little more than the screen shows). Waits until you have the "
         "experience. Ids are in the reference sheet (Doctrines).",
         _schema({"doctrine": {"type": "string"}}, ["doctrine"])),
+    "take_spirit": Order(
+        "Take an officer corps spirit (army, navy or air) in the officer corps screen, paying its "
+        "experience: the spirit's own conditions, the screen's price with the country's cost "
+        "modifiers, and it replaces the spirit of the same category you hold. Ids are the spirits "
+        "of view=picks id=spirits. No other order takes a particular spirit: hire_advisor and "
+        "change_law do not, and steer_spending only leans the game's AI.",
+        _schema({"spirit": {"type": "string"}}, ["spirit"])),
     "steer_doctrine": Order(
         "Steered: weigh one grand doctrine or subdoctrine for the game's AI, which still picks "
         "when to spend the experience and pays what the screen asks: level more, much_more, only "
@@ -283,6 +290,51 @@ def doctrine_effect(ident: str, known: dict[str, dict]) -> str:
     return " ".join(chain + [f"else = {{ {simple} }}"])
 
 
+def spirit_list(index) -> dict[str, object]:
+    """Officer corps spirit id -> its picks.Pick (category, cost, experience, conditions): the
+    ideas view=picks lists as spirits."""
+    from . import picks
+
+    return {p.id: p for p in picks.catalog(index) if p.kind == "s" and p.cost is not None}
+
+
+def spirit_parts(ident: str, known: dict) -> tuple[str, str, str]:
+    """``(before, guard, body)`` of taking the spirit ``ident`` in the country's scope: its
+    ``allowed``, ``visible`` and ``available`` blocks, not held, the experience the screen asks
+    (the base cost times one plus the category's and the spirit type's cost factors), and the
+    other spirits of its category (one slot each, common/idea_tags) given up.
+
+    ``modifier@<name>`` for ``<IdeaGroup>_cost_factor`` and
+    ``<IdeaCategory>_category_type_cost_factor``: modifiers_documentation.md;
+    ``has_<xp>_experience > <variable>`` and ``<xp>_experience = <variable>``: as vanilla's
+    FIN decisions and scripted effects write them."""
+    from .modcontext import script as S
+    from .policy_effects import _UNSCOPED
+
+    pick = known[ident]
+    blocks = [pick.conditions.get(k) or [] for k in ("allowed", "visible", "available")]
+    if any(S.mentions(block, _UNSCOPED) for block in blocks):
+        raise OrderError(f"{ident}: its conditions read FROM/PREV, which have no value here")
+    xp = pick.currency.replace("_xp", "")
+    before = (f"set_temp_variable = {{ llmb_sp_f = 1 }} "
+              f"add_to_temp_variable = {{ llmb_sp_f = modifier@{pick.group}_cost_factor }} "
+              f"add_to_temp_variable = {{ llmb_sp_f = modifier@{xp}_spirit_category_type_cost_factor }} "
+              f"if = {{ limit = {{ check_variable = {{ llmb_sp_f < 0 }} }} "
+              f"set_temp_variable = {{ llmb_sp_f = 0 }} }} "
+              f"set_temp_variable = {{ llmb_sp_c = {pick.cost:g} }} "
+              f"multiply_temp_variable = {{ llmb_sp_c = llmb_sp_f }} "
+              f"set_temp_variable = {{ llmb_sp_n = llmb_sp_c }} "
+              f"subtract_from_temp_variable = {{ llmb_sp_n = 0.01 }}")
+    guard = " ".join(p for p in [f"NOT = {{ has_idea = {ident} }}",
+                                 *[S.inline(block) for block in blocks],
+                                 f"has_{xp}_experience > llmb_sp_n"] if p)
+    others = " ".join(f"if = {{ limit = {{ has_idea = {o} }} remove_ideas = {o} }}"
+                      for o, p in sorted(known.items()) if o != ident and p.group == pick.group)
+    body = (f"{others} add_ideas = {ident} multiply_temp_variable = {{ llmb_sp_c = -1 }} "
+            f"{xp}_experience = llmb_sp_c").strip()
+    return before, guard, body
+
+
 def faction_goals(index) -> set[str]:
     goals: set[str] = set()
     for path in _files(index, "common/factions/goals"):
@@ -377,6 +429,13 @@ def compile_order(name: str, args: dict, tag: str, index=None) -> list[str]:
         # has_doctrine / has_<xp>_experience: triggers_documentation.md
         limit = doctrine_guard(ident, known, doctrine_folders(index))
         return guarded(limit, f"{doctrine_effect(ident, known)} {d['xp']}_experience = -{cost:g}")
+    if name == "take_spirit":
+        ident = str(args.get("spirit") or "")
+        known = spirit_list(index) if index is not None else {}
+        if ident not in known or not _ID.match(ident):
+            raise OrderError(f"there is no officer corps spirit {ident!r} (view=picks id=spirits)")
+        before, limit, body = spirit_parts(ident, known)
+        return [before, *guarded(limit, body)]
     if name == "add_faction_goal":
         goal = str(args.get("goal") or "")
         known = faction_goals(index) if index is not None else set()

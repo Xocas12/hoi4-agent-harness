@@ -833,7 +833,8 @@ def view(index, me: str, ident: str | None) -> dict:
     out.update({f"{k}s": v for k, v in groups.items()})
     out["note"] = ("what the politics and officer-corps screens draw for you now: held, can take, "
                    "available but not enough to pay, or greyed out with what it needs. Costs are the "
-                   "base costs; a cost modifier is not applied. "
+                   "base costs; a cost modifier is not applied. change_law takes a law, "
+                   "hire_advisor an advisor, take_spirit a spirit. "
                    "id=laws|advisors|spirits|offices|<category or slot>")
     return out
 

@@ -75,6 +75,8 @@ def test_402_every_route_and_op_number_matches_origin_main(fresh_routes, monkeyp
     # #1348: the production screen's line commands, only the command DLL's line route
     expected.update({k: ["Hidden", live_routes.HIDDEN[k].reason]
                      for k in ("set_line_factories", "move_line", "close_line")})
+    # #1551: a new live op, an officer corps spirit taken as set_doctrine takes a doctrine
+    expected["take_spirit"] = ["Live", "politics_live.take_spirit"]
     assert now == expected
     # Modules added after the snapshot (surface_ops 3b, steer_patch 2a, ...) take numbers in
     # (module, name) order: every op that existed keeps its place in the order, and those that

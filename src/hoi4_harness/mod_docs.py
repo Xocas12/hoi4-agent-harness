@@ -53,6 +53,15 @@ VANILLA_ON_ACTIONS = {
                       "16_taog_on_actions.txt:1008 (ROOT the caller, FROM the country that joined); "
                       "llm_bridge_world_on_actions.txt logs evt kind 61 from it (#844)",
 }
+#: Vanilla's own scripted triggers (common/scripted_triggers) the committed mod asks, by where the
+#: 1.20 install defines each: the officer corps spirits' conditions use them (#1551).
+VANILLA_SCRIPTED_TRIGGERS = {
+    "has_military_academy": "ETH_scripted_triggers.txt:26",
+    "has_naval_academy": "ETH_scripted_triggers.txt:41",
+    "has_air_academy": "ETH_scripted_triggers.txt:55",
+    "has_air_force_command": "ETH_scripted_triggers.txt:68",
+    "NOR_AAT": "NOR_scripted_triggers.txt:16",
+}
 #: Scope keywords (script_concept_documentation.md, "Supported Targets" lines of every entry).
 SCOPES = {"ROOT", "THIS", "PREV", "FROM", "OWNER", "CONTROLLER", "CAPITAL", "OCCUPIED"}
 #: Parameters of loop effects (effects_documentation.md:4313 for_loop_effect, :8585 while_loop_effect).
@@ -187,7 +196,7 @@ class Checker:
     def __init__(self, documented: dict[str, str], defined: set[str]):
         self.documented = documented
         self.lower = {k.lower() for k in documented}
-        self.defined = defined
+        self.defined = defined | set(VANILLA_SCRIPTED_TRIGGERS)
         self.missing: list[tuple[str, str, str]] = []      # (file, keyword, where)
         self.used: dict[str, str] = {}                     # keyword -> citation
         #: file -> the character tokens it may open as a scope (#1238, ``_tested_characters``)

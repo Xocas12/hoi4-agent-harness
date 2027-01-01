@@ -280,6 +280,20 @@ class Refused(Exception):
 _DEFAULT_ADVISOR_COST = {"political": 150.0, "military": 50.0}
 
 
+def _spirit_hint(index, ident: str) -> str | None:
+    """The refusal of an officer corps spirit named to another order, or None: the model tried
+    hire_advisor with one and was only told there is no such advisor."""
+    from ..baked_effects import spirit_list
+
+    try:
+        known = spirit_list(index)
+    except Exception:  # noqa: BLE001 - no readable spirits: the plain refusal stands
+        return None
+    if ident not in known:
+        return None
+    return f"{ident} is an officer corps spirit: take it with take_spirit (spirit={ident})"
+
+
 def default_advisor_cost(index, slot: str | None) -> float | None:
     """The political power an advisor with no ``cost`` takes: the playset's define, else the
     vanilla 1.20 value. Political advisors have one default, every other slot the military one."""
@@ -843,7 +857,8 @@ class ConsoleChannel:
         index = self._need_index("looking up the advisor's cost")
         roles = index.advisor_roles(advisor)
         if not roles:
-            raise Refused(f"there is no advisor '{advisor}' in this playset")
+            raise Refused(_spirit_hint(index, advisor)
+                          or f"there is no advisor '{advisor}' in this playset")
         slot = args.get("slot")
         if slot:
             roles = [r for r in roles if r.slot == slot]
@@ -974,7 +989,8 @@ class ConsoleChannel:
         if call.name == "change_law":
             plan = ctx.plan_law(law, country, command, console)
             if plan is None:
-                raise Refused(f"there is no law {law!r} in this playset")
+                raise Refused(_spirit_hint(self.index, law)
+                              or f"there is no law {law!r} in this playset")
             if not plan.executable:
                 raise Refused(f"{law} cannot be taken faithfully: {plan.reason}")
             if plan.cost:
