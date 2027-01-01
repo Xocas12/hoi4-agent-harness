@@ -515,6 +515,25 @@ def install(data: bytes, parts: dict) -> Index | None:
     return index
 
 
+def settle(data: bytes | None) -> None:
+    """The readers answer from the save whose bytes are ``data`` now: the texts and the bytes
+    kept before it go, with their indexes (#1418). The two newest were kept whatever they were
+    of, so the bytes of the save before and the index over them (190 MB for a 75 MB save)
+    stayed until the next save's index came. What was stored after ``data`` (a reader that is
+    ahead of the watch) stays, and so does everything when ``data`` is not held here."""
+    if data is None:
+        return
+    with _LOCK:
+        for at, entry in enumerate(_BYTES):
+            if entry[0] is data:
+                del _BYTES[:at]
+                break
+        for at, held in enumerate(_HELD):
+            if held.data is data:
+                del _HELD[:at]
+                break
+
+
 def forget() -> None:
     """Drop every index held (tests)."""
     with _LOCK:

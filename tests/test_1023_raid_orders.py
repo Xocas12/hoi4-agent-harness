@@ -288,7 +288,8 @@ def test_1023_a_raid_type_shows_its_targets_sources_and_the_units_that_qualify(i
     bases = one["your_sources"]["air_base"]
     assert sorted(s for states in bases["states_by_level"].values() for s in states) == [1, 3]
     assert bases["count"] == 2
-    assert one["command_power"] == {"needed": 20.0, "you_have": 60.5}
+    assert {k: one["command_power"][k] for k in ("needed", "you_have")} == {"needed": 20.0,
+                                                                          "you_have": 60.5}
     para = projects_raids.raids_view(ctx(index), "mine_sabotage_raid")
     assert [d["id"] for d in para["your_units_that_qualify"]["divisions"]] == [16]
     assert para["target_kinds"] == {"state": True}

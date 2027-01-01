@@ -235,6 +235,15 @@ MISSILE_STRIKE_ENV = "HOI4_RIG_MISSILE_STRIKE"
 log = logging.getLogger(__name__)
 
 
+def cp_as_of(w: World) -> str:
+    """#1424: where a command-power number comes from: the last save, which may be weeks old, while
+    the game adds command power every day (the brief's top line has today's)."""
+    if not w.date:
+        return ""
+    return (f" (in the save of {w.date}; it grows every day, so you may have more now: the "
+            "brief's top line has today's)")
+
+
 def _strike_kind(raid_type: str) -> str:
     return "thermonuclear_bomb" if "thermonuclear" in raid_type else "nuclear_bomb"
 
@@ -877,7 +886,8 @@ def plan(args: dict, w: World, types: dict, index, air: dict[str, set[str]], tag
         raise Refused(f"{rtype} is another country's raid type")
     cost = float(d["command_power"]) if _isnum(d.get("command_power")) else 0.0
     if cost and w.command_power + 1e-6 < cost:
-        raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}")
+        raise Refused(f"{rtype} takes {cost:g} command power and you have {w.command_power:.1f}"
+                      + cp_as_of(w))
     rig_missile = (os.environ.get(MISSILE_STRIKE_ENV) == "1"
                    and "rocket_site" in (d.get("starts") or ()))
     if d.get("nukes") and "air_base" not in (d.get("starts") or ()) and not rig_missile:
