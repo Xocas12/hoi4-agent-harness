@@ -33,6 +33,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..shared_read import read_shared
+
 
 def _env_number(name: str, default: float) -> float:
     try:
@@ -159,7 +161,7 @@ def read_units(path, tag: str) -> tuple[str | None, list[Unit]] | None:
     """``(date, units)`` of ``tag`` in the save at ``path``, reading only the header and the
     country's units block; None for a binary save or one that is not whole there."""
     try:
-        data = Path(path).read_bytes()
+        data = read_shared(Path(path))         # never in the game's way (#1467)
     except OSError:
         return None
     if not data.startswith(b"HOI4txt"):
@@ -185,7 +187,7 @@ def read_picture(path, tag: str) -> tuple[str | None, list[Unit], frozenset[int]
     """``(date, units, battles)``: :func:`read_units` and the provinces with a land battle in
     them (:func:`battles_of`), from one read of the file. None as for read_units."""
     try:
-        data = Path(path).read_bytes()
+        data = read_shared(Path(path))         # never in the game's way (#1467)
     except OSError:
         return None
     if not data.startswith(b"HOI4txt"):
@@ -300,6 +302,8 @@ class Source:
             return None
         limit = self.wall() - self.settle_s
         for p in entries:
+            if p.stem.lower().endswith("_temp"):
+                continue                   # still being written: never held open (#1467)
             try:
                 st = p.stat()
             except OSError:
@@ -354,7 +358,7 @@ class Source:
         try:
             from . import foe_sight
 
-            data = Path(path).read_bytes()
+            data = read_shared(Path(path))
         except OSError as exc:
             self.log(f"micro {self.tag}: the save could not be read again ({exc})")
             return

@@ -73,11 +73,20 @@ def _stamp(path: Path):
     return st.st_mtime_ns, st.st_size
 
 
+def is_temp(path: Path) -> bool:
+    """A save the game is still writing (``<name>_temp.hoi4``, renamed when it is done)."""
+    return Path(path).stem.lower().endswith("_temp")
+
+
 def newest_save(folder: Path) -> Path | None:
-    """The newest ``.hoi4`` in ``folder`` by the time it was written, or None."""
+    """The newest finished ``.hoi4`` in ``folder`` by the time it was written, or None. Never
+    ``<name>_temp.hoi4``, the save the game is writing now: a reader holding it when the game
+    renames it made the rename fail (errno 13, #1467)."""
     found = []
     try:
         for path in Path(folder).glob("*.hoi4"):
+            if is_temp(path):
+                continue
             try:
                 found.append((path.stat().st_mtime_ns, path))
             except OSError:
@@ -93,9 +102,10 @@ def file_date(path: Path | None) -> str:
 
     if path is None:
         return ""
+    from .shared_read import read_shared
+
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            head = fh.read(4096)
+        head = read_shared(Path(path), 4096).decode("utf-8", errors="replace")   # #1467
     except OSError:
         return ""
     m = re.search(r'(?m)^date="(\d{4})\.(\d{1,2})\.(\d{1,2})', head)
@@ -107,6 +117,7 @@ def read_newer(folder: Path, since: str, today: str, born: float) -> str:
     than ``today`` and written after ``born`` (epoch seconds); else ''."""
     from . import game_calendar
     from .prodcmd import whole
+    from .shared_read import read_shared
 
     path = newest_save(folder)
     try:
@@ -115,7 +126,8 @@ def read_newer(folder: Path, since: str, today: str, born: float) -> str:
         date = file_date(path)
         if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
             return ""
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # shared: never in the way of the game removing or renaming it (#1467)
+        text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
     except OSError:
         return ""
     return text if text.startswith("HOI4txt") and whole(text) else ""

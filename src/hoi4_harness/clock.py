@@ -1229,8 +1229,9 @@ def for_session(run: Path, *, dll: Path | None = None, user_dir: Path | None = N
     def save() -> Path | None:
         if user is None:
             return None
-        saves = sorted((user / "save games").glob("*.hoi4"), key=lambda p: p.stat().st_mtime)
-        return saves[-1] if saves else None
+        from .fresh_save import newest_save
+
+        return newest_save(user / "save games")          # never the file being written (#1467)
 
     if user is not None:      # its save puts a person's own autosave back (#1090)
         from . import save_guard

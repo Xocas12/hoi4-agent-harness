@@ -211,9 +211,10 @@ _IRONMAN = re.compile(rb"\bironman\s*=\s*\"?(yes|no|1|0)\"?")
 def save_is_ironman(path: Path) -> bool:
     """True for an ironman save, and for any save that cannot be checked (binary, unreadable).
     Reads only the first 256 KB and never returns or logs anything but the flag."""
+    from .shared_read import read_shared
+
     try:
-        with open(path, "rb") as fh:
-            head = fh.read(256 << 10)
+        head = read_shared(Path(path), 256 << 10)        # never in the game's way (#1467)
     except OSError:
         return True
     if not head.startswith(b"HOI4txt"):
