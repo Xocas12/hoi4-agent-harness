@@ -9,9 +9,14 @@ again, a step at a time, once all keep up. It uses the speed command alone: no p
 What is measured, per seat (one file each in the clock folder, every TICK_S): the age in game days
 of the save its world tree's sections were built from, the same for its pages, and how long a
 wanted planning turn has been waiting, from the last one that finished. A seat at war that has had
-something to plan for lately is held to BEHIND and KEEPS_UP; any other (peace, a quiet front) to
-the QUIET pair. A seat that is stopped, offline or without a country is left out, and so is a
-figure whose source has not moved for STUCK_S: a stuck seat never holds the game.
+something to plan for lately is held to BEHIND, and all of those together to MEDIAN; any other
+(peace, a quiet front) to the QUIET pair. A seat that is stopped, offline or without a country is
+left out, and so is a figure whose source has not moved for STUCK_S: a stuck seat never holds the
+game.
+
+When up, in war. A delay is wall seconds, so an age in game days grows with the pace: the game goes
+a step faster only when the ages of the last minutes, times the ratio of the two paces, stay within
+the same limits (#1579). Asking every seat to be young at the same moment never came true.
 
 How far down. A game hour takes S + w seconds: S is the game's own GAME_SPEED_SECONDS for the
 speed, w what this PC needs for the hour in this game, measured while it runs. No speed is chosen
@@ -31,6 +36,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import threading
 import time
 from collections import deque
@@ -55,10 +61,14 @@ SPEED_SECONDS = (2.0, 0.5, 0.2, 0.1, 0.0)
 _DAYS_AN_HOUR = 150.0
 
 MEASURES = ("sections", "pages", "turn")
-#: Game days. Past BEHIND a seat slows the game; at KEEPS_UP or under, on every measure, it lets
-#: it go faster. Between the two nothing changes.
+#: Game days, for the seats at war with something to plan for: past BEHIND one seat slows the game;
+#: so does a median over all of them past MEDIAN. Both are the run's own limits (#1579).
 BEHIND = {"sections": 7.0, "pages": 30.0, "turn": 15.0}
-KEEPS_UP = {"sections": 3.0, "pages": 10.0, "turn": 5.0}
+MEDIAN = {"sections": 3.0, "pages": 10.0}
+#: Their ages are judged over this many running seconds, once there are WAR_FULL_S of them.
+#: The median has to be over its limit for OVER_S on end: between two saves it moves by a day.
+WAR_WINDOW_S, WAR_FULL_S, OVER_S = 150.0, 120.0, 30.0
+#: The others: at QUIET_KEEPS_UP or under they let the game go faster.
 QUIET_BEHIND = {"sections": 45.0, "pages": 90.0}
 QUIET_KEEPS_UP = {"sections": 30.0, "pages": 60.0}
 #: A seat at war with nothing to plan for these many game days is on a quiet front.
@@ -70,8 +80,8 @@ STUCK_S = 600.0
 #: Seconds between a change and a further step down: a slower game shows in the figures only
 #: once the next save is read.
 DOWN_WAIT_S = 90.0
-#: Seconds every seat must keep up before a step up; doubled, to UP_WAIT_MAX_S, each time a step
-#: up had to be taken back within RELAPSE_S.
+#: Seconds all must keep up before a step up (in war: seconds since the last change); doubled, to
+#: UP_WAIT_MAX_S, each time a step up had to be taken back within RELAPSE_S.
 UP_WAIT_S, UP_WAIT_MAX_S, RELAPSE_S = 60.0, 600.0, 300.0
 #: How long the pace seen at a speed is believed over the prediction.
 SEEN_S = 600.0
@@ -182,6 +192,9 @@ class Controller:
         self._changed = float("-inf")
         self._raised = float("-inf")
         self._good: float | None = None
+        self._ran_s = 0.0                           # running seconds in all
+        self._war: deque = deque()                  # (running second, measure, age) in war
+        self._over: float | None = None             # since when the median is over its limit
         self.up_wait = UP_WAIT_S
         self._moved: dict[tuple, list] = {}         # (tag, measure) -> [mark, running seconds]
         self.slow_for = ""                          # who keeps the game from going faster now
@@ -190,6 +203,7 @@ class Controller:
     def ran(self, seconds: float, hours: float) -> None:
         """The game ran ``hours`` in ``seconds``, at one speed and with no hold."""
         self._runs.append((seconds, hours))
+        self._ran_s += seconds
         for row in self._moved.values():
             row[1] += seconds
 
@@ -201,7 +215,8 @@ class Controller:
     def speed_set(self, now: float, up: bool = False) -> None:
         """The speed is another one from here (this controller's, or anybody's)."""
         self._runs.clear()
-        self._changed, self._good = now, None
+        self._war.clear()
+        self._changed, self._good, self._over = now, None, None
         if up:
             self._raised = now
 
@@ -232,9 +247,9 @@ class Controller:
             self._log(f"{what} left out, so the game does not wait: {why}")
 
     def look(self, seats: list[dict]) -> tuple[list[tuple], bool]:
-        """``(behind, all keep up)``: ``behind`` has ``(age / limit, tag, measure, age, limit)``,
-        the worst first."""
-        behind, fine, worst = [], True, 1.0
+        """``(behind, the seats not at war keep up)``: ``behind`` has ``(age / limit, tag, measure,
+        age, limit)``, the worst first. The ages of the seats at war go to the window."""
+        behind, fine, worst, war = [], True, 1.0, False
         self.slow_for = ""
         for seat in seats:
             key = (seat["tag"], "seat")
@@ -242,21 +257,51 @@ class Controller:
                 self._leave_out(key, seat["tag"], seat["skip"])
                 continue
             self._out.pop(key, None)
-            limits, good = (BEHIND, KEEPS_UP) if seat.get("busy") else (QUIET_BEHIND, QUIET_KEEPS_UP)
+            busy = bool(seat.get("busy"))
+            war = war or busy
+            limits, good = (BEHIND, {**BEHIND, **MEDIAN}) if busy else (QUIET_BEHIND, QUIET_KEEPS_UP)
             for measure, age in (seat.get("ages") or {}).items():
                 if not self._counted(seat, measure) or measure not in limits:
                     continue
                 if age > limits[measure]:
                     behind.append((age / limits[measure], seat["tag"], measure, age, limits[measure]))
-                fine = fine and age <= good[measure]
+                if busy:
+                    self._war.append((self._ran_s, measure, age))
+                else:
+                    fine = fine and age <= good[measure]
                 if age / good[measure] > worst:
                     worst, self.slow_for = age / good[measure], f"{seat['tag']} {_NAMES[measure]}"
+        while self._war and (not war or self._ran_s - self._war[0][0] > WAR_WINDOW_S):
+            self._war.popleft()
         return sorted(behind, reverse=True), fine
+
+    def _full(self) -> bool:
+        return bool(self._war) and self._ran_s - self._war[0][0] >= WAR_FULL_S
+
+    def _ages(self, measure: str) -> list[float]:
+        return [age for _, m, age in self._war if m == measure]
+
+    def _late(self) -> tuple[float, str, float]:
+        """``(median / limit, measure, median)`` of the measure furthest past its median limit."""
+        medians = [(statistics.median(self._ages(m)), m) for m in MEDIAN if self._ages(m)]
+        return max(((age / MEDIAN[m], m, age) for age, m in medians), default=(0.0, "", 0.0))
+
+    def _fits_faster(self, ratio: float) -> bool:
+        """Would the seats at war stay within the limits in a game ``ratio`` times as fast? A
+        delay is wall seconds, so an age in game days grows with the pace. The ages are whole days:
+        the median is taken within its day, or its rounding would be multiplied too."""
+        medians = {m: statistics.median_grouped(self._ages(m)) for m in MEDIAN if self._ages(m)}
+        return (self._full() and all(age * ratio <= MEDIAN[m] for m, age in medians.items())
+                and all(age * ratio < BEHIND[m] for _, m, age in self._war))
 
     def decide(self, now: float, speed: int, top: int, seats: list[dict]) -> tuple[int, str]:
         """``(speed, why)``: the speed the game should have now; ``why`` is '' for no change."""
         behind, fine = self.look(seats)
-        self._good = (now if self._good is None else self._good) if fine else None
+        war = any(seat.get("busy") and not seat.get("skip") for seat in seats)
+        self._good = (now if self._good is None else self._good) if fine and not war else None
+        late = self._late()
+        over_now = self._full() and late[0] > 1.0
+        self._over = (now if self._over is None else self._over) if over_now else None
         pace = self.pace()
         if pace is None:
             return speed, ""
@@ -265,8 +310,11 @@ class Controller:
         if speed < top and pace < 0.95 * FLOOR:
             return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
                                f"under {FLOOR:g}")
-        if behind and now - self._changed >= DOWN_WAIT_S:
-            over, tag, measure, age, limit = behind[0]
+        worst = bool(behind) and now - self._changed >= DOWN_WAIT_S
+        if worst or (self._over is not None and now - self._over >= OVER_S):
+            over, why = late[0], _median_text(*late[1:])
+            if worst:
+                over, why = max(over, behind[0][0]), _behind(*behind[0][1:])
             fits = [s for s in range(1, speed) if self.expected(s, now) >= FLOOR]
             if not fits:
                 return speed, ""
@@ -275,8 +323,13 @@ class Controller:
             elif now - self._raised > 2 * UP_WAIT_MAX_S:
                 self.up_wait = UP_WAIT_S
             slow_enough = [s for s in fits if self.expected(s, now) <= pace / over]
-            return max(slow_enough, default=min(fits)), _behind(tag, measure, age, limit)
-        if speed < top and self._good is not None and now - self._good >= self.up_wait:
+            return max(slow_enough, default=min(fits)), why
+        if speed < top and war:
+            # a war in which every figure is left out (stuck) goes faster after the wait alone
+            if fine and now - self._changed >= self.up_wait and (
+                    not self._war or self._fits_faster(self.expected(speed + 1, now) / pace)):
+                return speed + 1, "the ages stay within the limits at that speed too"
+        elif speed < top and self._good is not None and now - self._good >= self.up_wait:
             return speed + 1, "every LLM country keeps up"
         return speed, ""
 
@@ -291,6 +344,11 @@ def _behind(tag: str, measure: str, age: float, limit: float) -> str:
     return f"{tag}'s {what.format(f'{age:g}')} (limit {limit:g})"
 
 
+def _median_text(measure: str, age: float) -> str:
+    return (f"the {_NAMES[measure]} of the countries at war are {age:g} game days old at the median "
+            f"(limit {MEDIAN[measure]:g})") if measure else ""
+
+
 # --- the totals: what the run report says ---------------------------------------------------------
 
 def _tally(rec: dict, seats: list[dict], speed: int, seconds: float, hours: float) -> None:
@@ -299,6 +357,8 @@ def _tally(rec: dict, seats: list[dict], speed: int, seconds: float, hours: floa
     at = rec.setdefault("speeds", {}).setdefault(str(speed), {"s": 0.0, "h": 0.0, "ages": {}})
     at["s"], at["h"] = round(at["s"] + seconds, 1), at["h"] + hours
     for seat in seats:
+        if seat.get("failed"):      # writes of its file that failed, by process: a restart counts anew
+            rec.setdefault("unwritten", {})[f"{seat['tag']} {seat.get('pid')}"] = seat["failed"]
         if seat.get("skip"):
             continue
         group = at["ages"].setdefault("war" if seat.get("busy") else "quiet", {})
@@ -345,6 +405,9 @@ def totals(rec: dict) -> list[str]:
             for group, counts in sorted(x["ages"].items(), reverse=True) if counts)
         out.append(f"speed {speed}: {x['s'] / 60:.1f} min at {pace(x):.0f} game days an hour"
                    + (f"; ages in game days, {ages}" if ages else ""))
+    missed = dict(rec.get("unwritten") or {})
+    out.append(f"seat file writes that failed after every retry: {sum(missed.values())}" + (
+        " (" + ", ".join(f"{k.split()[0]} {n}" for k, n in sorted(missed.items())) + ")" if missed else ""))
     return out
 
 
@@ -388,6 +451,7 @@ class Pacer:
         self._said = ""
         self._missed: float | None = None           # since when the game has not answered
         self._gone: set[str] = set()
+        self._failed = 0                            # writes of this seat's file refused to the end
         self._stop = threading.Event()
         self._tick_lock = threading.Lock()
 
@@ -445,7 +509,11 @@ class Pacer:
             if self._stop.is_set():
                 return
             self.folder.mkdir(parents=True, exist_ok=True)
-            game_clock._write_whole(self._path(), self.seat.read(self._now()))
+            row = {**self.seat.read(self._now()), "failed": self._failed}
+            try:
+                game_clock._write_whole(self._path(), row)
+            except PermissionError:             # its figures stay those of the last tick (#1579)
+                self._failed += 1
             try:
                 with self._locked():
                     rec = _read(self.folder / RECORD)
@@ -500,7 +568,7 @@ class Pacer:
                 _tally(rec, seats, state.speed, seconds, hours)
                 if state.speed < rec["top"] and not rec.get("hand"):
                     slowed = rec.setdefault("slowed", {})
-                    key = self.controller.slow_for or "all keep up, before a step up"
+                    key = self.controller.slow_for or "nobody now, before a step up"
                     slowed[key] = round(slowed.get(key, 0.0) + seconds, 1)
         if now - float(rec.setdefault("said", now)) >= TOTAL_S:
             rec["said"] = now
@@ -548,7 +616,7 @@ class Pacer:
     def _total(self, rec: dict) -> None:
         for line in totals(rec):
             self._log(line)
-        self._row("total", total={k: rec.get(k) for k in ("speeds", "slowed")})
+        self._row("total", total={k: rec.get(k) for k in ("speeds", "slowed", "unwritten")})
 
     def start(self) -> Pacer:
         def run() -> None:

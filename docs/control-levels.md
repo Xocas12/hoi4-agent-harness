@@ -135,11 +135,15 @@ the control file. The setup window has no field for it, as a game started from i
 player. `off` never changes the speed.
 With a person playing a country, or a clock a person owns, it does nothing whatever it says.
 
-| a country at war with something to decide | slows the game | lets it go faster |
+| the countries at war with something to decide | one of them slows the game | the median of them all slows it |
 |---|---|---|
-| age of the save its picture of the world is from | over 7 game days | 3 or less |
-| age of the save its pages are from | over 30 | 10 or less |
-| a planning turn that is wanted and not finished | over 15 | 5 or less |
+| age of the save their picture of the world is from | over 7 game days | over 3 |
+| age of the save their pages are from | over 30 | over 10 |
+| a planning turn that is wanted and not finished | over 15 | |
+
+The median is taken over the last 2 to 3 minutes. A delay is wall time, so an age in game days grows
+with the speed: in war the game goes a step faster only when those ages would stay within the same
+limits at the faster speed (#1579).
 
 In peace, or when nothing called for a planning turn in the last 10 game days, only very old
 pictures count (over 45 game days, pages 90).
@@ -148,8 +152,9 @@ pictures count (over 45 game days, pages 90).
   a clock hold stands.
 - It goes down to the highest speed expected to be slow enough, but never to one expected to run
   under 130 game days an hour. What a speed will give is worked out from the pace of the game being
-  played, so a slow PC is slowed less, or not at all. It goes up one step at a time after a minute
-  in which every country kept up, and waits longer after a step that had to be taken back.
+  played, so a slow PC is slowed less, or not at all. It goes up one step at a time (in
+  peace after a minute in which every country kept up), and waits longer after a step that had to
+  be taken back.
 - A country that is stopped, offline or has capitulated is not waited for, nor is a figure that has
   not moved for 10 running minutes. The log says so.
 - A speed set with `hoi4-harness clock speed N`, or by an LLM's `game_clock`, is the new top speed.
@@ -157,7 +162,8 @@ pictures count (over 45 game days, pages 90).
   `hoi4-harness clock speed N`.
 - One responder of the session does this; another takes over when it stops, and the last one puts
   the top speed back. The log and `python -m hoi4_harness.speed5` give the pace, the time below the
-  top speed with its reasons, and for each speed the median and worst ages.
+  top speed with its reasons, for each speed the median and worst ages, and the seat
+  file writes that failed.
 
 A soak keeps its `--speed` (`-- --pace auto` turns this on); `--strict` runs the defaults.
 

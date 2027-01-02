@@ -123,7 +123,7 @@ def test_1567_with_the_measured_save_rhythm_a_war_stays_at_speed_2(tmp_path):
 
 def test_1567_a_little_behind_is_slowed_a_little(tmp_path):
     w = World(tmp_path)
-    w.seat("GER", 50)                                       # 8 days at speed 5
+    w.seat("GER", 25)                                       # 4 days at speed 5, 3 at speed 4
     w.run(200)
     assert w.game.speed + 1 in (3, 4)
 
@@ -147,10 +147,10 @@ def test_1567_it_speeds_up_step_by_step_once_all_keep_up(tmp_path):
 
 
 def test_1567_it_does_not_flap(tmp_path):
-    w = World(tmp_path)                                     # follows at speeds 2 and 3, not at 4
+    w = World(tmp_path)                                     # 3 or 4 days old at speed 2
     w.seat("GER", 69)
     w.run(1500)
-    assert w.changes() == 1 and w.game.speed + 1 == 3       # 6 days old: neither behind nor fine
+    assert w.changes() == 1 and w.game.speed + 1 == 2       # 6 or 7 at speed 3: it stays
 
 
 def test_1567_the_wait_before_a_step_up_doubles_when_the_last_one_was_taken_back():
@@ -158,7 +158,7 @@ def test_1567_the_wait_before_a_step_up_doubles_when_the_last_one_was_taken_back
     while now < 7200:                                       # fine at speed 2, behind at any other
         now += 5
         c.ran(5, 5 / (pacer.SPEED_SECONDS[speed - 1] + 0.24))
-        seat = {"tag": "GER", "busy": True, "ages": {"sections": 2 if speed == 2 else 8},
+        seat = {"tag": "GER", "busy": True, "ages": {"sections": 1 if speed == 2 else 8},
                 "marks": {"sections": now}}
         new, _why = c.decide(now, speed, 5, [seat])
         if new != speed:
@@ -400,6 +400,66 @@ def test_1567_a_file_another_process_reads_is_written_a_moment_later(tmp_path, m
     with pytest.raises(PermissionError):
         clock._write_whole(path, {"a": 2})
     assert [p.name for p in tmp_path.iterdir()] == ["ger.seat"]      # nothing left behind
+
+
+def test_1579_a_median_over_its_limit_slows_a_war_nobody_is_far_behind_in(tmp_path):
+    w = World(tmp_path, own_s=0.24, speed=3)                # 341 days an hour, 5 days old
+    for tag in ("GER", "SOV", "FRA"):
+        w.seat(tag, 55)
+    w.run(300)
+    assert w.game.speed + 1 == 2 and w.said("game days old at the median (limit 3)")
+    assert w.run(900) == 2                                  # 3 at speed 2, so 5 at speed 3: no step
+
+
+def test_1579_one_old_seat_of_four_does_not_move_the_median(tmp_path):
+    w = World(tmp_path, speed=3)
+    for tag, lag in (("GER", 30), ("SOV", 30), ("FRA", 30), ("ENG", 60)):
+        w.seat(tag, lag)                                    # 2 and 5 days: 3 and 7 at speed 4
+    assert w.run(600) == 3 and not w.game.posts()
+
+
+def test_1579_it_steps_up_in_war_when_the_ages_would_stay_within_the_limits():
+    def after(ages, speed=2, seconds=200):
+        c = Controller()
+        for i in range(seconds // 5):
+            c.ran(5, 5 / (pacer.SPEED_SECONDS[speed - 1] + 0.24))
+            seats = [{"tag": f"T{n}", "busy": True, "marks": {m: i for m in row}, "ages": dict(row)}
+                     for n, row in enumerate(ages(i))]
+            new, _why = c.decide(1000.0 + 5 * i, speed, 5, seats)
+            if new != speed:
+                return new
+        return speed
+
+    # a sawtooth of saves: one seat or another is always at 3 or near it, never all young at once
+    saw = lambda i: [{"sections": (i + n) % 4, "pages": 4} for n in range(4)]     # noqa: E731
+    assert after(saw) == 3
+    assert after(saw, seconds=100) == 2                          # not before the window is full
+    assert after(lambda i: [{"sections": 2}] * 4) == 2           # 3.4 at speed 3: over 3
+    assert after(lambda i: [{"sections": 1}] * 3 + [{"sections": 5}]) == 2     # 8.4: over 7
+    assert after(lambda i: [{"sections": 1, "pages": 7}] * 4) == 2             # 11.8: over 10
+    assert after(lambda i: [{"sections": 1, "turn": 10}] * 4) == 2             # 16.8: over 15
+    assert after(lambda i: [{"sections": 1, "pages": 5, "turn": 8}] * 4) == 3
+
+
+def test_1579_a_seat_file_that_cannot_be_written_is_counted_and_the_tick_goes_on(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    _, ger = w.seat("GER", 96)
+    w.seat("ENG", 10)
+    w.run(60)
+    real = pacer.game_clock._write_whole
+
+    def write(path, row):
+        if path.name == "ger.seat":
+            raise PermissionError(5, "Access is denied")
+        real(path, row)
+
+    monkeypatch.setattr(pacer.game_clock, "_write_whole", write)
+    w.run(10)
+    monkeypatch.undo()
+    w.run(300)
+    assert w.game.speed + 1 == 2 and not w.said("PermissionError") and ger._failed == 2
+    rec = json.loads((w.folder / pacer.RECORD).read_text(encoding="utf-8"))
+    assert pacer.totals(rec)[-1] == "seat file writes that failed after every retry: 2 (GER 2)"
 
 
 def test_1567_a_command_that_did_not_take_is_sent_again_and_is_nobodys_hand(tmp_path):
