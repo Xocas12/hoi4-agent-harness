@@ -2461,6 +2461,14 @@ class AirNavyRoute(_Filter, _Route):
                     why = getattr(ack, "refused", None) or ("the game's own check refused it"
                                                             + cmdchannel.said(ack))
                 shown = f" (the save shows {claim.now})" if claim.now else ""
+                if claim.again_why:             # #1568: not an undo (a wing that has arrived)
+                    line = (f"{claim.again_why}: {claim.what} " + (
+                        "was posted again, as the move cleared it" if ok else
+                        f"could not be posted again: {why}. Give the order again if you still "
+                        "want it") + follow)
+                    out.append(line)
+                    self.news.append(line)
+                    continue
                 line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}{shown}. " + (
                     f"It was posted again{count} and stands, so giving it again yourself "
                     "changes nothing" if ok else
@@ -2480,7 +2488,9 @@ class AirNavyRoute(_Filter, _Route):
             for u in fresh:
                 self._log(f"airnavy {self.tag}: undone by the AI with no explanation: "
                           f"{u['kind'].replace('_', ' ')} {u['id']} {u['field']}: ordered "
-                          f"{u['ordered']}; the save (hour {u['hour']}) shows {u['save']}")
+                          f"{u['ordered']}; the save (hour {u['hour']}) shows {u['save']}; "
+                          f"last seen in force at hour {u.get('seen_hour')} (the journal's posts "
+                          "and the DLL's filter drops between the two hours say what reached it)")
             if ends != self._ends_said:
                 self._ends_said = ends
                 self._log(f"airnavy {self.tag}: standing order ends: base lost "

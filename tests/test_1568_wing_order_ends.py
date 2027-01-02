@@ -196,13 +196,32 @@ def test_1568_an_area_for_a_fleet_in_reserve_ends_as_not_taken_not_as_an_undo():
                and "in reserve" in n for n in book.take_notes())
 
 
-def test_1568_an_area_never_shown_on_a_fleet_not_in_reserve_is_still_an_undo():
+def test_1568_an_area_never_shown_on_a_fleet_not_in_reserve_waits_then_ends_as_not_taken():
     w = anc.world(save(tf_mission=1), "GER")
     book = anc.Standing()
     book.claim(_area(7156, 30), w.hour, w)
-    later = anc.world(save(date="1941.6.8.12", tf_mission=1), "GER")
-    assert [c.id for c in book.review(later)] == [7156]
-    assert book.ends["not_taken"] == 0 and book.ends["undone_by_ai"] == 1
+    later = anc.world(save(date="1941.6.8.12", tf_mission=1), "GER")     # 7 days: not yet
+    assert book.review(later) == [] and ("task_force", 7156, "has_region") in book.claims
+    assert book.ends == {"base_lost": 0, "superseded": 0, "not_taken": 0, "undone_by_ai": 0}
+    last = anc.world(save(date="1941.6.12.12", tf_mission=1), "GER")     # 11 days: not taken
+    assert book.review(last) == [] and book.ends["not_taken"] == 1
+    assert book.ends["undone_by_ai"] == 0
+    assert any(n.startswith("not taken: fleet 7157's area") for n in book.take_notes())
+
+
+def test_1568_a_wing_order_never_seen_in_force_is_not_an_undo():
+    """U1459T: FRA wing 79's mission (04-06) was counted as undone by the AI before any save
+    had shown it in force."""
+    w = anc.world(save(), "GER")
+    book = anc.Standing()
+    book.claim(anc.Plan("CStratAirSetMissionCommand", {"wing_type": [1], "wing_id": [28]},
+                        "wing(s) [28] on interception", "wing", (28,), ("mission", 4)), w.hour, w)
+    later = anc.world(save(date="1941.6.7.12"), "GER")                    # 6 days, not shown
+    assert book.review(later) == [] and book.ends["undone_by_ai"] == 0
+    assert book.text() == ["wing(s) [28] on interception: not shown yet"]
+    gone = anc.world(save(date="1941.6.10.12"), "GER")                    # 9 days
+    assert book.review(gone) == [] and book.ends["not_taken"] == 1
+    assert not book.claims
 
 
 def test_1568_an_area_order_for_a_fleet_in_reserve_warns_before_it_is_posted():
@@ -219,3 +238,28 @@ def test_1568_the_llms_release_of_a_wing_ends_its_orders_as_superseded():
     book.claim(release, None, anc.world(save(), "GER"))
     assert not any(k[1] == 28 for k in book.claims)
     assert book.ends["superseded"] == 2
+
+
+def _on_its_way(text: str) -> str:
+    """Wing 28 on its way to air base 9 (state 65)."""
+    return text.replace("\t\t\t\tname=\"JG 54\"", "\t\t\t\ttransferring_to=65\n\t\t\t\tname=\"JG 54\"")
+
+
+def test_1568_an_order_given_on_the_way_waits_and_is_posted_on_arrival():
+    """U1459T: FRA wing 300's close air support was given while its rebase was under way, and
+    the arrival cleared it: told as undone by the AI."""
+    w = anc.world(_on_its_way(save(mission=1)), "GER")
+    assert w.wings[28].transferring == 9
+    book = anc.Standing()
+    said = book.claim(AIR_SUP.__class__("CStratAirSetMissionCommand",
+                                        {"wing_type": [1], "wing_id": [28]},
+                                        "wing(s) [28] on interception", "wing", (28,),
+                                        ("mission", 4)), w.hour, w)
+    assert "on its way to air base 9" in said and "posted again when it has arrived" in said
+    assert book.text()[0].startswith("wing(s) [28] on interception: waiting: wing 28 is on its way")
+    still = anc.world(_on_its_way(save(date="1941.6.20.12", mission=1)), "GER")
+    assert book.review(still) == []
+    there = anc.world(_moved(save(date="1941.6.25.12", mission=1), lost=False), "GER")
+    due = book.review(there)
+    assert [c.id for c in due] == [28] and due[0].again_why == "wing 28 has arrived at air base 9"
+    assert due[0].undone == 0 and book.ends["undone_by_ai"] == 0

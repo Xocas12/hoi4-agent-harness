@@ -121,6 +121,9 @@ MAX_UNDONE = 3
 #: no mission area for it. U1459T: SOV's 571 and 564 were in reserve, their area orders were
 #: taken by the game and no save ever showed them, and each was told as undone by the AI
 RESERVE = 8
+#: #1568: how long an order no save has ever shown in force waits before it ends as not taken
+#: (U1459T: FRA wing 79's mission was counted as undone by the AI before any save had shown it)
+NOT_SEEN_HOURS = {"wing": 8 * 24, "task_force": 10 * 24}
 
 #: Tags whose air and navy orders go through the command DLL in this process
 #: (cli._command_routes puts a tag here when it builds deskcmd.AirNavyRoute).
@@ -1061,6 +1064,16 @@ class Claim:
     base: int | None = None
     #: what the save showed instead when it was last undone ('' when never)
     now: str = ""
+    #: #1568: the hour of the save the order was first placed by (posted_hour moves with each
+    #: post again); an order no save has shown in force by NOT_SEEN_HOURS after it did not take
+    since: int | None = None
+    #: #1568: the base the wing was on its way to when the order was given ('' when none): the
+    #: game clears a wing's mission and region when it arrives, so the order waits for that
+    waiting: int | None = None
+    #: why the pass gives it again when that is not an undo ('' for an undo)
+    again_why: str = ""
+    #: #1568: the hour of the last save that showed it in force (an undo happened after it)
+    seen_hour: int | None = None
 
 
 def undone_by(w: World, c: Claim, together: int) -> str:
@@ -1225,10 +1238,17 @@ class Standing:
             if old is not None and old.check != plan.check:
                 self.ends["superseded"] += 1          # the LLM gave that field another value
             x = world.wings.get(ident) if world is not None and plan.kind == "wing" else None
+            moving = x.transferring if x is not None else None
             self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
                                      plan.what, hour, undone=old.undone if old and
                                      old.check == plan.check else 0, after=mark,
-                                     base=x.base if x is not None else None)
+                                     base=x.base if x is not None else None, since=hour,
+                                     waiting=moving)
+            if moving is not None:
+                said = "; ".join(p for p in (said, (
+                    f"wing {ident} is on its way to air base {moving}, and the game clears a "
+                    "wing's mission and region when it arrives: this order is kept and posted "
+                    "again when it has arrived (until then it shows as waiting)")) if p)
         return said
 
     def _fleet_area(self, plan: Plan) -> str:
@@ -1441,7 +1461,7 @@ class Standing:
                                       f"order ({c.what}) ends")
                     continue
                 if got:
-                    c.held = True
+                    c.held, c.seen_hour = True, w.hour
                     if c.kind == "wing":
                         c.base = w.wings[c.id].base
                     continue
@@ -1471,10 +1491,30 @@ class Standing:
                         "shows it; the order ends. Give the fleet a mission that uses an area "
                         "(patrol, strike force, convoy raiding, convoy escort) and then its area")
                     continue
-                if c.held is None and c.posted_hour is not None and w.hour is not None \
-                        and w.hour - c.posted_hour < 24:
-                    continue                    # not shown yet: the command may still be in flight
+                if c.waiting is not None and x is not None:
+                    if x.transferring is not None:
+                        continue                # still on its way: the order waits
+                    # arrived: the game cleared what the move clears; posted again, no undo
+                    c.waiting, c.posted_hour = None, w.hour
+                    c.again_why = f"wing {c.id} has arrived at air base {x.base}"
+                    due.append(c)
+                    continue
+                if c.held is None:
+                    # never shown in force: not an undo (#1568). It waits, then ends as not taken
+                    since = c.since if c.since is not None else c.posted_hour
+                    if since is None or w.hour is None \
+                            or w.hour - since < NOT_SEEN_HOURS[c.kind]:
+                        continue
+                    del self.claims[key]
+                    self.ends["not_taken"] += 1
+                    self.notes.append(
+                        f"not taken: {c.what}: the game took the command, but no save in "
+                        f"{NOT_SEEN_HOURS[c.kind] // 24} game days has shown it in force (the "
+                        f"last shows {seen_as(w, c)}); the order ends. Give it again if you still "
+                        "want it")
+                    continue
                 if forgive:
+                    c.again_why = ""
                     c.held, c.posted_hour = False, w.hour
                     c.by = "the game's AI while you were offline"
                     due.append(c)
@@ -1484,13 +1524,15 @@ class Standing:
                         and w.hour - c.posted_hour < cycle:
                     continue                    # at most once per AI planning cycle
                 c.undone += 1
+                c.again_why = ""
                 c.held = False
                 c.by = undone_by(w, c, moved.get((c.kind, c.id), 0))
                 c.now = seen_as(w, c)
                 self.ends["undone_by_ai"] += 1
                 self.unexplained.append({"kind": c.kind, "id": c.id, "ordered": c.what,
                                          "field": c.check[0], "want": c.check[1],
-                                         "save": c.now, "hour": w.hour, "by": c.by})
+                                         "save": c.now, "hour": w.hour, "by": c.by,
+                                         "seen_hour": c.seen_hour})
                 if c.undone >= MAX_UNDONE:
                     del self.claims[key]
                     self.notes.append(
@@ -1508,7 +1550,9 @@ class Standing:
             # #1459: an undo is said with what it means for the LLM: the order was posted again
             # and stands, and a third of the orders of one full game repeated such an order
             return [f"{c.what}: " + (
-                "holding" if c.held else "not shown yet" if c.held is None
+                f"waiting: wing {c.id} is on its way to air base {c.waiting}, and it is posted "
+                "again when it arrives" if c.waiting is not None
+                else "holding" if c.held else "not shown yet" if c.held is None
                 else f"undone by {c.by or 'the game'}" + (f" {c.undone} time(s)" if c.undone else "")
                 + ", posted again; it stands, so giving it again yourself changes nothing")
                     for c in self.claims.values()]
