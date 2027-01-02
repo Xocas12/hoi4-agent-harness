@@ -5366,6 +5366,14 @@ class Responder:
                 # #1517: once per save a build keeps while the game moves on
                 self._old_picture_said = save
                 self._log(f"responder {self.tag}: world tree: {old}")
+        runs = getattr(tree, "alert_runs", None)
+        while runs:
+            # #1632: the detectors run after the build's files, so its seconds do not hold them
+            ran = runs.popleft()
+            self._log(f"responder {self.tag}: world tree: alerts of build {ran.generation} for "
+                      f"{ran.date or '?'} " + (f"(save of {ran.save_date}) " if ran.save_date else "")
+                      + f"out in {ran.build_s + ran.seconds:.1f} s: build {ran.build_s:.1f} s, "
+                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)")
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages

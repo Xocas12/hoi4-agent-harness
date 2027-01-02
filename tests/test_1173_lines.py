@@ -207,9 +207,10 @@ def test_1173_the_watch_times_each_part_of_its_pass_and_the_sight_its_share(tmp_
     me = SimpleNamespace(tag="SWE", _log=said.append, _now_date=lambda: "1936-03-05", sight=sight,
                          _tree_count=[0, 0.0, 0, 0])
     Responder._tree_health(me)
-    assert len(said) == 2, said                          # a build line, a save line, no error
-    build, save = said
+    assert len(said) == 3, said          # a build line, its alerts' (#1632), a save line, no error
+    build, alerts, save = said
     assert " files written): log " in build and ", render " in build and ", write " in build
+    assert " alerts of build 1 for " in alerts and ", detectors " in alerts
     assert "by the watch in " in save and " s: public " in save and ", listeners " in save
     assert " (tree " in save and ", views " in save and ", others " in save
 
