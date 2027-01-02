@@ -166,8 +166,10 @@ class Crew:
                     reset()                     # what still waited there is forgotten
 
     def _open(self, name: str) -> lane_mod.Lane:
-        lane = self.lanes[name] = lane_mod.Lane(self, name, lambda: self._make(name),
-                                                deadline_s=self._deadline_s, clock=self.mono)
+        member = self.roster.members.get(name)
+        lane = self.lanes[name] = lane_mod.Lane(
+            self, name, lambda: self._make(name), clock=self.mono,
+            deadline_s=(member.deadline_s if member else None) or self._deadline_s)
         return lane
 
     def _make_member(self, name: str):
@@ -843,7 +845,8 @@ class Crew:
                  "intelligence": "intelligence", "politics": "politics", "economy": "the economy"}
         if name == HEAD and self.roster.seat == PERSON:
             return "your chief of staff"
-        return words.get(name, name)
+        member = self.roster.members.get(name)
+        return words.get(name) or (f"the {member.title}" if member and member.title else name)
 
     def _say(self, name: str, text: str) -> None:
         who = self.title(name)

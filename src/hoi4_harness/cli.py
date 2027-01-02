@@ -1418,6 +1418,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     has_dll = _command_link(args, run_dir, user, say) is not None
     team, team_options = team_wire.setup(args, tag, say, has_dll)
     if team is not None:
+        overrides = team_wire.member_models(team, args.plan_model, args.chat_model, overrides)
         say("models: " + team_wire.roles_line(team, args.plan_model, args.chat_model, overrides))
     responder = team_wire.responder_class(args, Responder)(
                           tag, chat=chat, policy=policy, run_dir=run_dir, tree_dir=tree_dir,

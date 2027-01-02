@@ -186,7 +186,7 @@ def fit(roster, named: Iterable[str], profile=None, dll: bool = True) -> tuple[l
     """``roster`` (a person's delegates) cut down to what can run in this game: ``(left out, wrong)``,
     a line per area. Wrong: an area the person named themselves (``named``, the members given with
     their areas), or a member with nothing left to run."""
-    from .roster import Member
+    import dataclasses
 
     no, left, wrong = refused(profile, dll), [], []
     for name, m in list(roster.members.items()):
@@ -197,9 +197,11 @@ def fit(roster, named: Iterable[str], profile=None, dll: bool = True) -> tuple[l
         else:
             left += bad
         if kept:
-            roster.members[name] = Member(name, kept, m.title)
+            roster.members[name] = dataclasses.replace(m, areas=kept)
         else:
             del roster.members[name]
+    if roster.preset and roster.members:        # the setup was named, not each part of it: what
+        return left + wrong, []                 # cannot run yet stays the person's
     return left, wrong
 
 

@@ -5,6 +5,51 @@ country stays the default, and a session without `--team` or `--delegate` runs t
 before. What was [checked offline](#checked-offline), the [live checks](#live-checks) still to be made and
 what is [not known](#not-known-without-a-live-game) are at the end.
 
+## The standard setup
+
+One model plans and leads, and three others each run a part of the country:
+
+    hoi4-harness play-ai --me ENG --ai GER --team GER=standard
+    hoi4-harness play-ai --me ENG --ai GER --delegate standard
+
+The first is for a country a model plays:
+
+| Who | Runs |
+|---|---|
+| head | the country's course, the clock, and anything not given out; sets the others' goals and settles what they disagree on |
+| war | armies, templates, doctrines, air force, raids, navy, intelligence |
+| diplomat | diplomacy, laws and advisors, events, national focus |
+| economy | production, construction, research, trade, special projects |
+
+The second is for your own country: models look after the air force, the navy, intelligence and the economy.
+You keep the army, politics, diplomacy, the focus tree, raids and nuclear strikes, and the strategy. Write
+`take back navy` in the chat and it is yours again, at once.
+
+Good to know:
+
+- **Your helpers start with what works today**, which is intelligence and construction. The air force, the navy,
+  production, research, trade and projects wait until their commands are proven in a live game. Until then they
+  stay yours, and the start says so. Nothing has to be changed when they open.
+- **The diplomat does not write the chat.** What a country says to you and to other countries comes from its chat
+  model, as with one model, and a talk that needs a decision goes to the head. The diplomat orders (requests,
+  guarantees, laws, focuses) and asks the head when something has to be said. Questions the game puts with a
+  deadline (an event, the next focus, an incoming request) are still answered by the decision desk.
+- **The models.** The members that decide run on the planning model (`--model`, Sonnet), the chat on the chat model
+  (`--chat-model`, Haiku). `--role-model team_economy=haiku` changes one, `--role-model team=haiku` all three.
+- **Use it for one country.** In a war a second one brings the model slots to their limit; see
+  [what it costs](#what-it-costs). `--team standard` without a country gives every model's country a team: then add
+  `--team-turns 2`.
+- In the Play window: "Who plays an AI country: Standard team" and "Your country: Standard helpers".
+
+Who is in it stands in one file, `src/hoi4_harness/data/team_standard.json`. Defining roles of your own in such a
+file is designed in #1596 and not built; until then a list does it: `--team GER=war=fronts+micro+air,politics`.
+
+Why four and not seven: every member is one more model process, more turns and more tokens, and all countries
+share the model slots. Why the whole war in one hand: a landing needs the fleet, the wings and the divisions at the
+same time, and asking each other for them costs a turn each way.
+
+## Other setups
+
 Two ways to use it:
 
 - **A model's country as a team.** `play-ai --me ENG --ai GER --team GER=full`: a head sets the
@@ -30,6 +75,7 @@ whole areas, and an area has exactly one owner at a time.
 | politics | `politics`, `diplomacy`, `events`, `focus` | all four spend political power on the country's direction |
 | economy | `production`, `construction`, `research`, `trade`, `projects` | factories, slots and resources are one budget; splitting them needs an arbiter for every line |
 
+That is `--team GER=full`; the [standard setup](#the-standard-setup) joins them into three.
 `--team GER=air,navy` makes only those two; the head keeps the rest, exactly as the single model
 does today. `--team GER=war=fronts+micro+air+navy` makes one member of your own. The head **is**
 today's planner session with one more tool, so a team with no members is today's game.
@@ -370,6 +416,46 @@ tokens per game month with every member on Sonnet, and about today's with the fo
 Haiku. `--team-turns` is the hard ceiling. A delegate in your own country costs what its area causes:
 0.1 to 0.9 turns a month each in the replay.
 
+**The standard setup** (#1596). `scripts/team_replay.py` sends the alerts of a finished game through a roster's
+routing and pacing and lays the turns on the four model slots. Ordinary and urgent turns of the head and the
+members are counted; goals, requests and quiet looks are not in it. Average of four countries, turns in a real hour:
+
+| | one model | standard | full |
+|---|---|---|---|
+| 1936 to May 1942, 9 game months an hour (v1-full-0101, 8.3 hours) | 27 | 31 | 36 |
+| war, March to August 1942, 8 game months an hour (U1573B, half an hour) | 30 | 59 | 77 |
+
+Tokens are an estimate: today's planning turn in those games (395k read from the cache, 49k written, 3.7k out; in the
+war 472k, 59k, 5.7k), a member's turn at 60 to 80 % of it, which is a guess, and 0.5 to 1.5 more turns a game month
+for goals and requests. In millions of tokens an hour for one country, read / written:
+
+| | one model | standard | full |
+|---|---|---|---|
+| the long game | 10 / 1.3 | 9 to 15 / 1.2 to 1.8 (x0.9 to x1.4) | x1.0 to x1.5 |
+| the war | 14 / 1.7 | 21 to 28 / 2.6 to 3.5 (x1.5 to x2.0) | x1.8 to x2.5 |
+
+`full` uses more tokens but its list price is lower, because five of its six members are on Haiku, whose tokens cost
+about a tenth; in the standard setup all three are on Sonnet.
+
+How the four slots hold, with four model countries of which some have the standard setup. "Waited" is the part of the
+turns that did not start at once, and how long the slowest tenth of all turns waited at least:
+
+| standard for | long game | war, 8 months an hour | war, 18 months an hour (U1459T) |
+|---|---|---|---|
+| none | 33 % used, 4 % waited | 64 %, 8 % waited | 16 %, none |
+| one | 37 %, 8 % waited | 75 %, 14 %, 12 s | 33 %, 16 %, 20 s |
+| two | 36 %, 11 %, 3 s | 84 %, 59 %, 98 s | 83 %, 57 %, 141 s |
+| three | 36 %, 14 %, 12 s | 101 %, 74 %, 136 s | 111 %, 85 %, 235 s |
+| all four | 35 %, 18 %, 23 s | 116 %, 89 %, 224 s | 135 %, 91 %, 288 s |
+
+So one country is safe, two is the limit in a war, and three or four would starve each other there: over 100 %
+there is more work than the slots can do. With `--team-turns 2` all four fit (78 % and 70 %), though half the turns
+still wait and one in ten for one to two minutes. Urgent turns take no slot and do not wait. The replay gives a member's
+turn the length of a planner's, which is probably too long, and the war samples are short: half an hour and an hour.
+
+A turn of these members may take 240 seconds, not 90: in the newest games one planning turn in ten took 100 to 170
+seconds, and a member with eight areas that is cut off twice counts as down. Members of any other setup keep the 90.
+
 The model per role is configurable: `--role-model team=haiku`, `--role-model team_air=sonnet`; the head of
 a model's country is the `planner` role, your chief of staff `team_head`. By default the head and the army
 run on the plan model (Sonnet), the other five on the chat model (Haiku).
@@ -383,6 +469,8 @@ model call or an attempt to open a running game raises. **It has not run to its 
 goals wake the two members they are for, and the team takes its stock of political power from the save.
 Not seen yet: everything after that, which is the arbitration, the restart, the later save and the
 person's country. Those are covered by the tests below only.
+
+The standard setup (`tests/test_1596_standard_team.py`) has been tested in parts and has not been in that rehearsal.
 
 Besides: `tests/test_1381_team_*.py`, `tests/test_1382_*.py` and `tests/test_1383_army_plans.py`. Two of them
 (`test_1381_team_random.py`, `test_1382_person_random.py`) mix orders, take-backs, overruling, dead and
@@ -465,6 +553,19 @@ arrow drawn but not started, one army with no plan, and one field marshal's grou
 
 If the game crashes at any step: keep the dump and the last lines of `cmd-posts.jsonl`, leave both layouts
 as they are, and write what was posted into #1383.
+
+**D. The standard setup** (#1596). After A and B.
+
+1. A with `--team GER=standard`: the four roles and their models at the start; all of war's eight areas get orders over
+   the six months, and not only the fronts.
+2. Time: no more than one in ten of the members' turns passes 240 seconds (`decided` rows with `timed_out`), and none
+   is reported as not answering for that reason.
+3. Talk: write to GER about a pact. GER answers from the chat, the head sets the diplomat a goal or answers its
+   request, and the order follows. Note how long that takes against SOV on one model.
+4. Slots: the `model slots` lines of all responders, against the table in [what it costs](#what-it-costs).
+5. Tokens of a member's turn from `usage.jsonl` against a planner's: the 60 to 80 % is a guess until then.
+6. B with `--delegate standard`: it starts with what is available, names the rest as yours, and `take back
+   intelligence` works. In the Play window "Standard helpers" ticks exactly those parts.
 
 ## Not known without a live game
 

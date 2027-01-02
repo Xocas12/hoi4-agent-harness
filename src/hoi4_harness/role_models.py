@@ -18,7 +18,8 @@ A responder has several model roles, each its own ``claude`` session:
 * ``team``: every specialist of a country run by a team (``--team``) or of the person's own
   country (``--delegate``), and ``team_<member>`` for one of them (``team_air``); ``team_head`` is
   the person's chief of staff. The head of a model's country is ``planner``. Without either, the
-  army and the head run on ``--plan-model`` and the others on ``--chat-model``.
+  army and the head run on ``--plan-model`` and the others on ``--chat-model``; the standard
+  setup (``--team standard``) names its members' own in data/team_standard.json.
 
 The defaults keep what the harness did before: ``--plan-model`` (sonnet) for planner,
 goal_review, decide and debrief; ``--chat-model`` (haiku) for chat, quick, speak and fact_guard;
