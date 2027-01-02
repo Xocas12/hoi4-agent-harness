@@ -160,7 +160,7 @@ def test_1567_the_wait_before_a_step_up_doubles_when_the_last_one_was_taken_back
         c.ran(5, 5 / (pacer.SPEED_SECONDS[speed - 1] + 0.24))
         seat = {"tag": "GER", "busy": True, "ages": {"sections": 2 if speed == 2 else 8},
                 "marks": {"sections": now}}
-        new, _why, _key = c.decide(now, speed, 5, [seat])
+        new, _why = c.decide(now, speed, 5, [seat])
         if new != speed:
             c.speed_set(now, up=new > speed)
             steps.append((now, new))
@@ -200,9 +200,9 @@ def test_1567_a_waiting_planning_turn_slows_it_too():
     seats = [{"tag": "ENG", "busy": True, "ages": {"sections": 2, "turn": 20}, "marks": {"turn": "x"}}]
     for _ in range(6):
         c.ran(5, 5 / 0.24)
-    speed, why, key = c.decide(100.0, 5, 5, seats)
+    speed, why = c.decide(100.0, 5, 5, seats)
     assert speed == 4 and "ENG's planning turn has been waiting for 20" in why
-    assert key == "ENG planning turns"
+    assert c.slow_for == "ENG planning turns"
 
 
 # --- who is not waited for -------------------------------------------------------------------------
@@ -357,6 +357,49 @@ def test_1567_without_the_dll_it_says_so_once_and_goes_on_when_it_is_back(tmp_pa
     p.clock._channel = live
     w.run(300)
     assert w.game.speed + 1 == 2
+
+
+def test_1567_an_answer_that_comes_late_now_and_then_is_not_said(tmp_path):
+    w = World(tmp_path)                                     # U1573A: 22 such lines in 24 minutes
+    _, p = w.seat("GER", 96)
+    w.run(300)
+    live = p.clock._channel
+    for _ in range(6):
+        p.clock._channel = lambda: None
+        w.run(10)
+        p.clock._channel = live
+        w.run(20)
+    assert not w.said("the speed is left alone") and w.game.speed + 1 == 2
+
+
+def test_1567_the_slowed_time_names_who_is_behind_now_not_who_was_first(tmp_path):
+    w = World(tmp_path)
+    sov, _ = w.seat("SOV", 96)
+    eng, _ = w.seat("ENG", 20)
+    w.run(300)
+    sov.lag, eng.lag = 20, 96
+    w.run(600)
+    slowed = json.loads((w.folder / pacer.RECORD).read_text(encoding="utf-8"))["slowed"]
+    assert slowed["ENG sections"] > slowed["SOV sections"] > 0
+
+
+def test_1567_a_file_another_process_reads_is_written_a_moment_later(tmp_path, monkeypatch):
+    path, real, refused = tmp_path / "ger.seat", clock.os.replace, []
+
+    def replace(a, b):
+        if len(refused) < 3:
+            refused.append(1)
+            raise PermissionError(5, "Access is denied")
+        real(a, b)
+
+    monkeypatch.setattr(clock.os, "replace", replace)
+    clock._write_whole(path, {"a": 1})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+    refused.clear()
+    monkeypatch.setattr(clock, "REPLACE_TRIES", 2)
+    with pytest.raises(PermissionError):
+        clock._write_whole(path, {"a": 2})
+    assert [p.name for p in tmp_path.iterdir()] == ["ger.seat"]      # nothing left behind
 
 
 def test_1567_a_command_that_did_not_take_is_sent_again_and_is_nobodys_hand(tmp_path):

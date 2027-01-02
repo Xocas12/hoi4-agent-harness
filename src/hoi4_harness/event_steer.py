@@ -35,6 +35,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import lockfile
 from .loctext import strip_codes
 
 KINDS = ("country_event", "news_event")
@@ -481,10 +482,7 @@ def _locked(mod_dir: Path, wait: float = 120.0, stale: float = 300.0):
     try:
         yield
     finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
+        lockfile.remove(lock)
 
 
 def _write(path: Path, data: bytes) -> None:

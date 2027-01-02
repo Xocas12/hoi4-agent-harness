@@ -255,7 +255,7 @@ class FreshSave:
             self._log(f"fresh save: {who}'s first save: {type(exc).__name__}: {exc}")
         finally:
             if not took:
-                claim.unlink(missing_ok=True)
+                lockfile.remove(claim)
             self.busy = False
         return took
 

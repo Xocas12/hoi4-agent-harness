@@ -48,6 +48,8 @@ from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+from . import lockfile
+
 #: The most LLM countries one game takes: each is a responder process and up to six model
 #: sessions (chat, plan, speak, quick, decide, and a goal review / fact guard of their own when
 #: their role has a model of its own), and the background turns share ``ModelSlots``.
@@ -59,13 +61,13 @@ _TAG = re.compile(r"^[A-Z][A-Z0-9]{2}$")
 GATED_ROLES = frozenset({"plan", "goal_review", "speak", "decide", "preanswer", "planner"})
 SLOTS_ENV = "HOI4_MODEL_SLOTS"
 SLOT_FOLDER = "model-slots"
-#: A slot is held this long at most: a turn that never returned (a killed process) frees it.
+#: A slot is held this long at most: a turn that never returns gives it back.
 SLOT_STALE_S = 1200.0
 #: How long a turn waits for a slot before it runs anyway (and says so): a stuck slot must not
 #: stop a country for good.
 SLOT_WAIT_S = 600.0
-#: a slot file younger than this is never taken over: its holder may be between open and write
-SLOT_FRESH_S = 5.0
+#: Seconds between two looks of a waiting turn.
+SLOT_POLL_S = 0.25
 
 #: Command posts per second, per country and for the whole session (every country together).
 PER_COUNTRY_PER_S = 4
@@ -156,95 +158,86 @@ class ModelSlots:
     """A session-wide count of background model turns, shared by the responder processes.
 
     ``folder``: the session's ``model-slots`` folder; ``slots``: how many turns may run at once.
-    ``hold(role)`` is a context manager: a gated role takes a free slot (``slot-<i>.lock``, made
-    with O_EXCL and naming its pid), waiting up to ``wait_s``; any other role runs at once. A slot
-    whose process is gone, or older than ``stale_s``, is taken over."""
+    ``hold(role)`` is a context manager: a gated role takes a free slot, waiting up to ``wait_s``;
+    any other role runs at once.
+
+    A slot is a lock the operating system holds on ``slot-<i>.lock`` (lockfile.py), a file that is
+    never deleted: it is free the moment its turn ends or its process dies, whoever looks at the
+    file. Slots used to be files that came and went, deleted once: Windows refuses that while a
+    waiting turn reads the file, and the slot then stood taken for 20 minutes (#1575). A turn
+    still going after ``stale_s`` gives its slot back by itself.
+
+    ``mark(kind, **fields)``, when set (the responder's), gets a ``slot_wait`` row for every gated
+    turn: the run report adds them up per country (speed5)."""
 
     def __init__(self, folder: Path, slots: int, *, wait_s: float = SLOT_WAIT_S,
-                 stale_s: float = SLOT_STALE_S, log=None, alive=_pid_alive,
-                 clock=time.time, sleep=time.sleep):
+                 stale_s: float = SLOT_STALE_S, log=None, mark=None,
+                 clock=time.monotonic, sleep=time.sleep):
         self.folder = Path(folder)
         self.slots = max(1, int(slots))
         self.wait_s, self.stale_s = wait_s, stale_s
         self._log = log or (lambda message: None)
-        self._alive, self._clock, self._sleep = alive, clock, sleep
-        self._mine = threading.local()
+        self.mark = mark
+        self._clock, self._sleep = clock, sleep
         #: (role, seconds waited) of every gated turn: the overhead measure reads it.
         self.waits: list[tuple[str, float]] = []
 
-    def _stale(self, path: Path) -> str | None:
-        """The stamp of a slot that may be taken over, else None. A file younger than
-        ``SLOT_FRESH_S`` is never stale: its holder may not have written its stamp yet."""
-        try:
-            age = self._clock() - path.stat().st_mtime
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        if age < SLOT_FRESH_S:
-            return None
-        try:
-            pid = int(text.split()[0])
-        except (ValueError, IndexError):
-            return text  # empty or garbled, and not new: its writer died between open and write
-        return text if age > self.stale_s or not self._alive(pid) else None
+    def _path(self, i: int) -> Path:
+        return self.folder / f"slot-{i}.lock"
 
-    def _take_over(self, path: Path, stamp: str) -> None:
-        """Remove a stale slot, only if it still carries the stamp judged stale."""
-        try:
-            if path.read_text(encoding="utf-8") == stamp:
-                path.unlink()
-        except OSError:
-            pass
-
-    def _try(self) -> Path | None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        stamp = f"{os.getpid()} {os.urandom(6).hex()}"
+    def _try(self) -> tuple[Path, lockfile.Held] | None:
         for i in range(self.slots):
-            path = self.folder / f"slot-{i}.lock"
-            for _ in range(2):
-                try:
-                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                except (FileExistsError, PermissionError):
-                    old = self._stale(path)
-                    if old is not None:
-                        self._take_over(path, old)
-                        continue
-                    break
-                try:
-                    os.write(fd, stamp.encode())
-                finally:
-                    os.close(fd)
-                self._mine.stamp = stamp
-                return path
+            held = lockfile.acquire(self._path(i), 0.0)
+            if held is not None:
+                return self._path(i), held
         return None
 
     def busy(self) -> int:
         """Slots held now (by any process)."""
-        return sum(1 for i in range(self.slots) if (self.folder / f"slot-{i}.lock").exists())
+        return sum(lockfile.held(self._path(i)) for i in range(self.slots))
 
     @contextlib.contextmanager
     def hold(self, role: str) -> Iterator[Path | None]:
         if role not in GATED_ROLES:
             yield None
             return
-        start = self._clock()
-        path = self._try()
-        while path is None and self._clock() - start < self.wait_s:
-            self._sleep(0.25)
-            path = self._try()
+        start, got, why = self._clock(), None, ""
+        try:
+            got = self._try()
+            while got is None and self._clock() - start < self.wait_s:
+                self._sleep(SLOT_POLL_S)
+                got = self._try()
+        except OSError as exc:                  # a folder that keeps no locks: nothing to wait for
+            why = f"{type(exc).__name__}: {exc}"
         waited = self._clock() - start
         self.waits.append((role, waited))
-        if path is None:
-            self._log(f"model slots: all {self.slots} busy for {waited:.0f} s; the {role} turn runs anyway")
-        elif waited >= 1.0:
+        if self.mark is not None:
+            self.mark("slot_wait", role=role, seconds=round(waited, 1), got=got is not None)
+        if got is None:
+            self._log(f"model slots: {why or f'all {self.slots} busy for {waited:.0f} s'}; "
+                      f"the {role} turn runs anyway")
+            yield None
+            return
+        if waited >= 1.0:
             self._log(f"model slots: the {role} turn waited {waited:.0f} s for a slot")
-        stamp = getattr(self._mine, "stamp", None)
+        path, held = got
+        once = threading.Lock()
+
+        def let_go(late: bool = False) -> None:
+            with once:                          # the turn's end and the timer, never both at once
+                held.release()
+            if late:
+                self._log(f"model slots: the {role} turn still runs after {self.stale_s:.0f} s; "
+                          "its slot is free for others")
+
+        timer = threading.Timer(self.stale_s, let_go, args=(True,))
+        timer.daemon = True
+        timer.start()
         try:
             yield path
         finally:
-            if path is not None and stamp is not None:
-                # only our own slot: one taken over after SLOT_STALE_S is another turn's now
-                self._take_over(path, stamp)
+            timer.cancel()
+            let_go()
 
 
 def session_slots(run_dir: Path, countries: int, log=None, environ=None) -> ModelSlots:

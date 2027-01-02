@@ -53,7 +53,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import cmdchannel
+from . import cmdchannel, lockfile
 
 HARNESS, PLAYER = "harness", "player"
 OWNERS = (HARNESS, PLAYER)
@@ -499,11 +499,31 @@ class _DirLock(cmdchannel.FileLock):
             raise ClockRefused(f"the clock-hold lock: {exc}") from None
 
 
+#: 10 ms apart: a reader has such a file open for well under that.
+REPLACE_TRIES = 20
+
+
 def _write_whole(path: Path, row: dict) -> None:
-    """Write a small JSON file so that a reader never sees half of it."""
+    """Write a small JSON file so that a reader never sees half of it. On Windows the move is
+    refused while another process reads the file (#1567, U1573A): tried again for a moment."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(row), encoding="utf-8")
-    os.replace(tmp, path)
+    for tries_left in range(REPLACE_TRIES - 1, -1, -1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not tries_left:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.01)
+
+
+def _remove(path: Path) -> None:
+    """Delete a hold's file or the shared record. One a reader keeps open past the wait is emptied
+    instead, which counts as no hold and no record: a hold that ended never stands on (#1575)."""
+    if not lockfile.remove(path, 0.5):
+        path.write_text("{}", encoding="utf-8")
 
 
 def live_holds(folder: Path, *, skip: Path | None = None, now: Callable[[], float] = time.time,
@@ -521,7 +541,7 @@ def live_holds(folder: Path, *, skip: Path | None = None, now: Callable[[], floa
         except (OSError, ValueError, TypeError):
             continue
         if overdue or dead:
-            path.unlink(missing_ok=True)
+            lockfile.remove(path, 0.0)
             continue
         out.append(row)
     return out
@@ -676,7 +696,7 @@ class ClockHold:
         if shared:
             _write_whole(path, shared)
         else:
-            path.unlink(missing_ok=True)
+            _remove(path)
 
     def _pending(self, seq: int | None) -> dict:
         return {"pending": seq, "pid": os.getpid(), "chan": id(self.clock.channel()),
@@ -781,7 +801,7 @@ class ClockHold:
                         elif not state.paused and state.speed != 1:
                             self.clock.set_speed(1)
             except ClockRefused as exc:
-                self._file().unlink(missing_ok=True)
+                _remove(self._file())
                 if provisional:
                     # The post under way: with its ack late, the record waits for it; a post
                     # that never went out leaves what was there before.
@@ -854,10 +874,10 @@ class ClockHold:
                 self._timer = None
             try:
                 with self._locked():
-                    self._file().unlink(missing_ok=True)
+                    _remove(self._file())
                     self._release()
             except ClockRefused as exc:
-                self._file().unlink(missing_ok=True)
+                _remove(self._file())
                 self._log(f"clock hold {self.name}: could not release the clock ({exc})")
                 return
             self._mark("clock_hold", step="end")
@@ -874,11 +894,11 @@ class ClockHold:
                 self._timer = None
             try:
                 with self._locked():
-                    self._file().unlink(missing_ok=True)
+                    _remove(self._file())
                     if clear and "pending" not in self._shared():
                         self._save_shared({})
             except ClockRefused as exc:
-                self._file().unlink(missing_ok=True)
+                _remove(self._file())
                 self._log(f"clock hold {self.name}: let go, its record left ({exc})")
             self._mark("clock_hold", step="abandon")
 
@@ -1109,7 +1129,7 @@ class ClockPeek(ClockHold):
                     self._owed, self._tries = True, 0
                     self._hand_back()
                 else:
-                    self._file().unlink(missing_ok=True)
+                    _remove(self._file())
                 return False
             self._open, self._opened_at = 1, self._mono()
             self.session += 1
@@ -1182,7 +1202,7 @@ class ClockPeek(ClockHold):
                     if applying and shared.get("ours") and shared.get("slowed") and self.speed != 1:
                         self.clock.set_speed(1)        # a hold is delivering its orders: its speed
                     self._release()                    # nobody left: the game as it was found
-                self._file().unlink(missing_ok=True)
+                _remove(self._file())
         except ClockRefused as exc:
             self._tries += 1
             if self._tries < PEEK_RETRIES:
@@ -1192,7 +1212,7 @@ class ClockPeek(ClockHold):
                 self._log(f"clock peek {self.name}: could not hand the clock back ({exc}); given up, "
                           "the holds and the sweep have it from here")
                 self._owed = False
-                self._file().unlink(missing_ok=True)
+                _remove(self._file())
             return False
         self._owed = False
         return True

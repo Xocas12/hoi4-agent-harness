@@ -76,6 +76,23 @@ def acquire(path: Path, wait_s: float, *, poll: Callable[[float], float] | None 
         delay = poll(delay) if poll is not None else min(delay * 2, 0.05)
 
 
+def remove(path: Path, wait_s: float = 2.0) -> bool:
+    """Delete a file other processes read (a mark, a lock file that comes and goes); True when it
+    is gone. Windows refuses while one of them has it open, so it is tried again for ``wait_s``:
+    deleted once with the error dropped, such a file stood for 20 minutes (#1575)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            Path(path).unlink()
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+
+
 def held(path: Path) -> bool:
     """Whether some handle holds the lock on ``path`` now, this process's own included."""
     if not Path(path).exists():
