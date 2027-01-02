@@ -117,6 +117,10 @@ INSTEAD: dict[tuple[str, str], str] = {
 CYCLE_HOURS = {"wing": 4 * 24, "task_force": 5 * 24}
 #: Undos after which a standing order is dropped and the LLM told it does not hold.
 MAX_UNDONE = 3
+#: #1568: the naval mission index of a fleet in reserve (air_navy.NAVAL_MISSIONS): the game keeps
+#: no mission area for it. U1459T: SOV's 571 and 564 were in reserve, their area orders were
+#: taken by the game and no save ever showed them, and each was told as undone by the AI
+RESERVE = 8
 
 #: Tags whose air and navy orders go through the command DLL in this process
 #: (cli._command_routes puts a tag here when it builds deskcmd.AirNavyRoute).
@@ -733,7 +737,7 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
     """The command for one ``wing_order`` (Refused when the air screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in WING_ACTIONS:
-        raise Refused(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
+        raise Fixed(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
     if action == "deploy":
         return plan_deploy(args, text, me, w, index)
     ids = _ids(args, "wings", "wing")
@@ -843,7 +847,7 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     """The command for one ``fleet_order`` (Refused when the navy screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in FLEET_ACTIONS:
-        raise Refused(f"action is one of {', '.join(FLEET_ACTIONS)}, not {action!r}")
+        raise Fixed(f"action is one of {', '.join(FLEET_ACTIONS)}, not {action!r}")
     ids = _ids(args, "task_forces", "task_force")
     tfs = []
     for i in ids:
@@ -923,9 +927,15 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
         return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
                     f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
+    warn = out_of_reach_warning(w, t, (rid,))
+    if t.mission == RESERVE:
+        # #1568: U1459T's SOV 571 and 564 were in reserve, and their areas never took
+        warn = "; ".join(x for x in (warn, f"task force {t.id} is in reserve, and a fleet in "
+                                     "reserve keeps no mission area: give it a mission that "
+                                     "uses one first, or the area will not take") if x)
     return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
                 f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
-                (t.id,), ("has_region", rid), warn=out_of_reach_warning(w, t, (rid,)))
+                (t.id,), ("has_region", rid), warn=warn)
 
 
 def out_of_reach_warning(w: World, t: TaskForce, regions: tuple[int, ...], keep: bool = False) -> str:
@@ -1100,10 +1110,11 @@ def seen_as(w: World, c: Claim) -> str:
     return f"{key} {getattr(t, key, None)}"
 
 
-#: U1459T: the three ends a claimed order can come to, counted apart so that none hides another:
-#: the country lost the base (the game's forced move, a person's too), a later order of the LLM
-#: replaced it, and the AI changed it back with no explanation (each also kept whole)
-ENDS = ("base_lost", "superseded", "undone_by_ai")
+#: U1459T: the ends a claimed order can come to, counted apart so that none hides another: the
+#: country lost the base (the game's forced move, a person's too), a later order of the LLM
+#: replaced it, the game never applied it for a reason the save shows (a fleet in reserve keeps
+#: no area), and the AI changed it back with no explanation (each also kept whole)
+ENDS = ("base_lost", "superseded", "not_taken", "undone_by_ai")
 
 
 def not_ordered(w: World, ids, book: Standing, parent: int | None = None) -> str:
@@ -1169,6 +1180,8 @@ class Standing:
             ids = plan.ids or tuple(plan.values.get("wing_id") or ())
             kind = plan.kind or "wing"
             for key in [k for k in self.claims if k[0] == kind and k[1] in ids]:
+                if key[2] not in ("held", "split"):
+                    self.ends["superseded"] += 1    # #1568: the LLM let the unit go
                 del self.claims[key]
             self.splits = [p for p in self.splits if p["parent"] not in ids]
             return ""
@@ -1198,6 +1211,9 @@ class Standing:
             return self._rebased(plan)
         if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
             return ""                       # a rebase is a transfer under way, not a standing state
+        said = ""
+        if plan.command == "CNavalMissionSetRegionsCommand":
+            said = self._fleet_area(plan)
         for ident in plan.ids:
             values = dict(plan.values)
             if plan.kind == "wing" and isinstance(values.get("wing_id"), list):
@@ -1213,7 +1229,26 @@ class Standing:
                                      plan.what, hour, undone=old.undone if old and
                                      old.check == plan.check else 0, after=mark,
                                      base=x.base if x is not None else None)
-        return ""
+        return said
+
+    def _fleet_area(self, plan: Plan) -> str:
+        """#1568: an area set is the whole fleet's (the region commands name the fleet): it ends
+        the area orders of the fleet's other task forces. U1459T: FRA ordered fleet 6752's area
+        to region 29 by task force 6753 and to region 68 by task force 6759, and the standing
+        pass gave each again in turn, undoing the other, until both were dropped. Called with the
+        lock held."""
+        fleet = plan.values.get("tf_id")
+        ended = []
+        for key, c in list(self.claims.items()):
+            if c.kind == "task_force" and c.check[0] == "has_region" and c.id not in plan.ids \
+                    and c.values.get("tf_id") == fleet and c.check != plan.check:
+                del self.claims[key]
+                self.ends["superseded"] += 1
+                ended.append(f"{c.what}")
+        if not ended:
+            return ""
+        return ("an area is the whole fleet's, so this replaces the fleet's other area order: "
+                + "; ".join(ended))
 
     def _rebased(self, plan: Plan) -> str:
         """A rebase the LLM ordered: the wings' mission and region orders end (superseded), and
@@ -1422,6 +1457,19 @@ class Standing:
                         f"it to base {x.base}; the move cleared what you ordered ({c.what}), "
                         "and that order ends. Give it again from the new base if you still "
                         "want it")
+                    continue
+                t = w.task_forces.get(c.id) if c.kind == "task_force" else None
+                if c.held is None and t is not None and c.check[0] == "has_region" \
+                        and t.mission == RESERVE and c.posted_hour is not None \
+                        and w.hour is not None and w.hour - c.posted_hour >= 24:
+                    # never shown: the game keeps no area for a fleet in reserve
+                    del self.claims[key]
+                    self.ends["not_taken"] += 1
+                    self.notes.append(
+                        f"not taken: {c.what}: the game took the command, but task force {c.id} "
+                        "is in reserve and a fleet in reserve keeps no mission area, so no save "
+                        "shows it; the order ends. Give the fleet a mission that uses an area "
+                        "(patrol, strike force, convoy raiding, convoy escort) and then its area")
                     continue
                 if c.held is None and c.posted_hour is not None and w.hour is not None \
                         and w.hour - c.posted_hour < 24:

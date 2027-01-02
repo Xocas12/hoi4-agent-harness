@@ -47,7 +47,7 @@ def test_1568_a_base_the_save_proves_lost_ends_the_order_as_base_lost():
     assert 4 not in later.usable_bases and later.wings[28].base == 9
     assert book.review(later) == []                       # not posted again, not an undo
     assert ("wing", 28, "region") not in book.claims
-    assert book.ends == {"base_lost": 1, "superseded": 0, "undone_by_ai": 0}
+    assert book.ends == {"base_lost": 1, "superseded": 0, "not_taken": 0, "undone_by_ai": 0}
     assert book.unexplained == []
     notes = book.take_notes()
     assert any(n.startswith("base lost: wing 28's air base 4 is no longer yours") and
@@ -61,7 +61,7 @@ def test_1568_a_move_off_a_base_still_usable_stays_an_undo_by_the_ai():
     assert 4 in later.usable_bases
     due = book.review(later)
     assert [c.id for c in due] == [28]
-    assert book.ends == {"base_lost": 0, "superseded": 0, "undone_by_ai": 1}
+    assert book.ends == {"base_lost": 0, "superseded": 0, "not_taken": 0, "undone_by_ai": 1}
     assert book.unexplained[0]["id"] == 28 and book.unexplained[0]["field"] == "region"
     assert book.unexplained[0]["save"] == "region none at base 9"
     assert due[0].now == "region none at base 9"
@@ -111,8 +111,8 @@ def test_1568_an_undo_with_no_explanation_is_logged_whole_and_counted(monkeypatc
     assert any("undone by the AI with no explanation: wing 28 mission: ordered wing(s) [28] on "
                "interception; the save" in line and "shows mission air superiority" in line
                for line in logged), logged
-    assert any("standing order ends: base lost 0, superseded 0, undone by the AI with no "
-               "explanation 1" in line for line in logged), logged
+    assert any("standing order ends: base lost 0, superseded 0, not taken 0, undone by the AI "
+               "with no explanation 1" in line for line in logged), logged
 
 
 def test_1568_the_command_journal_says_what_each_post_carried(tmp_path):
@@ -161,3 +161,61 @@ def test_1568_an_order_refused_for_its_own_words_asks_for_no_new_save(monkeypatc
     assert not got.ok and "mission is one of" in got.text, got.text
     assert "a save asked for just now" not in got.text
     assert len(reads) == 1, reads
+
+
+def _area(tf: int, region: int, fleet: int = 7157) -> anc.Plan:
+    return anc.Plan("CNavalMissionSetRegionsCommand", {"tf_id": fleet, "region": [region]},
+                    f"fleet {fleet}'s area (task force {tf}) set to region {region}", "task_force",
+                    (tf,), ("has_region", region))
+
+
+def test_1568_an_area_is_the_fleets_so_a_second_task_forces_area_replaces_the_first():
+    """U1459T: FRA's 6753 (region 29) and 6759 (region 68), one fleet: the standing pass gave
+    each again in turn, undoing the other, until both were dropped."""
+    book = anc.Standing()
+    w = anc.world(save(), "GER")
+    assert book.claim(_area(7156, 29), w.hour, w) == ""
+    said = book.claim(_area(7200, 68), w.hour, w)
+    assert "an area is the whole fleet's" in said and "task force 7156) set to region 29" in said
+    assert ("task_force", 7156, "has_region") not in book.claims
+    assert book.claims["task_force", 7200, "has_region"].check == ("has_region", 68)
+    assert book.ends["superseded"] == 1
+    book.claim(_area(7300, 5, fleet=9999), w.hour, w)         # another fleet: untouched
+    assert ("task_force", 7200, "has_region") in book.claims
+
+
+def test_1568_an_area_for_a_fleet_in_reserve_ends_as_not_taken_not_as_an_undo():
+    """U1459T: SOV's 571 and 564 were in reserve; no save ever showed their area."""
+    w = anc.world(save(tf_mission=8), "GER")
+    book = anc.Standing()
+    book.claim(_area(7156, 30), w.hour, w)
+    later = anc.world(save(date="1941.6.8.12", tf_mission=8), "GER")
+    assert book.review(later) == []
+    assert book.ends["not_taken"] == 1 and book.ends["undone_by_ai"] == 0
+    assert any(n.startswith("not taken: fleet 7157's area (task force 7156) set to region 30")
+               and "in reserve" in n for n in book.take_notes())
+
+
+def test_1568_an_area_never_shown_on_a_fleet_not_in_reserve_is_still_an_undo():
+    w = anc.world(save(tf_mission=1), "GER")
+    book = anc.Standing()
+    book.claim(_area(7156, 30), w.hour, w)
+    later = anc.world(save(date="1941.6.8.12", tf_mission=1), "GER")
+    assert [c.id for c in book.review(later)] == [7156]
+    assert book.ends["not_taken"] == 0 and book.ends["undone_by_ai"] == 1
+
+
+def test_1568_an_area_order_for_a_fleet_in_reserve_warns_before_it_is_posted():
+    plan = anc.plan_fleet({"action": "set_regions", "task_force": 7156, "region": 30},
+                          anc.world(save(tf_mission=8), "GER"))
+    assert "is in reserve, and a fleet in reserve keeps no mission area" in plan.warn
+
+
+def test_1568_the_llms_release_of_a_wing_ends_its_orders_as_superseded():
+    """U1459T: ENG released wings 24 and 30 (rule release_bombers); their orders ended there."""
+    book = _book(AIR_SUP, REGION)
+    release = anc.plan_wing({"action": "release", "wing": 28}, anc.world(save(), "GER"))
+    assert release.release
+    book.claim(release, None, anc.world(save(), "GER"))
+    assert not any(k[1] == 28 for k in book.claims)
+    assert book.ends["superseded"] == 2

@@ -2470,7 +2470,8 @@ class AirNavyRoute(_Filter, _Route):
                 self.news.append(line)
             with self.book.lock:
                 told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                        if n.startswith(("your order does not hold", "your deploy", "base lost"))]
+                        if n.startswith(("your order does not hold", "your deploy", "base lost",
+                                         "not taken"))]
                 ends = dict(self.book.ends)
                 fresh = self.book.unexplained[self._unexplained_told:]
                 self._unexplained_told = len(self.book.unexplained)
@@ -2483,8 +2484,9 @@ class AirNavyRoute(_Filter, _Route):
             if ends != self._ends_said:
                 self._ends_said = ends
                 self._log(f"airnavy {self.tag}: standing order ends: base lost "
-                          f"{ends['base_lost']}, superseded {ends['superseded']}, undone by the "
-                          f"AI with no explanation {ends['undone_by_ai']}")
+                          f"{ends['base_lost']}, superseded {ends['superseded']}, not taken "
+                          f"{ends['not_taken']}, undone by the AI with no explanation "
+                          f"{ends['undone_by_ai']}")
             # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
             # news has it, the LLM is told as well
             self.news += told
