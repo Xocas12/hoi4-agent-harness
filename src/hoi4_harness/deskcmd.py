@@ -205,6 +205,9 @@ class _Filter:
     def held_units(self) -> list[tuple[str, int]]:
         return []
 
+    def expected_text(self) -> str:
+        return ""
+
     def _filter_post(self, channel, recipe):
         ack = channel.post_wait(recipe, self.ack_s)
         if ack is None or isinstance(ack, cmdchannel.Pending):
@@ -252,7 +255,13 @@ class _Filter:
 
     def keep_filter(self) -> str:
         """Send the held list to the DLL when it changed, or every FILTER_RENEW_S to renew the
-        lease; the classes first, once per DLL. What happened, '' when nothing was due."""
+        lease; the classes first, once per DLL. What happened, '' when nothing was due. One
+        call at a time: the responder's side thread and an order's own (#1519) share the
+        list's generation number."""
+        with self.__dict__.setdefault("_filter_lock", threading.Lock()):
+            return self._keep_filter()
+
+    def _keep_filter(self) -> str:
         requests = REQUEST_HOLDS.get(self.tag)
         if not self._units_held and requests is None:
             return ""
@@ -314,6 +323,7 @@ class _Filter:
         away = getattr(self, "away", "")
         return "; ".join(x for x in (
             f"the game's AI may not order: {held}" if units or not asked else "",
+            self.expected_text(),
             f"the LLM is offline ({away}): its fleets and wings are the game's AI's until it is "
             "back" if away and self._units_held else "",
             f"{over} more than the DLL's {cmdchannel.AF_MAX} are not held: the last of that list "
@@ -1920,6 +1930,7 @@ class AirNavyRoute(_Filter, _Route):
         followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
         if followed:
             self.book.claim(plan, world.hour, world)
+            self._hold_next(plan, world)
         after = self._after(channel, plan) if followed else "the next save is not read for this one"
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
@@ -1955,11 +1966,15 @@ class AirNavyRoute(_Filter, _Route):
                 return (f"the save after it could not be read ({exc}); the new wing is held from "
                         "the game's AI once a save shows it")
             held = self.book.follow_deploys(world)
+            late = self._hold_now(held)
             notes = "; ".join(self.book.take_notes())
             if held:
-                return (f"the next save shows it as wing {', '.join(map(str, held))}, held from "
-                        "the game's AI while its filter is on: the AI gives it no mission, so "
-                        "give it its mission and region yourself" + (f"; {notes}" if notes else ""))
+                busy = anc.not_ordered(world, held, self.book)
+                return (f"the next save shows it as wing {', '.join(map(str, held))}, " + (
+                    late or "held from the game's AI while its filter is on")
+                        + (f"; {busy}" if busy else ": the AI gives it no mission, so give it its "
+                           "mission and region yourself" if not late else "")
+                        + (f"; {notes}" if notes else ""))
             return notes or ("the next save does not show the new wing yet (it is held once a "
                              "save shows it)")
         if plan.check is None or not plan.ids:
@@ -1971,10 +1986,13 @@ class AirNavyRoute(_Filter, _Route):
             return f"the save after it could not be read ({exc})"
         if plan.check[0] == "split":
             held = self.book.follow_splits(world)
+            late = self._hold_now(held)
             notes = self.book.take_notes()
             if held:
-                return (f"the next save shows wing(s) {', '.join(map(str, held))} split off; "
-                        "both wings are held from the game's AI while its filter is on")
+                busy = anc.not_ordered(world, held, self.book, plan.ids[0])
+                return (f"the next save shows wing(s) {', '.join(map(str, held))} split off; " + (
+                    late or "both wings are held from the game's AI while its filter is on")
+                        + (f"; {busy}" if busy else ""))
             return "; ".join(notes) or ("the next save does not show the new wing yet (it is "
                                         "held once a save shows it)")
         if plan.check[0] == "held":
@@ -2057,7 +2075,63 @@ class AirNavyRoute(_Filter, _Route):
         # a fleet's handle has the task force's type (the navy screen's commands, #1058)
         return [cmdchannel.af_own(self._index(self.tag)) if kind == "deploy"
                 else (WING_TYPE if kind == "wing" else TF_TYPE) | ident << 32
-                for kind, ident in self.held_units()]
+                for kind, ident in self.held_units()] + [
+                    WING_TYPE | ident << 32 for ident in self._expected_ids()]
+
+    #: #1519: between a deploy or a split and the save that shows the new wing, the list also has
+    #: the next EXPECT ids above the highest wing id of any country in the save the order was
+    #: planned from: wing ids only grow, by one a wing (airnavy_cmd.World.top_wing), so the new
+    #: wing is one of them. They are entries of the list, never claims: once a save shows the
+    #: wing it alone is held, and after EXPECT_S without one they are dropped. The DLL reads a
+    #: wing's id, not its country: another country's wing made in those seconds gets no orders
+    #: of the game's AI until then.
+    EXPECT, EXPECT_S = 8, 120.0
+    #: (highest wing id before the order, when its ids are dropped), one per order that waits
+    _expected: tuple[tuple[int, float], ...] = ()
+
+    def _expected_ids(self) -> list[int]:
+        if self.away or "air" not in self.filtered or not (self.book.deploys or self.book.splits):
+            return []
+        now = self._clock()
+        return sorted({top + n for top, until in self._expected if now < until
+                       for n in range(1, self.EXPECT + 1)})
+
+    def expected_text(self) -> str:
+        ids = self._expected_ids()
+        return (f"nor the wing just deployed or split off, by its likely number ({ids[0]} to "
+                f"{ids[-1]}) until a save shows it" if ids else "")
+
+    def _hold_next(self, plan, world) -> None:
+        """#1519: a deploy or a split was just posted: hold the wing it makes by its likely id,
+        and a split's parent, before any save is asked for."""
+        if "air" not in self.filtered or not plan.check or plan.check[0] not in ("deploy", "split"):
+            return
+        now = self._clock()
+        top = max(world.top_wing, max(world.wings, default=0))
+        self._expected = tuple(e for e in self._expected if now < e[1]) + (
+            ((top, now + self.EXPECT_S),) if top else ())
+        self._hold_now()
+
+    def _hold_now(self, wings=()) -> str:
+        """#1519: send the held list now, in the order's own call, not at the responder's next
+        pass over its leases. '' when ``wings`` are in the list the DLL has, else what to say."""
+        from .airnavy_cmd import WING_TYPE
+
+        if not self._units_held:
+            return ""
+        if not (self.book.deploys or self.book.splits):
+            self._expected = ()                 # every new wing is known
+        try:
+            said = self.keep_filter()
+        except Exception as exc:  # noqa: BLE001 - the order is posted; the next pass sends the list
+            said = f"AI filter not sent: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"airnavy {self.tag}: {said}")
+        if "air" not in self.filtered or all(WING_TYPE | i << 32 in (self._filter_sent or ())
+                                             for i in wings):
+            return ""
+        return ("not held from the game's AI yet (the list did not reach the game; it is sent "
+                "again within seconds)")
 
     def keep(self) -> list[str]:
         """The standing orders' pass (the responder's tick): at most every ``keep_every_s``
@@ -2079,7 +2153,10 @@ class AirNavyRoute(_Filter, _Route):
             back, self._back = self._back, False
             with self.book.lock:
                 noted = len(self.book.notes)
-            for claim in self.book.review(world, forgive=back):
+            due = self.book.review(world, forgive=back)
+            if "air" in self.filtered and self._expected:
+                self._hold_now()                # #1519: a wing this save was the first to show
+            for claim in due:
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
