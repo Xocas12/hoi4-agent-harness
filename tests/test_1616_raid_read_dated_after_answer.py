@@ -6,14 +6,14 @@ macOS CI: a raid that ended on 07-14 was told as ended on 07-13)."""
 from test_1502_w1b_sweep_thread import DAYS, _until, spr  # noqa: F401 - the fixture
 
 
-def _turn_during_answer(spr, to):
+def _turn_during_answer(seat, to):
     """The fake game's day turns to ``to`` while the DLL is making its answer."""
-    real = spr.chan.post_wait
+    real = seat.chan.post_wait
 
     def post_wait(recipe, s):
-        spr.game.day = to
+        seat.game.day = to
         return real(recipe, s)
-    spr.chan.post_wait = post_wait
+    seat.chan.post_wait = post_wait
 
 
 def test_1616_an_end_found_after_the_day_turned_is_dated_the_new_day(spr):  # noqa: F811
