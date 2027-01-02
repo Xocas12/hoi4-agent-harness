@@ -619,8 +619,9 @@ measure; nothing here was timed beside a game.
   harness asks for stops the game while it is written, about 8 s: 68 of them in the 30
   minutes of the war run's repeat, 36 of those for the two reads around each wing or fleet
   order. Now a save that nothing waits for urgently (an order's read-back, the standing
-  orders' check) is asked for no sooner than `HOI4_SAVE_EVERY_S` (60 s; 0 turns sharing and
-  spacing off) after the last save, whoever asked for that one and also when the game wrote
+  orders' check) is asked for no sooner than `HOI4_SAVE_EVERY_S` (60 s then, 41 s since
+  #1572; 0 turns sharing and spacing off) after the last save, whoever asked for that one
+  and also when the game wrote
   it by itself, and never while a hold has the game paused; it waits without a lock, and one
   save serves every country that waits. An order does not wait: it is placed by the newest
   save when that one was asked for after the route's last order that changes what a later
@@ -657,6 +658,32 @@ measure; nothing here was timed beside a game.
   18 to 23 s before and 12 to 14 s after. Every alert of every build is the one the code
   gave before, also across a skipped save and a load of an earlier one.
   `HOI4_DETECTOR_READINGS=0` turns the keeping off.
+* One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,
+  `world_public.py`). In the war run of 01-02 (nobody playing, 636 game days an hour) each
+  country built its sections from about one save in four, 17 game days old at the median: a
+  save was only ever asked for by an order, the countries read it in turn, and the watch
+  looked for it every 20 s. Now, where nobody plays, a save is asked for `HOI4_SAVE_EVERY_S`
+  (41 s) after the last one was written, by whichever responder finds it due
+  (`save_guard.steady`; `HOI4_SAVE_BEAT=0` for none), and any save an order asks for starts
+  that gap again. A read of production, requests, intelligence or diplomacy takes the newest
+  save when it was asked for after the country's last post that could change what the read
+  shows and is at most `HOI4_SAVE_RECENT_DAYS` game days (2.5) and `HOI4_SAVE_RECENT_S`
+  seconds (45) old. Once 7 saves were asked for in five minutes or 42 in thirty, a save that
+  can wait comes 120 s after the last; one an order needs is never held. The watch looks for
+  a new save every second and reads it once its stamp has stood and the file ends whole. On
+  a PC with 16 logical processors and 8 GB of memory free the responders of such a game take
+  no save turn (four countries parsing one 88 MB save at the same moment were each done in
+  6.1 to 6.5 s, with 2.4 GB held among them; the last of four in turn after 16.5 s);
+  elsewhere they take turns, given on after the two parses. With a person playing none of
+  this applies: no steady save, a save of its own for each read, turns for the whole pass.
+  Two rules hold everywhere. No job waits for a lock with the heavy turn in its hand
+  (`heavy.locked`): the save pass and the catch-up read did, each for what the other held,
+  and a build stood 41 s in line behind them. And while a look is answered no job is given
+  the heavy turn and one that pauses stands still (`heavy.urgent`, 3 s a look at the most);
+  a tool call over 2 s says in the log where its seconds went. Replaying the run's 354
+  requests under these rules gives 52 saves per 30 minutes where the run had 59.5, and 46
+  without its 26 wing-order repeats: the rest are the order routes' own saves, and nothing
+  of this has run beside a game yet.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked

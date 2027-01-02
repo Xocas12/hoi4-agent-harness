@@ -28,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import cmdchannel, spy_ops, spy_plan
-from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, _Route
+from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, _Route, save_for
 from .prodcmd import NotNow
 
 ORDERS = ("run_agency", "hire_operative", "dismiss_operative", "set_operative_mission",
@@ -217,7 +217,7 @@ class SpyRoute(_Route):
         if not fresh and self._last is not None and self._clock() - self._last[0] < REUSE_S:
             return self._last[1:]
         self._last = None
-        text = self._save(channel)
+        text = save_for(self, channel, fresh=fresh)     # #1572: a read-back is a save of now
         now = self._clock()
         self._last = (now, spy_plan.world(text, self.tag), spy_ops.board(text, self.tag))
         return self._last[1:]
@@ -265,8 +265,11 @@ class SpyRoute(_Route):
         """Post one command, or :class:`_Stop` with why it did not go in."""
         recipe = self._recipe(command, values)
         self._last = None                       # whatever happens now, that save is old
+        from . import save_guard
+
         try:
-            ack = channel.post_wait(recipe, self.ack_s)
+            with save_guard.posting(self.kind):     # #1572: an intelligence post, for the reads
+                ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise _Stop(f"{what}: not sent: {exc}", guard=True) from exc
         if not ack:

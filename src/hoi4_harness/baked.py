@@ -3424,6 +3424,14 @@ class GameSight:
                 return
             from . import heavy
 
+            # #1572: not while the reader is at work (the save watch's own read, which takes
+            # the newest save itself): this thread would take the heavy turn only to wait.
+            # The next log pass looks again
+            lock = getattr(observer, "_refresh_lock", None)
+            if lock is not None:
+                if not lock.acquire(blocking=False):
+                    return
+                lock.release()
             beside, began = self._turn_holder(), time.monotonic()
             with heavy.turn(f"{getattr(observer, 'me', '') or 'the tree'}'s catch-up read"):
                 observer.refresh(state)         # #1553: a heavy job like the others

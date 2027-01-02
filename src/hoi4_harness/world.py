@@ -2610,7 +2610,13 @@ class WorldObserver:
     def refresh(self, state: GameState) -> World | None:
         if getattr(getattr(self, "_look", None), "on", False):
             return self.world                   # a look from the picture held (look, #949)
-        with self._refresh_lock:
+        from . import heavy
+
+        # #1572: never waited for with the process's heavy turn in hand. The reader at work
+        # hands its turn on while the save worker parses and wants it back after: the save
+        # watch's pass and the catch-up read each held what the other waited for, until the
+        # turn's 20 s bound let one of them go ahead (an own-country read of 54 to 124 s)
+        with heavy.locked(self._refresh_lock):
             return self._refresh(state)
 
     def _swap(self):

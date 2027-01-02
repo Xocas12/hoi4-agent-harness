@@ -62,6 +62,30 @@ HOLD_S = 120.0
 POLL_S = 0.25
 #: The holder's line is this many bytes, written in place: ``<pid> <TAG> <when>``, padded.
 LINE = 64
+#: #1572: with nobody playing and this many logical processors, the responders take no turns
+#: unless ``HOI4_SAVE_TURN_WAIT`` is set (cli._save_turn). One save for all of them every 41 s
+#: leaves no room for a line: four passes one after the other are longer than that, so each
+#: country built from one save in four and its sections were 17 game days behind. Measured on
+#: 16 processors (8 cores, a 88 MB save of late 1943): four countries parsing at the same moment
+#: are all done in 6.1 to 6.5 s, where the last of four in turn is done after 16.5 s; each
+#: parse costs half as much CPU again (24 to 26 s in all against 16), and the four children
+#: hold 2.4 GB together at their peak, a quarter of that each in turn. So it is done only where
+#: ``AT_ONCE_FREE_MB`` of memory are free when the responder starts, the game already loaded;
+#: where the system does not say how much is free, the turns stay.
+AT_ONCE_CPUS = 16
+AT_ONCE_FREE_MB = 8192
+
+
+def at_once(cpus: int | None = None, free_mb: int | None = None) -> bool:
+    """Whether this PC has the processors and the free memory for every responder to read a
+    new save at once (``free_mb``: what is free now, start_warmup.free_mb when not given)."""
+    if (cpus if cpus is not None else os.cpu_count() or 1) < AT_ONCE_CPUS:
+        return False
+    if free_mb is None:
+        from .start_warmup import free_mb as free_now
+
+        free_mb = free_now()
+    return free_mb is not None and free_mb >= AT_ONCE_FREE_MB
 
 
 def wait_s() -> float:

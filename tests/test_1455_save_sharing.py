@@ -110,7 +110,7 @@ def acting(process):
 def _made_up(monkeypatch, game):
     monkeypatch.delenv("HOI4_SAVE_EVERY_S", raising=False)
     monkeypatch.setitem(G._CONFIG, "person", False)
-    for key in ("log", "holds"):                # what a responder of another test configured
+    for key in ("log", "holds", "hour"):        # what a responder of another test configured
         monkeypatch.setitem(G._CONFIG, key, None)
     monkeypatch.setattr(G, "_WALL", game.wall, raising=False)
     monkeypatch.setattr(G, "_MONO", game.mono, raising=False)

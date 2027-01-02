@@ -1044,8 +1044,16 @@ class Responder:
                                        "--live-channel): the screens are as of the newest save",
                                 "hint": "look view=state id=<state> or view=country id=<TAG>"}
                     # the model's own look: under a clock hold the game runs for it (#545)
+                    from . import world_sight
+
+                    began = time.monotonic()
+                    world_sight.spent_asking(reset=True)
                     out = self.live_sight.look(ident, fallback=self._bounded_screen_lookup,
                                                facets=facets, peek=True)
+                    took = time.monotonic() - began
+                    if took >= tools.SLOW_TOOL_S:       # #1572: where a slow look's seconds went
+                        self._log(f"look now: {took:.2f} s for the live answer, "
+                                  f"{world_sight.spent_asking():.2f} s of them waiting for the game")
                     if not facets:
                         self._look_memo.take(out)      # whole rows only (#816)
                     self._mark_tool_look(ident, out)

@@ -1388,7 +1388,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     news.read()                                   # start from now: old lines are not news
     if sight is not None:
         news.events = sight.own.events
-        _save_turn(args, tag, sight, say)
+        _save_turn(args, tag, sight, say, at_once=person is None)
         sight.start()
     elif getattr(channel, "index", None) is not None:
         # No sight (no Documents folder): the event titles still come from the game files, so a
@@ -1437,10 +1437,15 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         # that can wait is not asked for while a country's hold has the game paused. Its own
         # name: ``link`` is the LiveLink the delivery reads its session from (#1564)
         cmd_link = _command_link(args, run_dir, user, say)
+        from .watch import log_hour
+
         save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None,
                              log=lambda line: say(f"responder {tag}: {line}"),
                              holds=cmd_link.pid_files[0].parent / "clock" if cmd_link is not None
-                             else None)
+                             else None,
+                             # #1572: a save's age is counted in game days as well
+                             hour=lambda: log_hour(Path(user) / "logs" / "game.log"))
+        _steady_save(responder, cmd_link, tag, person)
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
@@ -1486,17 +1491,51 @@ def _cache_stats() -> dict:
     return gencache.stats()
 
 
-def _save_turn(args, tag: str, sight, say) -> None:
+def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
     """#1173: one save pass at a time among the session's responders (save_turn.py). The
     turn's file sits in the session's folder, beside the pid file every responder of a play-ai
-    session is given; a responder started without one has nobody to take turns with."""
+    session is given; a responder started without one has nobody to take turns with.
+
+    #1572, ``at_once`` (nobody plays): on a PC with save_turn.AT_ONCE_CPUS logical processors
+    and save_turn.AT_ONCE_FREE_MB of memory free the responders take no turns: each reads a new
+    save when it sees it. ``HOI4_SAVE_TURN_WAIT`` set to anything decides instead; the turns
+    taken then are given back as soon as the two parses are done. With a person playing
+    nothing changes."""
     from . import save_turn
 
     pid_files = [Path(p) for p in getattr(args, "pid_files", None) or ()]
     watch = getattr(sight, "watch", None)
     if not pid_files or watch is None:
         return
+    if at_once and not (os.environ.get(save_turn.WAIT_ENV) or "").strip() and save_turn.at_once():
+        say(f"save turn {tag}: none taken: nobody plays and this PC has {os.cpu_count()} logical "
+            f"processors and over {save_turn.AT_ONCE_FREE_MB} MB of memory free, so every responder "
+            f"reads a new save when it sees it ({save_turn.WAIT_ENV}=60 brings the turns back)")
+        return
     watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
+    watch.give_early = bool(at_once)        # #1572, nobody plays: on after the parses
+
+
+def _steady_save(responder, link, tag: str, person: str | None) -> None:
+    """#1572: with nobody playing, this responder keeps the session's steady save going with
+    the others (save_guard.steady): one save for every country's sections, asked for by
+    whichever responder finds it due. Never with a person playing, nor without the command
+    DLL. ``responder.steady_save`` stops it: set when the responder ends (_run_responder),
+    so a responder that is closing asks for no more saves and the others carry on."""
+    from . import cmdchannel, save_guard
+
+    if person is not None or link is None:
+        return
+
+    def channel():
+        got = link.channel()
+        if got is None:
+            raise cmdchannel.NotReady("the command DLL is not in the game")
+        return got
+
+    responder.steady_save = save_guard.start_steady(
+        lambda: channel().post_wait(cmdchannel.recipe_for("CAutosave", flag=1), 10.0),
+        f"the steady save for every country's sections (asked for by {tag})")
 
 
 def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:
@@ -1526,6 +1565,9 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     except KeyboardInterrupt:
         return 0
     finally:
+        steady = getattr(responder, "steady_save", None)
+        if steady is not None:
+            steady.set()                          # #1572: the others keep the steady save going
         if desk is not None:
             desk.stop()
         responder.close()
