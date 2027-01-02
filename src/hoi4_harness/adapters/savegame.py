@@ -284,6 +284,7 @@ def forget() -> None:
         _SAVE_BYTES = _SAVE_TEXT = _SAVE_UTF8 = _CUT = None
     with _MEMO_LOCK:
         _TEXT_MEMO = None
+        _OLDER_MEMOS.clear()
 
 
 def adopt(key: tuple, data: bytes) -> bytes:
@@ -325,13 +326,86 @@ def unix_text(text: str) -> str:
 #: container was searched for 36 times, from its start each time.
 _TEXT_MEMO: tuple | None = None
 _MEMO_LOCK = threading.Lock()
+#: #1592: ``(text, table)`` of the texts asked about before the last one, newest last, at most
+#: ``_MEMO_TEXTS - 1`` of them. None are kept unless keep_several asked for it.
+_OLDER_MEMOS: list[tuple] = []
+_MEMO_TEXTS = 1
+#: What keep_several keeps: the memos of this many texts, and the brace indexes of this many
+#: (a save can have two texts, its CRLFs kept or not).
+SEVERAL_MEMOS = 4
+SEVERAL_INDEXES = 6
+#: With less than this left for the processes to ask for (start_warmup.free_commit_mb), one
+#: save's are kept again, for the rest of the session.
+SEVERAL_COMMIT_MB = 8192
+_several_log = None
+
+
+def keep_several(log=None) -> None:
+    """#1592: keep the memos and the brace indexes of the last few saves' texts, not of one.
+
+    With a save every 20 to 40 s the readers of one process are on two or three saves at a
+    time: the tree's pages on one, the watch's pass on the next, an order's read on the one
+    after. With room for one, each took the others' memos and index away, and every one of
+    them was made again or done without (a scan of the whole text). Costs memory, so it is
+    asked for only where nobody plays and the PC has room (cli._save_turn). What is kept is
+    bounded by the two numbers above, whatever is read, and it ends by itself when memory
+    runs short (_room_for_several). ``log``: where that is said."""
+    global _MEMO_TEXTS, _several_log
+    _MEMO_TEXTS, _several_log = SEVERAL_MEMOS, log
+    saveindex.keep_at_most(SEVERAL_INDEXES)
+
+
+def keep_one() -> None:
+    """One save's memos and indexes again, as without keep_several: the others go now."""
+    global _MEMO_TEXTS
+    with _MEMO_LOCK:
+        _MEMO_TEXTS = 1
+        _OLDER_MEMOS.clear()
+    saveindex.keep_at_most(2)
+
+
+def _room_for_several() -> bool:
+    """Looked at after each save pass: whether the PC still has the memory for several. When
+    it has not, one save's are kept from here on (no way back: it would come and go)."""
+    from ..start_warmup import free_commit_mb
+
+    free = free_commit_mb()
+    if free is None or free >= SEVERAL_COMMIT_MB:
+        return True
+    keep_one()
+    if _several_log is not None:
+        _several_log(f"saves: {free} MB of memory left to ask for, under {SEVERAL_COMMIT_MB}: the "
+                     "memos and indexes of one save are kept from now on, not of several")
+    return False
+
+
+def _older_to_front(text: str) -> None:
+    """Make ``text``'s memos, when they are among the older ones, the last text's."""
+    global _TEXT_MEMO
+    with _MEMO_LOCK:
+        for at, entry in enumerate(_OLDER_MEMOS):
+            if entry[0] is text:
+                del _OLDER_MEMOS[at]
+                _set_aside()
+                _TEXT_MEMO = entry
+                return
+
+
+def _set_aside() -> None:
+    """Under the lock: the last text's memos go among the older ones, where any are kept."""
+    if _TEXT_MEMO is not None and _MEMO_TEXTS > 1:
+        _OLDER_MEMOS.append(_TEXT_MEMO)
+        del _OLDER_MEMOS[:-(_MEMO_TEXTS - 1)]
 
 
 def text_memo(text: str, key, make):
-    """``make()`` for ``text``, computed once per text object (the last text only). The value is
-    shared: callers must not change it."""
+    """``make()`` for ``text``, computed once per text object (the last text only, or the last
+    few: keep_several). The value is shared: callers must not change it."""
     global _TEXT_MEMO
     held = _TEXT_MEMO
+    if _OLDER_MEMOS and (held is None or held[0] is not text):
+        _older_to_front(text)
+        held = _TEXT_MEMO
     if held is not None and held[0] is text:
         table = held[1]
         if key in table:
@@ -343,16 +417,24 @@ def text_memo(text: str, key, make):
         held = _TEXT_MEMO
         if held is not None and held[0] is text:
             held[1][key] = value
-        else:
-            table[key] = value
-            _TEXT_MEMO = (text, table)
+            return value
+        for entry in _OLDER_MEMOS:              # another text was asked about meanwhile
+            if entry[0] is text:
+                entry[1][key] = value
+                return value
+        table[key] = value
+        _set_aside()
+        _TEXT_MEMO = (text, table)
     return value
 
 
 def keep_memos_of(*texts: str) -> None:
     """Let go of the memos kept over a text that is none of ``texts``, and of that text with
-    them (hooks.settle_texts, #1418)."""
+    them (hooks.settle_texts, #1418). Not where the last few are kept (keep_several): readers
+    are still on them, and their number is the bound."""
     global _TEXT_MEMO
+    if _MEMO_TEXTS > 1 and _room_for_several():
+        return
     with _MEMO_LOCK:
         held = _TEXT_MEMO
         if held is not None and not any(held[0] is text for text in texts):
