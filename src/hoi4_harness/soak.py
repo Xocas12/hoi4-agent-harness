@@ -140,8 +140,9 @@ def play_ai_argv(plan: Plan, save_name: str, rig: BL.RigPaths, runs: Path, *, fi
     argv += ["--runs", str(Path(runs).resolve()), "--talk", "quiet", "--no-debrief"]
     if not getattr(plan, "strict", False):
         # named, not play-ai's default (commander,micro=ai): a soak runs as it always did; v1's
-        # proof (--strict) is of the defaults
-        argv += ["--control", BL.PINNED_CONTROL]
+        # proof (--strict) is of the defaults. The speed is --speed's: ``-- --pace auto`` after the
+        # soak's own arguments has the game slow down for its countries (#1567)
+        argv += ["--control", BL.PINNED_CONTROL, "--pace", "off"]
     if plan.plan_gather_s > 0:
         argv += ["--plan-gather", f"{plan.plan_gather_s:g}"]
     if rig.game_dir:

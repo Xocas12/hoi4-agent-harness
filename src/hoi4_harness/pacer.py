@@ -1,0 +1,591 @@
+"""The pace of an unattended game: as fast as its LLM countries keep up with (#1567).
+
+At speed 5 a war year runs at about 640 game days an hour (run U1459T, four LLM countries). Their
+pictures of the world were then 17 game days old at the median, and each finished one to four
+planning turns a month. In peace, or on a quiet front, the same speed costs nothing. So one
+responder of the session, the owner, lowers the game speed while a country is behind and raises it
+again, a step at a time, once all keep up. It uses the speed command alone: no pause.
+
+What is measured, per seat (one file each in the clock folder, every TICK_S): the age in game days
+of the save its world tree's sections were built from, the same for its pages, and how long a
+wanted planning turn has been waiting, from the last one that finished. A seat at war that has had
+something to plan for lately is held to BEHIND and KEEPS_UP; any other (peace, a quiet front) to
+the QUIET pair. A seat that is stopped, offline or without a country is left out, and so is a
+figure whose source has not moved for STUCK_S: a stuck seat never holds the game.
+
+How far down. A game hour takes S + w seconds: S is the game's own GAME_SPEED_SECONDS for the
+speed, w what this PC needs for the hour in this game, measured while it runs. No speed is chosen
+that is predicted to run under FLOOR, or that was seen to lately. In the kept war runs (speed 1: 60
+to 70 game days an hour, 2: about 200, 3: 290 to 490, 5: 640 to 720) that makes speed 2 the
+lowest; a PC that runs slower than that by itself is not slowed at all.
+
+Who else sets the speed. A clock hold puts back the speed it found, so nothing is read or sent
+while one stands. A speed asked for with ``hoi4-harness clock speed`` or by an LLM's game_clock is
+the new top speed. Any other change of a speed this module set was made in the game by a person:
+the speed then stays theirs until ``hoi4-harness clock speed``. With a person at a seat, or a clock
+a person owns, no Pacer is made (cli._pacer_setup).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+
+from . import clock as game_clock
+from .game_calendar import day_number
+
+AUTO, OFF = "auto", "off"
+MODES: tuple[str, ...] = (AUTO, OFF)
+_WORDS = {"none": OFF, "no": OFF, "false": OFF, "never": OFF, "on": AUTO, "yes": AUTO, "default": AUTO}
+
+TICK_S = 5.0
+#: Game days an hour no chosen speed may run under (the v1 limit).
+FLOOR = 130.0
+#: The game's own NGame.GAME_SPEED_SECONDS: seconds per game hour at speeds 1 to 5, before what
+#: the PC needs for the hour.
+SPEED_SECONDS = (2.0, 0.5, 0.2, 0.1, 0.0)
+#: 3600 seconds an hour over 24 game hours a day.
+_DAYS_AN_HOUR = 150.0
+
+MEASURES = ("sections", "pages", "turn")
+#: Game days. Past BEHIND a seat slows the game; at KEEPS_UP or under, on every measure, it lets
+#: it go faster. Between the two nothing changes.
+BEHIND = {"sections": 7.0, "pages": 30.0, "turn": 15.0}
+KEEPS_UP = {"sections": 3.0, "pages": 10.0, "turn": 5.0}
+QUIET_BEHIND = {"sections": 45.0, "pages": 90.0}
+QUIET_KEEPS_UP = {"sections": 30.0, "pages": 60.0}
+#: A seat at war with nothing to plan for these many game days is on a quiet front.
+QUIET_DAYS = 10
+#: Running seconds without a newer save, page round or finished turn after which that figure is
+#: left out. Twice the longest gap between two saves read in U1459T (270 s): a slow seat is not a
+#: stuck one.
+STUCK_S = 600.0
+#: Seconds between a change and a further step down: a slower game shows in the figures only
+#: once the next save is read.
+DOWN_WAIT_S = 90.0
+#: Seconds every seat must keep up before a step up; doubled, to UP_WAIT_MAX_S, each time a step
+#: up had to be taken back within RELAPSE_S.
+UP_WAIT_S, UP_WAIT_MAX_S, RELAPSE_S = 60.0, 600.0, 300.0
+#: How long the pace seen at a speed is believed over the prediction.
+SEEN_S = 600.0
+#: The pace is measured over at least this long, and over at most the last WINDOW ticks.
+MEASURE_S, WINDOW = 20.0, 12
+#: A seat's file, or the owner's mark, older than this is of a responder that is gone.
+GONE_S = 30.0
+#: Seconds between two lines of totals.
+TOTAL_S = 600.0
+RECORD = "pace.json"
+_STAMP = re.compile(rb"\]\[(\d+)\.(\d+)\.(\d+)\.(\d+)\]")
+
+
+def word(value) -> str:
+    """The mode a word names; ValueError for one that names none."""
+    w = str(value if value is not None else AUTO).strip().lower()
+    w = _WORDS.get(w, w)
+    if w not in MODES:
+        raise ValueError(f"pace={value!r}: the pace setting is one of {', '.join(MODES)}")
+    return w
+
+
+def setting(args=None, profile=None) -> str:
+    """The session's setting: ``--pace``, then the profile's ``pace``, then ``auto``."""
+    for value in (getattr(args, "pace", None), getattr(profile, "pace", None)):
+        if value:
+            return word(value)
+    return AUTO
+
+
+def describe(mode: str) -> str:
+    return f"pace={word(mode)}: " + (
+        "with nobody playing a country the harness lowers the game speed while an LLM country is "
+        f"behind, never to one that runs under {FLOOR:g} game days an hour, and raises it again; "
+        "with a person in the game it never touches the speed" if word(mode) == AUTO
+        else "the harness never changes the game speed by itself")
+
+
+def predicted(speed: int, own_s: float) -> float:
+    """Game days an hour at ``speed`` on a PC that needs ``own_s`` seconds for a game hour."""
+    return _DAYS_AN_HOUR / max(1e-3, SPEED_SECONDS[speed - 1] + own_s)
+
+
+# --- what a seat says ----------------------------------------------------------------------------
+
+def _days(earlier, later) -> int | None:
+    try:
+        return day_number(later) - day_number(earlier)
+    except (TypeError, ValueError):
+        return None
+
+
+class Seat:
+    """One responder's figures, read from it every tick."""
+
+    def __init__(self, responder):
+        self.r = responder
+        self._ended = getattr(responder, "_plan_ended", None)
+        self._since: str | None = None              # the day the turn wanted now was first wanted,
+        self._wanted_day: str | None = None         # and the last day one was wanted
+
+    def _skip(self) -> str:
+        if getattr(getattr(self.r, "llm_health", None), "state", "online") == "offline":
+            return "its LLM is offline"
+        ledger = getattr(getattr(self.r, "perception", None), "ledger", None)
+        if self.r.tag in (getattr(ledger, "capitulated", None) or {}):
+            return "it has no country of its own (it capitulated)"
+        return ""
+
+    def read(self, now: float) -> dict:
+        r, today = self.r, self.r._now_date()
+        tree = getattr(getattr(r, "sight", None), "tree", None)
+        save = str(getattr(getattr(tree, "last", None), "save_date", "") or "")
+        page = str((getattr(tree, "last_pages", None) or ("",))[0] or "")
+        ended = getattr(r, "_plan_ended", None)
+        if ended != self._ended or (_days(self._wanted_day, today) or 0) < 0:
+            # a turn finished, or an earlier save was loaded: a turn wanted now waits from today
+            self._ended, self._since = ended, None
+        thread = getattr(r, "_job_thread", None)
+        wanted = getattr(r, "_job", None) is not None or (thread is not None and thread.is_alive())
+        self._since = (self._since or today) if wanted else None
+        if wanted:
+            self._wanted_day = today
+        recent = self._wanted_day is not None and abs(_days(self._wanted_day, today) or 0) <= QUIET_DAYS
+        ages = {"sections": _days(save, today) if save else None,
+                "pages": _days(page, today) if page else None,
+                "turn": _days(self._since, today) if wanted else None}
+        return {"tag": r.tag, "pid": os.getpid(), "t": now, "date": today,
+                "ages": {k: max(0, v) for k, v in ages.items() if v is not None},
+                # what has to move for a figure to count: its save, its page round, its turn
+                "marks": {"sections": save, "pages": page, "turn": f"{ended} {self._since}"},
+                "busy": bool(r.at_war() and recent), "skip": self._skip()}
+
+
+# --- the decision --------------------------------------------------------------------------------
+
+class Controller:
+    """Which speed the game should run at: no clock, no file, no game. ``now`` is seconds."""
+
+    def __init__(self, log: Callable[[str], None] | None = None):
+        self._log = log or (lambda text: None)
+        self.own_s: float | None = None             # the PC's seconds for a game hour
+        self._seen: dict[int, tuple[float, float]] = {}     # speed -> (pace, when)
+        self._runs: deque = deque(maxlen=WINDOW)    # (seconds, game hours) between running ticks
+        self._changed = float("-inf")
+        self._raised = float("-inf")
+        self._good: float | None = None
+        self.up_wait = UP_WAIT_S
+        self._moved: dict[tuple, list] = {}         # (tag, measure) -> [mark, running seconds]
+        self._out: dict[tuple, str] = {}            # what is left out, and why (said once)
+
+    def ran(self, seconds: float, hours: float) -> None:
+        """The game ran ``hours`` in ``seconds``, at one speed and with no hold."""
+        self._runs.append((seconds, hours))
+        for row in self._moved.values():
+            row[1] += seconds
+
+    def pace(self) -> float | None:
+        """Game days an hour at the speed the game has now; None until measured."""
+        seconds, hours = sum(s for s, _ in self._runs), sum(h for _, h in self._runs)
+        return hours / 24 / seconds * 3600 if seconds >= MEASURE_S and hours > 0 else None
+
+    def speed_set(self, now: float, up: bool = False) -> None:
+        """The speed is another one from here (this controller's, or anybody's)."""
+        self._runs.clear()
+        self._changed, self._good = now, None
+        if up:
+            self._raised = now
+
+    def expected(self, speed: int, now: float) -> float | None:
+        """Game days an hour at ``speed``: as seen there lately, else from what an hour costs."""
+        pace, at = self._seen.get(speed, (0.0, float("-inf")))
+        if now - at <= SEEN_S:
+            return pace
+        return predicted(speed, self.own_s) if self.own_s is not None else None
+
+    def _counted(self, seat: dict, measure: str) -> bool:
+        key, mark = (seat["tag"], measure), str((seat.get("marks") or {}).get(measure, ""))
+        row = self._moved.get(key)
+        if row is None or row[0] != mark:
+            self._moved[key] = [mark, 0.0]
+            if self._out.pop(key, None):
+                self._log(f"{seat['tag']}'s {_NAMES[measure]} count again: they moved on")
+            return True
+        if row[1] < STUCK_S:
+            return True
+        self._leave_out(key, f"{seat['tag']}'s {_NAMES[measure]}",
+                        f"not moved on for {STUCK_S / 60:g} minutes")
+        return False
+
+    def _leave_out(self, key: tuple, what: str, why: str) -> None:
+        if self._out.get(key) != why:
+            self._out[key] = why
+            self._log(f"{what} left out, so the game does not wait: {why}")
+
+    def look(self, seats: list[dict]) -> tuple[list[tuple], bool]:
+        """``(behind, all keep up)``: ``behind`` has ``(age / limit, tag, measure, age, limit)``,
+        the worst first."""
+        behind, fine = [], True
+        for seat in seats:
+            key = (seat["tag"], "seat")
+            if seat.get("skip"):
+                self._leave_out(key, seat["tag"], seat["skip"])
+                continue
+            self._out.pop(key, None)
+            limits, good = (BEHIND, KEEPS_UP) if seat.get("busy") else (QUIET_BEHIND, QUIET_KEEPS_UP)
+            for measure, age in (seat.get("ages") or {}).items():
+                if not self._counted(seat, measure) or measure not in limits:
+                    continue
+                if age > limits[measure]:
+                    behind.append((age / limits[measure], seat["tag"], measure, age, limits[measure]))
+                fine = fine and age <= good[measure]
+        return sorted(behind, reverse=True), fine
+
+    def decide(self, now: float, speed: int, top: int, seats: list[dict]) -> tuple[int, str, str]:
+        """``(speed, why, key)``: the speed the game should have now; ``why`` is '' for no change,
+        ``key`` names the seat and the figure behind a step down."""
+        behind, fine = self.look(seats)
+        self._good = (now if self._good is None else self._good) if fine else None
+        pace = self.pace()
+        if pace is None:
+            return speed, "", ""
+        self._seen[speed] = (pace, now)
+        self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
+        if speed < top and pace < 0.95 * FLOOR:
+            return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
+                               f"under {FLOOR:g}"), ""
+        if behind and now - self._changed >= DOWN_WAIT_S:
+            over, tag, measure, age, limit = behind[0]
+            fits = [s for s in range(1, speed) if self.expected(s, now) >= FLOOR]
+            if not fits:
+                return speed, "", ""
+            if now - self._raised <= RELAPSE_S:
+                self.up_wait = min(UP_WAIT_MAX_S, self.up_wait * 2)
+            elif now - self._raised > 2 * UP_WAIT_MAX_S:
+                self.up_wait = UP_WAIT_S
+            slow_enough = [s for s in fits if self.expected(s, now) <= pace / over]
+            return max(slow_enough, default=min(fits)), _behind(tag, measure, age, limit), \
+                f"{tag} {_NAMES[measure]}"
+        if speed < top and self._good is not None and now - self._good >= self.up_wait:
+            return speed + 1, "every LLM country keeps up", ""
+        return speed, "", ""
+
+
+_NAMES = {"sections": "sections", "pages": "pages", "turn": "planning turns"}
+
+
+def _behind(tag: str, measure: str, age: float, limit: float) -> str:
+    what = {"sections": "sections are from a save {} game days old",
+            "pages": "pages are from a save {} game days old",
+            "turn": "planning turn has been waiting for {} game days"}[measure]
+    return f"{tag}'s {what.format(f'{age:g}')} (limit {limit:g})"
+
+
+# --- the totals: what the run report says ---------------------------------------------------------
+
+def _tally(rec: dict, seats: list[dict], speed: int, seconds: float, hours: float) -> None:
+    """Count one running tick: seconds and game hours at this speed, and every counted seat's
+    ages, as ``{age: ticks}`` (JSON keys are strings)."""
+    at = rec.setdefault("speeds", {}).setdefault(str(speed), {"s": 0.0, "h": 0.0, "ages": {}})
+    at["s"], at["h"] = round(at["s"] + seconds, 1), at["h"] + hours
+    for seat in seats:
+        if seat.get("skip"):
+            continue
+        group = at["ages"].setdefault("war" if seat.get("busy") else "quiet", {})
+        for measure, age in (seat.get("ages") or {}).items():
+            counts = group.setdefault(measure, {})
+            counts[str(age)] = counts.get(str(age), 0) + 1
+
+
+def _middle(counts: dict) -> tuple[int, int]:
+    """``(median, worst)`` of ``{age: ticks}``."""
+    rows = sorted((int(k), n) for k, n in counts.items())
+    half, seen = sum(n for _, n in rows) / 2, 0
+    for age, n in rows:
+        seen += n
+        if seen >= half:
+            return age, rows[-1][0]
+    return 0, 0
+
+
+def totals(rec: dict) -> list[str]:
+    """Lines for the log and the run report: the target, the pace, the time slowed with its
+    reasons, and the ages at each speed."""
+    speeds, slowed = dict(rec.get("speeds") or {}), dict(rec.get("slowed") or {})
+    ran = sum(x["s"] for x in speeds.values())
+    if not ran:
+        return []
+
+    def pace(x: dict) -> float:
+        return x["h"] / 24 / x["s"] * 3600 if x["s"] else 0.0
+
+    down = sum(slowed.values())
+    out = [f"target: as fast as every LLM country keeps up, at no speed that runs under {FLOOR:g} game "
+           f"days an hour; the game ran {pace({'h': sum(x['h'] for x in speeds.values()), 's': ran}):.0f}"
+           f" over {ran / 60:.0f} min (holds and pauses not counted)",
+           (f"below the top speed for {down / 60:.1f} min ({100 * down / ran:.0f}%): " + ", ".join(
+               f"{k} {v / 60:.1f} min" for k, v in sorted(slowed.items(), key=lambda x: -x[1])))
+           if down else "never below the top speed"]
+    for speed, x in sorted(speeds.items()):
+        ages = "; ".join(
+            f"{'at war' if group == 'war' else 'quiet'}: " + ", ".join(
+                "{} median {} worst {}".format(
+                    {"turn": "turn waiting", "pages": "pages"}.get(m, m), *_middle(counts[m]))
+                for m in MEASURES if m in counts)
+            for group, counts in sorted(x["ages"].items(), reverse=True) if counts)
+        out.append(f"speed {speed}: {x['s'] / 60:.1f} min at {pace(x):.0f} game days an hour"
+                   + (f"; ages in game days, {ages}" if ages else ""))
+    return out
+
+
+# --- the record the responders share -------------------------------------------------------------
+
+def _read(path: Path) -> dict:
+    try:
+        row = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return row if isinstance(row, dict) else {}
+
+
+def asked(folder: Path, speed: int, *, command: bool = False) -> None:
+    """A speed asked for through the harness is the new top speed. ``command``: with
+    ``hoi4-harness clock speed``, which also gives back a speed a person had set by hand. Called
+    with the clock folder's lock; nothing when no Pacer runs."""
+    path = Path(folder) / RECORD
+    rec = _read(path)
+    if rec.get("top"):
+        rec.update(top=speed, speed=speed, sent=None)
+        if command:
+            rec["hand"] = False
+        game_clock._write_whole(path, rec)
+
+
+class Pacer:
+    """One responder's part: it writes its seat's figures, and while it is the owner it keeps the
+    speed. ``seat``: something with ``read(now) -> dict`` (:class:`Seat`); ``hours()``: the game's
+    hour number now, or None."""
+
+    def __init__(self, clock: game_clock.Clock, folder: Path, tag: str, seat, hours: Callable,
+                 *, log=None, mark=None, now: Callable[[], float] = time.time,
+                 alive: Callable[[int], bool] = game_clock._pid_alive):
+        self.clock, self.folder, self.tag = clock, Path(folder), tag.upper()
+        self.seat, self._hours = seat, hours
+        self._say, self._mark, self._now, self._alive = log or (lambda text: None), mark, now, alive
+        self.me = f"{os.getpid()}-{self.tag}"
+        self.controller = Controller(self._log)
+        self._last: tuple | None = None             # (time, hour, speed) of the last running tick
+        self._said = ""
+        self._gone: set[str] = set()
+        self._stop = threading.Event()
+        self._tick_lock = threading.Lock()
+
+    def _log(self, text: str) -> None:
+        self._say(f"pace: {text}")
+
+    def _once(self, text: str) -> None:
+        if text != self._said:
+            self._said = text
+            if text:
+                self._log(text)
+
+    def _row(self, step: str, **fields) -> None:
+        if self._mark is not None:
+            try:
+                self._mark("pace", step=step, **fields)
+            except Exception:  # noqa: BLE001 - a mark is a note
+                pass
+
+    def _path(self) -> Path:
+        return self.folder / f"{self.tag.lower()}.seat"
+
+    def _locked(self):
+        # a short wait: when a hold is being placed this tick is left out
+        return game_clock._DirLock(self.folder / "lock", wait_s=0.5)
+
+    def _seats(self) -> list[dict]:
+        out, now, gone = [], self._now(), set()
+        for path in sorted(self.folder.glob("*.seat")):
+            row = _read(path)
+            if not row.get("tag"):
+                continue
+            if now - float(row.get("t") or 0.0) > GONE_S or not self._alive(int(row.get("pid") or 0)):
+                gone.add(row["tag"])
+                continue
+            out.append(row)
+        for tag in sorted(gone - self._gone):
+            self._log(f"{tag} left out, so the game does not wait: its responder is gone")
+        self._gone = gone
+        return out
+
+    def _owner(self, rec: dict) -> bool:
+        """Is this the responder that keeps the speed? It takes over from one that is gone."""
+        if rec.get("owner") == self.me:
+            return True
+        if rec.get("owner") and self._now() - float(rec.get("t") or 0.0) <= GONE_S \
+                and self._alive(int(rec.get("pid") or 0)):
+            return False
+        self._last = None
+        self._log(f"{self.tag}'s responder keeps the game's speed from here")
+        return True
+
+    def tick(self) -> None:
+        with self._tick_lock:
+            if self._stop.is_set():
+                return
+            self.folder.mkdir(parents=True, exist_ok=True)
+            game_clock._write_whole(self._path(), self.seat.read(self._now()))
+            try:
+                with self._locked():
+                    rec = _read(self.folder / RECORD)
+                    if not self._owner(rec):
+                        return
+                    rec.update(owner=self.me, pid=os.getpid(), t=self._now())
+                    try:
+                        self._keep(rec)
+                    finally:
+                        game_clock._write_whole(self.folder / RECORD, rec)
+            except game_clock.ClockRefused as exc:
+                self._last = None
+                if "clock-hold lock" not in str(exc):
+                    self._once(f"the speed is left alone: {exc}")
+
+    def _held(self) -> bool:
+        return bool(_read(self.folder / "state.json")
+                    or game_clock.live_holds(self.folder, now=self._now, alive=self._alive))
+
+    def _keep(self, rec: dict) -> None:
+        """The owner's tick, with the folder's lock."""
+        now = self._now()
+        if self._held():
+            self._last = None           # the speed is the hold's, and it puts back the one it found
+            return
+        why = self.clock.why_not()
+        if why:
+            raise game_clock.ClockRefused(why)
+        state, game = self.clock.state(), self.clock.game_id()
+        self._once("")
+        if rec.get("game") != game or not rec.get("top"):       # another game: nothing set in it yet
+            rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None, why="")
+            self.controller.speed_set(now)
+            self._last = None
+        if state.paused or state.speed is None:
+            self._last = None
+            return
+        if state.speed != rec.get("speed"):
+            self._other_speed(rec, state.speed, now)
+        elif rec.get("sent"):
+            rec.update(sent=None, retried=False)                # the last command took
+        seats, hour, last = self._seats(), self._hours(), self._last
+        self._last = (now, hour, state.speed) if hour is not None else None
+        if last is not None and self._last is not None and last[2] == state.speed:
+            seconds, hours = now - last[0], hour - last[1]
+            if 0 < seconds <= 4 * TICK_S and hours >= 0:
+                self.controller.ran(seconds, hours)
+                _tally(rec, seats, state.speed, seconds, hours)
+                if state.speed < rec["top"] and not rec.get("hand"):
+                    slowed = rec.setdefault("slowed", {})
+                    key = rec.get("why") or "a country was behind"
+                    slowed[key] = round(slowed.get(key, 0.0) + seconds, 1)
+        if now - float(rec.setdefault("said", now)) >= TOTAL_S:
+            rec["said"] = now
+            self._total(rec)
+        if rec.get("hand"):
+            return
+        speed, reason, key = self.controller.decide(now, state.speed, rec["top"], seats)
+        if speed != state.speed:
+            rec["why"] = key or rec.get("why")
+            self._set(rec, state.speed, speed, reason)
+
+    def _other_speed(self, rec: dict, speed: int, now: float) -> None:
+        """The game has a speed this record does not know."""
+        sent = rec.get("sent") or {}
+        if speed == sent.get("from") and not rec.get("retried"):
+            rec.update(speed=speed, sent=None, retried=True)    # the command did not take: once more
+        elif rec.get("acted"):
+            if not rec.get("hand"):
+                self._log(f"the speed was set to {speed} in the game, by hand: it is left alone from "
+                          "here (hoi4-harness clock speed N gives it back)")
+                self._row("hand", speed=speed)
+            rec.update(speed=speed, hand=True, sent=None)
+        else:                                   # nothing was ever set here: the speed to start from
+            rec.update(top=speed, speed=speed)
+        self.controller.speed_set(now)
+        self._last = None
+
+    def _set(self, rec: dict, was: int, speed: int, reason: str) -> None:
+        now, pace = self._now(), self.controller.pace()
+        target = self.controller.expected(speed, now)
+        # the record before the command: one whose ack is lost may have landed
+        rec.update(speed=speed, acted=True, sent={"from": was})
+        try:
+            self.clock.set_speed(speed)
+        except game_clock.ClockRefused as exc:
+            if exc.seq is None:
+                rec.update(speed=was, sent=None)
+            raise
+        self.controller.speed_set(now, up=speed > was)
+        self._last = None
+        self._log(f"game speed {was} to {speed} (about {target:.0f} game days an hour; it ran "
+                  f"{pace:.0f}): {reason}")
+        self._row("set", was=was, speed=speed, top=rec["top"], why=reason, target=round(target),
+                  pace=round(pace))
+
+    def _total(self, rec: dict) -> None:
+        for line in totals(rec):
+            self._log(line)
+        self._row("total", total={k: rec.get(k) for k in ("speeds", "slowed")})
+
+    def start(self) -> Pacer:
+        def run() -> None:
+            while not self._stop.wait(TICK_S):
+                try:
+                    self.tick()
+                except Exception as exc:  # noqa: BLE001 - the pace is a help, never a blocker
+                    self._once(f"{type(exc).__name__}: {exc}")
+
+        threading.Thread(target=run, daemon=True, name=f"pace-{self.tag}").start()
+        return self
+
+    def close(self) -> None:
+        """This seat stops: it counts no more, another responder keeps the speed, and the last one
+        out puts the top speed back."""
+        self._stop.set()
+        with self._tick_lock:
+            self._path().unlink(missing_ok=True)
+            try:
+                with self._locked():
+                    rec = _read(self.folder / RECORD)
+                    if rec.get("owner") != self.me:
+                        return
+                    self._total(rec)
+                    rec.update(owner=None, pid=0)
+                    try:
+                        if not self._seats() and not rec.get("hand") and not self._held() \
+                                and (rec.get("speed") or 0) < (rec.get("top") or 0) \
+                                and rec.get("game") == self.clock.game_id():
+                            self.clock.set_speed(rec["top"])
+                            rec["speed"] = rec["top"]
+                            self._log(f"no LLM country is left: back to game speed {rec['top']}")
+                    finally:
+                        game_clock._write_whole(self.folder / RECORD, rec)
+            except game_clock.ClockRefused as exc:
+                self._log(f"at the end the speed was left as it is: {exc}")
+
+
+def log_hour(path) -> int | None:
+    """The hour number of game.log's newest stamp, read from its end."""
+    from .chat import LOG_TAIL_BYTES
+
+    try:
+        with Path(path).open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - LOG_TAIL_BYTES))
+            y, m, d, h = (int(x) for x in _STAMP.findall(handle.read())[-1])
+        return day_number(f"{y:04d}-{m:02d}-{d:02d}") * 24 + h
+    except (OSError, TypeError, ValueError, IndexError):
+        return None
