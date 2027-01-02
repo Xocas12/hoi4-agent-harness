@@ -142,3 +142,22 @@ def test_1568_a_posts_unit_list_is_in_its_journal_detail():
     recipe = cmdchannel.Recipe.from_factory(0x19d7ff0, 0x60, {0x58: (4, 5)},
                                             appends=((0x30, 8, wing),))
     assert cmdchannel.journal_detail(recipe)["fields"] == {"0x58": 5, "+0x30": [wing]}
+
+
+def test_1568_an_order_refused_for_its_own_words_asks_for_no_new_save(monkeypatch):
+    """U1459T: SOV's 'strategic_bomber' asked for a save at every pass and was refused again."""
+    from hoi4_harness import save_guard
+    from test_1459_unit_filter import make
+
+    r, game, _t = make([save(), save(), save()])
+    reads = []
+    real = r._save                                            # noqa: SLF001
+    r._save = lambda channel: (reads.append(1), real(channel))[1]   # noqa: SLF001
+    # the order is placed by a save another request asked for 30 s ago
+    monkeypatch.setattr(r, "_taken", lambda: object())
+    monkeypatch.setattr(save_guard, "shared_age", lambda taken: 30.0)
+    got = r({"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
+                                                 "mission": "strategic_bomber"}})
+    assert not got.ok and "mission is one of" in got.text, got.text
+    assert "a save asked for just now" not in got.text
+    assert len(reads) == 1, reads

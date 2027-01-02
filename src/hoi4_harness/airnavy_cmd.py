@@ -130,6 +130,13 @@ class Refused(ValueError):
     """The screen would not offer this order; nothing is posted."""
 
 
+class Fixed(Refused):
+    """#1568: a refusal of the order's own words (a mission name that is none, an order that is
+    another screen's), which no newer save can change: the order is not placed again by one.
+    U1459T asked for 26 saves to place a refused order again and none of them posted it; SOV's
+    'strategic_bomber' asked for one at every pass."""
+
+
 # --- what the save shows ------------------------------------------------------------------------
 
 @dataclass
@@ -413,7 +420,7 @@ def _region(args: dict, index, sea: set[int], *, want_sea: bool | None) -> int:
 def _mission_bit(args: dict) -> int:
     name = str(args.get("mission") or "").lower().replace(" ", "_")
     if name not in AIR_BITS:
-        raise Refused(f"mission is one of {', '.join(sorted(AIR_BITS))}, not {name!r}")
+        raise Fixed(f"mission is one of {', '.join(sorted(AIR_BITS))}, not {name!r}")
     return AIR_BITS[name]
 
 
@@ -747,7 +754,7 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
         if cannot:
             raise Refused(f"wing(s) {cannot} cannot fly {an.AIR_MISSIONS[bit]} with their planes")
         if bit in (5, 6, 10):
-            raise Refused(f"{an.AIR_MISSIONS[bit]} is not ordered here: nukes and paradrops are "
+            raise Fixed(f"{an.AIR_MISSIONS[bit]} is not ordered here: nukes and paradrops are "
                           "raids (plan_raid), air supply is the supply screen's")
         regions = {x.region for x in wings}
         if sea and len(regions) == 1 and next(iter(regions)):
@@ -851,7 +858,7 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     if action == "mission":
         name = str(args.get("mission") or "").lower().replace(" ", "_")
         if name not in NAVAL:
-            raise Refused(f"mission is one of {', '.join(sorted(NAVAL))}, not {name!r}")
+            raise Fixed(f"mission is one of {', '.join(sorted(NAVAL))}, not {name!r}")
         m = NAVAL[name]
         steer = ({"name": "naval_mission_priority", "arguments": {
             "mission": NAVAL_STEER[m], "level": "more"}} if m in NAVAL_STEER else None)

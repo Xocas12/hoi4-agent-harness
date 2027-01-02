@@ -2058,8 +2058,8 @@ class AirNavyRoute(_Filter, _Route):
                     plan = (anc.plan_wing(args, seen, self.index, text, self.tag) if domain == "air"
                             else anc.plan_fleet(args, seen, self.index))
                 except anc.Refused as exc:
-                    if age is None or again:
-                        raise
+                    if age is None or again or isinstance(exc, anc.Fixed):
+                        raise                       # #1568: a newer save cannot change a Fixed
                     # refused by what a save another request asked for shows, which may be out
                     # of date: the order is not dropped for that. Once more, by a save of now
                     again, need = f"{of} did not allow it: {exc}", save_guard.now()
