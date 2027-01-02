@@ -1428,6 +1428,19 @@ class Standing:
             return [getattr(self.claims.get((plan.kind, i, plan.check[0])), "after", None)
                     for i in plan.ids]
 
+    def _ai_ended(self, key, c: Claim, w: World, save: str, note: str) -> None:
+        """U1573A: the game's AI changed the unit so that posting the order again cannot make it
+        hold (a task force moved to another fleet or put in reserve, a wing sent elsewhere than
+        the LLM's base): the order ends, counted and kept whole as the AI's undo, and the LLM is
+        told why. Called with the lock held."""
+        del self.claims[key]
+        self.ends["undone_by_ai"] += 1
+        self.unexplained.append({"kind": c.kind, "id": c.id, "ordered": c.what,
+                                 "field": c.check[0], "want": c.check[1], "save": save,
+                                 "hour": w.hour, "by": undone_by(w, c, 1),
+                                 "seen_hour": c.seen_hour})
+        self.notes.append(f"undone by the AI: {note}")
+
     def review(self, w: World, forgive: bool = False, served=None) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold.
         ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
@@ -1448,6 +1461,7 @@ class Standing:
                 self.notes.append(f"your deploy shows now: {self.claims['wing', ident, 'held'].what}"
                                   "; " + (busy or "its mission and region are yours to give"))
             moved: dict[tuple[str, int], int] = {}
+            unseen: dict[tuple[str, str], list[str]] = {}   # not taken, one note per order
             for c in self.claims.values():
                 if judged(c) and shows(w, c.kind, c.id, c.check) is False:
                     moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
@@ -1479,6 +1493,26 @@ class Standing:
                         "want it")
                     continue
                 t = w.task_forces.get(c.id) if c.kind == "task_force" else None
+                if t is not None and c.check[0] == "has_region":
+                    fleet = c.values.get("tf_id")
+                    fleet = fleet[0] if isinstance(fleet, list) and fleet else fleet
+                    if isinstance(fleet, int) and t.fleet != fleet:
+                        # U1573A: SOV's 571 went from fleet 89 to 9314; the area named fleet 89,
+                        # so posting it again set that fleet's area, never 571's
+                        self._ai_ended(key, c, w, f"task force {c.id} in fleet {t.fleet}", (
+                            f"task force {c.id} is now in fleet {t.fleet}, not fleet {fleet} "
+                            f"that your area order named ({c.what}); the game's naval AI moved "
+                            "it, and the order ends. Give the new fleet its area if you want it"))
+                        continue
+                    if c.held is not None and t.mission == RESERVE:
+                        # U1573A: seen in force once, then the AI put it in reserve, which keeps
+                        # no area: an area posted again cannot show
+                        self._ai_ended(key, c, w, "mission reserve fleet, no area", (
+                            f"task force {c.id} was put in reserve ({c.what} was in force "
+                            "before), and a fleet in reserve keeps no area, so the order ends. "
+                            "Give it a mission that uses an area, and then its area, if you "
+                            "want it"))
+                        continue
                 if c.held is None and t is not None and c.check[0] == "has_region" \
                         and t.mission == RESERVE and c.posted_hour is not None \
                         and w.hour is not None and w.hour - c.posted_hour >= 24:
@@ -1494,6 +1528,15 @@ class Standing:
                 if c.waiting is not None and x is not None:
                     if x.transferring is not None:
                         continue                # still on its way: the order waits
+                    if x.base != c.waiting:
+                        # U1573A: ENG's 23 was sent to base 164 and arrived at base 13: only the
+                        # ordered base is an arrival, anywhere else is the AI's move
+                        self._ai_ended(key, c, w, f"at base {x.base}, not {c.waiting}", (
+                            f"wing {c.id} was sent to air base {c.waiting} but the save shows "
+                            f"it at base {x.base}: the game's air AI changed the move. Its "
+                            f"waiting order ({c.what}) is not posted there and ends; give it "
+                            "again, or rebase the wing, if you still want it"))
+                        continue
                     # arrived: the game cleared what the move clears; posted again, no undo
                     c.waiting, c.posted_hour = None, w.hour
                     c.again_why = f"wing {c.id} has arrived at air base {x.base}"
@@ -1506,12 +1549,9 @@ class Standing:
                             or w.hour - since < NOT_SEEN_HOURS[c.kind]:
                         continue
                     del self.claims[key]
-                    self.ends["not_taken"] += 1
-                    self.notes.append(
-                        f"not taken: {c.what}: the game took the command, but no save in "
-                        f"{NOT_SEEN_HOURS[c.kind] // 24} game days has shown it in force (the "
-                        f"last shows {seen_as(w, c)}); the order ends. Give it again if you still "
-                        "want it")
+                    self.ends["not_taken"] += 1          # per unit, as every claim is
+                    unseen.setdefault((c.kind, c.what), []).append(
+                        f"{c.kind.replace('_', ' ')} {c.id} {seen_as(w, c)}")
                     continue
                 if forgive:
                     c.again_why = ""
@@ -1543,18 +1583,26 @@ class Standing:
                     continue
                 c.posted_hour = w.hour
                 due.append(c)
+            for (kind, what), shown in unseen.items():
+                self.notes.append(
+                    f"not taken: {what}: the game took the command, but no save in "
+                    f"{NOT_SEEN_HOURS[kind] // 24} game days has shown it in force (the last "
+                    f"shows {'; '.join(shown)}); the order ends. Give it again if you still "
+                    "want it")
         return due
 
     def text(self) -> list[str]:
         with self.lock:
             # #1459: an undo is said with what it means for the LLM: the order was posted again
-            # and stands, and a third of the orders of one full game repeated such an order
+            # (the next save says whether it holds), and a third of the orders of one full game
+            # repeated such an order
             return [f"{c.what}: " + (
                 f"waiting: wing {c.id} is on its way to air base {c.waiting}, and it is posted "
                 "again when it arrives" if c.waiting is not None
                 else "holding" if c.held else "not shown yet" if c.held is None
                 else f"undone by {c.by or 'the game'}" + (f" {c.undone} time(s)" if c.undone else "")
-                + ", posted again; it stands, so giving it again yourself changes nothing")
+                + ", posted again; the next save shows whether it holds, and giving it again "
+                "yourself changes nothing")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:

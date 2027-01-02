@@ -1827,6 +1827,19 @@ class RaidRoute(_Route):
 AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 
 
+def _halves(values: dict) -> list[dict] | None:
+    """A unit order's values split in two (its unit lists halved, every other field kept), or
+    None when it names fewer than two units (U1573A)."""
+    lists = [k for k in ("wing_type", "wing_id", "tf_type", "tf_id")
+             if isinstance(values.get(k), list)]
+    n = len(values[lists[0]]) if lists else 0
+    if n < 2 or any(len(values[k]) != n for k in lists):
+        return None
+    half = n // 2
+    return [{**values, **{k: values[k][:half] for k in lists}},
+            {**values, **{k: values[k][half:] for k in lists}}]
+
+
 class AirNavyRoute(_Filter, _Route):
     """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
     air and navy screens' own commands (#1058). The order is placed by the newest save when
@@ -2010,8 +2023,23 @@ class AirNavyRoute(_Filter, _Route):
             # CDeleteAirWingCommand carries the owner's country index (#1235: it was never passed,
             # so every disband failed in recipe_for before reaching the game)
             values["country"] = self.indexes()[self.tag]
-        recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
-                                       class_tests=True, **values)
+        try:
+            recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
+                                           class_tests=True, **values)
+        except ValueError as exc:
+            halves = _halves(plan.values) if "holds at most" in str(exc) else None
+            if halves is None:
+                raise
+            # U1573A: ENG's raf_west2 gave 12 wings one mission, more than one command's recipe
+            # carries; the air screen takes any selection, and two commands for two halves of it
+            # are the same order. Each half is posted; the first that fails answers for all
+            ack = None
+            for part in halves:
+                ack = self._send(channel, replace(plan, values=part))
+                if ack is None or isinstance(ack, cmdchannel.Pending) or ack.refused \
+                        or not ack.posted:
+                    return ack
+            return ack
         from . import save_guard
 
         try:
@@ -2517,8 +2545,8 @@ class AirNavyRoute(_Filter, _Route):
                     self.news.append(line)
                     continue
                 line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}{shown}. " + (
-                    f"It was posted again{count} and stands, so giving it again yourself "
-                    "changes nothing" if ok else
+                    f"It was posted again{count}; the next save shows whether it holds, and "
+                    "giving it again yourself changes nothing" if ok else
                     f"It could not be posted again{count}: {why}. Give the order again if you "
                     "still want it") + follow)
                 out.append(line)
@@ -2526,7 +2554,7 @@ class AirNavyRoute(_Filter, _Route):
             with self.book.lock:
                 told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
                         if n.startswith(("your order does not hold", "your deploy", "base lost",
-                                         "not taken"))]
+                                         "not taken", "undone by the AI"))]
                 ends = dict(self.book.ends)
                 fresh = self.book.unexplained[self._unexplained_told:]
                 self._unexplained_told = len(self.book.unexplained)
