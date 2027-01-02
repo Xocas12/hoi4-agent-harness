@@ -1,0 +1,234 @@
+"""#1642: one run of the alert detectors at a time, and no save waits for the last one's alerts.
+
+In the play session the detectors run on one thread per tree, one build at a time in the order
+the builds were written. A build returns with its sections on disk whatever the detectors do.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from hoi4_harness import alerts as A
+from hoi4_harness import heavy, readings
+from hoi4_harness import world as W
+from hoi4_harness import world_file as WF
+from hoi4_harness import world_public as WP
+from hoi4_harness.baked import GameSight
+from test_1492_pages_after import _wait, pages, trees  # noqa: F401 - fixtures
+from test_1632_sections_before_alerts import _shown, detectors  # noqa: F401 - fixture
+
+
+def _say(text, key=None, severity=A.WAKE):
+    return A.Alert("t", severity, "GER", text, "1942-04-05", key or text)
+
+
+@pytest.fixture
+def tree(tmp_path, pages, trees, monkeypatch):  # noqa: F811
+    # (a detector held open here keeps the heavy turn, and a build would wait 20 s for it)
+    monkeypatch.setenv(heavy.ENV, "0")
+    made = WF.WorldFile(tmp_path / "tree", "GER", "HAI", pages="after", alerts="after")
+    trees.append(made)
+    return made
+
+
+def _held(detectors, per_run):  # noqa: F811
+    """A detector whose first run waits for ``gate``; (gate, began, contexts, most runs at once)."""
+    gate, began, seen, busy, most = threading.Event(), threading.Event(), [], [], [0]
+
+    def look(prev, ctx):
+        busy.append(1)
+        most[0] = max(most[0], len(busy))
+        seen.append((prev, ctx))
+        n = len(seen)
+        began.set()
+        if n == 1:
+            gate.wait(20)
+        time.sleep(0.02)
+        busy.pop()
+        return per_run(n)
+
+    detectors.append(("held", look))
+    return gate, began, seen, most
+
+
+def test_1642_a_build_returns_while_the_last_ones_detectors_run(tmp_path, tree, detectors):  # noqa: F811
+    gate, began, seen, _ = _held(detectors, lambda n: [])
+    tree.refresh()
+    assert began.wait(10)
+    at = time.time()
+    report = tree.refresh()                     # the next save
+    assert time.time() - at < 10 and not gate.is_set() and len(seen) == 1
+    assert f"build {report.generation} " in (tmp_path / "tree" / WF.INDEX).read_text(encoding="utf-8")
+    assert not tree.alerts_done()
+    gate.set()
+    assert tree.alerts_done(10)
+
+
+def test_1642_builds_of_two_threads_have_one_run_at_a_time_in_order(tree, detectors):  # noqa: F811
+    gate, began, seen, most = _held(detectors, lambda n: [])
+    tree.refresh()
+    assert began.wait(10)
+    threads = [threading.Thread(target=tree.refresh) for _ in range(3)]     # the watch, the log pass
+    [t.start() for t in threads]
+    [t.join(20) for t in threads]
+    gate.set()
+    assert tree.alerts_done(20)
+    assert most[0] == 1 and len(seen) == 4 and len(tree.alert_runs) == 4
+    assert seen[0][0] is None
+    assert [p for p, _ in seen[1:]] == [c for _, c in seen[:-1]]        # none left out, none twice
+
+
+def test_1642_what_only_an_older_build_showed_goes_out_once(tmp_path, tree, detectors):  # noqa: F811
+    gate, began, _, _ = _held(detectors, lambda n: [_say("detector says both", "both")]
+                              + [_say("detector says brief")] * (n == 1))
+    tree.refresh()
+    assert began.wait(10)
+    tree.refresh()
+    gate.set()
+    assert tree.alerts_done(10)
+    brief = "- ! detector says brief (1942-04-05)"
+    assert [a.text for a in tree.alerts] == ["detector says both", "detector says brief"]
+    assert _shown(tmp_path).count(brief) == 1
+    tree.refresh()
+    assert tree.alerts_done(10)
+    assert [a.text for a in tree.alerts] == ["detector says both"]
+    assert brief not in _shown(tmp_path)
+
+
+def test_1642_an_alert_no_tick_has_read_stands_through_the_next_run():
+    sight = SimpleNamespace(_alerts_lock=threading.Lock(), _alerts_unread={}, tree_alerts=[])
+
+    def out(*alerts):
+        GameSight._alerts_out(sight, list(alerts))
+        return [a.text for a in sight.tree_alerts]
+
+    out(_say("brief"), _say("worse", "k", A.URGENT))
+    assert out(_say("calmer", "k")) == ["worse", "brief"]           # two runs between two ticks
+    GameSight.alerts_read(sight, sight.tree_alerts)
+    assert out(_say("calmer", "k")) == ["calmer"]
+    GameSight.alerts_read(sight, sight.tree_alerts)
+    assert out() == []
+
+
+def test_1642_a_run_of_another_campaign_says_nothing(tree, detectors, monkeypatch):  # noqa: F811
+    gate, began, _, _ = _held(detectors, lambda n: [_say(f"run {n}")])
+    said = []
+    tree.alerts_out = lambda alerts: said.append([a.text for a in alerts])
+    tree.refresh()
+    assert began.wait(10)
+    campaign = SimpleNamespace(name="the next one")
+    monkeypatch.setattr(W, "CAMPAIGN", campaign)
+    monkeypatch.setattr(WF, "begin_tree", lambda out, c=None, **k: SimpleNamespace(
+        campaign=c, aside="the old tree", held=False))
+    tree.refresh()
+    gate.set()
+    assert tree.alerts_done(10)
+    assert said == [["run 2"]] and [a.text for a in tree.alerts] == ["run 2"]
+
+
+def test_1642_the_context_has_its_saves_text_before_the_next_save_is_read(tree, detectors):  # noqa: F811
+    """A run that comes late compares its own build's save, not the one the readers have by then."""
+    gate, began, _, _ = _held(detectors, lambda n: [])
+    texts, now = [], ["first save"]
+    detectors.append(("texts", lambda prev, ctx: texts.append(ctx.save_text) or []))
+    tree._save_text_keyed = lambda path: (None, now[0])
+    tree.refresh()
+    assert began.wait(10)
+    now[0] = "second save"
+    tree.refresh()
+    now[0] = "third save"
+    gate.set()
+    assert tree.alerts_done(10)
+    assert texts == ["first save", "second save"]
+
+
+def test_1642_the_pages_come_after_the_alerts_from_their_own_save(tree, detectors, monkeypatch):  # noqa: F811
+    gate, began, seen, _ = _held(detectors, lambda n: [])
+    queued = []
+    monkeypatch.setattr(tree, "_queue_pages", lambda *a: queued.append(a))
+    monkeypatch.setattr(tree, "_pictured", lambda: key[0])
+    key = ["save 1"]
+    tree.refresh()
+    assert began.wait(10) and queued == []
+    tree.refresh()
+    key[0] = "save 2"                               # the watch has read on
+    gate.set()
+    assert tree.alerts_done(10) and _wait(lambda: queued)
+    assert [(a[0], a[2]) for a in queued] == [(seen[1][1], "save 1")]
+
+
+def test_1642_a_failed_run_does_not_end_the_runs(tree, detectors, monkeypatch):  # noqa: F811
+    real, calls = A.run, []
+
+    def run(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("no")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(A, "run", run)
+    detectors.append(("say", lambda prev, ctx: [_say("so")]))
+    tree.refresh()
+    assert tree.alerts_done(10) and "no" in tree.error
+    tree.refresh()
+    assert tree.alerts_done(10) and [a.text for a in tree.alerts] == ["so"]
+
+
+def test_1642_a_run_says_where_its_seconds_went(tree, detectors):  # noqa: F811
+    detectors.append(("slow.detect", lambda prev, ctx: time.sleep(0.2) or []))
+    tree.refresh()
+    assert tree.alerts_done(10)
+    ran = tree.alert_runs.pop()
+    assert ran.slowest[0][0] == "slow.detect" and ran.slowest[0][1] >= 0.15 > ran.slowest[0][2]
+    line = WF.AlertRun(3, "", "", 1.0, 40.0, 5.0, 12.0, 4.0, (("a.detect", 20.0, 3.0),), 9, 2).parts()
+    assert line == ("; behind earlier runs 12.0 s, CPU 4.0 s, slowest (wall/CPU) a.detect 20.0/3.0; "
+                    "readings 9 kept, 2 read")
+
+
+def test_1642_the_watch_lets_go_of_the_last_save_when_it_has_been_compared():
+    gone = []
+    watch = SimpleNamespace(_lock=threading.RLock(), _data=("m2", b""), _owed=("m2", b""),
+                            _let_go=lambda *a: gone.append(a))
+    WP.WorldWatch.let_go_owed(watch)
+    WP.WorldWatch.let_go_owed(watch)
+    assert gone == [("m2", b"")]                    # once
+    watch._owed, watch._data = ("m2", b""), ("m3", b"")
+    WP.WorldWatch.let_go_owed(watch)                # a newer save is being read: its pass does it
+    assert len(gone) == 1
+
+
+def test_1642_the_play_sessions_tree_runs_them_on_their_own_thread(tmp_path, monkeypatch):
+    sight = GameSight.__new__(GameSight)
+    watch = SimpleNamespace(me="GER", other="HAI", let_go_owed=lambda: None, comparing=None)
+    observer = SimpleNamespace(me="GER", layer=None)
+    sight.__dict__.update(_tree_args={"out_dir": tmp_path / "t", "game_dir": None, "index": None,
+                                      "log_path": None, "save_dir": None, "run_dir": None, "maps": False},
+                          own=SimpleNamespace(observer=observer), _held=None, tree=None, watch=watch,
+                          live=None, front=None, tree_error=None)
+    tree = sight._make_tree()
+    assert tree.alert_mode == "after" and watch.comparing() is False
+    assert tree.alerts_out is not None and tree.alerts_idle is not None
+
+
+def test_1642_the_next_saves_readings_do_not_push_out_the_two_being_compared():
+    """The save worker may send the next save's while the comparison is still to run."""
+    readings.forget()
+    asked = []
+    for text in ("the save before", "this save", "the next save", "the save before", "this save"):
+        readings.kept(text, "r", lambda text=text: asked.append(text) or text)
+    readings.forget()
+    assert asked == ["the save before", "this save", "the next save"]
+
+
+def test_1642_a_log_pass_gives_the_alerts_of_its_own_build(tree, detectors):  # noqa: F811
+    detectors.append(("say", lambda prev, ctx: [_say("so")]))
+    sight = GameSight.__new__(GameSight)
+    sight.__dict__.update(tree=tree, front=None, tree_error=None, _maps_at=0.0, tree_alerts=[],
+                          _alerts_unread={}, _alerts_lock=threading.Lock(), _catch_up=lambda: None)
+    tree.alerts_out = sight._alerts_out
+    got = sight.on_log_lines(["[12:00:00][1942.04.05.01][x]: LLMB|1|GER|tick|1942.4.5"])
+    assert sight.tree_error is None and [a.text for a in got] == ["so"]

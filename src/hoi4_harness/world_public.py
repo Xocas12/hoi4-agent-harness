@@ -1439,6 +1439,10 @@ class WorldWatch:
         #: ``fn(path)`` called after each new save is read, in the reading thread (baked.GameSight
         #: hangs the world tree's on_new_save here: the tree is built from this read, no parse).
         self.listeners: list = []
+        #: #1642: says whether a save is still being compared with the one before (GameSight),
+        #: and the (mark, bytes) of the pass whose letting go waits for that.
+        self.comparing = None
+        self._owed: tuple | None = None
         self.listener_error: str | None = None
         #: (save date, seconds) of the last finished pass: the reads and every listener.
         self.last_pass: tuple[str, float] | None = None
@@ -2030,13 +2034,26 @@ class WorldWatch:
                 listener(path)
             except Exception as exc:  # noqa: BLE001 - a listener must never cost the read
                 self.listener_error = f"{type(exc).__name__}: {exc}"
-        self._let_go(mark, data)
+        # #1642: the tree's alert worker may still be comparing this save with the one before
+        self._owed = (mark, data)
+        if self.comparing is None or not self.comparing():
+            self.let_go_owed()
         lap("listeners")
         # before last_pass: whoever sees the new pass finds its parts, and the turn it was read in
         self.pass_turn = self._turn_now
         self.last_parts = {name: round(seconds, 2) for name, seconds in took.items()}
         self.last_pass = (str(world.date or "?"), time.time() - began)
         return True
+
+    def let_go_owed(self) -> None:
+        """What the last pass left to be let go (``_let_go``), once: at its end, or when the
+        alert worker has compared its save (#1642). Not while a newer save is being read: that
+        pass lets go of both at its own end."""
+        with self._lock:
+            owed, self._owed = self._owed, None
+            if owed is None or self._data is None or self._data[0] != owed[0]:
+                return
+        self._let_go(*owed)
 
     def _let_go(self, mark: tuple, data) -> None:
         """After the listeners of a pass (#1418). The world tree has built from this save and

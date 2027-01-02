@@ -5373,7 +5373,7 @@ class Responder:
             self._log(f"responder {self.tag}: world tree: alerts of build {ran.generation} for "
                       f"{ran.date or '?'} " + (f"(save of {ran.save_date}) " if ran.save_date else "")
                       + f"out in {ran.build_s + ran.seconds:.1f} s: build {ran.build_s:.1f} s, "
-                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)")
+                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)" + ran.parts())
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages
@@ -5751,7 +5751,11 @@ class Responder:
                 self.world_news.line(line)
         for date, text in news:
             self.world_news.note(date, text)
-        found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
+        standing = self._tree_pass(lines)
+        found = self._new_standing(standing) if self.sight is not None else []
+        read = getattr(self.sight, "alerts_read", None)
+        if read is not None:
+            read(standing)                      # #1642: these need not stand for the next tick
         self._tree_health()
         found += self.line_alerts(lines)
         self._fresh(demand=False)                                      # #1082: weekly

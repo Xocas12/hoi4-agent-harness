@@ -3078,6 +3078,8 @@ TREE_VIEWS = (("odds", None), ("focus", None), ("event", None))
 CATCH_UP_SETTLE_S = 5.0
 #: Seconds between two map redraws on live control changes (render_set skips unchanged images).
 MAP_REDRAW_SECONDS = 30.0
+#: The longest a log pass waits for the alerts of its build, which run on a thread of their own (#1642).
+ALERTS_WAIT_S = 5.0
 
 
 class GameSight:
@@ -3128,6 +3130,9 @@ class GameSight:
         self._held = None
         #: alerts.Alert of the tree's last build (log pass or save), most severe first.
         self.tree_alerts: list = []
+        #: #1642: the alerts no tick has read yet, by ident (``_alerts_out``, ``alerts_read``).
+        self._alerts_unread: dict = {}
+        self._alerts_lock = threading.Lock()
         #: ``fn(path)`` after each new save, once the tree is rebuilt from it (the responder's
         #: session.new_month, the factions file).
         self.save_listeners: list = []
@@ -3220,7 +3225,13 @@ class GameSight:
                                   layer=getattr(observer, "layer", None),
                                   person=args.get("person", True),
                                   # #1492: the sections first, the pages on their own thread
-                                  pages=os.environ.get("HOI4_TREE_PAGES", "after"))
+                                  pages=os.environ.get("HOI4_TREE_PAGES", "after"),
+                                  # #1642: the detectors on one thread of their own
+                                  alerts=os.environ.get("HOI4_TREE_ALERTS", "after"))
+            self.tree.alerts_out = self._alerts_out
+            if hasattr(self.watch, "let_go_owed"):
+                self.watch.comparing = self.tree.comparing
+                self.tree.alerts_idle = self.watch.let_go_owed
             try:
                 tools.write_reference(args["out_dir"], me)
             except Exception as exc:  # noqa: BLE001 - the reference files are a help
@@ -3278,7 +3289,8 @@ class GameSight:
         if tree is not None:
             try:
                 tree.on_new_save(path)
-                self.tree_alerts = list(tree.alerts)
+                if getattr(tree, "alert_mode", "now") == "now":
+                    self.tree_alerts = list(tree.alerts)
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
                 self.tree_error = f"{_where(exc)}"
@@ -3360,6 +3372,23 @@ class GameSight:
         except OSError:
             pass
 
+    def _alerts_out(self, alerts: list) -> None:
+        """The alert worker's run is over (#1642, its thread): these stand, and with them what
+        an earlier run found that no tick has read yet (``alerts_read``)."""
+        with self._alerts_lock:
+            stand = {a.ident: a for a in alerts}
+            for ident, old in self._alerts_unread.items():
+                if ident not in stand or old.severity > stand[ident].severity:
+                    stand[ident] = old
+            self._alerts_unread = dict(stand)
+            self.tree_alerts = list(stand.values())
+
+    def alerts_read(self, alerts: list) -> None:
+        """The responder's tick has read ``alerts``: they stand no longer than their condition."""
+        with self._alerts_lock:
+            for alert in alerts:
+                self._alerts_unread.pop(getattr(alert, "ident", None), None)
+
     def on_log_lines(self, lines: list[str]) -> list:
         """New game.log lines (the responder's tail): the tree's log pass, and the maps again
         when control moved (at most every MAP_REDRAW_SECONDS). Returns the tree's alerts.
@@ -3375,16 +3404,21 @@ class GameSight:
         self._catch_up()
         from . import heavy
 
+        after = getattr(tree, "alert_mode", "now") == "after"
         try:
             # #1553: one heavy job of the process at a time. The pass waits here for its turn
             # (the responder's tick does not wait for the pass, #1526).
             with heavy.turn(f"{getattr(tree, 'me', '') or 'the tree'}'s tree log pass"):
-                if tree.on_log_lines(lines) is not None:
+                if tree.on_log_lines(lines) is not None and not after:
                     self.tree_alerts = list(tree.alerts)
                 moved = any("|ctl|" in line for line in lines)
                 if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
                     self._maps_at = time.time()
                     tree._draw_maps()
+            if after:
+                # #1642: this pass's alerts are out with it, as a rule in well under a second;
+                # a longer run goes on without it and a later tick has them (_alerts_out)
+                tree.alerts_done(ALERTS_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
             self.tree_error = f"{_where(exc)}"
         return list(self.tree_alerts)

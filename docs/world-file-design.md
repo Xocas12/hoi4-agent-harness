@@ -673,6 +673,18 @@ measure; nothing here was timed beside a game.
   run, each with its date. The build line's seconds
   end with the files; a line of its own, `alerts of build N ... out in T s`, gives the build's
   and the detectors' seconds and their sum.
+* One run of the detectors at a time, and no save waits for the last one's alerts (#1642). The
+  save watch and the log pass each ran the detectors of their builds in their own thread: two
+  runs over one save read its facts side by side and pushed each other's out of `readings.py`,
+  and the watch read no new save until its detectors were done. In the play session
+  (`alerts="after"`) they run on the tree's `world-alerts` thread, one build after the other in
+  the order the builds were written, each against the build before it, so none is left out and
+  none compared twice. A build reads what its run needs of the save (the text, the front model)
+  before it returns. An alert the responder's tick has not read stands through later runs
+  (`GameSight.alerts_read`); a log pass waits up to `ALERTS_WAIT_S` for its own. What the
+  process holds of the save before goes when it has been compared. The `alerts of build` line
+  names the parts: the wait behind earlier runs, the heavy turn, the CPU seconds, the slowest
+  detectors, and the readings kept and read. `HOI4_TREE_ALERTS=now` runs them in the build.
 * One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,
   `world_public.py`). In the war run of 01-02 (nobody playing, 636 game days an hour) each
   country built its sections from about one save in four, 17 game days old at the median: a
