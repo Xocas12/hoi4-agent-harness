@@ -1468,7 +1468,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
-    responder.pacer = _pacer_setup(args, tag, person, responder, held.game, run_dir, user, game_log, say)
+    responder.pacer = _pacer_setup(args, tag, person, responder, getattr(held, "game", None),
+                                   run_dir, user, game_log, say)
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
     clock.mark("chat thread")
