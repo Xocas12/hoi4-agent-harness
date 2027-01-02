@@ -119,7 +119,7 @@ def test_1575_the_responder_marks_its_slot_waits():
 
     from hoi4_harness import cli
 
-    assert "responder.slots.mark = responder.mark" in inspect.getsource(cli._baked_chat)
+    assert "args._slots.mark = responder.mark" in inspect.getsource(cli._baked_chat)
 
 
 # --- the other files that come and go ---------------------------------------------------------------
