@@ -1428,6 +1428,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
+    if responder.slots is not None:
+        responder.slots.mark = responder.mark       # every wait for a slot, in the timeline (#1575)
     responder.clock_sweep = held.sweep
     responder.command_gate = getattr(_command_link(args, run_dir, user, say), "gate", None)
     if user is not None:      # every harness save puts a person's own autosave back (#1090)

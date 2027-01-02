@@ -38,6 +38,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import clock as game_clock
+from . import lockfile
 from .game_calendar import day_number
 
 AUTO, OFF = "auto", "off"
@@ -78,6 +79,9 @@ SEEN_S = 600.0
 MEASURE_S, WINDOW = 20.0, 12
 #: A seat's file, or the owner's mark, older than this is of a responder that is gone.
 GONE_S = 30.0
+#: Seconds without an answer from the game before the log says so: under load an answer now and
+#: then takes longer than the clock waits, and that tick is only left out.
+MISSED_S = 30.0
 #: Seconds between two lines of totals.
 TOTAL_S = 600.0
 RECORD = "pace.json"
@@ -180,6 +184,7 @@ class Controller:
         self._good: float | None = None
         self.up_wait = UP_WAIT_S
         self._moved: dict[tuple, list] = {}         # (tag, measure) -> [mark, running seconds]
+        self.slow_for = ""                          # who keeps the game from going faster now
         self._out: dict[tuple, str] = {}            # what is left out, and why (said once)
 
     def ran(self, seconds: float, hours: float) -> None:
@@ -229,7 +234,8 @@ class Controller:
     def look(self, seats: list[dict]) -> tuple[list[tuple], bool]:
         """``(behind, all keep up)``: ``behind`` has ``(age / limit, tag, measure, age, limit)``,
         the worst first."""
-        behind, fine = [], True
+        behind, fine, worst = [], True, 1.0
+        self.slow_for = ""
         for seat in seats:
             key = (seat["tag"], "seat")
             if seat.get("skip"):
@@ -243,36 +249,36 @@ class Controller:
                 if age > limits[measure]:
                     behind.append((age / limits[measure], seat["tag"], measure, age, limits[measure]))
                 fine = fine and age <= good[measure]
+                if age / good[measure] > worst:
+                    worst, self.slow_for = age / good[measure], f"{seat['tag']} {_NAMES[measure]}"
         return sorted(behind, reverse=True), fine
 
-    def decide(self, now: float, speed: int, top: int, seats: list[dict]) -> tuple[int, str, str]:
-        """``(speed, why, key)``: the speed the game should have now; ``why`` is '' for no change,
-        ``key`` names the seat and the figure behind a step down."""
+    def decide(self, now: float, speed: int, top: int, seats: list[dict]) -> tuple[int, str]:
+        """``(speed, why)``: the speed the game should have now; ``why`` is '' for no change."""
         behind, fine = self.look(seats)
         self._good = (now if self._good is None else self._good) if fine else None
         pace = self.pace()
         if pace is None:
-            return speed, "", ""
+            return speed, ""
         self._seen[speed] = (pace, now)
         self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
         if speed < top and pace < 0.95 * FLOOR:
             return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
-                               f"under {FLOOR:g}"), ""
+                               f"under {FLOOR:g}")
         if behind and now - self._changed >= DOWN_WAIT_S:
             over, tag, measure, age, limit = behind[0]
             fits = [s for s in range(1, speed) if self.expected(s, now) >= FLOOR]
             if not fits:
-                return speed, "", ""
+                return speed, ""
             if now - self._raised <= RELAPSE_S:
                 self.up_wait = min(UP_WAIT_MAX_S, self.up_wait * 2)
             elif now - self._raised > 2 * UP_WAIT_MAX_S:
                 self.up_wait = UP_WAIT_S
             slow_enough = [s for s in fits if self.expected(s, now) <= pace / over]
-            return max(slow_enough, default=min(fits)), _behind(tag, measure, age, limit), \
-                f"{tag} {_NAMES[measure]}"
+            return max(slow_enough, default=min(fits)), _behind(tag, measure, age, limit)
         if speed < top and self._good is not None and now - self._good >= self.up_wait:
-            return speed + 1, "every LLM country keeps up", ""
-        return speed, "", ""
+            return speed + 1, "every LLM country keeps up"
+        return speed, ""
 
 
 _NAMES = {"sections": "sections", "pages": "pages", "turn": "planning turns"}
@@ -380,6 +386,7 @@ class Pacer:
         self.controller = Controller(self._log)
         self._last: tuple | None = None             # (time, hour, speed) of the last running tick
         self._said = ""
+        self._missed: float | None = None           # since when the game has not answered
         self._gone: set[str] = set()
         self._stop = threading.Event()
         self._tick_lock = threading.Lock()
@@ -451,7 +458,10 @@ class Pacer:
                         game_clock._write_whole(self.folder / RECORD, rec)
             except game_clock.ClockRefused as exc:
                 self._last = None
-                if "clock-hold lock" not in str(exc):
+                if "clock-hold lock" in str(exc):
+                    return
+                self._missed = self._now() if self._missed is None else self._missed
+                if self._now() - self._missed >= MISSED_S:
                     self._once(f"the speed is left alone: {exc}")
 
     def _held(self) -> bool:
@@ -469,8 +479,9 @@ class Pacer:
             raise game_clock.ClockRefused(why)
         state, game = self.clock.state(), self.clock.game_id()
         self._once("")
+        self._missed = None
         if rec.get("game") != game or not rec.get("top"):       # another game: nothing set in it yet
-            rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None, why="")
+            rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None)
             self.controller.speed_set(now)
             self._last = None
         if state.paused or state.speed is None:
@@ -489,16 +500,15 @@ class Pacer:
                 _tally(rec, seats, state.speed, seconds, hours)
                 if state.speed < rec["top"] and not rec.get("hand"):
                     slowed = rec.setdefault("slowed", {})
-                    key = rec.get("why") or "a country was behind"
+                    key = self.controller.slow_for or "all keep up, before a step up"
                     slowed[key] = round(slowed.get(key, 0.0) + seconds, 1)
         if now - float(rec.setdefault("said", now)) >= TOTAL_S:
             rec["said"] = now
             self._total(rec)
         if rec.get("hand"):
             return
-        speed, reason, key = self.controller.decide(now, state.speed, rec["top"], seats)
+        speed, reason = self.controller.decide(now, state.speed, rec["top"], seats)
         if speed != state.speed:
-            rec["why"] = key or rec.get("why")
             self._set(rec, state.speed, speed, reason)
 
     def _other_speed(self, rec: dict, speed: int, now: float) -> None:
@@ -556,7 +566,7 @@ class Pacer:
         out puts the top speed back."""
         self._stop.set()
         with self._tick_lock:
-            self._path().unlink(missing_ok=True)
+            lockfile.remove(self._path())
             try:
                 with self._locked():
                     rec = _read(self.folder / RECORD)
