@@ -3003,6 +3003,12 @@ class WorldFile:
                 self._alert_run(job)
             except Exception as exc:  # noqa: BLE001 - the next build's run must still come
                 self.error = f"alerts: {type(exc).__name__}: {exc}"
+            # The newest build's pages go after the run under way when it was written, whatever
+            # came of that run, and never behind the whole line.
+            with self._lock:
+                pages, self._page_next = self._page_next, None
+            if pages is not None and self.pages == "after" and not self._stop.is_set():
+                self._queue_pages(*pages)
         self._say(self.alerts_idle)
         with self._lock:
             if not self._alert_busy:
@@ -3022,7 +3028,10 @@ class WorldFile:
         from . import alerts as A
         from . import heavy, readings
 
-        if not job.ready.wait(PIN_WAIT_S) or job.epoch != self._epoch:
+        if not job.ready.wait(PIN_WAIT_S):
+            raise TimeoutError(f"the build of {job.src.date} did not read its save in {PIN_WAIT_S:.0f} s: "
+                               "the next run compares with the build before it")
+        if job.epoch != self._epoch:
             return                                  # another campaign, or an earlier save loaded
         began, took, each = time.time(), {}, []
         before = dict(readings.COUNTS)
@@ -3047,7 +3056,6 @@ class WorldFile:
                         self.last.index_chars = len(self._texts[INDEX])
                 except OSError as exc:              # the next build writes it; the alerts go out
                     self.error = f"alerts: {type(exc).__name__}: {exc}"
-            pages, self._page_next = self._page_next, None
         now = time.time()
         self.alert_runs.append(AlertRun(
             job.report.generation, job.src.date, job.src.save_date, sum(job.report.seconds.values()),
@@ -3055,8 +3063,6 @@ class WorldFile:
             tuple(sorted(each, key=lambda row: -row[1])[:3]), readings.COUNTS["kept"] - before["kept"],
             readings.COUNTS["read"] - before["read"], readings.from_worker(job.ctx.save_text), waiting))
         self._say(self.alerts_out, list(self.alerts))
-        if pages is not None and self.pages == "after":
-            self._queue_pages(*pages)
 
     # -- the page worker (#1492) ---------------------------------------------------------------
 

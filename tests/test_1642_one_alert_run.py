@@ -346,3 +346,47 @@ def test_1642_a_run_knows_whether_the_save_workers_readings_were_there():
     got = [readings.from_worker(text) for text in ("read here", "sent text", "another", "")]
     readings.forget()
     assert got == [False, True, False, False]
+
+
+def test_1642_the_pages_wait_for_the_run_under_way_and_not_for_the_line(tree, detectors, monkeypatch):  # noqa: F811
+    """Runs that follow each other do not starve the pages, nor does a run that fails."""
+    gates, began, n = [threading.Event() for _ in range(3)], [threading.Event() for _ in range(3)], []
+
+    def run(prev, ctx, **kw):
+        k = len(n)
+        n.append(ctx)
+        began[k].set()
+        gates[k].wait(20)
+        if k == 0:
+            raise RuntimeError("no")
+        return []
+
+    queued = []
+    monkeypatch.setattr(A, "run", run)
+    monkeypatch.setattr(tree, "_queue_pages", lambda *a: queued.append(a[0]))
+    tree.refresh()
+    assert began[0].wait(10)
+    tree.refresh()
+    tree.refresh()
+    newest = tree._page_next[0]
+    gates[0].set()
+    assert began[1].wait(10) and queued == [newest]         # two runs are still to come
+    gates[1].set()
+    gates[2].set()
+    assert tree.alerts_done(10) and n[2] is newest and queued == [newest]
+
+
+def test_1642_a_build_that_never_read_its_save_is_said(tree, detectors, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(WF, "PIN_WAIT_S", 0.1)
+    monkeypatch.setattr(tree, "_pin", lambda ctx: time.sleep(0.6))
+    tree.refresh()
+    assert tree.alerts_done(10) and "did not read its save in 0 s" in tree.error
+
+
+def test_1642_a_page_job_keeps_the_picture_its_build_had(tree, monkeypatch):
+    monkeypatch.setattr(tree, "_page_loop", lambda: None)
+    monkeypatch.setattr(tree, "_pictured", lambda: "save 2")
+    tree._queue_pages("context", {"you/now.md"}, "save 1")
+    assert tree._page_job == ("context", {"you/now.md"}, "save 1")
+    tree._queue_pages("context", set())                     # a build that queues its own
+    assert tree._page_job[2] == "save 2"
