@@ -621,6 +621,9 @@ _HELPER: _Child | None = None
 _AHEAD: _Ahead | None = None
 #: What the last ``own`` was asked for: (me, layer, also, names).
 _WANTED: tuple | None = None
+#: The own half read last or being read now, by any reader of the process, and not asked ahead:
+#: (the save's key, me, layer, names). A pass on that save asks for no second one (#1591).
+_OWN_OF: tuple | None = None
 SHARED = {"made": 0, "taken": 0, "alone": 0, "ahead": 0, "readings": 0}
 
 _ON = False
@@ -775,7 +778,12 @@ def _public_shared(child: _Child, path, wants=None):
         late = _AHEAD
         if late is not None and late.thread.is_alive():
             return None                 # the child is at another save still
-        _AHEAD = _Ahead(child, held, mark, wanted, str(path), now)
+        # The catch-up read (GameSight._catch_up) is often first at a save: its answer is the
+        # observer's when this pass comes to its own half, and a second parse served nobody.
+        of = _OWN_OF
+        if not (of is not None and of[0] == key and of[1] == wanted[0] and of[2] is wanted[1]
+                and of[3] is wanted[3]):
+            _AHEAD = _Ahead(child, held, mark, wanted, str(path), now)
         if _HELPER is None:
             _HELPER = _Child()
             atexit.register(close)
@@ -799,10 +807,24 @@ def _public_shared(child: _Child, path, wants=None):
         SHARED["alone"] += 1
         return None
     SHARED[found[1]] += 1
-    world.__dict__["_bytes"], world.__dict__["_shared"] = data, True
+    world.__dict__["_bytes"], world.__dict__["_shared"] = data, mark
     _note(child, "public", began, time.perf_counter(),
           {"took": spent.get("took", 0.0), "cpu": spent.get("cpu", 0.0)})
     return world
+
+
+def _version(path) -> tuple | None:
+    """``(key, mark)`` of the save on disk now: savegame's name for it and the watch's."""
+    from .adapters import savegame as sg
+
+    try:
+        stat = Path(path).stat()
+        key = sg._save_key(Path(path))
+    except OSError:
+        return None
+    if (key[1], key[2]) != (stat.st_mtime_ns, stat.st_size):
+        return None                     # written between the two looks
+    return key, (str(path), stat.st_mtime, stat.st_size)
 
 
 def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
@@ -821,7 +843,7 @@ def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
             return None
         me, layer, also, names = ahead.wanted
         if not (me == wanted[0] and layer is wanted[1] and names is wanted[3]
-                and (also == wanted[2] or (ahead.now and mark is not None))):
+                and (also == wanted[2] or ahead.now)):
             return None
         if mark is not None:
             if ahead.mark != mark:
@@ -857,7 +879,7 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
     """``world.read_world(path, me, layer=..., also=..., division_names=...)`` done by the
     child; None when the caller is to read itself. ``mark``: the version of the file the pass
     under way is of (``(path, mtime, size)``, #1591); the answer is that one or None."""
-    global _WANTED
+    global _WANTED, _OWN_OF
     child = _child_for(path)
     if child is None:
         return None
@@ -880,12 +902,16 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
         ahead = None
         held = sg.held_bytes()
         began = time.perf_counter()
+        at = _version(path)
+        if at is not None:
+            _OWN_OF = (at[0], me, layer, division_names)
         with heavy.away():                  # as in public (#1553)
             answer = child.ask_own(layer, division_names,
                                    {"path": str(path), "me": me, "also": tuple(also),
                                     "have": held[0] if held else None})
         answered = time.perf_counter()
     if answer is None:
+        _OWN_OF = None
         _failed(child)
         return None
     try:
@@ -896,12 +922,16 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
                  "names": lambda: division_names}
         world = _In(io.BytesIO(blobs[0]), named).load()
     except Exception as exc:  # noqa: BLE001
+        _OWN_OF = None
         _failed(child, f"{type(exc).__name__}: {exc}")
         return None
     if ahead is not None:
         SHARED["ahead"] += 1
-        if mark is not None:
-            _send_for_readings(child, key, mark, me)
+        mark = ahead.mark
+    elif at is not None and at[0] == key:
+        mark = at[1]
+    if _SHARE is not None and mark is not None:
+        _send_for_readings(child, key, mark, me)
     _note(child, "own", began, answered, meta)
     return world
 
@@ -927,10 +957,10 @@ def stats() -> dict:
 def close() -> None:
     """End the child (its parent's exit does the same: its pipe closes), and the one that
     parses for the session."""
-    global _CHILD, _HELPER, _AHEAD, _WANTED
+    global _CHILD, _HELPER, _AHEAD, _WANTED, _OWN_OF
     with _GUARD:
         children = (_CHILD, _HELPER)
-        _CHILD = _HELPER = _AHEAD = _WANTED = None
+        _CHILD = _HELPER = _AHEAD = _WANTED = _OWN_OF = None
     for child in children:
         if child is not None:
             child.close()

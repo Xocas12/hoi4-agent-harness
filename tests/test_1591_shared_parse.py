@@ -36,6 +36,24 @@ def session(_game, worker, tmp_path, monkeypatch):  # noqa: F811
 def asked_before(game) -> None:
     """What the first save leaves: the worker knows what its responder's own read wants."""
     assert save_worker.own(game["save"], "SWE", layer=game["layer"], also=("GER",)) is not None
+    save_worker._OWN_OF = None                              # of the save before, not of this one
+
+
+def mark_of(path) -> tuple:
+    stat = path.stat()
+    return (str(path), stat.st_mtime, stat.st_size)
+
+
+def own_watch(session) -> tuple:
+    """A watch and its observer, as GameSight puts them together, after their first save."""
+    observer = W.WorldObserver("SWE", session["saves"], layer=session["layer"], others=("GER",))
+    state = GameState(country="SWE", unknown_fields=["date"])
+    observer.state_now = lambda: state
+    watch = world_public.WorldWatch(session["saves"], session["root"], "GER", me="SWE",
+                                    own=lambda _path: "\n".join(observer.brief_lines(state)),
+                                    observer=lambda: observer)
+    assert watch.check(settle_seconds=0)
+    return watch, observer, state
 
 
 def no_parse_here(monkeypatch) -> None:
@@ -53,7 +71,7 @@ def test_1591_the_shared_parse_and_the_own_half_are_what_the_reads_here_give(ses
     no_parse_here(monkeypatch)
     for answer in ("made", "taken"):                        # the first responder, then another
         public = save_worker.public(session["save"])
-        assert public.__dict__.pop("_shared") is True
+        assert public.__dict__.pop("_shared") == mark_of(session["save"])
         assert public.__dict__.pop("_bytes") == data_here
         assert diff(public, public_here, "public") == []
         own = save_worker.own(session["save"], "SWE", layer=session["layer"], also=("GER",))
@@ -140,6 +158,42 @@ def test_1591_a_war_that_began_since_the_save_before_costs_no_second_parse(sessi
     assert asked[-1] == ("NOR", "GER") and observer.world.date.startswith("1936-04")
     assert save_worker.SHARED["ahead"] == shared + 1, save_worker.stats()
     assert save_worker.stats()["own"] == before + 1         # the save's own half, parsed once
+
+
+def test_1591_a_save_the_catch_up_read_first_is_not_asked_for_again(session, monkeypatch):
+    """GameSight's catch-up read is often at a save before the watch's pass: the worker parses
+    the own half for it once, and makes the detectors' readings all the same."""
+    watch, observer, state = own_watch(session)
+    no_parse_here(monkeypatch)
+    sent, asked = [], []
+    monkeypatch.setattr(save_worker, "_send_for_readings", lambda *args: sent.append(args))
+    monkeypatch.setattr(save_worker, "_Ahead", lambda *args: asked.append(args))
+    session["save"].write_bytes(big_save("1936.4.1.12"))
+    before = save_worker.stats()["own"]
+    assert observer.refresh(state).date == "1936-04-01"
+    assert watch.check(settle_seconds=0)
+    assert not asked and save_worker.stats()["own"] == before + 1
+    assert [args[2] for args in sent] == [mark_of(session["save"])] == [watch._seen]
+
+
+def test_1591_a_save_written_while_the_pass_waits_is_built_once_under_its_own_mark(session, monkeypatch):
+    watch, observer, _state = own_watch(session)
+    no_parse_here(monkeypatch)
+    real, calls = watch._older, []
+
+    def older(path, mark, world=None):
+        if not calls:                                       # the turn has come; the game wrote on
+            session["save"].write_bytes(big_save("1936.5.1.12") + b" ")
+        calls.append(mark)
+        return real(path, mark, world) if world is not None else real(path, mark)
+
+    monkeypatch.setattr(watch, "_older", older)
+    session["save"].write_bytes(big_save("1936.4.1.12"))
+    ahead = save_worker.SHARED["ahead"]
+    assert watch.check(settle_seconds=0)
+    assert calls[0] != mark_of(session["save"]) == watch._seen
+    assert observer.world.date == "1936-05-01" and save_worker.SHARED["ahead"] == ahead + 1
+    assert not watch.check(settle_seconds=0)                # nothing left to build
 
 
 def test_1591_a_save_gone_before_the_child_opened_it_is_read_the_old_way(session, monkeypatch):

@@ -1929,8 +1929,12 @@ class WorldWatch:
         # #1591: with the session's one parse the own half is on its way already, of this very
         # save. Nothing would differ, and a new start would throw half a read away: it is built,
         # and the next pass takes the newer one.
-        shared = bool(world.__dict__.pop("_shared", False))
-        newer = None if superseded or shared else self._superseding(mark, settle_seconds)
+        shared = world.__dict__.pop("_shared", None)
+        if shared is not None and shared != mark:
+            # the file was replaced while this pass waited for its turn: what was read is the
+            # newer save, and the pass is of that one
+            self.reading = mark = shared
+        newer = None if superseded or shared is not None else self._superseding(mark, settle_seconds)
         if newer is not None:
             lap("a save not built")
             return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
@@ -1939,7 +1943,7 @@ class WorldWatch:
         lap("public")
         from . import world as W
 
-        with W.pass_of(mark if shared else None, getattr(world, "date", None)):
+        with W.pass_of(mark if shared is not None else None, getattr(world, "date", None)):
             return self._publish_pass(path, mark, world, began, took, lap)
 
     def _publish_pass(self, path: Path, mark: tuple, world, began: float, took: dict[str, float],
