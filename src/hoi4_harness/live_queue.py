@@ -39,6 +39,10 @@ ack ok=0 or ok=2) leaves it a plan order, with the reason.
   out first, and an older answer after it would undo it.
 * What happened to each item goes to the ``settle`` callback (baked.Delivery): it logs the row,
   updates the plan and tells the model.
+* On the channel (#1624, chanturn.py) an order is posted as an order: a look somebody waits
+  for that began after the order asked for the channel waits for it. A probe and a standing
+  answer are posted as background: such a look goes ahead of them. What a look needs to know
+  about the orders that still wait here is :meth:`LiveQueue.given_ago`.
 """
 
 from __future__ import annotations
@@ -53,6 +57,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from . import chanturn
 
 _log = logging.getLogger(__name__)
 
@@ -223,6 +229,13 @@ class LiveQueue:
         self.items: list[Item] = []
         #: The item being posted (not in ``items``).
         self.current: Item | None = None
+        #: Whether the game has answered ``current``'s post (an ack): it is being settled.
+        self._answered = False
+        #: When each item of this run was given, by id, on the channel's own clock (#1624:
+        #: ``clock`` is the wall's, which steps 15.6 ms at a time on Windows, too coarse to
+        #: say whether an order came before a look). None for an item read from the file.
+        self._given: dict[str, float] = {}
+        self.fine = chanturn.clock
         self._retry_at = 0.0
         #: Posts since the last standing answer, counted while one waits (STANDING_EVERY).
         self._passed_over = 0
@@ -290,6 +303,14 @@ class LiveQueue:
             replaced = stale + [i for i in self.items
                               if i.key == item.key and i.kind == item.kind and i not in stale]
             self.items = [i for i in self.items if i not in replaced]
+            given = self.fine()
+            for old in replaced:
+                was = self._given.pop(old.id, None)
+                if old.kind == "order" and old.order == item.order:
+                    # the same order given again: as old as the first time it was given
+                    given = None if was is None or given is None else min(given, was)
+            if given is not None:
+                self._given[item.id] = given
             tier = _tier(item)
             at = next((n for n, i in enumerate(self.items) if _tier(i) > tier), len(self.items))
             self.items.insert(at, item)
@@ -321,6 +342,21 @@ class LiveQueue:
         with self._lock:
             rows = ([self.current] if self.current is not None else []) + list(self.items)
         return [i for i in rows if kind is None or i.kind == kind]
+
+    def given_ago(self, ago: float, first: bool = False) -> list[Item]:
+        """The orders given ``ago`` seconds ago or longer that the game has not answered: the
+        one being posted and the ones that wait, in the order they will be posted; not the
+        decision desk's standing answers. A look that began ``ago`` seconds ago does not
+        show what they do, and says so (#1624, world_sight.LiveSight.look). ``first``: only
+        the front orders and the urgent ones, which are posted before anything else: such
+        a look waits a moment for those."""
+        limit = self.fine() - max(0.0, ago)
+        with self._lock:
+            current = None if self._answered else self.current
+            rows = ([current] if current is not None else []) + list(self.items)
+            rows = [item for item in rows if self._given.get(item.id, limit) <= limit]
+        return [item for item in rows if item.kind == "order" and not standing(item)
+                and (not first or _urgent(item))]
 
     def wait(self, item: Item, timeout: float) -> object | None:
         """The result of ``item`` if it settles within ``timeout`` seconds, else None."""
@@ -365,18 +401,28 @@ class LiveQueue:
                 self._idle_why = "empty"
                 return False
             item = self.current = self.items.pop(self._next())
+            self._answered = False
         item.tries += 1
         session = self.session_fn()
         began = self.clock()
         try:
-            if item.kind == "order":
+            if item.kind == "order" and not standing(item):
                 result = session.deliver_order(self.tag, item.order, timeout_s=self.timeout_s)
             else:
-                result = session.post(self.tag, item.op, item.args, timeout_s=self.timeout_s)
+                # nobody waits for these on the channel: a look goes ahead of them (#1624)
+                with chanturn.background():
+                    if item.kind == "order":
+                        result = session.deliver_order(self.tag, item.order,
+                                                       timeout_s=self.timeout_s)
+                    else:
+                        result = session.post(self.tag, item.op, item.args,
+                                              timeout_s=self.timeout_s)
         except Exception as exc:  # noqa: BLE001
             from .memchannel import NotReady
 
             result = NotReady(f"{type(exc).__name__}: {exc}")
+        # the game has run it: no look waits for it or names it any more (given_ago)
+        self._answered = type(result).__name__ == "Ack"
         posted = self.clock()
         try:
             finished = self.settle(item, result)
@@ -389,8 +435,9 @@ class LiveQueue:
             finished = True
         self._count(item, posted - began, self.clock() - posted)
         with self._lock:
-            self.current = None
+            self.current, self._answered = None, False
             if finished:
+                self._given.pop(item.id, None)
                 self.results[item.id] = result
                 event = self.done.get(item.id)
                 if event is not None:
