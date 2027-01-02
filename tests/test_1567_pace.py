@@ -435,6 +435,8 @@ def test_1579_it_steps_up_in_war_when_the_ages_would_stay_within_the_limits():
     assert after(saw) == 3
     assert after(saw, seconds=100) == 2                          # not before the window is full
     assert after(lambda i: [{"sections": 2}] * 4) == 2           # 3.4 at speed 3: over 3
+    # whole days: a median of "2" with two of five at 1 is 1.7, and 2.8 at speed 3
+    assert after(lambda i: [{"sections": 1}] * 2 + [{"sections": 2}] * 3) == 3
     assert after(lambda i: [{"sections": 1}] * 3 + [{"sections": 5}]) == 2     # 8.4: over 7
     assert after(lambda i: [{"sections": 1, "pages": 7}] * 4) == 2             # 11.8: over 10
     assert after(lambda i: [{"sections": 1, "turn": 10}] * 4) == 2             # 16.8: over 15
