@@ -103,6 +103,13 @@ def test_1567_a_war_the_llms_cannot_follow_is_slowed_to_speed_2_and_not_under_13
     assert predicted(1, 0.24) < pacer.FLOOR < predicted(2, 0.24)
 
 
+def test_1567_however_far_behind_it_never_goes_to_a_speed_under_130(tmp_path):
+    w = World(tmp_path)
+    w.seat("GER", 400)                                      # 22 days old even at speed 2
+    w.run(500)
+    assert min(w.speeds) == 2 and w.changes() == 1
+
+
 def test_1567_with_the_measured_save_rhythm_a_war_stays_at_speed_2(tmp_path):
     w = World(tmp_path)                                     # U1459T: a save read every 80 s, 40 s old
     ger, _ = w.seat("GER", 40)
@@ -170,7 +177,7 @@ def test_1567_the_floor_is_worked_out_from_this_game_not_from_constants(tmp_path
     w = World(tmp_path, own_s=0.8)                          # speed 2 would run at 115 here
     w.seat("GER", 400)
     w.run(600)
-    assert w.game.speed + 1 == 3 and predicted(2, 0.8) < pacer.FLOOR <= predicted(3, 0.8)
+    assert w.game.speed + 1 == min(w.speeds) == 3 and predicted(2, 0.8) < pacer.FLOOR <= predicted(3, 0.8)
 
 
 def test_1567_a_speed_that_turns_out_too_slow_is_left(tmp_path):
@@ -311,8 +318,10 @@ def test_1567_a_change_by_hand_before_any_of_ours_is_the_new_top_speed(tmp_path)
 
 def test_1567_the_llms_clock_tool_sets_the_top_speed(tmp_path):
     w = World(tmp_path)
-    w.seat("GER", 5)
-    w.run(60)
+    ger, _ = w.seat("GER", 96)
+    w.run(300)
+    assert w.game.speed + 1 == 2
+    ger.lag = 5
     tool = ClockTool(Clock(channel(w.game), clock.HARNESS, sleep=lambda s: None, game=lambda: w.gid),
                      "GER", w.folder)
     assert tool.call({"action": "set_speed", "speed": 3})[0]
