@@ -58,7 +58,8 @@ class Country:
 
 
 class World:
-    def __init__(self, tmp_path, own_s=0.24, speed=5, start=True):
+    def __init__(self, tmp_path, own_s=0.24, speed=5, start=True, crawls=False):
+        self.crawls = crawls                                # the exception to 130 (test_1618)
         self.start = start                                  # False: the game's start is over (#1614)
         self.t, self.game = 1000.0, Game(own_s, speed)
         self.history, self.countries, self.pacers = [(0.0, 0.0)], [], []
@@ -72,6 +73,7 @@ class World:
         p = Pacer(mine, self.folder, tag, c, lambda: int(self.game.hours), log=self.log.append,
                   mark=lambda kind, **f: self.rows.append({"ts": self.t, "tag": tag, "kind": kind, **f}),
                   now=lambda: self.t, alive=lambda pid: True)
+        p.controller.crawls = self.crawls
         if not self.start:
             p.controller.open = lambda: None
         self.pacers.append(p)

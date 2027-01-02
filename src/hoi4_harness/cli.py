@@ -1777,7 +1777,7 @@ def _pace_arg(parser) -> None:
                         help="auto (the default): with nobody playing a country, the harness lowers "
                              "the game speed while an LLM country is behind (its picture of the "
                              "world too old, a planning turn waiting too long) and raises it again "
-                             "once all keep up; never to a speed under "
+                             "once all keep up; only for short stretches to one under "
                              f"{pacer.FLOOR:g} game days an hour on this PC, and never with a person "
                              "in the game. off: it never changes the speed by itself. Also pace= in "
                              "--control / HOI4_CONTROL (docs/control-levels.md)")

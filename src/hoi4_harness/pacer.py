@@ -29,6 +29,12 @@ that is predicted to run under FLOOR, or that was seen to lately. In the kept wa
 to 70 game days an hour, 2: about 200, 3: 290 to 490, 5: 640 to 720) that makes speed 2 the
 lowest; a PC that runs slower than that by itself is not slowed at all.
 
+The crawl (#1618): the one exception to FLOOR. One speed below that (speed 1, about 70 game days an
+hour) is used at the start, and in war for a stretch of CRAWL_MAX_S at the longest when a country's
+sections are expected to pass BEHIND before its next build is out. Only while the whole run, by
+projection, still averages AVERAGE game days an hour in wall time, holds included; when it would
+not, the game stays where it is and the log says so. The time spent so is in the totals.
+
 Who else sets the speed. A clock hold puts back the speed it found, so nothing is read or sent
 while one stands. A speed asked for with ``hoi4-harness clock speed`` or by an LLM's game_clock is
 the new top speed. Any other change of a speed this module set was made in the game by a person:
@@ -82,6 +88,21 @@ QUIET_DAYS = 10
 #: left out. Twice the longest gap between two saves read in U1459T (270 s): a slow seat is not a
 #: stuck one.
 STUCK_S = 600.0
+#: #1618: what the whole run has to average, in game days an hour of wall time, for a crawl to be
+#: allowed: the v1 limit (FLOOR) and a margin. A run shorter than RUN_S is projected to RUN_S.
+AVERAGE, RUN_S = 150.0, 3600.0
+#: What is left of a speed's own pace over wall time with saves, holds and stutter: in the slowest 10
+#: minutes of U1599A 162 game days an hour of 193. A projection must not promise more.
+RUNS = 0.82
+#: A crawl ends after CRAWL_MAX_S: in U1599A 95 of 100 watch passes took under 180 s, so the next
+#: picture is out by then or is not waited for. It lasts CRAWL_MIN_S at least and the next one
+#: begins CRAWL_REST_S after it at the earliest, and twice as long (to CRAWL_REST_MAX_S) after each
+#: one that ended with a country still late: where crawling does not help, it soon stops.
+CRAWL_MAX_S, CRAWL_MIN_S, CRAWL_REST_S, CRAWL_REST_MAX_S = 180.0, 60.0, 180.0, 1440.0
+#: Game hours at speed 1 before what this PC needs for one is worked out there.
+CRAWL_HOURS = 20
+#: It ends early once every country's sections are expected to stay this many game days under BEHIND.
+CRAWL_CLEAR = 1.0
 #: The longest the start lasts, in running seconds: a country that never gets there is as good as
 #: stuck (STUCK_S), and the ordinary rules take over.
 OPEN_MAX_S = 600.0
@@ -127,7 +148,7 @@ def setting(args=None, profile=None) -> str:
 def describe(mode: str) -> str:
     return f"pace={word(mode)}: " + (
         "with nobody playing a country the harness lowers the game speed while an LLM country is "
-        f"behind, never to one that runs under {FLOOR:g} game days an hour, and raises it again; "
+        f"behind, under {FLOOR:g} game days an hour only for short stretches, and raises it again; "
         "with a person in the game it never touches the speed" if word(mode) == AUTO
         else "the harness never changes the game speed by itself")
 
@@ -198,11 +219,20 @@ class Controller:
         self.own_s: float | None = None             # the PC's seconds for a game hour
         self._seen: dict[int, tuple[float, float]] = {}     # speed -> (pace, when)
         self._runs: deque = deque(maxlen=WINDOW)    # (seconds, game hours) between running ticks
+        self._here = (0.0, 0.0)                     # (seconds, game hours) since the last change
         self._changed = float("-inf")
         self._stepped = float("-inf")               # the last change of the pacer's own
         self.opening = False                        # the start of a game: see ``open``
         self._open_from = 0.0                       # its first running second,
         self._first: dict[tuple, str] = {}          # and what each figure's mark was then
+        self.crawls = True                          # #1618: may it go one speed under FLOOR at all?
+        self.crawl = ""                             # '' or what the crawl now is for: start, war
+        self._crawl_from = self._crawl_end = float("-inf")
+        self._crawl_rest = CRAWL_REST_S
+        self._crept = False                         # the start's own crawl is over: once a game
+        self._crawl_no = False                      # "the average does not allow it" was said
+        self.run = (0.0, 0.0)                       # wall seconds and game days since the first day
+        self._built: dict[str, list] = {}           # tag -> [mark, when it came, the last gaps]
         self._raised = float("-inf")
         self._good: float | None = None
         self._ran_s = 0.0                           # running seconds in all
@@ -216,6 +246,7 @@ class Controller:
     def ran(self, seconds: float, hours: float) -> None:
         """The game ran ``hours`` in ``seconds``, at one speed and with no hold."""
         self._runs.append((seconds, hours))
+        self._here = (self._here[0] + seconds, self._here[1] + hours)
         self._ran_s += seconds
         for row in self._moved.values():
             row[1] += seconds
@@ -227,14 +258,26 @@ class Controller:
 
     def open(self) -> None:
         """A game begins: no country's delay is known yet (#1614)."""
-        self.opening, self._open_from = True, self._ran_s
+        self.opening, self._open_from, self._crept = True, self._ran_s, False
         self._first.clear()
+
+    def _measure(self, speed: int, pace: float) -> None:
+        """What this PC needs for a game hour. At speed 1 that is a small part of the two seconds an
+        hour takes, and the game's hours are whole: 20 s of it say nothing (0 or 0.5 s), so there
+        it is taken over all of the time since the change, once CRAWL_HOURS have gone by (#1618)."""
+        if speed == 1:
+            seconds, hours = self._here
+            if hours < CRAWL_HOURS:
+                return
+            pace = hours / 24 / seconds * 3600
+        self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
 
     def speed_set(self, now: float, up: bool = False, own: bool = False) -> None:
         """The speed is another one from here (``own``: this controller's, else anybody's)."""
         if own:
             self._stepped = now
         self._runs.clear()
+        self._here = (0.0, 0.0)
         self._war.clear()
         self._changed, self._good, self._over = now, None, None
         if up:
@@ -340,6 +383,97 @@ class Controller:
                     out.append(f"{seat['tag']}'s {_NAMES[measure]}")
         return ", ".join(out)
 
+    # -- the crawl (#1618) --
+
+    def _average(self, now: float, slow: int, low: int, seconds: float) -> float:
+        """Game days an hour over the whole run if the next ``seconds`` go at ``slow`` and the rest
+        at ``low``."""
+        wall, days = self.run
+        pace = [predicted(s, 0.0) if self.expected(s, now) is None else self.expected(s, now)
+                for s in (slow, low)]
+        whole = max(RUN_S, wall + seconds)
+        days += RUNS * (pace[0] * seconds + pace[1] * (whole - wall - seconds)) / 3600
+        return days / whole * 3600
+
+    def _note_builds(self, now: float, seats: list[dict]) -> None:
+        for seat in seats:
+            mark, row = str((seat.get("marks") or {}).get("sections") or ""), self._built.get(seat["tag"])
+            if row is None:
+                self._built[seat["tag"]] = [mark, now, deque(maxlen=5)]
+            elif mark != row[0]:
+                row[2].append(now - row[1])
+                row[0], row[1] = mark, now
+
+    def _will_be(self, now: float, low: int, seats: list[dict]) -> tuple[float, str]:
+        """``(game days, tag)``: how old the oldest sections at war will be when their next build is
+        out, at speed ``low``; a build later than usual is expected within a tick."""
+        pace, worst = self.expected(low, now) or 0.0, (0.0, "")
+        for seat in seats:
+            age = (seat.get("ages") or {}).get("sections")
+            if seat.get("skip") or not seat.get("busy") or age is None \
+                    or (seat["tag"], "sections") in self._out:
+                continue
+            _mark, came, gaps = self._built[seat["tag"]]
+            left = max(TICK_S, statistics.median(gaps) - (now - came)) if gaps else TICK_S
+            worst = max(worst, (age + pace * left / 3600, seat["tag"]))
+        return worst
+
+    def _allowed(self, now: float, slow: int, low: int, seconds: float, why: str) -> bool:
+        average = self._average(now, slow, low, seconds)
+        if average >= AVERAGE:
+            self._crawl_no = False
+            return True
+        if not self._crawl_no and not self.crawl:           # (at the end of a crawl the step says it)
+            self._crawl_no = True
+            self._log(f"speed {slow} is wanted ({why}) but not used: the run would average "
+                      f"{average:.0f} game days an hour (limit {AVERAGE:g}); it stays at speed {low}")
+        return False
+
+    def _crawl(self, now: float, speed: int, top: int, seats: list[dict],
+               start: tuple[int, str] | None) -> tuple[int, str] | None:
+        """The step into or out of a crawl, or None when there is nothing to say. ``start``: what
+        the start's rule says (``_open``), None when it is over."""
+        low = self._slowest(now)
+        if self.crawl and low is not None and speed >= low:
+            self.crawl, self._crawl_end = "", now           # somebody else set the speed
+        if not self.crawls or low is None or low < 2 or top < low:
+            return (low or speed + 1, "no speed under it is used") if self.crawl else None
+        slow = low - 1
+        if start is not None:
+            if self.crawl:
+                return None if self._allowed(now, slow, low, TICK_S, start[1] or "the start") else (
+                    low, "the run's average allows no more of it")
+            if speed >= low and not self._crept \
+                    and self._allowed(now, slow, low, CRAWL_MIN_S, start[1] or "the start"):
+                self.crawl = "start"
+                return slow, start[1] or "the start"
+            return None
+        if self.crawl == "start":
+            return low, "the start is over"
+        age, tag = self._will_be(now, low, seats)
+        limit = BEHIND["sections"]
+        text = f"{tag}'s sections are expected to be {age:.0f} game days old at speed {low}"
+        if self.crawl:
+            lasted = now - self._crawl_from
+            if lasted >= CRAWL_MIN_S and age <= limit - CRAWL_CLEAR:
+                self._crawl_rest = CRAWL_REST_S
+                return low, f"no sections are expected to pass {limit - CRAWL_CLEAR:g} game days"
+            why = (f"{CRAWL_MAX_S:g} s at speed {slow} are over" if lasted >= CRAWL_MAX_S else
+                   "" if self._allowed(now, slow, low, TICK_S, text) else
+                   "the run's average allows no more of it")
+            if not why:
+                return None
+            self._crawl_rest = min(CRAWL_REST_MAX_S, 2 * self._crawl_rest)
+            return low, f"{why}; the next one comes after {self._crawl_rest / 60:g} minutes at the earliest"
+        if age <= limit:
+            self._crawl_no = False
+            return None
+        if speed == low and now - self._crawl_end >= self._crawl_rest \
+                and self._allowed(now, slow, low, CRAWL_MAX_S, text):
+            self.crawl = "war"
+            return slow, f"{text} (limit {limit:g})"
+        return None
+
     def _open(self, now: float, speed: int, seats: list[dict]) -> tuple[int, str] | None:
         """The start's own rule, or None when it is over or has nothing to say."""
         if not self.opening:
@@ -370,11 +504,22 @@ class Controller:
         pace = self.pace()
         if pace is not None:
             self._seen[speed] = (pace, now)
-            self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
-            if speed < top and pace < 0.95 * FLOOR:
+            self._measure(speed, pace)
+            if speed < top and pace < 0.95 * FLOOR and not self.crawl:
                 return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
                                    f"under {FLOOR:g}")
+        self._note_builds(now, seats)
         start = self._open(now, speed, seats)
+        was = self.crawl
+        step = self._crawl(now, speed, top, seats, start)
+        if step is not None:
+            self._crawl_from = self._crawl_from if was else now
+            if step[0] > speed:
+                self._crept = self._crept or self.crawl == "start"
+                self.crawl, self._crawl_end = "", now
+            return step
+        if self.crawl:
+            return speed, ""
         if start is not None:
             return start
         if pace is None:
@@ -403,6 +548,7 @@ class Controller:
         return speed, ""
 
 
+_CRAWLS = {"start": "at the start", "war": "sections about to be too old"}
 _NAMES = {"sections": "sections", "pages": "pages", "turn": "planning turns"}
 
 
@@ -460,7 +606,8 @@ def totals(rec: dict) -> list[str]:
 
     down = sum(slowed.values())
     out = [f"target: as fast as every LLM country keeps up, at no speed that runs under {FLOOR:g} game "
-           f"days an hour; the game ran {pace({'h': sum(x['h'] for x in speeds.values()), 's': ran}):.0f}"
+           f"days an hour but for the stretches named below; the game ran "
+           f"{pace({'h': sum(x['h'] for x in speeds.values()), 's': ran}):.0f}"
            f" over {ran / 60:.0f} min (holds and pauses not counted)",
            (f"below the top speed for {down / 60:.1f} min ({100 * down / ran:.0f}%): " + ", ".join(
                f"{k} {v / 60:.1f} min" for k, v in sorted(slowed.items(), key=lambda x: -x[1])))
@@ -474,6 +621,12 @@ def totals(rec: dict) -> list[str]:
             for group, counts in sorted(x["ages"].items(), reverse=True) if counts)
         out.append(f"speed {speed}: {x['s'] / 60:.1f} min at {pace(x):.0f} game days an hour"
                    + (f"; ages in game days, {ages}" if ages else ""))
+    crawled = dict(rec.get("crawled") or {})
+    low = sum(crawled.values())
+    out.append(f"under {FLOOR:g} game days an hour on purpose: {100 * low / ran:.0f}% of the time"
+               + (f" ({low / 60:.1f} min in {rec.get('crawls') or 0} stretches: " + ", ".join(
+                   f"{_CRAWLS[k]} {v / 60:.1f} min" for k, v in sorted(crawled.items())) + ")"
+                  if low else ""))
     missed = dict(rec.get("unwritten") or {})
     out.append(f"seat file writes that failed after every retry: {sum(missed.values())}" + (
         " (" + ", ".join(f"{k.split()[0]} {n}" for k, n in sorted(missed.items())) + ")" if missed else ""))
@@ -620,7 +773,7 @@ class Pacer:
         self._missed = None
         if rec.get("game") != game or not rec.get("top"):       # another game: nothing set in it yet
             rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None,
-                       opened=False)
+                       opened=False, began=None)
             self.controller.speed_set(now)
             self._last = None
         if state.paused or state.speed is None:
@@ -643,6 +796,10 @@ class Pacer:
             if 0 < seconds <= 4 * TICK_S and hours >= 0:
                 self.controller.ran(seconds, hours)
                 _tally(rec, seats, state.speed, seconds, hours)
+                if self.controller.crawl:
+                    crawled = rec.setdefault("crawled", {})
+                    crawled[self.controller.crawl] = round(
+                        crawled.get(self.controller.crawl, 0.0) + seconds, 1)
                 if state.speed < rec["top"] and not rec.get("hand"):
                     slowed = rec.setdefault("slowed", {})
                     key = self.controller.slow_for or "nobody now, before a step up"
@@ -652,6 +809,10 @@ class Pacer:
             self._total(rec)
         if rec.get("hand"):
             return
+        if hour is not None:            # wall time and game days of this game, holds included
+            if rec.get("began") is None or hour < rec["began"][1]:
+                rec["began"] = [now, hour]
+            self.controller.run = (now - rec["began"][0], (hour - rec["began"][1]) / 24)
         speed, reason = self.controller.decide(now, state.speed, rec["top"], seats)
         if speed != state.speed:
             self._set(rec, state.speed, speed, reason)
@@ -686,6 +847,8 @@ class Pacer:
                 rec.update(speed=was, sent=None)
             raise
         self.controller.speed_set(now, up=speed > was, own=True)
+        if self.controller.crawl:
+            rec["crawls"] = (rec.get("crawls") or 0) + 1
         self._at = speed
         self._last = None
         self._log(f"game speed {was} to {speed} ({about}{before}): {reason}")
@@ -696,7 +859,8 @@ class Pacer:
     def _total(self, rec: dict) -> None:
         for line in totals(rec):
             self._log(line)
-        self._row("total", total={k: rec.get(k) for k in ("speeds", "slowed", "unwritten")})
+        self._row("total", total={k: rec.get(k) for k in ("speeds", "slowed", "unwritten",
+                                                          "crawled", "crawls")})
 
     def start(self) -> Pacer:
         def run() -> None:
