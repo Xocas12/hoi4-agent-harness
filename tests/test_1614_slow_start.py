@@ -33,7 +33,7 @@ class Late:
         marks = {"sections": self._mark(now, self.first), "pages": self._mark(now, self.pages)}
         ages = {m: int((self.w.game.hours - h) / 24) for m, h in marks.items()}
         return {"tag": self.tag, "pid": 1, "t": now, "busy": self.war, "war": self.war, "skip": "",
-                "ages": ages, "marks": marks}
+                "ages": ages, "marks": {m: str(h) for m, h in marks.items()}}
 
 
 def _seats(w, **late):
