@@ -1685,6 +1685,12 @@ def page_sections(ctx: PageContext, reserved=(), between=None) -> list[Section]:
     return out
 
 
+def _with_late(alerts: list, late: list) -> list:
+    """``alerts``, and after them those of an overtaken build's run that they do not hold (#1632)."""
+    known = {a.ident for a in alerts}
+    return alerts + [a for a in late if a.ident not in known]
+
+
 def _handed_on(seconds: dict) -> None:
     """Between two parts of a build (#1553): the heavy turn goes to whoever waits for it. What
     that took is the build's 'heavy turn' part, not a part of the work around it."""
@@ -2346,6 +2352,7 @@ class WorldFile:
         self.alerts: list = []
         #: #1632: the runs of the alert detectors nobody has read yet (the responder's log
         #: takes them out); each runs after its build's files are written.
+        self._late_alerts: list = []
         self.alert_runs: collections.deque[AlertRun] = collections.deque(maxlen=200)
         self._names: dict[str, str] | None = None
         self._save_key: tuple | None = None
@@ -2385,6 +2392,7 @@ class WorldFile:
                     self._section_cache = {}
                     self._on_disk = {}
                     self.last = None
+                    self.alerts, self._late_alerts = [], []
             return
         if gate is not None and gate.held and gate.poll():
             with self._lock:
@@ -2820,15 +2828,15 @@ class WorldFile:
         # #1632: the files are written before the detectors run. No section holds an alert, and
         # in a war the detectors, with the turns handed on between them, kept finished sections
         # from their reader for up to two minutes. The INDEX does list the alerts: it is written
-        # again with them, unless a newer build has written its own meanwhile.
+        # again with them, unless a newer build has written its own meanwhile (_detect).
         kept = src.alerts
         self._detect(ctx, src, report)
         with self._lock:
-            if self._last[0] is src and src.alerts != kept:
+            if self._last is not None and self._last[0] is src and src.alerts != kept:
                 self._write_index()
         # (where a detector handed the turn on, another thread's build may have been written
         # meanwhile: its pages are the newer ones, and are not put back to this build's)
-        if self.pages == "after" and self._last[0] is src:
+        if self.pages == "after" and self._last is not None and self._last[0] is src:
             self._queue_pages(ctx, base)
         return report
 
@@ -2841,9 +2849,23 @@ class WorldFile:
         took: dict[str, float] = {}
         started = time.time()
         _handed_on(took)
-        self.alerts = A.run(self._prev_ctx, ctx, between=lambda: _handed_on(took))
-        self._prev_ctx = ctx
-        src.alerts = self.alerts
+        found = A.run(self._prev_ctx, ctx, between=lambda: _handed_on(took))
+        with self._lock:
+            newest = self._last[0] if self._last is not None else None
+            if newest is None:
+                pass                            # another campaign has the folder: none of it is its own
+            elif newest is src:
+                self.alerts = src.alerts = _with_late(found, self._late_alerts)
+                self._late_alerts, self._prev_ctx = [], ctx
+            elif newest is getattr(self._prev_ctx, "src", None):
+                # Another thread's build was written, and had its own detectors, while these had
+                # handed the turn on. Its run compared with the same build before, so its alerts
+                # stand and the next run goes on from it. What only this build's save showed is
+                # added once, with its own date.
+                self.alerts = newest.alerts = _with_late(self.alerts, found)
+                self._write_index()
+            else:
+                self._late_alerts = _with_late(self._late_alerts, found)    # its run is not over
         self.alert_runs.append(AlertRun(report.generation, src.date, src.save_date,
                                         sum(report.seconds.values()), time.time() - started,
                                         took.get("heavy turn", 0.0)))

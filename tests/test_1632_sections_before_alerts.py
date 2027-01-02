@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from hoi4_harness import alerts as A
+from hoi4_harness import world as W
 from hoi4_harness import world_file as WF
 from hoi4_harness.responder import Responder
 from test_1492_pages_after import _tree, pages, trees  # noqa: F401 - fixtures
@@ -126,4 +127,66 @@ def test_1632_an_overtaken_build_leaves_the_newer_index(tmp_path, pages, trees, 
 
     detectors.append(("slow", slow))
     tree.refresh()
-    assert _shown(tmp_path) == ["- ! detector says 2"]
+    assert _shown(tmp_path)[0] == "- ! detector says 2"
+
+
+@pytest.mark.parametrize("newer", ["has run its detectors", "is still in its detectors"])
+def test_1632_what_only_an_overtaken_build_saw_goes_out_once(tmp_path, pages, trees, detectors,  # noqa: F811
+                                                             monkeypatch, newer):
+    """Build 1 is overtaken by build 2 in its detectors. Something stood in build 1's save alone."""
+    tree, runs, prevs, older = _tree(tmp_path, trees, "after"), [], [], []
+    monkeypatch.setattr(tree, "_queue_pages", lambda ctx, base: None)
+    detect = tree._detect
+
+    def late(ctx, src, report):                 # build 1's run ends while build 2's is under way
+        if newer == "is still in its detectors" and not older:
+            older.append((ctx, src, report))
+            tree.refresh()
+            return
+        detect(ctx, src, report)
+
+    def brief(prev, ctx):
+        runs.append(ctx)
+        prevs.append(prev)
+        mine = len(runs)
+        if newer == "has run its detectors":
+            if mine == 1:
+                tree.refresh()
+            first = mine == 1
+        else:
+            if mine == 1:
+                detect(*older[0])               # (inside build 2's run)
+            first = mine == 2
+        found = [A.Alert("both", A.WAKE, "GER", f"detector says both, run {mine}", "", "both")]
+        return found + [A.Alert("brief", A.WAKE, "GER", "detector says brief", "1942-04-05", "brief")] * first
+
+    monkeypatch.setattr(tree, "_detect", late)
+    detectors.append(("brief", brief))
+    tree.refresh()
+    newest = 2 if newer == "has run its detectors" else 1
+    want = [f"detector says both, run {newest}", "detector says brief"]
+    assert [a.text for a in tree.alerts] == want
+    assert _shown(tmp_path) == [f"- ! {want[0]}", "- ! detector says brief (1942-04-05)"]
+    tree.refresh()
+    assert [a.text for a in tree.alerts] == ["detector says both, run 3"]       # once, not again
+    assert _shown(tmp_path) == ["- ! detector says both, run 3"]
+    assert prevs[-1] is runs[newest - 1]        # compared with the newer build, never the overtaken one
+
+
+def test_1632_another_campaign_does_not_begin_with_the_last_ones_alerts(tmp_path, pages, trees, detectors,  # noqa: F811
+                                                                        monkeypatch):
+    tree, during = _tree(tmp_path, trees, "after"), []
+    monkeypatch.setattr(tree, "_queue_pages", lambda ctx, base: None)
+
+    def say(prev, ctx):
+        during.append((prev, _shown(tmp_path)))
+        return [A.Alert("t", A.WAKE, "GER", "detector says so", "", "k")]
+
+    detectors.append(("say", say))
+    tree.refresh()
+    campaign = SimpleNamespace(name="the next one")
+    monkeypatch.setattr(W, "CAMPAIGN", campaign)
+    monkeypatch.setattr(WF, "begin_tree", lambda out, c=None, **k: SimpleNamespace(
+        campaign=c, aside="the old tree", held=False))
+    tree.refresh()
+    assert during[1] == (None, [])
