@@ -1434,11 +1434,13 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         from . import save_guard
 
         # #1557: every save asked for is said in this log with what it was for, and a save
-        # that can wait is not asked for while a country's hold has the game paused
-        link = _command_link(args, run_dir, user, say)
+        # that can wait is not asked for while a country's hold has the game paused. Its own
+        # name: ``link`` is the LiveLink the delivery reads its session from (#1564)
+        cmd_link = _command_link(args, run_dir, user, say)
         save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None,
                              log=lambda line: say(f"responder {tag}: {line}"),
-                             holds=link.pid_files[0].parent / "clock" if link is not None else None)
+                             holds=cmd_link.pid_files[0].parent / "clock" if cmd_link is not None
+                             else None)
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 

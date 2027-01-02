@@ -468,10 +468,28 @@ class Delivery:
 
     @property
     def session(self):
-        session = self._session() if callable(self._session) else self._session
+        try:
+            session = self._session() if callable(self._session) else self._session
+        except (AttributeError, TypeError) as exc:
+            self._harness_bug(exc)
+            raise
         if session is not None and self.index is not None and getattr(session, "index", 1) is None:
             session.index = self.index
         return session
+
+    #: #1564: set when taking the live session raised a programming error
+    harness_bug: str | None = None
+
+    def _harness_bug(self, exc: Exception) -> None:
+        """#1564: an AttributeError or TypeError from the session's getter is the harness's own
+        bug (in U1459S a rebound name), not a game that is not ready: said once in the log, loud,
+        and kept for :meth:`why_not_live`. The exception goes on as before."""
+        text = (f"HARNESS BUG (not the game): the live channel's session for {self.tag} could not "
+                f"be taken: {type(exc).__name__}: {exc}. No order of {self.tag} reaches the game "
+                "by the live channel until this is fixed")
+        if text != self.harness_bug:
+            self.harness_bug = text
+            self._log(text)
 
     @contextlib.contextmanager
     def urgent_scope(self):
@@ -489,7 +507,10 @@ class Delivery:
         """None when an order can go live now, else the reason it cannot."""
         if not self.enabled:
             return "the live channel is off (no --live-channel)"
-        session = self.session
+        try:
+            session = self.session
+        except (AttributeError, TypeError):
+            return self.harness_bug
         if session is None:
             return "the live channel is not attached to the game yet"
         try:
