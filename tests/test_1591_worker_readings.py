@@ -157,7 +157,39 @@ def test_1591_the_worker_keeps_nothing_of_a_save_it_has_answered_for():
     assert AN._PICTURE and armies_view._SCAN_CACHE and domain_glue._BLOCKS
     readings.let_go()
     assert not AN._PICTURE and not armies_view._SCAN_CACHE and not domain_glue._BLOCKS
-    assert domain_glue._LAST_KEY is None and dlc_page._PER_SAVE["key"] is None
+    assert not AN._BLOCKS and domain_glue._LAST_KEY is None and dlc_page._PER_SAVE["key"] is None
+
+
+def test_1591_a_save_where_an_earlier_one_lay_is_read_for_itself(monkeypatch):
+    """A text that is freed leaves its id to the next one. The same date saved again after a load
+    has the same first and last words, and can have the same length."""
+    first = sea.make_save(sov_planes=100)
+    again = sea.make_save(sov_planes=200)
+    assert len(first) == len(again) and first[:256] == again[:256] and first[-64:] == again[-64:]
+    plain = AN.read_air(again)
+    assert plain != AN.read_air(first)
+    AN._BLOCKS.clear()
+    monkeypatch.setattr(AN, "id", lambda _text: 7, raising=False)        # both at one address
+    AN.read_air(first)
+    assert AN.read_air(again) == plain
+
+
+def test_1591_a_picture_holds_its_text_so_that_no_other_can_have_its_id():
+    text = sea.make_save()
+    AN.picture(text)
+    (held,) = AN._PICTURE.values()
+    assert held["contacts"].save_text is text
+    _sent((text, "SOV"))
+    AN.picture(text)
+    (held,) = AN._PICTURE.values()
+    assert held["contacts"].save_text is text
+
+
+def test_1591_the_contacts_that_were_sent_are_not_added_to():
+    text = sea.make_save()
+    _sent((text, "SOV"))
+    AN.picture(text)["contacts"]("GER")
+    assert list(readings.sent(text, "air_navy.picture")[1]) == ["SOV"]
 
 
 def test_1591_the_child_lets_go_after_its_readings(monkeypatch):

@@ -309,6 +309,7 @@ def test_1591_only_a_game_nobody_plays_on_a_pc_that_reads_at_once_shares(
                        at_once=nobody_plays)
         found = save_worker._SHARE
         save_worker.share(None)
+        sg.keep_one()                   # #1592: it is asked for there too, and stays in the process
         return found
 
     assert started() == (tmp_path if nobody_plays else None)

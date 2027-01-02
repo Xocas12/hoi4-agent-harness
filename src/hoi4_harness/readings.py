@@ -144,9 +144,10 @@ def sent(text: str, name: str, *values):
 
 def let_go() -> None:
     """In the save worker's child, after of_text: nothing read of the text stays."""
-    from . import dlc_page, domain_glue
+    from . import air_navy, dlc_page, domain_glue
 
     hooks.settle_texts()
+    air_navy._BLOCKS.clear()
     domain_glue._BLOCKS.clear()
     dlc_page._PER_SAVE.update(key=None, v={})
 

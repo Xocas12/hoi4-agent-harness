@@ -156,8 +156,13 @@ def _block_at(text: str, key: str) -> str | None:
     """The root block ``key={...}`` (at column 0), braces included; None without one.
 
     str.find, not a multiline regex: on an 88 MB save the regex took 1.0-1.3 s per key, the find
-    takes a few ms."""
-    memo = (id(text), len(text), key)
+    takes a few ms.
+
+    The block is kept under what the text says (readings.mark), not under ``id(text)``: nothing
+    here holds the text, so a later save of the same length can lie where it lay (#1591)."""
+    from . import readings
+
+    memo = (*readings.mark(text), key)
     if memo in _BLOCKS:
         return _BLOCKS[memo]
     if len(_BLOCKS) > 16:
@@ -493,6 +498,8 @@ def picture(text: str) -> dict:
     PICTURES_KEPT texts): ``air``, ``bases`` (base id -> state), ``base_info``, ``fleets``,
     ``admirals``, ``dominance``, ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads
     one country's air record."""
+    # by identity: ``contacts`` holds the text for as long as its picture is kept, so no other
+    # text can have its id meanwhile
     key = (id(text), len(text), text[:256], text[-64:])
     got = _PICTURE.pop(key, None)               # taken out and put back: most recently used last
     if got is None:
