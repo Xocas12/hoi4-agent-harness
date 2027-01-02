@@ -1515,6 +1515,9 @@ def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
         say(f"save turn {tag}: none taken: nobody plays and this PC has {os.cpu_count()} logical "
             f"processors and over {save_turn.AT_ONCE_FREE_MB} MB of memory free, so every responder "
             f"reads a new save when it sees it ({save_turn.WAIT_ENV}=60 brings the turns back)")
+        from .adapters import savegame
+
+        savegame.keep_several(lambda line: say(f"{tag} {line}"))    # #1592: it has the memory too
         return
     watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
     watch.give_early = bool(at_once)        # #1572, nobody plays: on after the parses

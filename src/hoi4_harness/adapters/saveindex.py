@@ -351,6 +351,16 @@ _LOCK = threading.Lock()
 _KEEP = 2
 
 
+def keep_at_most(texts: int) -> None:
+    """#1592: keep the indexes of the last ``texts`` texts (savegame.keep_several), and let go
+    of any over that now."""
+    global _KEEP
+    with _LOCK:
+        _KEEP = max(2, int(texts))
+        del _HELD[:-_KEEP]
+        del _BYTES[:-_KEEP]
+
+
 def _known(data, multibyte: bool):
     """An index already built over these very bytes, with this decoding; None when there is
     none. Called with the lock held."""
