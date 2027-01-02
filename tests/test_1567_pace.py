@@ -98,7 +98,7 @@ class World:
 # --- slower while behind, faster while all keep up -------------------------------------------------
 
 def test_1567_a_war_the_llms_cannot_follow_is_slowed_to_speed_2_and_not_under_130(tmp_path):
-    w = World(tmp_path, start=False)                                     # U1459T: 625 days an hour, 17 days old
+    w = World(tmp_path, start=False)                        # U1459T: 625 days an hour, 17 days old
     w.seat("GER", 96)
     w.seat("ENG", 30)
     assert w.run(1200) == 2
