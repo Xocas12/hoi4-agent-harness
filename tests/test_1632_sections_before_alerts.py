@@ -167,6 +167,8 @@ def test_1632_what_only_an_overtaken_build_saw_goes_out_once(tmp_path, pages, tr
     want = [f"detector says both, run {newest}", "detector says brief"]
     assert [a.text for a in tree.alerts] == want
     assert _shown(tmp_path) == [f"- ! {want[0]}", "- ! detector says brief (1942-04-05)"]
+    index = (tmp_path / "tree" / WF.INDEX).read_text(encoding="utf-8")
+    assert tree.last.index_chars == len(index)              # the report is of the INDEX on disk
     tree.refresh()
     assert [a.text for a in tree.alerts] == ["detector says both, run 3"]       # once, not again
     assert _shown(tmp_path) == ["- ! detector says both, run 3"]
