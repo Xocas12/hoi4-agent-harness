@@ -246,6 +246,7 @@ class _Filter:
     FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
     _filter_installed = _requests_installed = _direct_installed = False
+    _log_asked = False                          # #1625: the AI command log asked of this DLL
     #: #1490: "the command DLL is not in the game" was said for this wait (once, not per renewal)
     _filter_waiting = False
     _filter_sent: list[int] | None = None
@@ -272,6 +273,7 @@ class _Filter:
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
                 self._filter_installed = self._requests_installed = self._direct_installed = False
+                self._log_asked = False
             # a save that is still loading is asked again soon, not as a DLL without the filter
             raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
@@ -289,6 +291,16 @@ class _Filter:
                 return [], f"requests are left to the game's AI: {exc}"
             self._requests_installed = True
         return handles, ""
+
+    def _filter_log(self, channel) -> str:
+        """#1625: have the DLL log the naval AI commands the filter sees (llmb_cmd.log only). A DLL
+        from before it refuses the op: said once, and the filter works as before. '' when on."""
+        try:
+            for recipe in cmdchannel.ai_filter_log(layouts=self.layouts, allow_static=True):
+                self._filter_post(channel, recipe)
+        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+            return f"the DLL does not log the AI's naval commands: {exc}"
+        return ""
 
     def _filter_direct(self, channel) -> str:
         """#1490: the checks the engine calls by address (the daily theatre update's wing orders),
@@ -344,14 +356,18 @@ class _Filter:
                 return "" if waiting else ("AI filter not sent: the command DLL is not in the game "
                                            "(asked again until it is; said once)")
             self._filter_waiting = False
+            logged = ""
             if units and not self._filter_installed:
                 for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
                     self._filter_post(channel, recipe)
                 self._filter_installed = True
+                if not self._log_asked and "navy" in getattr(self, "filtered", ()):
+                    self._log_asked = True          # #1625: once a DLL, after its install
+                    logged = self._filter_log(channel)
             direct = (self._filter_direct(channel) if units and not self._direct_installed else "")
             asked, why = (self._filter_requests(channel, requests) if requests is not None
                           else ([], ""))
-            why = "; ".join(x for x in (direct, why) if x)
+            why = "; ".join(x for x in (logged, direct, why) if x)
             handles = units + asked
             if not handles and not self._filter_sent:
                 return why                          # only requests were wanted, and refused

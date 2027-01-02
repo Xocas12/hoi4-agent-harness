@@ -1540,7 +1540,7 @@ static void hold_call(const cmd_t *c, int paused, int speed) {
 #define AIF_PER_CHUNK 15
 #define AIF_TAGS 2048
 #define AIF_SIG 8
-enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4, AIF_DIRECT = 5 };
+enum { AIF_INSTALL = 1, AIF_LIST = 2, AIF_RELEASE = 3, AIF_REQUESTS = 4, AIF_DIRECT = 5, AIF_LOG = 6 };
 enum { AIF_ARRAY = 0, AIF_ONE = 1, AIF_REQUEST = 2, AIF_COUNTRY = 3 };
 #define AIF_SPLIT 1u                /* a flag: the command is one plain list of units (#1490) */
 /* What an AI command is to the held list: it names no held unit; held ones only (or it is read
@@ -1555,6 +1555,7 @@ typedef struct { LONG n; af_entry_t e[AIF_MAX]; } af_table_t;
 typedef struct {
     void *vtable; void **slot; af_check_t orig; uint16_t off; uint8_t how, flags;
     volatile LONG blocked, mixed, split;
+    volatile LONG log;                      /* #1625: each AI command of the class is logged */
 } af_class_t;
 typedef struct {                            /* a check the engine calls by address (#1490) */
     uint8_t *site, *jump; af_check_t target; int32_t orig_rel; uint32_t site_rva;
@@ -1574,6 +1575,85 @@ static struct {
     /* the list being received: one country, one generation */
     int32_t s_tag; uint32_t s_gen, s_total; uint64_t s_seen; LONG s_n; uint64_t s_h[AIF_MAX];
 } g_af;
+
+/* #1625: which AI command of a logged class the filter saw, what it named and what became of it.
+ * The AI's thread writes a slot of a ring and nothing else (no lock, no allocation, no log); the
+ * main thread reads the ring once a frame and logs at most `cap` lines a minute, then how many it
+ * left out and how many the ring lost to overrun. For the log only: nothing reads it back to the
+ * harness or the LLM. */
+#define AFL_RING 256                        /* a power of two */
+#define AFL_UNITS 6
+typedef struct {
+    volatile LONG seq;                      /* the write's number + 1 once it is whole, else 0 */
+    LONG cls; int32_t n; uint8_t verdict, pad[3];
+    uint64_t at28, h[AFL_UNITS]; ULONGLONG t;
+} afl_t;
+static struct {
+    afl_t e[AFL_RING];
+    volatile LONG next;                     /* the AI's thread: the next write */
+    LONG read, lines, cap, skipped, lost;   /* the main thread's */
+    ULONGLONG minute;
+} g_afl;
+
+static afl_t *afl_begin(LONG cls, uint8_t how, uint16_t off, const char *cmd, LONG *number) {
+    const LONG i = InterlockedIncrement(&g_afl.next) - 1;
+    afl_t *e = &g_afl.e[i & (AFL_RING - 1)];
+    InterlockedExchange(&e->seq, 0);
+    e->cls = cls; e->n = 0; e->verdict = 0; e->t = GetTickCount64();
+    memcpy(&e->at28, cmd + 0x28, 8);
+    if (how == AIF_ONE) { memcpy(&e->h[0], cmd + off, 8); e->n = 1; }
+    else if (how == AIF_ARRAY) {
+        const garray_t *a = (const garray_t *)(cmd + off);
+        if (a->data && a->count > 0 && a->count <= 4096) {
+            e->n = a->count;
+            memcpy(e->h, a->data, 8 * (size_t)(a->count < AFL_UNITS ? a->count : AFL_UNITS));
+        }
+    }
+    *number = i;
+    return e;
+}
+
+static void afl_end(afl_t *e, LONG number, int verdict) {
+    e->verdict = (uint8_t)verdict;
+    InterlockedExchange(&e->seq, number + 1);
+}
+
+static const char *const AFL_VERDICT[] = {"passed", "dropped", "dropped_mixed", "cut"};
+
+/* Once a frame, on the game's main thread. */
+static void afl_drain(void) {
+    if (!g_afl.cap) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_afl.minute >= 60000) {
+        if (g_afl.skipped || g_afl.lost)
+            llmb_log("LLMB|v5|dll|aicmd|left_out=%ld|lost=%ld|cap=%ld", g_afl.skipped, g_afl.lost,
+                     g_afl.cap);
+        g_afl.minute = now; g_afl.lines = g_afl.skipped = g_afl.lost = 0;
+    }
+    const LONG next = g_afl.next;
+    if (next - g_afl.read > AFL_RING) {
+        g_afl.lost += next - g_afl.read - AFL_RING;
+        g_afl.read = next - AFL_RING;
+    }
+    while (g_afl.read != next) {
+        const afl_t *e = &g_afl.e[g_afl.read & (AFL_RING - 1)];
+        if (e->seq != g_afl.read + 1) break;        /* still being written */
+        if (g_afl.lines >= g_afl.cap) g_afl.skipped++;
+        else if (e->cls >= 0 && e->cls < g_af.classes) {
+            char units[AFL_UNITS * 24 + 8]; int u = 0;
+            units[0] = 0;
+            for (int j = 0; j < e->n && j < AFL_UNITS; j++)
+                u += snprintf(units + u, sizeof units - (size_t)u, "%s%u:%u", j ? "," : "",
+                              (uint32_t)e->h[j], (uint32_t)(e->h[j] >> 32));
+            llmb_log("LLMB|v5|dll|aicmd|vt=0x%x|verdict=%s|n=%d|units=%s%s|at28=%u:%u|ms=%llu",
+                     (uint32_t)((uintptr_t)g_af.cls[e->cls].vtable - (uintptr_t)g_base),
+                     AFL_VERDICT[e->verdict & 3], e->n, units, e->n > AFL_UNITS ? ",..." : "",
+                     (uint32_t)e->at28, (uint32_t)(e->at28 >> 32), e->t);
+            g_afl.lines++;
+        }
+        g_afl.read++;
+    }
+}
 
 static int af_named(const af_table_t *t, uint64_t h, LONG64 now) {
     for (LONG i = 0; i < t->n; i++)
@@ -1702,7 +1782,10 @@ static uint64_t af_valid(void *cmd, uint64_t b, uint64_t c, uint64_t d) {
         af_class_t *k = &g_af.cls[i];
         if (k->vtable != vt) continue;
         if (__builtin_return_address(0) == g_af.ret) {
+            LONG number = 0;            /* #1625: what it names, read before a cut changes it */
+            afl_t *e = k->log ? afl_begin(i, k->how, k->off, (const char *)cmd, &number) : NULL;
             const int held = af_held(k->how, k->flags, k->off, (char *)cmd);
+            if (e) afl_end(e, number, held);
             if (held == AF_CUT) InterlockedIncrement(&k->split);
             else if (held != AF_FREE) {
                 if (held == AF_MIXED) InterlockedIncrement(&k->mixed);
@@ -1877,6 +1960,26 @@ static const char *af_install(const recipe3_t *r) {
     return NULL;
 }
 
+/* #1625: log each AI command of these classes (arg 2 on: their vtable RVAs, as installed), at most
+ * arg 1 lines a minute; 0 stops the log. A vtable not installed is refused, so the harness knows. */
+static const char *af_log(const recipe3_t *r) {
+    if (r->argc < 2 || r->arg[1] > 100000) return "bad ai filter recipe";
+    for (uint32_t i = 2; i < r->argc; i++) {
+        LONG found = -1;
+        for (LONG j = 0; j < g_af.classes; j++)
+            if (g_af.cls[j].vtable == RVA((uint32_t)r->arg[i])) found = j;
+        if (found < 0) return "a class to log is not installed";
+    }
+    for (uint32_t i = 2; i < r->argc; i++)
+        for (LONG j = 0; j < g_af.classes; j++)
+            if (g_af.cls[j].vtable == RVA((uint32_t)r->arg[i])) InterlockedExchange(&g_af.cls[j].log, 1);
+    if (!g_afl.minute) g_afl.minute = GetTickCount64();
+    g_afl.cap = (LONG)r->arg[1];
+    if (!g_afl.cap)
+        for (LONG j = 0; j < g_af.classes; j++) InterlockedExchange(&g_af.cls[j].log, 0);
+    return NULL;
+}
+
 /* The direct checks (#1490), taken as af_install takes a class: nothing is written unless the
  * site starts with the recipe's bytes, is a call to that check and the check starts with its own. */
 static const char *af_sites(const recipe3_t *r) {
@@ -1991,7 +2094,7 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
     const int32_t tag = (int32_t)((r->arg[0] >> 16) & 0xffff);
     int done = 1;
     if (r->flags != FLAG_AI_FILTER || c->wire != 4 || r->argc < 1 || r->argc > MAX_ARGS
-        || op < AIF_INSTALL || op > AIF_DIRECT || tag >= AIF_TAGS || (op == AIF_LIST && !tag))
+        || op < AIF_INSTALL || op > AIF_LOG || tag >= AIF_TAGS || (op == AIF_LIST && !tag))
         why = "bad ai filter recipe";
     for (uint32_t i = 0; !why && i < r->argc; i++)
         if (r->kind[i] != ARG_IMM) why = "bad ai filter recipe";
@@ -2001,6 +2104,7 @@ static void ai_filter(const cmd_t *c, int paused, int speed) {
         if (op == AIF_INSTALL) why = af_install(r);
         else if (op == AIF_REQUESTS) why = af_requests(r);
         else if (op == AIF_DIRECT) why = af_sites(r);
+        else if (op == AIF_LOG) why = af_log(r);
         else if (op == AIF_LIST) {
             why = af_list(r, tag, &done);
             if (!why && done && af_count(tag)) af_arm(1, "");
@@ -2942,6 +3046,7 @@ static HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *swap, UINT sync, U
     if (InterlockedExchange(&g_ready, 1) == 0) llmb_log("LLMB|v5|dll|present|first frame");
     template_watch();
     request_watch();
+    afl_drain();
     drain_queue();
     return g_present_orig(swap, sync, flags);
 }
