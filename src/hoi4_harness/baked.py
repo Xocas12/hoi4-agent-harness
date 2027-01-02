@@ -2852,6 +2852,7 @@ class OwnView:
             self.observer = W.WorldObserver(self.tag, Path(path).parent, index=self.index,
                                             layer=self.layer, others=(self.other,),
                                             run_dir=self.run_dir)
+            self.observer.state_now = self._state       # #1591: for a read asked for ahead
         lines = self.observer.brief_lines(self._state())
         if self.observer.error:
             lines.append(f"(the save could not be read in full: {self.observer.error})")

@@ -107,6 +107,41 @@ def test_1591_a_pass_builds_the_save_it_began_with_and_the_next_one_the_newer(se
     assert getattr(W.PASS, "mark", None) is None
 
 
+def test_1591_a_war_that_began_since_the_save_before_costs_no_second_parse(session, monkeypatch):
+    """The own half is asked for with the countries at war when the pass begins, and a war that
+    begins while it is read is the next save's."""
+    saves, wars = session["saves"], []
+    observer = W.WorldObserver("SWE", saves, layer=session["layer"], others=("GER",))
+
+    def state():
+        return GameState(country="SWE", unknown_fields=["date"],
+                         wars=[SimpleNamespace(against=tag) for tag in wars])
+
+    observer.state_now = state
+    watch = world_public.WorldWatch(saves, session["root"], "GER", me="SWE",
+                                    own=lambda _path: "\n".join(observer.brief_lines(state())),
+                                    observer=lambda: observer)
+    assert watch.check(settle_seconds=0)
+    no_parse_here(monkeypatch)
+    asked = []
+    real = save_worker._Ahead
+
+    def ahead(child, held, mark, wanted, path, now=False):
+        asked.append(wanted[2])
+        got = real(child, held, mark, wanted, path, now)
+        wars.append("DEN")                                  # declared while the save is read
+        return got
+
+    monkeypatch.setattr(save_worker, "_Ahead", ahead)
+    wars.append("NOR")                                      # declared since the save before
+    before, shared = save_worker.stats()["own"], save_worker.SHARED["ahead"]
+    session["save"].write_bytes(big_save("1936.4.1.12"))
+    assert watch.check(settle_seconds=0)
+    assert asked[-1] == ("NOR", "GER") and observer.world.date.startswith("1936-04")
+    assert save_worker.SHARED["ahead"] == shared + 1, save_worker.stats()
+    assert save_worker.stats()["own"] == before + 1         # the save's own half, parsed once
+
+
 def test_1591_a_save_gone_before_the_child_opened_it_is_read_the_old_way(session, monkeypatch):
     observer = W.WorldObserver("SWE", session["saves"], layer=session["layer"], others=("GER",))
     state = GameState(country="SWE", unknown_fields=["date"])

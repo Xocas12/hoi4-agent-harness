@@ -1911,7 +1911,8 @@ class WorldWatch:
 
             # #930: parsed by the process's save worker when it has one (the bytes ride along
             # the same way); whatever it cannot do, an unreadable save included, is read here.
-            world = save_worker.public(path)
+            # #1591: with what the own half will be asked for, so that it can be read meanwhile.
+            world = save_worker.public(path, getattr(self._observer(), "wanted_now", None))
             if world is None:
                 _KEEP_BYTES.on = True
                 try:

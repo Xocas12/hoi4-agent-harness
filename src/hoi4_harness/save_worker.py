@@ -591,8 +591,10 @@ class _Ahead:
     The answer is taken by the read that wants exactly this (``own``): the same version of the
     save, country, neighbours, map and names. Any other read asks for itself, as before."""
 
-    def __init__(self, child: _Child, held: tuple, mark: tuple | None, wanted: tuple, path: str):
+    def __init__(self, child: _Child, held: tuple, mark: tuple | None, wanted: tuple, path: str,
+                 now: bool = False):
         self.child, self.held, self.mark, self.wanted = child, held, mark, wanted
+        self.now = now          # ``wanted`` is of this pass's beginning, not of the save before
         self.began = time.perf_counter()
         self.answered = self.began
         self.answer = None
@@ -701,13 +703,13 @@ def _note(child: _Child, kind: str, began: float, answered: float, meta: dict) -
                         "child_cpu": meta.get("cpu"), "take": round(time.perf_counter() - answered, 3)}
 
 
-def public(path):
+def public(path, wants=None):
     """``world_public.read(path)`` done by the child, with the save's bytes riding along as
     ``_bytes`` (as under world_public._KEEP_BYTES); None when the caller is to read itself."""
     child = _child_for(path)
     if child is None:
         return None
-    world = _public_shared(child, path)
+    world = _public_shared(child, path, wants)
     if world is not None:
         return world
     from . import heavy
@@ -735,14 +737,24 @@ def public(path):
     return world
 
 
-def _public_shared(child: _Child, path):
+def _public_shared(child: _Child, path, wants=None):
     """``public`` with the session's one parse (#1591), the own half asked of the child at the
-    same time. The world has ``_shared`` set: its own half is of this version of the save
-    whatever the file holds by then. None when nothing is shared, and for a save this cannot be
-    done for; the caller then goes the way it always did."""
+    same time. ``wants`` says what that read will ask for, as of now (WorldObserver.wanted_now);
+    without it, what the last one asked for. The world has ``_shared`` set: its own half is of
+    this version of the save whatever the file holds by then. None when nothing is
+    shared, and for a save this cannot be done for; the caller then goes the way it always did."""
     global _HELPER, _AHEAD
-    wanted = _WANTED
-    if _SHARE is None or wanted is None:
+    if _SHARE is None:
+        return None
+    wanted, now = None, False
+    if wants is not None:
+        try:
+            wanted = wants()
+            now = wanted is not None
+        except Exception:  # noqa: BLE001 - then what the last read asked for
+            wanted = None
+    wanted = wanted or _WANTED
+    if wanted is None:
         return None
     from . import heavy, shared_parse
     from .adapters import savegame as sg
@@ -763,7 +775,7 @@ def _public_shared(child: _Child, path):
         late = _AHEAD
         if late is not None and late.thread.is_alive():
             return None                 # the child is at another save still
-        _AHEAD = _Ahead(child, held, mark, wanted, str(path))
+        _AHEAD = _Ahead(child, held, mark, wanted, str(path), now)
         if _HELPER is None:
             _HELPER = _Child()
             atexit.register(close)
@@ -795,7 +807,12 @@ def _public_shared(child: _Child, path):
 
 def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
     """The answer asked for ahead (_Ahead) when it is what this read wants: the save of the
-    pass under way (``mark``), or else the version that is on disk now."""
+    pass under way (``mark``), or else the version that is on disk now.
+
+    The countries at war were those of the pass's beginning when it was asked (``now``): a war
+    that began or ended since is the next save's, as it is for a read under way. Asked with the
+    save before's, they must still be the same: in a world war they changed from save to save,
+    and each time the own half was parsed a second time."""
     from .adapters import savegame as sg
 
     with _GUARD:
@@ -803,7 +820,8 @@ def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
         if ahead is None or ahead.taken:
             return None
         me, layer, also, names = ahead.wanted
-        if not (me == wanted[0] and layer is wanted[1] and also == wanted[2] and names is wanted[3]):
+        if not (me == wanted[0] and layer is wanted[1] and names is wanted[3]
+                and (also == wanted[2] or (ahead.now and mark is not None))):
             return None
         if mark is not None:
             if ahead.mark != mark:

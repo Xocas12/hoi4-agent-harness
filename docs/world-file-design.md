@@ -769,7 +769,8 @@ measure; nothing here was timed beside a game.
   meanwhile. A lock the system lets go when its holder dies says who parses. A responder that
   has waited 20 s for the answer parses for itself, and an answer is taken only whole (a
   sha256) and only for the same version of the file. Everything a pass publishes is of the
-  save it began with. The worker then reads for the detectors what needs only the save's text
+  save it began with, and the own half is asked for with the countries at war at that moment.
+  The worker then reads for the detectors what needs only the save's text
   and the country's tag (the air reserve, the idle wings, the outdated lines, the bomb stock),
   from the text with the game's line ends, as they read it. `HOI4_SHARED_PARSE=0` turns this
   off. Not measured yet, neither on the bench nor beside a game.

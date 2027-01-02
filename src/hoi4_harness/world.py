@@ -2741,6 +2741,16 @@ class WorldObserver:
             self._key = key
         return self.world
 
+    def wanted_now(self) -> tuple | None:
+        """What a read of a save begun now asks the save worker for (save_worker.own): the
+        country, the map, the countries read beside it, the names. None without ``state_now``
+        (the owner's reader of the game's state), or while no state names the country (#1591)."""
+        source = getattr(self, "state_now", None)
+        state = source() if source is not None else None
+        if state is None:
+            return None
+        return self._me(state), self.layer, self._also(state), self.names()
+
     def _also(self, state: GameState) -> tuple[str, ...]:
         return tuple(w.against for w in state.wars if getattr(w, "against", None)) + tuple(self.others)
 
