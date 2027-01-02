@@ -1823,6 +1823,9 @@ class AirNavyRoute(_Filter, _Route):
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
+        #: U1459T: the undos with no explanation already logged, and the ends last logged
+        self._unexplained_told = 0
+        self._ends_said: dict | None = None
         #: #1455: per thread (an order and the standing pass run side by side), what the read
         #: under way asks the save guard for, and what it was given
         self._ask = threading.local()
@@ -2119,9 +2122,10 @@ class AirNavyRoute(_Filter, _Route):
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
         # #1503: a deploy is followed to its new wing only where that wing can be held
         followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
+        cleared = ""
         if followed:
             # the claim and its moment: a save asked for before now does not show the order
-            self.book.claim(plan, world.hour, world, mark=save_guard.now())
+            cleared = self.book.claim(plan, world.hour, world, mark=save_guard.now()) or ""
             self._hold_next(plan, world)
         if not anc.carried(plan) or "could not be set again" in steered:
             # #1557: the next order reads what this one changed, and no claim carries it
@@ -2130,6 +2134,8 @@ class AirNavyRoute(_Filter, _Route):
                  else "the next save is not read for this one")
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
+        if cleared:
+            after += f"; {cleared}"                 # U1459T: a human sees the move clear them
         placed = (f", placed by a save asked for just now (before that, {again})" if again
                   else f", placed by {of}" if age is not None else "")
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{placed}{steered}; {after}")
@@ -2448,7 +2454,8 @@ class AirNavyRoute(_Filter, _Route):
                 else:
                     why = getattr(ack, "refused", None) or ("the game's own check refused it"
                                                             + cmdchannel.said(ack))
-                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}. " + (
+                shown = f" (the save shows {claim.now})" if claim.now else ""
+                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}{shown}. " + (
                     f"It was posted again{count} and stands, so giving it again yourself "
                     "changes nothing" if ok else
                     f"It could not be posted again{count}: {why}. Give the order again if you "
@@ -2457,7 +2464,21 @@ class AirNavyRoute(_Filter, _Route):
                 self.news.append(line)
             with self.book.lock:
                 told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                        if n.startswith(("your order does not hold", "your deploy"))]
+                        if n.startswith(("your order does not hold", "your deploy", "base lost"))]
+                ends = dict(self.book.ends)
+                fresh = self.book.unexplained[self._unexplained_told:]
+                self._unexplained_told = len(self.book.unexplained)
+            # U1459T: each end counted apart, and every undo the AI made with no explanation
+            # kept whole (wing, what was ordered, what the save shows), so none is hidden
+            for u in fresh:
+                self._log(f"airnavy {self.tag}: undone by the AI with no explanation: "
+                          f"{u['kind'].replace('_', ' ')} {u['id']} {u['field']}: ordered "
+                          f"{u['ordered']}; the save (hour {u['hour']}) shows {u['save']}")
+            if ends != self._ends_said:
+                self._ends_said = ends
+                self._log(f"airnavy {self.tag}: standing order ends: base lost "
+                          f"{ends['base_lost']}, superseded {ends['superseded']}, undone by the "
+                          f"AI with no explanation {ends['undone_by_ai']}")
             # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
             # news has it, the LLM is told as well
             self.news += told
