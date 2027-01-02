@@ -1556,10 +1556,20 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
     ended = threading.Event()
 
+    def _refuse_turns() -> None:
+        # #1607: U1599A's ENG ran a diplomacy turn 19 s after the ask to stop and started a new
+        # planning session: from the ask on, no model turn starts in this seat's process
+        from .agent.llm import claude_session
+
+        if not claude_session.turns_refused():
+            claude_session.refuse_new_turns("play-ai asked this seat to stop")
+            say("chat: asked to stop: no new model turn starts in this seat (#1607)")
+
     def watch_quit() -> None:
         # #1585: the ask to stop hands the units back at once, even while a turn holds the tick
         while not ended.wait(0.5):
             if quit_file.exists():
+                _refuse_turns()
                 hand_back = getattr(responder, "hand_back", None)
                 if hand_back is not None:
                     try:
@@ -1588,6 +1598,7 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
         return 0
     finally:
         ended.set()
+        _refuse_turns()
         steady = getattr(responder, "steady_save", None)
         if steady is not None:
             steady.set()                          # #1572: the others keep the steady save going

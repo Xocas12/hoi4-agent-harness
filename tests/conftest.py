@@ -437,3 +437,13 @@ def _heavy_turns_of_its_own():
     before, heavy.TURNS = heavy.TURNS, heavy.Turns()
     yield
     heavy.TURNS = before
+
+
+@pytest.fixture(autouse=True)
+def _model_turns_allowed_again():
+    """#1607: a test that stops a seat refuses model turns for the whole process; the next test
+    starts with them allowed."""
+    yield
+    from hoi4_harness.agent.llm import claude_session
+
+    claude_session._STOPPED.clear()
