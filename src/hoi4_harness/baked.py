@@ -2346,7 +2346,13 @@ def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player
     try:
         if save != kept:            # the kept copy could not be written: read a fresh one there
             _copy_atomic(save, kept)
-        os.utime(kept)              # this session's file for world.fits' session filter
+        # this session's file for world.fits' session filter: stamped no earlier than the
+        # session itself, since the file clock can lag the time.time() it was stamped with
+        # (#1628: a touch within one tick of begin_campaign read as a save from before it)
+        from . import world as _W
+
+        now = max(time.time(), getattr(_W.CAMPAIGN, "started", 0.0) or 0.0)
+        os.utime(kept, (now, now))
         root = kept.parent.parent
         try:
             from . import world_file_view as V
