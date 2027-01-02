@@ -2209,7 +2209,8 @@ class Responder:
             try:
                 alerts, note = warn(date)
                 if sweep is not None:           # no raidsweep thread: the tick's read, as before
-                    more, more_note = sweep(date)
+                    more, more_note = sweep(date, now=lambda: log_date(self._game_log())
+                                            if self._game_log() else None)   # #1616
                     alerts = list(alerts) + list(more)
                     note = "; ".join(n for n in (note, more_note) if n)
                 if note:
