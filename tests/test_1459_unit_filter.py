@@ -180,8 +180,9 @@ def test_1459_only_the_units_the_llm_ordered_are_held():
     r(INTERCEPT)
     # the save has a task force of GER's too (7156, fleet 7157): never ordered, never named
     assert r.held_units() == [("wing", 28)]
-    assert r.keep_filter() == "the game's AI may not order: wing 28"
+    # #1622: the list went out in the order's own call, before its command: nothing new now
     assert game.lists() == [[_h(WING, 28)]]
+    assert r.keep_filter() == ""
     held = " ".join(anc.filter_text(r))
     assert "wing 28" in held and "7156" not in held
 

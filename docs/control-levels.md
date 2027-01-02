@@ -148,10 +148,17 @@ limits at the faster speed (#1579).
 In peace, or when nothing called for a planning turn in the last 10 game days, only very old
 pictures count (over 45 game days, pages 90).
 
+- A war begins at the slowest speed expected to run at 130 game days an hour or more. The rules
+  above take over once every country at war has read a newer save and has its pages (10 minutes at
+  the longest). In peace a game begins at the speed it was given (#1614).
+- One speed below that (speed 1, about 70 game days an hour) is used at that start, and in war for 1
+  to 3 minutes when a country's picture is expected to be over 7 game days old before its next one.
+  Only while the whole run, holds included, still averages 150 game days an hour by projection; the
+  log says when it does not. The totals give the share of the time spent so (#1618).
 - It changes the speed (1 to 5) through the command DLL, never with a pause, and does nothing while
   a clock hold stands.
-- It goes down to the highest speed expected to be slow enough, but never to one expected to run
-  under 130 game days an hour. What a speed will give is worked out from the pace of the game being
+- It goes down to the highest speed expected to be slow enough, but not to one expected to run
+  under 130 game days an hour, but for the stretches above. What a speed will give is worked out from the pace of the game being
   played, so a slow PC is slowed less, or not at all. It goes up one step at a time (in
   peace after a minute in which every country kept up), and waits longer after a step that had to
   be taken back.
