@@ -54,6 +54,25 @@ _MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gi
           ".webp": "image/webp"}
 
 
+#: #1607: set when this process's seat is asked to stop (responder.hand_back): no model turn
+#: starts from then on, and no CLI process. One seat runs in one process. U1599A: ENG was asked
+#: to stop and still ran a diplomacy turn 19 s later and started a new planning session.
+_STOPPED = threading.Event()
+_STOPPED_WHY = ["the seat is stopping"]
+
+
+def refuse_new_turns(why: str = "the seat is stopping") -> None:
+    """From now on every :meth:`ClaudeSession.ask` answers at once with an error and no model
+    process starts (#1607)."""
+    _STOPPED_WHY[0] = why
+    _STOPPED.set()
+
+
+def turns_refused() -> str:
+    """Why new turns are refused, or '' while they are not."""
+    return _STOPPED_WHY[0] if _STOPPED.is_set() else ""
+
+
 class SessionError(RuntimeError):
     """The session process could not be started or died in a way a retry will not fix."""
 
@@ -222,6 +241,8 @@ class ClaudeSession:
     def start(self) -> None:
         if self.alive:
             return
+        if _STOPPED.is_set():
+            raise SessionError(f"no model process starts: {_STOPPED_WHY[0]} (#1607)")
         # MCP tools are deferred behind ToolSearch by default, and ToolSearch is not among the
         # session's tools: live 12-16 the model never saw mcp__hoi4__* and claimed it had called
         # them. With tool search off they are in the tool list from the first turn.
@@ -436,6 +457,9 @@ class ClaudeSession:
         except SpendCapReached as exc:
             self._log(f"claude session: {exc}")
             return Reply(is_error=True, error=str(exc))
+        if _STOPPED.is_set():
+            self._log(f"claude session ({self._who()}): no turn: {_STOPPED_WHY[0]} (#1607)")
+            return Reply(is_error=True, error=f"no turn: {_STOPPED_WHY[0]}")
         with self._lock:
             if not self._settled:         # inside turn() the caller settled before its prompt
                 self._settle()
