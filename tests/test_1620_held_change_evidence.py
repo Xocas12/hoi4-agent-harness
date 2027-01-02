@@ -44,6 +44,9 @@ def _hold_never_shown(list_first: bool):
     texts = [save(tf_mission=8)] + [save(date=d, tf_mission=8) for d in
                                     ("1941.6.2.12", "1941.6.20.12")]
     r, logged = _route(texts, clock)
+    if not list_first:
+        # as before #1622, which lists an order's units before posting it: the case U1599A had
+        r._hold_first = lambda plan: None         # noqa: SLF001
     if list_first:
         r.held_units = lambda: [("task_force", 7156)]   # as after an earlier order
         r.keep_filter()
